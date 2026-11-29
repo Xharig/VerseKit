@@ -71,7 +71,8 @@ bundle_libraries() {
     local target="$1" lib source
     mkdir -p "$target"
     for lib in $BUNDLED_LIBRARIES; do
-        source="$(ldconfig -p | awk -v name="$lib" '$1 == name && /x86-64/ { print $NF; exit }')"
+        # awk reads the whole list: stopping early would end ldconfig with SIGPIPE, which pipefail turns into exit 141.
+        source="$(ldconfig -p | awk -v name="$lib" '$1 == name && /x86-64/ && !found { print $NF; found = 1 }')"
         if [ -z "$source" ]; then
             echo "missing library to bundle: $lib" >&2
             return 1
