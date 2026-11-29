@@ -100,7 +100,7 @@ fn no_code_sets_an_archive_key() {
 fn the_extractor_in_the_build_holds_no_archive_key() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("Cargo.toml");
     let output = Command::new(env!("CARGO"))
-        .args(["metadata", "--format-version", "1", "--offline", "--manifest-path"])
+        .args(["metadata", "--format-version", "1", "--manifest-path"])
         .arg(&workspace)
         .output()
         .unwrap();

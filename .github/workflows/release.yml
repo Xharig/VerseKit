@@ -64,6 +64,9 @@ jobs:
 
       - name: Checks
         run: |
+          # Every failing command ends the step, not only the last one.
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo clippy --release --workspace --locked -- -D warnings
           cargo test --locked -p versekit-gamedata --test no_key
           cargo test --locked -p versekit-app
