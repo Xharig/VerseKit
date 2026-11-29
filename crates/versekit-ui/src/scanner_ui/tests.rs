@@ -372,6 +372,37 @@ fn the_settings_of_the_scanner_go_to_the_file_under_their_names_and_come_back() 
     assert_eq!(ScannerState::with_files(&paths).search_frame, None);
 }
 
+/// Settings as a report gave them: a frame drawn in the middle of the window, and a place of the pill found before
+/// it, low on the left, outside the frame. The model of the window must stand on the area that is read.
+#[test]
+fn the_model_of_the_window_stands_in_the_frame_drawn_not_on_an_old_place_outside_it() {
+    let paths = copy("scanner-ui-rahmen-vor-alter-lage");
+    let frame = Value::Array([459, 361, 83, 36].iter().map(|n| Value::int(*n)).collect());
+    let old = Value::Array([336, 560, 104, 30].iter().map(|n| Value::int(*n)).collect());
+    assert!(paths.set_setting(signature_window::keys::FRAME, frame));
+    assert!(paths.set_setting(signature_window::keys::PLACES, Value::Object(vec![("1920x1080".into(), old)])));
+    let state = ScannerState::with_files(&paths);
+    assert_eq!(state.search_frame, Some([459, 361, 83, 36]));
+    let [x, y, w, h] = state.pill_place().expect("a place for the model");
+    let (cx, cy) = (x + w / 2, y + h / 2);
+    assert!((459..459 + 83).contains(&cx) && (361..361 + 36).contains(&cy), "the pill at {:?}", [x, y, w, h]);
+
+    // A place found inside the frame is the true one and stays.
+    let inside = Value::Array([900, 395, 120, 30].iter().map(|n| Value::int(*n)).collect());
+    assert!(paths.set_setting(signature_window::keys::PLACES, Value::Object(vec![("1920x1080".into(), inside)])));
+    assert_eq!(ScannerState::with_files(&paths).pill_place(), Some([469, 366, 63, 28]));
+    // Without a frame the place found is shown wherever it is.
+    assert!(paths.set_setting(signature_window::keys::FRAME, Value::Null));
+    assert!(paths.set_setting(
+        signature_window::keys::PLACES,
+        Value::Object(vec![(
+            "1920x1080".into(),
+            Value::Array([336, 560, 104, 30].iter().map(|n| Value::int(*n)).collect())
+        )])
+    ));
+    assert_eq!(ScannerState::with_files(&paths).pill_place(), Some([175, 519, 54, 28]));
+}
+
 #[test]
 fn one_drag_on_the_model_draws_the_search_frame_in_per_mille_of_the_window() {
     let ctx = context();

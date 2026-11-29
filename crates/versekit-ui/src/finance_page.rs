@@ -44,8 +44,9 @@ use versekit_core::paths::{Host, Paths};
 use versekit_core::stock_journal::names::{Items, Places};
 use versekit_core::stock_journal::{self, Session};
 use versekit_core::theme::Scheme;
-use versekit_core::{contract_rewards, mission_log, playtime, streamer, writeguard};
+use versekit_core::{contract_rewards, mission_log, playtime, streamer, telemetry_book, writeguard};
 
+use crate::book_view::{self, Ledger};
 use crate::layout::GAP;
 use crate::statistics_page::{
     Cell, TILE_MIN, completed_contracts, moment, notes, section, signed_money, small, table, tile, tiles,
@@ -76,6 +77,8 @@ pub struct Data {
     pub account: Account,
     /// The reading of the stock lines is switched off.
     pub journal_off: bool,
+    /// The book of the game telemetry with the bookings that explain its changes.
+    pub ledger: Ledger,
 }
 
 impl Data {
@@ -89,7 +92,13 @@ impl Data {
         let counts = finance::counts(paths);
         let (items, places) = (Items::load(paths), Places::load(paths));
         let account = account_of(&counts, &sessions, &contracts, &items, &places);
-        Data { now: now_seconds(), sessions, contracts, spans, counts, account, journal_off }
+        let book = telemetry_book::load(paths);
+        let ledger = if book.is_empty() {
+            Ledger::default()
+        } else {
+            Ledger::new(book, bookings_of(&sessions, &contracts, &items, &places))
+        };
+        Data { now: now_seconds(), sessions, contracts, spans, counts, account, journal_off, ledger }
     }
 
     /// Made-up numbers for the sample page: nothing of the user's.
@@ -175,6 +184,10 @@ impl Data {
             contract(2500, &t("s_fi_muster_auftrag_c"), None, Some(Reward { amount: 9_000, approx: false })),
         ];
         let account = account_of(&counts, &sessions, &contracts, &items, &Places::default());
+        let ledger = Ledger::new(
+            telemetry_book::sample::book(now),
+            bookings_of(&sessions, &contracts, &items, &Places::default()),
+        );
         Data {
             now,
             sessions,
@@ -183,8 +196,22 @@ impl Data {
             counts,
             account,
             journal_off: false,
+            ledger,
         }
     }
+}
+
+/// Every booking of the journal and the contracts, with the names of the goods, items and places: what explains
+/// a change of the balance of the telemetry.
+fn bookings_of(
+    sessions: &[Session],
+    contracts: &[finance::Contract],
+    items: &Items,
+    places: &Places,
+) -> Vec<Entry> {
+    let item = |class: &str, guid: &str| items.item(class, guid).name().map(str::to_string);
+    let place = |number: &str| places.place(number).name().map(str::to_string);
+    finance::bookings(sessions, contracts, &finance::Namer { item: &item, place: &place }, 0)
 }
 
 /// The account of the counts and the journal, with the names of the goods, items and places.
@@ -251,6 +278,8 @@ pub struct FinanceState {
     counting: bool,
     /// How many lines of the statement show.
     shown: usize,
+    /// How many changes of the balance of the telemetry show.
+    ledger_shown: usize,
     last_frame: Option<u64>,
     refreshed: Option<f64>,
     /// Said by the last count, taken by the window.
@@ -271,6 +300,7 @@ impl FinanceState {
             balance_error: false,
             counting: false,
             shown: STATEMENT_PAGE,
+            ledger_shown: book_view::PAGE,
             last_frame: None,
             refreshed: None,
             notice: None,
@@ -417,14 +447,14 @@ fn run(host: &Host, job: Job, first: bool, shared: &Mutex<Shared>, ctx: &egui::C
 // ---------------------------------------------------------------------------
 
 /// Money as shown: hidden in streamer mode.
-fn money(value: f64) -> String {
+pub(crate) fn money(value: f64) -> String {
     if streamer::active() {
         return streamer::placeholder();
     }
     formats::money(language::current(), value)
 }
 
-fn signed(value: f64) -> String {
+pub(crate) fn signed(value: f64) -> String {
     if streamer::active() {
         return streamer::placeholder();
     }
@@ -572,14 +602,17 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut FinanceState) {
         custom_fields(ui, scheme, state);
     }
     let chosen = custom_days(&state.from, &state.to);
-    match view(&data, state.period, chosen) {
-        Some(view) => figures(ui, scheme, &data, &view),
+    let view = view(&data, state.period, chosen);
+    match &view {
+        Some(view) => figures(ui, scheme, &data, view),
         None => {
             ui.add_space(GAP);
             let key = if state.period == Period::Session { "s_fi_keine_sitzung" } else { "s_fi_frei_leer" };
             widgets::empty_state(ui, scheme, "clock", &t(key));
         }
     }
+    let window = view.as_ref().map_or_else(book_view::everything, |v| v.window);
+    book_view::ledger_section(ui, scheme, &data.ledger, window, &mut state.ledger_shown, &booking_text);
     notes(ui, scheme, "s_fi_hinweis");
 }
 

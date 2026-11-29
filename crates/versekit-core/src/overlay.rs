@@ -239,6 +239,8 @@ pub mod keys {
     pub const EVENT_REFINERY: &str = "overlay_bei_raffinerie";
     pub const EVENT_WORKBENCH: &str = "overlay_bei_werkbank";
     pub const EVENT_CATALOG: &str = "overlay_bei_katalog";
+    /// A warning of the game telemetry opens the overlay (on without the key).
+    pub const EVENT_WARNING: &str = "overlay_bei_warnung";
     /// One switch for each part the open overlay shows (see [`super::Section`]).
     pub const SHOW_SHARD: &str = "overlay_zeige_server";
     pub const SHOW_LOCATION: &str = "overlay_zeige_ort";
@@ -251,6 +253,14 @@ pub mod keys {
     pub const SHOW_ARMISTICE: &str = "overlay_zeige_schutzzone";
     /// The balance lines of the Cartel Bank in the open overlay (off without the key).
     pub const SHOW_BANK: &str = "overlay_zeige_kartellbank";
+    /// The countdowns of the contracts that ended in this session.
+    pub const SHOW_COOLDOWNS: &str = "overlay_zeige_wartezeiten";
+    /// The balance line from the game telemetry (off without the key).
+    pub const SHOW_BALANCE: &str = "overlay_zeige_kontostand";
+    /// The warning line for hunger and thirst from the game telemetry.
+    pub const SHOW_NEEDS: &str = "overlay_zeige_hunger_durst";
+    /// The warning line for low health from the game telemetry.
+    pub const SHOW_HEALTH: &str = "overlay_zeige_gesundheit";
     /// How many contracts the game lets a player hold, for the count in the head of the bar
     /// ([`super::CONTRACTS_MAX_DEFAULT`] without the key).
     pub const CONTRACTS_MAX: &str = "overlay_auftraege_hoechstzahl";
@@ -539,12 +549,29 @@ pub fn held_inside(r: Rect, bounds: Rect) -> Rect {
 /// pixels from an edge of the screen or of the work area goes onto the nearest of them, and the window then lies
 /// wholly on the screen ([`held_inside`]). The size stays.
 pub fn snapped(r: Rect, screen: Rect, work: Rect) -> Rect {
-    let near = |at: i32, edges: [i32; 2]| {
-        edges.into_iter().filter(|edge| (edge - at).abs() <= SNAP).min_by_key(|edge| (edge - at).abs())
+    snapped_to(r, screen, work, &[])
+}
+
+/// [`snapped`] with the other windows of the program in `others` besides: an edge of `r` at most [`SNAP`] pixels from
+/// an edge of one of them that stands beside it (their spans across overlap, or lie at most [`SNAP`] apart) goes onto
+/// it too, so the windows line up edge to edge. The edges of the screen and the windows count alike, the nearest
+/// wins; the window then lies wholly on the screen.
+pub fn snapped_to(r: Rect, screen: Rect, work: Rect, others: &[Rect]) -> Rect {
+    let near = |at: i32, edges: &[i32]| {
+        edges.iter().copied().filter(|edge| (edge - at).abs() <= SNAP).min_by_key(|edge| (edge - at).abs())
     };
-    let x = near(r.x, [screen.x, work.x]).or_else(|| near(r.right(), [screen.right(), work.right()]).map(|e| e - r.w));
-    let y =
-        near(r.y, [screen.y, work.y]).or_else(|| near(r.bottom(), [screen.bottom(), work.bottom()]).map(|e| e - r.h));
+    let others: Vec<&Rect> = others.iter().filter(|o| **o != r).collect();
+    let beside: Vec<&Rect> = others.iter().copied().filter(|o| o.y - SNAP <= r.bottom() && r.y <= o.bottom() + SNAP).collect();
+    let above: Vec<&Rect> = others.iter().copied().filter(|o| o.x - SNAP <= r.right() && r.x <= o.right() + SNAP).collect();
+    let edges = |first: [i32; 2], spans: &[&Rect], start: fn(&Rect) -> i32, end: fn(&Rect) -> i32| {
+        let mut all = first.to_vec();
+        all.extend(spans.iter().flat_map(|o| [start(o), end(o)]));
+        all
+    };
+    let x = near(r.x, &edges([screen.x, work.x], &beside, |o| o.x, Rect::right))
+        .or_else(|| near(r.right(), &edges([screen.right(), work.right()], &beside, |o| o.x, Rect::right)).map(|e| e - r.w));
+    let y = near(r.y, &edges([screen.y, work.y], &above, |o| o.y, Rect::bottom))
+        .or_else(|| near(r.bottom(), &edges([screen.bottom(), work.bottom()], &above, |o| o.y, Rect::bottom)).map(|e| e - r.h));
     held_inside(Rect { x: x.unwrap_or(r.x), y: y.unwrap_or(r.y), ..r }, screen)
 }
 
@@ -758,11 +785,20 @@ pub enum Event {
     Workbench,
     /// Something is newly craftable in the game.
     Catalog,
+    /// Hunger, thirst or health fell below its threshold (from the game telemetry), once per fall.
+    Warning,
 }
 
 impl Event {
-    pub const ALL: [Event; 6] =
-        [Event::Blueprint, Event::Scanner, Event::Contract, Event::Refinery, Event::Workbench, Event::Catalog];
+    pub const ALL: [Event; 7] = [
+        Event::Blueprint,
+        Event::Scanner,
+        Event::Contract,
+        Event::Refinery,
+        Event::Workbench,
+        Event::Catalog,
+        Event::Warning,
+    ];
 
     /// The settings key of the switch.
     pub fn key(self) -> &'static str {
@@ -773,12 +809,13 @@ impl Event {
             Event::Refinery => keys::EVENT_REFINERY,
             Event::Workbench => keys::EVENT_WORKBENCH,
             Event::Catalog => keys::EVENT_CATALOG,
+            Event::Warning => keys::EVENT_WARNING,
         }
     }
 
-    /// What a missing switch means: only the blueprint opens, as in 4.12.
+    /// What a missing switch means: the blueprint opens, as in 4.12, and the warnings of the telemetry.
     pub fn default_on(self) -> bool {
-        self == Event::Blueprint
+        matches!(self, Event::Blueprint | Event::Warning)
     }
 
     fn bit(self) -> u8 {
@@ -831,10 +868,19 @@ pub enum Section {
     /// The balance of each account of the Cartel Bank, under the jobs. The lines of the open requests and of the
     /// queue, and the notice of new queue entries, do not belong to it.
     Bank,
+    /// The contracts that ended in this session and wait to be taken again, with the time left, in the bar of the
+    /// contracts.
+    Cooldowns,
+    /// The balance in aUEC from the game telemetry, in the tab "Sonstiges".
+    Balance,
+    /// The warning that hunger or thirst fell below the threshold, from the game telemetry, above the tabs.
+    Needs,
+    /// The warning that the health fell below the threshold, from the game telemetry, above the tabs.
+    Health,
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 12] = [
         Section::Shard,
         Section::Location,
         Section::Contracts,
@@ -843,11 +889,15 @@ impl Section {
         Section::Update,
         Section::Armistice,
         Section::Bank,
+        Section::Cooldowns,
+        Section::Balance,
+        Section::Needs,
+        Section::Health,
     ];
 
     /// Whether the part shows while the settings hold no switch for it.
     pub fn default_on(self) -> bool {
-        self != Section::Bank
+        !matches!(self, Section::Bank | Section::Balance)
     }
 
     /// The settings key of the switch.
@@ -861,17 +911,21 @@ impl Section {
             Section::Update => keys::SHOW_UPDATE,
             Section::Armistice => keys::SHOW_ARMISTICE,
             Section::Bank => keys::SHOW_BANK,
+            Section::Cooldowns => keys::SHOW_COOLDOWNS,
+            Section::Balance => keys::SHOW_BALANCE,
+            Section::Needs => keys::SHOW_NEEDS,
+            Section::Health => keys::SHOW_HEALTH,
         }
     }
 
-    fn bit(self) -> u8 {
+    fn bit(self) -> u16 {
         1 << (self as u8)
     }
 }
 
 /// The parts the open overlay shows: a set of [`Section`]s, the ones that are on by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sections(u8);
+pub struct Sections(u16);
 
 impl Default for Sections {
     fn default() -> Sections {
@@ -1566,6 +1620,18 @@ pub struct Settings {
     pub events: Events,
     /// What the open overlay shows besides its rows.
     pub sections: Sections,
+    /// The tabs of the overlay and the parts standing in windows of their own.
+    pub panes: crate::overlay_tabs::Panes,
+    /// The game telemetry is read (the setting of the game page), its presets and the one the overlay shows.
+    pub telemetry_on: bool,
+    pub telemetry_board: crate::telemetry::board::Board,
+    pub telemetry_tab: usize,
+    /// The small tiles of the dashboard name their value (on from the start, so a new player sees what each shows).
+    pub tile_names: bool,
+    /// The thresholds of the warnings from the telemetry and the sound of the health warning.
+    pub warnings: crate::telemetry::warnings::Limits,
+    /// The reminder to put the helmet back on.
+    pub helmet: crate::helmet::Reminder,
     /// The most contracts the game allows at a time, for the head of the bar (`3/10`).
     pub contracts_max: i64,
     /// The interface for the Stream Deck plugin runs (`streamdeck_an`, off by default).
@@ -1616,6 +1682,13 @@ impl Default for Settings {
             scanner_hint: crate::signature_window::Hint::default(),
             events: Events::default(),
             sections: Sections::default(),
+            panes: crate::overlay_tabs::Panes::default(),
+            telemetry_on: true,
+            telemetry_board: crate::telemetry::board::Board::shipped(),
+            telemetry_tab: 0,
+            tile_names: true,
+            warnings: crate::telemetry::warnings::Limits::default(),
+            helmet: crate::helmet::Reminder::default(),
             contracts_max: CONTRACTS_MAX_DEFAULT,
             streamdeck: false,
         }
@@ -1695,6 +1768,13 @@ impl Settings {
             scanner_hint: crate::signature_window::Hint::read(paths),
             events: Events::read(paths),
             sections: Sections::read(paths),
+            panes: crate::overlay_tabs::Panes::read(paths),
+            telemetry_on: crate::telemetry::enabled(paths),
+            telemetry_board: crate::telemetry::board::Board::read(paths),
+            telemetry_tab: paths.setting_int(crate::telemetry::board::SETTING_OVERLAY_TAB, 0, Some(0), None) as usize,
+            tile_names: paths.setting_bool(crate::overlay_tabs::keys::TILE_NAMES, true),
+            warnings: crate::telemetry::warnings::Limits::read(paths),
+            helmet: crate::helmet::Reminder::read(paths),
             contracts_max: paths.setting_int(
                 keys::CONTRACTS_MAX,
                 CONTRACTS_MAX_DEFAULT,
@@ -2320,6 +2400,37 @@ mod tests {
         assert_eq!(a.relative_to(10, 10), Rect::new(0, 10, 30, 40));
     }
 
+    /// Let go a few pixels beside another window of the program, a window goes edge to edge with it, by the same
+    /// distance as onto the edge of the screen; a window that does not stand beside it (its span across lies further
+    /// off) pulls nothing, and the screen still holds the window.
+    #[test]
+    fn a_window_let_go_near_another_window_snaps_onto_its_edge() {
+        let screen = Rect::new(0, 0, 1920, 1080);
+        let work = Rect::new(0, 0, 1920, 1032);
+        let overlay = Rect::new(600, 200, 400, 500);
+        let at = |x, y| snapped_to(Rect::new(x, y, 300, 200), screen, work, &[overlay]);
+        // Right of the overlay, 12 pixels off: onto its right edge; its top lines up with the overlay's too.
+        assert_eq!(at(1012, 209), Rect::new(1000, 200, 300, 200));
+        // Left of it, 16 pixels off: still; 17: it stays.
+        assert_eq!(at(600 - 300 - 16, 400), Rect::new(300, 400, 300, 200));
+        assert_eq!(at(600 - 300 - 17, 400), Rect::new(283, 400, 300, 200));
+        // Under it, a little over its foot: onto it, the left edges line up.
+        assert_eq!(at(590, 694), Rect::new(600, 700, 300, 200));
+        // Far below the overlay its left edge pulls nothing.
+        assert_eq!(at(1010, 700), Rect::new(1000, 700, 300, 200), "at its foot corner: still beside it");
+        assert_eq!(at(1010, 760), Rect::new(1010, 760, 300, 200), "no longer beside it");
+        // Half over the top left corner of the screen: onto the screen, the window beside it does not pull it off.
+        assert_eq!(snapped_to(Rect::new(-150, -90, 300, 200), screen, work, &[overlay]), Rect::new(0, 0, 300, 200));
+        // Its own place in the list does not count.
+        let me = Rect::new(1012, 500, 300, 200);
+        assert_eq!(snapped_to(me, screen, work, &[me]), me);
+        // Without other windows it is [`snapped`].
+        for x in [-12, 9, 600, 1503, 1520, 1700] {
+            let r = Rect::new(x, 13, 400, 300);
+            assert_eq!(snapped_to(r, screen, work, &[]), snapped(r, screen, work));
+        }
+    }
+
     /// Let go a few pixels before an edge of the screen or of the work area, the window goes onto it; further away
     /// it stays where it was let go, but never beyond the screen.
     #[test]
@@ -2556,11 +2667,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_blueprint_opens_by_default() {
+    fn only_the_blueprint_and_the_warnings_open_by_default() {
         let events = Events::default();
         for event in Event::ALL {
-            assert_eq!(events.contains(event), event == Event::Blueprint, "{event:?}");
+            assert_eq!(events.contains(event), matches!(event, Event::Blueprint | Event::Warning), "{event:?}");
         }
+        assert_eq!(keys::EVENT_WARNING, "overlay_bei_warnung");
         assert_eq!(Settings::default().events, events);
     }
 
@@ -2588,7 +2700,8 @@ mod tests {
         assert_eq!(Settings::read(&paths).sections, Sections::default());
         assert_eq!(Settings::default().sections, Sections::default());
         for section in Section::ALL {
-            assert_eq!(Sections::default().contains(section), section != Section::Bank, "{section:?}");
+            let off = matches!(section, Section::Bank | Section::Balance);
+            assert_eq!(Sections::default().contains(section), !off, "{section:?}");
         }
         // The bank balances come with their own switch only.
         paths.set_setting(keys::SHOW_BANK, Value::Bool(true));
@@ -2610,9 +2723,18 @@ mod tests {
             Section::Workbench,
             Section::Update,
             Section::Armistice,
+            Section::Cooldowns,
+            Section::Needs,
+            Section::Health,
         ] {
             assert!(read.contains(section), "{section:?}");
         }
+        // The countdowns of ended contracts by their own switch, on without the key.
+        assert_eq!(keys::SHOW_COOLDOWNS, "overlay_zeige_wartezeiten");
+        paths.set_setting(keys::SHOW_COOLDOWNS, Value::Bool(false));
+        let read = Settings::read(&paths).sections;
+        assert!(!read.contains(Section::Cooldowns) && read.contains(Section::Refinery) && read.contains(Section::Update));
+        paths.set_setting(keys::SHOW_COOLDOWNS, Value::Bool(true));
         // The jobs of the fabricator by their own switch, the others stay.
         paths.set_setting(keys::SHOW_WORKBENCH, Value::Bool(false));
         let read = Settings::read(&paths).sections;
@@ -2623,6 +2745,31 @@ mod tests {
         assert_eq!(Settings::read(&paths).contracts_max, 12);
         paths.set_setting(keys::CONTRACTS_MAX, Value::int(0));
         assert_eq!(Settings::read(&paths).contracts_max, CONTRACTS_MAX_RANGE.0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_lines_of_the_telemetry_each_have_their_own_switch_and_the_warnings_their_limits() {
+        let (paths, dir) = events_paths("telemetrie-zeilen");
+        assert_eq!(
+            (keys::SHOW_BALANCE, keys::SHOW_NEEDS, keys::SHOW_HEALTH),
+            ("overlay_zeige_kontostand", "overlay_zeige_hunger_durst", "overlay_zeige_gesundheit")
+        );
+        let read = Settings::read(&paths);
+        assert_eq!(read.warnings, crate::telemetry::warnings::Limits::default());
+        assert_eq!(read.warnings.needs_below, 20);
+        assert_eq!(read.warnings.health_below, 30);
+        assert!(!read.warnings.health_sound, "the sound is off from the factory");
+        assert!(!read.sections.contains(Section::Balance));
+        assert!(read.sections.contains(Section::Needs) && read.sections.contains(Section::Health));
+        paths.set_setting(keys::SHOW_BALANCE, Value::Bool(true));
+        paths.set_setting(keys::SHOW_NEEDS, Value::Bool(false));
+        let read = Settings::read(&paths).sections;
+        assert!(read.contains(Section::Balance) && !read.contains(Section::Needs) && read.contains(Section::Health));
+        paths.set_setting(keys::SHOW_HEALTH, Value::Bool(false));
+        let read = Settings::read(&paths).sections;
+        assert!(!read.contains(Section::Health) && read.contains(Section::Balance) && read.contains(Section::Cooldowns));
+        assert!(Section::ALL.len() <= 16, "the set holds sixteen bits");
         let _ = std::fs::remove_dir_all(dir);
     }
 

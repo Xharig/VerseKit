@@ -216,6 +216,7 @@ pub const KNOWN_FILES: &[&str] = &[
     "streamdeck.json",
     "streamdeck_eintraege.json",
     "streamdeck_tasten.json",
+    "telemetriebuch.json",
     "titel-original.json",
     "uebersetzung.json",
     "uebersetzung_abfragen.json",

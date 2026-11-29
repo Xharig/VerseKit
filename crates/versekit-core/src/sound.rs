@@ -83,14 +83,17 @@ pub enum Cue {
     StockUnit,
     /// A stock scan met a tile it counted already: two quick equal notes.
     Counted,
+    /// A warning of the game telemetry (low health): four notes that alternate between a high and a lower pitch.
+    Warning,
 }
 
 /// One note: its pitch in hertz (0 is a pause), its length in seconds and its loudness as a share of the full one.
 type Note = (f64, f64, f64);
 
 impl Cue {
-    /// The sounds of the scans by hotkey, in the order the settings list them.
-    pub const SCAN: [Cue; 8] = [
+    /// The sounds the settings list with a button that plays them (the scans by hotkey, then the warning), in the
+    /// order they stand there.
+    pub const SCAN: [Cue; 9] = [
         Cue::Press,
         Cue::Done,
         Cue::AlreadyThere,
@@ -99,6 +102,7 @@ impl Cue {
         Cue::StockOwn,
         Cue::StockUnit,
         Cue::Counted,
+        Cue::Warning,
     ];
 
     /// The notes of the sound.
@@ -114,6 +118,7 @@ impl Cue {
             Cue::StockOwn => &[(659.0, 0.08, 1.0), (880.0, 0.08, 1.0), (1319.0, 0.2, 1.0)],
             Cue::StockUnit => &[(523.0, 0.09, 1.0), (523.0, 0.09, 1.0), (784.0, 0.2, 1.0)],
             Cue::Counted => &[(740.0, 0.06, 0.8), (740.0, 0.06, 0.8)],
+            Cue::Warning => &[(932.0, 0.12, 1.0), (698.0, 0.12, 1.0), (932.0, 0.12, 1.0), (698.0, 0.24, 1.0)],
         }
     }
 
@@ -129,6 +134,7 @@ impl Cue {
             Cue::StockOwn => "s_ton_lager_eigen",
             Cue::StockUnit => "s_ton_lager_einheit",
             Cue::Counted => "s_ton_gezaehlt",
+            Cue::Warning => "s_ton_warnung",
         })
     }
 
@@ -425,6 +431,7 @@ mod tests {
             Cue::StockOwn,
             Cue::StockUnit,
             Cue::Counted,
+            Cue::Warning,
         ];
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {

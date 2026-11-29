@@ -28,7 +28,7 @@
 <link rel="preload" href="../assets/schrift/xharig-sans-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../assets/schrift/xharig-sans-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../assets/basis.css?v=2">
-<link rel="stylesheet" href="../assets/seite.css?v=11">
+<link rel="stylesheet" href="../assets/seite.css?v=13">
 </head>
 <body>
 
@@ -103,10 +103,13 @@
           data-en="Only three things go out on their own: the check for updates, fetches of public reference data and, once a day, the usage count without any ID, which you can switch off.">Von selbst geht nur dreierlei ins Netz: die Frage nach Updates, Abrufe öffentlicher Nachschlagedaten und einmal am Tag die Nutzungszählung ohne Kennung, die du abschalten kannst.</li>
       <li data-de="Alles andere nur auf deinen Klick: Fehlerbericht, Handle-Suche, Basetool, scmdb und Links wie Discord."
           data-en="Everything else only on your click: error report, handle search, Basetool, scmdb and links such as Discord.">Alles andere nur auf deinen Klick: Fehlerbericht, Handle-Suche, Basetool, scmdb und Links wie Discord.</li>
+      <li data-de="Die Spieltelemetrie wird nur auf deinem Rechner von 127.0.0.1 gelesen und nie gesendet."
+          data-en="The game telemetry is read from 127.0.0.1 on your computer only and never sent.">Die Spieltelemetrie wird nur auf deinem Rechner von 127.0.0.1 gelesen und nie gesendet.</li>
       <li data-de="Kein Zugriff auf den Speicher des Spiels, nichts wird ins Spiel eingeschleust."
           data-en="No access to the game's memory, nothing is injected into the game.">Kein Zugriff auf den Speicher des Spiels, nichts wird ins Spiel eingeschleust.</li>
     </ul>
     <ul class="inhalt-liste" aria-label="Abschnitte" data-en-aria-label="Sections">
+      <li><a href="#telemetrie" data-de="Spieltelemetrie" data-en="Game telemetry">Spieltelemetrie</a></li>
       <li><a href="#spiel" data-de="Spielordner" data-en="Game folder">Spielordner</a></li>
       <li><a href="#ordner" data-de="Dein Datenordner" data-en="Your data folder">Dein Datenordner</a></li>
       <li><a href="#netz" data-de="Nachschlagedaten" data-en="Reference data">Nachschlagedaten</a></li>
@@ -122,6 +125,43 @@
       <li><a href="#links" data-de="Links und Discord" data-en="Links and Discord">Links und Discord</a></li>
       <li><a href="#selbst-pruefen" data-de="Selbst prüfen" data-en="Check it yourself">Selbst prüfen</a></li>
     </ul>
+  </div>
+</section>
+
+<section class="datenweg" id="telemetrie">
+  <div class="mitte">
+    <h2 data-de="Spieltelemetrie" data-en="Game telemetry">Spieltelemetrie</h2>
+    <dl class="weg-zeilen">
+      <div class="zeile">
+        <dt data-de="Liest" data-en="Reads">Liest</dt>
+        <dd data-de="Die lokale Telemetrie, die Star Citizen auf deinem Rechner anbietet, zum Beispiel Kontostand, Gesundheit, Hunger, Durst und Tempo. VerseKit holt sie nur von 127.0.0.1, also vom eigenen PC, und nur solange „Spieltelemetrie lesen“ an ist (Spiel › Spiel). VerseKit liest nur und schreibt nichts ins Spiel."
+            data-en="The local telemetry that Star Citizen offers on your computer, for example balance, health, hunger, thirst and speed. VerseKit fetches it from 127.0.0.1 only, that is from your own PC, and only while “Spieltelemetrie lesen” (read game telemetry) is on (Game › Game). VerseKit only reads and writes nothing into the game.">Die lokale Telemetrie, die Star Citizen auf deinem Rechner anbietet, zum Beispiel Kontostand, Gesundheit, Hunger, Durst und Tempo. VerseKit holt sie nur von 127.0.0.1, also vom eigenen PC, und nur solange „Spieltelemetrie lesen“ an ist (Spiel › Spiel). VerseKit liest nur und schreibt nichts ins Spiel.</dd>
+      </div>
+      <div class="zeile">
+        <dt data-de="Schalter" data-en="Switch">Schalter</dt>
+        <dd data-de="Auf LIVE gibt es die Telemetrie ab 4.10.2 nur, wenn eine Benutzer-Umgebungsvariable (GRPC_CLIENT_SERVER_ENABLED) gesetzt ist. Das tut der Schalter in VerseKit; danach den RSI Launcher neu starten. Schaltest du die Telemetrie aus, nimmt VerseKit die Variable wieder weg."
+            data-en="On LIVE the telemetry exists from 4.10.2 only when a user environment variable (GRPC_CLIENT_SERVER_ENABLED) is set. The switch in VerseKit does that; then restart the RSI Launcher. If you turn the telemetry off, VerseKit removes the variable again.">Auf LIVE gibt es die Telemetrie ab 4.10.2 nur, wenn eine Benutzer-Umgebungsvariable (GRPC_CLIENT_SERVER_ENABLED) gesetzt ist. Das tut der Schalter in VerseKit; danach den RSI Launcher neu starten. Schaltest du die Telemetrie aus, nimmt VerseKit die Variable wieder weg.</dd>
+      </div>
+      <div class="zeile">
+        <dt data-de="Speichert" data-en="Keeps">Speichert</dt>
+        <dd data-de="Was VerseKit daraus behält (Kontoverlauf, Flugbuch, Sitzungen), liegt in der Datei telemetriebuch.json in deinem Datenordner. Löschst du sie, ist das Buch leer."
+            data-en="What VerseKit keeps from it (account history, flight log, sessions) is in the file telemetriebuch.json in your data folder. If you delete it, the book is empty.">Was VerseKit daraus behält (Kontoverlauf, Flugbuch, Sitzungen), liegt in der Datei telemetriebuch.json in deinem Datenordner. Löschst du sie, ist das Buch leer.</dd>
+      </div>
+      <div class="zeile">
+        <dt data-de="Sendet" data-en="Sends">Sendet</dt>
+        <dd data-de="Nichts. Die Werte gehen weder an uns noch an Dritte."
+            data-en="Nothing. The values go neither to us nor to third parties.">Nichts. Die Werte gehen weder an uns noch an Dritte.</dd>
+      </div>
+      <div class="zeile nie">
+        <dt data-de="Nie" data-en="Never">Nie</dt>
+        <dd data-de="Kein Upload, kein Zugriff auf den Speicher des Spiels, kein eingeschleuster Code."
+            data-en="No upload, no access to the game's memory, no injected code.">Kein Upload, kein Zugriff auf den Speicher des Spiels, kein eingeschleuster Code.</dd>
+      </div>
+    </dl>
+    <p class="code-links"><span class="titel" data-de="Im Quellcode:" data-en="In the source code:">Im Quellcode:</span>
+      <a class="raus" href="https://github.com/Xharig/VerseKit/blob/main/crates/versekit-core/src/telemetry/variable.rs">telemetry/variable.rs</a>
+      <a class="raus" href="https://github.com/Xharig/VerseKit/blob/main/crates/versekit-core/src/telemetry/http2.rs">telemetry/http2.rs</a>
+    </p>
   </div>
 </section>
 
@@ -655,7 +695,7 @@
   </div>
 </footer>
 
-<script src="../assets/seite.js?v=13"></script>
+<script src="../assets/seite.js?v=15"></script>
 <script src="../assets/besuch.js?v=1"></script>
 
 </body>

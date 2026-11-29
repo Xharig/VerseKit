@@ -76,7 +76,68 @@ pub const STATE_FIELDS: &[&str] = &[
     FIELD_STATUS,
     FIELD_SHIP,
     FIELD_HEALTH,
+    FIELD_TELEMETRY,
+    FIELD_SHIELD,
 ];
+
+/// The field of the state with the kind of shield of the ship the player sits in: `"bubble"`, `"quadrant"`, or
+/// `null` where the telemetry names no ship or the game data do not know it.
+pub const FIELD_SHIELD: &str = "schild_art";
+
+/// How the shield of a ship covers it (`SCItemShieldEmitterParams.FaceType` of the shield controller in its loadout).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShieldKind {
+    /// One shield all around: nothing to move to the front or the back.
+    Bubble,
+    /// Faces that can be strengthened one by one.
+    Quadrant,
+}
+
+impl ShieldKind {
+    /// The word in the ships file of the game data and in the state.
+    pub fn id(self) -> &'static str {
+        match self {
+            ShieldKind::Bubble => "bubble",
+            ShieldKind::Quadrant => "quadrant",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<ShieldKind> {
+        [ShieldKind::Bubble, ShieldKind::Quadrant].into_iter().find(|k| k.id().eq_ignore_ascii_case(id))
+    }
+}
+
+/// The kinds of shield of the ships file of the game data (`erkul_slots::GAME_SHIPS_FILE`, `werte.schild`), by the
+/// class name of the ship in lower case; empty for a missing file or one of another format.
+pub fn shield_kinds_in(path: &str) -> std::collections::HashMap<String, ShieldKind> {
+    use crate::jsonio::Value as J;
+    let root = crate::ships::stored(path, crate::ships::ERKUL_FILE_FORMAT);
+    let mut kinds = std::collections::HashMap::new();
+    let Some(J::Object(ships)) = crate::hangar::get(&root, "schiffe") else { return kinds };
+    for (_, ship) in ships {
+        let Some(ship) = ship.as_object() else { continue };
+        let class = crate::hangar::text(ship, "id");
+        let kind = crate::hangar::get(ship, "werte")
+            .and_then(J::as_object)
+            .and_then(|values| crate::hangar::get(values, "schild"))
+            .and_then(J::as_str)
+            .and_then(ShieldKind::from_id);
+        if let (false, Some(kind)) = (class.is_empty(), kind) {
+            kinds.insert(class.to_ascii_lowercase(), kind);
+        }
+    }
+    kinds
+}
+
+/// The field [`FIELD_SHIELD`] for a kind.
+pub fn shield_value(kind: Option<ShieldKind>) -> Value {
+    kind.map_or(Value::Null, |k| json!(k.id()))
+}
+
+/// The kind of shield a state carries.
+pub fn shield_of(state: &State) -> Option<ShieldKind> {
+    ShieldKind::from_id(state.get(FIELD_SHIELD)?.as_str()?)
+}
 
 /// The field of the state with the health of the player from the telemetry of the game (Star Citizen 5.0,
 /// `ActorVitals.health`): `{"aktuell": n, "max": n}`, or `null` without it.
@@ -92,6 +153,240 @@ pub fn health_of(state: &State) -> Option<u8> {
     let field = state.get(FIELD_HEALTH)?;
     let (current, max) = (field["aktuell"].as_f64()?, field["max"].as_f64()?);
     (max > 0.0).then(|| (current / max * 100.0).clamp(0.0, 100.0).round() as u8)
+}
+
+/// The field of the state with every value of the game telemetry the game sends right now, by its key of the
+/// catalogue (`telemetry::catalog`): `{"<key>": {"wert": "98 %", "kurz": "98 %", "anteil": 0.98}}`, `anteil` only
+/// for shares; `null` while no telemetry comes.
+pub const FIELD_TELEMETRY: &str = "telemetrie";
+
+/// The setting of a key "Telemetriewert": the key of the value it shows.
+pub const SETTING_VALUE: &str = "wert";
+/// The setting of a dial "Telemetriewert": the keys of the values it turns through.
+pub const SETTING_VALUES: &str = "werte";
+/// The setting of a dial "Telemetriewert": the place of the value it shows in its list.
+pub const SETTING_AT: &str = "stelle";
+
+/// The values a key "Telemetriewert" shows first, in this order: what a player looks at most.
+pub const SUGGESTED_KEYS: &[&str] =
+    &["gesundheit", "sauerstoff", "hunger", "durst", "konto", "wasserstoff", "quantum", "schilde"];
+/// The values a new dial "Telemetriewert" turns through.
+pub const SUGGESTED_DIAL: &[&str] = &["tempo", "radarhoehe", "wasserstoff", "quantum", "zustand", "schilde"];
+
+/// The field [`FIELD_TELEMETRY`] for the values of `state` at `now`, written in `lang`; `limits` colour the supplies
+/// (`stufe`: `akzent`, `gelb`, `orange`, `rot`), and a value with a good middle carries its colour scale
+/// (`skala`: `{"stelle": 0.5, "stufen": [[0.0, "rot"], [0.5, "gruen"], [1.0, "rot"]]}`).
+pub fn telemetry_value(
+    state: &crate::telemetry::State,
+    now: std::time::Instant,
+    lang: crate::language::Lang,
+    limits: &crate::telemetry::warnings::Limits,
+) -> Value {
+    if state.messages() == 0 {
+        return Value::Null;
+    }
+    let mut map = serde_json::Map::new();
+    for entry in crate::telemetry::catalog::CATALOG {
+        let Some(reading) = state.read(entry, now) else { continue };
+        map.insert(entry.key.to_string(), telemetry_field(entry, &reading, lang, limits));
+    }
+    Value::Object(map)
+}
+
+/// The field of one value in [`telemetry_value`]: the reading written long and short, its share, its switch, the
+/// level of a supply or the colour scale, and the direction of a heading.
+pub fn telemetry_field(
+    entry: &crate::telemetry::catalog::Entry,
+    reading: &crate::telemetry::catalog::Reading,
+    lang: crate::language::Lang,
+    limits: &crate::telemetry::warnings::Limits,
+) -> Value {
+    use crate::telemetry::catalog::{self, Reading, Unit};
+    use crate::telemetry::look::{self, Gauge};
+    let share = match (entry.unit, reading) {
+        (Unit::Share, Reading::Number(v)) => json!(v.clamp(0.0, 1.0)),
+        _ => Value::Null,
+    };
+    let on = match reading {
+        Reading::Flag(on) => json!(on),
+        _ => Value::Null,
+    };
+    let (level, scale) = match look::gauge(entry, reading, limits) {
+        Some(Gauge::Fill { tone, .. }) => (json!(tone.saved()), Value::Null),
+        Some(Gauge::Range { at, scale }) => {
+            let stops: Vec<Value> = scale.places().into_iter().map(|(p, t)| json!([p, t.saved()])).collect();
+            (Value::Null, json!({"stelle": at, "stufen": stops}))
+        }
+        None => (Value::Null, Value::Null),
+    };
+    // A heading carries its direction, for the line under the degrees.
+    let direction = match (entry.key, reading) {
+        ("kurs" | "kompass", Reading::Number(heading)) => {
+            json!(crate::language::t_in(lang, crate::telemetry::compass::direction_key(*heading)))
+        }
+        _ => Value::Null,
+    };
+    json!({
+        "wert": catalog::shown_in(lang, entry, reading),
+        "kurz": catalog::short_in(lang, entry, reading),
+        "anteil": share,
+        "an": on,
+        "stufe": level,
+        "skala": scale,
+        "richtung": direction,
+    })
+}
+
+/// The value `key` of the telemetry a state carries: its short text, and its share where it is one.
+pub fn telemetry_of(state: &State, key: &str) -> Option<(String, Option<f64>)> {
+    let field = state.get(FIELD_TELEMETRY)?.get(key)?;
+    Some((field["kurz"].as_str()?.to_string(), field["anteil"].as_f64()))
+}
+
+/// The direction of a heading `key` of the telemetry a state carries (`NW`), for the line of a dial.
+pub fn telemetry_direction(state: &State, key: &str) -> Option<String> {
+    Some(state.get(FIELD_TELEMETRY)?.get(key)?.get("richtung")?.as_str()?.to_string())
+}
+
+/// How the ring or bar of the value `key` looks: the tone of a supply's level, or the colour scale of a value with
+/// a good middle.
+pub fn telemetry_gauge(state: &State, key: &str) -> Option<TelemetryGauge> {
+    use crate::telemetry::look::Tone;
+    let field = state.get(FIELD_TELEMETRY)?.get(key)?;
+    if let Some(scale) = field.get("skala").filter(|s| !s.is_null()) {
+        let at = scale["stelle"].as_f64()? as f32;
+        let stops = scale["stufen"]
+            .as_array()?
+            .iter()
+            .filter_map(|stop| Some((stop.get(0)?.as_f64()? as f32, Tone::of(stop.get(1)?.as_str()?)?)))
+            .collect::<Vec<_>>();
+        return (!stops.is_empty()).then_some(TelemetryGauge::Scale { at, stops });
+    }
+    let tone = Tone::of(field.get("stufe")?.as_str()?)?;
+    Some(TelemetryGauge::Level(tone))
+}
+
+/// The look of a value of the telemetry on the Stream Deck, as [`telemetry_gauge`] reads it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TelemetryGauge {
+    /// A supply at this level.
+    Level(crate::telemetry::look::Tone),
+    /// The value at `at` (0 to 1) on a scale with these stops (place, tone).
+    Scale { at: f32, stops: Vec<(f32, crate::telemetry::look::Tone)> },
+}
+
+/// Whether the switch `key` of the telemetry a state carries is on; `None` without it or for a value that is no
+/// switch.
+pub fn telemetry_on(state: &State, key: &str) -> Option<bool> {
+    state.get(FIELD_TELEMETRY)?.get(key)?["an"].as_bool()
+}
+
+/// The keys a dial "Telemetriewert" turns through, from its settings: the list the player chose, only keys of the
+/// catalogue, each once; the suggested list where none is chosen.
+pub fn dial_values(settings: &Value) -> Vec<String> {
+    dial_values_on(settings, None)
+}
+
+/// [`dial_values`] of a dial on the page `page` of a shipped profile (its name): without a list of the player, the
+/// list of that page ([`page_dial_values`]); the suggested list where the page has none or is not known.
+pub fn dial_values_on(settings: &Value, page: Option<&str>) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    if let Some(list) = settings.get(SETTING_VALUES).and_then(Value::as_array) {
+        for key in list.iter().filter_map(Value::as_str) {
+            if crate::telemetry::catalog::entry(key).is_some() && !keys.iter().any(|k| k == key) {
+                keys.push(key.to_string());
+            }
+        }
+    }
+    if keys.is_empty() {
+        let factory = page.and_then(page_dial_values).unwrap_or(SUGGESTED_DIAL);
+        keys = factory.iter().map(|k| k.to_string()).collect();
+    }
+    keys
+}
+
+/// [`dial_values_on`] as the dial turns through it with the telemetry of `state`: a list of the factory leaves out the
+/// values the game does not send while it sends others of the list (the health and the shields of a ship in LIVE
+/// 4.10.3); the list of the player stays whole, and so does a list of which nothing comes.
+pub fn dial_values_shown(settings: &Value, page: Option<&str>, state: Option<&State>) -> Vec<String> {
+    let keys = dial_values_on(settings, page);
+    let own = settings.get(SETTING_VALUES).and_then(Value::as_array).is_some_and(|list| {
+        list.iter().filter_map(Value::as_str).any(|k| crate::telemetry::catalog::entry(k).is_some())
+    });
+    let Some(sent) = state.and_then(|s| s.get(FIELD_TELEMETRY)).filter(|_| !own) else { return keys };
+    let there: Vec<String> = keys.iter().filter(|k| sent.get(k.as_str()).is_some()).cloned().collect();
+    if there.is_empty() { keys } else { there }
+}
+
+/// The lists a dial "Telemetriewert" turns through on the pages of the shipped profiles, by the names of the pages
+/// (German, English; a page whose name begins with one is that page). What the telemetry gives for the work of the
+/// page: flight the speed, the fuel, the shields, the hull and the compass; a fight the shields, the hull, the weapons ready and
+/// the countermeasures; mining and salvage (the stream has no values of the laser or the beam) the hull and shields
+/// under the strain of the work, the height over the ground and the speed for the slow work close to it, the fuel for
+/// the long way home; on foot what keeps the player alive; a ground vehicle the speed, the hull, the shields and the
+/// heading; a turret the shields, the hull, the weapons ready and the countermeasures.
+pub const PAGE_DIAL_VALUES: &[(&[&str], &[&str])] = &[
+    (&["Flug", "Flight"], &["tempo", "wasserstoff", "quantum", "schilde", "zustand", "kompass"]),
+    (&["Dogfight"], &["schilde", "zustand", "waffen_bereit", "taeuschkoerper", "stoerer", "tempo"]),
+    (&["Bergbau", "Mining"], &["zustand", "schilde", "radarhoehe", "tempo", "wasserstoff", "quantum"]),
+    (&["Bergung", "Salvage"], &["zustand", "schilde", "radarhoehe", "tempo", "wasserstoff", "quantum"]),
+    (
+        &["Zu Fuß", "On Foot"],
+        &["gesundheit", "sauerstoff", "hunger", "durst", "koerpertemperatur", "aussentemperatur", "strahlung"],
+    ),
+    (&["Fahrzeug", "Vehicle"], &["tempo", "zustand", "schilde", "kurs"]),
+    (&["Geschütz", "Turret"], &["schilde", "zustand", "waffen_bereit", "taeuschkoerper", "stoerer"]),
+];
+
+/// The list of [`PAGE_DIAL_VALUES`] of the page with this name; `None` for a page without one (start, emotes, info).
+pub fn page_dial_values(page: &str) -> Option<&'static [&'static str]> {
+    let page = page.trim();
+    PAGE_DIAL_VALUES.iter().find(|(names, _)| names.iter().any(|n| page.starts_with(n))).map(|(_, values)| *values)
+}
+
+/// The setting of a game action dial: which value of the telemetry it shows in place of its symbol. Missing or
+/// [`SHOWN_AUTO`]: the value that belongs to its game action ([`auto_value`]); [`SHOWN_NONE`]: none; otherwise the
+/// key of a value of the catalogue.
+pub const SETTING_SHOWN: &str = "anzeige";
+pub const SHOWN_AUTO: &str = "automatisch";
+pub const SHOWN_NONE: &str = "keiner";
+
+/// The value of the telemetry that belongs to a game action of a dial (also as `actionmap.action`): what the turn
+/// changes or watches. `None` where the stream has no value for it (lasers, targets, missiles, the camera …).
+pub fn auto_value(action: &str) -> Option<&'static str> {
+    let plain = action.split_once('.').map_or(action, |(_, plain)| plain);
+    let starts = |prefix: &str| plain.starts_with(prefix);
+    if starts("v_ifcs_speed_limiter_") {
+        Some("tempo")
+    } else if starts("v_engineering_assignment_shields_") || moves_shield_faces(plain) {
+        Some("schilde")
+    } else if starts("v_engineering_assignment_engine_") {
+        Some("strom_triebwerke")
+    } else if starts("v_engineering_assignment_weapons_") {
+        Some("strom_waffen")
+    } else if starts("v_cooler_throttle_") {
+        Some("strom_kuehler")
+    } else {
+        None
+    }
+}
+
+/// The value a game action dial shows, from its settings ([`SETTING_SHOWN`]) and its game actions.
+pub fn shown_value(settings: &Value, actions: &[String]) -> Option<String> {
+    match settings.get(SETTING_SHOWN).and_then(Value::as_str).unwrap_or(SHOWN_AUTO) {
+        SHOWN_AUTO => actions.iter().find_map(|a| auto_value(a)).map(String::from),
+        SHOWN_NONE => None,
+        key => crate::telemetry::catalog::entry(key).map(|e| e.key.to_string()),
+    }
+}
+
+/// The place in a list of `count` values after turning `ticks` from `at` (around at both ends).
+pub fn turned(at: usize, ticks: i64, count: usize) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let count = count as i64;
+    ((at as i64 % count + ticks % count + count) % count) as usize
 }
 
 /// The short names of the game actions on the keys of the profiles, `[de, en]` by action.
@@ -212,6 +507,13 @@ pub fn version_word(version: &str) -> String {
 pub fn needs_weapon(action: &str) -> bool {
     let plain = action.split_once('.').map_or(action, |(_, plain)| plain);
     plain.starts_with("emote_cs_")
+}
+
+/// Does the game action `action` (also as `actionmap.action`) move the strength between the faces of the shield
+/// (raise one face, reset all)? On a ship with a bubble shield it does nothing.
+pub fn moves_shield_faces(action: &str) -> bool {
+    let plain = action.split_once('.').map_or(action, |(_, plain)| plain);
+    plain.starts_with("v_shield_raise_level_") || plain == "v_shield_reset_level"
 }
 
 /// The game actions that are dangerous by themselves (eject, emergency exit, self destruct, all power off): a key
@@ -786,10 +1088,16 @@ pub enum Action {
     Health,
     /// A key that shows the version of VerseKit the plugin came with; also without VerseKit, a press does nothing.
     Version,
+    /// A key that shows one value of the game telemetry the player chose, or a dial that turns through a list of
+    /// them; a press does nothing.
+    Telemetry,
+    /// A key that switches the deck to another page of the profile it stands in (`seite_nr`, counted from 0), also
+    /// without VerseKit; drawn by the plugin, so it takes the colours the player chose.
+    PageSwitch,
 }
 
 impl Action {
-    pub const ALL: [Action; 24] = [
+    pub const ALL: [Action; 26] = [
         Action::Overlay,
         Action::Main,
         Action::RefineryScan,
@@ -814,6 +1122,8 @@ impl Action {
         Action::Ship,
         Action::Health,
         Action::Version,
+        Action::Telemetry,
+        Action::PageSwitch,
     ];
 
     /// The id in the commands and in the manifest.
@@ -843,6 +1153,8 @@ impl Action {
             Action::Ship => "schiff",
             Action::Health => "gesundheit",
             Action::Version => "version",
+            Action::Telemetry => "telemetriewert",
+            Action::PageSwitch => "seitenwechsel",
         }
     }
 
@@ -887,6 +1199,8 @@ impl Action {
             Action::Ship => "rocket",
             Action::Health => "heart-pulse",
             Action::Version => "info",
+            Action::Telemetry => "gauge",
+            Action::PageSwitch => "arrow-right-left",
         }
     }
 
@@ -969,8 +1283,8 @@ pub fn page_allowed(page: &str) -> bool {
 
 // ------------------------------------------------------------ page of the device
 
-/// Setting: the plugin switches the page of the device when the game log says the player left the seat (on unless
-/// the player switches it off).
+/// Setting: the plugin switches the page of the device when the player takes or leaves a seat (game telemetry), or
+/// leaves the seat of the pilot (game log without telemetry); on unless the player switches it off.
 pub const SETTING_AUTO_PAGE: &str = "streamdeck_seite_auto";
 /// The field of the state that asks the plugin for a page of the device: `{"nr": n, "seite": id}`, `nr` going up
 /// with every wish, so the plugin switches once per wish and never again for the same one.
@@ -980,15 +1294,26 @@ pub const FIELD_DEVICE_PAGE: &str = "geraeteseite";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DevicePage {
     OnFoot,
+    Flight,
+    Turret,
+    Vehicle,
+    /// The page the device showed before the plugin last switched it by itself; the page on foot where that is not
+    /// known.
+    Back,
 }
 
 impl DevicePage {
-    pub const ALL: [DevicePage; 1] = [DevicePage::OnFoot];
+    pub const ALL: [DevicePage; 5] =
+        [DevicePage::OnFoot, DevicePage::Flight, DevicePage::Turret, DevicePage::Vehicle, DevicePage::Back];
 
     /// The word in the state.
     pub fn id(self) -> &'static str {
         match self {
             DevicePage::OnFoot => "zu_fuss",
+            DevicePage::Flight => "flug",
+            DevicePage::Turret => "geschuetz",
+            DevicePage::Vehicle => "fahrzeug",
+            DevicePage::Back => "zurueck",
         }
     }
 
@@ -997,16 +1322,114 @@ impl DevicePage {
     }
 
     /// The names the page has in the shipped profiles, German and English. A page whose name begins with one of
-    /// them is this page (`Zu Fuß 1` on a device with several pages of one kind).
+    /// them is this page (`Zu Fuß 1` on a device with several pages of one kind). [`DevicePage::Back`] has none.
     pub fn names(self) -> &'static [&'static str] {
         match self {
             DevicePage::OnFoot => &["Zu Fuß", "On Foot"],
+            DevicePage::Flight => &["Flug", "Flight"],
+            DevicePage::Turret => &["Geschütz", "Turret"],
+            DevicePage::Vehicle => &["Fahrzeug", "Vehicle"],
+            DevicePage::Back => &[],
         }
     }
 
     /// The number of the first page of this kind among the names of the pages of a profile, in their order.
     pub fn number_in(self, pages: &[String]) -> Option<usize> {
         pages.iter().position(|name| self.names().iter().any(|n| name.trim().starts_with(n)))
+    }
+}
+
+/// Where the player sits, as the game telemetry tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seat {
+    /// On foot or in EVA, or seated without a vehicle (a chair).
+    None,
+    /// A seat of a ship that is not a gunner's seat (pilot, copilot, crew).
+    Ship,
+    /// A seat of a ground vehicle.
+    Ground,
+    /// A gunner's seat (`crew_role` gunner).
+    Gunner,
+}
+
+impl Seat {
+    /// The seat at `now`; `None` while the telemetry tells no way of moving (no stream, or no actor values).
+    pub fn of(state: &crate::telemetry::State, now: std::time::Instant) -> Option<Seat> {
+        use crate::telemetry::catalog::Reading;
+        let choice = |key: &str| match state.read_key(key, now) {
+            Some(Reading::Choice(name)) => Some(name),
+            _ => None,
+        };
+        let moving = choice("fortbewegung")?;
+        if moving != "tm_c_sitzend" {
+            return Some(Seat::None);
+        }
+        // The game gives a remote turret seat or a torpedo console the role crew, not gunner: the name of the seat
+        // tells it too.
+        let seat_name = match state.read_key("sitz", now) {
+            Some(Reading::Text(name)) => name.to_ascii_lowercase(),
+            _ => String::new(),
+        };
+        let weapon_seat = ["gunner", "turret", "torpedo"].iter().any(|word| seat_name.contains(word));
+        if choice("rolle") == Some("tm_c_schuetze") || weapon_seat {
+            return Some(Seat::Gunner);
+        }
+        if !state.has_group(3, now) {
+            return Some(Seat::None);
+        }
+        Some(if choice("schiff_art") == Some("tm_c_bodenfahrzeug") { Seat::Ground } else { Seat::Ship })
+    }
+
+    /// The page for taking this seat; `None` for no seat.
+    pub fn page(self) -> Option<DevicePage> {
+        match self {
+            Seat::None => None,
+            Seat::Ship => Some(DevicePage::Flight),
+            Seat::Ground => Some(DevicePage::Vehicle),
+            Seat::Gunner => Some(DevicePage::Turret),
+        }
+    }
+}
+
+/// How long a new seat must stay before it counts: the stream changes its values one by one while the player sits
+/// down, gets up or dies.
+pub const SEAT_STEADY: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// Follows the seat of the player and tells the page of the device to switch to when it changed: the page of the new
+/// seat, or [`DevicePage::Back`] when the player left the seats. The first seat seen only sets where it stands, so a
+/// new start of VerseKit or of the stream switches nothing.
+#[derive(Clone, Debug, Default)]
+pub struct SeatWatch {
+    held: Option<Seat>,
+    coming: Option<(Seat, std::time::Instant)>,
+}
+
+impl SeatWatch {
+    /// The seat at `now` (`None` without telemetry, which changes nothing); the page to switch to, once per change.
+    pub fn step(&mut self, seat: Option<Seat>, now: std::time::Instant) -> Option<DevicePage> {
+        let seat = seat?;
+        if self.held == Some(seat) {
+            self.coming = None;
+            return None;
+        }
+        let since = match self.coming {
+            Some((coming, since)) if coming == seat => since,
+            _ => {
+                self.coming = Some((seat, now));
+                now
+            }
+        };
+        if now.saturating_duration_since(since) < SEAT_STEADY {
+            return None;
+        }
+        let before = self.held.replace(seat);
+        self.coming = None;
+        let before = before?;
+        match seat.page() {
+            Some(page) => Some(page),
+            None if before != Seat::None => Some(DevicePage::Back),
+            None => None,
+        }
     }
 }
 
@@ -1577,6 +2000,204 @@ mod tests {
         let mk2 = names(&["Pages", "Start 1", "Flight 3", "On Foot 1", "On Foot 2", "Vehicle 1"]);
         assert_eq!(DevicePage::OnFoot.number_in(&mk2), Some(3), "the first of several");
         assert_eq!(DevicePage::OnFoot.number_in(&names(&["Start", "Flug"])), None);
+        assert_eq!(DevicePage::Flight.number_in(&plus_xl), Some(4));
+        assert_eq!(DevicePage::Vehicle.number_in(&mk2), Some(5));
+        let turret = names(&["Emotes 3", "Geschütz 1", "Geschütz 2", "Turret 1"]);
+        assert_eq!(DevicePage::Turret.number_in(&turret), Some(1));
+        assert_eq!(DevicePage::Back.number_in(&plus_xl), None, "the page before has no name");
+    }
+
+    fn state_of(messages: Vec<Vec<u8>>, now: std::time::Instant) -> crate::telemetry::State {
+        let mut state = crate::telemetry::State::default();
+        for message in messages {
+            state.take(&message, now);
+        }
+        state
+    }
+
+    /// The seat from the samples of the stream: the pilot seat of a fighter (as the game sent it), on foot, a crash,
+    /// and the made-up gunner, ground vehicle and chair.
+    #[test]
+    fn the_seat_is_read_from_the_telemetry() {
+        use crate::telemetry::sample;
+        let now = std::time::Instant::now();
+        let seat = |messages| Seat::of(&state_of(messages, now), now);
+        assert_eq!(seat(sample::flying()), Some(Seat::Ship));
+        assert_eq!(seat(sample::on_foot()), Some(Seat::None));
+        assert_eq!(seat(sample::crash()), Some(Seat::None));
+        assert_eq!(seat(sample::seated(2, 1)), Some(Seat::Gunner));
+        assert_eq!(seat(sample::seated(1, 2)), Some(Seat::Ground));
+        assert_eq!(seat(sample::seated(0, 1)), Some(Seat::Ship), "a seat without a role in a ship");
+        assert_eq!(seat(sample::seated(0, 0)), Some(Seat::None), "a chair: seated without a vehicle");
+        // The seats of the Constellation Mk V as LIVE 4.10.3 sent them: the turret seats with the role crew.
+        for (name, role, wanted) in [
+            ("RSI_Constellation_Mk5_Gunner_SeatDashboard_100000000009", 3, Seat::Gunner),
+            ("RSI_Perseus_Torpedo_Console_940910290160", 3, Seat::Gunner),
+            ("RSI_Constellation_Mk5_Gunner_Right_SeatDashboard_100000000010", 3, Seat::Gunner),
+            ("RSI_Constellation_Mk5_CoPilot_SeatDashboard_100000000011", 1, Seat::Ship),
+            ("ANVL_Lightning_F8_SCItem_Seat_Pilot_100000000006", 1, Seat::Ship),
+            ("SOME_TURRET_SEAT_100000000012", 3, Seat::Gunner),
+        ] {
+            assert_eq!(seat(sample::seated_in(name, role, 1)), Some(wanted), "{name}");
+        }
+        assert_eq!(seat(sample::seated_in("SEAT_100000000013", 3, 1)), Some(Seat::Ship), "crew elsewhere: the ship");
+        assert_eq!(Seat::of(&crate::telemetry::State::default(), now), None, "no stream");
+        let late = now + crate::telemetry::FRESH + std::time::Duration::from_millis(1);
+        assert_eq!(Seat::of(&state_of(sample::flying(), now), late), None, "old values tell nothing");
+        assert_eq!(Seat::Ship.page(), Some(DevicePage::Flight));
+        assert_eq!(Seat::Gunner.page(), Some(DevicePage::Turret));
+        assert_eq!(Seat::Ground.page(), Some(DevicePage::Vehicle));
+        assert_eq!(Seat::None.page(), None);
+    }
+
+    /// The kinds of shield come from the ships file of the game data, by class name in any case; a ship without one,
+    /// an unknown word and a file of another format give none.
+    #[test]
+    fn the_kind_of_shield_is_read_from_the_ships_file_and_goes_into_the_state() {
+        let folder = std::env::temp_dir().join(format!("versekit-schild-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let file = folder.join("spiel-schiffe.json");
+        let format = crate::ships::ERKUL_FILE_FORMAT;
+        let ships = format!(
+            r#"{{"format": {format}, "werte_stand": 5, "schiffe": {{
+            "rsimeteor": {{"id": "RSI_Meteor", "werte": {{"schild": "bubble"}}}},
+            "anvlhornetf7cmk2": {{"id": "ANVL_Hornet_F7C_Mk2", "werte": {{"scm": 220.0, "schild": "Quadrant"}}}},
+            "argomole": {{"id": "ARGO_MOLE", "werte": {{"fracht": 32.0}}}},
+            "odd": {{"id": "ODD_Ship", "werte": {{"schild": "ring"}}}}}}}}"#
+        );
+        std::fs::write(&file, ships).expect("write");
+        let kinds = shield_kinds_in(&file.to_string_lossy());
+        assert_eq!(kinds.get("rsi_meteor"), Some(&ShieldKind::Bubble));
+        assert_eq!(kinds.get("anvl_hornet_f7c_mk2"), Some(&ShieldKind::Quadrant), "any case");
+        assert_eq!(kinds.len(), 2, "no kind for a ship without one or with an unknown word: {kinds:?}");
+        std::fs::write(&file, r#"{"format": 1, "schiffe": {"a": {"id": "A", "werte": {"schild": "bubble"}}}}"#).expect("write");
+        assert!(shield_kinds_in(&file.to_string_lossy()).is_empty(), "another format");
+        let _ = std::fs::remove_dir_all(&folder);
+        let state = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_SHIELD: shield_value(Some(ShieldKind::Bubble))}).to_string());
+        assert_eq!(shield_of(&state.expect("state")), Some(ShieldKind::Bubble));
+        let state = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_SHIELD: shield_value(None)}).to_string());
+        assert_eq!(shield_of(&state.expect("state")), None);
+    }
+
+    /// In LIVE 4.10.3 the factory list of the page Flug leaves out the health and the shields the game does not send;
+    /// with the values of 5.0 it is whole, and so is the list of the player and a list of which nothing comes.
+    #[test]
+    fn the_factory_list_of_a_dial_leaves_out_what_the_game_does_not_send() {
+        use crate::telemetry::sample;
+        let now = std::time::Instant::now();
+        let state_with = |messages: Vec<Vec<u8>>| {
+            let limits = crate::telemetry::warnings::Limits::default();
+            let values = telemetry_value(&state_of(messages, now), now, crate::language::Lang::De, &limits);
+            State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_TELEMETRY: values}).to_string()).expect("state")
+        };
+        let live = state_with(sample::flying_live());
+        assert!(live.get(FIELD_TELEMETRY).and_then(|t| t.get("zustand")).is_none(), "no health of 0 % in the state");
+        assert_eq!(dial_values_shown(&json!({}), Some("Flug"), Some(&live)), ["tempo", "wasserstoff", "kompass"], "no quantum either");
+        let ptu = state_with(sample::flying());
+        assert_eq!(dial_values_shown(&json!({}), Some("Flug"), Some(&ptu)), page_dial_values("Flug").unwrap_or_default());
+        let own = json!({"werte": ["zustand", "tempo"]});
+        assert_eq!(dial_values_shown(&own, Some("Flug"), Some(&live)), ["zustand", "tempo"], "the list of the player");
+        let on_foot = state_with(sample::on_foot());
+        assert_eq!(
+            dial_values_shown(&json!({}), Some("Bergung"), Some(&on_foot)),
+            page_dial_values("Bergung").unwrap_or_default(),
+            "nothing of the list comes: the list stays"
+        );
+        assert_eq!(dial_values_shown(&json!({}), Some("Flug"), None), page_dial_values("Flug").unwrap_or_default());
+    }
+
+    /// Each page of the profiles that has a list names only values of the catalogue, each once; a dial without a list
+    /// of its own takes the list of its page, and the suggested one elsewhere.
+    #[test]
+    fn the_pages_bring_their_lists_for_the_telemetry_dial() {
+        for (names, values) in PAGE_DIAL_VALUES {
+            for value in *values {
+                assert!(crate::telemetry::catalog::entry(value).is_some(), "{names:?}: {value}");
+            }
+            let mut unique = values.to_vec();
+            unique.dedup();
+            assert_eq!(unique.len(), values.len(), "{names:?}");
+        }
+        assert_eq!(
+            page_dial_values("Flug"),
+            Some(&["tempo", "wasserstoff", "quantum", "schilde", "zustand", "kompass"][..])
+        );
+        assert_eq!(page_dial_values("Flight 2"), page_dial_values("Flug"), "English and numbered");
+        assert!(page_dial_values("Zu Fuß 1").is_some_and(|v| v.contains(&"sauerstoff")));
+        assert_eq!(page_dial_values("Info"), None);
+        assert_eq!(dial_values_on(&json!({}), Some("Bergbau")), page_dial_values("Bergbau").unwrap_or_default());
+        assert_eq!(dial_values_on(&json!({"werte": ["konto"]}), Some("Bergbau")), ["konto"], "the list of the player wins");
+        assert_eq!(dial_values_on(&json!({}), Some("Emotes")), SUGGESTED_DIAL);
+        assert_eq!(dial_values_on(&json!({}), None), SUGGESTED_DIAL);
+    }
+
+    /// A game action dial shows the value of its game action unless the player chose another or none.
+    #[test]
+    fn a_game_action_dial_shows_the_value_of_its_action_or_the_one_chosen() {
+        let actions = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for (action, value) in [
+            ("v_ifcs_speed_limiter_decrement", Some("tempo")),
+            ("v_engineering_assignment_shields_decrease", Some("schilde")),
+            ("v_shield_raise_level_back", Some("schilde")),
+            ("v_engineering_assignment_engine_increase", Some("strom_triebwerke")),
+            ("v_engineering_assignment_weapons_decrease", Some("strom_waffen")),
+            ("spaceship_general.v_cooler_throttle_down", Some("strom_kuehler")),
+            ("v_decrease_mining_throttle", None),
+            ("v_target_cycle_hostile_back", None),
+            ("player.zoom_out", None),
+        ] {
+            assert_eq!(auto_value(action), value, "{action}");
+            if let Some(value) = value {
+                assert!(crate::telemetry::catalog::entry(value).is_some(), "{value}");
+            }
+        }
+        let speed = actions(&["v_ifcs_speed_limiter_decrement", "v_ifcs_speed_limiter_increment"]);
+        assert_eq!(shown_value(&json!({}), &speed).as_deref(), Some("tempo"));
+        assert_eq!(shown_value(&json!({"anzeige": "automatisch"}), &speed).as_deref(), Some("tempo"));
+        assert_eq!(shown_value(&json!({"anzeige": "keiner"}), &speed), None);
+        assert_eq!(shown_value(&json!({"anzeige": "quantum"}), &speed).as_deref(), Some("quantum"));
+        assert_eq!(shown_value(&json!({"anzeige": "gibt_es_nicht"}), &speed), None);
+        assert_eq!(shown_value(&json!({}), &actions(&["player.zoom_out"])), None);
+    }
+
+    #[test]
+    fn the_game_actions_of_the_faces_of_the_shield_are_known() {
+        for action in ["v_shield_raise_level_back", "spaceship_shields.v_shield_raise_level_forward", "v_shield_reset_level", "v_shield_raise_level_left"] {
+            assert!(moves_shield_faces(action), "{action}");
+        }
+        for action in ["v_power_toggle_shields", "v_engineering_assignment_shields_increase", "v_shield_reset_level_x", ""] {
+            assert!(!moves_shield_faces(action), "{action}");
+        }
+    }
+
+    /// Taking a seat asks for its page once it stayed, leaving asks for the page before; the first seat seen, a
+    /// flicker and a gap of the stream ask for nothing.
+    #[test]
+    fn the_watch_of_the_seat_asks_once_per_change_that_stays() {
+        let start = std::time::Instant::now();
+        let at = |ms: u64| start + std::time::Duration::from_millis(ms);
+        let mut watch = SeatWatch::default();
+        assert_eq!(watch.step(Some(Seat::None), at(0)), None);
+        assert_eq!(watch.step(Some(Seat::None), at(1000)), None, "the first seat only sets where it stands");
+        assert_eq!(watch.step(Some(Seat::Ship), at(1100)), None, "not yet steady");
+        assert_eq!(watch.step(None, at(1300)), None, "a gap of the stream changes nothing");
+        assert_eq!(watch.step(Some(Seat::Ship), at(1700)), Some(DevicePage::Flight));
+        assert_eq!(watch.step(Some(Seat::Ship), at(2500)), None, "once per change");
+        assert_eq!(watch.step(Some(Seat::None), at(3000)), None);
+        assert_eq!(watch.step(Some(Seat::Ship), at(3200)), None, "a short flicker asks for nothing");
+        assert_eq!(watch.step(Some(Seat::None), at(3500)), None, "the wait starts anew after a flicker");
+        assert_eq!(watch.step(Some(Seat::Ship), at(4000)), None, "the seat held is the same: nothing");
+        assert_eq!(watch.step(Some(Seat::Gunner), at(5000)), None);
+        assert_eq!(watch.step(Some(Seat::Gunner), at(5600)), Some(DevicePage::Turret), "from seat to seat");
+        assert_eq!(watch.step(Some(Seat::None), at(6000)), None);
+        assert_eq!(watch.step(Some(Seat::None), at(6600)), Some(DevicePage::Back));
+        assert_eq!(watch.step(Some(Seat::Ground), at(7000)), None);
+        assert_eq!(watch.step(Some(Seat::Ground), at(7600)), Some(DevicePage::Vehicle));
+        let mut fresh = SeatWatch::default();
+        assert_eq!(fresh.step(Some(Seat::Ship), at(0)), None);
+        assert_eq!(fresh.step(Some(Seat::Ship), at(700)), None, "already seated when the stream comes: no switch");
+        assert_eq!(fresh.step(Some(Seat::None), at(800)), None);
+        assert_eq!(fresh.step(Some(Seat::None), at(1400)), Some(DevicePage::Back), "leaving it then goes back");
     }
 
     #[test]

@@ -31,6 +31,8 @@ VerseKit liegt als schmales Overlay über Star Citizen und meldet jeden neuen Ba
 
 ## Was VerseKit kann
 
+- **Telemetrie und Dashboard:** VerseKit liest die lokale Telemetrie des Spiels, nur auf deinem PC, ohne Upload. Auf der Übersicht zeigt ein Dashboard über 120 Werte als Kacheln, dazu eine Biometrie-Karte mit verletzten Körperteilen. Das Overlay warnt bei Hunger, Durst, Gesundheit und abgenommenem Helm und hat Reiter. Kontoverlauf, Flugbuch und Hangar zeigen, was du geflogen und verdient hast.
+- **Stream Deck:** Ein eigenes Plugin mit fertigen Profilen für jede Gerätegröße, von Mini bis Stream Deck + XL, mit über 160 Spielaktionen, frei wählbaren Farben und einer Seite für Telemetriewerte. Fehlende Tasten trägt VerseKit mit einem Klick ins Spiel ein. Die Profile liegen als ZIP an jedem Release, die Anleitung steht auf der **[Stream-Deck-Seite](https://versekit.xharig.com/streamdeck/)**.
 - **Baupläne live:** Jeder neue Bauplan steht in Sekunden im Overlay. Deinen bisherigen Bestand liest VerseKit beim ersten Start aus den Spielprotokollen nach.
 - **Bauplan erfassen:** Fehlt einer in der Liste, Maus am Crafting-Terminal auf ihn legen und F10 drücken (nur Windows). Was nicht sicher gelesen ist, steht als Rückfrage im Reiter „Scans“ der Bauplan-Liste.
 - **Woher du Fehlendes bekommst:** Zu jedem Bauplan, den es über einen Auftrag gibt, Fraktion, Auftrag, Rang und Belohnung, der leichteste Weg zuerst.
@@ -43,7 +45,6 @@ VerseKit liegt als schmales Overlay über Star Citizen und meldet jeden neuen Ba
 - **Für deine Orga, über eine offene Schnittstelle:** VerseKit verbindet sich mit dem Panel deiner Orga und zeigt deren Lager, Baupläne und Aufträge neben deinen eigenen. Deinen Bestand teilst du auf Klick zurück. Die Schnittstelle ist ein offener Standard, den jede Orga in ihr Panel einbauen kann, und wer keins hat, hostet den fertigen Orga-Server selbst. Mehr unten unter *Für Orgas*.
 - **Übersetzung je Kanal:** Deutsch, Französisch, Spanisch, Bayrisch, Niederländisch und mehr, getrennt für LIVE, HOTFIX und PTU.
 - **Spiel-Einstellungen von außen:** Steuerung, Grafik samt Shader-Cache, Achsen und Sichtfeld, ohne ins Spiel zu wechseln.
-- **Stream Deck:** Ein eigenes Plugin mit fertigen Profilen für jede Gerätegröße, von Mini bis Stream Deck + XL, mit über 160 Spielaktionen. Fehlende Tasten trägt VerseKit mit einem Klick ins Spiel ein. Die Profile liegen als ZIP an jedem Release, die Anleitung steht auf der **[Stream-Deck-Seite](https://versekit.xharig.com/streamdeck/)**.
 
 ## Herunterladen
 

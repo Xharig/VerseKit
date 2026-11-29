@@ -1,0 +1,846 @@
+// VerseKit — companion for Star Citizen.
+// Copyright (C) 2026 Xharig
+//
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, version 3.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! The values of the game telemetry on the overview: a row of tabs with the presets and a "+" for an own one, the
+//! values of the chosen preset as tiles to drag, resize and hide, and on the tab of the hidden every value of the
+//! catalogue the preset does not show, by group, to add. It shows only while the game serves the telemetry; without
+//! it the overview stays as it was.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
+
+use egui::{RichText, Sense, Stroke, Ui, pos2, vec2};
+use versekit_core::jsonio::Value;
+use versekit_core::language::{Arg, t, tf};
+use versekit_core::paths::Paths;
+#[cfg(not(test))]
+use versekit_core::injuries::Phrases;
+#[cfg(not(test))]
+use versekit_core::logsource::LogSource;
+use versekit_core::telemetry::biometrics::{self, Body, Card};
+#[cfg(not(test))]
+use versekit_core::telemetry::biometrics::Tail;
+use versekit_core::streamdeck::{Seat, SeatWatch};
+use versekit_core::telemetry::board::{self, Board, Kind};
+use versekit_core::telemetry::catalog::{self, Entry, Group, Reading};
+#[cfg(not(test))]
+use versekit_core::telemetry;
+use versekit_core::telemetry::look::{self, Gauge, Tone};
+use versekit_core::telemetry::warnings::Limits;
+use versekit_core::telemetry::{Link, Reader, State};
+use versekit_core::theme::{Color, Scheme};
+
+use crate::layout::GAP;
+use crate::tiles::{self, TileTexts};
+use crate::widgets::{self, ButtonKind};
+use crate::{color, icons};
+
+/// How long after the overview was drawn the reader still wakes the window.
+#[cfg_attr(test, allow(dead_code))]
+const WAKE_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+/// How often the overview looks whether the telemetry came, while it does not.
+const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The values of the game telemetry on the overview.
+pub struct TelemetryBoard {
+    /// Started when the overview is first drawn on real data, so a window that never shows it reads nothing.
+    reader: Option<Reader>,
+    /// The data folder, for the setting the reader asks before each connection.
+    #[cfg_attr(test, allow(dead_code))]
+    paths: Option<Paths>,
+    /// The window the reader wakes when new values come, and when it drew the board last: only a window that shows
+    /// the overview is woken.
+    window: Arc<Mutex<Option<(egui::Context, Instant)>>>,
+    pub board: Board,
+    pub chosen: usize,
+    /// Saved to the settings (real data); the sample keeps its changes to itself.
+    saves: bool,
+    /// The last preset deleted or reset, to take it back: its place, how it was, and what happened.
+    undo: Option<(usize, board::Preset, Undo)>,
+    /// The thresholds of the warnings, which colour the rings of the supplies.
+    pub limits: Limits,
+    /// The biometrics card: shown or not, and the values beside the figure.
+    pub card: Card,
+    /// The injuries the Game.log told of; on real data a thread of its own reads them.
+    body: Arc<Mutex<Body>>,
+    /// The thread reading the Game.log is started.
+    #[cfg_attr(test, allow(dead_code))]
+    body_read: bool,
+    /// Follows the seat of the player, for the preset that follows it.
+    seat: SeatWatch,
+}
+
+/// What can be taken back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Undo {
+    Removed,
+    Reset,
+}
+
+impl TelemetryBoard {
+    /// The sample of the preview: the values of a flight, shown always.
+    pub fn sample() -> Self {
+        TelemetryBoard {
+            reader: Some(Reader::sample()),
+            paths: None,
+            window: Arc::default(),
+            board: Board::shipped(),
+            chosen: 0,
+            saves: false,
+            undo: None,
+            limits: Limits::default(),
+            card: Card::default(),
+            body: Arc::new(Mutex::new(crate::biometrics_card::sample_body())),
+            body_read: true,
+            seat: SeatWatch::default(),
+        }
+    }
+
+    /// On real data: the saved presets, and a reader that waits for the game.
+    pub fn with_files(paths: &Paths) -> Self {
+        let board = Board::read(paths);
+        let chosen = paths.setting_int(board::SETTING_TAB, 0, Some(0), None) as usize;
+        let chosen = chosen.min(board.presets.len().saturating_sub(1));
+        TelemetryBoard {
+            reader: None,
+            paths: Some(Paths::new(paths.host.clone())),
+            window: Arc::default(),
+            board,
+            chosen,
+            saves: true,
+            undo: None,
+            limits: Limits::read(paths),
+            card: Card::read(paths),
+            body: Arc::default(),
+            body_read: false,
+            seat: SeatWatch::default(),
+        }
+    }
+
+    /// Starts the reader on real data at the first drawing; the unit tests never connect.
+    fn start(&mut self, ctx: &egui::Context) {
+        *self.window.lock().unwrap_or_else(PoisonError::into_inner) = Some((ctx.clone(), Instant::now()));
+        if !self.saves
+            && let Some(reader) = &self.reader
+        {
+            reader.refresh_sample(Instant::now());
+        }
+        #[cfg(not(test))]
+        if self.saves
+            && self.reader.is_none()
+            && let Some(paths) = &self.paths
+        {
+            let own = Paths::new(paths.host.clone());
+            let wake = Arc::clone(&self.window);
+            self.reader = Some(Reader::start(
+                move || telemetry::enabled(&own),
+                move || {
+                    if let Some((ctx, drawn)) = wake.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+                        && drawn.elapsed() < WAKE_WITHIN
+                    {
+                        ctx.request_repaint();
+                    }
+                },
+            ));
+        }
+        #[cfg(not(test))]
+        if self.saves
+            && !self.body_read
+            && let Some(paths) = &self.paths
+        {
+            self.body_read = true;
+            read_injuries(Paths::new(paths.host.clone()), Arc::downgrade(&self.body));
+        }
+    }
+
+    fn snapshot(&self) -> (State, Link) {
+        self.reader.as_ref().map(Reader::snapshot).unwrap_or((State::default(), Link::Waiting))
+    }
+
+    /// The settings as the board holds them; nothing on the sample.
+    pub fn setting_values(&self) -> Vec<(&'static str, Value)> {
+        if !self.saves {
+            return Vec::new();
+        }
+        vec![
+            (board::SETTING, self.board.to_value()),
+            (board::SETTING_TAB, Value::int(self.chosen as i64)),
+            (biometrics::SETTING, self.card.to_value()),
+            (board::SETTING_HIDE_EMPTY, Value::Bool(self.board.hide_empty)),
+            (board::SETTING_FOLLOW_SEAT, Value::Bool(self.board.follow_seat)),
+        ]
+    }
+
+    /// The injuries now.
+    pub fn injuries(&self) -> Body {
+        self.body.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Whether the board shows: while the game serves the telemetry.
+    pub fn showing(&self) -> bool {
+        self.reader.as_ref().is_some_and(|r| r.link() == Link::Reading)
+    }
+
+    /// Draws the biometrics card and the tiles of the chosen preset; nothing while no telemetry comes.
+    pub fn show(&mut self, ui: &mut Ui, scheme: &Scheme, texts: &TileTexts) {
+        let (state, link) = self.snapshot();
+        if link != Link::Reading {
+            return;
+        }
+        let now = Instant::now();
+        crate::settings::setting_group(ui, scheme, &t("tm_titel"));
+        // The injuries follow the telemetry: a death, a spawn or a full health again clears them.
+        let body = {
+            let mut body = self.body.lock().unwrap_or_else(PoisonError::into_inner);
+            let count = |key: &str| match state.read_key(key, now) {
+                Some(Reading::Whole(n)) => Some(n),
+                _ => None,
+            };
+            let health = state.read_key("gesundheit", now).and_then(|r| r.number());
+            if self.saves {
+                body.step(health, count("ereignis_tode"), count("ereignis_erscheinen"));
+            }
+            body.clone()
+        };
+        // One card for the whole board: its tiles stand apart from the tiles of the overview below.
+        widgets::card(ui, scheme, |ui| {
+            ui.set_width(ui.available_width());
+            self.body(ui, scheme, texts, &state, &body, now);
+        });
+        ui.add_space(GAP);
+        // The values change about twenty times a second; the page shows them five times a second.
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+    }
+
+    /// The tiles of the chosen preset, and the biometrics card at their top left while it is shown.
+    fn body(&mut self, ui: &mut Ui, scheme: &Scheme, texts: &TileTexts, state: &State, body: &Body, now: Instant) {
+        let chosen = self.chosen.min(self.board.presets.len().saturating_sub(1));
+        // The card stands at the top left of the board; the board keeps that corner free.
+        let origin = ui.cursor().min;
+        let card_size = self.card.on.then(|| card_size(&self.card, ui.available_width()));
+        let hide_empty = self.board.hide_empty;
+        let Some(preset) = self.board.presets.get_mut(chosen) else { return };
+        // A value the game does not send shows no tile while the switch leaves those out; it stays on the preset.
+        let shown: Vec<bool> = preset
+            .tiles
+            .iter()
+            .map(|tile| !hide_empty || tile.entry().is_some_and(|entry| state.read(entry, now).is_some()))
+            .collect();
+        let mut list: Vec<tiles::Tile> = preset
+            .tiles
+            .iter()
+            .zip(&shown)
+            .filter(|(_, shown)| **shown)
+            .map(|(tile, _)| board_tile(tile))
+            .collect();
+        let empty = if preset.tiles.is_empty() {
+            Some("tm_leer")
+        } else if list.is_empty() {
+            Some("tm_leer_wartet")
+        } else {
+            None
+        };
+        if card_size.is_some() || empty.is_none() {
+            let limits = self.limits;
+            let mut add = |tile: &mut Ui, key: &str| {
+                if let Some(entry) = catalog::entry(key) {
+                    value_tile(tile, scheme, entry, state, now, &limits);
+                }
+            };
+            let title = |key: &str| catalog::entry(key).map(Entry::name).unwrap_or_default();
+            let salt = format!("telemetrie-{chosen}");
+            tiles::board_beside(ui, scheme, &salt, &mut list, texts, &mut add, &title, card_size, Some(CELL));
+        }
+        if let Some(key) = empty {
+            widgets::hint(ui, scheme, &t(key));
+        }
+        // What the board changed: order, sizes, hidden values. The values left out keep their places; the shown ones
+        // fill the places of the shown ones in their new order.
+        let mut changed = list
+            .iter()
+            .filter(|tile| !tile.hidden)
+            .map(preset_tile);
+        let merged: Vec<board::Tile> = preset
+            .tiles
+            .iter()
+            .zip(&shown)
+            .filter_map(|(tile, shown)| if *shown { changed.next() } else { Some(tile.clone()) })
+            .collect();
+        preset.tiles = merged;
+        if let Some(size) = card_size {
+            let limits = self.limits;
+            let rect = egui::Rect::from_min_size(origin, size);
+            crate::biometrics_card::tile(ui, scheme, rect, body, state, now, &limits);
+            self.card_handle(ui, scheme, rect, texts);
+        }
+    }
+
+    /// The biometrics card can be resized like a tile: its bottom right corner is dragged (snapping to halves of a
+    /// cell across and down), or Shift and the arrow keys change it while it is selected.
+    fn card_handle(&mut self, ui: &mut Ui, scheme: &Scheme, rect: egui::Rect, texts: &TileTexts) {
+        let width = ui.max_rect().width();
+        let name = format!("{}, {}", t("tm_bio_titel"), card_size_name(&self.card));
+        let card = ui.interact(rect, ui.make_persistent_id("biometrie-karte"), Sense::click());
+        card.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        if card.has_focus() {
+            let step = |ui: &Ui, key: egui::Key| ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, key));
+            let (w, h) = (&mut self.card.width_halves, &mut self.card.height_halves);
+            if step(ui, egui::Key::ArrowRight) {
+                *w = (*w + 1).min(*biometrics::WIDTHS.end());
+            }
+            if step(ui, egui::Key::ArrowLeft) {
+                *w = w.saturating_sub(1).max(*biometrics::WIDTHS.start());
+            }
+            if step(ui, egui::Key::ArrowDown) {
+                *h = (*h + 1).min(*biometrics::HEIGHTS.end());
+            }
+            if step(ui, egui::Key::ArrowUp) {
+                *h = h.saturating_sub(1).max(*biometrics::HEIGHTS.start());
+            }
+            let ring = egui::Stroke::new(2.0, color(scheme.accent));
+            ui.painter().rect_stroke(rect.shrink(1.0), crate::box_radius(scheme), ring, egui::StrokeKind::Inside);
+        }
+        let corner = egui::Rect::from_min_max(rect.max - egui::Vec2::splat(tiles::RESIZE_CORNER), rect.max);
+        let handle = ui
+            .interact(corner, ui.make_persistent_id("biometrie-ecke"), Sense::drag())
+            .on_hover_cursor(egui::CursorIcon::ResizeNwSe)
+            .on_hover_text(texts.size);
+        if ui.rect_contains_pointer(rect) || handle.dragged() {
+            let stroke = Stroke::new(1.5, color(scheme.accent));
+            for step in [5.0, 9.0, 13.0] {
+                let a = pos2(rect.right() - step, rect.bottom() - 3.0);
+                let b = pos2(rect.right() - 3.0, rect.bottom() - step);
+                ui.painter().line_segment([a, b], stroke);
+            }
+        }
+        if let Some(pointer) = ui.ctx().pointer_interact_pos().filter(|_| handle.dragged() || handle.drag_stopped()) {
+            let snapped = snapped_card(rect.min, pointer, width);
+            let preview = egui::Rect::from_min_size(rect.min, card_size_of(snapped, width));
+            ui.painter().rect_stroke(
+                preview,
+                crate::box_radius(scheme),
+                Stroke::new(2.0, color(scheme.accent)),
+                egui::StrokeKind::Outside,
+            );
+            if handle.drag_stopped() {
+                (self.card.width_halves, self.card.height_halves) = snapped;
+            }
+        }
+    }
+
+    /// Whether the telemetry comes and the chosen preset leaves out a value of the catalogue; starts the reader on
+    /// real data and looks again while it waits for the game.
+    pub fn hides_values(&mut self, ctx: &egui::Context) -> bool {
+        self.start(ctx);
+        if !self.showing() {
+            if self.reader.as_ref().is_some_and(|r| r.link() == Link::Waiting) {
+                ctx.request_repaint_after(LOOK_EVERY);
+            }
+            return false;
+        }
+        let chosen = self.chosen.min(self.board.presets.len().saturating_sub(1));
+        self.board
+            .presets
+            .get(chosen)
+            .is_some_and(|preset| Group::ALL.into_iter().any(|group| catalog::of_group(group).any(|e| !preset.contains(e.key))))
+    }
+
+    /// The values the chosen preset does not show, by group below the name of the preset, each a button that adds it;
+    /// whether there were any. Nothing while no telemetry comes.
+    pub fn show_hidden(&mut self, ui: &mut Ui, scheme: &Scheme) -> bool {
+        if !self.hides_values(ui.ctx()) {
+            return false;
+        }
+        let chosen = self.chosen.min(self.board.presets.len().saturating_sub(1));
+        let Some(preset) = self.board.presets.get_mut(chosen) else { return false };
+        crate::settings::setting_group(ui, scheme, &t("s_ub_telemetrie"));
+        hidden_values(ui, scheme, preset);
+        true
+    }
+
+    /// The tabs of the presets and the "+" for an own one, at the top of the overview; nothing without telemetry.
+    pub fn show_tabs(&mut self, ui: &mut Ui, scheme: &Scheme) {
+        self.start(ui.ctx());
+        if !self.showing() {
+            if self.reader.as_ref().is_some_and(|r| r.link() == Link::Waiting) {
+                ui.ctx().request_repaint_after(LOOK_EVERY);
+            }
+            return;
+        }
+        let (state, _) = self.snapshot();
+        let now = Instant::now();
+        self.follow_seat(Seat::of(&state, now), now);
+        let titles: Vec<String> = self.board.presets.iter().map(board::Preset::title).collect();
+        let names: Vec<&str> = titles.iter().map(String::as_str).collect();
+        let add_text = t("tm_neu_h");
+        let can_add = self.board.presets.len() < board::MOST;
+        let actions = [widgets::PageAction { icon: "plus", text: &add_text, on: false }];
+        let shown: &[widgets::PageAction] = if can_add { &actions } else { &[] };
+        let (_, action) = widgets::tab_bar_with_actions(ui, scheme, &names, &mut self.chosen, shown);
+        if action == Some(0) {
+            let number = self.board.presets.iter().filter(|p| p.kind == Kind::Own).count() + 1;
+            if let Some(at) = self.board.add_own(&tf("tm_preset_neu", &[("0", Arg::from(number as i64))])) {
+                self.chosen = at;
+            }
+        }
+        ui.add_space(GAP);
+    }
+
+    /// The settings of the dashboard on the tab "Anpassen": the tabs of the presets, the name of the chosen one as the
+    /// heading, then in a card its name (an own preset), its switch of the overlay, reset or delete with the way back,
+    /// and the switches of the whole board. Whether the telemetry comes; nothing is drawn without it.
+    pub fn show_settings(&mut self, ui: &mut Ui, scheme: &Scheme) -> bool {
+        self.show_tabs(ui, scheme);
+        if !self.showing() {
+            return false;
+        }
+        let chosen = self.chosen.min(self.board.presets.len().saturating_sub(1));
+        let title = self.board.presets.get(chosen).map(board::Preset::title).unwrap_or_default();
+        crate::settings::setting_group(ui, scheme, &tf("s_ub_dashboard", &[("0", Arg::from(title))]));
+        widgets::card(ui, scheme, |ui| {
+            ui.set_width(ui.available_width());
+            self.preset_row(ui, scheme);
+        });
+        ui.add_space(GAP);
+        true
+    }
+
+    /// The seat at `now` (`None` without telemetry): when it changed and the switch is on, the preset of the new seat
+    /// is chosen. A preset the player chose stays until the seat changes again.
+    fn follow_seat(&mut self, seat: Option<Seat>, now: Instant) {
+        if let Some(page) = self.seat.step(seat, now)
+            && self.board.follow_seat
+            && let Some(at) = self.board.preset_for_seat(page)
+        {
+            self.chosen = at;
+        }
+    }
+
+    fn preset_row(&mut self, ui: &mut Ui, scheme: &Scheme) {
+        let Some(preset) = self.board.presets.get_mut(self.chosen) else { return };
+        let biometrics_on = &mut self.card.on;
+        let mut remove = false;
+        let mut reset = false;
+        ui.horizontal_wrapped(|row| {
+            if preset.kind == Kind::Own {
+                let name = t("tm_preset_eigen");
+                let width = row.text_style_height(&egui::TextStyle::Body) * 12.0;
+                row.add(widgets::text_field(&mut preset.name, &name, scheme).desired_width(width))
+                    .on_hover_text(&name);
+            }
+            let mut overlay = preset.overlay;
+            let label = t("tm_im_overlay");
+            if widgets::switch_row_help(row, scheme, &label, &t("tm_im_overlay_h"), &mut overlay).changed() {
+                preset.overlay = overlay;
+            }
+            if preset.kind == Kind::Own {
+                let text = t("tm_loeschen");
+                remove = row
+                    .add(widgets::Button::new(&text, ButtonKind::Danger, scheme).icon("trash-2"))
+                    .on_hover_text(t("tm_loeschen_h"))
+                    .clicked();
+            } else {
+                let text = t("tm_zuruecksetzen");
+                let shipped = preset.is_shipped();
+                let reason = t("tm_zuruecksetzen_h");
+                let button = widgets::Button::new(&text, ButtonKind::Normal, scheme).icon("rotate-ccw");
+                let button = if shipped { button.blocked(Some(&reason)) } else { button };
+                reset = row.add(button).on_hover_text(&reason).clicked() && !shipped;
+            }
+        });
+        // The biometrics card above the tiles belongs to no preset: the same switch on every tab, in a line of its own.
+        let label = t("tm_bio_zeigen");
+        widgets::switch_row_help(ui, scheme, &label, &t("tm_bio_zeigen_h"), biometrics_on);
+        // Two switches of the whole board, also for the dashboard of the overlay.
+        let label = t("tm_leere_aus");
+        widgets::switch_row_help(ui, scheme, &label, &t("tm_leere_aus_h"), &mut self.board.hide_empty);
+        let label = t("tm_sitz_folgen");
+        widgets::switch_row_help(ui, scheme, &label, &t("tm_sitz_folgen_h"), &mut self.board.follow_seat);
+        let before = self.board.presets.get(self.chosen).cloned();
+        if remove && self.board.remove(self.chosen) {
+            self.undo = before.map(|p| (self.chosen, p, Undo::Removed));
+            self.chosen = self.chosen.saturating_sub(1);
+        } else if reset && self.board.reset(self.chosen) {
+            self.undo = before.map(|p| (self.chosen, p, Undo::Reset));
+        }
+        self.undo_row(ui, scheme);
+    }
+
+    /// The line after a delete or a reset: what happened, and the way back.
+    fn undo_row(&mut self, ui: &mut Ui, scheme: &Scheme) {
+        let Some((at, preset, what)) = self.undo.clone() else { return };
+        let key = if what == Undo::Removed { "tm_geloescht" } else { "tm_zurueckgesetzt" };
+        let said = tf(key, &[("0", Arg::from(preset.title()))]);
+        let mut back = false;
+        ui.horizontal_wrapped(|row| {
+            row.label(RichText::new(&said).color(color(scheme.sub)));
+            let text = t("tm_rueckgaengig");
+            back = row.add(widgets::Button::new(&text, ButtonKind::Normal, scheme).icon("undo-2")).clicked();
+        });
+        if back {
+            match what {
+                Undo::Removed => {
+                    let at = at.min(self.board.presets.len());
+                    self.board.presets.insert(at, preset);
+                    self.chosen = at;
+                }
+                Undo::Reset => {
+                    if let Some(slot) = self.board.presets.get_mut(at) {
+                        *slot = preset;
+                    }
+                    self.chosen = at;
+                }
+            }
+            self.undo = None;
+        }
+    }
+}
+
+/// Reads the injuries the Game.log tells of into `body`, once a second in a thread of its own, from now on; a new
+/// Game.log (the game started again) clears them. The thread ends with the board.
+#[cfg(not(test))]
+fn read_injuries(paths: Paths, body: std::sync::Weak<Mutex<Body>>) {
+    // Without the thread the figure stays unhurt; nothing else depends on it.
+    let _detached = std::thread::Builder::new().name("versekit-verletzungen".into()).spawn(move || {
+        let phrases = Phrases::of(&LogSource::sources_of(&paths));
+        let mut tail: Option<(String, Tail)> = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let Some(body) = body.upgrade() else { return };
+            let Some(log) = paths.game_log(None) else { continue };
+            // Another game folder chosen: its log is followed from its end.
+            if tail.as_ref().is_none_or(|(path, _)| *path != log) {
+                tail = Some((log.clone(), Tail::new(&log)));
+            }
+            let Some((_, tail)) = tail.as_mut() else { continue };
+            let (lines, restarted) = tail.lines();
+            let mut body = body.lock().unwrap_or_else(PoisonError::into_inner);
+            if restarted {
+                body.clear();
+            }
+            for line in &lines {
+                body.take_line(&phrases, line, None);
+            }
+        }
+    });
+}
+
+/// The least width of a square cell of the board of the telemetry: about the small tiles of the overlay, five to
+/// eight of them in a row of a usual window.
+pub const CELL: f32 = 130.0;
+
+/// A value of a preset as a tile of the board of square cells.
+fn board_tile(tile: &board::Tile) -> tiles::Tile {
+    tiles::Tile::in_cells(&tile.key, (usize::from(tile.cells.0), usize::from(tile.cells.1)))
+}
+
+/// A tile of the board of square cells as a value of a preset.
+fn preset_tile(tile: &tiles::Tile) -> board::Tile {
+    let clamp = |n: usize| (n.min(255) as u8).clamp(*board::CELLS.start(), *board::CELLS.end());
+    let (across, down) = tile.cells();
+    board::Tile { key: tile.key.clone(), cells: (clamp(across), clamp(down)) }
+}
+
+/// The ring of a value, where it has one, with the thresholds of the warnings.
+pub(crate) fn gauge_of(entry: &Entry, reading: Option<&Reading>, limits: &Limits) -> Option<Gauge> {
+    reading.and_then(|r| look::gauge(entry, r, limits))
+}
+
+/// The orange between the yellow and the red of the warnings; the same in every scheme.
+pub const ORANGE: Color = versekit_core::theme::WARNING_ORANGE;
+
+/// The colour of a tone of a ring in `scheme`: a value that is well and the green of a scale in the good green of the
+/// scheme, the warnings in yellow, orange and red.
+pub fn tone_colour(scheme: &Scheme, tone: Tone) -> Color {
+    match tone {
+        Tone::Accent | Tone::Green => scheme.good,
+        Tone::Yellow => scheme.yellow,
+        Tone::Orange => ORANGE,
+        Tone::Red => scheme.red,
+        Tone::Blue => scheme.blue,
+    }
+}
+
+/// The colour of a scale at `place` (0 to 1), mixed between its two stops.
+pub fn scale_colour(scheme: &Scheme, scale: &look::Scale, place: f32) -> Color {
+    let (a, b, share) = scale.between(place);
+    tone_colour(scheme, a).mix(tone_colour(scheme, b), f64::from(share))
+}
+
+/// The ring of a value, or the rose of the compass, around `center`.
+fn ring_or_rose(
+    ui: &Ui,
+    scheme: &Scheme,
+    entry: &Entry,
+    reading: Option<&Reading>,
+    center: egui::Pos2,
+    radius: f32,
+    gauge: Option<Gauge>,
+) {
+    if entry.key == "kompass" {
+        let heading = reading.and_then(Reading::number).filter(|v| v.is_finite());
+        crate::compass_band::rose(ui, scheme, center, radius, heading);
+    } else {
+        ring(ui, scheme, center, radius, gauge);
+    }
+}
+
+/// Where the ring of three quarters starts (lower left) and how far it turns.
+const RING_START: f32 = std::f32::consts::PI * 0.75;
+const RING_TURN: f32 = std::f32::consts::PI * 1.5;
+/// The mark on a scale: its radius and the edge in the ground around it.
+const MARK_RADIUS: f32 = 4.0;
+const MARK_EDGE: f32 = 1.0;
+/// How far beyond its radius a ring reaches, at most: its mark with the edge (the line of a fill reaches 2).
+pub(crate) const RING_REACH: f32 = MARK_RADIUS + MARK_EDGE / 2.0 + 0.5;
+
+/// A ring of three quarters around the symbol: filled to its share in the colour of its level, or the colour scale
+/// over the whole ring with a mark where the value stands.
+pub(crate) fn ring(ui: &Ui, scheme: &Scheme, center: egui::Pos2, radius: f32, gauge: Option<Gauge>) {
+    let point = |share: f32| {
+        let a = RING_START + RING_TURN * share;
+        pos2(center.x + radius * a.cos(), center.y + radius * a.sin())
+    };
+    let arc = |from: f32, to: f32| -> Vec<egui::Pos2> {
+        let steps = 40;
+        (0..=steps).map(|i| point(from + (to - from) * i as f32 / steps as f32)).collect()
+    };
+    match gauge {
+        Some(Gauge::Range { at, scale }) => {
+            // The scale in short pieces, each in the colour of its middle.
+            let steps = 36;
+            for i in 0..steps {
+                let (from, to) = (i as f32 / steps as f32, (i + 1) as f32 / steps as f32);
+                let tint = scale_colour(scheme, &scale, (from + to) / 2.0);
+                ui.painter().line_segment([point(from), point(to)], Stroke::new(3.0, color(tint)));
+            }
+            // The mark: a dot in the colour of the text, ringed in the ground, with the colour under it in its middle,
+            // so it stands out of the scale on any ground.
+            let mark = point(at);
+            ui.painter().circle(mark, MARK_RADIUS, color(scheme.fg), Stroke::new(MARK_EDGE, color(scheme.bg)));
+            ui.painter().circle_filled(mark, MARK_RADIUS / 2.0, color(scale_colour(scheme, &scale, at)));
+        }
+        fill => {
+            let track = Stroke::new(4.0, color(tiles::bar_track(scheme)));
+            ui.painter().add(egui::Shape::line(arc(0.0, 1.0), track));
+            if let Some(Gauge::Fill { share, tone }) = fill.filter(|g| matches!(g, Gauge::Fill { share, .. } if *share > 0.0)) {
+                let lit = Stroke::new(4.0, color(tone_colour(scheme, tone)));
+                ui.painter().add(egui::Shape::line(arc(0.0, share), lit));
+            }
+        }
+    }
+}
+
+/// The ring of a tile at most, across, and at least; below that the ring stands left of the value.
+const RING_MOST: f32 = 76.0;
+const RING_LEAST: f32 = 26.0;
+/// Room between the name, the ring and the value of a tile.
+const TILE_GAP: f32 = 3.0;
+
+/// One value in its tile, like the small tiles of the overlay, in any size of the tile: the symbol in its ring, the
+/// value large below it and never cut with "…" (the short value or smaller writing where the whole one does not fit),
+/// the name small above them where it fits whole; else the name stands on hover with the value. A tile too low for
+/// ring and value one above the other has the ring left of the value, or the value alone.
+pub(crate) fn value_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, state: &State, now: Instant, limits: &Limits) {
+    reading_tile(ui, scheme, entry, state.read(entry, now), limits);
+}
+
+/// A tile of [`value_tile`] for `reading` itself, `None` while the game sends nothing.
+pub fn reading_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, reading: Option<Reading>, limits: &Limits) {
+    let name = entry.name();
+    let whole = reading.as_ref().map_or_else(|| "–".to_string(), |r| catalog::shown(entry, r));
+    let short = reading.as_ref().map_or_else(|| "–".to_string(), |r| short_value(entry, r));
+    let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+    let galley = |text: &str, style: egui::TextStyle, tint: Color| {
+        ui.painter().layout_no_wrap(text.to_string(), style.resolve(ui.style()), color(tint))
+    };
+    // The value: large where it fits, the short one or smaller writing where not.
+    let tries = [
+        (&whole, egui::TextStyle::Heading),
+        (&short, egui::TextStyle::Heading),
+        (&whole, egui::TextStyle::Body),
+        (&short, egui::TextStyle::Body),
+        (&short, egui::TextStyle::Small),
+    ];
+    let value = tries
+        .iter()
+        .map(|(text, style)| galley(text, style.clone(), scheme.fg))
+        .find(|g| g.size().x <= rect.width())
+        .unwrap_or_else(|| galley(&short, egui::TextStyle::Small, scheme.fg));
+    let unchecked = (!entry.checked).then(|| icons::image("circle-question-mark", scheme.sub, 12.0)).flatten();
+    let mark_room = if unchecked.is_some() { 16.0 } else { 0.0 };
+    let named = galley(&name, egui::TextStyle::Small, scheme.sub);
+    let fits_across = named.size().x + mark_room <= rect.width();
+    // The ring takes what the value and the name leave; the name goes where the ring would be too small.
+    let ring_for = |name_height: f32| {
+        (rect.height() - value.size().y - name_height - TILE_GAP * 2.0).min(rect.width()).min(RING_MOST)
+    };
+    let with_name = fits_across && ring_for(named.size().y + TILE_GAP) >= RING_LEAST;
+    let ring_size = ring_for(if with_name { named.size().y + TILE_GAP } else { 0.0 });
+    let gauge = gauge_of(entry, reading.as_ref(), limits);
+    let draw_ring = |center: egui::Pos2, across: f32| {
+        let radius = (across / 2.0 - RING_REACH).max(4.0);
+        ring_or_rose(ui, scheme, entry, reading.as_ref(), center, radius, gauge);
+        let symbol = (across * 0.42).clamp(12.0, 32.0);
+        if let Some(icon) = icons::image(catalog::icon(entry), scheme.accent, symbol) {
+            icon.paint_at(ui, egui::Rect::from_center_size(center, vec2(symbol, symbol)));
+        }
+    };
+    if ring_size >= RING_LEAST {
+        // Name, ring, value one below the other, together in the middle of the tile.
+        let name_height = if with_name { named.size().y + TILE_GAP } else { 0.0 };
+        let total = name_height + ring_size + TILE_GAP + value.size().y;
+        let mut top = rect.center().y - total / 2.0;
+        if with_name {
+            let left = rect.center().x - (named.size().x + mark_room) / 2.0;
+            ui.painter().galley(pos2(left, top), named.clone(), color(scheme.sub));
+            if let Some(mark) = &unchecked {
+                let at = egui::Rect::from_min_size(pos2(left + named.size().x + 4.0, top), vec2(12.0, 12.0));
+                mark.paint_at(ui, at);
+            }
+            top += name_height;
+        }
+        draw_ring(pos2(rect.center().x, top + ring_size / 2.0), ring_size);
+        top += ring_size + TILE_GAP;
+        ui.painter().galley(pos2(rect.center().x - value.size().x / 2.0, top), value.clone(), color(scheme.fg));
+    } else {
+        // Low: the ring left of the value where both fit, else the value alone.
+        let ring_size = RING_LEAST.min(rect.height());
+        let total = ring_size + 4.0 + value.size().x;
+        if total <= rect.width() {
+            let left = rect.center().x - total / 2.0;
+            draw_ring(pos2(left + ring_size / 2.0, rect.center().y), ring_size);
+            let at = pos2(left + ring_size + 4.0, rect.center().y - value.size().y / 2.0);
+            ui.painter().galley(at, value.clone(), color(scheme.fg));
+        } else {
+            ui.painter().galley(rect.center() - value.size() / 2.0, value.clone(), color(scheme.fg));
+        }
+    }
+    let mut said = format!("{name}: {whole}");
+    if unchecked.is_some() {
+        said = format!("{said}\n{}", t("tm_ungeprueft"));
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{name}: {whole}")));
+    response.on_hover_text(&said);
+}
+
+/// Half a cell of a board `width` wide, with half the room between cells: the step the card snaps to, across and
+/// down alike (the cells are square).
+fn card_units(width: f32) -> (f32, f32) {
+    let columns = tiles::square_columns(width, CELL);
+    let cell = (width - GAP * (columns - 1) as f32) / columns as f32;
+    ((cell + GAP) / 2.0, (cell + GAP) / 2.0)
+}
+
+/// The size of a card of `across` and `down` halves on a board `width` wide: two halves are one cell, and never wider
+/// than the board.
+fn card_size_of((across, down): (u8, u8), width: f32) -> egui::Vec2 {
+    let (step_across, step_down) = card_units(width);
+    vec2((f32::from(across) * step_across - GAP).min(width), f32::from(down) * step_down - GAP)
+}
+
+/// The size of the biometrics card on a board `width` wide.
+fn card_size(card: &Card, width: f32) -> egui::Vec2 {
+    card_size_of((card.width_halves, card.height_halves), width)
+}
+
+/// The size of the card whose top left is at `min` when its bottom right corner is dragged to `pointer`, in the
+/// steps of [`biometrics::WIDTHS`] and [`biometrics::HEIGHTS`].
+fn snapped_card(min: egui::Pos2, pointer: egui::Pos2, width: f32) -> (u8, u8) {
+    let (across, down) = card_units(width);
+    let steps = |distance: f32, unit: f32, range: std::ops::RangeInclusive<u8>| {
+        ((distance + GAP) / unit).round().clamp(f32::from(*range.start()), f32::from(*range.end())) as u8
+    };
+    (steps(pointer.x - min.x, across, biometrics::WIDTHS), steps(pointer.y - min.y, down, biometrics::HEIGHTS))
+}
+
+/// The size of the card in tiles and rows, for the name a screen reader says: "1 × 2", "0.5 × 0.5".
+fn card_size_name(card: &Card) -> String {
+    let tiles = f32::from(card.width_halves) / 2.0;
+    let rows = f32::from(card.height_halves) / 2.0;
+    let shown = |n: f32| if n.fract() == 0.0 { format!("{n:.0}") } else { format!("{n:.2}").trim_end_matches('0').to_string() };
+    format!("{} × {}", shown(tiles), shown(rows))
+}
+
+/// Every value the preset does not show, by group, each a button that adds it.
+fn hidden_values(ui: &mut Ui, scheme: &Scheme, preset: &mut board::Preset) {
+    let mut add: Option<&'static str> = None;
+    for group in Group::ALL {
+        let entries: Vec<&Entry> = catalog::of_group(group).filter(|e| !preset.contains(e.key)).collect();
+        if entries.is_empty() {
+            continue;
+        }
+        ui.horizontal_wrapped(|row| {
+            row.label(RichText::new(t(group.text_key())).small().color(color(scheme.sub)));
+            for entry in entries {
+                if row.add(widgets::Button::new(&entry.name(), ButtonKind::Normal, scheme)).clicked() {
+                    add = Some(entry.key);
+                }
+            }
+        });
+    }
+    if let Some(key) = add {
+        preset.show(key);
+    }
+}
+
+/// The dashboard of the overlay: the presets that show there, the chosen one (`tab`, the first one shown where it
+/// is not among them) with its values as small tiles (without the values the game does not send, while the board
+/// leaves those out), or the state of the link while no telemetry comes; `names` writes the name of each value on
+/// its tile.
+pub fn dashboard_of(
+    board: &Board,
+    tab: usize,
+    state: &State,
+    link: Link,
+    now: Instant,
+    limits: &Limits,
+    names: bool,
+) -> crate::overlay::Dashboard {
+    let presets: Vec<(usize, String)> = board.in_overlay().into_iter().map(|(i, p)| (i, p.title())).collect();
+    let chosen = if presets.iter().any(|(i, _)| *i == tab) { tab } else { presets.first().map_or(0, |(i, _)| *i) };
+    let waiting = (link != Link::Reading).then(|| t(link.text_key()));
+    let tiles = match (&waiting, board.presets.get(chosen)) {
+        (None, Some(preset)) => preset
+            .tiles
+            .iter()
+            .filter_map(board::Tile::entry)
+            .filter_map(|entry| {
+                let reading = state.read(entry, now);
+                // A value the game does not send shows no tile while the switch leaves those out.
+                if board.hide_empty && reading.is_none() {
+                    return None;
+                }
+                Some(crate::overlay::DashTile {
+                    icon: catalog::icon(entry),
+                    name: entry.name(),
+                    value: reading.as_ref().map_or_else(|| "–".to_string(), |r| short_value(entry, r)),
+                    gauge: gauge_of(entry, reading.as_ref(), limits),
+                })
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    crate::overlay::Dashboard { presets, chosen, tiles, waiting, names }
+}
+
+/// A value short enough for a small tile, in the language of this thread.
+pub fn short_value(entry: &Entry, reading: &Reading) -> String {
+    catalog::short_in(versekit_core::language::current(), entry, reading)
+}
+#[cfg(test)]
+mod tests;

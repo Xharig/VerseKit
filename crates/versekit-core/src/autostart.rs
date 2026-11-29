@@ -336,7 +336,7 @@ impl Store for Memory {
 pub struct System;
 
 #[cfg(windows)]
-mod windows {
+pub(crate) mod windows {
     use std::ptr::null_mut;
 
     use windows_sys::Win32::System::Registry::{

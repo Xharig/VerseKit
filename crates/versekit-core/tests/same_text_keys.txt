@@ -8,11 +8,26 @@
 s_pv_art_text
 s_pv_quelle_erkul
 
+# Who destroyed the ship of a death: the names of the groups of the game (Nine Tails, Vanduul, Headhunters,
+# Shattered Blade, UEE) and the mark "(NPC)" after a group read the same in both languages.
+tb_v_npc
+tb_v_g_ninetails
+tb_v_g_vanduul
+tb_v_g_headhunters
+tb_v_g_shatteredblade
+tb_v_g_uee
+
 # The sell page: the view "Route" is written the same in both languages.
 s_vk_ro_ansicht_route
 
 # The Stream Deck key "Emote": the game's own word, the same in both languages.
 sd_a_emote
+
+# The colours of the Stream Deck keys: "Orange" and "Pink" are written the same in both languages, and the kind
+# "VerseKit" is the name of the program.
+sd_farbe_orange
+sd_farbe_pink
+sd_art_gruen
 
 # The Stream Deck key that shows the version: "Version" and the name "VerseKit" read the same in both languages.
 sd_a_version
@@ -248,3 +263,11 @@ s_inst_titel
 
 # The tab of the blueprint list with the scans: the word "Scans" in both languages.
 s_bpscan_reiter
+
+# The game telemetry and the tabs of the overlay: names of the game (NAV, SCM, Gravlev, Pilot), "Dashboard" and "Logs" read the same.
+tm_c_pilot
+tm_c_gravlev
+tm_c_nav
+tm_c_scm
+ov_reiter_dashboard
+ov_reiter_logs

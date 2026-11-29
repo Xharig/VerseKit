@@ -2812,7 +2812,7 @@ pub fn list_frame_marked<R>(ui: &mut Ui, scheme: &Scheme, add_contents: impl FnO
 
 /// The two corner brackets in the accent of the scheme at `rect`: square in square schemes, otherwise following
 /// the rounding `radius`.
-fn paint_corner_marks(ui: &Ui, scheme: &Scheme, rect: Rect, radius: CornerRadius) {
+pub(crate) fn paint_corner_marks(ui: &Ui, scheme: &Scheme, rect: Rect, radius: CornerRadius) {
     let stroke = Stroke::new(2.0, color(scheme.accent));
     if scheme.square {
         for mark in corner_marks(rect) {

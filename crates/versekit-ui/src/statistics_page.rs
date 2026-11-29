@@ -672,6 +672,11 @@ impl StatsState {
         std::mem::take(&mut self.finance_jump)
     }
 
+    /// The handle the flight log wants searched: a click on the name of who destroyed a ship.
+    pub fn take_handle_jump(&mut self) -> Option<String> {
+        self.flight.take_handle_jump()
+    }
+
     /// Waits for the run on, for tests.
     #[cfg(test)]
     pub(crate) fn wait(&mut self) {
@@ -761,7 +766,9 @@ static NAMES_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 
 /// The names the pages show, before the logs are read (`stats_pages.live_page` with `names=True`): the names
 /// of ships and items once per run of the program (read from the archive where the saved ones are missing or
-/// belong to another state of it), and the place names where they are not saved yet.
+/// belong to another state of it), and the place names where they are not saved yet. Never waits for the game
+/// to close: while it runs, the run goes on with the saved names (or the raw ones) and the names are fetched
+/// later in a thread of their own (`game_text::fetch_without_waiting`).
 fn fetch_names(paths: &Paths) {
     #[cfg(test)]
     NAME_LOOKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -769,10 +776,8 @@ fn fetch_names(paths: &Paths) {
     if cfg!(test) {
         return;
     }
-    if !NAMES_ASKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        let _ = versekit_gamedata::game_text::names_or_fetch(paths, None);
-    }
-    let _ = versekit_gamedata::game_text::places_or_fetch(paths, None);
+    let names = !NAMES_ASKED.swap(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = versekit_gamedata::game_text::fetch_without_waiting(paths, None, names);
 }
 
 fn today_text() -> String {
@@ -888,6 +893,36 @@ const ROW_HEIGHT: f32 = 22.0;
 ///
 /// `numbers` marks the columns of numbers: they stand at the right.
 pub(crate) fn table(ui: &mut Ui, id: &str, headers: &[String], rows: &[Vec<Cell>], numbers: &[bool]) {
+    table_with_links(ui, id, headers, rows, numbers, &[]);
+}
+
+/// A line below the text of the first cell of a row: words, a link, words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CellLink {
+    pub before: String,
+    pub name: String,
+    pub after: String,
+    /// What the hover of the link says.
+    pub tip: String,
+}
+
+impl CellLink {
+    /// The whole line as it reads.
+    pub(crate) fn text(&self) -> String {
+        format!("{}{}{}", self.before, self.name, self.after)
+    }
+}
+
+/// [`table`] where the first cell of row `i` can have a link below its text (`links[i]`). Returns the row whose
+/// link was clicked.
+pub(crate) fn table_with_links(
+    ui: &mut Ui,
+    id: &str,
+    headers: &[String],
+    rows: &[Vec<Cell>],
+    numbers: &[bool],
+    links: &[Option<CellLink>],
+) -> Option<usize> {
     let at_right = |column: usize| numbers.get(column).copied().unwrap_or(false);
     let one_line = |text: &str, strong: bool| {
         let rich = if strong { RichText::new(text).strong() } else { RichText::new(text) };
@@ -907,7 +942,9 @@ pub(crate) fn table(ui: &mut Ui, id: &str, headers: &[String], rows: &[Vec<Cell>
     let widths: Vec<f32> = std::iter::once(first).chain(others).collect();
     let first_text = first - 2.0 * CELL_PAD;
     ui.push_id(id, |ui| {
-        let line = |ui: &mut Ui, height: f32, stripe: bool, cells: Vec<RichText>| {
+        let mut clicked = None;
+        let line = |ui: &mut Ui, height: f32, stripe: bool, cells: Vec<RichText>, link: Option<&CellLink>| -> bool {
+            let mut hit = false;
             let (rect, _) = ui.allocate_exact_size(egui::vec2(widths.iter().sum(), height), egui::Sense::hover());
             if stripe {
                 ui.painter().rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
@@ -926,13 +963,33 @@ pub(crate) fn table(ui: &mut Ui, id: &str, headers: &[String], rows: &[Vec<Cell>
                 };
                 let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(spot).layout(layout));
                 cell.set_clip_rect(spot.intersect(ui.clip_rect()));
-                cell.add(egui::Label::new(rich).wrap());
+                match link.filter(|_| column == 0) {
+                    Some(link) => {
+                        cell.vertical(|cell| {
+                            cell.spacing_mut().item_spacing.y = 0.0;
+                            cell.add(egui::Label::new(rich).wrap());
+                            cell.horizontal_wrapped(|words| {
+                                words.spacing_mut().item_spacing.x = 0.0;
+                                words.label(link.before.as_str());
+                                hit = words.add(egui::Link::new(link.name.as_str())).on_hover_text(link.tip.as_str()).clicked();
+                                words.label(link.after.as_str());
+                            });
+                        });
+                    }
+                    None => {
+                        cell.add(egui::Label::new(rich).wrap());
+                    }
+                }
             }
+            hit
         };
-        line(ui, HEAD_HEIGHT, false, headers.iter().map(|text| RichText::new(text).strong()).collect());
+        line(ui, HEAD_HEIGHT, false, headers.iter().map(|text| RichText::new(text).strong()).collect(), None);
         for (n, cells) in rows.iter().enumerate() {
-            let text = cells.first().map_or("", |(text, _)| text.as_str());
-            let height = (widgets::wrapped_height(ui, RichText::new(text), first_text, TextStyle::Body) + 6.0).max(ROW_HEIGHT);
+            let link = links.get(n).and_then(Option::as_ref);
+            let text = cells.first().map_or(String::new(), |(text, _)| text.clone());
+            // The link stands on a line of its own below the text: the row is as tall as both.
+            let measured = link.map_or_else(|| text.clone(), |link| format!("{text}\n{}", link.text()));
+            let height = (widgets::wrapped_height(ui, RichText::new(measured), first_text, TextStyle::Body) + 6.0).max(ROW_HEIGHT);
             let rich = cells
                 .iter()
                 .map(|(text, tone)| match tone {
@@ -940,9 +997,13 @@ pub(crate) fn table(ui: &mut Ui, id: &str, headers: &[String], rows: &[Vec<Cell>
                     None => RichText::new(text),
                 })
                 .collect();
-            line(ui, height, n % 2 == 1, rich);
+            if line(ui, height, n % 2 == 1, rich, link) {
+                clicked = Some(n);
+            }
         }
-    });
+        clicked
+    })
+    .inner
 }
 
 /// "Zu den Zahlen": what the figures mean and what they do not know.

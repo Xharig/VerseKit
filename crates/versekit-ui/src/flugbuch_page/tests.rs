@@ -185,6 +185,113 @@ fn a_switch_hides_a_kind_and_the_search_narrows_the_lines() {
 }
 
 #[test]
+fn only_the_places_visited_hides_the_way_says_the_earlier_visit_and_is_kept() {
+    let (root, paths, mut harness) = loaded("nur-orte", 1100.0);
+    assert!(!harness.state().only_places, "off from the start");
+    harness.get_by_role_and_label(Role::CheckBox, "Nur besuchte Orte").click();
+    harness.run_steps(3);
+    assert!(harness.state().only_places);
+    assert!(labels(&harness, "Nyx Levski · bis ") > 0, "one line for the place with its departure");
+    assert_eq!(labels(&harness, "Quantensprung nach"), 0, "no jump");
+    assert_eq!(labels(&harness, "Auftrag angenommen"), 0, "no contract");
+    assert_eq!(labels(&harness, "Shard gewechselt"), 0, "no shard");
+    assert!(
+        harness.query_by_role_and_label(Role::CheckBox, &topic_name(Topic::Jump)).is_none(),
+        "the switches of the kinds have nothing to choose and stay out of sight"
+    );
+    harness.state_mut().search = "gibt es nicht".to_string();
+    harness.run_steps(3);
+    assert_eq!(labels(&harness, &t("s_flb_orte_kein_treffer")), 2, "no place matches, in the timeline and the export");
+    assert_eq!(labels(&harness, &t("s_flb_kein_treffer")), 0, "no word of the kinds, they are out of sight");
+    harness.state_mut().search.clear();
+    harness.run_steps(3);
+    let view = harness.state().view.clone().expect("loaded");
+    let first_visit = view.book.visits(&view.book.sessions[0])[0].from;
+    let earlier = formats::date_time(Lang::De, first_visit as f64);
+    assert!(labels(&harness, &format!("schon besucht am {earlier}")) > 0, "the visit of the day before");
+    // The export follows: one arrival per place.
+    let lines = harness.state().shown.as_ref().map(|shown| shown.lines.clone()).unwrap_or_default();
+    assert_eq!(lines.iter().map(|line| line.what).collect::<Vec<_>>(), [What::Arrived]);
+    // Kept in the settings: the page opened anew starts with it.
+    assert!(paths.setting_bool(SETTING_ONLY_PLACES, false), "in the settings");
+    assert!(FlightState::of(&paths).only_places, "a new page reads it");
+    harness.get_by_role_and_label(Role::CheckBox, "Nur besuchte Orte").click();
+    harness.run_steps(3);
+    assert!(!paths.setting_bool(SETTING_ONLY_PLACES, true), "off again in the settings");
+    assert!(labels(&harness, "Quantensprung nach") > 0, "the events are back");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_session_without_a_place_says_so_with_only_the_places() {
+    set_thread_language(Choice::De);
+    theme::set_thread_current("krt");
+    let mut state = FlightState::sample();
+    state.only_places = true;
+    let sample = harness(state, 1100.0);
+    assert!(labels(&sample, " · bis ") > 0, "the sample has places");
+    let at = SAMPLE_START;
+    let away = Event { at: at + 10, kind: Kind::Place, data: Data { place: Some("0".into()), ..Data::default() } };
+    let session = Session { start: at, end: at + 600, account: String::new(), events: vec![away] };
+    let mut state = FlightState::sample();
+    state.view = Some(Arc::new(View::of(Book::of_sessions(vec![session]))));
+    state.only_places = true;
+    let empty = harness(state, 1100.0);
+    assert_eq!(labels(&empty, &t("s_flb_orte_leer")), 2, "the empty list and the export say why");
+}
+
+#[test]
+fn only_destroyed_by_shows_the_deaths_with_a_killer_and_a_player_is_a_link_to_the_handle_search() {
+    use versekit_core::telemetry_book::{self, causes::Killer};
+    set_thread_language(Choice::De);
+    theme::set_thread_current("krt");
+    let (root, paths) = world("verursacher");
+    fill(&paths, &root);
+    let death = |at: i64, ship: Option<&str>, killer: Option<Killer>| telemetry_book::Death {
+        at,
+        ship: ship.map(str::to_string),
+        health: None,
+        shields: None,
+        cause: ship.map(|_| "combat".to_string()),
+        killer,
+        checked: true,
+        session: 0,
+    };
+    let book = telemetry_book::Book {
+        deaths: vec![
+            death(1_790_000_000, None, None),
+            death(1_790_000_100, Some("AEGS_Gladius"), Some(Killer::Npc("vanduul".into()))),
+            death(1_790_000_200, Some("AEGS_Gladius"), Some(Killer::Player("Moon_Raider-7".into()))),
+        ],
+        ..telemetry_book::Book::default()
+    };
+    assert!(telemetry_book::save(&paths, &book));
+    let mut harness = harness(FlightState::of(&paths), 1100.0);
+    harness.state_mut().wait();
+    harness.run_steps(3);
+    let switch = t("tb_v_nur");
+    assert!(!harness.state().only_destroyed, "off from the start");
+    assert!(labels(&harness, &t("tb_u_zu_fuss")) > 0, "a death on foot stands while the switch is off");
+    let vanduul = tf("tb_v_npc", &[("0", Arg::from(t("tb_v_g_vanduul")))]);
+    assert!(harness.query_by_role_and_label(Role::Link, "Moon_Raider-7").is_some(), "the player is a link");
+    assert!(harness.query_by_role_and_label(Role::Link, &vanduul).is_none(), "a group of the game is no link");
+    // The switch: only the deaths with a killer, kept in the settings.
+    harness.get_by_role_and_label(Role::CheckBox, &switch).click();
+    harness.run_steps(3);
+    assert!(harness.state().only_destroyed);
+    assert_eq!(labels(&harness, &t("tb_u_zu_fuss")), 0, "the death without a killer is hidden");
+    assert!(labels(&harness, &vanduul) > 0, "the group stays");
+    assert!(paths.setting_bool(SETTING_ONLY_DESTROYED, false), "in the settings");
+    assert!(FlightState::of(&paths).only_destroyed, "a new page reads it");
+    // The link: the handle goes to the window, once.
+    harness.get_by_role_and_label(Role::Link, "Moon_Raider-7").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state_mut().take_handle_jump().as_deref(), Some("Moon_Raider-7"));
+    assert_eq!(harness.state_mut().take_handle_jump(), None);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn the_shard_stands_in_no_line_and_covered_in_the_hover_of_streamer_mode() {
     let (root, _, harness) = loaded("shard", 1100.0);
     assert!(labels(&harness, "Shard gewechselt") > 0, "the line says only that it changed");
@@ -380,6 +487,11 @@ fn drawn_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, usize, boo
 
 /// The page on files with a long contract and a long place name, drawn at `width`.
 fn draw_long(width: f32, language: Choice, tag: &str) -> (Vec<(String, usize, bool)>, f32) {
+    draw_long_with(width, language, tag, false)
+}
+
+/// [`draw_long`] with "only the places visited" on or off.
+fn draw_long_with(width: f32, language: Choice, tag: &str, only_places: bool) -> (Vec<(String, usize, bool)>, f32) {
     set_thread_language(language);
     theme::set_thread_current("krt");
     let (root, paths) = world(tag);
@@ -394,6 +506,7 @@ fn draw_long(width: f32, language: Choice, tag: &str) -> (Vec<(String, usize, bo
     ];
     mission_log::save(&paths, &[contract]);
     let mut state = FlightState::of(&paths);
+    state.only_places = only_places;
     let ctx = egui::Context::default();
     crate::install(&ctx);
     let scheme = theme::current();
@@ -434,6 +547,21 @@ fn long_lines_wrap_and_nothing_is_cut_at_any_width_in_both_languages() {
         let (texts, _) = draw_long(380.0, language, "lang-schmal");
         let rows = texts.iter().find(|(text, ..)| text.contains(LONG_CONTRACT)).map(|(_, rows, _)| *rows);
         assert!(rows.is_some_and(|rows| rows > 1), "{language:?}: {rows:?}");
+    }
+    set_thread_language(Choice::Auto);
+}
+
+#[test]
+fn the_lines_of_the_places_wrap_and_nothing_is_cut_at_any_width_in_both_languages() {
+    for language in [Choice::De, Choice::En] {
+        for width in [360.0, 380.0, 520.0, 900.0] {
+            let (texts, overflow) = draw_long_with(width, language, "orte-breit", true);
+            assert!(overflow <= 0.5, "{language:?} at {width}: {overflow}");
+            let cut: Vec<&str> = texts.iter().filter(|(_, _, elided)| *elided).map(|(text, ..)| text.as_str()).collect();
+            assert!(cut.is_empty(), "{language:?} at {width}: shortened {cut:?}");
+            assert!(texts.iter().any(|(text, ..)| text.contains(LONG_PLACE)), "{language:?} at {width}: the place whole");
+            assert!(!texts.iter().any(|(text, ..)| text.contains(LONG_CONTRACT)), "{language:?} at {width}: no contract line");
+        }
     }
     set_thread_language(Choice::Auto);
 }

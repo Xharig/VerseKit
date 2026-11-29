@@ -318,14 +318,15 @@ impl Wire {
 }
 
 /// The catalog the collection matches the names of the Basetool against: the blueprints of the list, as the
-/// overlay reads them (offline, nothing is fetched here).
+/// overlay reads them (offline, nothing is fetched here). Never waits for the game to close: the sync asks under the
+/// lock of the saves, which the window takes too; without a catalog while the game runs the names stay as they are.
 struct ListCatalog {
     paths: Arc<Paths>,
 }
 
 impl versekit_core::collection::Catalog for ListCatalog {
     fn known(&self) -> Result<versekit_core::collection::Known, String> {
-        let catalog = versekit_gamedata::list::list_catalog_offline(&self.paths);
+        let catalog = versekit_gamedata::list::list_catalog_now(&self.paths);
         Ok(versekit_core::collection::Known::new(
             catalog.iter().flat_map(|c| c.blueprints.iter()).map(|b| (b.key.clone(), Some(b.name.clone()))),
         ))

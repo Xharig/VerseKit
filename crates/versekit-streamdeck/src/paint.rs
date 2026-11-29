@@ -16,7 +16,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! The pictures of the keys in the house style of the VerseKit profiles, as PNG: the dark card with its two corner
-//! brackets, the Lucide symbol of 52 pixels, the name in Lato Bold of 18 pixels in one or two lines. The measures
+//! brackets, the Lucide symbol of 44 pixels, the name in Lato Bold of 22 to 18 pixels in one or two lines. The measures
 //! and colours come from `streamdeck-plugin/hausstil.json`, the one source the profile pictures are drawn from too.
 //! A state stands as the second line (a word, never the colour alone).
 
@@ -49,8 +49,12 @@ pub struct Style {
     pub symbol_middle: f32,
     pub font: f32,
     pub font_min: f32,
+    /// The smallest a single word may shrink to when it does not fit a line at [`Style::font_min`].
+    pub font_hard_min: f32,
     /// The name of a game action key, where it fits.
     pub font_game: f32,
+    /// The writing of a key with a state line.
+    pub state: StateWriting,
     /// The widest a single line may be, and each of two lines (beside the bottom right bracket).
     pub text_width: f32,
     pub text_width_two: f32,
@@ -60,6 +64,23 @@ pub struct Style {
     /// The name of a game action, as the key pictures of the profiles write it ([`game_lines`]).
     pub game: GameWriting,
     source: Value,
+}
+
+/// How a key with a state line is written: the name in one line while it stands at least `name_one_min` large,
+/// else in two lines (`name_two_max` down to the smallest size), the state below.
+#[derive(Clone, Debug)]
+pub struct StateWriting {
+    pub name_one_min: f32,
+    pub name_two_max: f32,
+    /// The widest each of two lines of the name may be.
+    pub name_two_width: f32,
+    pub name_one_middle: f32,
+    pub name_two_middles: [f32; 2],
+    pub state_middle_one: f32,
+    pub state_middle_two: f32,
+    pub state_size: f32,
+    pub state_min: f32,
+    pub state_width: f32,
 }
 
 /// How the name of a game action is written: one line as large as it fits, else two lines split at a space.
@@ -88,10 +109,16 @@ impl Style {
 
     /// The colour of an action: frame and symbol.
     pub fn colour_of(&self, action: Action) -> Color {
-        self.colour(self.source["farbe_je_aktion"][action.id()].as_str().unwrap_or("gruen"))
+        self.colour(self.category_of(action))
+    }
+
+    /// The category of an action: the name of its colour in the house style (`gruen` where it names none).
+    pub fn category_of(&self, action: Action) -> &str {
+        self.source["farbe_je_aktion"][action.id()].as_str().unwrap_or("gruen")
     }
 
     /// The colour of the writing on a key of `action`: green on a green key, white on any other.
+    #[cfg(test)]
     pub fn writing_of(&self, action: Action) -> Color {
         let colour = self.colour_of(action);
         if colour == self.colour("gruen") { colour } else { self.colour("weiss") }
@@ -100,6 +127,106 @@ impl Style {
 
 /// The colours of the categories of the profiles a key may take.
 pub const KEY_COLOURS: [&str; 10] = ["gruen", "tuerkis", "seite", "rot", "orange", "blau", "violett", "gelb", "pink", "charakter"];
+
+/// The colours a player picks from first: the green of VerseKit, white, then the colours of the house style.
+pub const PALETTE: [(&str, &str); 10] = [
+    ("sd_farbe_gruen", "#9ce430"),
+    ("sd_farbe_weiss", "#ffffff"),
+    ("sd_farbe_blau", "#4da3ff"),
+    ("sd_farbe_tuerkis", "#2fd6c8"),
+    ("sd_farbe_violett", "#b48cff"),
+    ("sd_farbe_orange", "#ff9a3c"),
+    ("sd_farbe_rot", "#ff5a5a"),
+    ("sd_farbe_gelb", "#ffd23f"),
+    ("sd_farbe_pink", "#ff6fae"),
+    ("sd_farbe_grau", "#8b98a5"),
+];
+
+/// The least contrast of a frame or a symbol against the card (WCAG for parts that are no text).
+pub const LEAST_CONTRAST: f64 = 3.0;
+
+/// How the keys take their colours: chosen once for all keys, in the settings of any key.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Scheme {
+    /// Each key in the colour of its category, as the profiles show it.
+    #[default]
+    Categories,
+    /// One colour for every key.
+    One(Color),
+    /// A colour chosen for each category; a category without one keeps its own.
+    PerCategory(std::collections::BTreeMap<String, Color>),
+}
+
+impl Scheme {
+    /// The scheme the global settings of the plugin keep (`farbschema`, `farbe_alle`, `farben_je_art`); the
+    /// colours of the categories for anything else.
+    pub fn from_settings(settings: &Value) -> Scheme {
+        match settings["farbschema"].as_str() {
+            Some("eine") => settings["farbe_alle"].as_str().and_then(Color::parse).map_or(Scheme::Categories, Scheme::One),
+            Some("je_art") => Scheme::PerCategory(
+                settings["farben_je_art"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter(|(name, _)| KEY_COLOURS.contains(&name.as_str()))
+                    .filter_map(|(name, value)| Some((name.clone(), value.as_str().and_then(Color::parse)?)))
+                    .collect(),
+            ),
+            _ => Scheme::Categories,
+        }
+    }
+}
+
+/// The colours one key is drawn in: the scheme of all keys and the colour of the key itself, which comes first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyColours {
+    pub scheme: Scheme,
+    pub own: Option<Color>,
+}
+
+impl KeyColours {
+    /// The colours of a key with these settings (`eigene_farbe`) under `scheme`.
+    pub fn of(scheme: &Scheme, key_settings: &Value) -> KeyColours {
+        KeyColours { scheme: scheme.clone(), own: key_settings["eigene_farbe"].as_str().and_then(Color::parse) }
+    }
+
+    /// The colour of frame and symbol of a key of the category `category` (`gruen`, `blau` …), lifted toward white
+    /// where it would stand too dark on the card.
+    pub fn resolve(&self, category: &str) -> Color {
+        let s = style();
+        readable(self.chosen(category).unwrap_or_else(|| s.colour(category)), s.card)
+    }
+
+    /// The colour the player chose for a key of `category`; `None` where it keeps the colour of the profiles.
+    fn chosen(&self, category: &str) -> Option<Color> {
+        self.own.or_else(|| match &self.scheme {
+            Scheme::Categories => None,
+            Scheme::One(colour) => Some(*colour),
+            Scheme::PerCategory(colours) => colours.get(category).copied(),
+        })
+    }
+
+    /// The colour of a state that is on (`AN`, open, done) on a key of `category`: the colour chosen, lifted as far
+    /// as writing needs; the green of VerseKit where the key keeps the colours of the profiles.
+    pub fn on(&self, category: &str) -> Color {
+        let s = style();
+        self.chosen(category).map_or_else(|| s.colour("gruen"), |c| readable_by(c, s.card, TEXT_CONTRAST))
+    }
+}
+
+/// `colour`, or the least step of it toward white that stands [`LEAST_CONTRAST`] apart from `ground`.
+pub fn readable(colour: Color, ground: Color) -> Color {
+    readable_by(colour, ground, LEAST_CONTRAST)
+}
+
+/// `colour`, or the least step of it toward white that stands `least` apart from `ground`.
+fn readable_by(colour: Color, ground: Color, least: f64) -> Color {
+    let white = Color { r: 255, g: 255, b: 255 };
+    (0..=100).map(|step| colour.mix(white, f64::from(step) / 100.0)).find(|c| c.contrast(ground) >= least).unwrap_or(white)
+}
+
+/// The least contrast of writing against the card (WCAG for text).
+const TEXT_CONTRAST: f64 = 4.5;
 
 fn number(value: &Value, name: &str) -> f32 {
     value[name].as_f64().unwrap_or_else(|| panic!("hausstil.json: {name}")) as f32
@@ -125,7 +252,23 @@ pub fn style() -> &'static Style {
             symbol_middle: number(&v, "symbol_mitte_y"),
             font: number(&v, "schrift_px"),
             font_min: number(&v, "schrift_px_min"),
+            font_hard_min: number(&v, "schrift_px_hart_min"),
             font_game: number(&v, "schrift_px_spielaktion"),
+            state: {
+                let z = &v["zustand"];
+                StateWriting {
+                    name_one_min: number(z, "name_eine_min_px"),
+                    name_two_max: number(z, "name_zwei_max_px"),
+                    name_two_width: number(z, "name_zwei_breite"),
+                    name_one_middle: number(z, "name_mitte_eine"),
+                    name_two_middles: [z["name_mitte_zwei"][0].as_f64().unwrap_or(66.0) as f32, z["name_mitte_zwei"][1].as_f64().unwrap_or(87.0) as f32],
+                    state_middle_one: number(z, "zustand_mitte_eine"),
+                    state_middle_two: number(z, "zustand_mitte_zwei"),
+                    state_size: number(z, "zustand_px"),
+                    state_min: number(z, "zustand_px_min"),
+                    state_width: number(z, "zustand_breite"),
+                }
+            },
             text_width: number(&v, "schrift_breite_eine"),
             text_width_two: number(&v, "schrift_breite_zwei"),
             one_line: number(&v, "zeile_mitte_eine"),
@@ -183,38 +326,98 @@ pub fn line_width(text: &str, size: f32) -> f32 {
     width
 }
 
-/// The name in one or two lines and the size that lets it fit: 18 pixels down to 15, one line first, then the
+/// `label` split in two lines that both fit `width` at `size`: at a space with the most even lines, else after a
+/// hyphen.
+fn split_even(label: &str, size: f32, width: f32) -> Option<(String, String)> {
+    let words: Vec<&str> = label.split_whitespace().collect();
+    let fits = |line: &str| line_width(line, size) <= width;
+    let even = (1..words.len())
+        .map(|at| (words[..at].join(" "), words[at..].join(" ")))
+        .filter(|(a, b)| fits(a) && fits(b))
+        .min_by(|x, y| {
+            let gap = |(a, b): &(String, String)| (line_width(a, size) - line_width(b, size)).abs();
+            gap(x).total_cmp(&gap(y))
+        });
+    if even.is_some() {
+        return even;
+    }
+    // No split at a space: after a hyphen or a slash, the most even lines.
+    label
+        .match_indices(['-', '/'])
+        .map(|(at, _)| (label[..=at].to_string(), label[at + 1..].to_string()))
+        .filter(|(a, b)| !b.is_empty() && fits(a) && fits(b))
+        .min_by(|x, y| {
+            let gap = |(a, b): &(String, String)| (line_width(a, size) - line_width(b, size)).abs();
+            gap(x).total_cmp(&gap(y))
+        })
+}
+
+/// The name in one or two lines and the size that lets it fit: 22 pixels down to 18, one line first, then the
 /// split with the most even lines; `None` when it does not fit even so.
 pub fn lines_of(label: &str, two_allowed: bool) -> Option<(Vec<String>, f32)> {
     let s = style();
-    let words: Vec<&str> = label.split_whitespace().collect();
     let mut size = s.font;
     while size >= s.font_min {
         if line_width(label, size) <= s.text_width {
             return Some((vec![label.to_string()], size));
         }
-        let fits = |line: &str| line_width(line, size) <= s.text_width_two;
-        if two_allowed {
-            let even = (1..words.len())
-                .map(|at| (words[..at].join(" "), words[at..].join(" ")))
-                .filter(|(a, b)| fits(a) && fits(b))
-                .min_by(|x, y| {
-                    let gap = |(a, b): &(String, String)| (line_width(a, size) - line_width(b, size)).abs();
-                    gap(x).total_cmp(&gap(y))
-                });
-            if let Some((a, b)) = even {
-                return Some((vec![a, b], size));
-            }
-            if let Some(at) = label.find('-')
-                && fits(&label[..=at])
-                && fits(&label[at + 1..])
-            {
-                return Some((vec![label[..=at].to_string(), label[at + 1..].to_string()], size));
-            }
+        if two_allowed && let Some((a, b)) = split_even(label, size, s.text_width_two) {
+            return Some((vec![a, b], size));
         }
         size -= 0.5;
     }
     None
+}
+
+/// The largest size from `start` down to `smallest` at which `label` splits in two lines that both fit `width`.
+fn split_within(label: &str, start: f32, smallest: f32, width: f32) -> Option<(Vec<String>, f32)> {
+    let mut size = start;
+    while size >= smallest {
+        if let Some((a, b)) = split_even(label, size, width) {
+            return Some((vec![a, b], size));
+        }
+        size -= 0.5;
+    }
+    None
+}
+
+/// The name where it fits no line at [`Style::font_min`]: the larger of one line and two lines (each as wide as
+/// `two_width`) down to [`Style::font_hard_min`], and last two lines cut with „…“ rather than writing past the key.
+fn shrunk(label: &str, two_width: f32) -> (Vec<String>, f32) {
+    let s = style();
+    let one = fitting(label, s.text_width, s.font_min, s.font_hard_min);
+    let two = split_within(label, s.font_min, s.font_hard_min, two_width);
+    match (one, two) {
+        (Some(size), Some(two)) if two.1 < size => (vec![label.to_string()], size),
+        (_, Some(two)) => two,
+        (Some(size), None) => (vec![label.to_string()], size),
+        (None, None) => (two_lines(label, s.font_min, two_width), s.font_min),
+    }
+}
+
+/// The name of a key without a state line, beginning at `start` pixels for one line: [`lines_of`], then
+/// [`shrunk`].
+pub fn plain_name(label: &str, start: f32) -> (Vec<String>, f32) {
+    let s = style();
+    if start > s.font && line_width(label, start) <= s.text_width {
+        return (vec![label.to_string()], start);
+    }
+    lines_of(label, true).unwrap_or_else(|| shrunk(label, s.text_width_two))
+}
+
+/// The name of a key with a state line, beginning at `start` pixels: one line while it stands at least
+/// [`StateWriting::name_one_min`] large, else two lines (never cut) at 20 down to 18 pixels, else one line at 18 to
+/// 19.5, else [`shrunk`].
+pub fn state_name(label: &str, start: f32) -> (Vec<String>, f32) {
+    let (s, w) = (style(), &style().state);
+    let one = fitting(label, s.text_width, start, s.font_min);
+    if let Some(size) = one.filter(|&size| size >= w.name_one_min) {
+        return (vec![label.to_string()], size);
+    }
+    if let Some(two) = split_within(label, w.name_two_max, s.font_min, w.name_two_width) {
+        return two;
+    }
+    one.map(|size| (vec![label.to_string()], size)).unwrap_or_else(|| shrunk(label, w.name_two_width))
 }
 
 /// The name of a game action as the key pictures of the profiles write it: on one line at the largest size of
@@ -249,24 +452,6 @@ impl GameWriting {
         let [first, second] = self.two_lines;
         [first, second.max(first + size - 2.0)]
     }
-}
-
-/// The size, 18 pixels down to 15, at which `text` fits on one line `width` pixels wide; `None` when it does not.
-pub fn size_within(text: &str, width: f32) -> Option<f32> {
-    size_from(text, width, style().font)
-}
-
-/// As [`size_within`], beginning at `start` pixels.
-pub fn size_from(text: &str, width: f32, start: f32) -> Option<f32> {
-    let s = style();
-    let mut size = start;
-    while size >= s.font_min {
-        if line_width(text, size) <= width {
-            return Some(size);
-        }
-        size -= 0.5;
-    }
-    None
 }
 
 fn paint(colour: Color) -> Paint<'static> {
@@ -415,7 +600,7 @@ fn line(pixmap: &mut Pixmap, text: &str, size: f32, middle: f32, colour: Color) 
 }
 
 /// One line of writing, centred on `centre`, `middle`, blended onto the picture.
-fn line_at(pixmap: &mut Pixmap, text: &str, size: f32, centre: f32, middle: f32, colour: Color) {
+pub(crate) fn line_at(pixmap: &mut Pixmap, text: &str, size: f32, centre: f32, middle: f32, colour: Color) {
     let font = lato().as_scaled(em(size));
     let width = line_width(text, size);
     let mut x = centre - width / 2.0;
@@ -458,8 +643,25 @@ fn mixed(colour: Color, toward: Color, share: f64) -> Color {
     Color { r: m(colour.r, toward.r), g: m(colour.g, toward.g), b: m(colour.b, toward.b) }
 }
 
-/// The picture of a key of `action` as PNG.
+/// The picture of a key of `action` as PNG, in the colours of the categories.
 pub fn png(look: &Look, action: Action) -> Vec<u8> {
+    png_in(look, action, &KeyColours::default())
+}
+
+/// The picture of a key of `action` as PNG, in the colours the player chose.
+pub fn png_in(look: &Look, action: Action, colours: &KeyColours) -> Vec<u8> {
+    png_marked(look, action, colours, false)
+}
+
+/// The picture of a key of `action` as PNG, in the colours the player chose; `here`: a page switch key of the page
+/// shown, with its bar below the name.
+pub fn png_marked(look: &Look, action: Action, colours: &KeyColours, here: bool) -> Vec<u8> {
+    png_gauged(look, action, colours, here, None)
+}
+
+/// [`png_marked`] with the bar of a value of the telemetry below its state ([`KEY_BAR`]); the state takes the colour of
+/// the level or of the scale.
+pub fn png_gauged(look: &Look, action: Action, colours: &KeyColours, here: bool, gauge: Option<&crate::render::Bar>) -> Vec<u8> {
     let s = style();
     let Some(mut pixmap) = Pixmap::new(s.size, s.size) else { return Vec::new() };
     pixmap.fill(tiny_skia::Color::from_rgba8(s.ground.r, s.ground.g, s.ground.b, 255));
@@ -467,21 +669,18 @@ pub fn png(look: &Look, action: Action) -> Vec<u8> {
     if let Some(card) = rounded(s.card_inset, s.card_inset, side, side, s.card_round) {
         pixmap.fill_path(&card, &paint(s.card), FillRule::Winding, Transform::identity(), None);
     }
-    // A key that names its colour (a game action of the profiles) takes it: frame and symbol in it, the writing
-    // green on green and white on any other.
-    let base = look.colour.map_or_else(|| s.colour_of(action), |c| s.colour(c));
-    let writing = if look.colour.is_some() {
-        if base == s.colour("gruen") { base } else { s.colour("weiss") }
-    } else {
-        s.writing_of(action)
-    };
+    // A key takes the colour of its category (named by the key, else by its action) or the one the player chose:
+    // frame and symbol in it, the writing green on the green of VerseKit and white on any other.
+    let category = look.colour.unwrap_or_else(|| s.category_of(action));
+    let base = colours.resolve(category);
+    let writing = if base == s.colour("gruen") { base } else { s.colour("weiss") };
     // The name of a game action, and of the keys of the pages of VerseKit (a page, the timer of the contested zones),
     // stands larger where it fits: the short names of the profiles ([`game_lines`] first).
-    let game = matches!(action, Action::GameAction | Action::Emote | Action::Page | Action::Contested);
+    let game = matches!(action, Action::GameAction | Action::Emote | Action::Page | Action::Contested | Action::PageSwitch);
     let name_start = if game { s.font_game } else { s.font };
     let muted = s.colour("gedaempft");
-    // A key that does nothing yet (the balance) stands dimmed: its colour mixed into the card.
-    let dimmed = action == Action::Wallet;
+    // The balance without telemetry stands dimmed: its colour mixed into the card.
+    let dimmed = action == Action::Wallet && look.badge.as_ref().is_none_or(|b| b.tone == Tone::Muted);
     let frame = if dimmed { mixed(base, s.card, s.dimmed) } else { base };
     brackets(&mut pixmap, frame);
     let icon_colour = match look.icon_tone {
@@ -502,8 +701,9 @@ pub fn png(look: &Look, action: Action) -> Vec<u8> {
     let name_colour = if dimmed { mixed(writing, s.card, s.dimmed) } else { writing };
     let g = &s.game;
     match &look.badge {
-        // A game action as the key pictures of the profiles: large, on one line or split at a space.
-        None if game && let Some((lines, size)) = game_lines(&look.label) => {
+        // A game action as the key pictures of the profiles: large, on one line or split at a space; with the bar of the
+        // page shown below it, two lines stand in the smaller writing above it.
+        None if game && let Some((lines, size)) = game_lines(&look.label) && !(here && lines.len() > 1) => {
             if lines.len() == 1 {
                 line(&mut pixmap, &lines[0], size, g.one_line, name_colour);
             } else {
@@ -513,10 +713,7 @@ pub fn png(look: &Look, action: Action) -> Vec<u8> {
             }
         }
         None => {
-            let one = (name_start > s.font && line_width(&look.label, name_start) <= s.text_width)
-                .then(|| (vec![look.label.clone()], name_start));
-            let (lines, size) =
-                one.or_else(|| lines_of(&look.label, true)).unwrap_or_else(|| (vec![look.label.clone()], s.font_min));
+            let (lines, size) = plain_name(&look.label, name_start);
             if lines.len() == 1 {
                 line(&mut pixmap, &lines[0], size, s.one_line, name_colour);
             } else {
@@ -525,30 +722,50 @@ pub fn png(look: &Look, action: Action) -> Vec<u8> {
             }
         }
         Some(badge) => {
-            // The state as the second line: the word in the colour of the key when on, grey when off. Both lines as
-            // wide as two lines may be (26.11.: "Hauptfenster" at 18 pixels ran to the edge of the key on the device).
-            // The name above a state stands as large as the short names of the game keys, on every key.
-            // A game action: the name on one line as large as two lines of the profiles may be, above the state.
-            let game_size = game.then(|| g.two.iter().copied().find(|&px| line_width(&look.label, px) <= g.width_two[0])).flatten();
-            let size = game_size.or_else(|| size_from(&look.label, s.text_width_two, s.font_game)).unwrap_or(s.font_min);
-            // A long name of the game that does not fit on the key even at the smallest size is cut with „…“, not
-            // drawn past its edge (the line of the name stands above the band of the lower brackets).
-            let label = shortened(&look.label, size, s.size as f32 - 8.0);
-            let name_middle = if game_size.is_some() { g.two_lines[0] } else { s.two_lines[0] };
-            line(&mut pixmap, &label, size, name_middle, name_colour);
+            // The name above the state in one line, or in two where one would stand small ([`state_name`]); a game
+            // action begins larger. The state below: the word in the colour of the key when on, grey when off.
+            let w = &s.state;
+            let (lines, size) = state_name(&look.label, name_start);
+            let state_middle = if lines.len() == 1 {
+                line(&mut pixmap, &lines[0], size, w.name_one_middle, name_colour);
+                w.state_middle_one
+            } else {
+                line(&mut pixmap, &lines[0], size, w.name_two_middles[0], name_colour);
+                line(&mut pixmap, &lines[1], size, w.name_two_middles[1], name_colour);
+                w.state_middle_two
+            };
             let state_colour = match badge.tone {
                 Tone::Warning => s.colour("warnung"),
                 Tone::Error => s.colour("fehler"),
-                // On, open, done: green on every key.
-                _ if badge.filled => s.colour("gruen"),
+                // A value of the telemetry in the colour of its level or scale.
+                _ if badge.filled && let Some(bar) = gauge => bar_colour(bar, colours.on(category)),
+                // A health that is well, in the green of a good value.
+                _ if badge.filled && action == Action::Health => good(colours.on(category)),
+                // On, open, done: in the colour chosen, green where the key keeps the colours of the profiles.
+                _ if badge.filled => colours.on(category),
                 _ => muted,
             };
-            let word_size = size_within(&badge.word, s.text_width_two).unwrap_or(s.font_min);
-            line(&mut pixmap, &badge.word, word_size, s.two_lines[1], state_colour);
+            let word_size = fitting(&badge.word, w.state_width, w.state_size, w.state_min).unwrap_or(w.state_min);
+            let word = shortened(&badge.word, word_size, w.state_width);
+            line(&mut pixmap, &word, word_size, state_middle, state_colour);
+            if let Some(bar) = gauge {
+                let (left, right, y, thick) = KEY_BAR;
+                draw_bar(&mut pixmap, bar, (left, right, y), thick, colours.on(category));
+            }
+        }
+    }
+    // The page shown: a filled bar below the name, in the colour of the key, clear of the bracket bottom right.
+    if here && look.badge.is_none() {
+        let (x, y, width, height) = HERE_BAR;
+        if let Some(bar) = rounded(x, y, width, height, height / 2.0) {
+            pixmap.fill_path(&bar, &paint(frame), FillRule::Winding, Transform::identity(), None);
         }
     }
     pixmap.encode_png().unwrap_or_default()
 }
+
+/// The bar of the page shown, as the navigation pictures of the profiles draw it: x, y, width, height on 144.
+pub const HERE_BAR: (f32, f32, f32, f32) = (46.0, 120.0, 52.0, 6.0);
 
 /// The field of a dial on the touch strip.
 pub const DIAL_WIDTH: u32 = 200;
@@ -616,6 +833,52 @@ fn dial_brackets(pixmap: &mut Pixmap, colour: Color) {
     }
 }
 
+/// The width of the name above the value of a field of a dial, and of the line between − and + of a dial.
+/// (The name at the top stands clear of the upper left bracket from x 20; the line at the bottom clear of the one
+/// at the lower right, up to x 175.)
+const FIELD_NAME_WIDTH: f32 = 160.0;
+const FIELD_LINE_WIDTH: f32 = 150.0;
+const DIAL_TEXT_WIDTH: f32 = 120.0;
+/// The middle of the name at the top of a field.
+const NAME_Y: f32 = 16.0;
+/// The smallest writing of a field of a dial, and the smallest where nothing else fits.
+const FIELD_MIN: f32 = 18.0;
+const FIELD_HARD_MIN: f32 = 16.0;
+
+/// Whether a name stands whole on a key with a state below it and at the top of the field of a dial, without „…“.
+#[cfg(test)]
+pub(crate) fn name_fits(label: &str) -> bool {
+    let (lines, _) = state_name(label, style().font);
+    let (field, _) = fitted_line(&label.to_uppercase(), FIELD_NAME_WIDTH, 22.0);
+    !lines.iter().any(|l| l.contains('…')) && !field.contains('…')
+}
+
+/// One line of a field of a dial: `start` pixels down to 18, then down to 16, and last cut with „…“ at 16, never
+/// written past `width`.
+fn fitted_line(text: &str, width: f32, start: f32) -> (String, f32) {
+    let size = fitting(text, width, start, FIELD_MIN).or_else(|| fitting(text, width, FIELD_MIN - 0.5, FIELD_HARD_MIN));
+    match size {
+        Some(size) => (text.to_string(), size),
+        None => (shortened(text, FIELD_HARD_MIN, width), FIELD_HARD_MIN),
+    }
+}
+
+/// The text of a field in one line or, where one would stand smaller than 18 pixels, in two lines of 18 (each as wide
+/// as `two_width`), else as [`fitted_line`] with the sizes below 18; the size comes with the lines.
+fn field_lines(text: &str, width: f32, start: f32, two_width: f32) -> (Vec<String>, f32) {
+    if let Some(size) = fitting(text, width, start, FIELD_MIN) {
+        return (vec![text.to_string()], size);
+    }
+    if let Some(two) = split_within(text, FIELD_MIN, FIELD_MIN, two_width) {
+        return two;
+    }
+    if let Some(size) = fitting(text, width, FIELD_MIN - 0.5, FIELD_HARD_MIN) {
+        return (vec![text.to_string()], size);
+    }
+    split_within(text, FIELD_MIN - 0.5, FIELD_HARD_MIN, two_width)
+        .unwrap_or_else(|| (vec![shortened(text, FIELD_HARD_MIN, width)], FIELD_HARD_MIN))
+}
+
 /// The size from `start` down to `smallest` at which `text` fits into `width`; `None` when it does not.
 fn fitting(text: &str, width: f32, start: f32, smallest: f32) -> Option<f32> {
     let mut size = start;
@@ -630,11 +893,17 @@ fn fitting(text: &str, width: f32, start: f32, smallest: f32) -> Option<f32> {
 
 /// The field of a dial as PNG: with its name (the standard) or compact; − left and + right on one height, the ring
 /// below, the value or the symbol between them, nothing made up where no value comes.
+#[cfg(test)]
 pub fn dial_png(look: &crate::render::DialLook) -> Vec<u8> {
+    dial_png_in(look, &KeyColours::default())
+}
+
+/// The field of a dial as PNG, in the colours the player chose.
+pub fn dial_png_in(look: &crate::render::DialLook, colours: &KeyColours) -> Vec<u8> {
     let s = style();
     let Some(mut pixmap) = Pixmap::new(DIAL_WIDTH, DIAL_HEIGHT) else { return Vec::new() };
     pixmap.fill(tiny_skia::Color::from_rgba8(s.ground.r, s.ground.g, s.ground.b, 255));
-    let k = s.colour(look.colour);
+    let k = colours.resolve(look.colour);
     let white = s.colour("weiss");
     let motion = look.motion;
     // Nothing darkens or covers the field: a turn lights only its quarter of the ring and its sign.
@@ -677,11 +946,11 @@ pub fn dial_png(look: &crate::render::DialLook) -> Vec<u8> {
             pixmap.fill_path(&dot, &paint(mixed(k, s.card, f64::from(motion.pulse))), FillRule::Winding, Transform::identity(), None);
         }
     }
-    // A dial of the power of the ship: the power symbol in the hole of the ring; green when the game says on, white
-    // when off, in the colour of the dial while nothing is known.
+    // A dial of the power of the ship: the power symbol in the hole of the ring; when the game says on, green or the
+    // colour chosen, white when off, in the colour of the dial while nothing is known.
     if look.energy {
         let colour = match look.on {
-            Some(true) => s.colour("gruen"),
+            Some(true) => colours.on(look.colour),
             Some(false) => white,
             None => k,
         };
@@ -690,20 +959,26 @@ pub fn dial_png(look: &crate::render::DialLook) -> Vec<u8> {
     // Name, then value (with its symbol), warning or symbol; − and + on the height of that line.
     let sign_y = SIGN_Y[usize::from(look.compact)];
     if !look.compact {
-        let name = look.label.to_uppercase();
-        let size = fitting(&name, 150.0, 24.0, 16.0).unwrap_or(16.0);
+        let (name, size) = fitted_line(&look.label.to_uppercase(), FIELD_NAME_WIDTH, 22.0);
         // The name with a soft glow in the colour of the dial below it, as the model.
-        glow(&mut pixmap, &name, size, 100.0, 17.0, k, 200.0 / 255.0);
-        line_at(&mut pixmap, &name, size, 100.0, 17.0, mixed(white, k, 0.88));
+        glow(&mut pixmap, &name, size, 100.0, NAME_Y, k, 200.0 / 255.0);
+        line_at(&mut pixmap, &name, size, 100.0, NAME_Y, mixed(white, k, 0.88));
     }
     if let Some(warning) = &look.warning {
-        let (start, smallest) = if look.compact { (22.0, 16.0) } else { (20.0, 15.0) };
-        let size = fitting(warning, 118.0, start, smallest).unwrap_or(smallest);
-        line_at(&mut pixmap, warning, size, 100.0, sign_y, s.colour("warnung"));
+        // Between − and +; where one line stands smaller than 18 pixels, two lines of 18 above and below the height
+        // of the signs (the name stands above them, the needle of the ring below).
+        let (lines, size) = field_lines(warning, DIAL_TEXT_WIDTH, if look.compact { 24.0 } else { 22.0 }, DIAL_TEXT_WIDTH);
+        if let [first, second] = &lines[..] {
+            line_at(&mut pixmap, first, size, 100.0, sign_y - 9.0, s.colour("warnung"));
+            line_at(&mut pixmap, second, size, 100.0, sign_y + 9.0, s.colour("warnung"));
+        } else {
+            line_at(&mut pixmap, &lines[0], size, 100.0, sign_y, s.colour("warnung"));
+        }
     } else if let Some(value) = &look.value {
-        // Symbol and value as one group in the middle, at most 104 pixels wide (between − and +).
-        let (icon_size, start, smallest, y) = if look.compact { (26.0, 24.0, 14.0, 30.0) } else { (18.0, 20.0, 14.0, 41.0) };
-        let size = fitting(value, 104.0 - icon_size - 6.0, start, smallest).unwrap_or(smallest);
+        // Symbol and value as one group in the middle, at most 120 pixels wide (between − and +).
+        let (icon_size, start, y) = if look.compact { (26.0, 28.0, 30.0) } else { (18.0, 22.0, 41.0) };
+        let (value, size) = fitted_line(value, DIAL_TEXT_WIDTH - icon_size - 6.0, start);
+        let value = &value;
         let group = icon_size + 6.0 + line_width(value, size);
         let left = 100.0 - group / 2.0;
         symbol_at(&mut pixmap, look.icon, k, icon_size, left + icon_size / 2.0, y);
@@ -723,33 +998,138 @@ pub fn dial_png(look: &crate::render::DialLook) -> Vec<u8> {
 
 /// An info dial as PNG: the name above in capitals with its glow, the value large in white, the line below in the
 /// colour of its tone; the small corner brackets in the colour of the dial.
+#[cfg(test)]
 pub fn info_png(look: &crate::render::InfoLook) -> Vec<u8> {
+    info_png_in(look, &KeyColours::default())
+}
+
+/// The card of an info dial: left, top, width and height, in pixels of the field.
+const INFO_CARD: (f32, f32, f32, f32) = (3.0, 3.0, DIAL_WIDTH as f32 - 6.0, DIAL_HEIGHT as f32 - 6.0);
+/// The bar of an info dial: its left and right end and its height, in pixels of the field.
+const INFO_BAR: (f32, f32, f32) = (30.0, 170.0, 82.0);
+/// The thickness of the bar of an info dial, in pixels of the field.
+const INFO_BAR_THICK: f32 = 6.0;
+
+/// The notch that marks a value at `at` per cent on a bar from `left` to `right` at height `y`, `thick` pixels: its x,
+/// its top and bottom end and its width, in pixels of the field.
+fn notch((left, right, y): (f32, f32, f32), thick: f32, at: u8) -> (f32, f32, f32, f32) {
+    let reach = thick + 2.0;
+    (left + (right - left) * f32::from(at.min(100)) / 100.0, y - reach, y + reach, thick * 5.0 / 6.0)
+}
+
+/// The notch that marks a value on the scale of an info dial at `at` per cent.
+#[cfg(test)]
+fn scale_notch(at: u8) -> (f32, f32, f32, f32) {
+    notch(INFO_BAR, INFO_BAR_THICK, at)
+}
+
+/// An info dial as PNG, in the colours the player chose.
+pub fn info_png_in(look: &crate::render::InfoLook, colours: &KeyColours) -> Vec<u8> {
     let s = style();
+    let (card_left, card_top, card_width, card_height) = INFO_CARD;
     let Some(mut pixmap) = Pixmap::new(DIAL_WIDTH, DIAL_HEIGHT) else { return Vec::new() };
     pixmap.fill(tiny_skia::Color::from_rgba8(s.ground.r, s.ground.g, s.ground.b, 255));
-    if let Some(shape) = rounded(3.0, 3.0, DIAL_WIDTH as f32 - 6.0, DIAL_HEIGHT as f32 - 6.0, 12.0) {
+    if let Some(shape) = rounded(card_left, card_top, card_width, card_height, 12.0) {
         pixmap.fill_path(&shape, &paint(s.card), FillRule::Winding, Transform::identity(), None);
     }
-    let k = s.colour(look.colour);
+    let k = colours.resolve(look.colour);
     let white = s.colour("weiss");
-    let name = look.label.to_uppercase();
-    let size = fitting(&name, 150.0, 24.0, 16.0).unwrap_or(16.0);
-    glow(&mut pixmap, &name, size, 100.0, 17.0, k, 200.0 / 255.0);
-    line_at(&mut pixmap, &name, size, 100.0, 17.0, mixed(white, k, 0.88));
-    let value_size = fitting(&look.value, 170.0, 32.0, 18.0).unwrap_or(18.0);
-    line_at(&mut pixmap, &look.value, value_size, 100.0, 51.0, white);
+    let (name, size) = fitted_line(&look.label.to_uppercase(), FIELD_NAME_WIDTH, 22.0);
+    glow(&mut pixmap, &name, size, 100.0, NAME_Y, k, 200.0 / 255.0);
+    line_at(&mut pixmap, &name, size, 100.0, NAME_Y, mixed(white, k, 0.88));
     let line_colour = match look.tone {
         crate::render::Tone::Accent => k,
         crate::render::Tone::Warning => s.colour("warnung"),
         crate::render::Tone::Error => s.colour("fehler"),
         crate::render::Tone::Muted => s.colour("gedaempft"),
     };
-    let line_size = fitting(&look.line, 176.0, 16.0, 12.0).unwrap_or(12.0);
-    let text = shortened(&look.line, line_size, 176.0);
-    line_at(&mut pixmap, &text, line_size, 100.0, 82.0, line_colour);
+    // The line below the value (one line of 20 pixels, or two of 18 where it is long, and then the value stands
+    // smaller and higher); the bar of a share instead of it.
+    let (lines, line_size) = match look.share {
+        Some(_) => (Vec::new(), 0.0),
+        None => field_lines(&look.line, FIELD_LINE_WIDTH, 20.0, FIELD_LINE_WIDTH),
+    };
+    let two = lines.len() == 2;
+    let (value_start, value_y) = if two { (24.0, 43.0) } else { (32.0, 50.0) };
+    let (value, value_size) = fitted_line(&look.value, 170.0, value_start);
+    line_at(&mut pixmap, &value, value_size, 100.0, value_y, white);
+    match &look.share {
+        Some(bar) => draw_bar(&mut pixmap, bar, INFO_BAR, INFO_BAR_THICK, line_colour),
+        None if two => {
+            line_at(&mut pixmap, &lines[0], line_size, 100.0, 69.0, line_colour);
+            line_at(&mut pixmap, &lines[1], line_size, 100.0, 87.0, line_colour);
+        }
+        None => line_at(&mut pixmap, &lines[0], line_size, 100.0, 80.0, line_colour),
+    }
     dial_brackets(&mut pixmap, k);
     pixmap.encode_png().unwrap_or_default()
 }
+
+/// A bar of a value from `left` to `right` at height `y`, `thick` pixels: a share as the empty track and the part
+/// filled in the colour of its level (`plain` where it has none), or a colour scale in short pieces with a white notch
+/// across it at the mark.
+fn draw_bar(pixmap: &mut Pixmap, bar: &crate::render::Bar, (left, right, y): (f32, f32, f32), thick: f32, plain: Color) {
+    let s = style();
+    let along = |percent: u8| left + (right - left) * f32::from(percent.min(100)) / 100.0;
+    match bar {
+        crate::render::Bar::Fill { percent, colour } => {
+            stroke_line(pixmap, (left, y), (right, y), thick, s.colour("gedaempft"));
+            let fill = colour.map_or_else(|| good(plain), |name| s.colour(name));
+            if *percent > 0 {
+                stroke_line(pixmap, (left, y), (along(*percent).max(left + 1.0), y), thick, fill);
+            }
+        }
+        crate::render::Bar::Scale { at, stops } => {
+            let pieces = 28;
+            for i in 0..pieces {
+                let middle = (i as f32 + 0.5) / pieces as f32 * 100.0;
+                let colour = scale_colour(stops, middle);
+                let from = left + (right - left) * i as f32 / pieces as f32;
+                let to = left + (right - left) * (i + 1) as f32 / pieces as f32;
+                stroke_line(pixmap, (from, y), (to, y), thick, colour);
+            }
+            let (x, top, bottom, width) = notch((left, right, y), thick, *at);
+            stroke_line(pixmap, (x, top), (x, bottom), width, s.card);
+            stroke_line(pixmap, (x, top + 1.0), (x, bottom - 1.0), thick / 2.0, s.colour("weiss"));
+        }
+    }
+}
+
+/// The colour of a scale at `place` (0 to 100): mixed between the stops before and after it.
+fn scale_colour(stops: &[(u8, &'static str)], place: f32) -> Color {
+    let s = style();
+    let before = stops.iter().rev().find(|(p, _)| f32::from(*p) <= place).or(stops.first());
+    let after = stops.iter().find(|(p, _)| f32::from(*p) >= place).or(stops.last());
+    match (before, after) {
+        (Some((pa, a)), Some((pb, b))) if pb > pa => {
+            let share = (place - f32::from(*pa)) / f32::from(pb - pa);
+            mixed(s.colour(b), s.colour(a), f64::from(share))
+        }
+        (Some((_, a)), _) => s.colour(a),
+        _ => s.colour("gedaempft"),
+    }
+}
+
+/// The colour of a value that is well on a key drawn in `plain`: `plain` itself where it stands clearly apart from the
+/// yellow, the orange and the red of the warnings, else the green of VerseKit.
+pub fn good(plain: Color) -> Color {
+    let s = style();
+    let warnings = ["gelb", "orange", "rot", "warnung", "fehler"].map(|name| s.colour(name));
+    if plain.apart_from(&warnings) { plain } else { s.colour("gruen") }
+}
+
+/// The colour a value stands in by its bar: the colour of the level of a supply ([`good`] of `plain` while well), or
+/// the colour of the scale under the mark. The colours of the levels stay whatever colours the player chose for the keys.
+fn bar_colour(bar: &crate::render::Bar, plain: Color) -> Color {
+    match bar {
+        crate::render::Bar::Fill { colour, .. } => colour.map_or_else(|| good(plain), |name| style().colour(name)),
+        crate::render::Bar::Scale { at, stops } => scale_colour(stops, f32::from(*at)),
+    }
+}
+
+/// Where the bar of a key "Telemetriewert" stands on 144: left, right, height, and its thickness; below the value,
+/// clear of the bracket bottom right.
+pub const KEY_BAR: (f32, f32, f32, f32) = (40.0, 104.0, 125.0, 4.0);
 
 /// `text` cut at the end so it fits into `width` at `size`, with „…“ where something was cut.
 fn shortened(text: &str, size: f32, width: f32) -> String {
@@ -786,23 +1166,41 @@ pub fn two_lines(text: &str, size: f32, width: f32) -> Vec<String> {
 
 /// The objective field of a dial as PNG: the head with its symbol, a line, the objective in two lines at most, and
 /// below how far the contract is; all in the green of VerseKit.
+#[cfg(test)]
 pub fn objective_png(look: &crate::render::ObjectiveLook) -> Vec<u8> {
+    objective_png_in(look, &KeyColours::default())
+}
+
+/// The objective field of a dial as PNG, in the colour the player chose for the green of VerseKit; its writing in that
+/// colour lifted as far as text needs.
+pub fn objective_png_in(look: &crate::render::ObjectiveLook, colours: &KeyColours) -> Vec<u8> {
     let s = style();
     let Some(mut pixmap) = Pixmap::new(DIAL_WIDTH, DIAL_HEIGHT) else { return Vec::new() };
     pixmap.fill(tiny_skia::Color::from_rgba8(s.ground.r, s.ground.g, s.ground.b, 255));
     if let Some(shape) = rounded(3.0, 3.0, DIAL_WIDTH as f32 - 6.0, DIAL_HEIGHT as f32 - 6.0, 12.0) {
         pixmap.fill_path(&shape, &paint(s.card), FillRule::Winding, Transform::identity(), None);
     }
-    let k = s.colour("gruen");
+    let k = readable_by(colours.resolve("gruen"), s.card, TEXT_CONTRAST);
     let white = s.colour("weiss");
     symbol_at(&mut pixmap, "clipboard-list", k, 20.0, 46.0, 17.0);
-    let head_size = fitting(&look.head, 120.0, 22.0, 16.0).unwrap_or(16.0);
-    line_at(&mut pixmap, &look.head, head_size, 60.0 + line_width(&look.head, head_size) / 2.0, 18.0, k);
+    let (head, head_size) = fitted_line(&look.head, 120.0, 22.0);
+    line_at(&mut pixmap, &head, head_size, 60.0 + line_width(&head, head_size) / 2.0, 18.0, k);
     stroke_line(&mut pixmap, (16.0, 31.0), (184.0, 31.0), 2.0, mixed(k, s.card, 0.6));
-    let lines = two_lines(&look.text, 16.0, 170.0);
-    let tops: &[f32] = if look.stand.is_none() && lines.len() == 1 { &[56.0] } else { &[47.0, 64.0] };
+    // The objective in one or two lines of 18 pixels; down to 16 only where two lines of 18 do not hold it, and cut
+    // with „…“ last.
+    let fits = |lines: &[String]| lines.last().is_some_and(|l| !l.ends_with('…')) || look.text.ends_with('…');
+    let (lines, size) = [18.0, 17.5, 17.0, 16.5, 16.0]
+        .into_iter()
+        .map(|size| (two_lines(&look.text, size, 170.0), size))
+        .find(|(lines, _)| fits(lines))
+        .unwrap_or_else(|| (two_lines(&look.text, FIELD_HARD_MIN, 170.0), FIELD_HARD_MIN));
+    let tops: &[f32] = match (lines.len(), look.stand.is_some()) {
+        (1, false) => &[56.0],
+        (1, true) => &[52.0],
+        _ => &[47.0, 66.0],
+    };
     for (text, middle) in lines.iter().zip(tops) {
-        line_at(&mut pixmap, text, 16.0, 100.0, *middle, white);
+        line_at(&mut pixmap, text, size, 100.0, *middle, white);
     }
     if let Some(stand) = &look.stand {
         line_at(&mut pixmap, stand, 18.0, 100.0, 84.0, k);
@@ -837,9 +1235,9 @@ pub fn drawn_box(png: &[u8], x: std::ops::Range<u32>, y: std::ops::Range<u32>) -
 
 /// Inside the card, clear of both corner brackets: the place of the symbol, and that of the writing.
 #[cfg(test)]
-pub const SYMBOL_PLACE: (std::ops::Range<u32>, std::ops::Range<u32>) = (40..104, 16..76);
+pub const SYMBOL_PLACE: (std::ops::Range<u32>, std::ops::Range<u32>) = (40..104, 12..62);
 #[cfg(test)]
-pub const WRITING_PLACE: (std::ops::Range<u32>, std::ops::Range<u32>) = (14..106, 77..124);
+pub const WRITING_PLACE: (std::ops::Range<u32>, std::ops::Range<u32>) = (14..106, 62..124);
 
 /// As [`drawn_box`], with the top of the box.
 #[cfg(test)]
@@ -884,12 +1282,13 @@ mod tests {
     #[test]
     fn a_page_key_is_drawn_as_the_page_key_of_the_profiles_in_its_own_colour() {
         let (ours, theirs) = (hangar(), template("start-seite-hangar-de.png"));
-        // The symbol as in the profile; the name stands as large as on the game keys (see the test of the names),
-        // larger than in the model picture, so only the rows above it are measured.
-        let above_name = SYMBOL_Y.start..72;
-        let (sw, sh, st) = drawn_box_at(&ours, SYMBOL_X, above_name.clone());
-        let (mw, mh, mt) = drawn_box_at(&theirs, SYMBOL_X, above_name);
-        assert!(sw.abs_diff(mw) <= 6 && sh.abs_diff(mh) <= 6 && st.abs_diff(mt) <= 3, "symbol {sw}×{sh} at {st}, profile {mw}×{mh} at {mt}");
+        // The symbol is 44 pixels, smaller than the 52 of the profile pictures (a Stream Deck XL owner found the
+        // writing small; the room goes to the writing): at most 14 pixels smaller, never larger. The name stands as
+        // large as on the game keys (see the test of the names), larger than in the model picture, so only the rows
+        // above it are measured.
+        let (sw, sh, _) = drawn_box_at(&ours, SYMBOL_X, OUR_SYMBOL_Y);
+        let (mw, mh, _) = drawn_box_at(&theirs, SYMBOL_X, SYMBOL_Y.start..72);
+        assert!(sw <= mw && sh <= mh && mw - sw <= 14 && mh - sh <= 14, "symbol {sw}×{sh}, profile {mw}×{mh}");
         let (_, th, _) = drawn_box_at(&ours, LINE_X, 72..120);
         let (_, mth, _) = drawn_box_at(&theirs, LINE_X, 72..120);
         assert!(th > mth, "the name larger than in the model picture: {th} high, profile {mth}");
@@ -930,23 +1329,23 @@ mod tests {
     const SYMBOL_Y: std::ops::Range<u32> = 20..80;
     const LINE_X: std::ops::Range<u32> = 14..130;
     const LINE_Y: std::ops::Range<u32> = 79..98;
+    /// Where the plugin draws the symbol and the first line of a name in two lines (the profile pictures draw the
+    /// symbol of 52 pixels lower and the writing of 18 pixels one line lower: [`SYMBOL_Y`], [`LINE_Y`]).
+    const OUR_SYMBOL_Y: std::ops::Range<u32> = 10..62;
+    const OUR_LINE_Y: std::ops::Range<u32> = 62..92;
 
     #[test]
-    fn the_symbol_and_the_writing_are_as_large_as_on_the_keys_of_the_profile() {
+    fn the_symbol_is_a_little_smaller_and_the_writing_clearly_larger_than_on_the_keys_of_the_profile() {
         let (ours, theirs) = (anti_afk(), model());
-        let (sw, sh, st) = drawn_box_at(&ours, SYMBOL_X, SYMBOL_Y);
-        let (mw, mh, mt) = drawn_box_at(&theirs, SYMBOL_X, SYMBOL_Y);
-        assert!(sw.abs_diff(mw) <= 6 && sh.abs_diff(mh) <= 6, "symbol {sw}×{sh}, profile {mw}×{mh}");
-        assert!(st.abs_diff(mt) <= 3, "symbol top at {st}, profile at {mt}");
-        let (_, _, lt) = drawn_box_at(&ours, LINE_X, LINE_Y);
-        let (_, _, mlt) = drawn_box_at(&theirs, LINE_X, LINE_Y);
-        assert!(lt.abs_diff(mlt) <= 3, "first line from {lt}, profile from {mlt}");
-        assert!(sh >= 44, "a symbol of about 52 pixels: {sh}");
-        let (_, th) = drawn_box(&ours, LINE_X, LINE_Y);
+        let (sw, sh, _) = drawn_box_at(&ours, SYMBOL_X, OUR_SYMBOL_Y);
+        let (mw, mh, _) = drawn_box_at(&theirs, SYMBOL_X, SYMBOL_Y);
+        assert!(sw <= mw && sh <= mh && mw - sw <= 14 && mh - sh <= 14, "symbol {sw}×{sh}, profile {mw}×{mh}");
+        assert!(sh >= 30, "a symbol of about 44 pixels: {sh}");
+        let (_, th) = drawn_box(&ours, LINE_X, OUR_LINE_Y);
         let (_, mth) = drawn_box(&theirs, LINE_X, LINE_Y);
-        assert!(th.abs_diff(mth) <= 3, "first line {th} high, profile {mth}");
-        assert!(th >= 12, "letters of about 18 pixels: {th}");
-        assert_eq!((style().symbol, style().font), (52.0, 18.0), "the measures of the house style");
+        assert!(th >= mth + 2, "first line {th} high, profile {mth}");
+        assert!(th >= 15, "letters of about 22 pixels: {th}");
+        assert_eq!((style().symbol, style().font, style().font_min), (44.0, 22.0, 18.0), "the measures of the house style");
     }
 
     #[test]
@@ -1000,17 +1399,18 @@ mod tests {
         let orange = s.colour("orange");
         assert!(p[0].abs_diff(orange.r) <= 24 && p[1].abs_diff(orange.g) <= 24 && p[2].abs_diff(orange.b) <= 24, "bracket {:?}", p.0);
         assert_ne!(grey(&short_key("Fadenkreuz", Some("orange"))), grey(&short_key("Fadenkreuz", None)), "the colour shows");
-        // A short name stands in 20 pixels: wider than it would be in the 18 of the house style.
-        let (wide, _) = drawn_box(&short_key("Fadenkreuz", Some("orange")), LINE_X, 76..98);
-        assert!(wide as f32 > line_width("Fadenkreuz", s.font) + 2.0, "name {wide} wide");
+        // A short name stands in 20 pixels or more: wider than it would be in the 18 of the smallest writing.
+        let (wide, _) = drawn_box(&short_key("Fadenkreuz", Some("orange")), LINE_X, 66..92);
+        assert!(wide as f32 > line_width("Fadenkreuz", s.font_min) + 2.0, "name {wide} wide");
         // Without a state below it, too.
         let alone =
             Look { icon: "crosshair", icon_tone: Tone::Accent, label: "Fadenkreuz".into(), badge: None, colour: Some("orange"), hold: None };
         let (alone_wide, _) = drawn_box(&png(&alone, Action::GameAction), LINE_X, 80..106);
-        assert!(alone_wide as f32 > line_width("Fadenkreuz", s.font) + 2.0, "name alone {alone_wide} wide");
-        assert_eq!(s.font_game, 20.0);
+        assert!(alone_wide as f32 > line_width("Fadenkreuz", s.font_min) + 2.0, "name alone {alone_wide} wide");
+        assert_eq!(s.font_game, 24.0);
         // The state below stays readable: never smaller than the smallest writing of the house style.
-        assert!(size_within("Alt rechts + T", s.text_width_two).is_some());
+        let w = &s.state;
+        assert!(fitting("Alt rechts + T", w.state_width, w.state_size, w.state_min).is_some());
         // Only the colours of the categories are colours of a key.
         assert_eq!(s.key_colour("orange"), Some("orange"));
         for word in ["warnung", "fehler", "weiss", "gedaempft", "lila", ""] {
@@ -1019,6 +1419,333 @@ mod tests {
         for colour in KEY_COLOURS {
             assert!(s.key_colour(colour).is_some(), "{colour} missing in hausstil.json");
         }
+    }
+
+    fn hex(text: &str) -> Color {
+        Color::parse(text).expect("colour")
+    }
+
+    /// A game action key of `category` with a state below it, in `colours`.
+    fn key_in(category: &'static str, colours: &KeyColours) -> Vec<u8> {
+        let look = Look {
+            icon: "crosshair",
+            icon_tone: Tone::Accent,
+            label: "Fadenkreuz".into(),
+            badge: Some(Badge { word: "Alt + T".into(), filled: false, tone: Tone::Muted }),
+            colour: Some(category),
+            hold: None,
+        };
+        png_in(&look, Action::GameAction, colours)
+    }
+
+    /// The pixel of the top left bracket of a key picture.
+    fn bracket_of(png: &[u8]) -> Color {
+        let p = *image::load_from_memory(png).expect("png").to_rgba8().get_pixel(BRACKET.0, BRACKET.1);
+        Color { r: p[0], g: p[1], b: p[2] }
+    }
+
+    fn close(a: Color, b: Color) -> bool {
+        a.r.abs_diff(b.r) <= 24 && a.g.abs_diff(b.g) <= 24 && a.b.abs_diff(b.b) <= 24
+    }
+
+    /// How many pixels inside `x` × `y` of a picture stand close to `colour`.
+    fn pixels_near(png: &[u8], colour: Color, x: std::ops::Range<u32>, y: std::ops::Range<u32>) -> usize {
+        let picture = image::load_from_memory(png).expect("png").to_rgba8();
+        y.flat_map(|py| x.clone().map(move |px| (px, py)))
+            .filter(|(px, py)| {
+                let p = picture.get_pixel(*px, *py);
+                p[0].abs_diff(colour.r) <= 30 && p[1].abs_diff(colour.g) <= 30 && p[2].abs_diff(colour.b) <= 30
+            })
+            .count()
+    }
+
+    #[test]
+    fn one_colour_for_all_draws_every_category_in_it_and_the_colour_of_a_key_comes_first() {
+        let s = style();
+        let blue = hex("#4da3ff");
+        let one = KeyColours { scheme: Scheme::One(blue), own: None };
+        for category in KEY_COLOURS {
+            let colourful = bracket_of(&key_in(category, &KeyColours::default()));
+            assert!(close(colourful, s.colour(category)), "{category}: colourful {colourful:?}");
+            let blued = bracket_of(&key_in(category, &one));
+            assert!(close(blued, blue), "{category}: one colour {blued:?}");
+        }
+        // The colour of the key itself goes before the scheme, whatever the scheme.
+        let pink = hex("#ff6fae");
+        for scheme in [Scheme::Categories, Scheme::One(blue)] {
+            let own = KeyColours { scheme, own: Some(pink) };
+            assert!(close(bracket_of(&key_in("tuerkis", &own)), pink));
+        }
+        // Per category: the chosen one changes, the others keep the colour of the profiles.
+        let white = hex("#ffffff");
+        let per = KeyColours { scheme: Scheme::PerCategory([("rot".to_string(), white)].into()), own: None };
+        assert!(close(bracket_of(&key_in("rot", &per)), white));
+        assert!(close(bracket_of(&key_in("orange", &per)), s.colour("orange")));
+        // A key of VerseKit (no category of its own) takes the scheme too.
+        let page = Look { icon: "layers", icon_tone: Tone::Accent, label: "Seite".into(), badge: None, colour: None, hold: None };
+        assert!(close(bracket_of(&png_in(&page, Action::Page, &one)), blue));
+        assert!(close(bracket_of(&png(&page, Action::Page)), s.colour("seite")));
+    }
+
+    #[test]
+    fn warnings_and_errors_keep_their_colours_under_any_scheme() {
+        let s = style();
+        for chosen in ["#ffffff", "#4da3ff", "#8b98a5"] {
+            let colours = KeyColours { scheme: Scheme::One(hex(chosen)), own: None };
+            for (tone, name) in [(Tone::Warning, "warnung"), (Tone::Error, "fehler")] {
+                let look = Look {
+                    icon: "triangle-alert",
+                    icon_tone: tone,
+                    label: "Spiel als Admin".into(),
+                    badge: Some(Badge { word: "ADMIN".into(), filled: false, tone }),
+                    colour: Some("blau"),
+                    hold: None,
+                };
+                let picture = png_in(&look, Action::GameAction, &colours);
+                let (sx, sy) = SYMBOL_PLACE;
+                assert!(pixels_near(&picture, s.colour(name), sx, sy) > 40, "{chosen}: the symbol in the colour of {name}");
+                assert!(pixels_near(&picture, s.colour(name), 14..130, 96..122) > 20, "{chosen}: the word in the colour of {name}");
+            }
+        }
+    }
+
+    /// A supply that is well fills its bar in the colour of the key, unless that colour stands next to a warning: then in
+    /// the green of VerseKit; the levels below keep yellow, orange and red.
+    #[test]
+    fn a_good_value_is_never_drawn_in_a_colour_of_a_warning() {
+        let s = style();
+        let green = s.colour("gruen");
+        let warnings = ["gelb", "orange", "rot", "warnung", "fehler"].map(|n| s.colour(n));
+        assert!(green.apart_from(&warnings), "the green of VerseKit stands apart from the warnings");
+        for (chosen, keeps) in [("#9ce430", true), ("#4da3ff", true), ("#ffffff", true), ("#ff9a3c", false), ("#ffd23f", false), ("#ff5a5a", false), ("#e77e23", false)] {
+            let plain = hex(chosen);
+            assert_eq!(good(plain), if keeps { plain } else { green }, "{chosen}");
+            let well = crate::render::Bar::Fill { percent: 90, colour: None };
+            assert_eq!(bar_colour(&well, plain), good(plain), "{chosen}");
+            assert!(good(plain).apart_from(&warnings), "{chosen}");
+        }
+        let low = crate::render::Bar::Fill { percent: 15, colour: Some("orange") };
+        assert_eq!(bar_colour(&low, hex("#ff9a3c")), s.colour("orange"), "a warning keeps its colour");
+    }
+
+    #[test]
+    fn the_page_switch_key_of_the_page_shown_has_its_bar_in_the_colour_of_the_key_clear_of_the_bracket() {
+        let s = style();
+        let key = |label: &str| Look { icon: "pickaxe", icon_tone: Tone::Accent, label: label.into(), badge: None, colour: Some("gruen"), hold: None };
+        let bar = |png: &[u8], colour: Color| pixels_near(png, colour, 46..98, 121..126);
+        let green = s.colour("gruen");
+        let colourful = KeyColours::default();
+        assert!(bar(&png_marked(&key("Bergbau"), Action::PageSwitch, &colourful, true), green) > 150, "the bar of the page shown");
+        assert_eq!(bar(&png_marked(&key("Bergbau"), Action::PageSwitch, &colourful, false), green), 0, "no bar on another page");
+        let blue = hex("#4da3ff");
+        let one = KeyColours { scheme: Scheme::One(blue), own: None };
+        assert!(bar(&png_marked(&key("Bergbau"), Action::PageSwitch, &one, true), blue) > 150, "in the colour chosen");
+        // Nothing of the bar reaches the bracket bottom right, and a name in two lines ends above the bar.
+        let (x, y, width, height) = HERE_BAR;
+        let low = s.size as f32 - s.card_inset - s.bracket_inset - s.bracket_radius - s.bracket_width / 2.0;
+        assert!(x + width < low && y + height <= s.size as f32 - s.card_inset, "bar {HERE_BAR:?}, bracket from {low}");
+        for label in ["Zu Fuß", "Gesch Turm Links"] {
+            let with = png_marked(&key(label), Action::PageSwitch, &colourful, true);
+            let without = png_marked(&key(label), Action::PageSwitch, &colourful, false);
+            // Between the writing and the bar a gap of the card stays: rows 116 to 119 hold no writing (left of the bracket).
+            assert_eq!(pixels_near(&with, s.colour("weiss"), 14..112, 116..120) + pixels_near(&with, green, 14..112, 116..120), 0, "{label}");
+            assert_ne!(with, without, "{label}");
+        }
+        // With a warning below the name, no bar.
+        let warned = Look { badge: Some(Badge { word: "Nicht verbunden".into(), filled: false, tone: Tone::Warning }), ..key("Bergbau") };
+        assert_eq!(bar(&png_marked(&warned, Action::PageSwitch, &colourful, true), green), 0);
+    }
+
+    #[test]
+    fn a_state_that_is_on_takes_the_colour_chosen_and_stays_green_while_the_key_is_colourful() {
+        let s = style();
+        let on = Look {
+            icon: Action::Overlay.icon(),
+            icon_tone: Tone::Accent,
+            label: "Overlay".into(),
+            badge: Some(Badge { word: "AN".into(), filled: true, tone: Tone::Accent }),
+            colour: None,
+            hold: None,
+        };
+        let word = |colours: &KeyColours, colour: Color| pixels_near(&png_in(&on, Action::Overlay, colours), colour, 14..130, 96..122);
+        let green = s.colour("gruen");
+        let blue = hex("#4da3ff");
+        assert!(word(&KeyColours::default(), green) > 20, "colourful: AN in green");
+        assert!(word(&KeyColours { scheme: Scheme::One(blue), own: None }, blue) > 20, "one colour: AN in blue");
+        assert_eq!(word(&KeyColours { scheme: Scheme::One(blue), own: None }, green), 0, "no green left");
+        assert!(word(&KeyColours { scheme: Scheme::Categories, own: Some(hex("#ff9a3c")) }, hex("#ff9a3c")) > 20, "own colour");
+        // Per kind: a kind not chosen keeps the green.
+        let per = |name: &str| KeyColours { scheme: Scheme::PerCategory([(name.to_string(), blue)].into()), own: None };
+        assert!(word(&per("gruen"), blue) > 20);
+        assert!(word(&per("rot"), green) > 20);
+        // A dark colour chosen is lifted as far as writing needs.
+        assert!(KeyColours { scheme: Scheme::One(hex("#202060")), own: None }.on("gruen").contrast(s.card) >= TEXT_CONTRAST);
+    }
+
+    #[test]
+    fn a_dark_colour_is_lifted_until_frame_and_symbol_stand_out_and_a_light_one_keeps_its_writing() {
+        let s = style();
+        for dark in ["#000000", "#161c28", "#1a1a40", "#0000ff", "#3a2000"] {
+            let resolved = KeyColours { scheme: Scheme::One(hex(dark)), own: None }.resolve("gruen");
+            assert!(resolved.contrast(s.card) >= LEAST_CONTRAST, "{dark} gives {resolved:?}");
+        }
+        // The palette and the colours of the profiles stand as they are.
+        for (_, colour) in PALETTE {
+            assert_eq!(KeyColours { scheme: Scheme::One(hex(colour)), own: None }.resolve("gruen"), hex(colour));
+        }
+        for category in KEY_COLOURS {
+            assert_eq!(KeyColours::default().resolve(category), s.colour(category), "{category}");
+        }
+        // On a white or yellow key the name stays white on the dark card, far apart from it.
+        for light in ["#ffffff", "#ffd23f"] {
+            let picture = key_in("rot", &KeyColours { scheme: Scheme::One(hex(light)), own: None });
+            assert!(pixels_near(&picture, s.colour("weiss"), LINE_X, 66..96) > 40, "{light}: the name in white");
+            assert!(s.colour("weiss").contrast(s.card) >= 4.5);
+        }
+        // The objective dial writes in the colour chosen, lifted as far as text needs.
+        let dark = KeyColours { scheme: Scheme::One(hex("#202060")), own: None };
+        let objective = crate::render::ObjectiveLook { head: "AUFTRAG".into(), text: "Gehe".into(), stand: None };
+        assert_ne!(objective_png_in(&objective, &dark), objective_png(&objective));
+        assert!(readable_by(hex("#202060"), s.card, TEXT_CONTRAST).contrast(s.card) >= TEXT_CONTRAST);
+    }
+
+    #[test]
+    fn the_dials_take_the_colours_chosen_too() {
+        let white = KeyColours { scheme: Scheme::One(hex("#ffffff")), own: None };
+        let dial = crate::render::DialLook {
+            label: "Schilde".into(),
+            icon: "shield",
+            colour: "blau",
+            value: None,
+            on: None,
+            warning: None,
+            compact: false,
+            energy: false,
+            motion: crate::render::Motion::default(),
+            hold: None,
+        };
+        assert_eq!(dial_png_in(&dial, &KeyColours::default()), dial_png(&dial), "colourful as before");
+        assert!(pixels_near(&dial_png_in(&dial, &white), hex("#ffffff"), 4..20, 4..20) > 10, "the bracket of the dial in white");
+        assert_eq!(pixels_near(&dial_png(&dial), hex("#ffffff"), 4..20, 4..20), 0, "the bracket blue without a choice");
+        let info = crate::render::InfoLook {
+            label: "Status".into(),
+            colour: "gruen",
+            value: "Spiel".into(),
+            line: "bereit".into(),
+            tone: Tone::Accent,
+            share: None,
+        };
+        assert_ne!(info_png_in(&info, &white), info_png(&info));
+    }
+
+    /// A sheet to look at: the same keys colourful, in white, in blue and each in a colour of its own, 96 pixels each;
+    /// written to the file `VERSEKIT_FARBVERGLEICH` names.
+    /// A sheet of telemetry keys for thirst at a good, a yellow, an orange and a red level, one row per colour of the
+    /// keys (the colours of the profiles, one orange, one yellow, one red), each key at 144 pixels, written to the file
+    /// `VERSEKIT_GUT_GRUEN` names.
+    #[test]
+    #[ignore = "writes a picture to look at"]
+    fn good_green_sheet() {
+        let Ok(path) = std::env::var("VERSEKIT_GUT_GRUEN") else { return };
+        let levels = [(82, None), (35, Some("gelb")), (18, Some("orange")), (8, Some("rot"))];
+        let rows = [Scheme::Categories, Scheme::One(hex("#e77e23")), Scheme::One(hex("#ffd23f")), Scheme::One(hex("#ff5a5a"))];
+        let (side, gap) = (144u32, 8u32);
+        let mut canvas = image::RgbaImage::from_pixel(
+            gap + levels.len() as u32 * (side + gap),
+            gap + rows.len() as u32 * (side + gap),
+            image::Rgba([0x0b, 0x0d, 0x12, 255]),
+        );
+        for (row, scheme) in rows.iter().enumerate() {
+            let colours = KeyColours { scheme: scheme.clone(), own: None };
+            for (column, (percent, colour)) in levels.iter().enumerate() {
+                let look = Look {
+                    icon: "glass-water",
+                    icon_tone: Tone::Accent,
+                    label: "Durst".into(),
+                    badge: Some(Badge { word: format!("{percent} %"), filled: true, tone: Tone::Accent }),
+                    colour: None,
+                    hold: None,
+                };
+                let bar = crate::render::Bar::Fill { percent: *percent, colour: *colour };
+                let key = image::load_from_memory(&png_gauged(&look, Action::Telemetry, &colours, false, Some(&bar))).expect("png").to_rgba8();
+                let (x, y) = (gap + column as u32 * (side + gap), gap + row as u32 * (side + gap));
+                image::imageops::overlay(&mut canvas, &key, i64::from(x), i64::from(y));
+            }
+        }
+        canvas.save(&path).expect("save");
+    }
+
+    #[test]
+    #[ignore = "writes a picture to look at"]
+    fn colour_comparison_sheet() {
+        let Ok(path) = std::env::var("VERSEKIT_FARBVERGLEICH") else { return };
+        let game = |label: &str, icon: &'static str, colour: &'static str| {
+            (Look { icon, icon_tone: Tone::Accent, label: label.into(), badge: None, colour: Some(colour), hold: None }, Action::GameAction)
+        };
+        let keys = vec![
+            (Look { icon: Action::Overlay.icon(), icon_tone: Tone::Accent, label: "Overlay".into(), badge: Some(Badge { word: "AN".into(), filled: true, tone: Tone::Accent }), colour: None, hold: None }, Action::Overlay),
+            (Look { icon: crate::plugin::page_icon("hf_hangar"), icon_tone: Tone::Accent, label: "Mein Hangar".into(), badge: None, colour: None, hold: None }, Action::Page),
+            game("Scannen", "scan-eye", "tuerkis"),
+            game("Raketen +", "package-plus", "rot"),
+            game("Schilde", "shield-half", "blau"),
+            game("Landen", "plane-landing", "violett"),
+            game("Türen", "door-open", "gelb"),
+            game("Bergbau", "pickaxe", "pink"),
+            game("Winken", "hand", "charakter"),
+            (Look { icon: "shield-alert", icon_tone: Tone::Warning, label: "Licht".into(), badge: Some(Badge { word: "Spiel als Admin".into(), filled: false, tone: Tone::Warning }), colour: Some("violett"), hold: None }, Action::GameAction),
+            // Page switch keys: the one of the page shown with its bar, another one without.
+            (Look { icon: "pickaxe", icon_tone: Tone::Accent, label: "Bergbau".into(), badge: None, colour: Some("gruen"), hold: None }, Action::PageSwitch),
+            (Look { icon: "plane", icon_tone: Tone::Accent, label: "Flug".into(), badge: None, colour: Some("gruen"), hold: None }, Action::PageSwitch),
+        ];
+        let marked = |k: usize| k == keys.len() - 2;
+        let one = |c: &str| KeyColours { scheme: Scheme::One(hex(c)), own: None };
+        let mixed: Vec<KeyColours> = ["#ffffff", "#4da3ff", "#9ce430", "#ff9a3c", "#202060", "#8b98a5", "#ffd23f", "#2fd6c8", "#ff6fae", "#b48cff", "#ff5a5a", "#ffffff"]
+            .iter()
+            .map(|c| KeyColours { scheme: Scheme::Categories, own: Some(hex(c)) })
+            .collect();
+        let rows: Vec<(&str, Vec<KeyColours>)> = vec![
+            ("Bunt", vec![KeyColours::default(); keys.len()]),
+            ("Eine Farbe: Weiss", vec![one("#ffffff"); keys.len()]),
+            ("Eine Farbe: Blau", vec![one("#4da3ff"); keys.len()]),
+            ("Je Taste (5. dunkel #202060)", mixed),
+        ];
+        let (cell, head, label) = (96u32, 26u32, 4u32);
+        let width = cell * keys.len() as u32 + 8;
+        let height = rows.len() as u32 * (cell + head) + label;
+        let mut sheet = Pixmap::new(width, height).expect("sheet");
+        sheet.fill(tiny_skia::Color::from_rgba8(40, 40, 40, 255));
+        for (r, (title, colours)) in rows.iter().enumerate() {
+            let top = r as u32 * (cell + head);
+            line_at(&mut sheet, title, 16.0, 4.0 + line_width(title, 16.0) / 2.0, top as f32 + 14.0, hex("#e8e8e8"));
+            for (k, ((look, action), colours)) in keys.iter().zip(colours).enumerate() {
+                let picture = image::load_from_memory(&png_marked(look, *action, colours, marked(k))).expect("png").to_rgba8();
+                let small = image::imageops::resize(&picture, cell, cell, image::imageops::FilterType::Lanczos3);
+                for (x, y, p) in small.enumerate_pixels() {
+                    let (px, py) = (4 + k as u32 * cell + x, top + head + y);
+                    if let Some(c) = tiny_skia::PremultipliedColorU8::from_rgba(p[0], p[1], p[2], 255) {
+                        sheet.pixels_mut()[(py * width + px) as usize] = c;
+                    }
+                }
+            }
+        }
+        sheet.save_png(&path).expect("write");
+    }
+
+    #[test]
+    fn the_scheme_is_read_from_the_global_settings_and_the_colour_of_a_key_from_its_settings() {
+        use serde_json::json;
+        let white = hex("#ffffff");
+        assert_eq!(Scheme::from_settings(&json!({})), Scheme::Categories);
+        assert_eq!(Scheme::from_settings(&json!({"farbschema": "bunt", "farbe_alle": "#ffffff"})), Scheme::Categories);
+        assert_eq!(Scheme::from_settings(&json!({"farbschema": "eine", "farbe_alle": "#ffffff"})), Scheme::One(white));
+        assert_eq!(Scheme::from_settings(&json!({"farbschema": "eine", "farbe_alle": "weiss"})), Scheme::Categories);
+        assert_eq!(Scheme::from_settings(&json!({"farbschema": "anders"})), Scheme::Categories);
+        let per = Scheme::from_settings(&json!({"farbschema": "je_art", "farben_je_art": {"rot": "#ffffff", "lila": "#000000", "blau": "x"}}));
+        assert_eq!(per, Scheme::PerCategory([("rot".to_string(), white)].into()));
+        let own = KeyColours::of(&Scheme::Categories, &json!({"eigene_farbe": "#ff6fae"}));
+        assert_eq!(own.own, Some(hex("#ff6fae")));
+        assert_eq!(KeyColours::of(&Scheme::Categories, &json!({"eigene_farbe": "pink"})).own, None);
+        assert_eq!(KeyColours::of(&Scheme::Categories, &json!({})).own, None);
     }
 
     /// The names of the game action and emote keys of every shipped profile (German and English), and the short
@@ -1064,7 +1791,7 @@ mod tests {
     #[test]
     fn every_short_name_stands_large_as_on_the_profiles_without_a_split_word_or_a_cut() {
         let (s, g) = (style(), &style().game);
-        assert!(s.symbol >= 52.0, "symbol {} px", s.symbol);
+        assert!(s.symbol >= 44.0, "symbol {} px", s.symbol);
         let names = every_short_name();
         assert!(names.len() > 300, "{} names", names.len());
         let mut wrong = Vec::new();
@@ -1178,6 +1905,222 @@ mod tests {
         }
     }
 
+    /// The keys of the report of a Stream Deck XL owner (German): VerseKit keys with and without a state, and game
+    /// keys with a long name above a warning.
+    fn xl_keys() -> Vec<(Look, Action)> {
+        let state = |word: &str, filled: bool, tone: Tone| Some(Badge { word: word.into(), filled, tone });
+        let key = |action: Action, label: &str, badge: Option<Badge>| {
+            (Look { icon: action.icon(), icon_tone: Tone::Accent, label: label.into(), badge, colour: None, hold: None }, action)
+        };
+        let game = |label: &str| {
+            let look = Look {
+                icon: "shield-alert",
+                icon_tone: Tone::Warning,
+                label: label.into(),
+                badge: state("Spiel als Admin", false, Tone::Warning),
+                colour: Some("gelb"),
+                hold: None,
+            };
+            (look, Action::GameAction)
+        };
+        vec![
+            key(Action::Blueprint, "Bauplan scannen", None),
+            key(Action::Wallet, "Kontostand", state("ohne Daten", false, Tone::Muted)),
+            key(Action::Health, "Gesundheit", state("ohne Daten", false, Tone::Muted)),
+            key(Action::Stock, "Mein Lager scannen", None),
+            key(Action::MiningScanner, "Scanner", state("AUS", false, Tone::Muted)),
+            key(Action::Main, "Hauptfenster", state("HINTEN", false, Tone::Warning)),
+            key(Action::AntiAfk, "Anti-AFK", state("AUS", false, Tone::Muted)),
+            game("Anzahl scharfer Raketen"),
+            game("Türen öffnen/schließen"),
+            game("Sperre aller Ports"),
+            game("Helmvisier abblenden"),
+        ]
+    }
+
+    /// Writes the keys of [`xl_keys`] as 144 pixel pictures into `VERSEKIT_RENDER_OUT`, named after
+    /// `VERSEKIT_RENDER_TAG`, to look at by eye.
+    #[test]
+    #[ignore = "writes pictures to look at"]
+    fn pictures_of_the_xl_keys_to_look_at() {
+        let (Some(out), Some(tag)) = (std::env::var_os("VERSEKIT_RENDER_OUT"), std::env::var_os("VERSEKIT_RENDER_TAG")) else { return };
+        let out = std::path::Path::new(&out);
+        std::fs::create_dir_all(out).expect("folder");
+        for (n, (look, action)) in xl_keys().iter().enumerate() {
+            std::fs::write(out.join(format!("{}-{n:02}.png", tag.to_string_lossy())), png(look, *action)).expect("save");
+        }
+    }
+
+    /// Puts the pictures of two tags (`VERSEKIT_RENDER_BEFORE`, `VERSEKIT_RENDER_AFTER`) from `VERSEKIT_RENDER_OUT`
+    /// into one picture at `VERSEKIT_SHEET_OUT`, each scaled to 96 pixels: before above, after below.
+    #[test]
+    #[ignore = "writes a picture to look at"]
+    fn sheet_of_the_xl_keys_before_and_after() {
+        let (Some(out), Some(before), Some(after), Some(sheet)) = (
+            std::env::var_os("VERSEKIT_RENDER_OUT"),
+            std::env::var_os("VERSEKIT_RENDER_BEFORE"),
+            std::env::var_os("VERSEKIT_RENDER_AFTER"),
+            std::env::var_os("VERSEKIT_SHEET_OUT"),
+        ) else {
+            return;
+        };
+        let out = std::path::Path::new(&out);
+        let count = xl_keys().len() as u32;
+        let (side, gap) = (96u32, 8u32);
+        let ground = image::Rgba([0x0b, 0x0d, 0x12, 255]);
+        let mut canvas = image::RgbaImage::from_pixel(gap + count * (side + gap), gap + 2 * (side + gap), ground);
+        for (row, tag) in [before, after].iter().enumerate() {
+            for n in 0..count {
+                let file = out.join(format!("{}-{n:02}.png", tag.to_string_lossy()));
+                let key = image::open(&file).expect("picture").to_rgba8();
+                let key = image::imageops::resize(&key, side, side, image::imageops::FilterType::Lanczos3);
+                image::imageops::overlay(&mut canvas, &key, i64::from(gap + n * (side + gap)), i64::from(gap + row as u32 * (side + gap)));
+            }
+        }
+        canvas.save(sheet).expect("save");
+    }
+
+    /// The notch of a scale stands inside the card of the dial at every value, with its round ends and a pixel of room.
+    #[test]
+    fn the_notch_of_a_scale_stays_inside_the_card_at_every_value() {
+        let (left, top, width, height) = INFO_CARD;
+        for at in 0..=100 {
+            let (x, upper, lower, thick) = scale_notch(at);
+            let reach = thick / 2.0 + 1.0;
+            assert!(x - reach >= left && x + reach <= left + width, "{at}: x {x}");
+            assert!(upper - reach >= top && lower + reach <= top + height, "{at}: {upper}..{lower}");
+        }
+        assert!(scale_notch(0).0 < scale_notch(100).0, "low on the left");
+    }
+
+    /// The fields of dials (German): telemetry dials with and without a bar, the
+    /// balance, the health, a status with two problems, the objective, a plain dial with a value and with a long
+    /// warning, and the compact form.
+    fn field_pictures() -> Vec<(&'static str, Vec<u8>)> {
+        let info = |label: &str, value: &str, line: &str, tone: Tone, share: Option<crate::render::Bar>| {
+            info_png(&crate::render::InfoLook { label: label.into(), colour: "gruen", value: value.into(), line: line.into(), tone, share })
+        };
+        let dial_with = |value: Option<&str>, warning: Option<&str>, compact: bool| {
+            dial_png(&crate::render::DialLook {
+                value: value.map(str::to_string),
+                warning: warning.map(str::to_string),
+                label: "Schildverteilung".into(),
+                ..dial(compact)
+            })
+        };
+        let objective = |text: &str, stand: Option<&str>| {
+            objective_png(&crate::render::ObjectiveLook { head: "AUFTRAG".into(), text: text.into(), stand: stand.map(str::to_string) })
+        };
+        vec![
+            ("telemetry-bar", info("Schildstärke", "78 %", "2/5", Tone::Accent, Some(crate::render::Bar::Fill { percent: 78, colour: None }))),
+            ("telemetry-low", info("Durst", "15 %", "2/5", Tone::Accent, Some(crate::render::Bar::Fill { percent: 15, colour: Some("orange") }))),
+            (
+                "telemetry-scale",
+                info(
+                    "Druck",
+                    "1,00 atm",
+                    "3/5",
+                    Tone::Accent,
+                    Some(crate::render::Bar::Scale { at: 50, stops: vec![(0, "rot"), (25, "gelb"), (50, "gruen"), (75, "gelb"), (100, "rot")] }),
+                ),
+            ),
+            ("telemetry-line", info("Geschwindigkeit", "216 m/s", "3/5", Tone::Accent, None)),
+            ("balance", info("aUEC", "—", "ohne Daten", Tone::Muted, None)),
+            ("health", info("Gesundheit", "82 %", "Gesund", Tone::Accent, None)),
+            ("status", info("Status", "Spiel läuft", "Log fehlt · 3 Tasten fehlen", Tone::Warning, None)),
+            ("objective", objective("Fracht abholen bei Everus Harbour", Some("2 von 3"))),
+            ("objective-long", objective("Sammle die Fracht an der Abholstelle bei Everus Harbour ein und bringe sie heim", None)),
+            ("dial-value", dial_with(Some("216 m/s"), None, false)),
+            ("dial-warning", dial_with(None, Some("Belegung unbekannt"), false)),
+            ("dial-compact", dial_with(Some("216 m/s"), None, true)),
+        ]
+    }
+
+    #[test]
+    fn the_writing_of_the_dial_fields_stands_at_18_pixels_or_more_in_two_lines_and_clear_of_the_corners() {
+        // Sizes: one line where it stays large, two lines of 18 instead of one small line, „…“ only at 16.
+        assert!(fitted_line("GESUNDHEIT", FIELD_NAME_WIDTH, 22.0).1 >= 20.0);
+        assert_eq!(field_lines("Gesund", FIELD_LINE_WIDTH, 20.0, FIELD_LINE_WIDTH), (vec!["Gesund".to_string()], 20.0));
+        let (lines, size) = field_lines("Log fehlt · 3 Tasten fehlen", FIELD_LINE_WIDTH, 20.0, FIELD_LINE_WIDTH);
+        assert_eq!((lines.len(), size), (2, 18.0), "{lines:?}");
+        let (lines, size) = field_lines("Belegung unbekannt", DIAL_TEXT_WIDTH, 22.0, DIAL_TEXT_WIDTH);
+        assert_eq!((lines.len(), size), (2, 18.0), "{lines:?}");
+        let (cut, size) = fitted_line(&"W".repeat(40), FIELD_NAME_WIDTH, 22.0);
+        assert!(cut.ends_with('…') && size == FIELD_HARD_MIN && line_width(&cut, size) <= FIELD_NAME_WIDTH);
+        // Pictures: no writing in the squares of the two corner brackets, besides the brackets themselves.
+        let reference = image::load_from_memory(&info_png(&crate::render::InfoLook {
+            label: String::new(),
+            colour: "gruen",
+            value: String::new(),
+            line: String::new(),
+            tone: Tone::Muted,
+            share: None,
+        }))
+        .expect("png")
+        .to_rgba8();
+        let lum = |p: &image::Rgba<u8>| 0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2]);
+        let card = lum(reference.get_pixel(100, 50));
+        let mut wrong = Vec::new();
+        for (name, png) in field_pictures() {
+            let picture = image::load_from_memory(&png).expect("png").to_rgba8();
+            // The upper left bracket stands in x and y 5 to 19, the lower right in x 181 to 195, y 81 to 95.
+            for (x0, y0) in [(3u32, 3u32), (180, 80)] {
+                for y in y0..y0 + 17 {
+                    for x in x0..x0 + 17 {
+                        // The bracket: within two pixels of a pixel the reference draws.
+                        let bracket = (x.saturating_sub(2)..=x + 2).any(|bx| {
+                            (y.saturating_sub(2)..=y + 2).any(|by| (lum(reference.get_pixel(bx, by)) - card).abs() > 30.0)
+                        });
+                        if !bracket && (lum(picture.get_pixel(x, y)) - card).abs() > 70.0 {
+                            wrong.push(format!("{name}: writing at {x},{y}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Writes the pictures of [`field_pictures`] into `VERSEKIT_RENDER_OUT`, named after `VERSEKIT_RENDER_TAG`.
+    #[test]
+    #[ignore = "writes pictures to look at"]
+    fn pictures_of_the_dial_fields_to_look_at() {
+        let (Some(out), Some(tag)) = (std::env::var_os("VERSEKIT_RENDER_OUT"), std::env::var_os("VERSEKIT_RENDER_TAG")) else { return };
+        let out = std::path::Path::new(&out);
+        std::fs::create_dir_all(out).expect("folder");
+        for (n, (name, picture)) in field_pictures().iter().enumerate() {
+            std::fs::write(out.join(format!("{}-{n:02}-{name}.png", tag.to_string_lossy())), picture).expect("save");
+        }
+    }
+
+    /// Puts the field pictures of two tags into one picture at `VERSEKIT_SHEET_OUT`: before above, after below.
+    #[test]
+    #[ignore = "writes a picture to look at"]
+    fn sheet_of_the_dial_fields_before_and_after() {
+        let (Some(out), Some(before), Some(after), Some(sheet)) = (
+            std::env::var_os("VERSEKIT_RENDER_OUT"),
+            std::env::var_os("VERSEKIT_RENDER_BEFORE"),
+            std::env::var_os("VERSEKIT_RENDER_AFTER"),
+            std::env::var_os("VERSEKIT_SHEET_OUT"),
+        ) else {
+            return;
+        };
+        let out = std::path::Path::new(&out);
+        let names = field_pictures();
+        let (w, h, gap) = (DIAL_WIDTH, DIAL_HEIGHT, 8u32);
+        let count = names.len() as u32;
+        let mut canvas =
+            image::RgbaImage::from_pixel(gap + count * (w + gap), gap + 2 * (h + gap), image::Rgba([0x0b, 0x0d, 0x12, 255]));
+        for (row, tag) in [before, after].iter().enumerate() {
+            for (n, (name, _)) in names.iter().enumerate() {
+                let file = out.join(format!("{}-{n:02}-{name}.png", tag.to_string_lossy()));
+                let field = image::open(&file).expect("picture").to_rgba8();
+                image::imageops::overlay(&mut canvas, &field, i64::from(gap + n as u32 * (w + gap)), i64::from(gap + row as u32 * (h + gap)));
+            }
+        }
+        canvas.save(sheet).expect("save");
+    }
+
     fn dial(compact: bool) -> crate::render::DialLook {
         crate::render::DialLook {
             label: "Schilde".into(),
@@ -1199,7 +2142,8 @@ mod tests {
         let picture = image::load_from_memory(png).expect("png").to_rgba8();
         assert_eq!(picture.dimensions(), (DIAL_WIDTH, DIAL_HEIGHT));
         let lum = |p: &image::Rgba<u8>| 0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2]);
-        let card = lum(picture.get_pixel(150, 8));
+        // A place of the card clear of the glow of the name (which runs from x 20 to 180 at the top).
+        let card = lum(picture.get_pixel(192, 50));
         let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
         for py in y {
             for px in x.clone() {
@@ -1353,7 +2297,8 @@ mod tests {
         assert_eq!(long.len(), 2);
         assert!(long[1].ends_with('…') && long.iter().all(|l| line_width(l, 16.0) <= 170.0), "{long:?}");
         let empty = crate::render::ObjectiveLook { head: "AUFTRAG".into(), text: "Kein laufender Auftrag".into(), stand: None };
-        assert_eq!(dial_box(&objective_png(&empty), 40..160, 76..94).2, 0, "nothing made up below");
+        // Below the second line of the objective (its descenders reach y 75).
+        assert_eq!(dial_box(&objective_png(&empty), 40..160, 79..94).2, 0, "nothing made up below");
     }
 
     #[test]
@@ -1364,6 +2309,7 @@ mod tests {
             value: "12:05".into(),
             line: "OFFEN".into(),
             tone: Tone::Accent,
+            share: None,
         };
         let png = info_png(&look);
         let (_, _, name_wide, _) = dial_box(&png, 20..180, 6..28);
@@ -1373,7 +2319,8 @@ mod tests {
         let (_, _, line_wide, _) = dial_box(&png, 20..180, 74..92);
         assert!(line_wide >= 30, "the line: {line_wide}");
         let empty = info_png(&crate::render::InfoLook { value: String::new(), line: String::new(), ..look.clone() });
-        assert_eq!(dial_box(&empty, 20..180, 32..92).2, 0, "nothing drawn without value and line");
+        // Below the glow of the name (22 pixels of writing glow down to y 36).
+        assert_eq!(dial_box(&empty, 20..180, 38..92).2, 0, "nothing drawn without value and line");
         let tone_of = |tone: Tone| image::load_from_memory(&info_png(&crate::render::InfoLook { tone, ..look.clone() })).expect("png").to_rgba8();
         assert_ne!(tone_of(Tone::Accent), tone_of(Tone::Warning), "the line takes the colour of its tone");
         let long = "Log fehlt · 3 Tasten fehlen";
@@ -1393,21 +2340,26 @@ mod tests {
             };
             png(&look, action)
         };
-        let (_, state_high, _) = drawn_box_at(&with_state(Action::Overlay, "AUS"), LINE_X, 76..98);
-        let (_, game_high, _) = drawn_box_at(&with_state(Action::GameAction, "AUS"), LINE_X, 76..98);
-        // A game key writes its name as the profiles do, larger than the other keys of the plugin.
+        let (_, state_high, _) = drawn_box_at(&with_state(Action::Overlay, "AUS"), LINE_X, 62..92);
+        let (_, game_high, _) = drawn_box_at(&with_state(Action::GameAction, "AUS"), LINE_X, 62..92);
+        // A game key begins larger (24 pixels) than the other keys of the plugin (22).
         assert!(game_high > state_high, "Overlay above AUS {state_high} high, on a game key {game_high}");
-        let (w, _) = drawn_box(&with_state(Action::Overlay, "AUS"), LINE_X, 76..98);
-        assert!(w as f32 > line_width("Overlay", style().font) + 2.0, "wider than at 18 pixels: {w}");
+        let (w, _) = drawn_box(&with_state(Action::Overlay, "AUS"), LINE_X, 62..92);
+        assert!(w as f32 > line_width("Overlay", style().font_min) + 2.0, "wider than at 18 pixels: {w}");
     }
 
     #[test]
-    fn a_name_above_a_state_stays_inside_the_width_of_two_lines() {
+    fn a_name_above_a_state_stays_inside_the_width_of_the_key_and_is_split_rather_than_cut() {
         let s = style();
-        let size = size_within("Hauptfenster", s.text_width_two).expect("fits");
-        assert!(line_width("Hauptfenster", size) <= s.text_width_two, "at {size}");
-        assert!(size < s.font, "Hauptfenster needs less than 18 pixels to stay inside 104: {size}");
-        assert_eq!(size_within("Overlay", s.text_width_two), Some(s.font));
+        // One word that needs no more than 18 pixels stands in one line of 18, not smaller.
+        let (lines, size) = state_name("Hauptfenster", s.font);
+        assert!(lines == ["Hauptfenster"] && (18.0..20.0).contains(&size), "{lines:?} at {size}");
+        assert_eq!(state_name("Overlay", s.font), (vec!["Overlay".to_string()], 22.0));
+        // Long names go to two lines at 18 pixels or more, never „…“ where two lines hold them.
+        let (lines, size) = state_name("Anzahl scharfer Raketen", s.font_game);
+        assert!(lines.len() == 2 && size >= 16.0 && !lines.iter().any(|l| l.ends_with('…')), "{lines:?} at {size}");
+        let (lines, size) = state_name("Türen öffnen/schließen", s.font_game);
+        assert_eq!((lines.len(), size >= 18.0), (2, true), "{lines:?} at {size}");
         let look = Look {
             icon: "layout-dashboard",
             icon_tone: Tone::Accent,
@@ -1416,16 +2368,64 @@ mod tests {
             colour: None,
             hold: None,
         };
-        // Nothing of the name left of x 20 or right of x 124 (the width of two lines, centred).
-        let (w, _) = drawn_box(&png(&look, Action::Main), 14..130, 80..98);
-        assert!(w <= 106, "the name is {w} pixels wide");
-        // A long name of the game on a key without a short name: cut with „…“, inside the key (x 4 to 140).
+        // Nothing of the name left of x 16 or right of x 128 (the width of one line, centred).
+        let (w, _) = drawn_box(&png(&look, Action::Main), 0..144, 66..92);
+        assert!(w <= 114, "the name is {w} pixels wide");
+        // A long name of the game that fits not even in two lines: cut with „…“, inside the key.
         let long = Look { label: "Bergbaulaser wechseln zwischen den Modi".into(), ..look.clone() };
-        let (w, _) = drawn_box(&png(&long, Action::GameAction), 0..144, 80..98);
-        assert!(w <= 136, "the long name is {w} pixels wide");
+        let (w, _) = drawn_box(&png(&long, Action::GameAction), 0..144, 56..100);
+        assert!(w <= 114, "the long name is {w} pixels wide");
+        assert!(state_name(&long.label, s.font_game).0.last().is_some_and(|l| l.ends_with('…')));
         assert!(shortened("Bergbaulaser wechseln zwischen den Modi", s.font_min, 136.0).ends_with('…'));
         // A name that fits on the key at the smallest size stays whole.
-        assert_eq!(shortened("Schilde umschalten", s.font_min, 136.0), "Schilde umschalten");
+        assert_eq!(shortened("Schilde laden", s.font_min, 136.0), "Schilde laden");
+    }
+
+    #[test]
+    fn keys_of_a_stream_deck_xl_stand_large_and_clear_of_the_brackets_without_a_cut() {
+        let mut wrong = Vec::new();
+        for (look, action) in xl_keys() {
+            let picture = image::load_from_memory(&png(&look, action)).expect("png").to_rgba8();
+            let card = style().card;
+            let ink = |p: &image::Rgba<u8>| {
+                (0..3).map(|i| p[i].abs_diff([card.r, card.g, card.b][i])).max().unwrap_or(0) > 90
+            };
+            // The lower right bracket is drawn from x and y 118 on: the writing keeps two pixels from it, above and
+            // beside it.
+            let near = |x: std::ops::Range<u32>, y: std::ops::Range<u32>| y.into_iter().any(|py| x.clone().any(|px| ink(picture.get_pixel(px, py))));
+            if near(112..134, 116..118) || near(112..118, 118..134) {
+                wrong.push(format!("{}: writing in the field of the lower right bracket", look.label));
+            }
+            // No writing at the edge of the card (the card runs from x 10 to 134).
+            for py in 56..116 {
+                for px in (0..14).chain(130..144) {
+                    if ink(picture.get_pixel(px, py)) {
+                        wrong.push(format!("{}: writing at {px},{py}", look.label));
+                    }
+                }
+            }
+            if let Some(badge) = &look.badge {
+                let name_lines = state_name(&look.label, if action == Action::GameAction { style().font_game } else { style().font });
+                // 18 pixels, except the one name of three words that needs 16 in two lines.
+                let least = if look.label == "Anzahl scharfer Raketen" { style().font_hard_min } else { style().font_min };
+                if name_lines.0.iter().any(|l| l.ends_with('…')) || name_lines.1 < least {
+                    wrong.push(format!("{}: name {:?} at {}", look.label, name_lines.0, name_lines.1));
+                }
+                let w = &style().state;
+                let size = fitting(&badge.word, w.state_width, w.state_size, w.state_min);
+                if size.is_none_or(|px| px < 16.0) {
+                    wrong.push(format!("{}: state {} too small", look.label, badge.word));
+                }
+            } else {
+                let (lines, size) = plain_name(&look.label, style().font);
+                if lines.len() > 2 || size < style().font_min {
+                    wrong.push(format!("{}: {lines:?} at {size}", look.label));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert_eq!(plain_name("Bauplan scannen", style().font).1, 22.0);
+        assert_eq!(plain_name("Mein Lager scannen", style().font).0, vec!["Mein Lager".to_string(), "scannen".to_string()]);
     }
 
     #[test]
@@ -1466,6 +2466,6 @@ mod tests {
     fn a_name_too_long_for_two_lines_is_said_not_cut() {
         assert!(lines_of(&"W".repeat(60), true).is_none());
         let (one, size) = lines_of("Overlay", true).expect("fits");
-        assert_eq!((one.len(), size), (1, 18.0));
+        assert_eq!((one.len(), size), (1, 22.0));
     }
 }

@@ -83,10 +83,38 @@ fn archive_free(process: Option<bool>, state: RunState) -> bool {
     process == Some(false) || !state.blocks_writing()
 }
 
+/// Set to `1` only by a measurement or an analysis on the player's own computer that may read a real archive while
+/// the game runs; never by the program.
+pub const ENV_READ_DESPITE_GAME: &str = "VERSEKIT_P4K_TROTZ_SPIEL";
+
 /// Whether `archive` may be read now: [`may_read`], and the launcher is not patching it ([`launcher_log::patching`]),
-/// so that no reading sees the new structure of the archive before its files are written.
+/// so that no reading sees the new structure of the archive before its files are written. On a made-up machine
+/// ([`made_up_may_read`]) only its own archives are free.
 pub fn may_read_archive(paths: &Paths, archive: &Path) -> bool {
+    if paths.host.var(ENV_TEST_MACHINE).is_some() {
+        return made_up_may_read(paths, archive, game_process);
+    }
     may_read(paths) && !crate::launcher_log::patching(paths, archive)
+}
+
+/// What a made-up machine of the checks may read: an archive inside the machine or the folder of temporary files
+/// freely, a real archive from outside only when the process list says for certain that the game does not run
+/// (`process`), or when a measurement allows it ([`ENV_READ_DESPITE_GAME`]). A check never reads the archive of the
+/// player while the game runs.
+fn made_up_may_read(paths: &Paths, archive: &Path, process: fn() -> Option<bool>) -> bool {
+    if paths.host.var(ENV_READ_DESPITE_GAME).is_some_and(|value| value == "1") {
+        return true;
+    }
+    let flavor = paths.host.flavor;
+    let norm = |path: &str| flavor.normcase(&flavor.abspath(path, &paths.host.cwd));
+    let file = norm(&archive.to_string_lossy());
+    let temp = std::env::temp_dir().to_string_lossy().into_owned();
+    let roots = [paths.host.var(ENV_TEST_MACHINE).map(str::to_string), Some(temp)];
+    let inside = roots.into_iter().flatten().filter(|root| !root.is_empty()).any(|root| {
+        let root = norm(&root);
+        file.starts_with(&format!("{}{}", root.trim_end_matches(['/', '\\']), flavor.sep()))
+    });
+    inside || process() == Some(false)
 }
 
 /// What a reading of the archive waits for.
@@ -269,6 +297,37 @@ mod tests {
         assert!(!archive_free(None, RunState::Unknown), "nobody can say");
         assert!(archive_free(None, RunState::Idle), "the log lies quiet");
         let _ = std::fs::remove_dir_all(&game);
+    }
+
+    /// Reported on 29.11.: a check read the archive of the player from 02:42 to 03:01 while LIVE ran; a made-up
+    /// machine read every archive freely. Its own archives (inside it, temporary files) stay free; a real archive from
+    /// outside only when the process list says for certain that the game does not run, or when a measurement allows it.
+    #[test]
+    fn a_check_reads_the_real_archive_only_when_the_game_certainly_does_not_run() {
+        let root = std::env::temp_dir().join(format!("versekit-sperre-pruefung-{}", crate::testdir::run_tag()));
+        let root = root.to_string_lossy().into_owned();
+        let check = machine(&[(ENV_TEST_MACHINE, root.as_str())]);
+        let real = Path::new("Z:/Spiele/StarCitizen/LIVE/Data.p4k");
+        let own = std::env::temp_dir().join("versekit-fixture").join("Data.p4k");
+        let inside = Path::new(&root).join("Spiel").join("Data.p4k");
+        fn runs() -> Option<bool> {
+            Some(true)
+        }
+        fn closed() -> Option<bool> {
+            Some(false)
+        }
+        fn nobody_knows() -> Option<bool> {
+            None
+        }
+        assert!(!made_up_may_read(&check, real, runs), "the game runs: the real archive waits");
+        assert!(!made_up_may_read(&check, real, nobody_knows), "in doubt it waits");
+        assert!(made_up_may_read(&check, real, closed), "the game certainly closed");
+        assert!(made_up_may_read(&check, &own, runs), "an archive of the check itself");
+        assert!(made_up_may_read(&check, &inside, runs), "an archive inside the made-up machine");
+        let allowed = machine(&[(ENV_TEST_MACHINE, root.as_str()), (ENV_READ_DESPITE_GAME, "1")]);
+        assert!(made_up_may_read(&allowed, real, runs), "a measurement that is allowed to");
+        let not_one = machine(&[(ENV_TEST_MACHINE, root.as_str()), (ENV_READ_DESPITE_GAME, "ja")]);
+        assert!(!made_up_may_read(&not_one, real, runs), "only 1 allows it");
     }
 
     /// What a reading waits for is told to the page: the game first, then the launcher, else nothing.

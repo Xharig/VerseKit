@@ -1,0 +1,533 @@
+// VerseKit — companion for Star Citizen.
+// Copyright (C) 2026 Xharig
+//
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, version 3.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Every value of the telemetry stream VerseKit can show: its key, group, place in the message, unit and whether
+//! the unit was compared with the game. The dashboard, the overlay and the Stream Deck all choose from this list.
+//!
+//! A path starts with the field of `TelemetryStreamResponse` (3 vehicle, 4 weapons, 5 events, 6 actor, 7 force
+//! feedback, 8 turret) and follows the field numbers of `telemetry.proto` down to the value.
+
+use crate::formats;
+use crate::language::{self, Lang};
+
+/// The groups of the catalogue, in the order the pages show them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Group {
+    Player,
+    Vitals,
+    Environment,
+    Ship,
+    Flight,
+    Power,
+    Shields,
+    Weapons,
+    Events,
+    Feedback,
+}
+
+impl Group {
+    pub const ALL: [Group; 10] = [
+        Group::Player,
+        Group::Vitals,
+        Group::Environment,
+        Group::Ship,
+        Group::Flight,
+        Group::Power,
+        Group::Shields,
+        Group::Weapons,
+        Group::Events,
+        Group::Feedback,
+    ];
+
+    /// The text key of the name of the group.
+    pub fn text_key(self) -> &'static str {
+        match self {
+            Group::Player => "tm_g_spieler",
+            Group::Vitals => "tm_g_vitalwerte",
+            Group::Environment => "tm_g_umgebung",
+            Group::Ship => "tm_g_schiff",
+            Group::Flight => "tm_g_flug",
+            Group::Power => "tm_g_energie",
+            Group::Shields => "tm_g_schilde",
+            Group::Weapons => "tm_g_waffen",
+            Group::Events => "tm_g_ereignisse",
+            Group::Feedback => "tm_g_rueckkopplung",
+        }
+    }
+}
+
+/// How a value is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    /// A plain number with two decimals, or a whole number.
+    Plain,
+    Auec,
+    /// A share from 0 to 1, shown in per cent.
+    Share,
+    Bpm,
+    G,
+    Atm,
+    Celsius,
+    MetresPerSecond,
+    Metres,
+    Degrees,
+    KgPerCubicMetre,
+    Pieces,
+    /// A switch: on or off.
+    OnOff,
+    /// A yes or no.
+    YesNo,
+    /// Text or a named state.
+    Word,
+}
+
+impl Unit {
+    /// The sign after the number; the same in both languages.
+    pub fn sign(self) -> &'static str {
+        match self {
+            Unit::Auec => "aUEC",
+            Unit::Share => "%",
+            Unit::Bpm => "bpm",
+            Unit::G => "g",
+            Unit::Atm => "atm",
+            Unit::Celsius => "°C",
+            Unit::MetresPerSecond => "m/s",
+            Unit::Metres => "m",
+            Unit::Degrees => "°",
+            Unit::KgPerCubicMetre => "kg/m³",
+            Unit::Plain | Unit::Pieces | Unit::OnOff | Unit::YesNo | Unit::Word => "",
+        }
+    }
+}
+
+/// Which part of a `Gauge` (`current`, `max`) a value takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GaugePart {
+    /// `current / max`, from 0 to 1.
+    Share,
+    /// `current / 100`, from 0 to 1: a gauge whose `max` sinks with the value (the health of an injured player
+    /// has both at 95), so the share would stay full.
+    Hundredth,
+    Current,
+}
+
+/// The kinds of `GameEvent`, by their number.
+pub const EVENT_NAMES: [&str; 7] = [
+    "",
+    "tm_c_ereignis_erscheinen",
+    "tm_c_ereignis_tod",
+    "tm_c_ereignis_sitz_rein",
+    "tm_c_ereignis_sitz_raus",
+    "tm_c_ereignis_wiederbelebt",
+    "tm_c_ereignis_niedergestreckt",
+];
+
+/// Where a value comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    /// A `float`; values from `1e30` up mean "none" (the game sends the largest float without ground).
+    Float(&'static [u32]),
+    /// A `float` of the ship that LIVE 4.10.3 does not send (the health, the quantum fuel): missing and 0 alike in the
+    /// stream, so it counts only where the `VehicleState` holds a field of 5.0 (`shields` 10, `master_mode` 12) or the
+    /// value is above 0. Otherwise every ship would read 0 %.
+    ShipFloat(&'static [u32]),
+    /// A varint (`int32`, `int64`, `uint32`).
+    Int(&'static [u32]),
+    Flag(&'static [u32]),
+    Text(&'static [u32]),
+    /// An enum; the names of its values by number, `""` for the unspecified one.
+    Choice(&'static [u32], &'static [&'static str]),
+    /// A `Gauge` message at the path.
+    Gauge(&'static [u32], GaugePart),
+    /// An `Availability` message at the path: missing on the ship, on or off.
+    Availability(&'static [u32]),
+    /// How many times the repeated message at the path stands.
+    Count(&'static [u32]),
+    /// How many of the repeated messages at the path have the bool field set.
+    CountWhere(&'static [u32], u32),
+    /// The sum of `amount` of the countermeasures of this kind.
+    Countermeasure(i64),
+    /// The smallest of the repeated floats at the path.
+    SmallestFloat(&'static [u32]),
+    /// How many floats stand at the path.
+    FloatCount(&'static [u32]),
+    /// The last event since the connection.
+    LastEvent,
+    /// How many events of this kind came since the connection.
+    EventCount(u8),
+}
+
+/// One value of the catalogue.
+#[derive(Clone, Copy, Debug)]
+pub struct Entry {
+    /// The key the settings save; it never changes.
+    pub key: &'static str,
+    pub group: Group,
+    pub source: Source,
+    pub unit: Unit,
+    /// The unit and scale were compared with what the game shows; `false` shows the value as unchecked.
+    pub checked: bool,
+}
+
+impl Entry {
+    /// The text key of the name of the value.
+    pub fn text_key(&self) -> String {
+        format!("tm_w_{}", self.key)
+    }
+
+    pub fn name(&self) -> String {
+        language::t(&self.text_key())
+    }
+
+    pub fn name_in(&self, lang: Lang) -> String {
+        language::t_in(lang, &self.text_key())
+    }
+
+    /// The short name for a key or a dial of the Stream Deck (`tm_k_<key>`), where the name is too long for one; the
+    /// name otherwise.
+    pub fn short_name_in(&self, lang: Lang) -> String {
+        language::text_in(lang, &format!("tm_k_{}", self.key)).map_or_else(|| self.name_in(lang), String::from)
+    }
+}
+
+/// A value as read from the stream.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reading {
+    Number(f64),
+    Whole(i64),
+    Flag(bool),
+    Text(String),
+    /// A named state, by its text key.
+    Choice(&'static str),
+}
+
+impl Reading {
+    /// The value as a number, where it is one (Stream Deck bars, warnings).
+    pub fn number(&self) -> Option<f64> {
+        match self {
+            Reading::Number(v) => Some(*v),
+            Reading::Whole(v) => Some(*v as f64),
+            Reading::Flag(on) => Some(if *on { 1.0 } else { 0.0 }),
+            Reading::Text(_) | Reading::Choice(_) => None,
+        }
+    }
+}
+
+const DEPLOY: &[&str] = &["", "tm_c_eingefahren", "tm_c_faehrt_aus", "tm_c_ausgefahren", "tm_c_faehrt_ein"];
+const ANNUNCIATOR: &[&str] = &[
+    "",
+    "tm_c_normal",
+    "tm_c_aus",
+    "tm_c_klein_blinkt",
+    "tm_c_klein_an",
+    "tm_c_gross_blinkt",
+    "tm_c_gross_an",
+];
+
+const fn e(key: &'static str, group: Group, source: Source, unit: Unit, checked: bool) -> Entry {
+    Entry { key, group, source, unit, checked }
+}
+
+use Group as G;
+use Source as S;
+use Unit as U;
+
+/// The whole catalogue, group by group.
+pub const CATALOG: &[Entry] = &[
+    // Player: `ActorFrame.state` (6.2).
+    e("konto", G::Player, S::Int(&[6, 2, 4]), U::Auec, true),
+    e(
+        "fortbewegung",
+        G::Player,
+        S::Choice(&[6, 2, 1], &["", "tm_c_zu_fuss", "tm_c_eva", "tm_c_sitzend"]),
+        U::Word,
+        true,
+    ),
+    e(
+        "rolle",
+        G::Player,
+        S::Choice(&[6, 2, 2], &["", "tm_c_pilot", "tm_c_schuetze", "tm_c_besatzung"]),
+        U::Word,
+        false,
+    ),
+    e("sitz", G::Player, S::Text(&[6, 2, 3]), U::Word, true),
+    // Vitals: `ActorFrame.vitals` (6.1).
+    e("gesundheit", G::Vitals, S::Gauge(&[6, 1, 1], GaugePart::Hundredth), U::Share, true),
+    e("sauerstoff", G::Vitals, S::Gauge(&[6, 1, 2], GaugePart::Share), U::Share, true),
+    e("hunger", G::Vitals, S::Gauge(&[6, 1, 3], GaugePart::Share), U::Share, false),
+    e("durst", G::Vitals, S::Gauge(&[6, 1, 4], GaugePart::Share), U::Share, false),
+    e("koerpertemperatur", G::Vitals, S::Gauge(&[6, 1, 5], GaugePart::Current), U::Celsius, true),
+    e("puls", G::Vitals, S::Float(&[6, 1, 7]), U::Bpm, true),
+    e("schwerkraft", G::Vitals, S::Float(&[6, 1, 8]), U::G, true),
+    e("druck", G::Vitals, S::Float(&[6, 1, 9]), U::Atm, true),
+    e("rausch", G::Vitals, S::Int(&[6, 1, 10]), U::Plain, false),
+    // Environment: `ActorFrame.environment` (6.3).
+    e("aussentemperatur", G::Environment, S::Float(&[6, 3, 1]), U::Celsius, true),
+    e("strahlung", G::Environment, S::Float(&[6, 3, 2]), U::Plain, false),
+    e("atemluft", G::Environment, S::Flag(&[6, 3, 3]), U::YesNo, true),
+    // Ship: `VehicleFrame.state` (3.2).
+    e("schiff_klasse", G::Ship, S::Text(&[3, 2, 2]), U::Word, true),
+    e("schiff_kennung", G::Ship, S::Text(&[3, 2, 1]), U::Word, true),
+    e("hersteller", G::Ship, S::Text(&[3, 2, 3]), U::Word, false),
+    e(
+        "schiff_art",
+        G::Ship,
+        S::Choice(&[3, 2, 4], &["", "tm_c_raumschiff", "tm_c_bodenfahrzeug", "tm_c_gravlev", "tm_c_boot"]),
+        U::Word,
+        true,
+    ),
+    e("zustand", G::Ship, S::ShipFloat(&[3, 2, 11]), U::Share, true),
+    e("licht", G::Ship, S::Flag(&[3, 2, 5]), U::OnOff, false),
+    e("tueren", G::Ship, S::Choice(&[3, 2, 6, 1], &["", "tm_c_offen", "tm_c_zu"]), U::Word, false),
+    e("tuerschloss", G::Ship, S::Choice(&[3, 2, 6, 2], &["", "tm_c_entriegelt", "tm_c_verriegelt"]), U::Word, false),
+    e("modus", G::Ship, S::Choice(&[3, 2, 12, 1], &["", "tm_c_nav", "tm_c_scm", "tm_c_tarnung"]), U::Word, true),
+    e("modus_bereit", G::Ship, S::Flag(&[3, 2, 12, 2]), U::YesNo, false),
+    e("warn_pwr", G::Ship, S::Choice(&[3, 2, 7, 1], ANNUNCIATOR), U::Word, true),
+    e("warn_wpn", G::Ship, S::Choice(&[3, 2, 7, 2], ANNUNCIATOR), U::Word, true),
+    e("warn_thr", G::Ship, S::Choice(&[3, 2, 7, 3], ANNUNCIATOR), U::Word, true),
+    e("warn_shld", G::Ship, S::Choice(&[3, 2, 7, 4], ANNUNCIATOR), U::Word, true),
+    e("warn_cool", G::Ship, S::Choice(&[3, 2, 7, 5], ANNUNCIATOR), U::Word, true),
+    e("warn_qdrv", G::Ship, S::Choice(&[3, 2, 7, 6], ANNUNCIATOR), U::Word, true),
+    e("warn_radr", G::Ship, S::Choice(&[3, 2, 7, 7], ANNUNCIATOR), U::Word, true),
+    e("warn_prox", G::Ship, S::Choice(&[3, 2, 7, 8], ANNUNCIATOR), U::Word, true),
+    e("warn_hit", G::Ship, S::Choice(&[3, 2, 7, 9], ANNUNCIATOR), U::Word, true),
+    e("warn_misl", G::Ship, S::Choice(&[3, 2, 7, 10], ANNUNCIATOR), U::Word, true),
+    // Flight: `VehicleState.flight` (3.2.8): state (1), settings (2), instruments (3).
+    e("tempo", G::Flight, S::Float(&[3, 2, 8, 3, 1]), U::MetresPerSecond, true),
+    e("wasserstoff", G::Flight, S::Float(&[3, 2, 8, 3, 2]), U::Share, false),
+    e("quantum", G::Flight, S::ShipFloat(&[3, 2, 8, 3, 3]), U::Share, false),
+    e("g_kraft", G::Flight, S::Gauge(&[3, 2, 8, 3, 4], GaugePart::Current), U::G, true),
+    e("g_hoechst", G::Flight, S::Float(&[3, 2, 8, 3, 4, 2]), U::G, true),
+    e("boost_an", G::Flight, S::Flag(&[3, 2, 8, 3, 5, 1]), U::OnOff, false),
+    e("boost_leistung", G::Flight, S::Float(&[3, 2, 8, 3, 5, 2]), U::Share, false),
+    e("boost_vorrat", G::Flight, S::Float(&[3, 2, 8, 3, 5, 3]), U::Share, false),
+    e("boost_kritisch", G::Flight, S::Flag(&[3, 2, 8, 3, 5, 4]), U::YesNo, false),
+    e("hoehe", G::Flight, S::Float(&[3, 2, 8, 3, 6]), U::Metres, false),
+    e("radarhoehe", G::Flight, S::Float(&[3, 2, 8, 3, 7]), U::Metres, true),
+    e("steigrate", G::Flight, S::Float(&[3, 2, 8, 3, 8]), U::MetresPerSecond, false),
+    e("dichte", G::Flight, S::Float(&[3, 2, 8, 3, 9]), U::KgPerCubicMetre, false),
+    e("kurs", G::Flight, S::Float(&[3, 2, 8, 3, 10]), U::Degrees, true),
+    // The same heading as a compass: the degrees with the direction, a compass rose on the tile.
+    e("kompass", G::Flight, S::Float(&[3, 2, 8, 3, 10]), U::Degrees, true),
+    e("gelandet", G::Flight, S::Flag(&[3, 2, 8, 1, 1]), U::YesNo, true),
+    e("fahrwerk", G::Flight, S::Choice(&[3, 2, 8, 1, 2], DEPLOY), U::Word, true),
+    e("vtol", G::Flight, S::Choice(&[3, 2, 8, 1, 3], DEPLOY), U::Word, false),
+    e("umbau", G::Flight, S::Choice(&[3, 2, 8, 1, 4], DEPLOY), U::Word, false),
+    e("ifcs_gekoppelt", G::Flight, S::Availability(&[3, 2, 8, 2, 1]), U::Word, false),
+    e("ifcs_esp", G::Flight, S::Availability(&[3, 2, 8, 2, 2]), U::Word, false),
+    e("ifcs_schwerkraft", G::Flight, S::Availability(&[3, 2, 8, 2, 3]), U::Word, false),
+    e("ifcs_gsafe", G::Flight, S::Availability(&[3, 2, 8, 2, 4]), U::Word, false),
+    e("ifcs_tempomat", G::Flight, S::Availability(&[3, 2, 8, 2, 5]), U::Word, false),
+    e("ifcs_bremse_boost", G::Flight, S::Flag(&[3, 2, 8, 2, 6]), U::OnOff, false),
+    e("ifcs_tempolimit", G::Flight, S::Availability(&[3, 2, 8, 2, 7]), U::Word, false),
+    e("ifcs_naehe", G::Flight, S::Availability(&[3, 2, 8, 2, 8]), U::Word, false),
+    e("ifcs_landehilfe", G::Flight, S::Availability(&[3, 2, 8, 2, 9]), U::Word, false),
+    e("ifcs_stabilitaet", G::Flight, S::Availability(&[3, 2, 8, 2, 10]), U::Word, false),
+    e("ifcs_kern", G::Flight, S::Availability(&[3, 2, 8, 2, 11]), U::Word, false),
+    e("hud_scm", G::Flight, S::Flag(&[3, 2, 8, 2, 12]), U::OnOff, false),
+    e("hud_nav", G::Flight, S::Flag(&[3, 2, 8, 2, 13]), U::OnOff, false),
+    e("hud_namen", G::Flight, S::Flag(&[3, 2, 8, 2, 14]), U::OnOff, false),
+    e("kursvorhersage", G::Flight, S::Flag(&[3, 2, 8, 2, 15]), U::OnOff, false),
+    e("ifcs_wind", G::Flight, S::Availability(&[3, 2, 8, 2, 16]), U::Word, false),
+    e("gsafe_boost_aus", G::Flight, S::Flag(&[3, 2, 8, 2, 17]), U::YesNo, false),
+    e("ifcs_befehl", G::Flight, S::Availability(&[3, 2, 8, 2, 18]), U::Word, false),
+    e("lichtverstaerkung", G::Flight, S::Flag(&[3, 2, 8, 2, 19]), U::OnOff, false),
+    // Power: `VehicleState.power` (3.2.9).
+    e("strom_kraftwerke", G::Power, S::Flag(&[3, 2, 9, 1]), U::OnOff, true),
+    e("strom_triebwerke", G::Power, S::Flag(&[3, 2, 9, 2]), U::OnOff, true),
+    e("strom_waffen", G::Power, S::Flag(&[3, 2, 9, 3]), U::OnOff, true),
+    e("strom_kuehler", G::Power, S::Flag(&[3, 2, 9, 4]), U::OnOff, true),
+    e("strom_lebenserhaltung", G::Power, S::Flag(&[3, 2, 9, 5]), U::OnOff, true),
+    e("strom_gravitation", G::Power, S::Flag(&[3, 2, 9, 6]), U::OnOff, true),
+    e("strom_sensoren", G::Power, S::Flag(&[3, 2, 9, 7]), U::OnOff, true),
+    e("strom_schildgeneratoren", G::Power, S::Flag(&[3, 2, 9, 8]), U::OnOff, true),
+    e("strom_schildemitter", G::Power, S::Flag(&[3, 2, 9, 9]), U::OnOff, true),
+    // Shields: `VehicleState.shields` (3.2.10).
+    e("schilde", G::Shields, S::Float(&[3, 2, 10, 1]), U::Share, true),
+    e("schild_schwaechste", G::Shields, S::SmallestFloat(&[3, 2, 10, 2]), U::Share, false),
+    e("schild_seiten", G::Shields, S::FloatCount(&[3, 2, 10, 2]), U::Pieces, false),
+    // Weapons: `WeaponsFrame` (4) and `TurretFrame` (8).
+    e("waffen", G::Weapons, S::Count(&[4, 4]), U::Pieces, true),
+    e("waffen_bereit", G::Weapons, S::CountWhere(&[4, 4], 3), U::Pieces, false),
+    e("waffen_strom", G::Weapons, S::CountWhere(&[4, 4], 2), U::Pieces, false),
+    e("waffen_im_preset", G::Weapons, S::CountWhere(&[4, 4], 4), U::Pieces, true),
+    e("taeuschkoerper", G::Weapons, S::Countermeasure(1), U::Pieces, true),
+    e("stoerer", G::Weapons, S::Countermeasure(2), U::Pieces, true),
+    e("waffen_preset", G::Weapons, S::Text(&[4, 3]), U::Word, false),
+    e("waffen_preset_nr", G::Weapons, S::Int(&[4, 2]), U::Plain, false),
+    e("konvergenz", G::Weapons, S::Flag(&[4, 1, 1]), U::OnOff, false),
+    e("grosse_anzeige", G::Weapons, S::Flag(&[4, 1, 2]), U::OnOff, false),
+    e("praezisionslinien", G::Weapons, S::Flag(&[4, 1, 3]), U::OnOff, false),
+    e("versetztes_feuer", G::Weapons, S::Flag(&[4, 1, 4]), U::OnOff, false),
+    e("vorhalte_pips", G::Weapons, S::Flag(&[4, 1, 5]), U::OnOff, false),
+    e("einzel_pips", G::Weapons, S::Flag(&[4, 1, 6]), U::OnOff, false),
+    e("verblassende_pips", G::Weapons, S::Flag(&[4, 1, 7]), U::OnOff, false),
+    e("gimbal_sperre", G::Weapons, S::Flag(&[4, 1, 8]), U::OnOff, false),
+    e("turm_lichtverstaerkung", G::Weapons, S::Flag(&[8, 1]), U::OnOff, false),
+    // Events: `EventsFrame` (5), counted while VerseKit is connected.
+    e("ereignis_letztes", G::Events, S::LastEvent, U::Word, true),
+    e("ereignis_tode", G::Events, S::EventCount(2), U::Pieces, true),
+    e("ereignis_niedergestreckt", G::Events, S::EventCount(6), U::Pieces, true),
+    e("ereignis_wiederbelebt", G::Events, S::EventCount(5), U::Pieces, false),
+    e("ereignis_erscheinen", G::Events, S::EventCount(1), U::Pieces, false),
+    e("ereignis_sitz_rein", G::Events, S::EventCount(3), U::Pieces, false),
+    e("ereignis_sitz_raus", G::Events, S::EventCount(4), U::Pieces, true),
+    // Force feedback: `ForceFeedbackFrame` (7), for hardware with feedback.
+    e("rk_feuer", G::Feedback, S::Float(&[7, 4]), U::Plain, false),
+    e("rk_ruetteln", G::Feedback, S::Float(&[7, 5]), U::Plain, false),
+    e("rk_dreh_x_widerstand", G::Feedback, S::Float(&[7, 2, 1, 1]), U::Plain, false),
+    e("rk_dreh_x_daempfung", G::Feedback, S::Float(&[7, 2, 1, 2]), U::Plain, false),
+    e("rk_dreh_y_widerstand", G::Feedback, S::Float(&[7, 2, 2, 1]), U::Plain, false),
+    e("rk_dreh_y_daempfung", G::Feedback, S::Float(&[7, 2, 2, 2]), U::Plain, false),
+    e("rk_dreh_z_widerstand", G::Feedback, S::Float(&[7, 2, 3, 1]), U::Plain, false),
+    e("rk_dreh_z_daempfung", G::Feedback, S::Float(&[7, 2, 3, 2]), U::Plain, false),
+    e("rk_lauf_x_widerstand", G::Feedback, S::Float(&[7, 3, 1, 1]), U::Plain, false),
+    e("rk_lauf_x_daempfung", G::Feedback, S::Float(&[7, 3, 1, 2]), U::Plain, false),
+    e("rk_lauf_y_widerstand", G::Feedback, S::Float(&[7, 3, 2, 1]), U::Plain, false),
+    e("rk_lauf_y_daempfung", G::Feedback, S::Float(&[7, 3, 2, 2]), U::Plain, false),
+    e("rk_lauf_z_widerstand", G::Feedback, S::Float(&[7, 3, 3, 1]), U::Plain, false),
+    e("rk_lauf_z_daempfung", G::Feedback, S::Float(&[7, 3, 3, 2]), U::Plain, false),
+];
+
+/// The Lucide symbol of a value (`tools/symbol-vorlagen/<name>.svg`).
+pub fn icon(entry: &Entry) -> &'static str {
+    match entry.key {
+        "konto" => "wallet",
+        "fortbewegung" => "footprints",
+        "rolle" => "user",
+        "sitz" | "ereignis_sitz_rein" | "ereignis_sitz_raus" => "armchair",
+        "gesundheit" => "heart-pulse",
+        "sauerstoff" => "circle-gauge",
+        "hunger" => "utensils",
+        "durst" => "glass-water",
+        "koerpertemperatur" => "thermometer",
+        "puls" => "activity",
+        "schwerkraft" | "g_kraft" | "g_hoechst" => "weight",
+        "druck" => "gauge",
+        "rausch" => "wine",
+        "aussentemperatur" => "thermometer-sun",
+        "strahlung" => "radiation",
+        "atemluft" => "wind",
+        "schiff_kennung" => "tag",
+        "hersteller" => "factory",
+        "zustand" => "shield-half",
+        "licht" => "sun",
+        "tueren" => "door-open",
+        "tuerschloss" => "lock",
+        "tempo" => "gauge",
+        "wasserstoff" => "fuel",
+        "quantum" => "orbit",
+        "hoehe" => "mountain",
+        "radarhoehe" => "radar",
+        "steigrate" => "arrow-up-down",
+        "dichte" => "cloud",
+        "kurs" => "navigation",
+        "kompass" => "compass",
+        "gelandet" | "fahrwerk" => "plane-landing",
+        "vtol" => "plane-takeoff",
+        "umbau" => "rotate-cw",
+        "lichtverstaerkung" | "turm_lichtverstaerkung" => "eye",
+        "taeuschkoerper" => "sparkles",
+        "stoerer" => "radar",
+        "ereignis_letztes" => "siren",
+        "ereignis_tode" => "skull",
+        "ereignis_niedergestreckt" => "hand",
+        "ereignis_wiederbelebt" => "rotate-ccw",
+        "ereignis_erscheinen" => "person-standing",
+        key if key.starts_with("warn_") => "triangle-alert",
+        key if key.starts_with("boost_") => "zap",
+        _ => match entry.group {
+            Group::Player => "user",
+            Group::Vitals => "heart-pulse",
+            Group::Environment => "sun",
+            Group::Ship => "rocket",
+            Group::Flight => "sliders-horizontal",
+            Group::Power => "power",
+            Group::Shields => "shield",
+            Group::Weapons => "crosshair",
+            Group::Events => "siren",
+            Group::Feedback => "joystick",
+        },
+    }
+}
+
+/// The entry with this key.
+pub fn entry(key: &str) -> Option<&'static Entry> {
+    CATALOG.iter().find(|entry| entry.key == key)
+}
+
+/// The entries of one group, in catalogue order.
+pub fn of_group(group: Group) -> impl Iterator<Item = &'static Entry> {
+    CATALOG.iter().filter(move |entry| entry.group == group)
+}
+
+/// The reading written for people, with its unit, in `lang`.
+pub fn shown_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
+    let sign = entry.unit.sign();
+    let with_sign = |text: String| if sign.is_empty() { text } else { format!("{text} {sign}") };
+    if entry.key == "kompass"
+        && let Reading::Number(heading) = reading
+    {
+        return super::compass::shown_in(lang, *heading);
+    }
+    match reading {
+        Reading::Number(value) => {
+            let (value, places) = match entry.unit {
+                Unit::Share => (value * 100.0, 0),
+                Unit::G | Unit::Atm | Unit::KgPerCubicMetre | Unit::Plain => (*value, 2),
+                Unit::Celsius => (*value, 1),
+                Unit::Metres if value.abs() < 100.0 => (*value, 1),
+                _ => (*value, 0),
+            };
+            let text = if places == 0 {
+                formats::count(lang, value.round() as i64)
+            } else {
+                formats::fixed(lang, value, places)
+            };
+            with_sign(text)
+        }
+        Reading::Whole(value) => with_sign(formats::count(lang, *value)),
+        Reading::Flag(on) => {
+            let key = match (entry.unit, on) {
+                (Unit::YesNo, true) => "tm_c_ja",
+                (Unit::YesNo, false) => "tm_c_nein",
+                (_, true) => "tm_c_an",
+                (_, false) => "tm_c_aus",
+            };
+            language::t_in(lang, key)
+        }
+        Reading::Text(text) => text.clone(),
+        Reading::Choice(key) => language::t_in(lang, key),
+    }
+}
+
+/// The reading short enough for a small tile or a key: large balances in thousands (k) or millions (M), the rest
+/// as [`shown_in`] writes it.
+pub fn short_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
+    match (entry.unit, reading) {
+        (Unit::Auec, Reading::Whole(v)) if v.abs() >= 1_000_000 => {
+            format!("{}M", formats::fixed(lang, *v as f64 / 1e6, 1))
+        }
+        (Unit::Auec, Reading::Whole(v)) if v.abs() >= 10_000 => format!("{}k", (*v as f64 / 1e3).round() as i64),
+        _ => shown_in(lang, entry, reading),
+    }
+}
+
+/// [`shown_in`] in the language of this thread.
+pub fn shown(entry: &Entry, reading: &Reading) -> String {
+    shown_in(language::current(), entry, reading)
+}

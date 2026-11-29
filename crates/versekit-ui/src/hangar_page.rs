@@ -45,6 +45,7 @@ use versekit_core::jsonio::{self, Map, Value, map_set};
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::paths::Paths;
 use versekit_core::ships::{self, ErkulShips, ShipId, UexShips};
+use versekit_core::telemetry_book;
 use versekit_core::theme::{Color, Scheme};
 use versekit_core::writeguard;
 
@@ -155,6 +156,9 @@ pub struct HangarState {
     moved: Option<(String, &'static str, Option<f64>)>,
     /// The question after a ship was put on ready with parts of its list still open.
     ready_question: Option<ReadyQuestion>,
+    /// What the game telemetry recorded (when a ship was last flown) and the change time of its file.
+    flown: Option<telemetry_book::Book>,
+    flown_seen: Option<SystemTime>,
 }
 
 /// The ship a question about its list is about: the place in the hangar, checked against name and maker before
@@ -240,6 +244,8 @@ impl Default for HangarState {
             share_dialog: None,
             moved: None,
             ready_question: None,
+            flown: None,
+            flown_seen: None,
         }
     }
 }
@@ -469,6 +475,14 @@ impl HangarState {
                 self.erkul = ErkulShips::load(&paths.app_file(ships::ERKUL_FILE));
                 self.slots.clear();
                 self.stores.erkul.tidy_plans(&mut self.held.data);
+            }
+            // When a ship was last flown: the book of the telemetry, read again where its file changed.
+            if let Some(paths) = &self.paths {
+                let stamp = modified(&paths.app_file(telemetry_book::FILE));
+                if stamp != self.flown_seen {
+                    self.flown_seen = stamp;
+                    self.flown = stamp.map(|_| telemetry_book::load(paths));
+                }
             }
             // The order of the stops is kept by the shopping list too: read again, so a move there shows here.
             self.equipment.order_loaded = false;
@@ -1180,7 +1194,11 @@ fn ship_row(
         });
     });
     let (slots, concept, _) = slots_part(state, entry);
-    let line = format!("{}  ·  {slots}", details(ships, i));
+    let mut line = format!("{}  ·  {slots}", details(ships, i));
+    if let Some(last) = state.flown.as_ref().and_then(|book| book.last_flown(hangar::field_text(entry, "name"))) {
+        let when = crate::statistics_page::moment(versekit_core::language::current(), last);
+        line.push_str(&format!("  ·  {}", tf("tb_h_zuletzt", &[("0", Arg::from(when))])));
+    }
     let tone = if concept { scheme.gold } else { scheme.sub };
     ui.add(egui::Label::new(RichText::new(line).small().color(color(tone))).wrap());
     for piece in piece_lines(ships, i) {
@@ -2649,6 +2667,46 @@ mod tests {
     }
 
     /// The count and the lines of the ships stay whole in both languages, in a narrow and a wide window.
+    #[test]
+    fn a_ship_the_telemetry_saw_the_player_in_says_when_it_was_last_flown_and_the_others_say_nothing() {
+        let _language = crate::language_lock();
+        steady_scheme();
+        for choice in [versekit_core::language::Choice::De, versekit_core::language::Choice::En] {
+            versekit_core::language::set_thread_language(choice);
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            let scheme = versekit_core::theme::current();
+            let mut state = HangarState::default();
+            let mut book = telemetry_book::Book::default();
+            let mut cutlass = telemetry_book::ShipLog::new("DRAK_Cutlass_Black");
+            cutlass.last = 1_800_000_000;
+            book.ships.push(cutlass);
+            state.flown = Some(book);
+            for width in [320.0_f32, 380.0, 900.0] {
+                let mut texts = Vec::new();
+                for _ in 0..3 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 3000.0))),
+                        ..Default::default()
+                    };
+                    let mut output = ctx.run_ui(input, |ui| {
+                        egui::ScrollArea::vertical().show(ui, |ui| show_page(ui, scheme, &mut state));
+                    });
+                    output.textures_delta.clear();
+                    texts = texts_with_clip(&output);
+                }
+                let when = crate::statistics_page::moment(versekit_core::language::current(), 1_800_000_000);
+                let wanted = tf("tb_h_zuletzt", &[("0", Arg::from(when))]);
+                let hits = texts.iter().filter(|(text, _, _)| text.contains(&wanted)).count();
+                assert_eq!(hits, 1, "{choice:?} {width}: only the Cutlass Black has a last flight: {texts:?}");
+                for (text, rect, clip) in texts.iter().filter(|(text, _, _)| text.contains(&wanted)) {
+                    let inside = rect.min.x >= clip.min.x - 0.5 && rect.max.x <= clip.max.x + 0.5 && rect.max.x <= width;
+                    assert!(inside, "{choice:?} {width}: {text:?} at {rect:?} outside {clip:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_count_and_the_lines_of_the_ships_are_not_cut() {
         let _language = crate::language_lock();

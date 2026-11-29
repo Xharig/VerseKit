@@ -98,7 +98,7 @@ impl SamplePage {
         let mut tiles: Vec<Tile> = order
             .iter()
             .filter(|id| self.tile_available(id))
-            .map(|id| Tile { key: id.clone(), size: size(id), hidden: !visible.contains(id), pinned: false })
+            .map(|id| Tile { key: id.clone(), size: size(id), hidden: !visible.contains(id), pinned: false, cells: None })
             .collect();
         let pinned = overview::pinned(paths);
         let mut away = Vec::new();
@@ -189,7 +189,7 @@ impl SamplePage {
                         .and_then(|(_, n)| size_of(n))
                         .unwrap_or(TileSize::Small);
                     let hidden = kept.hidden.iter().any(|h| h == id);
-                    self.tiles.insert(at, Tile { key: id.to_string(), size, hidden, pinned: false });
+                    self.tiles.insert(at, Tile { key: id.to_string(), size, hidden, pinned: false, cells: None });
                 }
                 (false, Some(i)) => {
                     let tile = self.tiles.remove(i);

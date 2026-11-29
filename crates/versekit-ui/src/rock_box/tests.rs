@@ -162,6 +162,58 @@ fn the_trial_names_the_lasers_that_fire_and_a_laser_switched_off_is_left_out() {
 }
 
 #[test]
+fn the_ship_the_player_sits_in_becomes_the_ship_of_the_answer_once_per_sitting() {
+    let _language = crate::language_lock();
+    set_thread_language(LanguageChoice::De);
+    let ships = [prospector(), mole()];
+    let seat = |class: &str, seen: i64| Some(telemetry_book::Current { class: class.into(), seen });
+    let mut state = RockBox { gear: gear(), choice: Choice { ship: prospector().key, ..Choice::default() }, ..RockBox::default() };
+    // Nobody sits anywhere: nothing changes.
+    assert!(!state.follow_seat(&ships, 1000));
+    state.seated = seat("ARGO_MOLE", 990);
+    assert!(state.follow_seat(&ships, 1000));
+    assert_eq!(state.choice.ship, mole().key);
+    assert!(state.by_telemetry);
+    // A choice by hand stays while the player keeps sitting in the same ship.
+    state.choice.ship = prospector().key;
+    state.by_telemetry = false;
+    assert!(!state.follow_seat(&ships, 1010));
+    assert_eq!(state.choice.ship, prospector().key);
+    // A ship that is no ship of the hangar's mining ships changes nothing.
+    state.seated = seat("ANVL_Lightning_F8C", 1020);
+    assert!(!state.follow_seat(&ships, 1020));
+    // An old sighting counts for nothing.
+    state.seated = seat("ARGO_MOLE", 1020);
+    state.followed = None;
+    assert!(!state.follow_seat(&ships, 1020 + telemetry_book::CURRENT_FRESH + 5));
+    assert_eq!(state.choice.ship, prospector().key);
+}
+
+#[test]
+fn the_card_says_the_ship_came_from_the_telemetry_until_it_is_chosen_by_hand() {
+    let _language = crate::language_lock();
+    for language in [LanguageChoice::De, LanguageChoice::En] {
+        set_thread_language(language);
+        let ships = [prospector(), mole()];
+        let mut state = RockBox {
+            gear: gear(),
+            choice: Choice { ship: mole().key, ..Choice::default() },
+            by_telemetry: true,
+            ..RockBox::default()
+        };
+        for width in [320.0, 360.0, 900.0] {
+            state.by_telemetry = true;
+            let (shown, over) = draw(&mut state, &ships, width, true);
+            assert_eq!(over, 0.0, "{width}");
+            assert!(shown.iter().any(|s| s.contains(&t("tb_r_gewaehlt"))), "{width}: {shown:?}");
+            state.by_telemetry = false;
+            let (shown, _) = draw(&mut state, &ships, width, true);
+            assert!(!shown.iter().any(|s| s.contains(&t("tb_r_gewaehlt"))), "{width}");
+        }
+    }
+}
+
+#[test]
 fn the_card_shows_the_ship_its_fitting_and_the_switches_in_both_languages_and_widths() {
     let _language = crate::language_lock();
     for language in [LanguageChoice::De, LanguageChoice::En] {

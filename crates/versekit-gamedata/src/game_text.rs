@@ -219,20 +219,41 @@ pub fn archive_stamp(game_folder: &str) -> Option<String> {
 /// The reader of the archive: `(archive file, language)` to the raw bytes.
 type Reader<'a> = &'a dyn Fn(&str, &str) -> Result<Vec<u8>, ReadError>;
 
-/// What was read last, per archive file, size, time and language.
+/// What was read last, per archive file, size, time and language. Held only for [`ArchiveCache::keep`] after the
+/// reading (and while a caller holds the data): the file of a language is some megabytes, and a program that runs for
+/// hours does not need it after the names were taken.
 struct ArchiveCache {
-    slot: Mutex<Option<(CacheKey, Arc<Vec<u8>>)>>,
+    slot: Mutex<Option<(CacheKey, std::sync::Weak<Vec<u8>>)>>,
+    keep: std::time::Duration,
 }
 
 type CacheKey = (String, u64, i128, String);
 
+/// How long a reading of the archive stays in the cache: names, places and mission titles ask for the same file
+/// within moments of each other.
+const ARCHIVE_KEEP: std::time::Duration = std::time::Duration::from_secs(120);
+
 impl ArchiveCache {
     const fn new() -> Self {
-        Self { slot: Mutex::new(None) }
+        Self::keeping(ARCHIVE_KEEP)
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<(CacheKey, Arc<Vec<u8>>)>> {
+    const fn keeping(keep: std::time::Duration) -> Self {
+        Self { slot: Mutex::new(None), keep }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<(CacheKey, std::sync::Weak<Vec<u8>>)>> {
         self.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Keeps `data` alive for [`ArchiveCache::keep`] in a thread of its own, then lets it go.
+    fn hold(&self, data: &Arc<Vec<u8>>) {
+        let (held, keep) = (Arc::clone(data), self.keep);
+        // Without the thread nothing is kept: the next reading reads anew.
+        let _ = std::thread::Builder::new().name("archive-cache".into()).spawn(move || {
+            std::thread::sleep(keep);
+            drop(held);
+        });
     }
 
     /// Reads once per run and archive state: names, places and mission
@@ -240,17 +261,33 @@ impl ArchiveCache {
     /// same moment. The lock is held while reading, so the later ones find
     /// the data in the cache. A patch changes size or time, then the file is
     /// read anew.
-    fn read(&self, archive: &str, language: &str, reader: Reader<'_>) -> Result<Arc<Vec<u8>>, ReadError> {
-        let mut slot = self.lock();
+    ///
+    /// ⚠ The waiting for the game to close (`wait`) comes before the lock: a lock held over that wait would stop
+    /// every other reading of this process until the game is closed, also one whose data lie in the cache.
+    fn read(
+        &self,
+        archive: &str,
+        language: &str,
+        wait: &dyn Fn(),
+        reader: Reader<'_>,
+    ) -> Result<Arc<Vec<u8>>, ReadError> {
         let key = file_stamp(archive).map(|(size, nanos)| (archive.to_string(), size, nanos, language.to_string()));
-        if let (Some(key), Some((held, data))) = (&key, slot.as_ref())
-            && held == key
-        {
-            return Ok(Arc::clone(data));
+        let cached = |slot: &Option<(CacheKey, std::sync::Weak<Vec<u8>>)>| match (&key, slot.as_ref()) {
+            (Some(key), Some((held, data))) if held == key => data.upgrade(),
+            _ => None,
+        };
+        if let Some(data) = cached(&self.lock()) {
+            return Ok(data);
+        }
+        wait();
+        let mut slot = self.lock();
+        if let Some(data) = cached(&slot) {
+            return Ok(data);
         }
         let data = Arc::new(reader(archive, language)?);
         if let Some(key) = key {
-            *slot = Some((key, Arc::clone(&data)));
+            *slot = Some((key, Arc::downgrade(&data)));
+            self.hold(&data);
         }
         Ok(data)
     }
@@ -285,20 +322,33 @@ fn read_archive_entry(archive: &str, language: &str) -> Result<Vec<u8>, ReadErro
 /// when the archive holds no file of the language, otherwise the text of the
 /// reader.
 pub fn read_from_archive(language: &str, game_folder: &str) -> Result<Arc<Vec<u8>>, ReadError> {
-    read_with(&ARCHIVE_CACHE, language, game_folder, &read_archive_entry)
+    read_with(&ARCHIVE_CACHE, language, game_folder, &wait_for_archive, &read_archive_entry)
+}
+
+/// Waits until the archive `archive` may be read, as `GameData::open_file` does, counted as a reading for the
+/// texts.
+fn wait_for_archive(archive: &str) {
+    let _topic = versekit_core::archive_lock::reading_for("texts");
+    let paths = versekit_core::paths::global();
+    let path = Path::new(archive);
+    versekit_core::archive_lock::wait_with(
+        &|| versekit_core::archive_lock::may_read_archive(paths, path),
+        versekit_core::archive_lock::POLL,
+    );
 }
 
 fn read_with(
     cache: &ArchiveCache,
     language: &str,
     game_folder: &str,
+    wait: &dyn Fn(&str),
     reader: Reader<'_>,
 ) -> Result<Arc<Vec<u8>>, ReadError> {
     let archive = archive_file(game_folder);
     if !game_ini::is_file(&archive) {
         return Err(ReadError::NoArchive);
     }
-    cache.read(&archive, language, reader)
+    cache.read(&archive, language, &|| wait(&archive), reader)
 }
 
 /// The reading that [`fill_gaps`] and [`names_or_fetch`] use; replaceable for
@@ -528,6 +578,91 @@ fn places_or_fetch_with(paths: &Paths, game_folder: Option<&str>, tried: &Atomic
         errors::record("play_stats.place_names", &error);
     }
     found.into_iter().collect()
+}
+
+// ------------------------------------------------- lookups that never wait
+
+/// What [`fetch_without_waiting`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fetched {
+    /// The archive could be read now (or there is none): the names were fetched where they were missing.
+    Now,
+    /// The archive could not be read now: the saved names stay, a thread of its own fetches them later.
+    Later,
+}
+
+/// Whether the archive of the game folder `folder` may be read now, asked of the paths of the caller and of the
+/// program (`GameData::open_file` asks the latter). Without an archive file there is nothing to wait for.
+pub(crate) fn archive_readable(paths: &Paths, folder: &str) -> bool {
+    let archive = archive_file(folder);
+    if !game_ini::is_file(&archive) {
+        return true;
+    }
+    let archive = Path::new(&archive);
+    versekit_core::archive_lock::may_read_archive(paths, archive)
+        && versekit_core::archive_lock::may_read_archive(versekit_core::paths::global(), archive)
+}
+
+/// The real fetching: the names of ships and items (with `names`) and the place names.
+fn fetch_both(paths: &Paths, game_folder: Option<&str>, names: bool) {
+    if names {
+        let _ = names_or_fetch(paths, game_folder);
+    }
+    let _ = places_or_fetch(paths, game_folder);
+}
+
+/// Whether a thread that fetches the names later is started already: one per run of the program.
+static LATER: AtomicBool = AtomicBool::new(false);
+
+/// How often the thread of [`fetch_without_waiting`] looks whether the archive may be read now.
+const LATER_POLL: std::time::Duration = versekit_core::archive_lock::POLL;
+
+/// The names of ships and items (with `names`) and the place names fetched for a caller that must never wait for
+/// the game to close (the statistics): fetched now when the archive may be read now ([`names_or_fetch`],
+/// [`places_or_fetch`]); else nothing is read, the saved names stay as they are, and a thread of its own fetches
+/// them once the archive may be read, once per run of the program. Returns at once while the game runs.
+pub fn fetch_without_waiting(paths: &Paths, game_folder: Option<&str>, names: bool) -> Fetched {
+    fetch_without_waiting_with(paths, game_folder, names, &Later {
+        readable: archive_readable,
+        fetch: fetch_both,
+        started: &LATER,
+        poll: LATER_POLL,
+    })
+}
+
+/// What [`fetch_without_waiting`] asks and does; replaceable for the tests.
+struct Later<'a> {
+    readable: fn(&Paths, &str) -> bool,
+    fetch: fn(&Paths, Option<&str>, bool),
+    started: &'a AtomicBool,
+    poll: std::time::Duration,
+}
+
+fn fetch_without_waiting_with(paths: &Paths, game_folder: Option<&str>, names: bool, later: &Later<'_>) -> Fetched {
+    let Some(folder) = resolve_folder(paths, game_folder) else {
+        (later.fetch)(paths, game_folder, names);
+        return Fetched::Now;
+    };
+    if (later.readable)(paths, &folder) {
+        (later.fetch)(paths, Some(&folder), names);
+        return Fetched::Now;
+    }
+    if !later.started.swap(true, Ordering::SeqCst) {
+        let (host, readable, fetch, poll) = (paths.host.clone(), later.readable, later.fetch, later.poll);
+        let job = move || {
+            let paths = Paths::new(host);
+            // Waits without holding anything: no lock, no cache, no counted reading.
+            while !readable(&paths, &folder) {
+                std::thread::sleep(poll);
+            }
+            fetch(&paths, Some(&folder), true);
+        };
+        if let Err(error) = std::thread::Builder::new().name("names-later".into()).spawn(job) {
+            later.started.store(false, Ordering::SeqCst);
+            errors::record("gametext.names_later", &error);
+        }
+    }
+    Fetched::Later
 }
 
 // -------------------------------------------------------- the text source
@@ -1267,6 +1402,123 @@ mod tests {
         assert!(!Path::new(&fx.paths.app_file(PLACES_FILE)).exists(), "nothing is written without names");
     }
 
+    // ------------------------------------------------- lookups that never wait
+
+    /// Whether the archive of the next test may be read (the game closed).
+    static LATER_READABLE: AtomicBool = AtomicBool::new(false);
+    /// How often the next test fetched.
+    static LATER_FETCHES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// The fetching of the next test, as the real reading does it: it waits while the archive may not be read.
+    fn later_fetch(paths: &Paths, folder: Option<&str>, names: bool) {
+        while !LATER_READABLE.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        LATER_FETCHES.fetch_add(1, Ordering::SeqCst);
+        if names {
+            names_or_fetch_with(paths, folder, &AtomicBool::new(false), &read_from_archive);
+        }
+        places_or_fetch_with(paths, folder, &AtomicBool::new(false), &read_from_archive);
+    }
+
+    /// Reported on 29.11.: a fresh installation, the game running, and the statistics said „Wird ausgewertet …“
+    /// for more than twenty minutes. Without saved names the run read the archive, and the reading waits until
+    /// the game is closed. A lookup that must never wait returns at once, reads nothing while the game runs, and a
+    /// thread of its own fetches the names once, as soon as the game is closed.
+    #[test]
+    fn without_saved_names_a_lookup_while_the_game_runs_returns_at_once_and_fetches_later_once() {
+        let fx = Fixture::new("names-later");
+        fx.archive(b"ship_name=First Ship\nstanton1=Hurston\n");
+        let started = AtomicBool::new(false);
+        let later = Later {
+            readable: |_, _| LATER_READABLE.load(Ordering::SeqCst),
+            fetch: later_fetch,
+            started: &started,
+            poll: std::time::Duration::from_millis(5),
+        };
+        // The game runs: both lookups return at once, read nothing and start one thread.
+        let (done, answer) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let first = fetch_without_waiting_with(&fx.paths, Some(&fx.game), true, &later);
+                let second = fetch_without_waiting_with(&fx.paths, Some(&fx.game), false, &later);
+                let _ = done.send((first, second));
+            });
+            let returned = answer.recv_timeout(std::time::Duration::from_secs(3));
+            if returned.is_err() {
+                // Lets the waiting lookup end, so that the test reports instead of hanging.
+                LATER_READABLE.store(true, Ordering::SeqCst);
+            }
+            assert_eq!(returned, Ok((Fetched::Later, Fetched::Later)), "the lookup waited for the game to close");
+        });
+        assert_eq!(LATER_FETCHES.load(Ordering::SeqCst), 0, "nothing is read while the game runs");
+        assert!(saved_names(&fx.paths).is_empty() && saved_places(&fx.paths).is_empty());
+        // The game closed: the thread fetches the names and the place names, once.
+        LATER_READABLE.store(true, Ordering::SeqCst);
+        let start = std::time::Instant::now();
+        while saved_places(&fx.paths).is_empty() && start.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(saved_names(&fx.paths).get("ship_name").map(String::as_str), Some("First Ship"));
+        assert_eq!(saved_places(&fx.paths).get("stanton1").map(String::as_str), Some("Hurston"));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(LATER_FETCHES.load(Ordering::SeqCst), 1, "one thread, one fetch");
+        // Readable now: a lookup fetches at once, in the caller's thread.
+        assert_eq!(fetch_without_waiting_with(&fx.paths, Some(&fx.game), true, &later), Fetched::Now);
+        assert_eq!(LATER_FETCHES.load(Ordering::SeqCst), 2);
+    }
+
+    /// The archive counts as not readable while the game runs (a Game.log written just now, no process list),
+    /// readable once its log lies quiet, and a folder without an archive has nothing to wait for.
+    #[test]
+    fn the_archive_is_not_readable_while_the_game_runs() {
+        let fx = Fixture::new("names-readable");
+        fx.archive(b"ship_name=First Ship\n");
+        let data = format!("{}/data", fx.root);
+        let paths = Paths::new(Host::new(
+            Flavor::native(),
+            &[
+                ("HOME", fx.root.as_str()),
+                ("VERSEKIT_HOME", data.as_str()),
+                ("SC_INSTALL_DIR", fx.game.as_str()),
+                (versekit_core::game_start::ENV_NO_PROCESS, "1"),
+            ],
+            &fx.root,
+        ));
+        fs::write(format!("{}/Game.log", fx.game), "running\n").unwrap();
+        assert!(!archive_readable(&paths, &fx.game), "a log written just now: the game runs");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86_400);
+        fs::File::options().write(true).open(format!("{}/Game.log", fx.game)).unwrap().set_modified(old).unwrap();
+        assert!(archive_readable(&paths, &fx.game), "a quiet log: the game is closed");
+        let empty = format!("{}/empty", fx.root);
+        fs::create_dir_all(&empty).unwrap();
+        assert!(archive_readable(&paths, &empty), "no archive: nothing to wait for");
+    }
+
+    /// The writing of the notes renews the names (`GameArchive::refresh_names`), and it runs in the frame too: the
+    /// ship names are written when a page or the window closes. While the game runs it reads nothing and returns;
+    /// the stored names stay.
+    #[test]
+    fn the_names_of_the_notes_are_not_read_while_the_game_runs() {
+        use versekit_core::game_texts::Archive as _;
+        let fx = Fixture::new("names-notes");
+        fx.archive(b"ship_name=First Ship\n");
+        let data = format!("{}/data", fx.root);
+        let paths = Paths::new(Host::new(
+            Flavor::native(),
+            &[
+                ("HOME", fx.root.as_str()),
+                ("VERSEKIT_HOME", data.as_str()),
+                ("SC_INSTALL_DIR", fx.game.as_str()),
+                (versekit_core::game_start::ENV_NO_PROCESS, "1"),
+            ],
+            &fx.root,
+        ));
+        fs::write(format!("{}/Game.log", fx.game), "running\n").unwrap();
+        crate::texts_watch::GameArchive.refresh_names(&paths);
+        assert!(saved_names(&paths).is_empty(), "the archive was read while the game runs");
+    }
+
     // ------------------------------------------------------ the archive
 
     #[test]
@@ -1314,22 +1566,141 @@ mod tests {
             count.set(count.get() + 1);
             read_archive_entry(archive, language)
         };
-        let first = read_with(&cache, ENGLISH, &fx.game, &reader).unwrap();
-        let second = read_with(&cache, ENGLISH, &fx.game, &reader).unwrap();
+        let first = read_with(&cache, ENGLISH, &fx.game, &no_wait, &reader).unwrap();
+        let second = read_with(&cache, ENGLISH, &fx.game, &no_wait, &reader).unwrap();
         assert_eq!(first, second);
         assert_eq!(count.get(), 1);
         // Another language is another state.
-        read_with(&cache, "german_(germany)", &fx.game, &reader).unwrap();
+        read_with(&cache, "german_(germany)", &fx.game, &no_wait, &reader).unwrap();
         assert_eq!(count.get(), 2);
         // A patch changes the archive: read anew.
         fx.archive(b"a_name=A longer file\n");
-        let third = read_with(&cache, "german_(germany)", &fx.game, &reader).unwrap();
+        let third = read_with(&cache, "german_(germany)", &fx.game, &no_wait, &reader).unwrap();
         assert_eq!(count.get(), 3);
         assert_eq!(*third, b"a_name=Hallo\n".to_vec());
         // A failure is not cached.
-        assert!(read_with(&cache, "french_(france)", &fx.game, &reader).is_err());
-        assert!(read_with(&cache, "french_(france)", &fx.game, &reader).is_err());
+        assert!(read_with(&cache, "french_(france)", &fx.game, &no_wait, &reader).is_err());
+        assert!(read_with(&cache, "french_(france)", &fx.game, &no_wait, &reader).is_err());
         assert_eq!(count.get(), 5);
+    }
+
+    fn no_wait(_: &str) {}
+
+    /// The file read from the archive is let go after a while: a program that runs for hours keeps no copy of it
+    /// (29.11.: 990 MB after the names were read, 500 MB before). Within that while a second reading takes it from
+    /// the cache.
+    #[test]
+    fn the_cache_lets_the_file_go_after_a_while_and_reads_anew_then() {
+        let fx = Fixture::new("cache-free");
+        fx.archive(b"a_name=A\n");
+        let cache = ArchiveCache::keeping(std::time::Duration::from_millis(30));
+        let count = Cell::new(0);
+        let reader = |archive: &str, language: &str| {
+            count.set(count.get() + 1);
+            read_archive_entry(archive, language)
+        };
+        let first = read_with(&cache, ENGLISH, &fx.game, &no_wait, &reader).unwrap();
+        let weak = Arc::downgrade(&first);
+        drop(first);
+        read_with(&cache, ENGLISH, &fx.game, &no_wait, &reader).unwrap();
+        assert_eq!(count.get(), 1, "within the while: from the cache");
+        let start = std::time::Instant::now();
+        while weak.upgrade().is_some() && start.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(weak.upgrade().is_none(), "the cache still holds the file");
+        read_with(&cache, ENGLISH, &fx.game, &no_wait, &reader).unwrap();
+        assert_eq!(count.get(), 2, "after the while: read anew");
+    }
+
+    /// The memory of this process (private bytes, working set), asked of the system.
+    fn memory_now() -> (u64, u64) {
+        let id = std::process::id();
+        let out = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!("$p=Get-Process -Id {id}; \"$($p.PrivateMemorySize64) $($p.WorkingSet64)\""),
+            ])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let mut numbers = out.split_whitespace().map(|n| n.parse::<u64>().unwrap_or(0));
+        (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0))
+    }
+
+    /// A measurement, not a check: the memory before, while and after the names are read from a real archive
+    /// (`VERSEKIT_MESS_SPIELORDNER` = the LIVE folder). While the game runs only with `VERSEKIT_P4K_TROTZ_SPIEL=1`.
+    /// Run by hand:
+    /// `cargo test -p versekit-gamedata --lib -- --ignored --nocapture memory_of_a_reading`.
+    #[test]
+    #[ignore = "a measurement on the real archive, by hand"]
+    fn memory_of_a_reading_of_the_real_archive() {
+        let Ok(folder) = std::env::var("VERSEKIT_MESS_SPIELORDNER") else {
+            println!("VERSEKIT_MESS_SPIELORDNER not set: nothing measured");
+            return;
+        };
+        let archive = archive_file(&folder);
+        if !versekit_core::archive_lock::may_read_archive(versekit_core::paths::global(), Path::new(&archive)) {
+            println!("the game runs (or nobody can tell): nothing measured, VERSEKIT_P4K_TROTZ_SPIEL=1 allows it");
+            return;
+        }
+        let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
+        let show = |what: &str| {
+            let (private, working) = memory_now();
+            println!("{what:<40} privat {:>8.1} MiB   Arbeitssatz {:>8.1} MiB", mib(private), mib(working));
+        };
+        let cache = ArchiveCache::keeping(std::time::Duration::from_secs(2));
+        show("vorher");
+        {
+            let game = GameData::open(&folder).expect("the archive");
+            show("Archiv offen (Inhaltsverzeichnis)");
+            drop(game);
+        }
+        show("Archiv wieder zu");
+        let data = read_with(&cache, ENGLISH, &folder, &no_wait, &read_archive_entry).expect("global.ini");
+        let names = names_from_ini(&data);
+        show(&format!("global.ini gelesen ({:.1} MiB, {} Namen)", mib(data.len() as u64), names.len()));
+        drop((data, names));
+        show("Daten freigegeben, Cache hält noch");
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        show("Cache abgelaufen");
+    }
+
+    /// The cache is not locked while a reading waits for the game to close: a reading whose data lie in the cache
+    /// goes on at once, though another one waits for the game (the lock of `ArchiveCache::read`).
+    #[test]
+    fn a_reading_that_waits_for_the_game_does_not_stop_one_whose_data_are_cached() {
+        let fx = Fixture::new("cache-wait");
+        fx.archive(b"a_name=A\n");
+        let cache = ArchiveCache::new();
+        let reader = |archive: &str, language: &str| read_archive_entry(archive, language);
+        read_with(&cache, ENGLISH, &fx.game, &no_wait, &reader).unwrap();
+        let closed = AtomicBool::new(false);
+        let waiting = AtomicBool::new(false);
+        let wait = |_: &str| {
+            waiting.store(true, Ordering::SeqCst);
+            while !closed.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        let (done, answer) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            // Another language, not cached: waits for the game.
+            let other = scope.spawn(|| read_with(&cache, "german_(germany)", &fx.game, &wait, &reader));
+            let start = std::time::Instant::now();
+            while !waiting.load(Ordering::SeqCst) && start.elapsed() < std::time::Duration::from_secs(5) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert!(waiting.load(Ordering::SeqCst), "the other reading waits for the game");
+            scope.spawn(|| {
+                let _ = done.send(read_with(&cache, ENGLISH, &fx.game, &wait, &reader).map(|d| d.len()));
+            });
+            let cached = answer.recv_timeout(std::time::Duration::from_secs(3));
+            closed.store(true, Ordering::SeqCst);
+            assert_eq!(cached, Ok(Ok(9)), "the cached reading waited for the other one");
+            assert!(other.join().unwrap().is_ok());
+        });
     }
 
     // -------------------------------------------------------- the gaps

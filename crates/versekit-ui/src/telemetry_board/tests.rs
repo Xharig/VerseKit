@@ -1,0 +1,582 @@
+// VerseKit — companion for Star Citizen.
+// Copyright (C) 2026 Xharig
+//
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, version 3.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+use egui::accesskit::Role;
+use versekit_core::language::{Choice, set_thread_language, tf};
+use versekit_core::paths::Host;
+use versekit_core::pypath::Flavor;
+
+use super::*;
+
+fn context() -> egui::Context {
+    let ctx = egui::Context::default();
+    crate::install(&ctx);
+    ctx.enable_accesskit();
+    ctx
+}
+
+fn texts() -> [String; 9] {
+    ["k_nadel_loesen", "s_ke_tausch", "s_ke_ecke", "s_ke_ausblenden", "s_ke_ausgeblendet", "s_kt_tasten", "s_ke_klein", "s_ke_breit", "s_ke_hoch"]
+        .map(t)
+}
+
+/// One frame of tabs and board; the accesskit nodes with role, label and the middle of their place.
+fn frame(ctx: &egui::Context, board: &mut TelemetryBoard, events: Vec<egui::Event>) -> Vec<(Role, String, egui::Pos2)> {
+    let scheme = versekit_core::theme::current();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 8000.0))),
+        events,
+        ..Default::default()
+    };
+    let words = texts();
+    let large = t("s_ke_gross");
+    let tile_texts = TileTexts {
+        unpin: &words[0],
+        swap: &words[1],
+        size: &words[2],
+        hide: &words[3],
+        hidden: &words[4],
+        keys: &words[5],
+        sizes: [&words[6], &words[7], &words[8], &large],
+    };
+    // Both tabs of the overview in one frame: the settings with the tabs of the presets, the board, the hidden values.
+    let mut output = ctx.run_ui(input, |ui| {
+        board.show_settings(ui, scheme);
+        board.show(ui, scheme, &tile_texts);
+        board.show_hidden(ui, scheme);
+    });
+    output.textures_delta.clear();
+    let Some(update) = output.platform_output.accesskit_update else { return Vec::new() };
+    update
+        .nodes
+        .iter()
+        .filter_map(|(_, n)| {
+            let text = n.label().or(n.value())?.to_owned();
+            let b = n.bounds()?;
+            Some((n.role(), text, egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)))
+        })
+        .collect()
+}
+
+fn click(at: egui::Pos2) -> Vec<egui::Event> {
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    vec![egui::Event::PointerMoved(at), press(true), press(false)]
+}
+
+fn find(nodes: &[(Role, String, egui::Pos2)], role: Role, label: &str) -> Option<egui::Pos2> {
+    nodes.iter().find(|(r, l, _)| *r == role && l == label).map(|(_, _, at)| *at)
+}
+
+fn has_text(nodes: &[(Role, String, egui::Pos2)], text: &str) -> bool {
+    nodes.iter().any(|(_, l, _)| l.contains(text))
+}
+
+#[test]
+fn the_sample_shows_the_tabs_the_values_of_the_chosen_preset_and_the_hidden_ones() {
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let ctx = context();
+    let mut board = TelemetryBoard::sample();
+    let mut nodes = Vec::new();
+    for _ in 0..3 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    for tab in ["tm_preset_generell", "tm_preset_flug", "tm_preset_zu_fuss"].map(t) {
+        assert!(has_text(&nodes, &tab), "tab {tab} missing");
+    }
+    assert!(has_text(&nodes, "1.250.000 aUEC"), "the balance of the sample");
+    assert!(has_text(&nodes, "Kontostand"));
+    // A hidden value of the general preset stands as a button to add it.
+    assert!(find(&nodes, Role::Button, "Tempo").is_some(), "speed is hidden on the general preset");
+
+    let flight_name = t("tm_preset_flug");
+    let flight = find(&nodes, Role::Tab, &flight_name)
+        .or_else(|| nodes.iter().find(|(_, l, _)| *l == flight_name).map(|(_, _, at)| *at))
+        .expect("tab of the flight preset");
+    frame(&ctx, &mut board, click(flight));
+    for _ in 0..2 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    assert_eq!(board.chosen, 1);
+    assert!(has_text(&nodes, "123 m/s"), "the speed of the sample on the flight preset");
+    // The compass, added to the preset, shows the heading with its direction.
+    board.board.presets[1].show("kompass");
+    for _ in 0..2 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    let heading = versekit_core::telemetry::compass::shown_in(versekit_core::language::current(), 332.1);
+    assert!(has_text(&nodes, &heading), "the compass tile: {nodes:?}");
+}
+
+#[test]
+fn a_hidden_value_comes_onto_the_preset_with_one_click_and_the_plus_adds_an_own_preset() {
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let ctx = context();
+    let mut board = TelemetryBoard::sample();
+    let mut nodes = frame(&ctx, &mut board, Vec::new());
+    nodes = if nodes.is_empty() { frame(&ctx, &mut board, Vec::new()) } else { nodes };
+    let speed = find(&nodes, Role::Button, "Tempo").expect("speed among the hidden");
+    frame(&ctx, &mut board, click(speed));
+    assert!(board.board.presets[0].contains("tempo"));
+
+    let nodes = frame(&ctx, &mut board, Vec::new());
+    let plus = find(&nodes, Role::Button, &t("tm_neu_h")).expect("the plus");
+    frame(&ctx, &mut board, click(plus));
+    assert_eq!(board.board.presets.len(), 4);
+    assert_eq!(board.chosen, 3);
+    assert_eq!(board.board.presets[3].kind, Kind::Own);
+
+    // Deleting the own preset can be taken back.
+    let nodes = frame(&ctx, &mut board, Vec::new());
+    let delete = find(&nodes, Role::Button, &t("tm_loeschen")).expect("the delete button");
+    frame(&ctx, &mut board, click(delete));
+    assert_eq!(board.board.presets.len(), 3);
+    let nodes = frame(&ctx, &mut board, Vec::new());
+    let back = find(&nodes, Role::Button, &t("tm_rueckgaengig")).expect("the way back");
+    frame(&ctx, &mut board, click(back));
+    assert_eq!(board.board.presets.len(), 4);
+    assert_eq!(board.board.presets[3].kind, Kind::Own);
+    assert_eq!(board.chosen, 3);
+}
+
+/// The biometrics card stands above the tiles: the figure named with the health, each piece with its name and the
+/// bed it needs, the bed of the worst injury below, the strip of five fields under it; its switch takes it away.
+#[test]
+fn the_biometrics_card_shows_the_figure_its_injuries_and_the_values_beside_it() {
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let ctx = context();
+    let mut board = TelemetryBoard::sample();
+    let mut nodes = Vec::new();
+    for _ in 0..3 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    let figure_name = tf("tm_bio_figur", &[("0", Arg::from("100 %"))]);
+    let hurt = |part: &str, tier: i64| tf("tm_bio_punkt", &[("0", Arg::from(t(part))), ("1", Arg::from(tier))]);
+    assert!(find(&nodes, Role::Image, &figure_name).is_some(), "the figure: {nodes:?}");
+    assert!(has_text(&nodes, &hurt("tm_bio_linker_arm", 3)), "the hurt arm");
+    assert!(has_text(&nodes, &hurt("tm_bio_rumpf", 2)), "chest and belly are the torso");
+    assert!(has_text(&nodes, &tf("tm_bio_heil", &[("0", Arg::from(t("tm_bio_kopf")))])), "an unhurt part says so");
+    assert!(has_text(&nodes, &tf("tm_bio_bett", &[("0", Arg::from(2))])), "the worst injury below the figure");
+    // The strip under the figure begins with health, body temperature, pulse, side by side; no large tiles from the
+    // start.
+    let figure = find(&nodes, Role::Image, &figure_name).unwrap();
+    let field = |key: &str| {
+        let name = t(key);
+        nodes.iter().find(|(_, l, _)| l.starts_with(&format!("{name}: "))).map(|(_, _, at)| *at)
+    };
+    let (health, pulse, warmth) =
+        (field("tm_w_gesundheit").unwrap(), field("tm_w_puls").unwrap(), field("tm_w_koerpertemperatur").unwrap());
+    assert!(health.y > figure.y && (health.y - pulse.y).abs() < 1.0 && (pulse.y - warmth.y).abs() < 1.0);
+    assert!(health.x < warmth.x && warmth.x < pulse.x, "{health:?} {warmth:?} {pulse:?}");
+    assert!(board.card.left.is_empty() && board.card.right.is_empty());
+    // Switched off, the card goes; switched on, it comes back.
+    let switch = find(&nodes, Role::CheckBox, &t("tm_bio_zeigen"))
+        .or_else(|| nodes.iter().find(|(_, l, _)| *l == t("tm_bio_zeigen")).map(|(_, _, at)| *at))
+        .expect("the switch of the card");
+    frame(&ctx, &mut board, click(switch));
+    for _ in 0..2 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    assert!(!board.card.on);
+    assert!(find(&nodes, Role::Image, &figure_name).is_none(), "the card is gone");
+}
+
+/// The figure takes the colour of the health: the accent while well, red when low; the point of a part glows in the
+/// colour of the bed it needs.
+#[test]
+fn the_figure_takes_the_colour_of_the_health_and_the_points_that_of_the_bed() {
+    let scheme = versekit_core::theme::by_id("original").expect("scheme");
+    let limits = Limits::default();
+    let tint = |health| crate::biometrics_card::health_tint(scheme, health, &limits);
+    assert_eq!(tint(Some(1.0)), color(scheme.accent));
+    assert_eq!(tint(Some(0.45)), color(scheme.yellow));
+    assert_eq!(tint(Some(0.2)), color(ORANGE));
+    assert_eq!(tint(Some(0.1)), color(scheme.red));
+    assert_eq!(tint(None), color(scheme.sub));
+    use crate::biometrics_card::tier_tone;
+    assert_eq!((tier_tone(3), tier_tone(2), tier_tone(1)), (Tone::Yellow, Tone::Orange, Tone::Red));
+}
+
+/// A value that is well and the green end of a scale take the good green of the scheme, in every scheme; in a
+/// scheme whose accent is no green (orange, red, yellow) that is not the accent, and it stands apart from every
+/// warning the ring may show.
+#[test]
+fn a_good_value_takes_the_good_green_of_the_scheme() {
+    for scheme in versekit_core::theme::schemes() {
+        assert_eq!(tone_colour(scheme, Tone::Accent), scheme.good, "{}", scheme.id);
+        assert_eq!(tone_colour(scheme, Tone::Green), scheme.good, "{}", scheme.id);
+        let good = tone_colour(scheme, Tone::Accent);
+        for warning in [Tone::Yellow, Tone::Orange, Tone::Red] {
+            let apart = good.distance(tone_colour(scheme, warning));
+            assert!(apart >= versekit_core::theme::GOOD_APART, "{}: good {apart:.1} from {warning:?}", scheme.id);
+        }
+        let well = scale_colour(scheme, &look::PRESSURE, 0.5);
+        assert_eq!(well, scheme.good, "{}: the middle of the pressure is the good green", scheme.id);
+    }
+    for id in ["krt", "glut", "kontrast"] {
+        let scheme = versekit_core::theme::by_id(id).expect("scheme");
+        assert_ne!(tone_colour(scheme, Tone::Accent), scheme.accent, "{id}");
+    }
+}
+
+/// A value the game does not send shows no tile while the switch is on (overview and overlay), stays on the preset,
+/// and is back as soon as it comes; switched off, every tile shows.
+#[test]
+fn empty_tiles_are_left_out_while_the_switch_is_on_and_come_back_with_their_value() {
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let ctx = context();
+    // On real data in a throwaway folder: the sample would fill its values again every frame.
+    let folder = versekit_core::testdir::Dir::new("telemetrie-leer");
+    let home = folder.path().to_string_lossy().into_owned();
+    let host = Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, home.as_str())], &home);
+    let mut board = TelemetryBoard::with_files(&Paths::new(host));
+    assert!(board.board.hide_empty, "on as shipped");
+    let balance = t("tm_w_konto");
+    let keys: Vec<String> = board.board.presets[0].tiles.iter().map(|tile| tile.key.clone()).collect();
+    // The game is read, but sends no value yet.
+    board.reader = Some(Reader::quiet(Link::Reading));
+    let mut nodes = Vec::new();
+    for _ in 0..3 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    assert!(has_text(&nodes, &t("tm_leer_wartet")), "one sentence instead of empty tiles: {nodes:?}");
+    assert!(!has_text(&nodes, &balance), "no tile of the balance without its value");
+    let kept: Vec<String> = board.board.presets[0].tiles.iter().map(|tile| tile.key.clone()).collect();
+    assert_eq!(kept, keys, "the values stay on the preset");
+    let (state, _) = board.snapshot();
+    let overlay = |board: &TelemetryBoard| {
+        dashboard_of(&board.board, 0, &state, Link::Reading, Instant::now(), &Limits::default(), false).tiles.len()
+    };
+    assert_eq!(overlay(&board), 0, "the overlay leaves them out too");
+    // Switched off: every tile, with its dash.
+    board.board.hide_empty = false;
+    for _ in 0..3 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    assert!(has_text(&nodes, &balance) && !has_text(&nodes, &t("tm_leer_wartet")), "{nodes:?}");
+    assert_eq!(overlay(&board), keys.len());
+    // Switched on again, the values come: the tiles are back.
+    board.board.hide_empty = true;
+    board.reader = Some(Reader::sample());
+    for _ in 0..3 {
+        // The values of the sample hold for a moment only: taken again before each frame, a slow run never sees them gone.
+        board.reader.as_ref().expect("sample").refresh_sample(Instant::now());
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    assert!(has_text(&nodes, "1.250.000 aUEC"), "the balance is back with its value: {nodes:?}");
+    assert!(!has_text(&nodes, &t("tm_leer_wartet")));
+}
+
+/// Sitting down chooses the flight preset, getting up the one on foot; a preset chosen by hand stays until the seat
+/// changes again; switched off, nothing follows.
+#[test]
+fn the_preset_follows_the_seat_and_a_preset_chosen_by_hand_stays_until_the_next_change() {
+    let mut board = TelemetryBoard::sample();
+    let at = |board: &TelemetryBoard, kind| board.board.presets.iter().position(|p| p.kind == kind).unwrap();
+    let (flight, on_foot) = (at(&board, Kind::Flight), at(&board, Kind::OnFoot));
+    let start = Instant::now();
+    let step = |board: &mut TelemetryBoard, seat, seconds: u64| {
+        board.follow_seat(Some(seat), start + std::time::Duration::from_secs(seconds));
+    };
+    // On foot from the start: the first seat seen changes nothing.
+    step(&mut board, Seat::None, 0);
+    step(&mut board, Seat::None, 1);
+    assert_eq!(board.chosen, 0);
+    step(&mut board, Seat::Ship, 2);
+    step(&mut board, Seat::Ship, 3);
+    assert_eq!(board.chosen, flight, "seated in a ship: the flight preset");
+    // Chosen by hand: it stays while the seat stays.
+    board.chosen = 0;
+    step(&mut board, Seat::Ship, 4);
+    assert_eq!(board.chosen, 0, "the own choice stays");
+    step(&mut board, Seat::None, 5);
+    step(&mut board, Seat::None, 6);
+    assert_eq!(board.chosen, on_foot, "out of the seat: the preset on foot");
+    // Switched off: the seat leads nowhere.
+    board.board.follow_seat = false;
+    step(&mut board, Seat::Ground, 7);
+    step(&mut board, Seat::Ground, 8);
+    assert_eq!(board.chosen, on_foot);
+}
+
+/// The biometrics card stands at the top left of the board and the tiles right of it; a smaller card lets them move
+/// left, a card switched off gives them the whole width; a card smaller than a tile shows the figure alone.
+#[test]
+fn the_biometrics_card_stands_at_the_top_left_and_the_tiles_beside_it() {
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let ctx = context();
+    let mut board = TelemetryBoard::sample();
+    let figure_name = tf("tm_bio_figur", &[("0", Arg::from("100 %"))]);
+    let balance = t("tm_w_konto");
+    // The figure and the name of the first tile of the general preset, after the layout settled.
+    let places = |board: &mut TelemetryBoard| {
+        let mut nodes = Vec::new();
+        for _ in 0..4 {
+            nodes = frame(&ctx, board, Vec::new());
+        }
+        let figure = find(&nodes, Role::Image, &figure_name);
+        let named = format!("{balance}: ");
+        let tile = nodes
+            .iter()
+            .find(|(_, l, _)| l.starts_with(&named))
+            .map(|(_, _, at)| *at)
+            .unwrap_or_else(|| panic!("the tile of the balance: {nodes:?}"));
+        (figure, tile, nodes)
+    };
+    assert_eq!((board.card.width_halves, board.card.height_halves), (4, 6), "two cells wide, three rows high");
+    let (figure, beside, nodes) = places(&mut board);
+    let figure = figure.expect("the figure on the card");
+    assert!(beside.x > figure.x, "the first tile stands right of the card: {figure:?} {beside:?}");
+    assert!((beside.y - figure.y).abs() < tiles::TILE_ROW_HEIGHT * 2.0, "in the rows of the card: {figure:?} {beside:?}");
+    let hurt = tf("tm_bio_punkt", &[("0", Arg::from(t("tm_bio_linker_arm"))), ("1", Arg::from(3))]);
+    assert!(has_text(&nodes, &hurt), "a large card names each piece");
+    // Half a cell wide and high: the figure alone, the tiles move left.
+    board.card.width_halves = 1;
+    board.card.height_halves = 1;
+    let (small, nearer, nodes) = places(&mut board);
+    assert!(small.is_some(), "the figure stays on a small card");
+    assert!(nearer.x < beside.x, "the tiles move left beside a smaller card: {nearer:?} {beside:?}");
+    assert!(!has_text(&nodes, &hurt), "a small card shows the figure alone");
+    // Switched off: no card, the tiles begin at the left.
+    board.card.on = false;
+    let (none, left, _) = places(&mut board);
+    assert!(none.is_none() && left.x < nearer.x, "{left:?} {nearer:?}");
+}
+
+/// One frame of the board alone, `width` wide; every text drawn with its place and size.
+fn drawn_texts(ctx: &egui::Context, board: &mut TelemetryBoard, width: f32) -> Vec<(String, egui::Rect)> {
+    fn collect(shape: &egui::Shape, into: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(text) => {
+                into.push((text.galley.text().to_string(), egui::Rect::from_min_size(text.pos, text.galley.size())));
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, into)),
+            _ => {}
+        }
+    }
+    let scheme = versekit_core::theme::current();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 3000.0))),
+        ..Default::default()
+    };
+    let words = texts();
+    let large = t("s_ke_gross");
+    let tile_texts = TileTexts {
+        unpin: &words[0],
+        swap: &words[1],
+        size: &words[2],
+        hide: &words[3],
+        hidden: &words[4],
+        keys: &words[5],
+        sizes: [&words[6], &words[7], &words[8], &large],
+    };
+    // The tabs first: they keep the values of the sample fresh, also on a slow machine.
+    let mut output = ctx.run_ui(input, |ui| {
+        board.show_tabs(ui, scheme);
+        board.show(ui, scheme, &tile_texts);
+    });
+    output.textures_delta.clear();
+    let mut drawn = Vec::new();
+    output.shapes.iter().for_each(|clipped| collect(&clipped.shape, &mut drawn));
+    drawn
+}
+
+/// Tiles of one cell: each shows its value whole and never a name cut with "…", in German and English; beside the
+/// card of two cells by three they fill the rows of the card before any stands below it.
+#[test]
+fn the_smallest_tiles_show_their_value_whole_and_fill_the_rows_beside_the_card() {
+    let _guard = crate::language_lock();
+    let ctx = context();
+    for choice in [Choice::De, Choice::En] {
+        set_thread_language(choice);
+        let mut board = TelemetryBoard::sample();
+        for tile in &mut board.board.presets[0].tiles {
+            tile.cells = (1, 1);
+        }
+        // Every width from narrow to wide, so the cells take every width between their least and the next column.
+        for width in (700..=1700).step_by(15).map(|w| w as f32) {
+            let mut drawn = Vec::new();
+            crate::tiles::drawn_tiles::take();
+            for _ in 0..3 {
+                drawn = drawn_texts(&ctx, &mut board, width);
+            }
+            // Read at one time, with the sample taken again at it: a slow run never finds the values gone.
+            let now = Instant::now();
+            board.reader.as_ref().expect("sample").refresh_sample(now);
+            let (state, _) = board.snapshot();
+            let tiles: Vec<egui::Rect> = crate::tiles::drawn_tiles::take().iter().map(|d| d.tile).collect();
+            let tiles = &tiles[tiles.len() - board.board.presets[0].tiles.len()..];
+            assert!(drawn.iter().all(|(text, _)| !text.contains('…')), "{choice:?} {width}: nothing cut: {drawn:?}");
+            // Whatever a tile writes stands whole in it.
+            for (text, place) in &drawn {
+                if let Some(tile) = tiles.iter().find(|tile| tile.contains(place.center())) {
+                    assert!(tile.expand(0.5).contains_rect(*place), "{choice:?} {width}: {text} out of its tile");
+                }
+            }
+            for key in ["konto", "gesundheit", "aussentemperatur"] {
+                let entry = catalog::entry(key).unwrap();
+                // Whole where it fits, else short: either way not cut.
+                let reading = state.read(entry, now).expect("the sample sends it");
+                let (whole, short) = (catalog::shown(entry, &reading), short_value(entry, &reading));
+                let found = drawn.iter().any(|(text, place)| {
+                    (*text == whole || *text == short) && tiles.iter().any(|tile| tile.contains(place.center()))
+                });
+                assert!(found, "{choice:?} {width}: the value {whole} / {short} of {key} in its tile: {drawn:?}");
+            }
+            if width == 1200.0 {
+                // The six tiles stand beside the card: none below its bottom.
+                let top = tiles.iter().map(|t| t.top()).fold(f32::MAX, f32::min);
+                let bottom = top + card_size(&board.card, 1150.0).y;
+                assert!(tiles.iter().all(|tile| tile.top() < bottom), "{choice:?}: beside the card: {tiles:?}");
+            }
+        }
+    }
+    set_thread_language(Choice::De);
+}
+
+/// Where the whole value does not fit the tile, the tile takes the short one or smaller writing: what it writes stands
+/// whole within it and is never cut with "…".
+#[test]
+fn a_value_too_wide_for_its_tile_falls_back_to_the_short_one_and_is_never_cut() {
+    let _guard = crate::language_lock();
+    let ctx = context();
+    // One time for the whole test, the sample taken at it: a slow run never finds the values gone.
+    let now = Instant::now();
+    let reader = Reader::sample();
+    reader.refresh_sample(now);
+    let state = reader.snapshot().0;
+    let entry = catalog::entry("konto").unwrap();
+    let reading = state.read(entry, now).expect("the sample sends the balance");
+    for choice in [Choice::De, Choice::En] {
+        set_thread_language(choice);
+        let (whole, short) = (catalog::shown(entry, &reading), short_value(entry, &reading));
+        for width in [56.0, 70.0, 90.0, 110.0, 140.0] {
+            let scheme = versekit_core::theme::current();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                ..Default::default()
+            };
+            let mut room = egui::Rect::NOTHING;
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.allocate_ui(egui::vec2(width, 120.0), |tile| {
+                    room = egui::Rect::from_min_size(tile.cursor().min, egui::vec2(width, 120.0));
+                    value_tile(tile, scheme, entry, &state, now, &Limits::default());
+                });
+            });
+            output.textures_delta.clear();
+            let mut drawn: Vec<(String, egui::Rect)> = Vec::new();
+            for clipped in &output.shapes {
+                if let egui::Shape::Text(text) = &clipped.shape {
+                    drawn.push((text.galley.text().to_string(), egui::Rect::from_min_size(text.pos, text.galley.size())));
+                }
+            }
+            let value = drawn.iter().find(|(text, _)| *text == whole || *text == short);
+            let (text, place) = value.unwrap_or_else(|| panic!("{choice:?} {width}: no value: {drawn:?}"));
+            assert!(room.expand(0.5).contains_rect(*place), "{choice:?} {width}: {text} stands out of {room:?}: {place:?}");
+            assert!(drawn.iter().all(|(text, _)| !text.contains('…')), "{choice:?} {width}: cut: {drawn:?}");
+        }
+    }
+    set_thread_language(Choice::De);
+}
+
+/// The card snaps to halves of a cell across and down, within its steps.
+#[test]
+fn the_card_snaps_to_halves_of_a_cell() {
+    let width = 1200.0;
+    let (across, down) = card_units(width);
+    let min = pos2(10.0, 10.0);
+    for (halves, sixths) in [(1, 1), (4, 6), (3, 7), (8, 8)] {
+        let size = card_size_of((halves, sixths), width);
+        assert_eq!(snapped_card(min, min + size, width), (halves, sixths), "{halves} {sixths}");
+    }
+    assert_eq!(snapped_card(min, min + vec2(1.0, 1.0), width), (1, 1), "never below the smallest step");
+    assert_eq!(snapped_card(min, min + vec2(9000.0, 9000.0), width), (8, 8), "never beyond the largest");
+    let size = card_size_of((2, 2), width);
+    assert!((size.x - size.y).abs() < 0.01 && size.x >= CELL, "two halves are one square cell: {size:?}");
+    assert!(across > 0.0 && down > 0.0);
+    assert_eq!(card_size_name(&Card { width_halves: 1, height_halves: 1, ..Card::default() }), "0.5 × 0.5");
+}
+
+/// The switches of the board are on the tab of the settings and do what they say.
+#[test]
+fn the_switches_of_the_settings_switch_the_board() {
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let ctx = context();
+    let mut board = TelemetryBoard::sample();
+    let mut nodes = Vec::new();
+    for _ in 0..3 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    let switch = |nodes: &[(Role, String, egui::Pos2)], key: &str| {
+        find(nodes, Role::CheckBox, &t(key))
+            .or_else(|| nodes.iter().find(|(_, l, _)| *l == t(key)).map(|(_, _, at)| *at))
+            .unwrap_or_else(|| panic!("the switch {key}: {nodes:?}"))
+    };
+    assert!(has_text(&nodes, &tf("s_ub_dashboard", &[("0", Arg::from(t("tm_preset_generell")))])));
+    for key in ["tm_leere_aus", "tm_sitz_folgen", "tm_im_overlay"] {
+        let at = switch(&nodes, key);
+        frame(&ctx, &mut board, click(at));
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    assert!(!board.board.hide_empty && !board.board.follow_seat && !board.board.presets[0].overlay, "all three off");
+}
+
+#[test]
+fn without_telemetry_nothing_is_drawn_and_the_presets_are_saved_from_real_data() {
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let folder = versekit_core::testdir::Dir::new("telemetrie-uebersicht");
+    let home = folder.path().to_string_lossy().into_owned();
+    let host = Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, home.as_str())], &home);
+    let paths = Paths::new(host);
+    let mut board = TelemetryBoard::with_files(&paths);
+    let ctx = context();
+    let general = t("tm_preset_generell");
+    // The game serves nothing, or the player turned the telemetry off: the overview shows nothing of it.
+    for link in [Link::Waiting, Link::Off] {
+        board.reader = Some(Reader::quiet(link));
+        for _ in 0..2 {
+            let nodes = frame(&ctx, &mut board, Vec::new());
+            assert!(!has_text(&nodes, &general), "{link:?}: no tabs without telemetry: {nodes:?}");
+        }
+        assert!(!board.showing());
+    }
+    // Counter check in the same frames: with values coming, the tabs stand there.
+    board.reader = Some(Reader::sample());
+    let mut nodes = Vec::new();
+    for _ in 0..3 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    assert!(has_text(&nodes, &general), "with telemetry the tabs show");
+    let values = board.setting_values();
+    assert_eq!(values.len(), 5);
+    assert_eq!(values[3], (board::SETTING_HIDE_EMPTY, Value::Bool(true)), "empty tiles hidden as shipped");
+    assert_eq!(values[4], (board::SETTING_FOLLOW_SEAT, Value::Bool(true)), "the preset follows the seat as shipped");
+    assert_eq!(values[0].0, board::SETTING);
+    assert_eq!(values[2], (biometrics::SETTING, Card::default().to_value()), "the card is on from the start");
+    assert!(TelemetryBoard::sample().setting_values().is_empty(), "the sample saves nothing");
+}

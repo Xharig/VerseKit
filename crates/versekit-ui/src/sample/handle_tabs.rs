@@ -71,6 +71,18 @@ fn the_tabs_hold_their_cards_and_the_old_relations_page_leads_to_the_second_tab(
 }
 
 #[test]
+fn a_handle_from_the_flight_log_opens_the_search_tab_with_the_name_searched() {
+    let ctx = egui::Context::default();
+    let mut page = super::SamplePage::preview();
+    page.handles.tab = crate::handle_page::Tab::Relations;
+    let (key, group) = page.search_handle(&ctx, "Moon_Raider-7");
+    assert_eq!((key.as_str(), Some(group)), ("hf_handlesuche", super::group_of("hf_handlesuche")));
+    assert_eq!(page.handles.tab, crate::handle_page::Tab::Search, "the tab of the search");
+    // The search sets the field when it asks; the tests of this crate have no network, so it ends offline.
+    assert_eq!(page.handles.search.query, "Moon_Raider-7", "the name stands in the field and was asked");
+}
+
+#[test]
 fn the_old_names_of_the_relations_lead_to_the_handle_search() {
     use versekit_core::overview;
     assert_eq!(overview::resolve("beziehungen").0, "handlesuche");

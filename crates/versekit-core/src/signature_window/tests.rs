@@ -275,6 +275,18 @@ fn the_frame_of_the_player_wins_over_the_place_found_and_is_marked_as_his() {
 }
 
 #[test]
+fn the_frame_drawn_is_read_on_every_screen_even_with_an_old_place_outside_it() {
+    // A frame in the middle and a place found before it, low on the left.
+    let hint = Hint { frame: Some([459, 361, 83, 36]), places: vec![("1920x1080".into(), [336, 560, 104, 30])] };
+    for left in [0, 1920, -1920] {
+        let game = (left, 0, 1920, 1080);
+        assert_eq!(hint.narrow(game), Some(((left + 881, 390, 159, 39), true)), "game window at x = {left}");
+    }
+    // A screen above the first one: negative from the top as well.
+    assert_eq!(hint.narrow((-1920, -1080, 1920, 1080)), Some(((-1920 + 881, -1080 + 390, 159, 39), true)));
+}
+
+#[test]
 fn a_place_counts_as_another_only_when_it_moved_by_more_than_a_third_of_its_size() {
     let hint = Hint::default().with_place("k", [800, 120, 300, 60]);
     assert!(!hint.differs("k", [800, 120, 300, 60]));

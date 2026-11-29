@@ -31,11 +31,13 @@ use egui::text::LayoutJob;
 use egui::{Align, Layout, RichText, Sense, TextFormat, Ui, UiBuilder, Vec2};
 use versekit_core::browser;
 use versekit_core::catalog_cache::CatalogCache;
+use versekit_core::contract_cooldowns::{self, Available, Cooldowns};
 use versekit_core::errors;
 use versekit_core::issue_council::{self, Search};
 use versekit_core::jsonio::Map;
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::logsource::LogSource;
+use versekit_core::logtime;
 use versekit_core::mission_log::{self as log, ContractBlueprints, Mission};
 use versekit_core::mission_scan::MissionScan;
 use versekit_core::paths::Paths;
@@ -61,6 +63,8 @@ const BUG_SLOT: f32 = widgets::ICON_BUTTON_SIZE;
 pub struct Lookups {
     pub blueprints: ContractBlueprints,
     pub search: Search,
+    /// When a contract that ended can be taken again.
+    pub cooldowns: Cooldowns,
 }
 
 /// Where the language files come from.
@@ -88,6 +92,8 @@ pub struct LogData {
     pub played: HashMap<String, (usize, usize)>,
     /// True for sample contents (nothing of the user's).
     pub sample: bool,
+    /// Counts the lists taken over, so what is worked out of the list knows when it is out of date.
+    revision: u64,
     paths: Option<Paths>,
     languages: Arc<Languages>,
     lookups: Arc<OnceLock<Lookups>>,
@@ -104,6 +110,7 @@ impl LogData {
             played: log::summarize(&entries).into_iter().collect(),
             entries,
             sample: false,
+            revision: 0,
             paths,
             languages: Arc::new(Languages::Installation),
             lookups: Arc::new(OnceLock::new()),
@@ -183,6 +190,7 @@ impl LogData {
         self.missions = entries.iter().map(Mission::of).collect();
         self.played = log::summarize(&entries).into_iter().collect();
         self.entries = entries;
+        self.revision += 1;
         true
     }
 
@@ -254,6 +262,7 @@ impl LogData {
             let _ = self.lookups.set(Lookups {
                 blueprints: ContractBlueprints::default(),
                 search: Search::new(issue_council::Originals::default(), Vec::new()),
+                cooldowns: Cooldowns::default(),
             });
             return;
         };
@@ -267,6 +276,7 @@ impl LogData {
             let _ = lookups.set(Lookups {
                 blueprints: ContractBlueprints::with_ini(&paths, &files),
                 search: Search::with_ini(&paths, &files),
+                cooldowns: Cooldowns::load(&paths, &files),
             });
         });
     }
@@ -304,8 +314,35 @@ pub struct LogState {
     heights: RowHeights,
     /// What the last frame showed: toggle words with their counts, and the rows.
     pub(crate) drawn: (Vec<(String, usize)>, Vec<usize>),
+    /// The countdown lines of the rows shown, by row, as the last frame wrote them.
+    pub(crate) counted: Vec<(usize, String)>,
     /// The frame the page was drawn in last: a gap means the page was left and entered again.
     last_frame: Option<u64>,
+    /// The moment the countdowns count from (seconds since 1970, UTC); the clock of the computer without one.
+    pub clock: Option<i64>,
+    /// The rows that can be taken again later, worked out for the list of one revision.
+    available: Option<(u64, Vec<(usize, Available)>)>,
+}
+
+/// The line under the state of a contract that cannot be taken again yet.
+struct Countdown {
+    /// What the line says now.
+    text: String,
+    /// What it says at its longest (the whole wait): the height of the row is measured with it, so the row does not
+    /// change height while the time runs down.
+    widest: String,
+    /// What the line stands for.
+    tip: String,
+}
+
+fn epoch_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// How long until the next full second of the clock, so the line changes as the second does.
+fn until_next_second() -> std::time::Duration {
+    let into = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_millis());
+    std::time::Duration::from_millis(u64::from(1000 - into).max(20))
 }
 
 #[cfg(test)]
@@ -328,6 +365,41 @@ impl LogState {
         self.open.is_some()
     }
 
+    /// The rows that cannot be taken again yet at `now`, with their lines. Only the contracts that ended within the
+    /// longest wait are looked at, and only once per list.
+    fn counting(&mut self, data: &LogData, lookups: &Lookups, now: i64) -> HashMap<usize, Countdown> {
+        let cooldowns = &lookups.cooldowns;
+        if self.available.as_ref().is_none_or(|(revision, _)| *revision != data.revision) {
+            let oldest = now - cooldowns.longest_seconds();
+            let rows = data
+                .missions
+                .iter()
+                .enumerate()
+                .filter(|(_, mission)| logtime::seconds(&mission.until).is_some_and(|ended| ended > oldest))
+                // A later run of the same contract starts the wait anew: only the last one counts.
+                .filter(|(i, mission)| {
+                    !data.missions.iter().enumerate().any(|(j, other)| {
+                        j != *i && other.name == mission.name && other.when.as_str() > mission.until.as_str()
+                    })
+                })
+                .filter_map(|(i, mission)| Some((i, cooldowns.available_at(mission)?)))
+                .collect();
+            self.available = Some((data.revision, rows));
+        }
+        let rows = self.available.iter().flat_map(|(_, rows)| rows);
+        rows.filter_map(|(i, available)| {
+            let left = available.remaining(now)?;
+            let approx = available.cooldown.approx;
+            let countdown = Countdown {
+                text: contract_cooldowns::label(left, approx),
+                widest: contract_cooldowns::label(available.cooldown.seconds(), approx),
+                tip: contract_cooldowns::explanation(&available.cooldown),
+            };
+            Some((*i, countdown))
+        })
+        .collect()
+    }
+
     /// Search or a state toggle narrows the list.
     pub fn is_narrowed(&self) -> bool {
         !py_strip(&self.search).is_empty() || self.state != 0
@@ -340,6 +412,8 @@ impl LogState {
             jump: self.jump.take(),
             running: self.running,
             last_frame: self.last_frame,
+            clock: self.clock,
+            available: self.available.take(),
             to_top: true,
             ..LogState::default()
         };
@@ -456,6 +530,7 @@ pub fn show(
     // Nothing recorded at all is something else than a search finding nothing.
     if data.entries.is_empty() {
         state.drawn = (Vec::new(), Vec::new());
+        state.counted.clear();
         widgets::list_frame_marked(ui, scheme, |list| {
             list.set_width(list.available_width());
             widgets::empty_state(list, scheme, "notebook-pen", &t("s_al_leer"));
@@ -484,6 +559,7 @@ pub fn show(
     let shown = log::shown_at(&data.entries, STATES[state.state.min(STATES.len() - 1)], &state.search);
     ui.label(RichText::new(tf("s_al_anzahl", &[("0", Arg::from(shown.len()))])).small().color(color(scheme.sub)));
     state.drawn = (counts, shown.clone());
+    state.counted.clear();
 
     if shown.is_empty() {
         widgets::list_frame_marked(ui, scheme, |list| {
@@ -512,6 +588,17 @@ pub fn show(
             + 2.0;
     let room = crate::layout::list_room(ui, ui.text_style_height(&egui::TextStyle::Body) + 10.0);
     let ready = data.lookups().is_some();
+    let now = state.clock.unwrap_or_else(epoch_now);
+    let counting = data.lookups().map_or_else(HashMap::new, |lookups| state.counting(data, lookups, now));
+    if shown.iter().any(|i| counting.contains_key(i)) {
+        ui.ctx().request_repaint_after(until_next_second());
+    }
+    state.counted = shown
+        .iter()
+        .filter_map(|i| Some((*i, counting.get(i)?.text.clone())))
+        .collect();
+    // The line under date and state is as wide as the two columns.
+    let left_width = date_width + ui.spacing().item_spacing.x + state_width;
     let mut clicked: Option<(usize, RowClick)> = None;
     let mut measured = None;
     let mut row_overflow: f32 = 0.0;
@@ -530,7 +617,8 @@ pub fn show(
             // width they have, so nothing is cut with "…".
             let width = rows.available_width();
             let name_width = name_width_of(rows, width, date_width, state_width);
-            state.heights.measure(rows, scheme, &data.missions, &shown, name_width);
+            let sizes = Sizes { name_width, left_width, counting: &counting };
+            state.heights.measure(rows, scheme, &data.missions, &shown, &sizes);
             let height_of = |i: usize| {
                 let own = state.heights.get(i);
                 if state.open == Some(i) { own + state.detail_height } else { own }
@@ -568,7 +656,7 @@ pub fn show(
                 // The bug only while the mouse is over the row.
                 let bug = rows.rect_contains_pointer(rect).then_some(ready);
                 let looks = RowLooks { open, running, bug, columns: (date_width, state_width), name_width };
-                if let Some(click) = row(&mut child, scheme, mission, &looks) {
+                if let Some(click) = row(&mut child, scheme, mission, &looks, counting.get(&i)) {
                     clicked = Some((i, click));
                 }
                 if open {
@@ -659,6 +747,18 @@ struct RowKey {
     heights: (i64, i64),
     missions: usize,
     words: String,
+    /// The width of the line under date and state, in hundredths, and the rows that have one.
+    left: i64,
+    counting: Vec<usize>,
+}
+
+/// The widths a row is measured and drawn at, and the rows with a countdown.
+struct Sizes<'a> {
+    /// The width the name and the line under it wrap at.
+    name_width: f32,
+    /// The width of date and state together, where the countdown line wraps.
+    left_width: f32,
+    counting: &'a HashMap<usize, Countdown>,
 }
 
 impl RowHeights {
@@ -668,16 +768,21 @@ impl RowHeights {
     }
 
     /// Measures the rows of the missions in `shown` (the others are not looked at).
-    fn measure(&mut self, ui: &Ui, scheme: &Scheme, missions: &[Mission], shown: &[usize], name_width: f32) {
+    fn measure(&mut self, ui: &Ui, scheme: &Scheme, missions: &[Mission], shown: &[usize], sizes: &Sizes) {
+        let name_width = sizes.name_width;
         let hundredths = |x: f32| (x * 100.0).round() as i64;
         let (text_height, small_height) =
             (ui.text_style_height(&egui::TextStyle::Body), ui.text_style_height(&egui::TextStyle::Small));
+        let mut counting: Vec<usize> = sizes.counting.keys().copied().collect();
+        counting.sort_unstable();
         let key = RowKey {
             width: hundredths(name_width),
             pixels: hundredths(ui.ctx().pixels_per_point()),
             heights: (hundredths(text_height), hundredths(small_height)),
             missions: missions.len(),
-            words: [t("s_al_ziele"), t("s_al_bp"), t("s_al_bp_mehr")].join("|"),
+            words: [t("s_al_ziele"), t("s_al_bp"), t("s_al_bp_mehr"), t("s_al_cd_ca")].join("|"),
+            left: hundredths(sizes.left_width),
+            counting,
         };
         if self.key.as_ref() != Some(&key) {
             self.key = Some(key);
@@ -690,7 +795,12 @@ impl RowHeights {
                 let under = sub_line(ui, scheme, mission).map_or(small_height, |job| {
                     widgets::wrapped_height(ui, job, name_width, egui::TextStyle::Small)
                 });
-                10.0 + name.max(text_height) + under
+                let right = name.max(text_height) + under;
+                // Date and state, with the countdown line below them, may be taller than the name.
+                let left = sizes.counting.get(&i).map_or(0.0, |countdown| {
+                    ui.spacing().interact_size.y + countdown_height(ui, countdown, sizes.left_width)
+                });
+                10.0 + right.max(left)
             });
         }
     }
@@ -698,10 +808,17 @@ impl RowHeights {
 
 /// One row: date and state in fixed columns, name with objectives and
 /// blueprints, the bug at the right.
-fn row(ui: &mut Ui, scheme: &Scheme, mission: &Mission, looks: &RowLooks) -> Option<RowClick> {
+fn row(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    mission: &Mission,
+    looks: &RowLooks,
+    countdown: Option<&Countdown>,
+) -> Option<RowClick> {
     let mut click = None;
     let tone = state_color(scheme, &mission.state);
     ui.add_space(4.0);
+    let first_line = ui.cursor().min;
     ui.horizontal(|line| {
         line.add_space(4.0);
         let height = line.spacing().interact_size.y;
@@ -757,7 +874,28 @@ fn row(ui: &mut Ui, scheme: &Scheme, mission: &Mission, looks: &RowLooks) -> Opt
             });
         });
     });
+    if let Some(countdown) = countdown {
+        // Under date and state, as wide as the two columns, wrapping where the text is longer.
+        let width = looks.columns.0 + ui.spacing().item_spacing.x + looks.columns.1;
+        let below = egui::Rect::from_min_size(
+            egui::pos2(first_line.x + 4.0, first_line.y + ui.spacing().interact_size.y),
+            Vec2::new(width, countdown_height(ui, countdown, width)),
+        );
+        let mut line = ui.new_child(UiBuilder::new().max_rect(below).layout(Layout::top_down(Align::Min)));
+        let text = RichText::new(&countdown.text).small().color(color(scheme.fg));
+        line.add(egui::Label::new(text).wrap().sense(Sense::hover())).on_hover_text(&countdown.tip);
+        // The open row's details start below the taller of the two sides.
+        let lower = line.min_rect().bottom() - ui.cursor().min.y;
+        if lower > 0.0 {
+            ui.add_space(lower);
+        }
+    }
     click
+}
+
+/// The height of the countdown line at `width`, measured with the longest text it will show.
+fn countdown_height(ui: &Ui, countdown: &Countdown, width: f32) -> f32 {
+    widgets::wrapped_height(ui, RichText::new(&countdown.widest).small(), width, egui::TextStyle::Small)
 }
 
 /// Objectives (only while running) and blueprints (in the accent: mostly
@@ -856,7 +994,7 @@ mod tests {
 
     /// Rows open in turn, German and English, every scheme, size and width:
     /// nothing sticks out, neither out of the page nor inside the list.
-    fn overflow(data: &mut LogData, catalog: &CatalogCache, broken: (bool, bool)) -> Vec<String> {
+    fn overflow(data: &mut LogData, catalog: &CatalogCache, broken: (bool, bool), clock: Option<i64>) -> Vec<String> {
         use versekit_core::language::{Choice, set_thread_language};
         let mut findings = Vec::new();
         TOO_WIDE_ROW.set(broken.0);
@@ -874,7 +1012,7 @@ mod tests {
             crate::apply_size(&ctx, points);
             let mut worst: f32 = 0.0;
             for open in [None, Some(0), Some(3), Some(5)] {
-                let mut state = LogState { open, ..LogState::default() };
+                let mut state = LogState { open, clock, ..LogState::default() };
                 for _ in 0..3 {
                     let input = egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 2000.0))),
@@ -909,7 +1047,7 @@ mod tests {
         let mut data = LogData::sample();
         ready(&data);
         let catalog = ListData::sample().catalog;
-        let findings = overflow(&mut data, &catalog, (false, false));
+        let findings = overflow(&mut data, &catalog, (false, false), None);
         assert!(findings.is_empty(), "{}", findings.join("\n"));
     }
 
@@ -919,8 +1057,179 @@ mod tests {
         let mut data = LogData::sample();
         ready(&data);
         let catalog = ListData::sample().catalog;
-        assert!(!overflow(&mut data, &catalog, (true, false)).is_empty(), "row");
-        assert!(!overflow(&mut data, &catalog, (false, true)).is_empty(), "head");
+        assert!(!overflow(&mut data, &catalog, (true, false), None).is_empty(), "row");
+        assert!(!overflow(&mut data, &catalog, (false, true), None).is_empty(), "head");
+    }
+
+    const ENDED: &str = "2026-11-26T10:00:00";
+
+    /// Contracts that all ended at [`ENDED`], with the waits of a table of the game data; kept folder of the
+    /// language file with them.
+    fn countdown_data() -> (LogData, versekit_core::testdir::Dir) {
+        use versekit_core::jsonio::Value;
+        let rows: [(&str, &str); 9] = [
+            ("Plain Job", log::COMPLETED),
+            ("Long Wait Job", log::COMPLETED),
+            ("Lost Job", log::FAILED),
+            ("No Retry Job", log::FAILED),
+            ("Dropped Job", log::ABORTED),
+            ("Unknown Job", log::COMPLETED),
+            ("Running Job", log::RUNNING),
+            ("Varying Job", log::COMPLETED),
+            ("A Rather Long Contract Name That Wraps In Narrow Windows And Still Has Its Countdown", log::COMPLETED),
+        ];
+        let entries: Vec<Map> = rows
+            .iter()
+            .map(|(name, state)| {
+                let mut map: Map = vec![
+                    ("name".into(), Value::str(*name)),
+                    ("wann".into(), Value::str("2026-11-26T09:00:00")),
+                    ("zustand".into(), Value::str(*state)),
+                    ("ziele_fertig".into(), Value::int(0)),
+                    ("ziele_gesamt".into(), Value::int(0)),
+                    ("bauplaene".into(), Value::Array(Vec::new())),
+                    ("quelle".into(), Value::str("Game Build(1) 26 Nov 26 (10 00 00).log")),
+                ];
+                if *state != log::RUNNING {
+                    map.push(("bis".into(), Value::str(ENDED)));
+                }
+                map
+            })
+            .collect();
+        let dir = versekit_core::testdir::Dir::new("auftragslog-wartezeit");
+        let ini = dir.path().join("global.ini");
+        let lines = [
+            "Plain_Title=Plain Job",
+            "Long_Title=Long Wait Job",
+            "Lost_Title=Lost Job",
+            "Retry_Title=No Retry Job",
+            "Dropped_Title=Dropped Job",
+            "Unknown_Title=Unknown Job",
+            "Running_Title=Running Job",
+            "Varying_Title=Varying Job",
+            "Wrap_Title=A Rather Long Contract Name That Wraps In Narrow Windows And Still Has Its Countdown",
+        ];
+        std::fs::write(&ini, format!("\u{feff}{}\r\n", lines.join("\r\n"))).unwrap();
+        let table = r#"{"format": 3, "angaben_quelle": "spieldaten", "angaben": {
+            "plain_title": {"warte": 45, "wieder_fehlschlag": true},
+            "long_title": {"warte": 2880, "wieder_fehlschlag": true},
+            "lost_title": {"warte": 45, "wieder_fehlschlag": true},
+            "retry_title": {"warte": 45, "wieder_fehlschlag": false},
+            "dropped_title": {"warte": 45, "wieder_fehlschlag": true},
+            "running_title": {"warte": 45, "wieder_fehlschlag": true},
+            "varying_title": {"warte": 45, "warte_streuung": 10, "wieder_fehlschlag": true},
+            "wrap_title": {"warte": 45, "wieder_fehlschlag": true}
+        }}"#;
+        let cooldowns = Cooldowns::of(&versekit_core::jsonio::loads(table).unwrap(), &[ini]);
+        let data = LogData::of(entries, None);
+        let search = Search::new(issue_council::Originals::default(), Vec::new());
+        let lookups = Lookups { blueprints: ContractBlueprints::default(), search, cooldowns };
+        let data = LogData { lookups: Arc::new(OnceLock::from(lookups)), started: AtomicBool::new(true), ..data };
+        (data, dir)
+    }
+
+    /// The lines of the rows after one frame at `now`: name of the row with its text.
+    fn lines_at(data: &mut LogData, state: &mut LogState, now: i64) -> Vec<(String, String)> {
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let scheme = versekit_core::theme::current();
+        let catalog = crate::blueprint_list::ListData::sample().catalog;
+        state.clock = Some(now);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 2000.0))),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            show(ui, scheme, data, &catalog, state);
+        });
+        output.textures_delta.clear();
+        state.counted.iter().map(|(i, text)| (data.missions[*i].name.clone(), text.clone())).collect()
+    }
+
+    /// The countdown starts with the end of a completed or failed contract, shows the time left in the current
+    /// language, and stays away where the game data state no wait, the contract cannot be taken again after failing
+    /// it, or it did not end in either way.
+    #[test]
+    fn a_countdown_stands_under_completed_and_failed_contracts_that_wait() {
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let (mut data, _dir) = countdown_data();
+        let ended = logtime::seconds(ENDED).unwrap();
+        let mut state = LogState::default();
+        let lines = lines_at(&mut data, &mut state, ended + 20 * 60);
+        let line = |name: &str| lines.iter().find(|(n, _)| n == name).map(|(_, text)| text.as_str());
+        assert_eq!(line("Plain Job"), Some("verfügbar in: 25:00"));
+        assert_eq!(line("Lost Job"), Some("verfügbar in: 25:00"), "failed, can be taken again");
+        assert_eq!(line("Varying Job"), Some("verfügbar in: ca. 25:00"), "the game varies the wait");
+        assert_eq!(line("Long Wait Job"), Some("verfügbar in: 1 T 23:40:00"));
+        assert!(line("A Rather Long Contract Name That Wraps In Narrow Windows And Still Has Its Countdown").is_some());
+        for none in ["No Retry Job", "Dropped Job", "Unknown Job", "Running Job"] {
+            assert_eq!(line(none), None, "{none}");
+        }
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::En);
+        let lines = lines_at(&mut data, &mut state, ended + 20 * 60);
+        let english = lines.iter().find(|(n, _)| n == "Long Wait Job").map(|(_, text)| text.as_str());
+        assert_eq!(english, Some("available in: 1 d 23:40:00"));
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
+    }
+
+    /// The line runs down by the second, leaves at zero, and the height of the row does not change meanwhile.
+    #[test]
+    fn the_countdown_runs_down_and_goes_at_zero_without_moving_the_rows() {
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let (mut data, _dir) = countdown_data();
+        let ended = logtime::seconds(ENDED).unwrap();
+        let mut state = LogState::default();
+        let at = |data: &mut LogData, state: &mut LogState, seconds: i64| {
+            lines_at(data, state, ended + seconds).into_iter().find(|(name, _)| name == "Plain Job").map(|(_, t)| t)
+        };
+        assert_eq!(at(&mut data, &mut state, 45 * 60 - 59).as_deref(), Some("verfügbar in: 00:59"));
+        let height_late = state.heights.get(0);
+        assert_eq!(at(&mut data, &mut state, 45 * 60 - 1).as_deref(), Some("verfügbar in: 00:01"));
+        assert_eq!(state.heights.get(0), height_late, "a second later the row is as tall");
+        assert_eq!(at(&mut data, &mut state, 0).as_deref(), Some("verfügbar in: 45:00"));
+        assert_eq!(state.heights.get(0), height_late, "at the start too");
+        assert_eq!(at(&mut data, &mut state, 45 * 60), None, "gone at zero");
+        assert_eq!(at(&mut data, &mut state, 45 * 60 + 1), None);
+        // The unknown contract has no line and so a row of its own height, lower than one with the line.
+        assert!(state.heights.get(5) > 0.0);
+        at(&mut data, &mut state, 1);
+        assert!(state.heights.get(0) > state.heights.get(5), "the row with the line is taller");
+        // Hours without a day in front.
+        let long = lines_at(&mut data, &mut state, ended + 2880 * 60 - 5 * 3600 - 61);
+        let long = long.iter().find(|(n, _)| n == "Long Wait Job").map(|(_, t)| t.as_str());
+        assert_eq!(long, Some("verfügbar in: 5:01:01"));
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
+    }
+
+    /// A later run of the same contract starts the wait anew: only that run shows a line, from its own end.
+    #[test]
+    fn only_the_last_run_of_a_contract_counts_down() {
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let (mut data, _dir) = countdown_data();
+        let mut again = data.entries[0].clone();
+        versekit_core::jsonio::map_set(&mut again, "wann", versekit_core::jsonio::Value::str("2026-11-26T10:05:00"));
+        versekit_core::jsonio::map_set(&mut again, "bis", versekit_core::jsonio::Value::str("2026-11-26T10:10:00"));
+        data.missions.push(Mission::of(&again));
+        data.entries.push(again);
+        let ended = logtime::seconds(ENDED).unwrap();
+        let mut state = LogState::default();
+        let lines = lines_at(&mut data, &mut state, ended + 20 * 60);
+        let plain: Vec<&str> = lines.iter().filter(|(n, _)| n == "Plain Job").map(|(_, t)| t.as_str()).collect();
+        assert_eq!(plain, ["verfügbar in: 35:00"]);
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
+    }
+
+    /// With countdown lines in every size, scheme and both languages nothing sticks out.
+    #[test]
+    fn countdown_lines_stick_out_nowhere() {
+        let (mut data, _dir) = countdown_data();
+        let catalog = crate::blueprint_list::ListData::sample().catalog;
+        let ended = logtime::seconds(ENDED).unwrap();
+        let findings = overflow(&mut data, &catalog, (false, false), Some(ended + 20 * 60));
+        assert!(findings.is_empty(), "{}", findings.join("\n"));
     }
 
     /// What `show` drew: counts over the search, rows of the chosen state,

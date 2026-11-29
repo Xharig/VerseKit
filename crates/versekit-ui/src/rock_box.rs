@@ -22,7 +22,7 @@
 //!
 //! Every choice is stored at once; the overlay reads the choice and the hangar again by itself within seconds.
 
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use egui::{RichText, Ui};
 use versekit_core::jsonio::Value;
@@ -30,6 +30,7 @@ use versekit_core::language::t;
 use versekit_core::mining_gear::{self, Choice, Gear, HangarShip};
 use versekit_core::paths::Paths;
 use versekit_core::rock_crack::{self, Rock};
+use versekit_core::telemetry_book;
 use versekit_core::theme::Scheme;
 
 use crate::{color, widgets};
@@ -48,6 +49,13 @@ pub struct RockBox {
     /// The values typed to try the answer.
     pub mass: String,
     pub resistance: String,
+    /// The ship the telemetry showed the player in at the last look, and the change time of the book it came from.
+    seated: Option<telemetry_book::Current>,
+    book_seen: Option<SystemTime>,
+    /// The class the choice of the ship was last taken from; a change of it is the next choice.
+    followed: Option<String>,
+    /// The ship was chosen from the telemetry and not changed by hand since.
+    by_telemetry: bool,
 }
 
 impl Default for RockBox {
@@ -61,8 +69,16 @@ impl Default for RockBox {
             looked_at: f64::NEG_INFINITY,
             mass: String::new(),
             resistance: String::new(),
+            seated: None,
+            book_seen: None,
+            followed: None,
+            by_telemetry: false,
         }
     }
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
 fn changed_at(paths: &Paths) -> Option<SystemTime> {
@@ -94,6 +110,11 @@ impl RockBox {
         }
         self.looked_at = now;
         let Some(paths) = &self.paths else { return };
+        let book = std::fs::metadata(paths.app_file(telemetry_book::FILE)).and_then(|m| m.modified()).ok();
+        if book != self.book_seen {
+            self.book_seen = book;
+            self.seated = book.and_then(|_| telemetry_book::load(paths).current);
+        }
         let seen = changed_at(paths);
         if seen != self.seen {
             self.seen = seen;
@@ -120,6 +141,35 @@ impl RockBox {
     /// none of them).
     pub fn follow_ships(&mut self, ships: &[HangarShip]) {
         self.choice = std::mem::take(&mut self.choice).with_ship(ships);
+    }
+
+    /// The class of the ship the telemetry shows the player in at `now` (seconds since 1970).
+    fn seated_class(&self, now: i64) -> Option<&str> {
+        let current = self.seated.as_ref()?;
+        (0..=telemetry_book::CURRENT_FRESH).contains(&(now - current.seen)).then_some(current.class.as_str())
+    }
+
+    /// Takes the ship the player sits in as the ship of the answer when it is one of the mining ships of the hangar
+    /// and the player sat down in a different ship since the last look. Where several ships of the hangar are the
+    /// same ship, the first one counts. Returns whether the choice changed.
+    pub fn follow_seat(&mut self, ships: &[HangarShip], now: i64) -> bool {
+        let class = self.seated_class(now).map(str::to_string);
+        if ships.is_empty() || class == self.followed {
+            return false;
+        }
+        self.followed.clone_from(&class);
+        let Some(class) = class else { return false };
+        let Some(ship) = ships.iter().find(|s| telemetry_book::ships::is_same(&class, &s.name)) else {
+            return false;
+        };
+        if self.choice.ship == ship.key {
+            return false;
+        }
+        self.choice.ship = ship.key.clone();
+        self.follow_ships(ships);
+        self.by_telemetry = true;
+        self.store_choice();
+        true
     }
 
     /// The name of a part of the equipment, else its identifier.
@@ -196,6 +246,7 @@ fn labelled(ui: &mut Ui, scheme: &Scheme, label: &str, add: impl FnOnce(&mut Ui)
 pub fn show_box(ui: &mut Ui, scheme: &Scheme, state: &mut RockBox, ships: &[HangarShip], scanner_on: bool, now: f64) -> bool {
     state.follow(now);
     state.follow_ships(ships);
+    state.follow_seat(ships, unix_now());
     let mut to_signature = false;
     widgets::card(ui, scheme, |ui| {
         widgets::card_title(ui, scheme, &t("s_stein_kopf"));
@@ -218,9 +269,13 @@ pub fn show_box(ui: &mut Ui, scheme: &Scheme, state: &mut RockBox, ships: &[Hang
                 if let Some(key) = choose(row, ("stein-schiff", 0), &t("s_stein_schiff"), &state.choice.ship, &choices) {
                     state.choice.ship = key;
                     state.follow_ships(ships);
+                    state.by_telemetry = false;
                     changed = true;
                 }
             });
+            if state.by_telemetry {
+                ui.label(RichText::new(t("tb_r_gewaehlt")).small().color(color(scheme.sub)));
+            }
         } else if let Some(ship) = ships.first() {
             labelled(ui, scheme, &t("s_stein_schiff"), |row| {
                 row.label(RichText::new(&ship.name).strong());

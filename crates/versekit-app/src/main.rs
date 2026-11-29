@@ -343,6 +343,7 @@ fn main() -> eframe::Result {
             &std::env::temp_dir(),
         );
         updates::spawn(env!("CARGO_PKG_VERSION"));
+        align_telemetry_variable(versekit_core::paths::Host::current());
         // The backups written by themselves: one at the first start of a day, one after every end of the game.
         versekit_core::backup_auto::spawn(
             versekit_core::paths::Paths::new(versekit_core::paths::Host::current()),
@@ -369,6 +370,9 @@ fn main() -> eframe::Result {
         && let Some(paths) = run_paths(overlay.data.as_deref())
     {
         versekit_ui::trade::start_catalog_sync(&paths);
+        // The book of the game telemetry (balance, flights, deaths) is kept by the process that runs all the time;
+        // it reads nothing while the game serves no telemetry.
+        versekit_core::telemetry_book::service::spawn(paths);
     }
     // The overlay starts this very file as the main window, on the same data.
     if overlay.main_program.is_none()
@@ -570,6 +574,17 @@ fn begin_own_run(
         start_usage(host, version);
     }
     own
+}
+
+/// The variable that makes the game serve its telemetry, set as the switch "Spieltelemetrie lesen" wants it
+/// (`telemetry::variable::at_start`), on a thread of its own: telling the running programs may take a moment.
+fn align_telemetry_variable(host: versekit_core::paths::Host) {
+    use versekit_core::telemetry::variable;
+    let env = variable::for_host(&host);
+    let paths = versekit_core::paths::Paths::new(host);
+    let _ = std::thread::Builder::new().name("telemetrie-variable".into()).spawn(move || {
+        variable::at_start(&paths, env.as_ref());
+    });
 }
 
 /// The daily report "the program runs" with the counters of the pages (they are kept in a file by the main

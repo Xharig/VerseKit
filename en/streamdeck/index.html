@@ -30,7 +30,7 @@
 <link rel="preload" href="../../assets/schrift/xharig-sans-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../../assets/schrift/xharig-sans-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../../assets/basis.css?v=2">
-<link rel="stylesheet" href="../../assets/seite.css?v=11">
+<link rel="stylesheet" href="../../assets/seite.css?v=13">
 </head>
 <body>
 
@@ -89,6 +89,8 @@
     <h1 data-de="VerseKit für Stream Deck" data-en="VerseKit for Stream Deck">VerseKit for Stream Deck</h1>
     <p class="einleitung" data-de="Fertige Profile für jedes Stream Deck, vom Mini bis zum Stream Deck + XL, auf Deutsch und Englisch. Die Spieltasten gehen sofort, die VerseKit-Tasten öffnen Seiten und zeigen, was VerseKit gerade tut." data-en="Ready-made profiles for every Stream Deck, from the Mini to the Stream Deck + XL, in English and German. The game keys work right away, the VerseKit keys open pages and show what VerseKit is doing.">Ready-made profiles for every Stream Deck, from the Mini to the Stream Deck + XL, in English and German. The game keys work right away, the VerseKit keys open pages and show what VerseKit is doing.</p>
     <ul class="inhalt-liste">
+      <li><a href="#ansichten" data-de="So sieht es aus" data-en="What it looks like">What it looks like</a></li>
+      <li><a href="#telemetrie" data-de="Telemetrie" data-en="Telemetry">Telemetry</a></li>
       <li><a href="#geraet" data-de="Welche Datei für welches Gerät?" data-en="Which file for which device?">Which file for which device?</a></li>
       <li><a href="#einrichten" data-de="Einrichten" data-en="Set up">Set up</a></li>
       <li><a href="#im-spiel" data-de="Tasten, die du im Spiel selbst eintragen musst" data-en="Keys you must enter in the game yourself">Keys you must enter in the game yourself</a></li>
@@ -97,6 +99,155 @@
     </ul>
   </div>
 </div>
+
+<section id="ansichten" class="sd-abschnitt sd-bilder">
+  <div class="mitte">
+<h2 data-de="So sieht es auf deinem Deck aus" data-en="What it looks like on your deck">What it looks like on your deck</h2>
+<p data-de="Alle Bilder zeigen Beispielwerte, keine echten Spieldaten. Wähle dein Gerät und sieh dir die Seiten Flug, Geschütz und Telemetrie an. Mini, Neo und MK.2 haben mehrere Teile je Seite, gezeigt wird jeweils Teil 1." data-en="All pictures show example values, not real game data. Pick your device and look at the pages Flight, Turret and Telemetry. Mini, Neo and MK.2 have several parts per page; part 1 is shown.">All pictures show example values, not real game data. Pick your device and look at the pages Flight, Turret and Telemetry. Mini, Neo and MK.2 have several parts per page; part 1 is shown.</p>
+<figure class="sd-uebersicht">
+  <img class="zoom" data-bild="streamdeck/geraete-uebersicht.png" src="../../assets/streamdeck/geraete-uebersicht-en.png" width="1400" height="858" loading="lazy"
+     alt="All six Stream Decks with a VerseKit profile side by side, keys at one size: Mini, Neo, MK.2, XL, Mobile and + XL, each with its number of keys">
+  <figcaption data-de="Alle Stream Decks mit VerseKit-Profil, Tasten in gleicher Größe." data-en="Every Stream Deck VerseKit ships a profile for, keys at one size.">Every Stream Deck VerseKit ships a profile for, keys at one size.</figcaption>
+</figure>
+<div class="faq sd-geraete">
+<details open>
+  <summary data-de="Stream Deck XL · 32 Tasten" data-en="Stream Deck XL · 32 keys">Stream Deck XL · 32 keys</summary>
+  <div class="sd-galerie">
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-xl-flug.png" src="../../assets/streamdeck/deck-xl-flug-en.png" width="1200" height="699" loading="lazy"
+     alt="Stream Deck XL with 32 keys, page Flight, with example values">
+    <figcaption data-de="Stream Deck XL, 32 Tasten · Seite Flug" data-en="Stream Deck XL, 32 keys · page Flight">Stream Deck XL, 32 keys · page Flight</figcaption>
+  </figure>
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-xl-geschuetz.png" src="../../assets/streamdeck/deck-xl-geschuetz-en.png" width="1200" height="699" loading="lazy"
+     alt="Stream Deck XL with 32 keys, page Turret, with example values">
+    <figcaption data-de="Stream Deck XL, 32 Tasten · Seite Geschütz" data-en="Stream Deck XL, 32 keys · page Turret">Stream Deck XL, 32 keys · page Turret</figcaption>
+  </figure>
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-xl-telemetrie.png" src="../../assets/streamdeck/deck-xl-telemetrie-en.png" width="1200" height="699" loading="lazy"
+     alt="Stream Deck XL with 32 keys, page Telemetry, with example values">
+    <figcaption data-de="Stream Deck XL, 32 Tasten · Seite Telemetrie" data-en="Stream Deck XL, 32 keys · page Telemetry">Stream Deck XL, 32 keys · page Telemetry</figcaption>
+  </figure>
+  </div>
+</details>
+<details>
+  <summary data-de="Stream Deck Mobile (App, iPad) · 32 Tasten" data-en="Stream Deck Mobile (app, iPad) · 32 keys">Stream Deck Mobile (app, iPad) · 32 keys</summary>
+  <div class="sd-galerie">
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-mobile-flug.png" src="../../assets/streamdeck/deck-mobile-flug-en.png" width="1200" height="699" loading="lazy"
+     alt="Stream Deck Mobile (app, iPad) with 32 keys, page Flight, with example values">
+    <figcaption data-de="Stream Deck Mobile (App, iPad), 32 Tasten · Seite Flug" data-en="Stream Deck Mobile (app, iPad), 32 keys · page Flight">Stream Deck Mobile (app, iPad), 32 keys · page Flight</figcaption>
+  </figure>
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-mobile-geschuetz.png" src="../../assets/streamdeck/deck-mobile-geschuetz-en.png" width="1200" height="699" loading="lazy"
+     alt="Stream Deck Mobile (app, iPad) with 32 keys, page Turret, with example values">
+    <figcaption data-de="Stream Deck Mobile (App, iPad), 32 Tasten · Seite Geschütz" data-en="Stream Deck Mobile (app, iPad), 32 keys · page Turret">Stream Deck Mobile (app, iPad), 32 keys · page Turret</figcaption>
+  </figure>
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-mobile-telemetrie.png" src="../../assets/streamdeck/deck-mobile-telemetrie-en.png" width="1200" height="699" loading="lazy"
+     alt="Stream Deck Mobile (app, iPad) with 32 keys, page Telemetry, with example values">
+    <figcaption data-de="Stream Deck Mobile (App, iPad), 32 Tasten · Seite Telemetrie" data-en="Stream Deck Mobile (app, iPad), 32 keys · page Telemetry">Stream Deck Mobile (app, iPad), 32 keys · page Telemetry</figcaption>
+  </figure>
+  </div>
+</details>
+<details>
+  <summary data-de="Stream Deck MK.2 / Standard · 15 Tasten" data-en="Stream Deck MK.2 / Standard · 15 keys">Stream Deck MK.2 / Standard · 15 keys</summary>
+  <div class="sd-galerie">
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-mk2-flug.png" src="../../assets/streamdeck/deck-mk2-flug-en.png" width="1200" height="783" loading="lazy"
+     alt="Stream Deck MK.2 / Standard with 15 keys, page Flight, part 1, with example values">
+    <figcaption data-de="Stream Deck MK.2 / Standard, 15 Tasten · Seite Flug, Teil 1" data-en="Stream Deck MK.2 / Standard, 15 keys · page Flight, part 1">Stream Deck MK.2 / Standard, 15 keys · page Flight, part 1</figcaption>
+  </figure>
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-mk2-geschuetz.png" src="../../assets/streamdeck/deck-mk2-geschuetz-en.png" width="1200" height="783" loading="lazy"
+     alt="Stream Deck MK.2 / Standard with 15 keys, page Turret, part 1, with example values">
+    <figcaption data-de="Stream Deck MK.2 / Standard, 15 Tasten · Seite Geschütz, Teil 1" data-en="Stream Deck MK.2 / Standard, 15 keys · page Turret, part 1">Stream Deck MK.2 / Standard, 15 keys · page Turret, part 1</figcaption>
+  </figure>
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-mk2-telemetrie.png" src="../../assets/streamdeck/deck-mk2-telemetrie-en.png" width="1200" height="783" loading="lazy"
+     alt="Stream Deck MK.2 / Standard with 15 keys, page Telemetry, part 1, with example values">
+    <figcaption data-de="Stream Deck MK.2 / Standard, 15 Tasten · Seite Telemetrie, Teil 1" data-en="Stream Deck MK.2 / Standard, 15 keys · page Telemetry, part 1">Stream Deck MK.2 / Standard, 15 keys · page Telemetry, part 1</figcaption>
+  </figure>
+  </div>
+</details>
+<details>
+  <summary data-de="Stream Deck Neo · 8 Tasten" data-en="Stream Deck Neo · 8 keys">Stream Deck Neo · 8 keys</summary>
+  <div class="sd-galerie">
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-neo-flug.png" src="../../assets/streamdeck/deck-neo-flug-en.png" width="1200" height="594" loading="lazy"
+     alt="Stream Deck Neo with 8 keys, page Flight, part 1, with example values">
+    <figcaption data-de="Stream Deck Neo, 8 Tasten · Seite Flug, Teil 1" data-en="Stream Deck Neo, 8 keys · page Flight, part 1">Stream Deck Neo, 8 keys · page Flight, part 1</figcaption>
+  </figure>
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-neo-geschuetz.png" src="../../assets/streamdeck/deck-neo-geschuetz-en.png" width="1200" height="594" loading="lazy"
+     alt="Stream Deck Neo with 8 keys, page Turret, part 1, with example values">
+    <figcaption data-de="Stream Deck Neo, 8 Tasten · Seite Geschütz, Teil 1" data-en="Stream Deck Neo, 8 keys · page Turret, part 1">Stream Deck Neo, 8 keys · page Turret, part 1</figcaption>
+  </figure>
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-neo-telemetrie.png" src="../../assets/streamdeck/deck-neo-telemetrie-en.png" width="1200" height="594" loading="lazy"
+     alt="Stream Deck Neo with 8 keys, page Telemetry, part 1, with example values">
+    <figcaption data-de="Stream Deck Neo, 8 Tasten · Seite Telemetrie, Teil 1" data-en="Stream Deck Neo, 8 keys · page Telemetry, part 1">Stream Deck Neo, 8 keys · page Telemetry, part 1</figcaption>
+  </figure>
+  </div>
+</details>
+<details>
+  <summary data-de="Stream Deck Mini · 6 Tasten" data-en="Stream Deck Mini · 6 keys">Stream Deck Mini · 6 keys</summary>
+  <div class="sd-galerie">
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-mini-flug.png" src="../../assets/streamdeck/deck-mini-flug-en.png" width="1200" height="594" loading="lazy"
+     alt="Stream Deck Mini with 6 keys, page Flight, part 1, with example values">
+    <figcaption data-de="Stream Deck Mini, 6 Tasten · Seite Flug, Teil 1" data-en="Stream Deck Mini, 6 keys · page Flight, part 1">Stream Deck Mini, 6 keys · page Flight, part 1</figcaption>
+  </figure>
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-mini-geschuetz.png" src="../../assets/streamdeck/deck-mini-geschuetz-en.png" width="1200" height="594" loading="lazy"
+     alt="Stream Deck Mini with 6 keys, page Turret, part 1, with example values">
+    <figcaption data-de="Stream Deck Mini, 6 Tasten · Seite Geschütz, Teil 1" data-en="Stream Deck Mini, 6 keys · page Turret, part 1">Stream Deck Mini, 6 keys · page Turret, part 1</figcaption>
+  </figure>
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-mini-telemetrie.png" src="../../assets/streamdeck/deck-mini-telemetrie-en.png" width="1200" height="594" loading="lazy"
+     alt="Stream Deck Mini with 6 keys, page Telemetry, part 1, with example values">
+    <figcaption data-de="Stream Deck Mini, 6 Tasten · Seite Telemetrie, Teil 1" data-en="Stream Deck Mini, 6 keys · page Telemetry, part 1">Stream Deck Mini, 6 keys · page Telemetry, part 1</figcaption>
+  </figure>
+  </div>
+</details>
+<details>
+  <summary data-de="Stream Deck + XL · 36 Tasten, 6 Regler" data-en="Stream Deck + XL · 36 keys, 6 dials">Stream Deck + XL · 36 keys, 6 dials</summary>
+  <div class="sd-galerie">
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-plusxl-flug.png" src="../../assets/streamdeck/deck-plusxl-flug-en.png" width="1200" height="809" loading="lazy"
+     alt="Stream Deck + XL with 36 keys, 6 dials, page Flight, with example values">
+    <figcaption data-de="Stream Deck + XL, 36 Tasten, 6 Regler · Seite Flug" data-en="Stream Deck + XL, 36 keys, 6 dials · page Flight">Stream Deck + XL, 36 keys, 6 dials · page Flight</figcaption>
+  </figure>
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-plusxl-geschuetz.png" src="../../assets/streamdeck/deck-plusxl-geschuetz-en.png" width="1200" height="809" loading="lazy"
+     alt="Stream Deck + XL with 36 keys, 6 dials, page Turret, with example values">
+    <figcaption data-de="Stream Deck + XL, 36 Tasten, 6 Regler · Seite Geschütz" data-en="Stream Deck + XL, 36 keys, 6 dials · page Turret">Stream Deck + XL, 36 keys, 6 dials · page Turret</figcaption>
+  </figure>
+  <figure>
+    <img class="zoom" data-bild="streamdeck/deck-plusxl-telemetrie.png" src="../../assets/streamdeck/deck-plusxl-telemetrie-en.png" width="1200" height="809" loading="lazy"
+     alt="Stream Deck + XL with 36 keys, 6 dials, page Telemetry, with example values">
+    <figcaption data-de="Stream Deck + XL, 36 Tasten, 6 Regler · Seite Telemetrie" data-en="Stream Deck + XL, 36 keys, 6 dials · page Telemetry">Stream Deck + XL, 36 keys, 6 dials · page Telemetry</figcaption>
+  </figure>
+  </div>
+</details>
+</div>
+  </div>
+</section>
+
+<section id="telemetrie" class="sd-abschnitt">
+  <div class="mitte">
+<h2 data-de="Telemetrie auf dem Stream Deck" data-en="Telemetry on the Stream Deck">Telemetry on the Stream Deck</h2>
+<p data-de="Seit VerseKit 5.8.0 kennt das Stream Deck deine Spielwerte. Dafür muss die Spieltelemetrie an sein (Spiel › Spiel › „Spieltelemetrie lesen“). Alles bleibt auf deinem PC." data-en="Since VerseKit 5.8.0 the Stream Deck knows your game values. For this the game telemetry must be on (Game › Game › “Spieltelemetrie lesen”). Everything stays on your PC.">Since VerseKit 5.8.0 the Stream Deck knows your game values. For this the game telemetry must be on (Game › Game › “Spieltelemetrie lesen”). Everything stays on your PC.</p>
+<ul>
+  <li><strong data-de="Rolle:" data-en="Role:">Role:</strong><span data-de=" Das Deck folgt deiner Rolle. Als Pilot zeigt es die Seite Flug, am Geschütz oder Torpedo die Seite Geschütz. Beim Einsteigen und Aussteigen wechselt die Seite von selbst." data-en=" The deck follows your role. As pilot it shows the page Flight, at a turret or torpedo the page Turret. The page changes by itself when you board or exit."> The deck follows your role. As pilot it shows the page Flight, at a turret or torpedo the page Turret. The page changes by itself when you board or exit.</span></li>
+  <li><strong data-de="Seite Telemetrie:" data-en="Telemetry page:">Telemetry page:</strong><span data-de=" Du erreichst sie über die Seite Info. Die Tasten zeigen Werte wie Gesundheit, Sauerstoff, Hunger, Durst, Tempo und Kompass." data-en=" You reach it through the Info page. The keys show values such as health, oxygen, hunger, thirst, speed and compass."> You reach it through the Info page. The keys show values such as health, oxygen, hunger, thirst, speed and compass.</span></li>
+  <li><strong data-de="Regler zeigen Werte:" data-en="Dials show values:">Dials show values:</strong><span data-de=" Auf dem Stream Deck + XL steht der Wert auf dem Streifen über jedem Regler." data-en=" On the Stream Deck + XL the value is on the strip above each dial."> On the Stream Deck + XL the value is on the strip above each dial.</span></li>
+  <li><strong data-de="Taste Telemetriewert:" data-en="Telemetry value key:">Telemetry value key:</strong><span data-de=" Damit legst du einen Wert deiner Wahl auf eine eigene Taste." data-en=" It puts a value of your choice on a key of its own."> It puts a value of your choice on a key of its own.</span></li>
+  <li><strong data-de="Farben und Schrift:" data-en="Colours and text:">Colours and text:</strong><span data-de=" Eigene Tastenfarben (bunt, eine Farbe, je Art oder je Taste) und größere Schrift, lange Namen laufen in zwei Zeilen." data-en=" Your own key colours (colourful, one colour, per kind or per key) and larger text; long names run on two lines."> Your own key colours (colourful, one colour, per kind or per key) and larger text; long names run on two lines.</span></li>
+</ul>
+<p class="knopfreihe"><a class="knopf" href="../rundgang/"><span data-de="Telemetrie im Rundgang" data-en="Telemetry in the tour">Telemetry in the tour</span></a><a class="knopf" href="../deine-daten/#telemetrie"><span data-de="Was dabei gelesen wird" data-en="What is read for this">What is read for this</span></a></p>
+  </div>
+</section>
 
 <section id="laden" class="laden">
   <div class="mitte">
@@ -411,7 +562,7 @@
   </div>
 </footer>
 
-<script src="../../assets/seite.js?v=13"></script>
+<script src="../../assets/seite.js?v=15"></script>
 <script src="../../assets/besuch.js?v=1"></script>
 
 </body>

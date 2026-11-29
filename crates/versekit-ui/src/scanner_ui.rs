@@ -467,12 +467,18 @@ impl ScannerState {
         Some(tf("s_sg_bild_kuerzel", &[("0", Arg::from(hotkey))]))
     }
 
-    /// The place of the signature for the model of the window: the place found last, else the middle of the
-    /// frame drawn, else (`None`) the place of the model.
+    /// The place of the signature for the model of the window: the place found last where it lies in the frame
+    /// drawn (only the frame is read, a place outside it is never found again), else the middle of the frame,
+    /// else the place found last, else (`None`) the place of the model.
     fn pill_place(&self) -> Option<[i32; 4]> {
         // The size of the box of the model, per mille of its game window.
         let (pw, ph) = (PILL.2 * 1000 / GAME.2, PILL.3 * 1000 / GAME.3);
-        self.remembered.or_else(|| self.search_frame.map(|[x, y, w, h]| [x + (w - pw) / 2, y + (h - ph) / 2, pw, ph]))
+        let Some([fx, fy, fw, fh]) = self.search_frame else { return self.remembered };
+        let in_frame = |[x, y, w, h]: &[i32; 4]| {
+            let (cx, cy) = (x + w / 2, y + h / 2);
+            (fx..fx + fw).contains(&cx) && (fy..fy + fh).contains(&cy)
+        };
+        self.remembered.filter(in_frame).or(Some([fx + (fw - pw) / 2, fy + (fh - ph) / 2, pw, ph]))
     }
 
     /// The settings of the scanner as the settings file keeps them.

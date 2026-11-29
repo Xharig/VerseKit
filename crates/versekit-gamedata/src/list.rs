@@ -215,6 +215,27 @@ pub fn list_catalog_offline(paths: &Paths) -> Option<CatalogCache> {
     list_catalog_at_once(paths, archive.as_deref(), &paths.app_file(CACHE_FILE), Arc::new(Offline))
 }
 
+/// Like [`list_catalog_offline`], but never waits for the game to close: without a catalog that stands in, the
+/// archive is read only when it may be read now; else `None`. For a caller that holds a lock the window waits for
+/// (the sync of the Basetool holds the lock of the saves while it matches names against the catalog).
+pub fn list_catalog_now(paths: &Paths) -> Option<CatalogCache> {
+    let archive = paths.archive_file().map(PathBuf::from);
+    let cache = paths.app_file(CACHE_FILE);
+    let start = start_in(paths, archive.as_deref(), &cache, true, Arc::new(Offline), now());
+    if start.catalog.is_some() {
+        return start.catalog;
+    }
+    let readable = archive.as_deref().is_none_or(|archive| {
+        !archive.is_file()
+            || (versekit_core::archive_lock::may_read_archive(paths, archive)
+                && versekit_core::archive_lock::may_read_archive(versekit_core::paths::global(), archive))
+    });
+    if !readable {
+        return None;
+    }
+    list_catalog_archive(paths, archive.as_deref(), &cache, Arc::new(Offline))
+}
+
 /// [`list_catalog_offline`] with the archive, the cache file and the `supply` given.
 pub fn list_catalog_at_once(
     paths: &Paths,
@@ -2747,6 +2768,39 @@ mod tests {
         assert_eq!(taken.version, "4.10.2-live.2", "waited for the other build and took its catalog");
         assert_eq!(taken.blueprints.len(), 2);
         assert!(!catalog_behind_file(Some(&archive), &cache));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// The sync of the Basetool matches names under the lock of the saves, which the window takes too. Without a
+    /// catalog while the game runs it gets none at once, never a build that waits for the game; a catalog that
+    /// stands in is taken as before.
+    #[test]
+    fn a_caller_under_a_lock_gets_no_catalog_while_the_game_runs_and_never_waits() {
+        let dir = std::env::temp_dir().join(format!("versekit-katalog-jetzt-{}", versekit_core::testdir::run_tag()));
+        let _ = fs::remove_dir_all(&dir);
+        let game = dir.join("LIVE");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("Game.log"), "running\n").unwrap();
+        let archive = game.join(ARCHIVE_NAME);
+        fs::write(&archive, b"p4k").unwrap();
+        let (text, folder) = (dir.to_string_lossy().into_owned(), game.to_string_lossy().into_owned());
+        let vars = [
+            (versekit_core::envvars::ENV_HOME, text.as_str()),
+            (versekit_core::paths::ENV_INSTALL_DIR, folder.as_str()),
+            (versekit_core::game_start::ENV_NO_PROCESS, "1"),
+        ];
+        let paths = Paths::new(Host::new(versekit_core::pypath::Flavor::native(), &vars, &text));
+        let start = std::time::Instant::now();
+        assert!(list_catalog_now(&paths).is_none(), "no catalog, the game runs: none");
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "it waited");
+        assert!(!versekit_core::archive_lock::waiting_for("catalog"), "no reading waits");
+        let cache = paths.app_file(CACHE_FILE);
+        let lock = Path::new(&cache).parent().unwrap().join(BUILD_LOCK_FILE);
+        assert!(!lock.exists(), "a build was started while the game runs");
+        // A catalog of the same archive stands in: taken at once.
+        write_cache(&cache, &stamp_in(Some(&archive), CACHE_FORMAT), &keyed(&["Alpha"], "4.10.2-live.1"), &Map::new())
+            .unwrap();
+        assert_eq!(list_catalog_now(&paths).map(|c| c.blueprints.len()), Some(1));
         let _ = fs::remove_dir_all(dir);
     }
 

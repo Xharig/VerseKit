@@ -32,7 +32,10 @@
 //! single picture, e.g. `beziehungen`), overlay (the overlay window on made-up finds, for the website and
 //! the README, and the same window twice with the notice of an armistice zone), kartellbank (the page of the Cartel
 //! Bank on the made-up bank of the sample page), updatewartet (a check picture of an update that has waited three days, in the overlay and the
-//! bar of the main window, with the game closed and running), echt (the pages that read the game folder and the
+//! bar of the main window, with the game closed and running), kompass (a check picture of the overlay on the
+//! tab "Dashboard" with the compass band above the tabs and the rings of supplies and ranges), uebersichtsreiter
+//! (check pictures of the two tabs of the overview, cards and hidden, three cards hidden), gutgruen (a check picture
+//! of the tiles of the overview at a good, a yellow, an orange and a red level in four schemes), echt (the pages that read the game folder and the
 //! data folder, on a made-up installation in a throwaway folder, the hangar with the slots of the game data among
 //! them and `hangarwerte` with the hover of the base values of a ship; `--markt=<folder>` gives the price
 //! lists and the slot files to copy; a fourth word names a single picture), verbunden (the pages that need a connection to the
@@ -794,6 +797,111 @@ fn page_picture(dir: &str, english: bool, name: &str, key: Option<&'static str>,
     }
 }
 
+/// The two tabs of the overview on the sample page, three cards hidden, in windows 1000 and 1600 wide: the tab of the
+/// cards with the biometrics card (two cells by three) at the top left of the tiles of one cell, the same with the
+/// smallest card, then the tab "Anpassen" with the settings of the dashboard, the hidden cards and the telemetry
+/// values the preset does not show. Saved as `pruefbild-uebersicht-<width>-reiter-karten.png`,
+/// `pruefbild-uebersicht-<width>-biometrie-klein.png` and `pruefbild-uebersicht-<width>-reiter-anpassen.png` (`-en`
+/// in English).
+fn overview_tabs_pictures(dir: &str, english: bool) {
+    let end = if english { "-en" } else { "" };
+    for (width, name, card) in [
+        (1000.0, "reiter-karten", (4, 6)),
+        (1600.0, "reiter-karten", (4, 6)),
+        (1000.0, "biometrie-klein", (1, 1)),
+        (1600.0, "biometrie-klein", (1, 1)),
+    ] {
+        let mut page = SamplePage::preview();
+        page.hide_last_tiles(3);
+        page.set_biometrics_card(card.0, card.1);
+        let mut s = Shots { dir: dir.to_string(), harness: harness(page, vec2(width, 1100.0)) };
+        s.steps(12);
+        let name = format!("{width}-{name}");
+        s.snap(&format!("pruefbild-uebersicht-{name}{end}"), None);
+        if name.ends_with("reiter-karten") && width < 1100.0 {
+            let tab = versekit_core::language::t("s_ub_reiter_anpassen");
+            let at = s.first_named(&tab);
+            s.click(at.center());
+            s.steps(8);
+            s.snap(&format!("pruefbild-uebersicht-{width}-reiter-anpassen{end}"), None);
+        }
+    }
+}
+
+/// A check picture of the colours of a value on the tiles of the overview: one row per scheme (krt, kontrast, glut,
+/// original), each with thirst at a good, a yellow, an orange and a red level and the pressure at its good middle.
+/// Named `pruefbild-gut-gruen-kacheln.png`.
+fn good_green_picture(dir: &str, english: bool) {
+    use versekit_core::telemetry::catalog::{self, Reading};
+    use versekit_core::telemetry::warnings::Limits;
+    const CELL: f32 = 130.0;
+    const GAP: f32 = 8.0;
+    const LABEL: f32 = 96.0;
+    const HEAD: f32 = 26.0;
+    let schemes = ["krt", "kontrast", "glut", "original"];
+    let values = [("durst", 0.82), ("durst", 0.35), ("durst", 0.18), ("durst", 0.08), ("druck", 1.0)];
+    let size = vec2(LABEL + values.len() as f32 * (CELL + GAP) + GAP, HEAD + schemes.len() as f32 * (CELL + GAP) + GAP);
+    let mut installed = false;
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(SCALE)
+        .with_max_steps(50)
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui(move |ui| {
+            if !installed {
+                versekit_ui::install(ui.ctx());
+                installed = true;
+                ui.ctx().request_repaint();
+                return;
+            }
+            ui.painter().rect_filled(ui.max_rect(), 0.0, egui::Color32::from_rgb(0x0a, 0x10, 0x1c));
+            let stripe = Rect::from_min_size(pos2(0.0, 0.0), vec2(size.x, HEAD - 4.0));
+            ui.painter().rect_filled(stripe, 0.0, egui::Color32::from_rgb(0xb0, 0x10, 0x10));
+            ui.painter().text(
+                stripe.center(),
+                egui::Align2::CENTER_CENTER,
+                "PRÜFBILD · gut / gelb / orange / rot (Durst 82 · 35 · 18 · 8 %) · Druck 1 atm",
+                egui::FontId::proportional(13.0),
+                egui::Color32::WHITE,
+            );
+            for (row, id) in schemes.iter().enumerate() {
+                let scheme = versekit_core::theme::by_id(id).expect("scheme");
+                let top = HEAD + row as f32 * (CELL + GAP);
+                let band = Rect::from_min_size(pos2(0.0, top - GAP / 2.0), vec2(size.x, CELL + GAP));
+                ui.painter().rect_filled(band, 0.0, versekit_ui::color(scheme.bg));
+                ui.painter().text(
+                    pos2(GAP, top + CELL / 2.0),
+                    egui::Align2::LEFT_CENTER,
+                    *id,
+                    egui::FontId::proportional(15.0),
+                    versekit_ui::color(scheme.fg),
+                );
+                for (column, (key, value)) in values.iter().enumerate() {
+                    let entry = catalog::entry(key).expect("value of the catalogue");
+                    let at = Rect::from_min_size(pos2(LABEL + column as f32 * (CELL + GAP), top), vec2(CELL, CELL));
+                    ui.painter().rect_filled(at, 8.0, versekit_ui::color(scheme.surface));
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at.shrink(6.0)));
+                    versekit_ui::telemetry_board::reading_tile(&mut child, scheme, entry, Some(Reading::Number(*value)), &Limits::default());
+                }
+            }
+        });
+    harness.run_steps(12);
+    harness.remove_cursor();
+    harness.run_steps(3);
+    let image = (0..5)
+        .find_map(|_| {
+            harness.render().ok().or_else(|| {
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                None
+            })
+        })
+        .expect("render");
+    let file = format!("{dir}/pruefbild-gut-gruen-kacheln{}.png", if english { "-en" } else { "" });
+    image.save(&file).expect("Bild speichern");
+    println!("gespeichert: {file}");
+}
+
 /// The notice of an armistice zone in the overlay: two windows side by side on a plain dark ground, the left one
 /// after leaving a zone, the right one after entering one, each with a find above the notice. Named
 /// `screenshot-overlay-schutzzone.png`, in English `screenshot-overlay-schutzzone-en.png`.
@@ -865,6 +973,14 @@ fn zone_picture(dir: &str, english: bool) {
                     drag_under_buttons: false,
                     hangar: None,
                     hints_outside: false,
+                cooldowns: &[],
+                parts: versekit_ui::overlay::Parts::CLASSIC,
+                tabs: None,
+                tab: versekit_ui::overlay::Pane::Blueprints,
+                dashboard: None,
+                telemetry: None,
+                compass: None,
+                compass_inside: false,
                 };
                 let at = Rect::from_min_size(pos2(MARGIN + column * (width + MARGIN), MARGIN), vec2(width, HEIGHT));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
@@ -1097,15 +1213,29 @@ fn scheme_pictures(dir: &str, english: bool) {
     }
 }
 
+/// The check picture of the helmet reminder: the tabbed overlay draws the line of the helmet below the warning of the
+/// telemetry.
+static HELMET_PICTURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The picture of the overlay: the real window (`overlay::show`) open on made-up finds, running contracts and the
 /// status line, drawn at twice the size on a plain dark ground. Named as the website takes it:
 /// `screenshot-overlay.png`, in English `screenshot-overlay-en.png`.
 fn overlay_picture(dir: &str, english: bool) {
+    overlay_picture_as(dir, english, false, false);
+    overlay_picture_as(dir, english, true, false);
+}
+
+/// The overlay window; `tabbed` draws it with the tabs on the tab "Dashboard", a warning of the telemetry above the
+/// tabs and the small tiles of the sample values; `compass` (a check picture) adds the compass band above the tabs
+/// and tiles of the ranges and of the compass.
+fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
+    use versekit_core::telemetry::catalog::{self, Reading};
+    use versekit_core::telemetry::{look, warnings::Limits};
     use versekit_core::blueprints::kind_readable;
     use versekit_core::language::{Arg, Phrase, t, tf};
     use versekit_core::live_contracts::Line as ContractLine;
     use versekit_core::overlay::{BarSide, DEFAULT_WIDTH, Message, Row, Rows, Shown};
-    use versekit_ui::overlay::{self, Action, Extra, Tone, View};
+    use versekit_ui::overlay::{self, Action, Extra, Pane, Tone, View};
     // Ground around the window, in points: the corner marks of the window stand on it.
     const MARGIN: f32 = 12.0;
     // The window as tall as its content needs.
@@ -1164,7 +1294,42 @@ fn overlay_picture(dir: &str, english: bool) {
     .map(|(icon, hint, tone)| Extra { action: Action::Extra(icon), icon, meaning: t(hint), id: icon, tone })
     .collect();
     let width = DEFAULT_WIDTH as f32;
-    let size = vec2(width + 2.0 * MARGIN, HEIGHT + 2.0 * MARGIN);
+    let height = if compass { HEIGHT + 200.0 } else if tabbed { HEIGHT + 60.0 } else { HEIGHT };
+    let size = vec2(width + 2.0 * MARGIN, height + 2.0 * MARGIN);
+    let tabs = [Pane::Blueprints, Pane::Contracts, Pane::Dashboard, Pane::Logs, Pane::Other];
+    // A tile as the overlay reads it: the value written short, the ring in the colour of its level or its scale.
+    let tile = |key: &str, value: f64| {
+        let entry = catalog::entry(key).expect("value of the catalogue");
+        let reading = Reading::Number(value);
+        overlay::DashTile {
+            icon: catalog::icon(entry),
+            name: entry.name(),
+            value: catalog::short_in(versekit_core::language::current(), entry, &reading),
+            gauge: look::gauge(entry, &reading, &Limits::default()),
+        }
+    };
+    let balance = overlay::DashTile { icon: "wallet", name: t("tm_w_konto"), value: "1,28M".into(), gauge: None };
+    let mut tiles = vec![tile("gesundheit", 0.86), tile("durst", 0.18), tile("hunger", 0.58), tile("sauerstoff", 0.94)];
+    if compass {
+        tiles.extend([tile("gesundheit", 0.25), tile("durst", 0.07), tile("druck", 1.0), tile("schwerkraft", 0.3)]);
+        tiles.extend([tile("koerpertemperatur", 36.8), tile("aussentemperatur", -60.0), tile("kompass", 332.1)]);
+    }
+    tiles.push(balance);
+    let board = overlay::Dashboard {
+        presets: vec![(0, t("tm_preset_generell")), (1, t("tm_preset_flug"))],
+        chosen: 0,
+        tiles,
+        waiting: None,
+        names: true,
+    };
+    let mut alarms =
+        vec![overlay::Alarm { icon: "glass-water", text: tf("ov_warn_durst", &[("0", Arg::from("18 %"))]), severe: false }];
+    let helmet = HELMET_PICTURE.load(std::sync::atomic::Ordering::Relaxed);
+    if helmet {
+        let text = versekit_core::helmet::text_in(versekit_core::language::current());
+        alarms.push(overlay::Alarm { icon: versekit_core::helmet::ICON, text, severe: false });
+    }
+    let lines = overlay::TelemetryLines { balance: None, alarms };
     let mut installed = false;
     let mut harness = Harness::builder()
         .with_size(size)
@@ -1209,8 +1374,30 @@ fn overlay_picture(dir: &str, english: bool) {
                 drag_under_buttons: false,
                 hangar: None,
                 hints_outside: false,
+                cooldowns: &[],
+                parts: versekit_ui::overlay::Parts::CLASSIC,
+                tabs: None,
+                tab: versekit_ui::overlay::Pane::Blueprints,
+                dashboard: None,
+                telemetry: None,
+                compass: None,
+                compass_inside: false,
             };
-            let at = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(width, HEIGHT));
+            let view = if tabbed {
+                View {
+                    tabs: Some(&tabs),
+                    tab: Pane::Dashboard,
+                    parts: overlay::Parts::only(Pane::Dashboard),
+                    dashboard: Some(&board),
+                    telemetry: Some(&lines),
+                    compass: compass.then_some(332.1),
+                    compass_inside: compass,
+                    ..view
+                }
+            } else {
+                view
+            };
+            let at = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(width, height));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
             child.set_clip_rect(at);
             overlay::show(&mut child, &view);
@@ -1226,7 +1413,18 @@ fn overlay_picture(dir: &str, english: bool) {
             })
         })
         .expect("render");
-    let file = format!("{dir}/screenshot-overlay{}.png", if english { "-en" } else { "" });
+    let file = format!(
+        "{dir}/{}{}{}.png",
+        if helmet {
+            "pruefbild-overlay-helm"
+        } else if compass {
+            "pruefbild-overlay-kompass"
+        } else {
+            "screenshot-overlay"
+        },
+        if tabbed && !compass { "-dashboard" } else { "" },
+        if english { "-en" } else { "" }
+    );
     image.save(&file).expect("Bild speichern");
     println!("gespeichert: {file}");
 }
@@ -1306,6 +1504,14 @@ fn update_waiting_picture(dir: &str, english: bool) {
                     drag_under_buttons: false,
                     hangar: None,
                     hints_outside: false,
+                cooldowns: &[],
+                parts: versekit_ui::overlay::Parts::CLASSIC,
+                tabs: None,
+                tab: versekit_ui::overlay::Pane::Blueprints,
+                dashboard: None,
+                telemetry: None,
+                compass: None,
+                compass_inside: false,
                 };
                 let at = Rect::from_min_size(
                     pos2(MARGIN + column * (width + MARGIN), 28.0 + MARGIN),
@@ -1491,6 +1697,14 @@ fn contracts_picture(dir: &str, english: bool, all_open: bool) {
                 drag_under_buttons: false,
                 hangar: None,
                 hints_outside: false,
+                cooldowns: &[],
+                parts: versekit_ui::overlay::Parts::CLASSIC,
+                tabs: None,
+                tab: versekit_ui::overlay::Pane::Blueprints,
+                dashboard: None,
+                telemetry: None,
+                compass: None,
+                compass_inside: false,
             };
             let at = Rect::from_min_size(
                 pos2(window.x as f32 / zoom, window.y as f32 / zoom),
@@ -1614,8 +1828,29 @@ fn main() {
         return;
     }
 
+    if what == "helm" {
+        HELMET_PICTURE.store(true, std::sync::atomic::Ordering::Relaxed);
+        overlay_picture_as(&dir, english, true, false);
+        return;
+    }
+
+    if what == "kompass" {
+        overlay_picture_as(&dir, english, true, true);
+        return;
+    }
+
     if what == "updatewartet" {
         update_waiting_picture(&dir, english);
+        return;
+    }
+
+    if what == "uebersichtsreiter" {
+        overview_tabs_pictures(&dir, english);
+        return;
+    }
+
+    if what == "gutgruen" {
+        good_green_picture(&dir, english);
         return;
     }
 

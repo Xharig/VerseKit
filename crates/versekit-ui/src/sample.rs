@@ -78,6 +78,8 @@ pub(crate) mod glance_tiles;
 mod layout_probe;
 #[cfg(test)]
 mod overview_clip;
+#[cfg(test)]
+mod overview_hidden;
 mod page_glance;
 mod preview;
 #[cfg(test)]
@@ -416,6 +418,8 @@ pub struct SamplePage {
     craft_farm: bool,
     /// The page "Bergbau" shows the table of the refineries, not the mining.
     mining_refineries: bool,
+    /// The overview shows its tab "Anpassen" (the settings of the dashboard, the hidden cards and values), not the cards.
+    overview_customize: bool,
     /// The page id the usage counters last saw, to count a switch of the view of a page.
     view_counted: Option<&'static str>,
     /// The own ships and the hangar delivery from the browser extension.
@@ -446,6 +450,8 @@ pub struct SamplePage {
     /// The cycle of the Executive Hangar and the self timers of the Contested Zones.
     contested: contested_page::ContestedState,
     server_status: crate::serverstatus_page::ServerStatusState,
+    /// The values of the game telemetry on the overview.
+    telemetry: crate::telemetry_board::TelemetryBoard,
     patch_changes: crate::patch_changes_page::PatchChangesState,
     /// The handle search with the list of the handles and organizations marked.
     handles: crate::handle_page::HandlePageState,
@@ -707,8 +713,18 @@ pub struct SamplePage {
     overlay_events: versekit_core::overlay::Events,
     /// What the open overlay shows besides its rows (server, place, contracts, update), all on by default.
     overlay_sections: versekit_core::overlay::Sections,
+    /// The overlay shows its parts as tabs, the dashboard of the game telemetry, and the compass band.
+    overlay_tabs: bool,
+    overlay_dashboard: bool,
+    overlay_compass: bool,
+    /// The small tiles of the dashboard name their value.
+    overlay_tile_names: bool,
     /// The most contracts the game allows at a time, for the head of the bar in the overlay (`3/10`).
     overlay_contracts_max: i64,
+    /// The thresholds of the warnings from the game telemetry and the sound of the health warning.
+    overlay_warnings: versekit_core::telemetry::warnings::Limits,
+    /// The reminder to put the helmet back on.
+    overlay_helmet: versekit_core::helmet::Reminder,
     /// The frame rates beside the shard in the overlay (read from the picture of the game, off by default).
     overlay_fps: bool,
     /// The frame rate of the server and the players from the same picture, each on its own switch.
@@ -1533,6 +1549,7 @@ impl SamplePage {
             list_scans: false,
             craft_farm: false,
             mining_refineries: false,
+            overview_customize: false,
             view_counted: None,
             hangar: hangar_page::HangarState::default(),
             game_texts: game_texts_page::GameTextsState::default(),
@@ -1548,6 +1565,7 @@ impl SamplePage {
             close_writes: crate::close_writes::SignedUp::default(),
             contested: contested_page::ContestedState::sample(versekit_core::contested::now(), 2_500),
             server_status: crate::serverstatus_page::ServerStatusState::sample(versekit_core::contested::now()),
+            telemetry: crate::telemetry_board::TelemetryBoard::sample(),
             patch_changes: crate::patch_changes_page::PatchChangesState::sample(),
             handles: crate::handle_page::HandlePageState::sample(versekit_core::contested::now()),
             contract_finder: crate::contract_finder_page::ContractFinderState::sample(),
@@ -1712,7 +1730,13 @@ impl SamplePage {
             overlay_seconds: 6,
             overlay_events: versekit_core::overlay::Events::default(),
             overlay_sections: versekit_core::overlay::Sections::default(),
+            overlay_tabs: false,
+            overlay_dashboard: false,
+            overlay_compass: false,
+            overlay_tile_names: true,
             overlay_contracts_max: versekit_core::overlay::CONTRACTS_MAX_DEFAULT,
+            overlay_warnings: versekit_core::telemetry::warnings::Limits::default(),
+            overlay_helmet: versekit_core::helmet::Reminder::default(),
             overlay_fps: false,
             overlay_server_fps: false,
             overlay_players: false,
@@ -1757,6 +1781,29 @@ impl SamplePage {
     /// maximize and close, a place to drag the window by) and the edges resize it.
     pub fn use_own_frame(&mut self, on: bool) {
         self.own_frame = on;
+    }
+
+    /// Gives the biometrics card of the overview `across` and `down` halves of a cell, for the pictures.
+    pub fn set_biometrics_card(&mut self, across: u8, down: u8) {
+        self.telemetry.card.width_halves = across;
+        self.telemetry.card.height_halves = down;
+    }
+
+    /// Gives every tile of the first preset of the telemetry `cells` across and down, for the pictures.
+    pub fn set_telemetry_tiles(&mut self, cells: (u8, u8)) {
+        if let Some(preset) = self.telemetry.board.presets.first_mut() {
+            preset.tiles.iter_mut().for_each(|tile| tile.cells = cells);
+        }
+    }
+
+    /// Hides the last `count` cards of the overview that are not pinned pages, for the pictures; how many it hid.
+    pub fn hide_last_tiles(&mut self, count: usize) -> usize {
+        let mut hid = 0;
+        for tile in self.tiles.iter_mut().rev().filter(|tile| !tile.pinned && !tile.hidden).take(count) {
+            tile.hidden = true;
+            hid += 1;
+        }
+        hid
     }
 
     /// Opens the tab `tab` of the mining page (0 mining, 1 equipment, 2 signature scanner), for the pictures.
@@ -2066,7 +2113,12 @@ impl SamplePage {
         let (popup, seconds) = (&mut self.overlay_popup, &mut self.overlay_seconds);
         let events = &mut self.overlay_events;
         let sections = &mut self.overlay_sections;
+        let (overlay_tabs, overlay_dashboard) = (&mut self.overlay_tabs, &mut self.overlay_dashboard);
+        let overlay_compass = &mut self.overlay_compass;
+        let overlay_tile_names = &mut self.overlay_tile_names;
         let contracts_max = &mut self.overlay_contracts_max;
+        let warnings = &mut self.overlay_warnings;
+        let helmet = &mut self.overlay_helmet;
         let fps = &mut self.overlay_fps;
         let server_fps = &mut self.overlay_server_fps;
         let players = &mut self.overlay_players;
@@ -2466,6 +2518,51 @@ impl SamplePage {
                         let id = "auftraege-hoechstzahl";
                         widgets::number_field(row, scheme, id, contracts_max, range.0..=range.1, "");
                     });
+                } else if g == 5 && r > versekit_core::overlay::Section::ALL.len() + 4 {
+                    // The thresholds of the warnings and the sound of the health warning, after the compass.
+                    settings::setting_row(ui, scheme, &name, hint, false, |row| {
+                        let at = r - versekit_core::overlay::Section::ALL.len() - 5;
+                        match at {
+                            0 => {
+                                let range = versekit_core::telemetry::warnings::NEEDS_RANGE;
+                                let value = &mut warnings.needs_below;
+                                settings::slider_with_value(row, scheme, &name, value, range, false, |n| format!("{n} %"));
+                            }
+                            1 => {
+                                let range = versekit_core::telemetry::warnings::HEALTH_RANGE;
+                                let value = &mut warnings.health_below;
+                                settings::slider_with_value(row, scheme, &name, value, range, false, |n| format!("{n} %"));
+                            }
+                            2 => {
+                                row.add(widgets::Toggle::new(&mut warnings.health_sound, scheme));
+                            }
+                            // The helmet reminder: on, after how many seconds, with a sound.
+                            3 => {
+                                row.add(widgets::Toggle::new(&mut helmet.on, scheme));
+                            }
+                            4 => {
+                                let range = versekit_core::helmet::AFTER_RANGE;
+                                let value = &mut helmet.after;
+                                settings::slider_with_value(row, scheme, &name, value, range, false, |n| format!("{n} s"));
+                            }
+                            _ => {
+                                row.add(widgets::Toggle::new(&mut helmet.sound, scheme));
+                            }
+                        }
+                    });
+                } else if g == 5 && r > versekit_core::overlay::Section::ALL.len() {
+                    // The tabs of the overlay, its dashboard, the names on its tiles (on from the start), then the
+                    // compass; the others off until the player switches them on.
+                    settings::setting_row(ui, scheme, &name, hint, false, |row| {
+                        let after = r - versekit_core::overlay::Section::ALL.len();
+                        let on = match after {
+                            1 => &mut *overlay_tabs,
+                            2 => &mut *overlay_dashboard,
+                            3 => &mut *overlay_tile_names,
+                            _ => &mut *overlay_compass,
+                        };
+                        row.add(widgets::Toggle::new(on, scheme));
+                    });
                 } else if g == 5 {
                     // What the open overlay shows: one switch each.
                     settings::setting_row(ui, scheme, &name, hint, false, |row| {
@@ -2676,7 +2773,8 @@ impl SamplePage {
     }
 
     /// The row of tabs of a page that has views: the blueprint list (list, progress), the crafting page
-    /// (crafting, what to farm) and the mining page (mining, refineries). Other pages have none.
+    /// (crafting, what to farm), the mining page (mining, refineries) and the overview (cards, customize). Other pages
+    /// have none.
     fn page_tabs(&mut self, ui: &mut egui::Ui, scheme: &Scheme) {
         if self.page == "hf_liste" {
             self.list_tabs(ui, scheme);
@@ -2686,6 +2784,7 @@ impl SamplePage {
             "hf_liste" => (["hf_liste", "hf_fortschritt"], &mut self.list_progress),
             "hf_herstellung" => (["hf_herstellung", "hf_farmliste"], &mut self.craft_farm),
             "hf_bergbau" => (["hf_bergbau", "hf_raffinerien"], &mut self.mining_refineries),
+            "" => (["hf_uebersicht", "s_ub_reiter_anpassen"], &mut self.overview_customize),
             _ => return,
         };
         let names = words.map(t);
@@ -2694,6 +2793,30 @@ impl SamplePage {
             *chosen = index == 1;
         }
         ui.add_space(GAP);
+    }
+
+    /// The tab "Anpassen" of the overview: the settings of the dashboard while the telemetry comes, then the hidden
+    /// cards and the telemetry values the chosen preset does not show, each a button that brings it back; one
+    /// sentence when nothing is hidden.
+    fn customize_tab(&mut self, ui: &mut egui::Ui, scheme: &Scheme) {
+        // No board is drawn on this tab: nothing of it can stick out.
+        self.tile_overflow = 0.0;
+        self.telemetry.show_settings(ui, scheme);
+        let cards = self.tiles.iter().any(|tile| tile.hidden);
+        let values = self.telemetry.hides_values(ui.ctx());
+        if !cards && !values {
+            widgets::hint(ui, scheme, &t("s_ub_nichts"));
+            return;
+        }
+        ui.label(RichText::new(t("s_ub_klick")).color(color(scheme.sub)));
+        ui.add_space(GAP);
+        if cards {
+            settings::setting_group(ui, scheme, &t("s_ub_karten"));
+            let title = |key: &str| tile_of(key).1;
+            tiles::hidden_row(ui, scheme, &mut self.tiles, None, &title);
+            ui.add_space(GAP);
+        }
+        self.telemetry.show_hidden(ui, scheme);
     }
 
     /// The tabs of the blueprint list: list, progress and scans; the scans tab names how many questions are open.
@@ -2715,6 +2838,14 @@ impl SamplePage {
         self.mining.jump_to(name);
         self.mining_refineries = false;
         ("hf_bergbau".to_string(), "hf_gruppe_abbau")
+    }
+
+    /// Sets the handle search to `handle` and starts the search, in the tab of the search; the page and its group to
+    /// jump to.
+    fn search_handle(&mut self, ctx: &egui::Context, handle: &str) -> (String, &'static str) {
+        self.handles.tab = crate::handle_page::Tab::Search;
+        self.handles.search.search(ctx, handle, false);
+        ("hf_handlesuche".to_string(), group_of("hf_handlesuche").unwrap_or(""))
     }
 
     /// Which pages show their second view.
@@ -3120,6 +3251,7 @@ impl SamplePage {
         page.memo_page = notes_page::NotesState::with_files(&paths);
         page.contested = contested_page::ContestedState::with_files(&paths);
         page.server_status = crate::serverstatus_page::ServerStatusState::with_files(&paths);
+        page.telemetry = crate::telemetry_board::TelemetryBoard::with_files(&paths);
         page.patch_changes = crate::patch_changes_page::PatchChangesState::with_files(&paths);
         page.handles = crate::handle_page::HandlePageState::with_files(&paths);
         page.contract_finder = crate::contract_finder_page::ContractFinderState::with_files(&paths);
@@ -3431,7 +3563,13 @@ impl SamplePage {
         self.overlay_seconds = paths.setting_int("popup_sekunden", 6, Some(2), Some(60));
         self.overlay_events = versekit_core::overlay::Events::read(paths);
         self.overlay_sections = versekit_core::overlay::Sections::read(paths);
+        self.overlay_tabs = paths.setting_bool(versekit_core::overlay_tabs::keys::TABS, false);
+        self.overlay_dashboard = paths.setting_bool(versekit_core::overlay_tabs::keys::DASHBOARD, false);
+        self.overlay_compass = paths.setting_bool(versekit_core::overlay_tabs::keys::COMPASS, false);
+        self.overlay_tile_names = paths.setting_bool(versekit_core::overlay_tabs::keys::TILE_NAMES, true);
         self.overlay_contracts_max = versekit_core::overlay::Settings::read(paths).contracts_max;
+        self.overlay_warnings = versekit_core::telemetry::warnings::Limits::read(paths);
+        self.overlay_helmet = versekit_core::helmet::Reminder::read(paths);
         self.overlay_fps = paths.setting_bool(versekit_core::overlay::keys::FPS_LINE, false);
         // Read like the overlay reads them: without their own key they follow the frame rates.
         let overlay = versekit_core::overlay::Settings::read(paths);
@@ -3547,7 +3685,8 @@ impl SamplePage {
         self.list_progress = paths.setting(LIST_VIEW_SETTING).as_deref() == Some(PROGRESS_VIEW);
         self.craft_farm = paths.setting(CRAFT_VIEW_SETTING).as_deref() == Some(FARM_VIEW);
         self.mining_refineries = paths.setting(MINING_VIEW_SETTING).as_deref() == Some(REFINERY_VIEW);
-        self.window = WindowPlace::from_settings(paths);
+        self.overview_customize = paths.setting(OVERVIEW_VIEW_SETTING).as_deref() == Some(CUSTOMIZE_VIEW);
+        self.window =WindowPlace::from_settings(paths);
         // The game folder as set, or as found; a game folder given from outside wins over the
         // setting. The other channels follow below.
         let live = paths
@@ -3631,6 +3770,7 @@ impl SamplePage {
             (LIST_VIEW_SETTING, Value::str(if self.list_progress { PROGRESS_VIEW } else { "liste" })),
             (CRAFT_VIEW_SETTING, Value::str(if self.craft_farm { FARM_VIEW } else { "herstellung" })),
             (MINING_VIEW_SETTING, Value::str(if self.mining_refineries { REFINERY_VIEW } else { "bergbau" })),
+            (OVERVIEW_VIEW_SETTING, Value::str(if self.overview_customize { CUSTOMIZE_VIEW } else { "uebersicht" })),
             ("spiel_ordner", Value::str(&self.live_folder_saved)),
             (versekit_core::paths::SETTING_CHANNEL_FOLDERS, Value::Object(self.channels_saved.clone())),
         ]);
@@ -3641,6 +3781,20 @@ impl SamplePage {
             versekit_core::overlay::Section::ALL.map(|s| (s.key(), Value::Bool(self.overlay_sections.contains(s)))),
         );
         values.push((versekit_core::overlay::keys::CONTRACTS_MAX, Value::int(self.overlay_contracts_max)));
+        {
+            use versekit_core::telemetry::warnings::keys as warning;
+            values.push((warning::NEEDS_BELOW, Value::int(self.overlay_warnings.needs_below)));
+            values.push((warning::HEALTH_BELOW, Value::int(self.overlay_warnings.health_below)));
+            values.push((warning::HEALTH_SOUND, Value::Bool(self.overlay_warnings.health_sound)));
+            use versekit_core::helmet::keys as helmet;
+            values.push((helmet::ON, Value::Bool(self.overlay_helmet.on)));
+            values.push((helmet::AFTER, Value::int(self.overlay_helmet.after)));
+            values.push((helmet::SOUND, Value::Bool(self.overlay_helmet.sound)));
+        }
+        values.push((versekit_core::overlay_tabs::keys::TABS, Value::Bool(self.overlay_tabs)));
+        values.push((versekit_core::overlay_tabs::keys::DASHBOARD, Value::Bool(self.overlay_dashboard)));
+        values.push((versekit_core::overlay_tabs::keys::COMPASS, Value::Bool(self.overlay_compass)));
+        values.push((versekit_core::overlay_tabs::keys::TILE_NAMES, Value::Bool(self.overlay_tile_names)));
         values.push((versekit_core::overlay::keys::FPS_LINE, Value::Bool(self.overlay_fps)));
         values.push((versekit_core::overlay::keys::SERVER_FPS, Value::Bool(self.overlay_server_fps)));
         values.push((versekit_core::overlay::keys::PLAYERS, Value::Bool(self.overlay_players)));
@@ -3707,6 +3861,7 @@ impl SamplePage {
         values.extend(self.selling.setting_values());
         values.extend(self.org_stock.setting_values());
         values.extend(self.contested.setting_values());
+        values.extend(self.telemetry.setting_values());
         values.extend(self.mining.scanner.setting_values());
         values.extend(self.start_page_values());
         // ⚠ Leaving the stage „Betatester“ deletes the code. While it is on, the code is not in this list: the page
@@ -5052,7 +5207,7 @@ impl SamplePage {
                 grafik_page::show_head(&mut page, scheme, &mut self.grafik, &store.paths);
             }
             // The overview: how the tiles are handled stays above them, only the tiles scroll.
-            if self.page.is_empty() {
+            if self.page.is_empty() && !self.overview_customize {
                 page.label(RichText::new(t("s_ke_hinweis")).color(color(scheme.sub)));
             }
             // The page Achsen & Kurven keeps its foot ("write", "discard") below the scrolling area, always in reach.
@@ -5148,13 +5303,15 @@ impl SamplePage {
                     name if self.real() && blueprints_missing && ["hf_liste", "hf_fortschritt"].contains(&name) => {
                         not_yet(page, scheme);
                     }
+                    "" if self.overview_customize => self.customize_tab(page, scheme),
                     "" => {
                         // The overview: tiles the user arranges. The open button opens the
-                        // page and folds its group, so only that page shows in it.
+                        // page and folds its group, so only that page shows in it. What is hidden stands on the tab
+                        // of the hidden, not below the tiles (an empty label).
                         let loosen = t("k_nadel_loesen");
                         let (swap, size, hide, hidden) =
-                            (t("s_ke_tausch"), t("s_ke_ecke"), t("s_ke_ausblenden"), t("s_ke_ausgeblendet"));
-                        let keys = t("s_kt_tasten");
+                            (t("s_ke_tausch"), t("s_ke_ecke"), t("s_ke_ausblenden"), String::new());
+                        let keys = t("s_kt_tasten_reiter");
                         let sizes = ["s_ke_klein", "s_ke_breit", "s_ke_hoch", "s_ke_gross"].map(t);
                         let tile_texts = tiles::TileTexts {
                             unpin: &loosen,
@@ -5165,11 +5322,15 @@ impl SamplePage {
                             hidden: &hidden,
                             keys: &keys,
                         };
+                        // The presets of the game telemetry as tabs at the top, only while the game serves it.
+                        self.telemetry.show_tabs(page, scheme);
                         // How the update stands: the running version, and the newer one when there is one.
                         if self.update_card(page, scheme) {
                             jump = Some(("hf_ueber".to_string(), "hf_gruppe_info"));
                         }
                         page.add_space(GAP);
+                        // The game telemetry: tabs of presets and their values, only while the game serves it.
+                        self.telemetry.show(page, scheme, &tile_texts);
                         let real = self.overview.clone();
                         // A running refinery job counts its time down every second.
                         if real.as_ref().is_some_and(|o| o.ticking || o.hangar_ticking) {
@@ -6360,6 +6521,10 @@ impl SamplePage {
                         if self.stats.take_finance_jump() {
                             jump = Some(("hf_finanzen".to_string(), "hf_gruppe_handel"));
                         }
+                        // A click on the name of who destroyed a ship: the handle search with the name, searching.
+                        if let Some(handle) = self.stats.take_handle_jump() {
+                            jump = Some(self.search_handle(page.ctx(), &handle));
+                        }
                     }
                     name if self.extension.as_ref().is_some_and(|slot| slot.has(name)) => {
                         let context = extension::Ctx {
@@ -7006,6 +7171,7 @@ const PAGE_SETTINGS: [(&str, Groups); 8] = [
                     ("s_ov_bei_raffinerie", "s_ov_bei_raffinerie_h", &[]),
                     ("s_ov_bei_werkbank", "s_ov_bei_werkbank_h", &[]),
                     ("s_ov_bei_katalog", "s_ov_bei_katalog_h", &[]),
+                    ("s_ov_bei_warnung", "s_ov_bei_warnung_h", &[]),
                 ],
             ),
             // What the open overlay shows besides its rows, one switch each (the order of
@@ -7021,8 +7187,25 @@ const PAGE_SETTINGS: [(&str, Groups); 8] = [
                     ("s_ov_zeige_update", "s_ov_zeige_update_h", &[]),
                     ("s_ov_zeige_schutzzone", "s_ov_zeige_schutzzone_h", &[]),
                     ("s_ov_zeige_kartellbank", "s_ov_zeige_kartellbank_h", &[]),
+                    ("s_ov_zeige_wartezeiten", "s_ov_zeige_wartezeiten_h", &[]),
+                    ("s_ov_zeige_kontostand", "s_ov_zeige_kontostand_h", &[]),
+                    ("s_ov_zeige_hunger_durst", "s_ov_zeige_hunger_durst_h", &[]),
+                    ("s_ov_zeige_gesundheit", "s_ov_zeige_gesundheit_h", &[]),
                     // After the switches: the most contracts for the count in the head of the bar.
                     ("s_ov_auftraege_max", "s_ov_auftraege_max_h", &[]),
+                    // Then the tabs of the overlay and the dashboard of the game telemetry.
+                    ("s_ov_reiter", "s_ov_reiter_h", &[]),
+                    ("s_ov_zeige_dashboard", "s_ov_zeige_dashboard_h", &[]),
+                    ("s_ov_dashboard_namen", "s_ov_dashboard_namen_h", &[]),
+                    ("s_ov_zeige_kompass", "s_ov_zeige_kompass_h", &[]),
+                    // Last: the thresholds of the two warnings and the sound of the health warning.
+                    ("s_ov_schwelle_hunger_durst", "s_ov_schwelle_hunger_durst_h", &[]),
+                    ("s_ov_schwelle_gesundheit", "s_ov_schwelle_gesundheit_h", &[]),
+                    ("s_ov_ton_gesundheit", "s_ov_ton_gesundheit_h", &[]),
+                    // The helmet reminder from the Game.log.
+                    ("s_ov_helm", "s_ov_helm_h", &[]),
+                    ("s_ov_helm_nach", "s_ov_helm_nach_h", &[]),
+                    ("s_ov_helm_ton", "s_ov_helm_ton_h", &[]),
                 ],
             ),
             // The info bar: a small window of its own over the game, with what it shows (the frame rates too).
@@ -7057,6 +7240,7 @@ const PAGE_SETTINGS: [(&str, Groups); 8] = [
                     ("s_ton_lager_eigen", "s_ton_lager_eigen_h", &["s_ton_anhoeren"]),
                     ("s_ton_lager_einheit", "s_ton_lager_einheit_h", &["s_ton_anhoeren"]),
                     ("s_ton_gezaehlt", "s_ton_gezaehlt_h", &["s_ton_anhoeren"]),
+                    ("s_ton_warnung", "s_ton_warnung_h", &["s_ton_anhoeren"]),
                 ],
             ),
             // The window of the signature scanner, the part for mining, after the overlay itself.
@@ -8007,7 +8191,7 @@ fn is_section_hit(page: &str, setting: &str) -> bool {
 
 /// Settings a page draws from a module of its own, not from [`PAGE_SETTINGS`], that the menu filter finds on real
 /// data (only there they stand): (page, text key of the name, of the hint, of more words that find it; empty: none).
-const MODULE_SETTINGS: [(&str, &str, &str, &str); 21] = [
+const MODULE_SETTINGS: [(&str, &str, &str, &str); 22] = [
     // The settings of the handle search, on its page and in the card of the info bar of the overlay page.
     ("hf_overlay", "s_hq_einst_tage", "s_hq_einst_tage_h", ""),
     ("hf_overlay", "s_hq_einst_aff", "s_hq_einst_aff_h", ""),
@@ -8030,6 +8214,7 @@ const MODULE_SETTINGS: [(&str, &str, &str, &str); 21] = [
     ("hf_spiel", "aafk_taste", "aafk_taste_eigene", ""),
     ("hf_spiel", "aafk_kuerzel", "aafk_kuerzel_h", ""),
     ("hf_spiel", "aafk_makro", "aafk_makro_h", ""),
+    ("hf_spiel", "s_sp_telemetrie", "s_sp_telemetrie_h", ""),
 ];
 
 /// Rows of [`PAGE_SETTINGS`] the real page shows only now and then, not as a setting: the menu filter does not
@@ -8163,6 +8348,9 @@ fn usage_page_id(key: &str) -> Option<&'static str> {
 const LIST_VIEW_SETTING: &str = "bauplaene_ansicht";
 const CRAFT_VIEW_SETTING: &str = "herstellung_ansicht";
 const MINING_VIEW_SETTING: &str = "bergbau_ansicht";
+/// The tab the overview was left in, and the word of its tab "Anpassen".
+const OVERVIEW_VIEW_SETTING: &str = "uebersicht_ansicht";
+const CUSTOMIZE_VIEW: &str = "anpassen";
 const PROGRESS_VIEW: &str = "fortschritt";
 const FARM_VIEW: &str = "farmliste";
 const REFINERY_VIEW: &str = "raffinerien";

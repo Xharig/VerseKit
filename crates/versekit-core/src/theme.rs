@@ -103,7 +103,51 @@ impl Color {
         let (a, b) = (self.luminance(), other.luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
+
+    /// The color in Oklab (lightness, a, b), a space where equal distances look about equally far apart.
+    pub fn oklab(self) -> [f64; 3] {
+        let channel = |c: u8| {
+            let c = f64::from(c) / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        let (r, g, b) = (channel(self.r), channel(self.g), channel(self.b));
+        let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
+        let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
+        let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
+        [
+            0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
+            1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
+            0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
+        ]
+    }
+
+    /// How far apart two colors look: the distance in Oklab, times 100 (0 = the same; the yellow and the orange of
+    /// the warnings stand about 13 apart).
+    pub fn distance(self, other: Color) -> f64 {
+        let (a, b) = (self.oklab(), other.oklab());
+        100.0 * ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+    }
+
+    /// The hue in Oklab, in degrees from 0 to 360 (red about 30, yellow about 100, green about 140, blue about 260).
+    pub fn hue(self) -> f64 {
+        let [_, a, b] = self.oklab();
+        b.atan2(a).to_degrees().rem_euclid(360.0)
+    }
+
+    /// Whether the color stands at least [`GOOD_APART`] from each of `warnings`.
+    pub fn apart_from(self, warnings: &[Color]) -> bool {
+        warnings.iter().all(|w| self.distance(*w) >= GOOD_APART)
+    }
 }
+
+/// The least distance ([`Color::distance`]) between the color of a good value and each color of a warning.
+pub const GOOD_APART: f64 = 12.0;
+/// The least contrast of the color of a good value against the grounds (WCAG for parts that are no text).
+pub const GOOD_CONTRAST: f64 = 3.0;
+/// The orange between the yellow and the red of the warnings; the same in every scheme.
+pub const WARNING_ORANGE: Color = Color::hex("#ff7a1a");
+/// The green of the brand.
+pub const BRAND_GREEN: Color = Color::hex("#9ce430");
 
 /// Contrast text needs after WCAG 2.x (what [`Scheme::red_text`] reaches).
 const RED_TEXT_CONTRAST: f64 = 4.5;
@@ -132,6 +176,9 @@ pub struct Scheme {
     pub accent: Color,
     /// Dark accent area: emphasized buttons, chosen or hovered list row.
     pub accent_dark: Color,
+    /// A value that is well (a full supply, the good middle of a scale): always a green, the accent where that is
+    /// one, else a green of its own, clearly apart from yellow, orange and red.
+    pub good: Color,
     /// Base line for borders.
     pub line: Color,
     /// Input and choice fields.
@@ -207,6 +254,11 @@ impl Scheme {
             .map(|step| self.red.mix(white, f64::from(step) / 100.0))
             .find(|text| grounds.iter().all(|ground| text.contrast(*ground) >= RED_TEXT_CONTRAST))
             .unwrap_or(white)
+    }
+
+    /// The colors of the warnings of a value, from mild to strong: yellow, orange, red.
+    pub fn warnings(&self) -> [Color; 3] {
+        [self.yellow, WARNING_ORANGE, self.red]
     }
 
     /// Text color of a hovered button.
@@ -300,6 +352,7 @@ const fn rounded(id: &'static str, label: &'static str, c: [&str; 21]) -> Scheme
         fg: Color::hex(c[3]),
         sub: Color::hex(c[4]),
         accent: Color::hex(c[5]),
+        good: BRAND_GREEN,
         line: Color::hex(c[6]),
         field: Color::hex(c[7]),
         gold: Color::hex(c[8]),
@@ -352,6 +405,8 @@ const fn krt() -> Scheme {
     s.hover_fg = Some(Color::hex("#eeb64b"));
     // Lighter than elsewhere, so it reads on the controls too.
     s.blue = Color::hex("#5cb0e6");
+    // The orange accent stands next to the orange of the warnings: a good value takes a calm mint green.
+    s.good = Color::hex("#4ade80");
     // Design System 3.0 rounds: boxes 10 px, controls 6 px; the corner brackets follow the rounding, the head bar
     // keeps its accent rule and gauges stay flat (`radius-none` of the system).
     s.square = false;
@@ -408,31 +463,44 @@ static SCHEMES: [Scheme; 6] = [
     // Red is the accent here, so the error color is a rose red: it is clearly apart from gold and yellow (the
     // warnings) and no longer the orange that was hardly told from them. Its pale shade and the fill of a danger
     // button follow it.
-    rounded(
-        "glut",
-        "s_da_glut",
-        [
-            "#151515", "#1c1c1d", "#222223", "#ebe6e4", "#9d9592", "#ff5a4f", "#2c2a2a", "#0f0f0f", "#e8c353",
-            "#ff4a7a", "#d98a9a", "#d8a03a", "#3a1614", "#2a2727", "#353131", "#4a1d1a", "#2a2222", "#2e0f18",
-            "#0c0c0c", "#6a6260", "#9a8e8a",
-        ],
-    ),
-    with_blue(
+    // The red accent stands next to the red and the orange of the warnings: a good value takes a soft leaf green.
+    with_good(
         rounded(
-            "kontrast",
-            "s_da_kontrast",
+            "glut",
+            "s_da_glut",
             [
-                "#000000", "#0d0d0d", "#141414", "#ffffff", "#c8c8c8", "#ffd400", "#5a5a5a", "#000000", "#ffb000",
-                "#ff3b3b", "#ffa3a3", "#ffb000", "#332b00", "#262626", "#444444", "#665500", "#2b2600", "#330000",
-                "#000000", "#9a9a9a", "#ffffff",
+                "#151515", "#1c1c1d", "#222223", "#ebe6e4", "#9d9592", "#ff5a4f", "#2c2a2a", "#0f0f0f", "#e8c353",
+                "#ff4a7a", "#d98a9a", "#d8a03a", "#3a1614", "#2a2727", "#353131", "#4a1d1a", "#2a2222", "#2e0f18",
+                "#0c0c0c", "#6a6260", "#9a8e8a",
             ],
         ),
-        "#66b8ff",
+        "#5cd65c",
+    ),
+    // The yellow accent stands next to the yellow of the warnings: a good value takes a bright pure green.
+    with_good(
+        with_blue(
+            rounded(
+                "kontrast",
+                "s_da_kontrast",
+                [
+                    "#000000", "#0d0d0d", "#141414", "#ffffff", "#c8c8c8", "#ffd400", "#5a5a5a", "#000000", "#ffb000",
+                    "#ff3b3b", "#ffa3a3", "#ffb000", "#332b00", "#262626", "#444444", "#665500", "#2b2600", "#330000",
+                    "#000000", "#9a9a9a", "#ffffff",
+                ],
+            ),
+            "#66b8ff",
+        ),
+        "#00ff66",
     ),
 ];
 
 const fn with_blue(mut s: Scheme, blue: &str) -> Scheme {
     s.blue = Color::hex(blue);
+    s
+}
+
+const fn with_good(mut s: Scheme, good: &str) -> Scheme {
+    s.good = Color::hex(good);
     s
 }
 
@@ -599,6 +667,42 @@ mod tests {
             }
         }
         assert_eq!(by_id("krt").expect("krt exists").red.to_hex(), "#fe3d51");
+    }
+
+    /// A good value is told from every warning and stands out on every ground, in every scheme; where the accent
+    /// itself is apart from the warnings and green, the good value is the accent.
+    #[test]
+    fn good_is_a_green_apart_from_the_warnings_and_readable() {
+        for s in schemes() {
+            let good = s.good;
+            for (warning, name) in s.warnings().into_iter().zip(["yellow", "orange", "red"]) {
+                let apart = good.distance(warning);
+                assert!(apart >= GOOD_APART, "{}: good {} only {apart:.1} from {name} {}", s.id, good.to_hex(), warning.to_hex());
+            }
+            for ground in [s.bg, s.surface, s.field, s.bar] {
+                let contrast = good.contrast(ground);
+                assert!(contrast >= GOOD_CONTRAST, "{}: good {} at {contrast:.2}:1 on {}", s.id, good.to_hex(), ground.to_hex());
+            }
+            assert!((120.0..=170.0).contains(&good.hue()), "{}: good {} is no green (hue {:.0})", s.id, good.to_hex(), good.hue());
+            let green_accent = (120.0..=170.0).contains(&s.accent.hue()) && s.accent.apart_from(&s.warnings());
+            if green_accent {
+                assert_eq!(good, s.accent, "{}: a green accent is the good value", s.id);
+            }
+        }
+        // The schemes whose accent stands next to a warning are the ones with a green of their own.
+        let close: Vec<&str> = schemes().iter().filter(|s| !s.accent.apart_from(&s.warnings())).map(|s| s.id).collect();
+        assert_eq!(close, ["krt", "glut", "kontrast"]);
+        assert_eq!(by_id("original").expect("original exists").good, BRAND_GREEN);
+    }
+
+    #[test]
+    fn distances_of_known_colors() {
+        let white = Color::hex("#ffffff");
+        assert!(white.distance(white).abs() < 1e-9);
+        assert!((Color::hex("#000000").distance(white) - 100.0).abs() < 0.1, "black to white is the whole lightness");
+        assert!(BRAND_GREEN.distance(WARNING_ORANGE) > 25.0);
+        assert!(Color::hex("#e77e23").distance(WARNING_ORANGE) < 5.0, "the orange of krt is the orange of a warning");
+        assert!((Color::hex("#ff0000").hue() - 29.0).abs() < 1.0);
     }
 
     #[test]

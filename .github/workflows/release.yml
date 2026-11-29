@@ -2,8 +2,9 @@
 #
 #   Windows: dist/VerseKit-Setup.exe (Inno Setup; the program file inside is target/release/versekit.exe)
 #   Linux:   VerseKit-x86_64.AppImage (built in Ubuntu 22.04, packaging/appimage.sh)
-#   Stream Deck: VerseKit-StreamDeck-Profile.zip (the profiles of streamdeck-plugin/profiles with LIESMICH/README,
-#            packed and checked by tools/streamdeck_profile_zip.py; the plugin itself comes with the setup)
+#   Stream Deck: VerseKit-StreamDeck-Profile.zip (the profiles of streamdeck-plugin/profiles-zip with LIESMICH/README,
+#            packed and checked by tools/streamdeck_profile_zip.py; the plugin itself comes with the setup and brings
+#            its own profiles, streamdeck-plugin/profiles)
 #   All:     SHA256SUMS.txt over exactly these three files
 #   All four get a build provenance (Sigstore, `gh attestation verify <file> --repo Xharig/VerseKit`), kept by
 #   GitHub apart from the release files; the program checks it after a download (`provenance.rs`).

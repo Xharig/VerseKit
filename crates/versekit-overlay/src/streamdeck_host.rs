@@ -135,11 +135,18 @@ pub struct DeckHost {
     contracts: Mutex<Value>,
     /// The field [`streamdeck::FIELD_SHIP`].
     ship: Mutex<Value>,
+    /// The fields [`streamdeck::FIELD_TELEMETRY`] and [`streamdeck::FIELD_HEALTH`].
+    telemetry: Mutex<(Value, Value)>,
     /// The newest wish for a page of the device and its number.
     device_page: Mutex<Option<(u64, streamdeck::DevicePage)>>,
+    /// The kinds of shield of the ships file of the game data, with the time of the file they were read from.
+    shields: Mutex<Option<ShieldsRead>>,
     pub keys: GameKeys,
     sink: Box<dyn KeySink>,
 }
+
+/// The kinds of shield by class name, and the time of the ships file they were read from.
+type ShieldsRead = (Option<std::time::SystemTime>, std::collections::HashMap<String, streamdeck::ShieldKind>);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -168,7 +175,9 @@ impl DeckHost {
             plugin_version: Mutex::default(),
             contracts: Mutex::new(Value::Array(Vec::new())),
             ship: Mutex::new(Value::Null),
+            telemetry: Mutex::new((Value::Null, Value::Null)),
             device_page: Mutex::default(),
+            shields: Mutex::default(),
             keys: GameKeys::default(),
             sink,
         }
@@ -203,6 +212,28 @@ impl DeckHost {
             drop(ship);
             (self.wake)();
         }
+    }
+
+    /// The values of the game telemetry and the health among them; the plugin is woken only when they changed.
+    pub fn set_telemetry(&self, values: Value, health: Value) {
+        let mut telemetry = lock(&self.telemetry);
+        if telemetry.0 != values || telemetry.1 != health {
+            *telemetry = (values, health);
+            drop(telemetry);
+            (self.wake)();
+        }
+    }
+
+    /// The kind of shield of the ship of this class (the class name the telemetry gives), from the ships file of the
+    /// game data; the file is read again when it changed.
+    fn shield_of(&self, class: &str) -> Option<streamdeck::ShieldKind> {
+        let file = self.paths.app_file(versekit_core::erkul_slots::GAME_SHIPS_FILE);
+        let stamp = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+        let mut shields = lock(&self.shields);
+        if shields.as_ref().is_none_or(|(read, _)| *read != stamp) {
+            *shields = Some((stamp, streamdeck::shield_kinds_in(&file)));
+        }
+        shields.as_ref().and_then(|(_, kinds)| kinds.get(&class.to_ascii_lowercase()).copied())
     }
 
     /// Asks the plugin for a page of the device: a wish with the next number, so it is switched once.
@@ -476,8 +507,9 @@ impl Host for DeckHost {
         map.insert("raffinerie".into(), self.refinery());
         map.insert("contested".into(), self.contested());
         map.insert("konto".into(), Value::Null);
-        // The health comes with the telemetry of Star Citizen 5.0; until VerseKit reads it, there is none.
-        map.insert(streamdeck::FIELD_HEALTH.into(), streamdeck::health_value(None));
+        // The health and the other values come with the telemetry of Star Citizen 5.0; without it there are none.
+        let (telemetry, health) = lock(&self.telemetry).clone();
+        map.insert(streamdeck::FIELD_HEALTH.into(), health);
         map.insert("belegung_stand".into(), json!(if mark.is_empty() { String::new() } else { short(&mark) }));
         map.insert("spielaktion".into(), json!({"gesperrt": self.blocked()}));
         map.insert(streamdeck::FIELD_DEVICE_PAGE.into(), streamdeck::device_page_value(*lock(&self.device_page)));
@@ -492,6 +524,9 @@ impl Host for DeckHost {
         map.insert(streamdeck::FIELD_CONTRACTS.into(), lock(&self.contracts).clone());
         map.insert(streamdeck::FIELD_STATUS.into(), self.readiness(&snapshot).value());
         map.insert(streamdeck::FIELD_SHIP.into(), lock(&self.ship).clone());
+        let class = telemetry.get("schiff_klasse").and_then(|v| v["wert"].as_str()).map(String::from);
+        map.insert(streamdeck::FIELD_TELEMETRY.into(), telemetry);
+        map.insert(streamdeck::FIELD_SHIELD.into(), streamdeck::shield_value(class.and_then(|c| self.shield_of(&c))));
         map
     }
 

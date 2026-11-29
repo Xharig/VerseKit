@@ -53,9 +53,9 @@ pub const SHIPS_FORMAT: i64 = versekit_core::ships::ERKUL_FILE_FORMAT;
 /// Which base values of the ships [`SHIPS_FILE`] holds (`werte_stand`, 1: size, SCM speed and cargo; 2: the cargo
 /// counts the mining pods of the Mole, the Prospector and the Golem, and the 135c and the Nomad have none; 3: the
 /// mining pods stand as ore (`erz`) beside the cargo, no longer in it; 4: ships whose cargo hangs on their modules
-/// name what they hold with cargo modules, `fracht_module`). Its format is the one of erkul's file and stays; a file
-/// with another mark is read again once (`values_store`).
-pub const VALUES_MARK: i64 = 4;
+/// name what they hold with cargo modules, `fracht_module`; 5: the kind of shield, `schild`). Its format is the one of
+/// erkul's file and stays; a file with another mark is read again once (`values_store`).
+pub const VALUES_MARK: i64 = 5;
 /// The format of [`PARTS_FILE`]: the one of `erkul-teile.json` with the class name and the tags a paint
 /// requires; a file of an older format is read again once (`values_store`).
 pub const PARTS_FORMAT: i64 = versekit_core::erkul_slots::GAME_PARTS_FORMAT;
@@ -422,6 +422,15 @@ fn flight_controller<'c>(catalogs: &'c Catalogs, ports: &'c [Json]) -> Option<&'
     })
 }
 
+/// The kind of shield of a port tree: that of the first part, all the way down, that is a shield controller read by
+/// [`ShipValues::read`].
+fn shield_kind(catalogs: &Catalogs, ports: &[Json]) -> Option<versekit_core::streamdeck::ShieldKind> {
+    ports.iter().find_map(|port| {
+        let own = port["itemGuid"].as_str().and_then(|guid| catalogs.values.shields.get(&guid.to_ascii_lowercase()));
+        own.copied().or_else(|| shield_kind(catalogs, port["ports"].as_array().map(Vec::as_slice).unwrap_or_default()))
+    })
+}
+
 /// The cargo space of a port tree that p4kx does not count as a cargo grid, in SCU: the mining pods of the Mole, the
 /// Prospector and the Golem (`Cargo_ShipMining_Pod_*`, containers that hold a capacity of their own, read by
 /// [`ShipValues::read`]; the collapsed spare pods in the hull hold nothing). `Some(0.0)` for a tree without any. `None`
@@ -512,7 +521,15 @@ pub fn ships_file(catalogs: &Catalogs) -> Value {
         ];
         let outside = cargo_outside_grids(catalogs, &ports);
         let fabricators = fabricator_grids(catalogs, &ports);
-        if let Some(values) = catalogs.values.of(ship, flight_controller(catalogs, &ports), outside, fabricators) {
+        let mut values = catalogs.values.of(ship, flight_controller(catalogs, &ports), outside, fabricators);
+        if let Some(kind) = shield_kind(catalogs, &ports) {
+            let shield = ("schild".to_string(), Value::str(kind.id()));
+            match &mut values {
+                Some(Value::Object(fields)) => fields.push(shield),
+                _ => values = Some(Value::Object(vec![shield])),
+            }
+        }
+        if let Some(values) = values {
             entry.push(("werte".to_string(), values));
         }
         ships.push((key, Value::Object(entry)));
@@ -954,6 +971,51 @@ mod tests {
         };
         assert_eq!(cargo("testfreighter"), Some(Value::Float(456.0)));
         assert_eq!(cargo("testbarge"), None, "a grid of another port stays unreadable");
+    }
+
+    /// The kind of shield of a ship comes from the shield controller in its loadout, also deeper in the tree; a ship
+    /// without a known controller has none, and its other values stay as they are.
+    #[test]
+    fn the_kind_of_shield_of_a_ship_comes_from_the_shield_controller_of_its_loadout() {
+        use versekit_core::streamdeck::ShieldKind;
+        let mut catalogs = Catalogs::default();
+        catalogs.add(&serde_json::json!({
+            "source": {"build": {"branch": "b", "changeNumber": "1"}},
+            "manufacturers": [],
+            "ships": [
+                {"guid": "s1", "className": "RSI_Meteor", "name": {"en": "Meteor"}, "playability": "player"},
+                {"guid": "s2", "className": "ANVL_Hornet_F7C_Mk2", "name": {"en": "Hornet"}, "playability": "player",
+                 "cargoScu": 2.0, "cargoGridsWithIssue": 0},
+                {"guid": "s3", "className": "TEST_Plain", "name": {"en": "Plain"}, "playability": "player"}
+            ],
+            "items": [
+                {"guid": "cs1", "className": "Controller_Shield_RSI_Meteor", "type": "ShieldController"},
+                {"guid": "cs2", "className": "Controller_Shield_Hornet", "type": "ShieldController"},
+                {"guid": "rack", "className": "Some_Rack", "type": "Container"}
+            ],
+            "loadouts": [
+                {"entityGuid": "s1", "entityKind": "ship", "issues": [], "ports": [
+                    {"name": "hardpoint_controller_shield", "types": [], "flags": [], "itemGuid": "CS1", "ports": []}
+                ]},
+                {"entityGuid": "s2", "entityKind": "ship", "issues": [], "ports": [
+                    {"name": "hardpoint_rack", "types": [], "flags": [], "itemGuid": "rack", "ports": [
+                        {"name": "hardpoint_controller_shield", "types": [], "flags": [], "itemGuid": "cs2", "ports": []}
+                    ]}
+                ]},
+                {"entityGuid": "s3", "entityKind": "ship", "issues": [], "ports": [
+                    {"name": "hardpoint_rack", "types": [], "flags": [], "itemGuid": "rack", "ports": []}
+                ]}
+            ]
+        }));
+        catalogs.values.shields.insert("cs1".to_string(), ShieldKind::Bubble);
+        catalogs.values.shields.insert("cs2".to_string(), ShieldKind::Quadrant);
+        let file = ships_file(&catalogs);
+        let values = |key: &str| file.get("schiffe").and_then(|ships| ships.get(key)).and_then(|ship| ship.get("werte")).cloned();
+        let shield = |key: &str| values(key).and_then(|v| v.get("schild").cloned());
+        assert_eq!(shield("rsimeteor"), Some(Value::str("bubble")), "a ship with no other value gets one");
+        assert_eq!(shield("anvlhornetf7cmk2"), Some(Value::str("quadrant")), "deeper in the tree");
+        assert_eq!(values("anvlhornetf7cmk2").and_then(|v| v.get("fracht").cloned()), Some(Value::Float(2.0)));
+        assert_eq!(values("testplain"), None, "no controller, no values");
     }
 
     #[test]

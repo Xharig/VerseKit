@@ -91,7 +91,7 @@ impl std::fmt::Display for ScanError {
 impl std::error::Error for ScanError {}
 
 /// The end of a mission and how it ended: `CompletionType[Complete|Abandon|…]`.
-static END_KIND: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static END_KIND: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<EndMission>.*?MissionId\[([^\]]*)\].*?CompletionType\[([^\]]*)\]").expect("fester Ausdruck")
 });
 

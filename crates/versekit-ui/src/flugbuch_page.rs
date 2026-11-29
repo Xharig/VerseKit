@@ -34,8 +34,9 @@ use versekit_core::logsource::LogSource;
 use versekit_core::play_stats;
 use versekit_core::paths::{Host, Paths};
 use versekit_core::theme::{IconTint, Scheme};
-use versekit_core::{formats, playtime, shard, streamer, writeguard};
+use versekit_core::{formats, playtime, shard, streamer, telemetry_book, writeguard};
 
+use crate::book_view;
 use crate::layout::{self, GAP};
 use crate::widgets::{self, ButtonKind};
 use crate::{color, file_dialog};
@@ -52,12 +53,20 @@ const PREVIEW_LINES: usize = 12;
 /// The room between the time of day and the symbol of a line of the timeline.
 const TIME_GAP: f32 = 8.0;
 const ICON_SIZE: f32 = 16.0;
+/// The start of the session of the sample page (seconds since 1970).
+const SAMPLE_START: i64 = 1_790_848_800;
+/// The setting of the switch "only the places visited".
+pub const SETTING_ONLY_PLACES: &str = "flugbuch_nur_orte";
+/// The setting of the switch that shows only the deaths with someone who destroyed the ship.
+pub const SETTING_ONLY_DESTROYED: &str = "flugbuch_nur_zerstoert";
 
 /// What the page shows: the book and what is worked out of it once.
 pub struct View {
     book: Book,
     /// The sessions, the newest first.
     briefs: Vec<Brief>,
+    /// What the game telemetry recorded: flight time per ship, deaths with their causes.
+    telemetry: telemetry_book::Book,
 }
 
 struct Brief {
@@ -78,7 +87,12 @@ impl View {
             })
             .collect();
         briefs.sort_by_key(|brief| std::cmp::Reverse(brief.start));
-        View { book, briefs }
+        View { book, briefs, telemetry: telemetry_book::Book::default() }
+    }
+
+    fn with_telemetry(mut self, telemetry: telemetry_book::Book) -> View {
+        self.telemetry = telemetry;
+        self
     }
 
     fn session(&self, start: i64) -> Option<&Session> {
@@ -101,7 +115,7 @@ enum Format {
 
 /// The lines of the timeline as shown, for the session, the switches and the search as they were worked out.
 struct Shown {
-    key: (i64, u32, String, Lang, usize),
+    key: (i64, u32, bool, String, Lang, usize),
     entries: Vec<Entry>,
     /// The lines of the export of the same switches.
     lines: Vec<Line>,
@@ -133,6 +147,12 @@ pub struct FlightState {
     /// The start of the chosen session.
     selected: Option<i64>,
     topics: HashSet<Topic>,
+    /// One line per place visited instead of the events.
+    only_places: bool,
+    /// Only the deaths with someone who destroyed the ship.
+    only_destroyed: bool,
+    /// The handle whose link was clicked: the window opens the handle search with it.
+    handle_jump: Option<String>,
     search: String,
     shown: Option<Shown>,
     dialog: Option<(file_dialog::Pending, Format)>,
@@ -147,12 +167,18 @@ impl FlightState {
     pub fn sample() -> FlightState {
         FlightState {
             host: None,
-            view: Some(Arc::new(View::of(Book::of_sessions(vec![sample_session()])))),
+            view: Some(Arc::new(
+                View::of(Book::of_sessions(vec![sample_session()]))
+                    .with_telemetry(telemetry_book::sample::book(SAMPLE_START + 4000)),
+            )),
             shared: Arc::default(),
             started: None,
             last_frame: None,
             selected: None,
             topics: Topic::ALL.into_iter().filter(|topic| topic.on_at_start()).collect(),
+            only_places: false,
+            only_destroyed: false,
+            handle_jump: None,
             search: String::new(),
             shown: None,
             dialog: None,
@@ -164,7 +190,31 @@ impl FlightState {
 
     /// The state for the data folder of `paths`: the first look loads the files in the background.
     pub fn of(paths: &Paths) -> FlightState {
-        FlightState { host: Some(paths.host.clone()), view: None, ..FlightState::sample() }
+        FlightState {
+            host: Some(paths.host.clone()),
+            view: None,
+            only_places: paths.setting_bool(SETTING_ONLY_PLACES, false),
+            only_destroyed: paths.setting_bool(SETTING_ONLY_DESTROYED, false),
+            ..FlightState::sample()
+        }
+    }
+
+    /// Keeps a switch of the page in the settings; the sample page keeps it only in its state.
+    fn keep(&self, setting: &str, on: bool) {
+        if let Some(host) = &self.host {
+            Paths::new(host.clone()).set_setting(setting, versekit_core::jsonio::Value::Bool(on));
+        }
+    }
+
+    /// Turns "only the places visited" on or off and keeps it.
+    fn set_only_places(&mut self, on: bool) {
+        self.only_places = on;
+        self.keep(SETTING_ONLY_PLACES, on);
+    }
+
+    /// The handle whose link was clicked since the last look, for the handle search.
+    pub fn take_handle_jump(&mut self) -> Option<String> {
+        self.handle_jump.take()
     }
 
     pub fn is_sample(&self) -> bool {
@@ -209,7 +259,7 @@ impl FlightState {
                     shard::keep_private(&shard::Shard { id: id.clone() });
                 }
             }
-            let view = Arc::new(View::of(book));
+            let view = Arc::new(View::of(book).with_telemetry(telemetry_book::load(&paths)));
             let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
             shared.view = Some(view);
             shared.running = false;
@@ -244,7 +294,7 @@ impl FlightState {
 
 /// A session of the sample page: a short flight with the made-up places and a contract.
 fn sample_session() -> Session {
-    let at = |seconds: i64| 1_790_848_800 + seconds;
+    let at = |seconds: i64| SAMPLE_START + seconds;
     let event = |seconds: i64, kind: Kind, data: Data| Event { at: at(seconds), kind, data };
     let place = |number: &str| Data { place: Some(number.to_string()), ..Data::default() };
     Session {
@@ -478,6 +528,49 @@ fn shown_of(view: &View, session: &Session, topics: &HashSet<Topic>, search: &st
     (entries, lines)
 }
 
+/// The text of a stay at a place: the name, until when, and the last earlier visit where there was one. The
+/// earlier visit says only the time where it was on the same day as this one.
+fn visit_text(visit: &flugbuch::Visit, lang: Lang) -> String {
+    let name = visit.name.clone().unwrap_or_else(|| language::t_in(lang, "s_uv_ort_unbekannt"));
+    let mut text = language::tf_in(lang, "s_flb_o_bis", &[("0", Arg::from(name)), ("1", Arg::from(clock(visit.to)))]);
+    if let Some(before) = visit.before {
+        let day = |at: i64| formats::local_time(at).map(|time| (time.year, time.month, time.day));
+        let said = if day(before) == day(visit.from) {
+            language::tf_in(lang, "s_flb_o_vorher_um", &[("0", Arg::from(clock(before)))])
+        } else {
+            language::tf_in(lang, "s_flb_o_vorher_am", &[("0", Arg::from(formats::date_time(lang, before as f64)))])
+        };
+        text = format!("{text} · {said}");
+    }
+    text
+}
+
+/// What an empty timeline or export says: with only the places, that the session had no place or that no place
+/// matches the search; else `events`, the word of the events.
+fn empty_key(only_places: bool, search: &str, events: &'static str) -> &'static str {
+    match (only_places, search.trim().is_empty()) {
+        (true, true) => "s_flb_orte_leer",
+        (true, false) => "s_flb_orte_kein_treffer",
+        (false, _) => events,
+    }
+}
+
+/// The lines of "only the places visited": one per stay, with the arrival as its time.
+fn places_of(view: &View, session: &Session, search: &str, lang: Lang) -> (Vec<Entry>, Vec<Line>) {
+    let needle = search.trim().to_lowercase();
+    let mut entries = Vec::new();
+    let mut lines = Vec::new();
+    for visit in view.book.visits(session) {
+        let text = visit_text(&visit, lang);
+        if !needle.is_empty() && !text.to_lowercase().contains(&needle) {
+            continue;
+        }
+        entries.push(Entry::Line { time: clock(visit.from), icon: topic_icon(Topic::Place), text: text.clone(), tip: text });
+        lines.push(Line { at: visit.from, what: What::Arrived, place: visit.name, ship: None, title: None, result: None });
+    }
+    (entries, lines)
+}
+
 /// Draws the page. Returns what it wants said in the corner of the window.
 pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState) -> Option<String> {
     let said = draw(ui, scheme, state);
@@ -518,6 +611,21 @@ fn draw(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState) -> Option<String>
         }
         sessions_list(ui, scheme, state, &view, lang);
     });
+    if !view.telemetry.ships.is_empty() || !view.telemetry.deaths.is_empty() {
+        ui.add_space(GAP);
+        let mut only_destroyed = state.only_destroyed;
+        let clicked = widgets::card(ui, scheme, |ui| {
+            book_view::flight_section(ui, scheme, &view.telemetry, &|class| view.book.ship_name(class), &mut only_destroyed)
+        })
+        .inner;
+        if only_destroyed != state.only_destroyed {
+            state.only_destroyed = only_destroyed;
+            state.keep(SETTING_ONLY_DESTROYED, only_destroyed);
+        }
+        if clicked.is_some() {
+            state.handle_jump = clicked;
+        }
+    }
     let chosen = state.selected.filter(|start| view.session(*start).is_some()).or_else(|| view.briefs.first().map(|b| b.start));
     let Some(start) = chosen else { return state.take_notice() };
     state.selected = Some(start);
@@ -581,36 +689,56 @@ fn summary(ui: &mut Ui, scheme: &Scheme, s: &Summary, lang: Lang) {
 fn timeline(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, session: &Session, lang: Lang) {
     widgets::card_title(ui, scheme, &t("s_flb_zeitstrahl"));
     ui.add_space(4.0);
-    // The switches, one per kind of event, side by side where the page is wide.
+    // The switches, one per kind of event, side by side where the page is wide; "only the places visited" stands
+    // in the first column above them. With only the places the kinds have nothing to choose and stay out of sight.
     let columns = ((ui.available_width() / 260.0).floor() as usize).clamp(1, 3);
     let per = Topic::ALL.len().div_ceil(columns);
+    let mut only_places = state.only_places;
+    let mut switched = false;
     layout::columns_or_stack_loose(ui, 240.0, columns, |ui, column| {
-        for topic in Topic::ALL.iter().skip(column * per).take(per) {
-            let mut on = state.topics.contains(topic);
-            let name = topic_name(*topic);
-            let help = tf("s_flb_t_tip", &[("topic", Arg::from(name.clone()))]);
-            if widgets::switch_row_help(ui, scheme, &name, &help, &mut on).changed() {
-                if on {
-                    state.topics.insert(*topic);
-                } else {
-                    state.topics.remove(topic);
-                }
-            }
+        if column == 0 {
+            switched = widgets::switch_row_help(ui, scheme, &t("s_flb_nur_orte"), &t("s_flb_nur_orte_tip"), &mut only_places)
+                .changed();
         }
     });
+    if switched {
+        state.set_only_places(only_places);
+    }
+    if !state.only_places {
+        ui.add_space(4.0);
+        layout::columns_or_stack_loose(ui, 240.0, columns, |ui, column| {
+            for topic in Topic::ALL.iter().skip(column * per).take(per) {
+                let mut on = state.topics.contains(topic);
+                let name = topic_name(*topic);
+                let help = tf("s_flb_t_tip", &[("topic", Arg::from(name.clone()))]);
+                if widgets::switch_row_help(ui, scheme, &name, &help, &mut on).changed() {
+                    if on {
+                        state.topics.insert(*topic);
+                    } else {
+                        state.topics.remove(topic);
+                    }
+                }
+            }
+        });
+    }
     ui.add_space(GAP);
     let width = ui.available_width().min(420.0);
-    widgets::search_field(ui, &mut state.search, &t("s_flb_suche"), scheme, width).on_hover_text(t("s_flb_suche_tip"));
+    let hint = t(if state.only_places { "s_flb_suche_orte" } else { "s_flb_suche" });
+    widgets::search_field(ui, &mut state.search, &hint, scheme, width).on_hover_text(t("s_flb_suche_tip"));
     ui.add_space(GAP);
     let loaded = state.view.as_ref().map_or(0, |view| Arc::as_ptr(view) as usize);
-    let key = (session.start, state.topic_bits(), state.search.clone(), lang, loaded);
+    let key = (session.start, state.topic_bits(), state.only_places, state.search.clone(), lang, loaded);
     if state.shown.as_ref().is_none_or(|shown| shown.key != key) {
-        let (entries, lines) = shown_of(view, session, &state.topics, &state.search, lang);
+        let (entries, lines) = if state.only_places {
+            places_of(view, session, &state.search, lang)
+        } else {
+            shown_of(view, session, &state.topics, &state.search, lang)
+        };
         state.shown = Some(Shown { key, entries, lines, metrics: None });
     }
     let Some(shown) = &mut state.shown else { return };
     if shown.entries.is_empty() {
-        small(ui, scheme, &t("s_flb_kein_treffer"));
+        small(ui, scheme, &t(empty_key(state.only_places, &state.search, "s_flb_kein_treffer")));
         return;
     }
     let area = egui::ScrollArea::vertical()
@@ -716,7 +844,7 @@ fn export(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, session: &Sessi
     ui.add_space(GAP);
     let lines: Vec<Line> = state.shown.as_ref().map(|shown| shown.lines.clone()).unwrap_or_default();
     if lines.is_empty() {
-        small(ui, scheme, &t("s_flb_export_leer"));
+        small(ui, scheme, &t(empty_key(state.only_places, &state.search, "s_flb_export_leer")));
         return;
     }
     let text = flugbuch_export::render_text(&lines, session, lang);

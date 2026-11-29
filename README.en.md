@@ -31,6 +31,8 @@ VerseKit sits on top of Star Citizen as a narrow overlay and reports every new b
 
 ## What VerseKit does
 
+- **Telemetry and dashboard:** VerseKit reads the game's local telemetry, on your PC only, without any upload. On the overview a dashboard shows over 120 values as tiles, plus a biometrics card with injured body parts. The overlay warns about hunger, thirst, health and a helmet taken off, and has tabs. Account history, flight log and hangar show what you flew and earned.
+- **Stream Deck:** A plugin of its own with ready-made profiles for every device size, from Mini to Stream Deck + XL, with more than 160 game actions, free colours and a page for telemetry values. VerseKit adds missing keys in the game with one click. The profiles come as a ZIP with every release, the instructions are on the **[Stream Deck page](https://versekit.xharig.com/en/streamdeck/)**.
 - **Blueprints live:** Every new blueprint shows up in the overlay within seconds. On first start VerseKit reads your existing collection from the game logs.
 - **Capture a blueprint:** If one is missing from the list, put the mouse on it at the crafting terminal and press F10 (Windows only). What is not read with certainty stands as a question in the “Scans” tab of the blueprint list.
 - **Where to get what you miss:** For every blueprint that comes from a contract: the faction, contract, rank and reward, easiest route first.
@@ -43,7 +45,6 @@ VerseKit sits on top of Star Citizen as a narrow overlay and reports every new b
 - **For your org, through an open interface:** VerseKit connects to your org's panel and shows its stock, blueprints and orders next to your own. You share your stock back with a click. The interface is an open standard any org can build into its panel, and an org without one hosts the ready-made org server itself. More below under *For orgs*.
 - **Translation per channel:** German, French, Spanish, Bavarian, Dutch and more, set apart for LIVE, HOTFIX and PTU.
 - **Game settings from outside:** Controls, graphics with the shader cache, axes and field of view, without switching into the game.
-- **Stream Deck:** A plugin of its own with ready-made profiles for every device size, from Mini to Stream Deck + XL, with more than 160 game actions. VerseKit adds missing keys in the game with one click. The profiles come as a ZIP with every release, the instructions are on the **[Stream Deck page](https://versekit.xharig.com/en/streamdeck/)**.
 
 ## Download
 

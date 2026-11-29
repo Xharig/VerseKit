@@ -490,7 +490,7 @@ fn put_back(wanted: (i32, i32), real: versekit_core::overlay::Rect) -> Option<(i
 /// Screen pixels per point of a place given to the bar's window. The window system takes the place in points of the
 /// bar's own window, whose screen can scale otherwise than the overlay's: its points per pixel as its last frame saw
 /// them, without the bar's own `zoom`. `ppp` (the overlay's) stands in before the bar's first frame.
-fn place_scale(ctx: &egui::Context, bar: egui::ViewportId, zoom: f32, ppp: f32) -> f32 {
+pub(crate) fn place_scale(ctx: &egui::Context, bar: egui::ViewportId, zoom: f32, ppp: f32) -> f32 {
     let native = ctx.input_for(bar, |input| input.viewport().native_pixels_per_point);
     match native {
         Some(native) if native.is_finite() && native > 0.0 => ctx.zoom_factor() * native / zoom.max(0.01),
@@ -502,7 +502,7 @@ fn place_scale(ctx: &egui::Context, bar: egui::ViewportId, zoom: f32, ppp: f32) 
 /// and `auto` on, while the game hides the pointer, as the overlay does: a pointer already over the bar while it
 /// takes the mouse keeps it, `busy` (a drag, typing in the field) keeps it too, and without a pointer the state
 /// stays. `area` is the bar in screen pixels (x, y, width, height).
-fn passes(
+pub(crate) fn passes(
     movable: bool,
     auto: bool,
     current: bool,

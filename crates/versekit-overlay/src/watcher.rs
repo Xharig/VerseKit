@@ -30,6 +30,8 @@ use versekit_core::armistice;
 use versekit_core::catalog_cache::{self, CatalogCache};
 use versekit_core::catalog_watch::{Item, Watch};
 use versekit_core::collection::{self, Catalog, Collection, Known};
+use versekit_core::contract_cooldowns::{Cooldowns, Waiting};
+use versekit_core::contract_ends::EndedTracker;
 use versekit_core::contracts::Patterns;
 use versekit_core::errors;
 use versekit_core::export::{FileExports, now_unix};
@@ -71,6 +73,8 @@ pub enum News {
     Contracts(Vec<Line>),
     /// A contract is gone: the hint rows of it go too.
     ContractGone(String),
+    /// The contracts of this session that wait to be taken again: the whole state of the countdowns.
+    Waiting(Vec<Waiting>),
     /// What one look of the catalog found newly craftable in the game, all of it: one sound for all of them, `loud`
     /// when the watch list waits for one.
     Catalog {
@@ -97,6 +101,8 @@ pub enum News {
     LogFound(bool),
     /// The readable name of the last ship of the running session the player sat in or chose a target from.
     Ship(Option<String>),
+    /// Whether the helmet is worn, when it changed.
+    Helmet(versekit_core::helmet::Worn),
 }
 
 /// Tells the window the newest wish for a page of the Stream Deck in `text`, when it is news at `now` (seconds,
@@ -324,6 +330,10 @@ struct Contracts {
     start_failed: bool,
     /// Earliest time of the next try after a failed start; `None` until the first round after the failure.
     start_next: Option<Instant>,
+    /// The contracts that ended in the running session.
+    ends: EndedTracker,
+    /// The cooldowns of the game data: built once, when the first contract has ended (the index takes seconds).
+    cooldowns: Option<Cooldowns>,
 }
 
 /// How long to wait before the running log is read again after its first reading failed.
@@ -342,7 +352,21 @@ impl Contracts {
             section,
             start_failed: false,
             start_next: None,
+            ends: EndedTracker::default(),
+            cooldowns: None,
         }
+    }
+
+    /// Tells the window which of the ended contracts still wait. Builds the cooldowns on the first call with
+    /// something ended.
+    fn tell_waiting(&mut self, run: &Run) {
+        let waiting = if self.ends.ended().is_empty() {
+            Vec::new()
+        } else {
+            let cooldowns = self.cooldowns.get_or_insert_with(|| Cooldowns::load(run.paths, &ini_files(run.paths)));
+            cooldowns.waiting(self.ends.ended(), now_unix())
+        };
+        run.tell(News::Waiting(waiting));
     }
 
     /// The running log could not be read at the start: from the second round on it is read again every
@@ -367,6 +391,7 @@ impl Contracts {
     /// The catalog changed (a patch, or it was missing at the start): the lines are built anew from it.
     fn new_catalog(&mut self, run: &Run) {
         self.blueprints = ContractBlueprints::load(run.paths);
+        self.cooldowns = None;
         self.reset(run);
     }
 
@@ -397,6 +422,9 @@ impl Contracts {
         let mut out = Vec::new();
         self.live.at_start_log(&log, &self.patterns, &check, &hidden_load(run.paths), &mut out);
         run.tell_all(out);
+        self.ends.clear();
+        self.ends.absorb(log.lines(), &self.patterns);
+        self.tell_waiting(run);
         Some(log)
     }
 
@@ -408,6 +436,9 @@ impl Contracts {
         let mut out = Vec::new();
         self.live.report(run.paths, &section, text, &check, &mut out);
         run.tell_all(out);
+        if self.ends.absorb(text, &self.patterns) {
+            self.tell_waiting(run);
+        }
     }
 
     fn hide(&mut self, run: &Run, title: &str) {
@@ -436,9 +467,34 @@ impl Contracts {
 /// The shard of the running session, from the text the contracts read anyway: the whole running log at the start,
 /// then each new section. Nothing of the log is read for it alone.
 ///
-/// The joins, when the running log was last searched for them, and the class of the last ship of the session.
+/// The joins, when the running log was last searched for them, the class of the last ship of the session, and whether
+/// the helmet is worn.
 #[derive(Default)]
-struct Shards(Joins, Option<Instant>, Option<String>);
+struct Shards(Joins, Option<Instant>, Option<String>, Helmets);
+
+/// Whether the helmet is worn, from the same text, and the player whose lines count.
+#[derive(Default)]
+struct Helmets {
+    helmet: versekit_core::helmet::Helmet,
+    own: Option<String>,
+}
+
+impl Helmets {
+    /// Takes `text`; `fresh` begins a new log (nothing of the old one holds). Tells the window when the state changed.
+    fn take(&mut self, run: &Run, text: &str, fresh: bool) {
+        if let Some(handle) = versekit_core::logscan::account_from_text(text) {
+            self.own = Some(handle);
+        }
+        let before = self.helmet.worn();
+        if fresh {
+            self.helmet = versekit_core::helmet::Helmet::default();
+        }
+        self.helmet.take(text, self.own.as_deref(), now_unix());
+        if self.helmet.worn() != before {
+            run.tell(News::Helmet(self.helmet.worn()));
+        }
+    }
+}
 
 /// How often a log without a known shard is searched for the join.
 const RECOVER_EVERY: Duration = Duration::from_secs(30);
@@ -451,6 +507,7 @@ impl Shards {
         run.tell(News::Shard(self.0.clone()));
         self.2 = flugbuch::last_ship_in(log);
         self.tell_ship(run);
+        self.3.take(run, log, true);
     }
 
     /// Tells the window the readable name of the last ship, or that there is none.
@@ -490,6 +547,7 @@ impl Shards {
             self.2 = ship;
             self.tell_ship(run);
         }
+        self.3.take(run, text, fresh);
     }
 
     /// The game ended: there is no shard any more.
@@ -503,6 +561,7 @@ impl Shards {
         if self.2.take().is_some() {
             self.tell_ship(run);
         }
+        self.3.take(run, "", true);
     }
 }
 
@@ -2258,6 +2317,92 @@ mod tests {
         let _ = std::fs::remove_dir_all(home);
     }
 
+    /// The contracts that ended in the running session are told with the wait they have left: the whole log at the
+    /// start, then each new section; a failed one that cannot be taken again, and one without a wait, give none.
+    #[test]
+    fn ended_contracts_are_told_with_the_time_they_wait_from_the_log_of_the_session() {
+        let (_home, game, paths) = home_with_game("wartezeiten");
+        let folder = format!("{game}/data/Localization/german_(germany)");
+        std::fs::create_dir_all(&folder).expect("folder");
+        std::fs::write(
+            format!("{folder}/global.ini"),
+            "Silent_Title=Silent Strike\r\nOnce_Title=Once Only\r\nFresh_Title=Fresh Start\r\n",
+        )
+        .expect("language file");
+        let table = r#"{"format": 3, "angaben_quelle": "spieldaten", "angaben": {
+            "silent_title": {"warte": 30, "warte_streuung": 0, "wieder_fehlschlag": true},
+            "once_title": {"warte": 20, "wieder_fehlschlag": false}}}"#;
+        std::fs::write(paths.app_file(versekit_core::injection::reputation::CACHE_FILE), table).expect("table");
+        let now = now_unix();
+        let stamp = |ago: i64| versekit_core::export::utc_text(now - ago, true);
+        let accepted = |ago: i64, title: &str, id: &str| {
+            format!("<{}> [Notice] <SHUDEvent_OnNotification> Added notification \"Contract Accepted: {title}: \" [1] to queue. New queue size: 1, MissionId: [{id}], ObjectiveId: []\n", stamp(ago))
+        };
+        let ended = |ago: i64, id: &str, kind: &str| {
+            format!("<{}> [Notice] <EndMission> Ending mission MissionId[{id}] Player[Xharig] CompletionType[{kind}]\n", stamp(ago))
+        };
+        let (one, two, three, four) = ("a1", "b2", "c3", "d4");
+        std::fs::write(
+            format!("{game}/Game.log"),
+            [accepted(900, "Silent Strike", one), ended(300, one, "Complete")].concat(),
+        )
+        .expect("log");
+        let names = BackRoute { paths: &paths, archive: &NoArchive };
+        let collection = Collection {
+            paths: &paths,
+            catalog: &collection::NoCatalog,
+            names: &names,
+            exports: &collection::NoExports,
+            clock: collection::now_text,
+        };
+        let (news, told) = std::sync::mpsc::channel();
+        let data = collection.load();
+        let source = LogSource::new(&paths, LogSource::sources_of(&paths));
+        let pattern = phrases::pattern(&source.sources.collect().0);
+        let run = Run {
+            paths: &paths,
+            collection,
+            data,
+            stamp: None,
+            seen: HashSet::new(),
+            meta: HashMap::new(),
+            pattern: pattern.clone(),
+            news,
+            wake: Box::new(|| {}),
+            said: false,
+        };
+        let mut tail = LogTail::new(&source, ReadState::open(&paths), pattern);
+        let mut contracts = Contracts::new(&paths, &mut tail);
+        let said = |told: &std::sync::mpsc::Receiver<News>| -> Vec<Vec<(String, i64)>> {
+            told.try_iter()
+                .filter_map(|news| match news {
+                    News::Waiting(list) => Some(list.into_iter().map(|w| (w.title, w.at)).collect()),
+                    _ => None,
+                })
+                .collect()
+        };
+        contracts.at_start(&run).expect("the running log");
+        assert_eq!(said(&told), [vec![("Silent Strike".to_string(), now - 300 + 30 * 60)]]);
+        // Nothing ended in a section: nothing is said.
+        contracts.report(&run, "nothing\n");
+        assert!(said(&told).is_empty());
+        // Two more end: one failed that cannot be taken again, one completed with a wait.
+        let section = [
+            accepted(200, "Once Only", two),
+            accepted(200, "Silent Strike", three),
+            ended(100, two, "Fail"),
+            ended(60, three, "Fail"),
+            accepted(50, "Fresh Start", four),
+            ended(10, four, "Complete"),
+        ]
+        .concat();
+        contracts.report(&run, &section);
+        assert_eq!(said(&told), [vec![("Silent Strike".to_string(), now - 60 + 30 * 60)]], "the latest end of a title counts");
+        // The same section read again changes nothing.
+        contracts.report(&run, &section);
+        assert!(said(&told).is_empty());
+    }
+
     /// The shard comes from the text the contracts read anyway: the whole running log at the start, then each new
     /// section. A log that begins anew and the end of the game take the joins away; the address never comes along.
     #[test]
@@ -2358,6 +2503,34 @@ mod tests {
         shards.whole(&run, seat);
         shards.ended(&run);
         assert_eq!(ships(&told), [Some("AEGS Sabre".to_string()), None]);
+        // The helmet: told when it changes, from the same sections; a new log and the end make it unknown.
+        use versekit_core::helmet::Worn;
+        let helmets = |told: &std::sync::mpsc::Receiver<News>| -> Vec<Worn> {
+            told.try_iter()
+                .filter_map(|news| match news {
+                    News::Helmet(worn) => Some(worn),
+                    _ => None,
+                })
+                .collect()
+        };
+        let helmet = |port: &str| {
+            format!(
+                "<2026-11-29T12:37:47.109Z> [Notice] <AttachmentReceived> Player[Musterpilot] \
+                 Attachment[rrs_specialist_heavy_helmet_03_01_01_961661159459, rrs_specialist_heavy_helmet_03_01_01, \
+                 961661159459] Status[persistent] Port[{port}] Elapsed[41.563469] [Team_CoreGameplayFeatures][Inventory]\n"
+            )
+        };
+        shards.section(&run, &helmet("Armor_Helmet"), false);
+        shards.section(&run, "nothing\n", false);
+        shards.section(&run, &helmet("weapon_attach_hand_left"), false);
+        shards.section(&run, &helmet("helmethook_attach"), false);
+        let off = Worn::Off { since: versekit_core::logtime::seconds("2026-11-29T12:37:47").expect("stamp") };
+        assert_eq!(helmets(&told), [Worn::On, off], "each change once");
+        shards.section(&run, "nothing\n", true);
+        assert_eq!(helmets(&told), [Worn::Unknown], "a new log");
+        shards.whole(&run, &helmet("Armor_Helmet"));
+        shards.ended(&run);
+        assert_eq!(helmets(&told), [Worn::On, Worn::Unknown], "the whole log, then the end of the game");
         let _ = std::fs::remove_dir_all(home);
     }
 

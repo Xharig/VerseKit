@@ -52,7 +52,13 @@ impl Archive for GameArchive {
             Err(other) => Err(other.to_string()),
         }
     }
+    /// Never waits for the game to close: the notes are also written in the frame (the ship names when a page or
+    /// the window closes). While the archive may not be read the stored names stay; a later pass reads it.
     fn refresh_names(&self, paths: &Paths) {
+        let folder = paths.channel_root().or_else(|| paths.game_folder());
+        if folder.is_some_and(|folder| !game_text::archive_readable(paths, &folder)) {
+            return;
+        }
         match paths.channel_root() {
             Some(root) => game_text::names_or_fetch_channel(paths, &root),
             None => game_text::names_or_fetch(paths, None),

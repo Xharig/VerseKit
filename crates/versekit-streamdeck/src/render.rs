@@ -106,6 +106,18 @@ pub struct InfoLook {
     /// The line below the value, in the colour of its tone.
     pub line: String,
     pub tone: Tone,
+    /// A bar under the value instead of the line: a share filled that far, or a colour scale with a mark.
+    pub share: Option<Bar>,
+}
+
+/// The bar of an info dial.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Bar {
+    /// Filled to `percent`, in the colour of the level of a supply by its name in the house style (`gelb`, `orange`,
+    /// `rot`), or in the colour of the line where it is `None`.
+    Fill { percent: u8, colour: Option<&'static str> },
+    /// A colour scale over the whole bar: its stops (place in per cent, colour by its name), the mark at `at` per cent.
+    Scale { at: u8, stops: Vec<(u8, &'static str)> },
 }
 
 /// What the objective field of a dial shows: the running contract the dial stands at.
@@ -354,6 +366,25 @@ icons!(
     "thumbs-down",
     "thumbs-up",
     "wind",
+    // The symbols of the values of the game telemetry (key and dial "Telemetriewert").
+    "arrow-up-down",
+    "circle-gauge",
+    "cloud",
+    "fuel",
+    "glass-water",
+    "mountain",
+    "navigation",
+    "radiation",
+    "shield",
+    "thermometer",
+    "thermometer-sun",
+    "utensils",
+    "weight",
+    "wine",
+    // The symbols of the page switch keys of the profiles (Salvage, Vehicle, the previous part).
+    "recycle",
+    "car",
+    "chevron-left",
 );
 
 /// The elements inside the `<svg>` of a symbol; empty for one that is not in the set.

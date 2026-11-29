@@ -24,8 +24,8 @@
 //! one at a time; the page shows what happens and what came of it.
 
 use versekit_core::language::SpawnWithLanguage as _;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use egui::{RichText, Ui};
@@ -35,6 +35,7 @@ use versekit_core::jsonio::Value;
 use versekit_core::language::{self, Arg, t, tf};
 use versekit_core::net::Net;
 use versekit_core::paths::Paths;
+use versekit_core::telemetry::variable;
 use versekit_core::theme::{Color, Scheme};
 use versekit_core::translation::{self, CUSTOM, ORIGINAL};
 
@@ -59,6 +60,17 @@ fn net() -> Arc<dyn Net> {
         Duration::from_secs(translation::TIMEOUT_SECONDS),
         200 * 1024 * 1024,
     ))
+}
+
+/// The variable of the game telemetry for the data of `paths`: one that writes nothing in the tests of this crate.
+fn telemetry_env(paths: &Paths) -> Arc<dyn variable::Environment> {
+    #[cfg(test)]
+    {
+        let _ = paths;
+        Arc::new(variable::Absent)
+    }
+    #[cfg(not(test))]
+    variable::for_host(&paths.host)
 }
 
 /// What a thread tells the page.
@@ -119,7 +131,22 @@ pub struct GameTextsState {
     user_cfg: user_cfg::UserCfgBlock,
     /// The block "Copy settings to another channel" on the page Spiel.
     channel_copy: channel_copy::CopyBlock,
+    /// Where the variable of the game telemetry lives; one that writes nothing in the tests and on copies.
+    telemetry_env: Arc<dyn variable::Environment>,
+    /// The last look at the variable, the launcher and the game, taken on a thread of its own.
+    telemetry_look: Arc<Mutex<TelemetryLook>>,
 }
+
+/// The last look at the system for the switch of the game telemetry.
+#[derive(Default)]
+struct TelemetryLook {
+    look: variable::Look,
+    at: Option<std::time::Instant>,
+    looking: bool,
+}
+
+/// How often the page looks at the variable, the launcher and the game.
+const TELEMETRY_LOOK_EVERY: Duration = Duration::from_secs(5);
 
 impl Default for GameTextsState {
     fn default() -> Self {
@@ -144,6 +171,8 @@ impl Default for GameTextsState {
             anti_afk: anti_afk::AfkBlock::default(),
             user_cfg: user_cfg::UserCfgBlock::default(),
             channel_copy: channel_copy::CopyBlock::default(),
+            telemetry_env: Arc::new(variable::Absent),
+            telemetry_look: Arc::default(),
         }
     }
 }
@@ -159,6 +188,7 @@ impl GameTextsState {
         GameTextsState {
             paths: Some(Arc::new(Paths::new(paths.host.clone()))),
             archive: Arc::new(GameArchive),
+            telemetry_env: telemetry_env(paths),
             ..Self::default()
         }
     }
@@ -826,6 +856,8 @@ pub fn show_game(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) -> Op
     ui.add_space(GAP);
     widgets::card(ui, scheme, |ui| anti_afk::show(ui, scheme, state));
     ui.add_space(GAP);
+    widgets::card(ui, scheme, |ui| telemetry_switch(ui, scheme, state, &paths));
+    ui.add_space(GAP);
     widgets::card(ui, scheme, |ui| user_cfg::show(ui, scheme, state));
     ui.add_space(GAP);
     widgets::card(ui, scheme, |ui| channel_copy::show(ui, scheme, state));
@@ -1419,6 +1451,66 @@ fn questions(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) {
     }
 }
 
+/// The switch of the game telemetry: VerseKit reads the live values of Star Citizen from 5.0 or leaves them alone.
+fn telemetry_switch(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState, paths: &Paths) {
+    crate::settings::setting_group(ui, scheme, &t("tm_titel"));
+    let name = t("s_sp_telemetrie");
+    let mut on = versekit_core::telemetry::enabled(paths);
+    crate::settings::setting_row(ui, scheme, &name, &t("s_sp_telemetrie_h"), false, |row| {
+        let switch = row.add(widgets::Toggle::new(&mut on, scheme));
+        let (enabled, now_on) = (switch.enabled(), on);
+        switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, now_on, &name));
+        if switch.changed() && paths.set_setting(versekit_core::telemetry::SETTING, Value::Bool(on)) {
+            let said = tf("s_sp_telemetrie_sagen", &[("0", Arg::from(t(if on { "e_an" } else { "e_aus" })))]);
+            let (text, bad) = match variable::switch(paths, state.telemetry_env.as_ref(), on) {
+                variable::Outcome::Set { running: true } => (format!("{said} {}", t("s_sp_telemetrie_neustart")), false),
+                variable::Outcome::Foreign(value) => {
+                    (format!("{said} {}", tf("s_sp_telemetrie_fremd", &[("0", Arg::from(value))])), false)
+                }
+                variable::Outcome::Failed(error) => {
+                    (format!("{said} {}", tf("s_sp_telemetrie_fehler", &[("0", Arg::from(error))])), true)
+                }
+                _ => (said, false),
+            };
+            state.say(text, bad);
+            state.telemetry_look.lock().unwrap_or_else(PoisonError::into_inner).at = None;
+        }
+    });
+    let look = telemetry_look(ui.ctx(), state);
+    let text = match variable::hint(on, &look, variable::since(paths)) {
+        variable::Hint::Foreign(value) => Some(tf("s_sp_telemetrie_fremd", &[("0", Arg::from(value))])),
+        variable::Hint::AfterRestart => Some(t("s_sp_telemetrie_neustart")),
+        variable::Hint::HowToRestart => Some(t("s_sp_telemetrie_wie_neustart")),
+        variable::Hint::Nothing => None,
+    };
+    if let Some(text) = text {
+        hint(ui, scheme, &text);
+    }
+}
+
+/// The last look at the variable, the launcher and the game; a new one is taken on a thread of its own when the last
+/// is older than [`TELEMETRY_LOOK_EVERY`]. Nothing where the system has no such variable.
+fn telemetry_look(ctx: &egui::Context, state: &GameTextsState) -> variable::Look {
+    if !state.telemetry_env.possible() {
+        return variable::Look::default();
+    }
+    let mut slot = state.telemetry_look.lock().unwrap_or_else(PoisonError::into_inner);
+    if !slot.looking && slot.at.is_none_or(|at| at.elapsed() >= TELEMETRY_LOOK_EVERY) {
+        slot.looking = true;
+        let (env, shared, ctx) = (Arc::clone(&state.telemetry_env), Arc::clone(&state.telemetry_look), ctx.clone());
+        let started = std::thread::Builder::new().name("telemetrie-blick".into()).spawn(move || {
+            let look = variable::Look::take(env.as_ref());
+            let mut slot = shared.lock().unwrap_or_else(PoisonError::into_inner);
+            *slot = TelemetryLook { look, at: Some(std::time::Instant::now()), looking: false };
+            ctx.request_repaint();
+        });
+        if started.is_err() {
+            slot.looking = false;
+        }
+    }
+    ctx.request_repaint_after(TELEMETRY_LOOK_EVERY);
+    slot.look.clone()
+}
 #[cfg(test)]
 mod tests {
     // Every button and switch of both pages, clicked as a player would, and
@@ -2325,6 +2417,89 @@ mod tests {
 
     fn texts_of(nodes: &[(Role, String, egui::Pos2)]) -> Vec<&str> {
         nodes.iter().map(|(_, label, _)| label.as_str()).collect()
+    }
+
+    /// A stand-in for the environment of the user: the variable in memory, a launcher that runs since `started`.
+    struct FakeEnv {
+        value: Mutex<Option<String>>,
+        launcher: Option<f64>,
+    }
+
+    impl variable::Environment for FakeEnv {
+        fn possible(&self) -> bool {
+            true
+        }
+        fn get(&self) -> Option<String> {
+            self.value.lock().unwrap().clone()
+        }
+        fn put(&self, value: &str) -> Result<(), String> {
+            *self.value.lock().unwrap() = Some(value.to_string());
+            Ok(())
+        }
+        fn remove(&self) -> Result<(), String> {
+            *self.value.lock().unwrap() = None;
+            Ok(())
+        }
+        fn announce(&self) {}
+        fn started(&self) -> variable::Started {
+            variable::Started { launcher: self.launcher, game: None }
+        }
+        fn served(&self) -> bool {
+            false
+        }
+    }
+
+    use variable::Environment as _;
+
+    fn telemetry_state(game: &Game, value: Option<&str>) -> (GameTextsState, Arc<FakeEnv>) {
+        let env = Arc::new(FakeEnv { value: Mutex::new(value.map(String::from)), launcher: Some(1.0) });
+        let mut state =
+            GameTextsState::with_parts(&game.paths, Arc::new(Fake::default()), Arc::new(game_texts::NoArchive));
+        state.telemetry_env = env.clone();
+        (state, env)
+    }
+
+    /// Holds a look at the system as if the thread had just taken it, so that a frame takes no new one.
+    fn hold_look(state: &GameTextsState) {
+        let look = variable::Look::take(state.telemetry_env.as_ref());
+        *state.telemetry_look.lock().unwrap() =
+            TelemetryLook { look, at: Some(std::time::Instant::now()), looking: false };
+    }
+
+    #[test]
+    fn the_telemetry_switch_takes_the_variable_out_and_writes_it_again_and_tells_about_the_launcher() {
+        let game = Game::new("telemetrie-variable");
+        let (mut state, env) = telemetry_state(&game, Some("true"));
+        let page = Page::new();
+        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_sp_telemetrie")));
+        assert!(!versekit_core::telemetry::enabled(&game.paths));
+        assert_eq!(env.get(), None, "off takes the variable out");
+        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_sp_telemetrie")));
+        assert_eq!(env.get().as_deref(), Some("true"), "on writes it again");
+        let (said, bad) = state.said().cloned().expect("a message");
+        assert!(!bad && said.ends_with(&t("s_sp_telemetrie_neustart")), "the launcher runs: {said}");
+        // The launcher started before the write: the line under the switch says it works after its next start.
+        hold_look(&state);
+        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
+        let texts = texts_of(&nodes);
+        assert!(texts.iter().any(|text| crate::widgets::shown_as_hint(text, &t("s_sp_telemetrie_neustart"))), "{texts:?}");
+    }
+
+    #[test]
+    fn another_value_of_the_variable_stays_and_is_told_under_the_switch() {
+        let game = Game::new("telemetrie-fremd");
+        let (mut state, env) = telemetry_state(&game, Some("false"));
+        hold_look(&state);
+        let page = Page::new();
+        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
+        let foreign = tf("s_sp_telemetrie_fremd", &[("0", Arg::from("false"))]);
+        assert!(texts_of(&nodes).iter().any(|text| crate::widgets::shown_as_hint(text, &foreign)), "{nodes:?}");
+        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_sp_telemetrie")));
+        assert_eq!(env.get().as_deref(), Some("false"), "switching off leaves it");
+        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_sp_telemetrie")));
+        assert_eq!(env.get().as_deref(), Some("false"), "switching on leaves it");
+        let (said, _) = state.said().cloned().expect("a message");
+        assert!(said.ends_with(&foreign), "{said}");
     }
 
     #[test]

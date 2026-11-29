@@ -98,6 +98,18 @@ Anti-AFK an ist, stehen darin die Sekunden seit der letzten Eingabe und ihre
 Art, die Taste für „Visier abwischen“ und die Zahl der Sticks. Sonst wird
 nichts davon verschickt.
 
+### Spieltelemetrie
+
+Das Spiel bietet auf deinem PC eine lokale Telemetrie an (zum Beispiel
+Kontostand, Gesundheit, Tempo). VerseKit liest sie über 127.0.0.1, solange
+„Spieltelemetrie lesen“ an ist (Spiel › Spiel, ab Werk an). Es liest nur.
+Nichts davon wird hochgeladen oder an uns oder Dritte gesendet. Was VerseKit
+daraus behält (Kontoverlauf, Flugbuch, Sitzungen), steht auf deinem PC in der
+Datei `telemetriebuch.json`. Zum Einschalten setzt VerseKit unter Windows die
+Benutzer-Umgebungsvariable `GRPC_CLIENT_SERVER_ENABLED`. Schaltest du die
+Telemetrie aus, entfernt VerseKit sie wieder. Löschst du `telemetriebuch.json`,
+ist das Buch leer.
+
 ## Was aus dem Netz geholt wird
 
 Nur Abrufe öffentlicher Daten. Von dir geht nur mit, was eine Suche braucht:

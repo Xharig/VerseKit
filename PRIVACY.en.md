@@ -92,6 +92,18 @@ If you send a problem report while anti-AFK is on, it contains the seconds
 since the last input and its kind, the key for "wipe visor" and the number of
 sticks. Nothing of it is sent otherwise.
 
+### Game telemetry
+
+The game offers local telemetry on your PC (for example balance, health,
+speed). VerseKit reads it over 127.0.0.1 while "Spieltelemetrie lesen" (read
+game telemetry) is on (Game › Game, on by default). It only reads. Nothing of
+it is uploaded or sent to us or to third parties. What VerseKit keeps from it
+(account history, flight log, sessions) is stored on your PC in the file
+`telemetriebuch.json`. To turn the telemetry on, VerseKit sets the user
+environment variable `GRPC_CLIENT_SERVER_ENABLED` on Windows. If you turn the
+telemetry off, VerseKit removes it again. If you delete `telemetriebuch.json`,
+the book is empty.
+
 ## What is fetched from the internet
 
 Only reads of public data. All that goes along from you is what a search

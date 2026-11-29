@@ -1,0 +1,382 @@
+// VerseKit — companion for Star Citizen.
+// Copyright (C) 2026 Xharig
+//
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, version 3.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! Pictures of whole decks for the web page: every device a shipped profile is made for, with the pages Flug,
+//! Geschütz and Telemetrie of its profile, the keys in their grid and the dials of the + XL below them, in a plain dark
+//! body drawn here, named with the device and its size; and one picture of all devices side by side with keys of one
+//! size. Keys of the plugin are drawn by the plugin with example values of the telemetry, keys of the Stream Deck program
+//! show the picture the profile gives them.
+//!
+//! `VERSEKIT_DECK_BILDER=<folder> cargo test -p versekit-streamdeck deck_pictures -- --ignored` writes
+//! `deck-<device>-<page>-<de|en>.png` and `geraete-uebersicht-<de|en>.png`.
+
+use super::*;
+use crate::paint;
+use resvg::tiny_skia::{self, FillRule, Paint, PathBuilder, Pixmap, Transform};
+use versekit_core::telemetry::catalog::CATALOG;
+use versekit_core::telemetry::warnings::Limits;
+use versekit_core::theme::Color;
+
+/// A device with a shipped profile: the file name without language, its name, the columns and rows of its keys, its dials.
+struct Device {
+    file: &'static str,
+    short: &'static str,
+    name: [&'static str; 2],
+    columns: u32,
+    rows: u32,
+    dials: u32,
+}
+
+const DEVICES: [Device; 6] = [
+    Device { file: "VerseKit-StreamDeck-Mini", short: "mini", name: ["Stream Deck Mini", "Stream Deck Mini"], columns: 3, rows: 2, dials: 0 },
+    Device { file: "VerseKit-StreamDeck-Neo", short: "neo", name: ["Stream Deck Neo", "Stream Deck Neo"], columns: 4, rows: 2, dials: 0 },
+    Device {
+        file: "VerseKit-StreamDeck-MK2",
+        short: "mk2",
+        name: ["Stream Deck MK.2 / Standard", "Stream Deck MK.2 / Standard"],
+        columns: 5,
+        rows: 3,
+        dials: 0,
+    },
+    Device { file: "VerseKit-StreamDeck-XL", short: "xl", name: ["Stream Deck XL", "Stream Deck XL"], columns: 8, rows: 4, dials: 0 },
+    Device {
+        file: "VerseKit-StreamDeck-Mobile",
+        short: "mobile",
+        name: ["Stream Deck Mobile (App, iPad)", "Stream Deck Mobile (app, iPad)"],
+        columns: 8,
+        rows: 4,
+        dials: 0,
+    },
+    Device { file: "VerseKit-StreamDeck-PlusXL", short: "plusxl", name: ["Stream Deck + XL", "Stream Deck + XL"], columns: 9, rows: 4, dials: 6 },
+];
+
+/// The pages shown: the beginning of their name in the profile (German, English), the word for the file.
+const PAGES: [([&str; 2], &str); 3] = [(["Flug", "Flight"], "flug"), (["Geschütz", "Turret"], "geschuetz"), (["Telemetrie", "Telemetry"], "telemetrie")];
+
+fn size_words(device: &Device, lang: Lang) -> String {
+    let keys = device.columns * device.rows;
+    match (lang, device.dials) {
+        (Lang::En, 0) => format!("{keys} keys"),
+        (Lang::En, d) => format!("{keys} keys, {d} dials"),
+        (_, 0) => format!("{keys} Tasten"),
+        (_, d) => format!("{keys} Tasten, {d} Regler"),
+    }
+}
+
+/// One page of a profile file: its name, the keys (place, action) and the dials, and the pictures of its folder.
+struct PageOf {
+    name: String,
+    keys: Vec<((u32, u32), Value)>,
+    dials: Vec<(u32, Value)>,
+    folder: String,
+}
+
+fn pages_of(bytes: &[u8]) -> Vec<PageOf> {
+    let entries = versekit_core::zip::entries(bytes).expect("zip");
+    let read = |name: &str| -> Value {
+        let entry = entries.iter().find(|e| e.name == name).expect(name);
+        serde_json::from_slice(&versekit_core::zip::read(bytes, entry).expect("read")).expect("json")
+    };
+    let top = entries.iter().find(|e| e.name.split('/').count() == 2 && e.name.ends_with("/manifest.json")).expect("top");
+    let root = top.name.trim_end_matches("manifest.json").to_string();
+    let pages: Vec<String> =
+        read(&top.name)["Pages"]["Pages"].as_array().expect("pages").iter().filter_map(|p| p.as_str().map(str::to_uppercase)).collect();
+    pages
+        .iter()
+        .map(|page| {
+            let folder = format!("{root}Profiles/{page}/");
+            let manifest = read(&format!("{folder}manifest.json"));
+            let (mut keys, mut dials) = (Vec::new(), Vec::new());
+            for controller in manifest["Controllers"].as_array().into_iter().flatten() {
+                for (place, action) in controller["Actions"].as_object().into_iter().flatten() {
+                    let (c, r) = place.split_once(',').expect("place");
+                    let (c, r) = (c.parse().expect("column"), r.parse().expect("row"));
+                    if controller["Type"] == "Encoder" {
+                        dials.push((c, action.clone()));
+                    } else {
+                        keys.push(((c, r), action.clone()));
+                    }
+                }
+            }
+            PageOf { name: manifest["Name"].as_str().unwrap_or("").to_string(), keys, dials, folder }
+        })
+        .collect()
+}
+
+fn picture_in(bytes: &[u8], path: &str) -> Option<Vec<u8>> {
+    let entries = versekit_core::zip::entries(bytes).ok()?;
+    let entry = entries.iter().find(|e| e.name == path)?;
+    versekit_core::zip::read(bytes, entry).ok()
+}
+
+/// The plugin in `lang` with example values of the whole telemetry and every game action of `bytes` bound.
+fn plugin_for(lang: Lang, bytes: &[u8]) -> Plugin {
+    let limits = Limits::default();
+    let telemetry: serde_json::Map<String, Value> = CATALOG
+        .iter()
+        .map(|e| (e.key.to_string(), streamdeck::telemetry_field(e, &super::telemetry_sheet::usual(e), lang, &limits)))
+        .collect();
+    let word = if lang == Lang::En { "en" } else { "de" };
+    let state = json!({"version": streamdeck::PROTOCOL, "rev": 1, "sprache": word, "overlay": true, "hauptfenster": "zu",
+                       streamdeck::FIELD_TELEMETRY: telemetry});
+    let mut plugin = Plugin::new("DECK", Vec::new());
+    plugin.missing = None;
+    plugin.state = State::parse(&state.to_string());
+    for action in profile_game_actions(bytes) {
+        let binding =
+            Binding { kind: "tastatur".into(), key: "F1".into(), unsafe_key: false, name: action.clone(), group: String::new(), map: String::new() };
+        plugin.bindings.insert(action, binding);
+    }
+    plugin
+}
+
+/// The picture the plugin sends for a key of the profile, or `None` for a key that is not one of the plugin.
+fn plugin_picture(plugin: &mut Plugin, action: &Value, controller: Controller, page: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let kind = Action::from_uuid(action["UUID"].as_str()?)?;
+    let context = "DECK-KEY".to_string();
+    let key = Key { action: kind, settings: action["Settings"].clone(), device: "D".into(), controller, page: Some(page.to_string()) };
+    plugin.keys.insert(context.clone(), key);
+    plugin.shown.clear();
+    plugin.dial_sent.clear();
+    let out = plugin.draw(&context);
+    plugin.keys.remove(&context);
+    let url = out.iter().find_map(|m| match m["event"].as_str() {
+        Some("setImage") => m["payload"]["image"].as_str().map(String::from),
+        Some("setFeedback") => m["payload"][crate::pack::DIAL_PICTURE].as_str().map(String::from),
+        _ => None,
+    })?;
+    base64::engine::general_purpose::STANDARD.decode(url.split_once(",")?.1).ok()
+}
+
+fn colour(text: &str) -> Color {
+    Color::parse(text).expect("colour")
+}
+
+fn fill_rounded(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
+    let mut path = PathBuilder::new();
+    path.move_to(x + r, y);
+    path.line_to(x + w - r, y);
+    path.quad_to(x + w, y, x + w, y + r);
+    path.line_to(x + w, y + h - r);
+    path.quad_to(x + w, y + h, x + w - r, y + h);
+    path.line_to(x + r, y + h);
+    path.quad_to(x, y + h, x, y + h - r);
+    path.line_to(x, y + r);
+    path.quad_to(x, y, x + r, y);
+    path.close();
+    let Some(path) = path.finish() else { return };
+    let mut paint = Paint::default();
+    paint.set_color_rgba8(c.r, c.g, c.b, 255);
+    paint.anti_alias = true;
+    pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+}
+
+fn fill_circle(pixmap: &mut Pixmap, x: f32, y: f32, r: f32, c: Color) {
+    let Some(path) = PathBuilder::from_circle(x, y, r) else { return };
+    let mut paint = Paint::default();
+    paint.set_color_rgba8(c.r, c.g, c.b, 255);
+    paint.anti_alias = true;
+    pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+}
+
+/// `png` scaled to `w` × `h` and put at `x`, `y`.
+fn put(pixmap: &mut Pixmap, png: &[u8], x: u32, y: u32, w: u32, h: u32) {
+    let Ok(picture) = image::load_from_memory(png) else { return };
+    let picture = image::imageops::resize(&picture.to_rgba8(), w, h, image::imageops::FilterType::Lanczos3);
+    let full = pixmap.width();
+    let height = pixmap.height();
+    for (px, py, p) in picture.enumerate_pixels() {
+        let (sx, sy) = (x + px, y + py);
+        if sx >= full || sy >= height || p[3] == 0 {
+            continue;
+        }
+        let under = pixmap.pixels()[(sy * full + sx) as usize];
+        let a = f32::from(p[3]) / 255.0;
+        let mix = |top: u8, bottom: u8| (f32::from(top) * a + f32::from(bottom) * (1.0 - a)).round() as u8;
+        if let Some(c) = tiny_skia::PremultipliedColorU8::from_rgba(mix(p[0], under.red()), mix(p[1], under.green()), mix(p[2], under.blue()), 255) {
+            pixmap.pixels_mut()[(sy * full + sx) as usize] = c;
+        }
+    }
+}
+
+/// The measures of a deck with keys of `side` pixels: gap, edge, width and height of the body, height of the dial strip.
+fn measures(device: &Device, side: u32) -> (u32, u32, u32, u32, u32) {
+    let gap = side / 6;
+    let edge = side / 3;
+    let width = device.columns * side + (device.columns - 1) * gap + 2 * edge;
+    let strip = (width - 2 * edge).checked_div(device.dials).map_or(0, |field| field / 2 + side * 3 / 4 + gap);
+    let height = device.rows * side + (device.rows - 1) * gap + 2 * edge + strip;
+    (gap, edge, width, height, strip)
+}
+
+/// The body of a deck with the pictures of `page` at `at` (left, top), keys of `side` pixels.
+fn draw_deck(sheet: &mut Pixmap, plugin: &mut Plugin, bytes: &[u8], device: &Device, page: &PageOf, at: (u32, u32), side: u32) {
+    let (x, y) = at;
+    let (gap, edge, width, height, _) = measures(device, side);
+    fill_rounded(sheet, x as f32, y as f32, width as f32, height as f32, edge as f32 * 0.8, colour("#1c1f24"));
+    fill_rounded(sheet, x as f32 + 3.0, y as f32 + 3.0, width as f32 - 6.0, height as f32 - 6.0, edge as f32 * 0.7, colour("#24282e"));
+    for row in 0..device.rows {
+        for column in 0..device.columns {
+            let kx = x + edge + column * (side + gap);
+            let ky = y + edge + row * (side + gap);
+            fill_rounded(sheet, kx as f32, ky as f32, side as f32, side as f32, side as f32 * 0.14, colour("#050607"));
+            let Some((_, action)) = page.keys.iter().find(|(place, _)| *place == (column, row)) else { continue };
+            let picture = plugin_picture(plugin, action, Controller::Keypad, &page.name).or_else(|| {
+                let image = action["States"][0]["Image"].as_str()?;
+                picture_in(bytes, &format!("{}{image}", page.folder))
+            });
+            if let Some(png) = picture {
+                let inset = side / 24;
+                put(sheet, &png, kx + inset, ky + inset, side - 2 * inset, side - 2 * inset);
+            }
+        }
+    }
+    if device.dials == 0 {
+        return;
+    }
+    let field_w = (width - 2 * edge) / device.dials;
+    let field_h = field_w / 2;
+    let top = y + edge + device.rows * (side + gap);
+    fill_rounded(sheet, (x + edge) as f32, top as f32, (field_w * device.dials) as f32, field_h as f32, 6.0, colour("#050607"));
+    for dial in 0..device.dials {
+        let fx = x + edge + dial * field_w;
+        if let Some((_, action)) = page.dials.iter().find(|(c, _)| *c == dial)
+            && let Some(png) = plugin_picture(plugin, action, Controller::Encoder, &page.name)
+        {
+            put(sheet, &png, fx + 2, top + 2, field_w - 4, field_h - 4);
+        }
+        let knob = side as f32 * 0.32;
+        let centre = (fx + field_w / 2) as f32;
+        let middle = (top + field_h) as f32 + gap as f32 + knob;
+        fill_circle(sheet, centre, middle, knob, colour("#0b0c0e"));
+        fill_circle(sheet, centre, middle, knob * 0.82, colour("#2a2e35"));
+    }
+}
+
+const WIDTH: u32 = 1600;
+
+/// One picture: the name and size of the device, the page, the deck.
+fn deck_picture(device: &Device, lang: Lang, page_words: [&str; 2], bytes: &[u8]) -> Option<Pixmap> {
+    let pages = pages_of(bytes);
+    let page = pages.iter().find(|p| page_words.iter().any(|w| p.name.starts_with(w)))?;
+    let mut plugin = plugin_for(lang, bytes);
+    let en = usize::from(lang == Lang::En);
+    let units = |cells: u32| cells as f32 + (cells - 1) as f32 / 6.0 + 2.0 / 3.0;
+    let side = ((WIDTH - 160) as f32 / units(device.columns)).min(216.0) as u32;
+    let (_, _, width, height, _) = measures(device, side);
+    let head = 120;
+    let mut sheet = Pixmap::new(WIDTH, height + head + 60).expect("picture");
+    sheet.fill(tiny_skia::Color::from_rgba8(0x12, 0x14, 0x17, 255));
+    let title = format!("{} · {}", device.name[en], size_words(device, lang));
+    paint::line_at(&mut sheet, &title, 40.0, WIDTH as f32 / 2.0, 46.0, colour("#f2f4f6"));
+    let page_line = if en == 1 { format!("Page {} · example values", page.name) } else { format!("Seite {} · Beispielwerte", page.name) };
+    paint::line_at(&mut sheet, &page_line, 26.0, WIDTH as f32 / 2.0, 92.0, colour("#9ce430"));
+    draw_deck(&mut sheet, &mut plugin, bytes, device, page, ((WIDTH - width) / 2, head), side);
+    Some(sheet)
+}
+
+/// All devices side by side with keys of one size, each named with its size, on two rows.
+fn overview(lang: Lang, folder: &std::path::Path) -> Pixmap {
+    let side = 72;
+    let rows: [&[usize]; 2] = [&[0, 1, 2, 3], &[4, 5]];
+    let label = 90;
+    let space = 60;
+    let row_heights: Vec<u32> = rows.iter().map(|r| r.iter().map(|i| measures(&DEVICES[*i], side).3).max().unwrap_or(0) + label).collect();
+    let row_widths: Vec<u32> = rows.iter().map(|r| r.iter().map(|i| measures(&DEVICES[*i], side).2).sum::<u32>() + space * (r.len() as u32 - 1)).collect();
+    let width = row_widths.iter().copied().max().unwrap_or(0) + 2 * space;
+    let height = row_heights.iter().sum::<u32>() + 3 * space + 70;
+    let mut sheet = Pixmap::new(width, height).expect("overview");
+    sheet.fill(tiny_skia::Color::from_rgba8(0x12, 0x14, 0x17, 255));
+    let en = usize::from(lang == Lang::En);
+    let title = if en == 1 { "Every Stream Deck VerseKit ships a profile for, keys at one size" } else { "Alle Stream Decks mit VerseKit-Profil, Tasten in gleicher Größe" };
+    paint::line_at(&mut sheet, title, 30.0, width as f32 / 2.0, 40.0, colour("#f2f4f6"));
+    let mut top = 70 + space;
+    for (r, row) in rows.iter().enumerate() {
+        let mut left = (width - row_widths[r]) / 2;
+        for i in *row {
+            let device = &DEVICES[*i];
+            let lang_word = if en == 1 { "EN" } else { "DE" };
+            let bytes = std::fs::read(folder.join(format!("{}-{lang_word}.streamDeckProfile", device.file))).expect("profile");
+            let pages = pages_of(&bytes);
+            let page = pages.iter().find(|p| p.name.starts_with(PAGES[0].0[en])).expect("Flug");
+            let mut plugin = plugin_for(lang, &bytes);
+            let (_, _, w, h, _) = measures(device, side);
+            let y = top + (row_heights[r] - label - h);
+            draw_deck(&mut sheet, &mut plugin, &bytes, device, page, (left, y), side);
+            let centre = (left + w / 2) as f32;
+            paint::line_at(&mut sheet, device.name[en], 20.0, centre, (top + row_heights[r] - label + 30) as f32, colour("#f2f4f6"));
+            paint::line_at(&mut sheet, &size_words(device, lang), 18.0, centre, (top + row_heights[r] - label + 58) as f32, colour("#9ce430"));
+            left += w + space;
+        }
+        top += row_heights[r] + space;
+    }
+    sheet
+}
+
+/// `pixmap` brought to [`WIDTH`] pixels wide.
+fn save_wide(pixmap: &Pixmap, path: &std::path::Path) {
+    if pixmap.width() == WIDTH {
+        pixmap.save_png(path).expect("write");
+        return;
+    }
+    let png = pixmap.encode_png().expect("png");
+    let picture = image::load_from_memory(&png).expect("png").to_rgba8();
+    let height = (picture.height() as f32 * WIDTH as f32 / picture.width() as f32).round() as u32;
+    image::imageops::resize(&picture, WIDTH, height, image::imageops::FilterType::Lanczos3).save(path).expect("write");
+}
+
+#[test]
+#[ignore = "writes pictures for the web page"]
+fn deck_pictures() {
+    let Ok(target) = std::env::var("VERSEKIT_DECK_BILDER") else { return };
+    let target = std::path::PathBuf::from(target);
+    std::fs::create_dir_all(&target).expect("folder");
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    for (lang, word) in [(Lang::De, "de"), (Lang::En, "en")] {
+        for device in &DEVICES {
+            let bytes = std::fs::read(folder.join(format!("{}-{}.streamDeckProfile", device.file, word.to_uppercase()))).expect("profile");
+            for (names, page) in PAGES {
+                let words = if lang == Lang::En { [names[1], names[1]] } else { [names[0], names[0]] };
+                let picture = deck_picture(device, lang, words, &bytes).unwrap_or_else(|| panic!("{} {page}", device.file));
+                save_wide(&picture, &target.join(format!("deck-{}-{page}-{word}.png", device.short)));
+            }
+        }
+        save_wide(&overview(lang, &folder), &target.join(format!("geraete-uebersicht-{word}.png")));
+    }
+}
+
+/// Every device of the shipped profiles has a picture, and each of them has the pages shown.
+#[test]
+fn every_device_of_the_profiles_has_its_deck_picture_with_the_pages_shown() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    for (kind, base, _) in PROFILE_DEVICES {
+        let device = DEVICES.iter().find(|d| d.file == base).unwrap_or_else(|| panic!("no picture for {kind} {base}"));
+        for word in ["DE", "EN"] {
+            let bytes = std::fs::read(folder.join(format!("{base}-{word}.streamDeckProfile"))).expect("profile");
+            let pages = pages_of(&bytes);
+            let en = usize::from(word == "EN");
+            for (names, _) in PAGES {
+                let page = pages.iter().find(|p| p.name.starts_with(names[en])).unwrap_or_else(|| panic!("{base}-{word}: {}", names[en]));
+                for ((c, r), _) in &page.keys {
+                    assert!(*c < device.columns && *r < device.rows, "{base}-{word} {}: key {c},{r} outside the grid", page.name);
+                }
+                assert!(page.dials.iter().all(|(c, _)| *c < device.dials.max(1)), "{base}-{word} {}: dials", page.name);
+            }
+        }
+    }
+}

@@ -90,11 +90,23 @@ pub struct Tile {
     /// Pinned by the user from a page: its X loosens it (the tile goes),
     /// the X of other tiles only hides them.
     pub pinned: bool,
+    /// On a board of square cells: the cells across and down, where they are not the span of `size`.
+    pub cells: Option<(usize, usize)>,
 }
 
 impl Tile {
     pub fn new(key: &str, size: TileSize) -> Self {
-        Tile { key: key.to_string(), size, hidden: false, pinned: false }
+        Tile { key: key.to_string(), size, hidden: false, pinned: false, cells: None }
+    }
+
+    /// The tile on a board of square cells, `cells` across and down.
+    pub fn in_cells(key: &str, cells: (usize, usize)) -> Self {
+        Tile { cells: Some(cells), ..Tile::new(key, TileSize::Small) }
+    }
+
+    /// Cells across and down on a board of square cells: those set, else the span of `size`.
+    pub fn cells(&self) -> (usize, usize) {
+        self.cells.unwrap_or_else(|| self.size.span())
     }
 
     /// A page pinned to the overview.
@@ -120,6 +132,43 @@ pub fn layout(spans: &[(usize, usize)], columns: usize) -> Vec<(usize, usize)> {
             let free = |col: usize| (row..row + height).all(|r| (col..col + width).all(|c| !taken[r][c]));
             if let Some(col) = (0..=columns - width).find(|&col| free(col)) {
                 break (col, row);
+            }
+            row += 1;
+        };
+        for row in taken.iter_mut().skip(place.1).take(height) {
+            row[place.0..place.0 + width].iter_mut().for_each(|cell| *cell = true);
+        }
+        places.push(place);
+    }
+    places
+}
+
+/// Like [`layout`], with a corner at the top left kept free: the first `beside.1` rows have only `beside.0` columns
+/// (those right of the corner), the rows below all `columns`. A tile goes into the rows beside the corner only where
+/// it fits there whole; else it goes below.
+pub fn layout_beside(spans: &[(usize, usize)], columns: usize, beside: (usize, usize)) -> Vec<(usize, usize)> {
+    let columns = columns.max(1);
+    let (side_columns, side_rows) = beside;
+    let wide = columns.max(side_columns);
+    let mut taken: Vec<Vec<bool>> = Vec::new();
+    let mut places = Vec::with_capacity(spans.len());
+    for &(width, height) in spans {
+        let height = height.max(1);
+        let mut row = 0;
+        let (place, width) = loop {
+            let (have, fits, width) = if row < side_rows {
+                (side_columns, row + height <= side_rows, width.max(1))
+            } else {
+                (columns, true, width.clamp(1, columns))
+            };
+            if fits && width <= have {
+                while taken.len() < row + height {
+                    taken.push(vec![false; wide]);
+                }
+                let free = |col: usize| (row..row + height).all(|r| (col..col + width).all(|c| !taken[r][c]));
+                if let Some(col) = (0..=have - width).find(|&col| free(col)) {
+                    break ((col, row), width);
+                }
             }
             row += 1;
         };
@@ -181,6 +230,24 @@ pub fn snapped_size(min: egui::Pos2, pointer: egui::Pos2, cell: f32, columns: us
     }
 }
 
+/// Number of square cells at least `least` wide that fit `width`; one at least.
+pub fn square_columns(width: f32, least: f32) -> usize {
+    (((width + GAP) / (least + GAP)).floor() as usize).max(1)
+}
+
+/// The size in cells a tile gets on a board of square cells when its bottom right corner is dragged to `pointer`
+/// (its top left at `min`), with `step` the width and height of one cell: the nearest step, from one to
+/// [`MOST_CELLS`] and never wider than the `columns` of the grid.
+pub fn snapped_cells(min: egui::Pos2, pointer: egui::Pos2, step: (f32, f32), columns: usize) -> (usize, usize) {
+    let count = |distance: f32, unit: f32, most: usize| {
+        (((distance + GAP) / (unit + GAP)).round() as usize).clamp(1, most.max(1))
+    };
+    (
+        count(pointer.x - min.x, step.0, MOST_CELLS.min(columns)),
+        count(pointer.y - min.y, step.1, MOST_CELLS),
+    )
+}
+
 /// Side of the corner that resizes a tile.
 pub const RESIZE_CORNER: f32 = 22.0;
 
@@ -204,18 +271,63 @@ pub fn board(
     add: &mut dyn FnMut(&mut Ui, &str),
     title: &dyn Fn(&str) -> String,
 ) -> f32 {
+    board_beside(ui, scheme, id_salt, tiles, texts, add, title, None, None)
+}
+
+/// The most cells a tile of a board of square cells ([`board_beside`] with `square`) takes across and down.
+pub const MOST_CELLS: usize = 4;
+
+/// [`board`] with a corner of `corner` points kept free at its top left, for a card the caller draws there (at
+/// [`ui.cursor`] before the call): the tiles stand right of it as far as they fit, then below it in the full width.
+/// The rows beside the corner are at least as tall as the corner. With `square` the grid is one of square cells at
+/// least that wide: a tile takes [`Tile::cells`] of them (1 to [`MOST_CELLS`] each way).
+#[allow(clippy::too_many_arguments)]
+pub fn board_beside(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    id_salt: &str,
+    tiles: &mut Vec<Tile>,
+    texts: &TileTexts,
+    add: &mut dyn FnMut(&mut Ui, &str),
+    title: &dyn Fn(&str) -> String,
+    corner: Option<Vec2>,
+    square: Option<f32>,
+) -> f32 {
     let width = ui.available_width();
-    let columns = columns_for(width);
-    let cell = (width - GAP * (columns - 1) as f32) / columns as f32;
+    // One step of the grid across and down: a tile and a row, or a square cell.
+    let halves = square.is_some();
+    let (columns, cell, step_down) = match square {
+        Some(least) => {
+            let columns = square_columns(width, least);
+            let cell = (width - GAP * (columns - 1) as f32) / columns as f32;
+            (columns, cell, cell)
+        }
+        None => {
+            let columns = columns_for(width);
+            (columns, (width - GAP * (columns - 1) as f32) / columns as f32, TILE_ROW_HEIGHT)
+        }
+    };
+    // Beside the corner: the columns of the grid right of it, as many rows as it is tall.
+    let (side_left, side_columns, side_rows) = match corner {
+        Some(corner) => {
+            let taken = (((corner.x + GAP) / (cell + GAP)) - 0.01).ceil().max(1.0) as usize;
+            let side_columns = columns.saturating_sub(taken);
+            let side_rows = (((corner.y + GAP) / (step_down + GAP)) - 0.01).ceil().max(1.0) as usize;
+            (taken as f32 * (cell + GAP), side_columns, side_rows)
+        }
+        None => (0.0, 0, 0),
+    };
+    // Where a tile of row `row` begins and how many columns that row has.
+    let geometry = |row: usize| if row < side_rows { (side_left, side_columns) } else { (0.0, columns) };
     let visible: Vec<usize> = (0..tiles.len()).filter(|&i| !tiles[i].hidden).collect();
-    let spans: Vec<_> = visible.iter().map(|&i| tiles[i].size.span()).collect();
-    let places = layout(&spans, columns);
-    let rows = places.iter().zip(&spans).map(|((_, r), (_, h))| r + h).max().unwrap_or(0);
+    let spans: Vec<_> = visible.iter().map(|&i| if halves { tiles[i].cells() } else { tiles[i].size.span() }).collect();
+    let places = layout_beside(&spans, columns, (side_columns, side_rows));
+    let rows = places.iter().zip(&spans).map(|((_, r), (_, h))| r + h).max().unwrap_or(0).max(side_rows);
     // A row is as high as the grid says or as its tiles needed last frame to show their text in full (4.12
     // lets the row of a tile grow too). Tiles of one row come first, so a taller one grows only its lowest row.
     let needs = ui.make_persistent_id((id_salt, "need"));
     let need_id = |key: &str| needs.with(key);
-    let mut row_heights = vec![TILE_ROW_HEIGHT; rows];
+    let mut row_heights = vec![step_down; rows];
     let mut by_height: Vec<usize> = (0..visible.len()).collect();
     by_height.sort_by_key(|&k| spans[k].1);
     for k in by_height {
@@ -224,6 +336,15 @@ pub fn board(
         let have = row_heights[row..row + h].iter().sum::<f32>() + GAP * (h - 1) as f32;
         if need > have {
             row_heights[row + h - 1] += need - have;
+        }
+    }
+    // The rows beside the corner reach at least down to its bottom.
+    if let Some(corner) = corner
+        && side_rows > 0
+    {
+        let have = row_heights[..side_rows].iter().sum::<f32>() + GAP * (side_rows - 1) as f32;
+        if corner.y > have {
+            row_heights[side_rows - 1] += corner.y - have;
         }
     }
     let tops: Vec<f32> = row_heights
@@ -246,13 +367,14 @@ pub fn board(
     let mut overflow: f32 = 0.0;
     for (k, &i) in visible.iter().enumerate() {
         let (col, row) = places[k];
-        let (w, h) = (spans[k].0.min(columns), spans[k].1);
-        let min = board_rect.min + vec2(col as f32 * (cell + GAP), tops[row]);
+        let (left, columns) = geometry(row);
+        let (w, h) = (spans[k].0.min(columns.max(1)), spans[k].1);
+        let min = board_rect.min + vec2(left + col as f32 * (cell + GAP), tops[row]);
         let tile_width = cell * w as f32 + GAP * (w - 1) as f32;
         let size = vec2(tile_width, row_heights[row..row + h].iter().sum::<f32>() + GAP * (h - 1) as f32);
         let rect = Rect::from_min_size(min, size);
         // The size the tile has on the grid: what its content lays itself out in.
-        let base = vec2(tile_width, TILE_ROW_HEIGHT * h as f32 + GAP * (h - 1) as f32);
+        let base = vec2(tile_width, step_down * h as f32 + GAP * (h - 1) as f32);
         let need_key = need_id(&tiles[i].key);
         // The whole tile is the handle; widgets inside it are added later and
         // so lie on top: a button stays a button.
@@ -261,11 +383,13 @@ pub fn board(
         // X into moving the tile.
         let grab = ui.interact(rect, ui.make_persistent_id((id_salt, "tile", &tiles[i].key)), Sense::click_and_drag());
         // The name says which tile and what size it has: a change of the size is heard with the next look.
-        let name = format!(
-            "{}, {}",
-            title(&tiles[i].key),
-            texts.sizes[TileSize::ALL.iter().position(|s| *s == tiles[i].size).unwrap_or(0)]
-        );
+        let size_said = if halves {
+            let (across, down) = tiles[i].cells();
+            format!("{across} × {down}")
+        } else {
+            texts.sizes[TileSize::ALL.iter().position(|s| *s == tiles[i].size).unwrap_or(0)].to_string()
+        };
+        let name = format!("{}, {size_said}", title(&tiles[i].key));
         grab.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
         // ⚠ The keys of a tile are named in a line below the board, not in a hint beside the pointer: that hint
         // stood on the tile below.
@@ -291,7 +415,18 @@ pub fn board(
                 (Key::ArrowDown, Step::Taller),
                 (Key::ArrowUp, Step::Shorter),
             ] {
-                if pressed(Modifiers::SHIFT, key) {
+                if halves && pressed(Modifiers::SHIFT, key) {
+                    let (across, down) = tiles[i].cells();
+                    let wider = (across + 1).min(MOST_CELLS).min(columns.max(1));
+                    let taller = (down + 1).min(MOST_CELLS);
+                    let next = match step {
+                        Step::Wider => (wider, down),
+                        Step::Narrower => (across.saturating_sub(1).max(1), down),
+                        Step::Taller => (across, taller),
+                        Step::Shorter => (across, down.saturating_sub(1).max(1)),
+                    };
+                    action = Some(Action::Halves(i, next));
+                } else if pressed(Modifiers::SHIFT, key) {
                     let mut size = tiles[i].size.step(step);
                     // On one column nothing gets wider (the mouse snaps the same way).
                     if columns < 2 && size.span().0 > 1 {
@@ -390,15 +525,21 @@ pub fn board(
         if resizing == Some(i)
             && let Some(pointer) = ui.ctx().pointer_interact_pos()
         {
+            // On square cells the corner snaps to the cells; else to the four sizes.
             let target = snapped_size(rect.min, pointer, cell, columns);
-            let (tw, th) = target.span();
+            let halves_target = snapped_cells(rect.min, pointer, (cell, step_down), columns);
+            let (tw, th) = if halves { halves_target } else { target.span() };
             let preview = Rect::from_min_size(
                 rect.min,
-                vec2(cell * tw as f32 + GAP * (tw - 1) as f32, TILE_ROW_HEIGHT * th as f32 + GAP * (th - 1) as f32),
+                vec2(cell * tw as f32 + GAP * (tw - 1) as f32, step_down * th as f32 + GAP * (th - 1) as f32),
             );
             let stroke = Stroke::new(2.0, color(scheme.accent));
             ui.painter().rect_stroke(preview, control_radius(scheme), stroke, StrokeKind::Outside);
-            let name = texts.sizes[TileSize::ALL.iter().position(|s| *s == target).unwrap_or(0)];
+            let name = if halves {
+                format!("{tw} × {th}")
+            } else {
+                texts.sizes[TileSize::ALL.iter().position(|s| *s == target).unwrap_or(0)].to_string()
+            };
             ui.painter().text(
                 preview.right_bottom() - vec2(8.0, 8.0),
                 egui::Align2::RIGHT_BOTTOM,
@@ -407,7 +548,7 @@ pub fn board(
                 color(scheme.accent),
             );
             if !ui.input(|input| input.pointer.any_down()) {
-                action = Some(Action::Resize(i, target));
+                action = Some(if halves { Action::Halves(i, halves_target) } else { Action::Resize(i, target) });
                 resizing = None;
             }
         }
@@ -450,6 +591,7 @@ pub fn board(
         Some(Action::Swap(from, to)) => swap_tiles(tiles, from, to),
         Some(Action::ToEnd(from)) => move_to_end(tiles, from),
         Some(Action::Resize(i, size)) => tiles[i].size = size,
+        Some(Action::Halves(i, cells)) => tiles[i].cells = Some(cells),
         Some(Action::Hide(i)) if tiles[i].pinned => {
             tiles.remove(i);
         }
@@ -461,19 +603,38 @@ pub fn board(
     ui.add_space(4.0);
     ui.add(egui::Label::new(RichText::new(texts.keys).small().color(color(scheme.sub))).wrap());
 
-    let hidden: Vec<usize> = (0..tiles.len()).filter(|&i| tiles[i].hidden).collect();
-    if !hidden.is_empty() {
+    // An empty label leaves the hidden tiles to the caller, who shows them with `hidden_row` elsewhere.
+    if !texts.hidden.is_empty() && tiles.iter().any(|tile| tile.hidden) {
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(texts.hidden).color(color(scheme.sub)));
-            for i in hidden {
-                if ui.add(widgets::Button::new(&title(&tiles[i].key), ButtonKind::Normal, scheme)).clicked() {
-                    tiles[i].hidden = false;
-                }
-            }
-        });
+        hidden_row(ui, scheme, tiles, Some(texts.hidden), title);
     }
     overflow.max(0.0)
+}
+
+/// The hidden tiles of `tiles` in a wrapping row, each a button named by `title` that shows it again, after
+/// `label` when there is one; whether any tile is hidden.
+pub fn hidden_row(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    tiles: &mut [Tile],
+    label: Option<&str>,
+    title: &dyn Fn(&str) -> String,
+) -> bool {
+    let hidden: Vec<usize> = (0..tiles.len()).filter(|&i| tiles[i].hidden).collect();
+    if hidden.is_empty() {
+        return false;
+    }
+    ui.horizontal_wrapped(|ui| {
+        if let Some(label) = label {
+            ui.label(RichText::new(label).color(color(scheme.sub)));
+        }
+        for i in hidden {
+            if ui.add(widgets::Button::new(&title(&tiles[i].key), ButtonKind::Normal, scheme)).clicked() {
+                tiles[i].hidden = false;
+            }
+        }
+    });
+    true
 }
 
 /// The tile that was clicked on in the last frame of the board `id_salt` drawn in `ui`, once.
@@ -585,6 +746,8 @@ enum Action {
     Swap(usize, usize),
     ToEnd(usize),
     Resize(usize, TileSize),
+    /// The size in cells across and down, on a board of square cells.
+    Halves(usize, (usize, usize)),
     Hide(usize),
 }
 
@@ -596,23 +759,44 @@ const CARD_INSET: f32 = 26.0;
 /// of the box.
 fn tile_card(ui: &mut Ui, scheme: &Scheme, rect: Rect, base: Vec2, add: &mut dyn FnMut(&mut Ui)) -> (f32, f32, Rect) {
     let (mut over, mut need): (f32, f32) = (0.0, 0.0);
-    let shown = widgets::card(ui, scheme, |inner| {
+    // A small tile (half a tile or half a row) keeps a narrow margin, so its symbol and value fit.
+    let compact = rect.width() < COMPACT_BELOW.x || base.y < COMPACT_BELOW.y;
+    let inset = if compact { COMPACT_INSET } else { CARD_INSET };
+    let mut content = |inner: &mut Ui| {
         // Text in a tile is no text to select: a press on it takes the tile, to move it or to open it.
         inner.style_mut().interaction.selectable_labels = false;
-        let room = (rect.size() - Vec2::splat(CARD_INSET)).max(Vec2::ZERO);
-        inner.set_max_size(vec2(room.x, (base.y - CARD_INSET).max(0.0)));
+        let room = (rect.size() - Vec2::splat(inset)).max(Vec2::ZERO);
+        inner.set_max_size(vec2(room.x, (base.y - inset).max(0.0)));
         let allowed = Rect::from_min_size(inner.min_rect().min, room);
         add(inner);
         let used = inner.min_rect();
         over = (used.max.x - allowed.max.x).max(used.max.y - allowed.max.y);
-        need = used.height() + CARD_INSET;
+        need = used.height() + inset;
         // The box fills the tile, also where the row grew for another tile. `set_min_size` would not do: in a
         // top-down layout it measures the height from the cursor, below the content, and the box would run
         // that far past the bottom of the tile. Rounded to the grid of the layout like any widget place.
         inner.expand_to_include_rect(egui::emath::GuiRounding::round_ui(allowed));
-    });
-    (over.max(0.0), need, shown.response.rect)
+    };
+    let card = if compact {
+        let radius = crate::box_radius(scheme);
+        let shown = egui::Frame::new()
+            .fill(color(scheme.surface))
+            .stroke(Stroke::new(1.0, color(scheme.line)))
+            .corner_radius(radius)
+            .inner_margin(egui::Margin::same(((COMPACT_INSET - 2.0) / 2.0) as i8))
+            .show(ui, |inner| content(inner));
+        widgets::paint_corner_marks(ui, scheme, shown.response.rect, radius);
+        shown.response.rect
+    } else {
+        widgets::card(ui, scheme, |inner| content(inner)).response.rect
+    };
+    (over.max(0.0), need, card)
 }
+
+/// A tile narrower or (on the grid) lower than this keeps the narrow margin of [`COMPACT_INSET`].
+const COMPACT_BELOW: Vec2 = vec2(TILE_MIN_WIDTH, TILE_ROW_HEIGHT);
+/// Room the box of a small tile takes from it (margin and frame).
+const COMPACT_INSET: f32 = 10.0;
 
 /// The tiles a run of the tests drew: the place of each tile, the part of the page that shows (the clip of the
 /// board) and the place of its box, so a check sees whether the box stands whole in its tile.
@@ -707,6 +891,38 @@ mod tests {
             }
         }
         places
+    }
+
+    /// Beside a corner of two rows the tiles take the two columns right of it, then the rows below in all four; a
+    /// tile too tall or too wide for the rows beside it goes below; without columns beside it the card stands alone.
+    #[test]
+    fn tiles_stand_beside_the_corner_and_below_it_in_the_full_width() {
+        let small = [(1, 1); 6];
+        assert_eq!(layout_beside(&small, 4, (2, 2)), vec![(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)]);
+        // A large tile fits the two rows beside the corner; a third row would not: the tall one goes below.
+        assert_eq!(layout_beside(&[(2, 2), (1, 2)], 4, (2, 2)), vec![(0, 0), (0, 2)]);
+        assert_eq!(layout_beside(&[(1, 2), (2, 1)], 4, (2, 1)), vec![(0, 1), (0, 0)], "the tall tile goes below");
+        // No room beside the corner: everything below it.
+        assert_eq!(layout_beside(&[(1, 1), (1, 1)], 3, (0, 2)), vec![(0, 2), (1, 2)]);
+        // Without a corner it is the plain layout.
+        let spans = [(1, 1), (2, 1), (2, 2), (1, 1), (1, 2)];
+        assert_eq!(layout_beside(&spans, 4, (0, 0)), layout(&spans, 4));
+    }
+
+    /// On a board of square cells the corner snaps to the cells, from one to four, never wider than the grid; the
+    /// cells are at least as wide as asked and fill the width.
+    #[test]
+    fn a_board_of_square_cells_snaps_to_its_cells() {
+        let min = pos2(0.0, 0.0);
+        let step = (100.0, 100.0);
+        assert_eq!(snapped_cells(min, pos2(100.0, 100.0), step, 8), (1, 1), "the smallest step");
+        assert_eq!(snapped_cells(min, pos2(208.0, 316.0), step, 8), (2, 3));
+        assert_eq!(snapped_cells(min, pos2(5000.0, 5000.0), step, 8), (4, 4), "at most four each way");
+        assert_eq!(snapped_cells(min, pos2(5000.0, 100.0), step, 3), (3, 1), "never wider than the grid");
+        assert_eq!(Tile::new("a", TileSize::Wide).cells(), (2, 1), "a wide tile is two cells by one");
+        assert_eq!(Tile::in_cells("a", (1, 3)).cells(), (1, 3));
+        assert_eq!(square_columns(1150.0, 130.0), 8);
+        assert_eq!(square_columns(100.0, 130.0), 1, "one column at least");
     }
 
     #[test]

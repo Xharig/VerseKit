@@ -109,6 +109,13 @@ enum Incoming {
     Closed,
 }
 
+/// The message just received and every one waiting behind it. All of them are handled before VerseKit is asked
+/// again: with VerseKit closed an asking waits for the connection to fail (about 4 s), and one message per asking
+/// showed a page of the deck key by key over minutes.
+fn waiting<T>(first: Option<T>, rx: &mpsc::Receiver<T>) -> Vec<T> {
+    first.into_iter().chain(std::iter::from_fn(|| rx.try_recv().ok())).collect()
+}
+
 fn run(launch: &Launch) -> std::io::Result<()> {
     let mut link = WsClient::connect(launch.port)?;
     link.send_text(&json!({"event": launch.register, "uuid": launch.uuid}).to_string())?;
@@ -159,13 +166,26 @@ fn run(launch: &Launch) -> std::io::Result<()> {
         if plugin.busy() {
             wait = wait.min(plugin::DIAL_FRAME / 2);
         }
-        match rx.recv_timeout(wait) {
-            Ok(Incoming::Deck(message)) => {
-                let out = plugin.on_event(&message, &mut verse);
-                send(&mut link, out)?;
+        let first = match rx.recv_timeout(wait) {
+            Ok(incoming) => Some(incoming),
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => None,
+        };
+        let mut closed = false;
+        for incoming in waiting(first, &rx) {
+            match incoming {
+                Incoming::Deck(message) => {
+                    let out = plugin.on_event(&message, &mut verse);
+                    send(&mut link, out)?;
+                }
+                Incoming::Closed => {
+                    closed = true;
+                    break;
+                }
             }
-            Ok(Incoming::Closed) | Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if closed {
+            break;
         }
         if plugin.busy() {
             let out = plugin.tick(&mut verse);
@@ -209,6 +229,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_message_waiting_is_taken_before_verse_kit_is_asked_again() {
+        let (tx, rx) = mpsc::channel();
+        for n in 1..=40 {
+            tx.send(n).expect("send");
+        }
+        let first = rx.try_recv().ok();
+        assert_eq!(waiting(first, &rx), (1..=40).collect::<Vec<_>>(), "a whole page of keys at once, in order");
+        assert!(waiting(None, &rx).is_empty(), "nothing waits: nothing taken");
+    }
 
     #[test]
     fn the_arguments_of_the_stream_deck_program_are_read() {

@@ -39,6 +39,7 @@ use egui::{ViewportCommand, WindowLevel};
 use versekit_core::armistice::Zone;
 use versekit_core::basetool::demand::{self, Material};
 use versekit_core::contested;
+use versekit_core::contract_cooldowns::Waiting;
 use versekit_core::game_start::{self, Spawner};
 use versekit_core::language::{self, Arg, Lang, Phrase};
 use versekit_core::live_contracts::Line as ContractLine;
@@ -67,6 +68,8 @@ mod hotkey_x11;
 mod hint_window;
 #[path = "info_window.rs"]
 mod info_window;
+#[path = "pane_window.rs"]
+mod pane_window;
 #[path = "x11.rs"]
 mod x11;
 
@@ -316,6 +319,8 @@ pub struct OverlayApp {
     pub rows: Rows,
     /// The running contracts, as the watcher tells them.
     pub contracts: Vec<ContractLine>,
+    /// The contracts that ended in this session and wait to be taken again, as the watcher tells them.
+    pub waiting: Vec<Waiting>,
     /// Messages for the system, not yet shown: (title, text).
     pub notices: Vec<(String, String)>,
     /// The notice after a scan by hotkey, shown over the game for a moment ([`OverlayApp::show_scan_notice`]).
@@ -336,6 +341,9 @@ pub struct OverlayApp {
     /// The sounds played, in their order: a test hears none.
     #[cfg(test)]
     played: Vec<versekit_core::sound::Cue>,
+    /// How often a warning of the telemetry asked to open the overlay (tests only).
+    #[cfg(test)]
+    warning_opens: u32,
     /// The icon next to the clock; under `--probe` its shell is a recorder.
     #[cfg(windows)]
     pub tray: Option<crate::tray::Tray>,
@@ -494,6 +502,23 @@ pub struct OverlayApp {
     pub info: info_window::InfoWindow,
     /// The hint of a button of the bar, in a window of its own next to the pointer.
     hint_window: hint_window::HintWindow,
+    /// The tabs pulled out into windows of their own.
+    pane_windows: Vec<pane_window::PaneWindow>,
+    /// The reader of the game telemetry, while the dashboard is on; it asks this switch before each connection.
+    telemetry: Option<versekit_core::telemetry::Reader>,
+    telemetry_allowed: Arc<AtomicBool>,
+    /// How many messages the Stream Deck was given the values of: new ones only after new messages.
+    telemetry_told: Option<u64>,
+    /// The seat of the player from the telemetry, for the page of the Stream Deck.
+    seat_watch: versekit_core::streamdeck::SeatWatch,
+    /// Whether health, hunger and thirst stand below their thresholds, so sound and opening come once per fall.
+    health_fall: versekit_core::telemetry::warnings::Fall,
+    hunger_fall: versekit_core::telemetry::warnings::Fall,
+    thirst_fall: versekit_core::telemetry::warnings::Fall,
+    /// Whether the helmet is worn, from the Game.log, and whether the reminder of this time off has come (sound and
+    /// opening once).
+    helmet: versekit_core::helmet::Worn,
+    helmet_warned: bool,
     /// The search of handles in the middle of the info bar, with its log monitor.
     search: HandleSearch,
     /// The frame rates read from the picture of the game, while the player switched them on.
@@ -1145,6 +1170,15 @@ impl OverlayApp {
         }
     }
 
+    /// Whether the telemetry is read and tells the seat of the player right now.
+    fn telemetry_tells_seats(&self) -> bool {
+        self.telemetry.as_ref().is_some_and(|reader| {
+            let (state, link) = reader.snapshot();
+            link == versekit_core::telemetry::Link::Reading
+                && versekit_core::streamdeck::Seat::of(&state, Instant::now()).is_some()
+        })
+    }
+
     fn take_news(&mut self) {
         let now = self.now();
         // A settings file that broke here, in the window's own reading, is told like the one the watcher finds.
@@ -1173,6 +1207,7 @@ impl OverlayApp {
                 News::Contracts(lines) if lines.is_empty() && self.counter.as_deref() == Some("stand_haengt") => {}
                 News::Contracts(lines) => self.contracts = lines,
                 News::ContractGone(title) => self.rows.remove_contract(&title),
+                News::Waiting(waiting) => self.waiting = waiting,
                 News::Catalog { rows, loud } => {
                     for row in rows {
                         self.rows.push(row, self.settings.rows);
@@ -1209,9 +1244,12 @@ impl OverlayApp {
                 }
                 News::OwnHandle(handle) => self.search.set_own_handle(Some(handle)),
                 News::Zone(zone) => self.zone_told(zone, now),
-                News::DevicePage(page) => self.device_page_told(page),
+                // While the telemetry tells the seat, the line of the log is not asked again.
+                News::DevicePage(page) if !self.telemetry_tells_seats() => self.device_page_told(page),
+                News::DevicePage(_) => {}
                 News::LogFound(found) => self.deck_snapshot.lock().unwrap_or_else(|e| e.into_inner()).log_found = Some(found),
                 News::Ship(name) => self.ship = name,
+                News::Helmet(worn) => self.helmet_told(worn),
             }
         }
         // How a start went: a reason is shown and noted, as in 4.12.
@@ -1550,6 +1588,23 @@ impl OverlayApp {
         lines
     }
 
+    /// The lines of the contracts that wait to be taken again for this frame, while their part is shown: the ones
+    /// whose time is over leave the list, and as long as a line stands a frame is asked for at the turn of the
+    /// second, so the time counts down once a second.
+    fn cooldown_lines(&mut self, ctx: &egui::Context) -> Vec<String> {
+        let now = contested::now();
+        let whole = now as i64;
+        self.waiting.retain(|w| w.at > whole);
+        if !self.settings.sections.contains(Section::Cooldowns) {
+            return Vec::new();
+        }
+        let lines: Vec<String> = self.waiting.iter().filter_map(|w| w.line(whole)).collect();
+        if !lines.is_empty() {
+            ctx.request_repaint_after(Duration::from_secs_f64(1.0 - now.fract() + 0.02));
+        }
+        lines
+    }
+
     /// The lines of the Kartellbank under the jobs: the balance of each account, then the pending own requests or
     /// the queue. The streamer mode covers the balances. Nothing while the main window handed no bank over. The
     /// balances stand only with the switch "Kartellbank"; the line of the open requests or of the queue stands
@@ -1821,8 +1876,8 @@ impl OverlayApp {
         }
     }
 
-    /// The running contracts need `need` points more (less than nought: they have room to spare; `None`: none
-    /// stands): the open overlay grows or shrinks by as much, never below the place the player chose and never
+    /// The running contracts or the small tiles of the dashboard need `need` points more (less than nought: they have
+    /// room to spare; `None`: none stands): the open overlay grows or shrinks by as much, never below the place the player chose and never
     /// past the work area of its screen ([`overlay::grown`]). It shows in the next frame.
     fn follow_contracts(&mut self, ctx: &egui::Context, need: Option<f32>) {
         // Counter check: the window keeps its size, the bar rolls.
@@ -1892,7 +1947,8 @@ impl OverlayApp {
             let (cx, cy) = (self.current.x + self.current.w / 2, self.current.y + self.current.h / 2);
             if let (Some(area), Some(work)) = (screen::monitor_area(cx, cy, false), screen::monitor_area(cx, cy, true))
             {
-                self.move_visible(overlay::snapped(self.current, Rect::from_area(area), Rect::from_area(work)));
+                let others: Vec<Rect> = self.pane_windows.iter().map(|w| w.shown_rect()).collect();
+                self.move_visible(overlay::snapped_to(self.current, Rect::from_area(area), Rect::from_area(work), &others));
             }
         }
         match (shown, kind) {
@@ -2188,6 +2244,7 @@ impl OverlayApp {
         if let Some(hwnd) = window_signal::find(Role::Main) {
             window_signal::bring_to_front(hwnd);
             window_signal::send(hwnd, signal);
+            tell_if_main_hangs(hwnd, window_signal::answers, tell_main_hangs, &MAIN_ASKED);
             return;
         }
         // Counter check: the page is forgotten, the started window shows its overview.
@@ -2232,6 +2289,32 @@ impl OverlayApp {
         }
     }
 
+}
+
+/// Whether a thread asks a main window whether it answers right now ([`tell_if_main_hangs`]).
+static MAIN_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Tells the player that the main window does not answer, in a message box of the system.
+fn tell_main_hangs() {
+    crate::tell_with_title(&language::t("hauptfenster_haengt_titel"), &language::t("hauptfenster_haengt_text"));
+}
+
+/// A main window that hangs neither comes to the front nor takes a signal: asks the window `hwnd` in a thread of its
+/// own whether it answers (the asking may take some seconds, the frame does not wait) and, when it does not, tells
+/// the player (`tell`). One asking at a time (`asking`): clicks while it runs tell nothing twice.
+fn tell_if_main_hangs(hwnd: isize, answers: fn(isize) -> bool, tell: fn(), asking: &'static AtomicBool) {
+    if asking.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    versekit_core::language::spawn_with_language(move || {
+        if !answers(hwnd) {
+            tell();
+        }
+        asking.store(false, Ordering::SeqCst);
+    });
+}
+
+impl OverlayApp {
     /// The game started or ended: the start programs of the player that go with it (`spiel`), or the
     /// ones that are to end with it. In a thread of its own: the files of the programs may lie on a share.
     pub fn game_programs(&self, started: bool) {
@@ -2541,14 +2624,32 @@ impl OverlayApp {
 
         let scheme = theme::current();
         // The refinery jobs, then the jobs of the fabricator, in the same lines under the contracts.
-        let refinery = if shown == Shown::Open {
+        // The windows of the parts follow the settings; their content is drawn with the overlay's.
+        let panes = self.settings.panes.clone();
+        let (dashboard, mut telemetry_lines, heading) = self.dashboard(&ctx);
+        // The helmet reminder stands with the warnings of the telemetry, but comes from the log: without the telemetry
+        // it is the only line.
+        if let Some(alarm) = self.helmet_alarm(&ctx) {
+            telemetry_lines.get_or_insert_with(Default::default).alarms.push(alarm);
+        }
+        // The compass shows only while the telemetry sends a heading (in a vehicle), its window too.
+        self.sync_pane_windows(&panes, heading.is_some());
+        let windows_shown = !self.pane_windows.is_empty() && !self.waits_hidden() && !self.closed;
+        let inside = panes.inside();
+        let tab = panes.shown_tab().unwrap_or(versekit_core::overlay_tabs::Pane::Blueprints);
+        let parts = if panes.tabs { view::Parts::only(tab) } else { view::Parts::of(&inside) };
+        let refinery = if shown == Shown::Open || windows_shown {
             let mut lines = self.refinery_lines(&ctx);
             lines.extend(self.workbench_lines(&ctx));
             lines
         } else {
             Vec::new()
         };
-        let bank = if shown == Shown::Open { self.bank_lines() } else { Vec::new() };
+        let bank = if shown == Shown::Open || windows_shown { self.bank_lines() } else { Vec::new() };
+        let contracts_shown =
+            self.settings.sections.contains(Section::Contracts) && self.counter.as_deref() != Some("ohne_leiste");
+        let cooldowns =
+            if contracts_shown && (shown == Shown::Open || windows_shown) { self.cooldown_lines(&ctx) } else { Vec::new() };
         // Counter check: the content is lost after coming back from the strip.
         let lost = self.counter.as_deref() == Some("leer") && self.was_waiting;
         let empty = Rows::default();
@@ -2563,7 +2664,6 @@ impl OverlayApp {
             (shard::status_part(&self.shard, fps.as_ref(), self.shown_parts(), lang), shard::hint(&self.shard, lang));
         // The parts the player switched off are not drawn at all.
         let sections = self.settings.sections;
-        let contracts_shown = sections.contains(Section::Contracts) && self.counter.as_deref() != Some("ohne_leiste");
         let shown_view = view::View {
             scheme,
             shown,
@@ -2572,6 +2672,7 @@ impl OverlayApp {
             contracts: if contracts_shown { self.contracts.as_slice() } else { &[] },
             contracts_max: self.settings.contracts_max as usize,
             hidden: self.hidden_note.as_ref().map(|n| n.title.as_str()).filter(|_| contracts_shown),
+            cooldowns: &cooldowns,
             refinery: &refinery,
             bank: &bank,
             launcher: self.launcher,
@@ -2603,6 +2704,13 @@ impl OverlayApp {
             drag_under_buttons: self.counter.as_deref() == Some("ziehhinweis"),
             hangar: hangar.as_ref(),
             hints_outside: true,
+            parts,
+            tabs: panes.tabs.then_some(inside.as_slice()),
+            tab,
+            dashboard: dashboard.as_ref(),
+            telemetry: telemetry_lines.as_ref(),
+            compass: heading,
+            compass_inside: panes.compass_inside(),
         };
         // The window of this frame; it gets its rect after the layout.
         let canvas = self.canvas_needed(&ctx, shown);
@@ -2610,9 +2718,46 @@ impl OverlayApp {
             Some(rect) => view::show(&mut sized_child(ui, rect), &shown_view),
             None => view::show(ui, &shown_view),
         };
+        let mut pane_steps = Vec::new();
+        if windows_shown {
+            let (movable, auto, overlay) = (!self.settings.click_through, self.settings.auto_through, self.current);
+            let pointer_now = self.pointer_override.or_else(os::pointer);
+            let places: Vec<(versekit_core::overlay_tabs::Pane, Rect)> = self.pane_windows.iter().map(|w| (w.pane(), w.shown_rect())).collect();
+            for window in &mut self.pane_windows {
+                let saved = panes.window(window.pane()).map_or(window.rect(), |w| w.rect);
+                // A window let go beside the overlay or another part lines up with it.
+                let mut others = vec![overlay];
+                others.extend(places.iter().filter(|(pane, _)| *pane != window.pane()).map(|(_, rect)| *rect));
+                let step = window.step(&ctx, &shown_view, saved, pointer_now, movable, auto, overlay, &others);
+                pane_steps.push((window.pane(), step));
+            }
+        }
+        if let Some(pane) = out.tab {
+            self.choose_tab(pane);
+        }
+        if let Some(pane) = out.pull_out {
+            self.pull_out(pane);
+        }
+        for (pane, step) in pane_steps {
+            if let Some(rect) = step.store {
+                let window = versekit_core::overlay_tabs::Window { rect, out: true };
+                let (key, value) = self.settings.panes.set_window(pane, window);
+                self.file_settings.panes.set_window(pane, window);
+                self.store(key, value);
+            }
+            if step.put_back {
+                self.put_back(pane);
+            }
+            if let Some(index) = step.preset {
+                self.choose_preset(index);
+            }
+        }
+        if let Some(index) = out.preset {
+            self.choose_preset(index);
+        }
         self.laid_out = true;
         if shown == Shown::Open && self.drag.is_none() {
-            self.follow_contracts(&ctx, out.contracts_need);
+            self.follow_contracts(&ctx, out.need());
         }
         if shown == Shown::Strip {
             self.was_waiting = true;
@@ -2692,6 +2837,228 @@ impl OverlayApp {
     /// The parts of the picture's reading the player switched on.
     fn shown_parts(&self) -> shard::Show {
         shard::Show { own: self.settings.fps_line, server: self.settings.server_fps, players: self.settings.players }
+    }
+
+    /// One window for each part standing out of the overlay; the others go, and so does the compass while no heading
+    /// comes (`heading`).
+    fn sync_pane_windows(&mut self, panes: &versekit_core::overlay_tabs::Panes, heading: bool) {
+        let mut outside = panes.outside();
+        outside.retain(|(pane, _)| heading || *pane != versekit_core::overlay_tabs::Pane::Compass);
+        self.pane_windows.retain(|w| outside.iter().any(|(p, _)| *p == w.pane()));
+        for (pane, rect) in outside {
+            if !self.pane_windows.iter().any(|w| w.pane() == pane) {
+                self.pane_windows.push(pane_window::PaneWindow::new(pane, rect));
+            }
+        }
+    }
+
+    /// The tab shown in the overlay, kept for the next start.
+    fn choose_tab(&mut self, pane: versekit_core::overlay_tabs::Pane) {
+        self.settings.panes.chosen = pane;
+        self.file_settings.panes.chosen = pane;
+        self.store(versekit_core::overlay_tabs::keys::CHOSEN, Value::str(pane.saved()));
+    }
+
+    /// A tab goes into a window of its own: beside the pointer, with the size it had last.
+    fn pull_out(&mut self, pane: versekit_core::overlay_tabs::Pane) {
+        let pointer = self.pointer_override.or_else(os::pointer);
+        let last = self.settings.panes.window(pane).map(|w| w.rect);
+        let mut rect = pane_window::first_rect(last, pointer, self.current);
+        // The compass is a narrow band: its first window only as high as the least window.
+        if pane == versekit_core::overlay_tabs::Pane::Compass && last.is_none() {
+            rect.h = versekit_core::overlay_tabs::MIN_SIZE.1;
+        }
+        let (key, value) = self.settings.panes.pull_out(pane, rect);
+        self.file_settings.panes.pull_out(pane, rect);
+        self.store(key, value);
+    }
+
+    /// A part in a window of its own goes back into the tabs and shows there.
+    fn put_back(&mut self, pane: versekit_core::overlay_tabs::Pane) {
+        if let Some((key, value)) = self.settings.panes.put_back(pane) {
+            self.file_settings.panes.put_back(pane);
+            self.store(key, value);
+            if pane.is_tab() {
+                self.choose_tab(pane);
+            }
+        }
+    }
+
+    /// The seat changed to the one of `page`: while the board follows the seat, the dashboard shows the flight preset
+    /// in a seat and the one on foot out of it. A preset chosen by hand stays until the seat changes again.
+    pub(crate) fn preset_for_seat(&mut self, page: versekit_core::streamdeck::DevicePage) {
+        let board = &self.settings.telemetry_board;
+        if board.follow_seat
+            && let Some(at) = board.preset_for_seat(page)
+            && at != self.settings.telemetry_tab
+        {
+            self.choose_preset(at);
+        }
+    }
+
+    /// The preset the dashboard of the overlay shows.
+    fn choose_preset(&mut self, index: usize) {
+        self.settings.telemetry_tab = index;
+        self.file_settings.telemetry_tab = index;
+        self.store(versekit_core::telemetry::board::SETTING_OVERLAY_TAB, Value::int(index as i64));
+    }
+
+    /// The log told whether the helmet is worn: a new time off may remind again.
+    fn helmet_told(&mut self, worn: versekit_core::helmet::Worn) {
+        if worn != self.helmet {
+            self.helmet = worn;
+            self.helmet_warned = false;
+        }
+    }
+
+    /// The line of the helmet reminder while the game runs and the helmet has been off for the time of the settings;
+    /// the sound and the opening of the overlay come once each time off. Asks for a frame when it becomes due.
+    fn helmet_alarm(&mut self, ctx: &egui::Context) -> Option<view::Alarm> {
+        let reminder = self.settings.helmet;
+        let left = self.helmet.due_in(&reminder, versekit_core::export::now_unix())?;
+        if !self.vis.game() {
+            return None;
+        }
+        if left > 0 {
+            ctx.request_repaint_after(Duration::from_secs(left as u64));
+            return None;
+        }
+        if !self.helmet_warned {
+            self.helmet_warned = true;
+            if reminder.sound {
+                self.sound(Cue::Warning);
+            }
+            let at = self.now();
+            #[cfg(test)]
+            {
+                self.warning_opens += 1;
+            }
+            self.opens_for(Event::Warning, at);
+        }
+        let text = versekit_core::helmet::text_in(language::current());
+        Some(view::Alarm { icon: versekit_core::helmet::ICON, text, severe: false })
+    }
+
+    /// Whether a line of the telemetry (balance, warnings) is switched on and the game runs: only then the lines read
+    /// the telemetry without the dashboard.
+    fn telemetry_lines_wanted(&self) -> bool {
+        let sections = self.settings.sections;
+        self.settings.telemetry_on
+            && self.vis.game()
+            && [Section::Balance, Section::Needs, Section::Health].into_iter().any(|s| sections.contains(s))
+    }
+
+    /// The lines of the telemetry for this frame: the balance and the warnings the switches allow, only while the
+    /// stream is read. The sound of the health warning comes here too, once per fall below the threshold.
+    fn telemetry_lines(
+        &mut self,
+        state: &versekit_core::telemetry::State,
+        link: versekit_core::telemetry::Link,
+        now: Instant,
+    ) -> Option<view::TelemetryLines> {
+        use versekit_core::telemetry::warnings::{self, Vitals};
+        if link != versekit_core::telemetry::Link::Reading {
+            return None;
+        }
+        let (sections, limits, lang) = (self.settings.sections, self.settings.warnings, language::current());
+        let vitals = Vitals::of(state, now);
+        let mut lines = view::TelemetryLines::default();
+        if sections.contains(Section::Balance) {
+            lines.balance = warnings::balance_text_in(lang, state, now, versekit_core::streamer::active());
+        }
+        // A warning that falls below its threshold opens the overlay once; the sound comes with the same fall.
+        let mut opens = false;
+        if sections.contains(Section::Needs) {
+            if let Some(needs) = vitals.needs(limits.needs_below) {
+                lines.alarms.push(view::Alarm { icon: needs.icon(), text: needs.text_in(lang), severe: false });
+            }
+            let (hunger, thirst) = if vitals.is_down() { (None, None) } else { (vitals.hunger, vitals.thirst) };
+            let hungry = self.hunger_fall.step(hunger, limits.needs_below);
+            let thirsty = self.thirst_fall.step(thirst, limits.needs_below);
+            opens |= hungry || thirsty;
+        }
+        if sections.contains(Section::Health) {
+            if let Some(percent) = vitals.health_low(limits.health_below) {
+                lines.alarms.push(view::Alarm {
+                    icon: "heart-pulse",
+                    text: warnings::health_text_in(lang, percent),
+                    severe: true,
+                });
+            }
+            let fell = self.health_fall.step(vitals.health, limits.health_below);
+            if fell && limits.health_sound {
+                self.sound(Cue::Warning);
+            }
+            opens |= fell;
+        }
+        if opens {
+            let at = self.now();
+            #[cfg(test)]
+            {
+                self.warning_opens += 1;
+            }
+            self.opens_for(Event::Warning, at);
+        }
+        Some(lines)
+    }
+
+    /// The small tiles of the dashboard, the lines of the telemetry and the heading of the compass; each `None` while
+    /// its switch is off (then nothing reads the telemetry either) or the telemetry does not carry it.
+    fn dashboard(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> (Option<view::Dashboard>, Option<view::TelemetryLines>, Option<f64>) {
+        let deck = self.deck.as_ref().map(|deck| Arc::clone(&deck.host));
+        let lines_wanted = self.telemetry_lines_wanted();
+        let compass = self.settings.panes.compass;
+        if !self.settings.panes.dashboard && !compass && deck.is_none() && !lines_wanted {
+            self.telemetry = None;
+            return (None, None, None);
+        }
+        self.telemetry_allowed.store(self.settings.telemetry_on, Ordering::Relaxed);
+        let allowed = Arc::clone(&self.telemetry_allowed);
+        let wake = ctx.clone();
+        let reader = self.telemetry.get_or_insert_with(|| {
+            versekit_core::telemetry::Reader::start(
+                move || allowed.load(Ordering::Relaxed),
+                move || wake.request_repaint(),
+            )
+        });
+        let (state, link) = reader.snapshot();
+        let now = Instant::now();
+        if let Some(page) = self.seat_watch.step(versekit_core::streamdeck::Seat::of(&state, now), now) {
+            self.device_page_told(page);
+            self.preset_for_seat(page);
+        }
+        // The Stream Deck takes every value; the plugin picks what its keys and dials show.
+        if let Some(host) = deck.filter(|_| self.telemetry_told != Some(state.messages())) {
+            self.telemetry_told = Some(state.messages());
+            let now = Instant::now();
+            let values =
+                versekit_core::streamdeck::telemetry_value(&state, now, language::current(), &self.settings.warnings);
+            let health = state
+                .read_key("gesundheit", now)
+                .and_then(|reading| reading.number())
+                .map(|share| (share * 100.0, 100.0));
+            host.set_telemetry(values, versekit_core::streamdeck::health_value(health));
+        }
+        let lines = if lines_wanted { self.telemetry_lines(&state, link, Instant::now()) } else { None };
+        let heading = (compass && link == versekit_core::telemetry::Link::Reading)
+            .then(|| versekit_core::telemetry::compass::heading(&state, Instant::now()))
+            .flatten();
+        if !self.settings.panes.dashboard {
+            return (None, lines, heading);
+        }
+        let dashboard = versekit_ui::telemetry_board::dashboard_of(
+            &self.settings.telemetry_board,
+            self.settings.telemetry_tab,
+            &state,
+            link,
+            Instant::now(),
+            &self.settings.warnings,
+            self.settings.tile_names,
+        );
+        (Some(dashboard), lines, heading)
     }
 
     fn info_bar_on(&self) -> bool {
@@ -3130,6 +3497,7 @@ impl OverlayApp {
             vis,
             rows: if sample { OverlayApp::sample_rows() } else { Rows::default() },
             contracts: Vec::new(),
+            waiting: Vec::new(),
             notices: Vec::new(),
             scan_notices: crate::notice::Notices::default(),
             refinery_grabbed: Arc::new(AtomicBool::new(false)),
@@ -3140,6 +3508,8 @@ impl OverlayApp {
             game_area: versekit_core::screen_grab::game_rect,
             #[cfg(test)]
             played: Vec::new(),
+            #[cfg(test)]
+            warning_opens: 0,
             #[cfg(windows)]
             tray: None,
             #[cfg(windows)]
@@ -3238,6 +3608,16 @@ impl OverlayApp {
             ship: None,
             info: info_window::InfoWindow::new(settings.info_bar_places.clone()),
             hint_window: hint_window::HintWindow::new(),
+            pane_windows: Vec::new(),
+            telemetry: None,
+            telemetry_allowed: Arc::new(AtomicBool::new(false)),
+            telemetry_told: None,
+            seat_watch: Default::default(),
+            health_fall: Default::default(),
+            hunger_fall: Default::default(),
+            thirst_fall: Default::default(),
+            helmet: Default::default(),
+            helmet_warned: false,
             search,
             fps,
             hangar_start: None,
@@ -3871,6 +4251,52 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
 mod tests {
     use super::*;
 
+    static HANG_TOLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static HANG_ASKING: AtomicBool = AtomicBool::new(false);
+    static HANG_RELEASE: AtomicBool = AtomicBool::new(false);
+
+    /// Reported on 29.11.: the main window hung while the game ran, and a second start of VerseKit brought up
+    /// nothing until the hanging process was ended. The overlay took the start and only asked the main window to
+    /// come to the front, which a hanging window never does. A main window that does not answer is told to the
+    /// player now, once per asking, and the frame never waits for the answer.
+    #[test]
+    fn a_main_window_that_does_not_answer_is_told_and_the_frame_does_not_wait() {
+        fn told() {
+            HANG_TOLD.fetch_add(1, Ordering::SeqCst);
+        }
+        fn hangs(_: isize) -> bool {
+            // As a hanging window: the answer takes its time.
+            while !HANG_RELEASE.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            false
+        }
+        let wait_for = |count: usize| {
+            let start = Instant::now();
+            while (HANG_TOLD.load(Ordering::SeqCst) < count || HANG_ASKING.load(Ordering::SeqCst))
+                && start.elapsed() < Duration::from_secs(5)
+            {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        let start = Instant::now();
+        tell_if_main_hangs(7, hangs, told, &HANG_ASKING);
+        // A second click while the first asking runs tells nothing twice.
+        tell_if_main_hangs(7, hangs, told, &HANG_ASKING);
+        assert!(start.elapsed() < Duration::from_millis(500), "the frame waited for the window");
+        assert_eq!(HANG_TOLD.load(Ordering::SeqCst), 0, "not told before the answer");
+        HANG_RELEASE.store(true, Ordering::SeqCst);
+        wait_for(1);
+        assert_eq!(HANG_TOLD.load(Ordering::SeqCst), 1, "a hanging main window is told, once");
+        // A main window that answers is told nothing; a later click on a hanging one tells again.
+        tell_if_main_hangs(7, |_| true, told, &HANG_ASKING);
+        wait_for(1);
+        assert_eq!(HANG_TOLD.load(Ordering::SeqCst), 1, "an answering window: no message");
+        tell_if_main_hangs(7, |_| false, told, &HANG_ASKING);
+        wait_for(2);
+        assert_eq!(HANG_TOLD.load(Ordering::SeqCst), 2);
+    }
+
     #[test]
     fn the_stream_deck_interface_never_runs_in_the_self_check() {
         assert!(deck_wanted(true, false, true, false), "on, a real start on the own data");
@@ -3987,6 +4413,32 @@ mod tests {
 
     fn bench(args: Args, real_game: bool, paths: Option<Paths>) -> Bench {
         bench_at(args, real_game, paths, 1.0)
+    }
+
+    /// Sitting down shows the flight preset, getting up the one on foot; the switch off, or a kind of preset deleted,
+    /// leaves the dashboard where it is.
+    #[test]
+    fn the_dashboard_follows_the_seat_while_the_switch_is_on() {
+        use versekit_core::streamdeck::DevicePage;
+        use versekit_core::telemetry::board::Kind;
+        let mut bench = bench(Args::default(), false, None);
+        let at = |bench: &Bench, kind| bench.app.settings.telemetry_board.presets.iter().position(|p| p.kind == kind);
+        let (flight, on_foot) = (at(&bench, Kind::Flight).unwrap(), at(&bench, Kind::OnFoot).unwrap());
+        bench.app.settings.telemetry_tab = 0;
+        assert!(bench.app.settings.telemetry_board.follow_seat, "on as shipped");
+        bench.app.preset_for_seat(DevicePage::Flight);
+        assert_eq!(bench.app.settings.telemetry_tab, flight, "in the pilot seat: the flight preset");
+        bench.app.preset_for_seat(DevicePage::Back);
+        assert_eq!(bench.app.settings.telemetry_tab, on_foot, "out of the seat: the preset on foot");
+        bench.app.preset_for_seat(DevicePage::Turret);
+        assert_eq!(bench.app.settings.telemetry_tab, flight, "a turret is a seat in a ship too");
+        bench.app.settings.telemetry_board.follow_seat = false;
+        bench.app.preset_for_seat(DevicePage::Back);
+        assert_eq!(bench.app.settings.telemetry_tab, flight, "switched off: nothing follows");
+        bench.app.settings.telemetry_board.follow_seat = true;
+        bench.app.settings.telemetry_board.presets.retain(|p| p.kind != Kind::OnFoot);
+        bench.app.preset_for_seat(DevicePage::Back);
+        assert_eq!(bench.app.settings.telemetry_tab, flight, "no preset on foot: nothing changes");
     }
 
     #[test]
@@ -4403,6 +4855,92 @@ mod tests {
         assert!(bench.app.refinery_lines(&ctx).is_empty(), "switched off: nothing");
     }
 
+    /// The countdowns of the contracts that ended come with the news of the watcher, count down with the clock, go
+    /// when their time is over, and their own switch takes them away without touching the bar of the running ones.
+    #[test]
+    fn the_cooldowns_of_ended_contracts_follow_the_news_the_clock_and_their_switch() {
+        let mut bench = bench(Args::default(), false, None);
+        let ctx = egui::Context::default();
+        let now = contested::now() as i64;
+        let waiting = |title: &str, left: i64| Waiting { title: title.into(), at: now + left, approx: false };
+        bench.news.send(News::Waiting(vec![waiting("Eins", 125), waiting("Zwei", 3725), waiting("Drei", -5)])).expect("sent");
+        bench.app.take_news();
+        let lines = bench.app.cooldown_lines(&ctx);
+        assert_eq!(lines.len(), 2, "{lines:?}: the one that is over is not drawn");
+        assert!(lines[0].starts_with("Eins · verfügbar in: 0") && lines[0].contains(':'), "{lines:?}");
+        assert!(lines[1].starts_with("Zwei · verfügbar in: 1:0"), "h:mm:ss above an hour: {lines:?}");
+        assert_eq!(bench.app.waiting.len(), 2, "and it is dropped from the list");
+        // Once the time is over the line goes by itself.
+        bench.app.waiting = vec![waiting("Eins", 0)];
+        assert!(bench.app.cooldown_lines(&ctx).is_empty());
+        assert!(bench.app.waiting.is_empty());
+        bench.app.waiting = vec![waiting("Eins", 600)];
+        bench.app.settings.sections = bench.app.settings.sections.with(Section::Cooldowns, false);
+        assert!(bench.app.cooldown_lines(&ctx).is_empty(), "switched off: nothing");
+        bench.app.settings.sections = bench.app.settings.sections.with(Section::Cooldowns, true);
+        assert_eq!(bench.app.cooldown_lines(&ctx).len(), 1, "on again");
+        // The news replaces the state as a whole: an empty one takes the lines away.
+        bench.news.send(News::Waiting(Vec::new())).expect("sent");
+        bench.app.take_news();
+        assert!(bench.app.cooldown_lines(&ctx).is_empty());
+    }
+
+    /// The lines of the telemetry: each by its own switch, only while the stream is read, the warnings only below the
+    /// thresholds, and the sound of the health warning once per fall and only when it is on.
+    #[test]
+    fn the_telemetry_lines_follow_their_switches_the_link_and_the_thresholds() {
+        use versekit_core::telemetry::{Link, State, sample};
+        let mut bench = bench(Args::default(), false, None);
+        let at = Instant::now();
+        let state_of = |health: f32, hunger: f32, thirst: f32| {
+            let mut state = State::default();
+            for message in sample::on_foot_with(health, hunger, thirst) {
+                state.take(&message, at);
+            }
+            state
+        };
+        let app = &mut bench.app;
+        let healthy = state_of(100.0, 82.0, 64.0);
+        let lines = app.telemetry_lines(&healthy, Link::Reading, at).expect("read");
+        assert!(lines.alarms.is_empty(), "nothing low: no warning");
+        assert!(lines.balance.is_none(), "the balance is off without its switch");
+        assert!(app.telemetry_lines(&healthy, Link::Waiting, at).is_none(), "no telemetry: no lines");
+        assert!(app.telemetry_lines(&healthy, Link::Off, at).is_none());
+
+        app.settings.sections = app.settings.sections.with(Section::Balance, true);
+        let lines = app.telemetry_lines(&healthy, Link::Reading, at).expect("read");
+        assert!(lines.balance.as_deref().is_some_and(|b| b.contains("1.250.000") || b.contains("1,250,000")), "{lines:?}");
+
+        let low = state_of(25.0, 10.0, 64.0);
+        let lines = app.telemetry_lines(&low, Link::Reading, at).expect("read");
+        assert_eq!(lines.alarms.len(), 2, "{lines:?}");
+        assert!(!lines.alarms[0].severe && lines.alarms[1].severe, "needs yellow, health red");
+        assert!(app.played.is_empty(), "the sound is off from the factory");
+
+        app.settings.sections = app.settings.sections.with(Section::Needs, false);
+        assert_eq!(app.telemetry_lines(&low, Link::Reading, at).expect("read").alarms.len(), 1);
+        app.settings.sections = app.settings.sections.with(Section::Health, false);
+        assert!(app.telemetry_lines(&low, Link::Reading, at).expect("read").alarms.is_empty());
+        app.settings.sections = app.settings.sections.with(Section::Health, true);
+
+        // The sound: once when it falls below, silent while it stays low, again after a recovery.
+        app.settings.warnings.health_sound = true;
+        app.health_fall = Default::default();
+        app.telemetry_lines(&healthy, Link::Reading, at);
+        assert!(app.played.is_empty());
+        app.telemetry_lines(&low, Link::Reading, at);
+        app.telemetry_lines(&low, Link::Reading, at);
+        assert_eq!(app.played, [Cue::Warning], "one sound for the fall");
+        app.telemetry_lines(&healthy, Link::Reading, at);
+        app.telemetry_lines(&low, Link::Reading, at);
+        assert_eq!(app.played, [Cue::Warning, Cue::Warning], "again after the recovery");
+        // The dead player: no warning and no sound.
+        let dead = state_of(0.0, 5.0, 5.0);
+        let lines = app.telemetry_lines(&dead, Link::Reading, at).expect("read");
+        assert!(lines.alarms.is_empty());
+        assert_eq!(app.played.len(), 2);
+    }
+
     fn bench_at(args: Args, real_game: bool, paths: Option<Paths>, scale: f32) -> Bench {
         // The language of this thread only: asking for the program's would decide it from the
         // real data of whoever runs the test, and race with the tests that set it.
@@ -4573,6 +5111,34 @@ mod tests {
         (app.current, app.canvas) = (near, near);
         app.drag_ended(Drag::Move, Rect { x: 0, ..near }, Shown::Open);
         assert_eq!(app.current, near);
+    }
+
+    /// While the overlay is dragged nothing is marked for writing and nothing snaps: every step only moves the window.
+    /// The place is marked once the drag ends, and written only after it stood still for [`PLACE_SETTLE`].
+    #[test]
+    fn a_drag_writes_the_place_only_once_it_ends() {
+        let _screens = screen::fixed(linux_two_screens());
+        let ctx = egui::Context::default();
+        let mut bench = bench(Args::default(), false, None);
+        let app = &mut bench.app;
+        let start = Rect::new(1500, 300, 400, 300);
+        (app.current, app.last_open, app.canvas) = (start, start, start);
+        app.place_changed = None;
+        app.drag = Some((Drag::Move, (10, 10), start));
+        for step in 0..200 {
+            // Each step a few pixels before the left edge of the main screen: no step snaps onto it.
+            let p = Pointer { hidden: false, x: 1300 + step + 10, y: 400 + step + 10 };
+            app.drag_to(&ctx, Drag::Move, (10, 10), start, p);
+            assert_eq!(app.current, Rect::new(1300 + step, 400 + step, 400, 300), "step {step} follows the pointer");
+            assert!(app.place_changed.is_none(), "step {step} marks the place for writing");
+        }
+        // Marked long ago while dragging: still nothing is written.
+        app.place_changed = Some(Instant::now() - PLACE_SETTLE * 4);
+        app.remember_place();
+        assert!(app.place_changed.is_some(), "the place is written while the overlay is dragged");
+        app.place_changed = None;
+        app.drag_ended(Drag::Move, start, Shown::Open);
+        assert!(app.place_changed.is_some(), "the end of the drag marks the place");
     }
 
     const DEFAULT: (i32, i32) = (880, 544);
@@ -5552,6 +6118,104 @@ mod tests {
             let now = off.app.now();
             assert_eq!(off.app.vis.shown(now), Shown::Strip, "{event:?} not chosen: stays a strip");
         }
+    }
+
+    /// A warning of the telemetry opens the waiting strip once per fall below its threshold, only where the player
+    /// kept its event on, and not for a warning whose line is switched off.
+    #[test]
+    fn a_warning_of_the_telemetry_opens_the_waiting_strip_once_per_fall() {
+        use versekit_core::telemetry::{Link, State, sample};
+        let at = Instant::now();
+        let state_of = |health: f32, hunger: f32, thirst: f32| {
+            let mut state = State::default();
+            for message in sample::on_foot_with(health, hunger, thirst) {
+                state.take(&message, at);
+            }
+            state
+        };
+        let (healthy, hurt, hungry) = (state_of(100.0, 82.0, 64.0), state_of(20.0, 82.0, 64.0), state_of(100.0, 10.0, 64.0));
+        let shown = |bench: &mut Bench| {
+            let now = bench.app.now();
+            bench.app.vis.shown(now)
+        };
+
+        // The default: the warnings open.
+        let mut bench = popup_bench(versekit_core::overlay::Events::default());
+        bench.app.telemetry_lines(&healthy, Link::Reading, at);
+        assert_eq!((shown(&mut bench), bench.app.warning_opens), (Shown::Strip, 0), "healthy: nothing opens");
+        bench.app.telemetry_lines(&hurt, Link::Reading, at);
+        assert_eq!((shown(&mut bench), bench.app.warning_opens), (Shown::Open, 1), "health falls: opens");
+        bench.app.telemetry_lines(&hurt, Link::Reading, at);
+        assert_eq!(bench.app.warning_opens, 1, "still low: no second opening");
+        bench.app.telemetry_lines(&healthy, Link::Reading, at);
+        bench.app.telemetry_lines(&hurt, Link::Reading, at);
+        assert_eq!(bench.app.warning_opens, 2, "after a recovery it opens again");
+
+        // Hunger opens on its own, once.
+        let mut bench = popup_bench(versekit_core::overlay::Events::default());
+        bench.app.telemetry_lines(&hungry, Link::Reading, at);
+        bench.app.telemetry_lines(&hungry, Link::Reading, at);
+        assert_eq!((shown(&mut bench), bench.app.warning_opens), (Shown::Open, 1));
+
+        // Its event switched off: the line stays, the overlay stays a strip.
+        let mut off = popup_bench(versekit_core::overlay::Events::default().with(Event::Warning, false));
+        let lines = off.app.telemetry_lines(&hurt, Link::Reading, at).expect("read");
+        assert_eq!(lines.alarms.len(), 1);
+        assert_eq!(shown(&mut off), Shown::Strip, "the event is off");
+
+        // The line switched off: neither line nor opening.
+        let mut quiet = popup_bench(versekit_core::overlay::Events::default());
+        quiet.app.settings.sections = quiet.app.settings.sections.with(Section::Health, false);
+        quiet.app.telemetry_lines(&hurt, Link::Reading, at);
+        assert_eq!((shown(&mut quiet), quiet.app.warning_opens), (Shown::Strip, 0));
+    }
+
+    /// The helmet reminder: the line comes once the helmet has been off for the seconds of the settings while the game
+    /// runs, opens the waiting strip once per time off (the sound only when it is on), and goes when the helmet is on.
+    #[test]
+    fn the_helmet_reminder_comes_after_its_seconds_once_per_time_off_and_goes_with_the_helmet() {
+        use versekit_core::helmet::Worn;
+        let ctx = egui::Context::default();
+        let now = versekit_core::export::now_unix();
+        let tell = |bench: &mut Bench, worn: Worn| {
+            bench.news.send(News::Helmet(worn)).expect("sent");
+            bench.app.take_news();
+        };
+        let shown = |bench: &mut Bench| {
+            let at = bench.app.now();
+            bench.app.vis.shown(at)
+        };
+        let mut bench = popup_bench(versekit_core::overlay::Events::default());
+        bench.app.vis.set_game(true);
+        assert_eq!(bench.app.helmet_alarm(&ctx), None, "nothing known");
+        tell(&mut bench, Worn::Off { since: now });
+        assert_eq!(bench.app.helmet_alarm(&ctx), None, "just taken off: not yet");
+        assert_eq!((shown(&mut bench), bench.app.warning_opens), (Shown::Strip, 0));
+        tell(&mut bench, Worn::Off { since: now - 61 });
+        let alarm = bench.app.helmet_alarm(&ctx).expect("off for over a minute");
+        assert_eq!((alarm.icon, alarm.severe), ("hard-hat", false));
+        assert_eq!(alarm.text, versekit_core::helmet::text_in(language::current()));
+        assert_eq!((shown(&mut bench), bench.app.warning_opens), (Shown::Open, 1), "opens");
+        assert!(bench.app.played.is_empty(), "the sound is off from the factory");
+        assert!(bench.app.helmet_alarm(&ctx).is_some());
+        assert_eq!(bench.app.warning_opens, 1, "still off: no second opening");
+        tell(&mut bench, Worn::On);
+        assert_eq!(bench.app.helmet_alarm(&ctx), None, "put on: the line goes");
+        // The next time off reminds again, with the sound where it is on.
+        bench.app.settings.helmet.sound = true;
+        tell(&mut bench, Worn::Off { since: now - 600 });
+        assert!(bench.app.helmet_alarm(&ctx).is_some());
+        assert_eq!((bench.app.warning_opens, bench.app.played.as_slice()), (2, [Cue::Warning].as_slice()));
+        // Without the game, or switched off: no line.
+        bench.app.vis.set_game(false);
+        assert_eq!(bench.app.helmet_alarm(&ctx), None, "no game");
+        bench.app.vis.set_game(true);
+        bench.app.settings.helmet.on = false;
+        assert_eq!(bench.app.helmet_alarm(&ctx), None, "switched off");
+        // A longer time in the settings: not yet after a minute.
+        bench.app.settings.helmet = versekit_core::helmet::Reminder { after: 300, ..Default::default() };
+        tell(&mut bench, Worn::Off { since: now - 61 });
+        assert_eq!(bench.app.helmet_alarm(&ctx), None);
     }
 
     #[test]

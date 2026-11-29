@@ -5,9 +5,11 @@ Aufruf:  python tools/streamdeck_profile_zip.py [ZIEL]       baut das ZIP (Stand
          python tools/streamdeck_profile_zip.py --pruefen ZIP  prüft ein fertiges ZIP
          python tools/streamdeck_profile_zip.py --selbsttest   Gegenprobe: jeder absichtlich eingebaute Fehler wird gemeldet
 
-Quelle: die Profile, die auch das Plugin mitbringt (`streamdeck-plugin/profiles`, ein Stand für Plugin und ZIP), dazu
-`streamdeck-plugin/zip/` (LIESMICH.md Deutsch, README.md English, LIZENZEN.md). Aufbau wie das Weitergabe-Paket des
-Profil-Repos, damit LIESMICH und README stimmen:
+Quelle: die Profile zum Importieren von Hand (`streamdeck-plugin/profiles-zip`, die Bot-Dateien des Profil-Repos), dazu
+`streamdeck-plugin/zip/` (LIESMICH.md Deutsch, README.md English, LIZENZEN.md). Das Plugin bringt eine eigene Fassung mit
+(`streamdeck-plugin/profiles`): dort wechselt die Plugin-Aktion „Seite wechseln“ die Seiten, und die geht nur in Profilen,
+die das Plugin installiert hat. Im ZIP darf sie deshalb nicht stehen. Aufbau wie das Weitergabe-Paket des Profil-Repos,
+damit LIESMICH und README stimmen:
 
     VerseKit-StreamDeck/LIESMICH.md, README.md, LIZENZEN.md
     VerseKit-StreamDeck/Profile/<Deutsch|English>/<Gerät>/VerseKit-StreamDeck-<Gerät>-<DE|EN>.streamDeckProfile
@@ -25,7 +27,9 @@ import zipfile
 from pathlib import Path
 
 WURZEL = Path(__file__).resolve().parent.parent
-PROFILE = WURZEL / 'streamdeck-plugin' / 'profiles'
+PROFILE = WURZEL / 'streamdeck-plugin' / 'profiles-zip'
+# Die Seitenwechsel-Aktion des Plugins: wechselt nur in Profilen, die das Plugin installiert hat, nie in einem importierten.
+SEITENWECHSEL = 'com.xharig.versekit.seitenwechsel'
 TEXTE = WURZEL / 'streamdeck-plugin' / 'zip'
 NAME = 'VerseKit-StreamDeck-Profile.zip'
 OBEN = 'VerseKit-StreamDeck'
@@ -110,6 +114,8 @@ def profil_funde(name, daten):
     for n in namen:
         if n.endswith('.json') and PRIVAT.search(z.read(n).decode('utf-8', 'replace')):
             funde.append(f'{name}: privater Pfad in {n}')
+        if n.endswith('.json') and SEITENWECHSEL in z.read(n).decode('utf-8', 'replace'):
+            funde.append(f'{name}: Seitenwechsel des Plugins in {n} (geht nur in vom Plugin installierten Profilen)')
     return funde
 
 
@@ -181,6 +187,7 @@ def selbsttest():
         'Beta-Wort im README': mit(f'{OBEN}/README.md', echt[f'{OBEN}/README.md'] + b'\nThese are test profiles.\n'),
         'privater Pfad in LIESMICH': mit(f'{OBEN}/LIESMICH.md', echt[f'{OBEN}/LIESMICH.md'] + b'\nE:\\Backups\\x\n'),
         'Profil zu groß': mit(mk2, echt[mk2] + b'\0' * MAX),
+        'Plugin-Fassung im ZIP': mit(mk2, (WURZEL / 'streamdeck-plugin' / 'profiles' / dateiname('MK2', 'DE')).read_bytes()),
     }
     for name, dateien in faelle.items():
         if not pruefen_daten(dateien):

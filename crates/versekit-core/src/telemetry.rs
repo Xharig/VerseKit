@@ -1,0 +1,484 @@
+// VerseKit — companion for Star Citizen.
+// Copyright (C) 2026 Xharig
+//
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, version 3.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! The game telemetry of Star Citizen (from 5.0): the game serves a gRPC stream on this computer, VerseKit reads it.
+//!
+//! Rules of this module: it connects only to `127.0.0.1`, calls only `TelemetryStream` (the other methods of the
+//! service are not in `telemetry/telemetry.proto` and cannot be called), switches nothing in the game, sends no
+//! value anywhere, and a missing server is the normal state, not an error: nothing is logged or reported then.
+
+pub mod biometrics;
+pub mod board;
+pub mod catalog;
+pub mod compass;
+pub mod http2;
+pub mod look;
+pub mod sample;
+pub mod variable;
+pub mod warnings;
+pub mod wire;
+
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::paths::Paths;
+use catalog::{Entry, GaugePart, Reading, Source};
+use wire::Raw;
+
+/// The setting "Spieltelemetrie": VerseKit reads the stream when the game serves it.
+pub const SETTING: &str = "spieltelemetrie";
+
+/// Whether VerseKit reads the telemetry; on unless the player turned it off.
+pub fn enabled(paths: &Paths) -> bool {
+    paths.setting_bool(SETTING, true)
+}
+
+/// The port the game serves the telemetry on.
+pub const PORT: u16 = 2942;
+
+/// The only address VerseKit connects to.
+pub const ADDRESS: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, PORT));
+
+/// How long a group of values stays valid after its last message. The game sends about 20 messages a second
+/// and leaves out what is not there (the ship group on foot).
+pub const FRESH: Duration = Duration::from_millis(1500);
+
+/// The values read so far.
+#[derive(Clone, Debug, Default)]
+pub struct State {
+    /// The bytes of each group of `TelemetryStreamResponse` by its field number, with the time they came.
+    groups: [Option<(Vec<u8>, Instant)>; 9],
+    events: [u32; 7],
+    last_event: Option<u8>,
+    messages: u64,
+}
+
+impl State {
+    /// Takes one message of the stream; `false` when the bytes are no message.
+    pub fn take(&mut self, message: &[u8], now: Instant) -> bool {
+        let Some(fields) = wire::fields(message) else {
+            return false;
+        };
+        for (number, raw) in fields {
+            let Raw::Bytes(bytes) = raw else { continue };
+            match number {
+                5 => self.count_events(bytes),
+                3 | 4 | 6 | 7 | 8 => self.groups[number as usize] = Some((bytes.to_vec(), now)),
+                _ => {}
+            }
+        }
+        self.messages += 1;
+        true
+    }
+
+    fn count_events(&mut self, bytes: &[u8]) {
+        let Some(fields) = wire::fields(bytes) else { return };
+        for raw in wire::all(&fields, 1) {
+            let Raw::Bytes(event) = raw else { continue };
+            let kind = wire::fields(event)
+                .and_then(|f| match wire::last(&f, 1) {
+                    Some(Raw::Varint(v)) => Some(v),
+                    _ => None,
+                })
+                .unwrap_or(0);
+            if let Some(slot) = usize::try_from(kind).ok().filter(|k| (1..7).contains(k)) {
+                self.events[slot] += 1;
+                self.last_event = Some(slot as u8);
+            }
+        }
+    }
+
+    /// How many messages came.
+    pub fn messages(&self) -> u64 {
+        self.messages
+    }
+
+    /// Whether a group of values is there at `now`: the ship group, for example, only while seated in one.
+    pub fn has_group(&self, number: u32, now: Instant) -> bool {
+        self.group(number, now).is_some()
+    }
+
+    fn group(&self, number: u32, now: Instant) -> Option<&[u8]> {
+        let (bytes, at) = self.groups.get(number as usize)?.as_ref()?;
+        (now.saturating_duration_since(*at) <= FRESH).then_some(bytes.as_slice())
+    }
+
+    /// The message at `path` below the group (the first number): `None` when a message on the way is missing.
+    fn message(&self, path: &[u32], now: Instant) -> Option<Vec<(u32, Raw<'_>)>> {
+        let (first, rest) = path.split_first()?;
+        let mut fields = wire::fields(self.group(*first, now)?)?;
+        for number in rest {
+            let Some(Raw::Bytes(inner)) = wire::last(&fields, *number) else {
+                return None;
+            };
+            fields = wire::fields(inner)?;
+        }
+        Some(fields)
+    }
+
+    /// The fields of the message holding the leaf of `path`, and the number of the leaf.
+    fn parent(&self, path: &[u32], now: Instant) -> Option<(Vec<(u32, Raw<'_>)>, u32)> {
+        let (leaf, above) = path.split_last()?;
+        Some((self.message(above, now)?, *leaf))
+    }
+
+    /// The value of `entry` at `now`; `None` when the game does not send it right now.
+    pub fn read(&self, entry: &Entry, now: Instant) -> Option<Reading> {
+        match entry.source {
+            Source::Float(path) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                let value = match wire::last(&fields, leaf) {
+                    Some(Raw::Fixed32(bits)) => f32::from_bits(bits),
+                    None => 0.0,
+                    Some(_) => return None,
+                };
+                (value.is_finite() && value.abs() < 1e30).then_some(Reading::Number(f64::from(value)))
+            }
+            Source::ShipFloat(path) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                let value = match wire::last(&fields, leaf) {
+                    Some(Raw::Fixed32(bits)) => f32::from_bits(bits),
+                    None => 0.0,
+                    Some(_) => return None,
+                };
+                let ship = self.message(&[3, 2], now)?;
+                let of_5_0 = [10, 12].iter().any(|n| wire::last(&ship, *n).is_some());
+                (value.is_finite() && value.abs() < 1e30 && (value > 0.0 || of_5_0))
+                    .then_some(Reading::Number(f64::from(value)))
+            }
+            Source::Int(path) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                match wire::last(&fields, leaf) {
+                    Some(Raw::Varint(v)) => Some(Reading::Whole(v as i64)),
+                    None => Some(Reading::Whole(0)),
+                    Some(_) => None,
+                }
+            }
+            Source::Flag(path) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                match wire::last(&fields, leaf) {
+                    Some(Raw::Varint(v)) => Some(Reading::Flag(v != 0)),
+                    None => Some(Reading::Flag(false)),
+                    Some(_) => None,
+                }
+            }
+            Source::Text(path) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                match wire::last(&fields, leaf) {
+                    Some(Raw::Bytes(bytes)) if !bytes.is_empty() => {
+                        Some(Reading::Text(String::from_utf8_lossy(bytes).into_owned()))
+                    }
+                    _ => None,
+                }
+            }
+            Source::Choice(path, names) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                let Some(Raw::Varint(v)) = wire::last(&fields, leaf) else { return None };
+                let name = names.get(usize::try_from(v).ok()?).copied().filter(|n| !n.is_empty())?;
+                Some(Reading::Choice(name))
+            }
+            Source::Gauge(path, part) => {
+                let fields = self.message(path, now)?;
+                let float = |n| match wire::last(&fields, n) {
+                    Some(Raw::Fixed32(bits)) => f32::from_bits(bits),
+                    _ => 0.0,
+                };
+                let (current, most) = (f64::from(float(1)), f64::from(float(2)));
+                if !current.is_finite() || !most.is_finite() || current.abs() >= 1e30 {
+                    return None;
+                }
+                match part {
+                    GaugePart::Current => Some(Reading::Number(current)),
+                    GaugePart::Share => (most > 0.0).then(|| Reading::Number((current / most).clamp(0.0, 1.0))),
+                    GaugePart::Hundredth => Some(Reading::Number((current / 100.0).clamp(0.0, 1.0))),
+                }
+            }
+            Source::Availability(path) => {
+                let fields = self.message(path, now)?;
+                let on = |n| matches!(wire::last(&fields, n), Some(Raw::Varint(v)) if v != 0);
+                Some(Reading::Choice(match (on(1), on(2)) {
+                    (false, _) => "tm_c_nicht_da",
+                    (true, true) => "tm_c_an",
+                    (true, false) => "tm_c_aus",
+                }))
+            }
+            Source::Count(path) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                Some(Reading::Whole(wire::all(&fields, leaf).len() as i64))
+            }
+            Source::CountWhere(path, flag) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                let set = wire::all(&fields, leaf)
+                    .into_iter()
+                    .filter(|raw| match raw {
+                        Raw::Bytes(inner) => wire::fields(inner)
+                            .is_some_and(|f| matches!(wire::last(&f, flag), Some(Raw::Varint(v)) if v != 0)),
+                        _ => false,
+                    })
+                    .count();
+                Some(Reading::Whole(set as i64))
+            }
+            Source::Countermeasure(kind) => {
+                let fields = wire::fields(self.group(4, now)?)?;
+                let mut sum = 0i64;
+                for raw in wire::all(&fields, 5) {
+                    let Raw::Bytes(inner) = raw else { continue };
+                    let Some(f) = wire::fields(inner) else { continue };
+                    let of_kind = matches!(wire::last(&f, 1), Some(Raw::Varint(v)) if v as i64 == kind);
+                    if let (true, Some(Raw::Varint(amount))) = (of_kind, wire::last(&f, 2)) {
+                        sum = sum.saturating_add(i64::try_from(amount).unwrap_or(i64::MAX));
+                    }
+                }
+                Some(Reading::Whole(sum))
+            }
+            Source::SmallestFloat(path) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                let floats = wire::floats(&fields, leaf);
+                floats.into_iter().map(f64::from).reduce(f64::min).map(Reading::Number)
+            }
+            Source::FloatCount(path) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                Some(Reading::Whole(wire::floats(&fields, leaf).len() as i64))
+            }
+            Source::LastEvent => {
+                let kind = self.last_event?;
+                Some(Reading::Choice(catalog::EVENT_NAMES[usize::from(kind)]))
+            }
+            Source::EventCount(kind) => {
+                (self.messages > 0).then(|| Reading::Whole(i64::from(self.events[usize::from(kind)])))
+            }
+        }
+    }
+
+    /// The value with this catalogue key.
+    pub fn read_key(&self, key: &str, now: Instant) -> Option<Reading> {
+        self.read(catalog::entry(key)?, now)
+    }
+}
+
+/// Where the reading stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    /// The player turned the telemetry off in VerseKit.
+    Off,
+    /// No server answers: the game does not run or serves no telemetry. The normal state.
+    Waiting,
+    /// Connected; messages come.
+    Reading,
+}
+
+impl Link {
+    /// The text key of the state, for the pages.
+    pub fn text_key(self) -> &'static str {
+        match self {
+            Link::Off => "tm_status_aus",
+            Link::Waiting => "tm_status_wartet",
+            Link::Reading => "tm_status_liest",
+        }
+    }
+}
+
+struct Shared {
+    state: State,
+    link: Link,
+}
+
+/// How long to wait before the next try when no server answers.
+const RETRY: Duration = Duration::from_secs(3);
+/// How long a connection attempt may take; on this computer a refusal comes at once.
+const CONNECT: Duration = Duration::from_millis(500);
+/// The longest wait of a read before the stop flag is looked at again.
+const READ_WAIT: Duration = Duration::from_millis(500);
+/// The shortest time between two wake calls, so the stream does not redraw the window twenty times a second.
+const WAKE_EVERY: Duration = Duration::from_millis(200);
+
+/// Reads the stream in a thread of its own while it lives.
+pub struct Reader {
+    shared: Arc<Mutex<Shared>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Reader {
+    /// Starts reading. `allowed` is asked before each connection (the setting), `wake` is called when new values
+    /// came, at most five times a second.
+    pub fn start(
+        allowed: impl Fn() -> bool + Send + 'static,
+        wake: impl Fn() + Send + 'static,
+    ) -> Reader {
+        Reader::start_at(ADDRESS, allowed, wake)
+    }
+
+    /// [`Reader::start`] against another address on this computer, for the tests.
+    fn start_at(
+        address: SocketAddr,
+        allowed: impl Fn() -> bool + Send + 'static,
+        wake: impl Fn() + Send + 'static,
+    ) -> Reader {
+        let shared = Arc::new(Mutex::new(Shared { state: State::default(), link: Link::Waiting }));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (own, halt) = (Arc::clone(&shared), Arc::clone(&stop));
+        let _ = std::thread::Builder::new()
+            .name("telemetrie".into())
+            .spawn(move || run(address, &own, &halt, &allowed, &wake));
+        Reader { shared, stop }
+    }
+
+    /// A reader that only holds a state of the link and no values; it starts no thread.
+    pub fn quiet(link: Link) -> Reader {
+        Reader {
+            shared: Arc::new(Mutex::new(Shared { state: State::default(), link })),
+            stop: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    /// A reader that only holds the sample values (preview pages, tests); it starts no thread.
+    pub fn sample() -> Reader {
+        let mut state = State::default();
+        let now = Instant::now();
+        for message in sample::flying() {
+            state.take(&message, now);
+        }
+        Reader {
+            shared: Arc::new(Mutex::new(Shared { state, link: Link::Reading })),
+            stop: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    /// A copy of the values and the state of the link.
+    pub fn snapshot(&self) -> (State, Link) {
+        match self.shared.lock() {
+            Ok(shared) => (shared.state.clone(), shared.link),
+            Err(_) => (State::default(), Link::Waiting),
+        }
+    }
+
+    /// The state of the link.
+    pub fn link(&self) -> Link {
+        self.shared.lock().map(|s| s.link).unwrap_or(Link::Waiting)
+    }
+
+    /// Keeps the sample values fresh (preview pages): takes them again with the time `now`.
+    pub fn refresh_sample(&self, now: Instant) {
+        if let Ok(mut shared) = self.shared.lock() {
+            for message in sample::flying() {
+                shared.state.take(&message, now);
+            }
+        }
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+fn set_link(shared: &Mutex<Shared>, link: Link) {
+    if let Ok(mut s) = shared.lock() {
+        s.link = link;
+        if link != Link::Reading {
+            s.state = State::default();
+        }
+    }
+}
+
+fn pause(stop: &AtomicBool, time: Duration) {
+    let until = Instant::now() + time;
+    while !stop.load(Ordering::Relaxed) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The time between two looks at the setting while connected.
+const ASK_EVERY: Duration = Duration::from_secs(1);
+
+fn tell(shared: &Mutex<Shared>, told: &mut Link, link: Link, wake: &dyn Fn()) {
+    if link != *told {
+        *told = link;
+        set_link(shared, link);
+        wake();
+    }
+}
+
+/// Reads one connection until it ends; whether any message came.
+fn read_one<L: std::io::Read + std::io::Write>(
+    link: &mut L,
+    shared: &Mutex<Shared>,
+    stop: &AtomicBool,
+    allowed: &dyn Fn() -> bool,
+    wake: &dyn Fn(),
+) -> bool {
+    let mut last_wake: Option<Instant> = None;
+    let mut last_ask = Instant::now();
+    let mut still = true;
+    let mut any = false;
+    let _ = http2::call(
+        link,
+        &format!("127.0.0.1:{PORT}"),
+        &mut |message| {
+            let now = Instant::now();
+            if let Ok(mut s) = shared.lock() {
+                s.state.take(message, now);
+                s.link = Link::Reading;
+            }
+            any = true;
+            if last_wake.is_none_or(|at| now.duration_since(at) >= WAKE_EVERY) {
+                last_wake = Some(now);
+                wake();
+            }
+            if now.duration_since(last_ask) >= ASK_EVERY {
+                last_ask = now;
+                still = allowed();
+            }
+            still && !stop.load(Ordering::Relaxed)
+        },
+        &|| !stop.load(Ordering::Relaxed) && allowed(),
+    );
+    any
+}
+
+fn run(address: SocketAddr, shared: &Mutex<Shared>, stop: &AtomicBool, allowed: &dyn Fn() -> bool, wake: &dyn Fn()) {
+    let mut told = Link::Waiting;
+    while !stop.load(Ordering::Relaxed) {
+        if !allowed() {
+            tell(shared, &mut told, Link::Off, wake);
+            pause(stop, Duration::from_secs(1));
+            continue;
+        }
+        let Ok(mut link) = TcpStream::connect_timeout(&address, CONNECT) else {
+            tell(shared, &mut told, Link::Waiting, wake);
+            pause(stop, RETRY);
+            continue;
+        };
+        let _ = link.set_nodelay(true);
+        let _ = link.set_read_timeout(Some(READ_WAIT));
+        if read_one(&mut link, shared, stop, allowed, wake) {
+            told = Link::Reading;
+        }
+        // Turned off while connected: the state says so at once.
+        if !allowed() {
+            continue;
+        }
+        tell(shared, &mut told, Link::Waiting, wake);
+        pause(stop, RETRY);
+    }
+}
+
+#[cfg(test)]
+mod tests;

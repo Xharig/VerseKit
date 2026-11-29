@@ -1,0 +1,511 @@
+// VerseKit — companion for Star Citizen.
+// Copyright (C) 2026 Xharig
+//
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, version 3.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+use super::board::{Board, Kind, MOST, Preset, SIZES};
+use super::catalog::{CATALOG, Group, Reading, shown_in};
+use super::http2::{self, End};
+use super::wire::{self, Raw, Writer};
+use super::*;
+use crate::jsonio::Value;
+use crate::language::Lang;
+use std::io::{self, Read, Write};
+
+fn state_of(messages: &[Vec<u8>], now: Instant) -> State {
+    let mut state = State::default();
+    for message in messages {
+        assert!(state.take(message, now));
+    }
+    state
+}
+
+fn number(state: &State, key: &str, now: Instant) -> f64 {
+    state.read_key(key, now).and_then(|r| r.number()).unwrap_or_else(|| panic!("{key} has no number"))
+}
+
+#[test]
+fn the_values_of_a_flight_come_out_of_the_message_with_their_meaning() {
+    let now = Instant::now();
+    let state = state_of(&sample::flying(), now);
+    assert_eq!(state.read_key("konto", now), Some(Reading::Whole(sample::BALANCE)));
+    assert!((number(&state, "tempo", now) - 122.6).abs() < 0.01);
+    assert!((number(&state, "kurs", now) - 332.1).abs() < 0.01);
+    assert!((number(&state, "zustand", now) - 0.98).abs() < 0.001);
+    assert!((number(&state, "schilde", now) - 1.0).abs() < 0.001);
+    assert!((number(&state, "g_kraft", now) - 6.37).abs() < 0.001);
+    assert!((number(&state, "g_hoechst", now) - 7.13).abs() < 0.001);
+    assert_eq!(state.read_key("waffen", now), Some(Reading::Whole(4)));
+    assert_eq!(state.read_key("taeuschkoerper", now), Some(Reading::Whole(48)));
+    assert_eq!(state.read_key("stoerer", now), Some(Reading::Whole(5)));
+    assert_eq!(state.read_key("modus", now), Some(Reading::Choice("tm_c_scm")));
+    assert_eq!(state.read_key("fahrwerk", now), Some(Reading::Choice("tm_c_ausgefahren")));
+    assert_eq!(state.read_key("fortbewegung", now), Some(Reading::Choice("tm_c_sitzend")));
+    assert_eq!(state.read_key("ifcs_naehe", now), Some(Reading::Choice("tm_c_aus")));
+    assert_eq!(state.read_key("ifcs_esp", now), Some(Reading::Choice("tm_c_an")));
+    assert_eq!(state.read_key("strom_gravitation", now), Some(Reading::Flag(false)));
+    assert_eq!(state.read_key("strom_kraftwerke", now), Some(Reading::Flag(true)));
+    assert_eq!(state.read_key("schiff_klasse", now), Some(Reading::Text("ANVL_Lightning_F8C".into())));
+    assert!((number(&state, "hunger", now) - 0.82).abs() < 0.001);
+    assert!((number(&state, "koerpertemperatur", now) - 36.5).abs() < 0.001);
+}
+
+/// LIVE 4.10.3 sends no shields, health and master mode of the ship: they are not there, and the health is no 0 %.
+/// The PTU of 5.0 sends them, also a health of 0 beside its shields.
+#[test]
+fn the_health_shields_and_mode_of_live_are_not_there_and_the_health_is_no_zero() {
+    let now = Instant::now();
+    let live = state_of(&sample::flying_live(), now);
+    for key in ["zustand", "quantum", "schilde", "schild_schwaechste", "schild_seiten", "modus", "modus_bereit"] {
+        assert_eq!(live.read_key(key, now), None, "{key} in LIVE");
+    }
+    assert!((number(&live, "tempo", now) - 122.6).abs() < 0.01, "the rest of the ship is there");
+    assert!((number(&live, "wasserstoff", now) - 0.9992).abs() < 0.001, "the hydrogen comes right in LIVE");
+    assert_eq!(live.read_key("schiff_klasse", now), Some(Reading::Text("ANVL_Lightning_F8C".into())));
+    let ptu = state_of(&sample::flying(), now);
+    assert!((number(&ptu, "zustand", now) - 0.98).abs() < 0.001);
+    assert!((number(&ptu, "quantum", now) - 0.85).abs() < 0.001);
+    // An empty quantum tank of 5.0 beside its shields is 0 %, not missing.
+    let ship = Writer::new().text(2, "SHIP").message(10, Writer::new().float(1, 1.0));
+    let ship = ship.message(8, Writer::new().message(3, Writer::new().float(3, 0.0)));
+    let empty = Writer::new().message(3, Writer::new().message(2, ship)).finish();
+    assert_eq!(state_of(&[empty], now).read_key("quantum", now), Some(Reading::Number(0.0)));
+    // A wreck of 5.0: its health of 0 is not sent, but its shields are.
+    let wreck = Writer::new()
+        .message(3, Writer::new().message(2, Writer::new().text(2, "SHIP").message(10, Writer::new().float(1, 0.0))))
+        .finish();
+    assert_eq!(state_of(&[wreck], now).read_key("zustand", now), Some(Reading::Number(0.0)));
+    // A value above 0 counts also without them.
+    let whole = Writer::new().message(3, Writer::new().message(2, Writer::new().text(2, "SHIP").float(11, 0.5))).finish();
+    assert_eq!(state_of(&[whole], now).read_key("zustand", now), Some(Reading::Number(0.5)));
+}
+
+#[test]
+fn what_the_game_does_not_send_is_none_and_not_zero() {
+    let now = Instant::now();
+    let state = state_of(&sample::flying(), now);
+    // The largest float means: no ground below, no height.
+    assert_eq!(state.read_key("hoehe", now), None);
+    assert_eq!(state.read_key("radarhoehe", now), None);
+    // A message missing on the way: G-Safe is not on this ship's list.
+    assert_eq!(state.read_key("ifcs_gsafe", now), None);
+    // An empty text is no text.
+    assert_eq!(state.read_key("hersteller", now), None);
+    // No event came yet: no last event, but counts of zero.
+    assert_eq!(state.read_key("ereignis_letztes", now), None);
+    assert_eq!(state.read_key("ereignis_tode", now), Some(Reading::Whole(0)));
+    // Nothing came at all: nothing, not even a zero count.
+    let empty = State::default();
+    for entry in CATALOG {
+        assert_eq!(empty.read(entry, now), None, "{} without any message", entry.key);
+    }
+}
+
+#[test]
+fn the_ship_values_go_when_the_ship_group_stops_coming() {
+    let start = Instant::now();
+    let mut state = state_of(&sample::flying(), start);
+    assert!(state.has_group(3, start));
+    let later = start + FRESH + Duration::from_millis(100);
+    for message in sample::on_foot() {
+        state.take(&message, later);
+    }
+    assert!(!state.has_group(3, later));
+    assert_eq!(state.read_key("tempo", later), None);
+    assert_eq!(state.read_key("waffen", later), None);
+    assert_eq!(state.read_key("fortbewegung", later), Some(Reading::Choice("tm_c_zu_fuss")));
+    assert_eq!(state.read_key("konto", later), Some(Reading::Whole(sample::BALANCE)));
+}
+
+#[test]
+fn events_are_counted_in_their_order_and_a_dead_player_has_no_health() {
+    let now = Instant::now();
+    let state = state_of(&sample::crash(), now);
+    assert_eq!(state.read_key("ereignis_tode", now), Some(Reading::Whole(1)));
+    assert_eq!(state.read_key("ereignis_niedergestreckt", now), Some(Reading::Whole(1)));
+    assert_eq!(state.read_key("ereignis_sitz_raus", now), Some(Reading::Whole(1)));
+    assert_eq!(state.read_key("ereignis_letztes", now), Some(Reading::Choice("tm_c_ereignis_niedergestreckt")));
+    assert_eq!(state.read_key("gesundheit", now), Some(Reading::Number(0.0)));
+}
+
+#[test]
+fn an_injured_player_has_the_health_the_game_shows_and_keeps_the_injury() {
+    // As the game sent it for an injured player whose HUD showed 95 %: current and max of the health both 95.16.
+    let gauge = |current: f32, most: f32| super::wire::Writer::new().float(1, current).float(2, most);
+    let vitals = super::wire::Writer::new().message(1, gauge(95.161_285, 95.161_285)).message(2, gauge(1.0, 1.0));
+    let message = super::wire::Writer::new().message(6, super::wire::Writer::new().message(1, vitals)).finish();
+    let now = Instant::now();
+    let state = state_of(&[message], now);
+    let Some(Reading::Number(health)) = state.read_key("gesundheit", now) else { panic!("no health") };
+    assert!((health - 0.951_612_85).abs() < 1e-6, "the share of 100, not of the sunken max: {health}");
+    assert_eq!(state.read_key("sauerstoff", now), Some(Reading::Number(1.0)), "oxygen keeps its own max of 1");
+    // The injury of the log stays while the health stands at 95 %.
+    let mut body = super::biometrics::Body::default();
+    body.step(Some(1.0), Some(0), Some(0));
+    body.hurt(super::biometrics::Part::ALL[0], 3, Some(health));
+    for _ in 0..3 {
+        body.step(Some(health), Some(0), Some(0));
+    }
+    assert!(body.any(), "the injury stands while the health is not full");
+}
+
+#[test]
+fn a_negative_balance_and_broken_bytes_are_read_as_they_are() {
+    let message = Writer::new().message(6, Writer::new().message(2, Writer::new().int(4, -1234))).finish();
+    let now = Instant::now();
+    let state = state_of(&[message], now);
+    assert_eq!(state.read_key("konto", now), Some(Reading::Whole(-1234)));
+    let mut broken = State::default();
+    assert!(!broken.take(&[0x0A, 0x05, 0x01], now), "a length past the end is no message");
+    assert!(!broken.take(&[0x07], now), "wire type 7 does not exist");
+    assert_eq!(wire::varint(&[0xFF; 11], 0), None);
+}
+
+#[test]
+fn packed_and_single_floats_are_both_read() {
+    let packed = Writer::new().packed_floats(2, &[0.5, 0.25]).finish();
+    let single = Writer::new().float(2, 0.5).float(2, 0.25).finish();
+    for bytes in [packed, single] {
+        let fields = wire::fields(&bytes).unwrap();
+        assert_eq!(wire::floats(&fields, 2), vec![0.5, 0.25]);
+    }
+    let text = Writer::new().text(1, "a").finish();
+    let fields = wire::fields(&text).unwrap();
+    assert_eq!(wire::last(&fields, 1), Some(Raw::Bytes(b"a")));
+}
+
+#[test]
+fn every_value_has_its_own_key_and_a_name_in_both_languages() {
+    let mut keys = std::collections::HashSet::new();
+    for entry in CATALOG {
+        assert!(keys.insert(entry.key), "{} twice", entry.key);
+        assert!(entry.key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'), "{}", entry.key);
+        for lang in [Lang::De, Lang::En] {
+            let name = crate::language::text_in(lang, &entry.text_key());
+            assert!(name.is_some_and(|n| !n.trim().is_empty()), "{} has no name in {lang:?}", entry.key);
+        }
+    }
+    for group in Group::ALL {
+        assert!(catalog::of_group(group).next().is_some(), "{group:?} is empty");
+        for lang in [Lang::De, Lang::En] {
+            assert!(crate::language::text_in(lang, group.text_key()).is_some(), "{group:?}");
+        }
+    }
+}
+
+#[test]
+fn every_named_state_and_word_has_a_text_in_both_languages() {
+    let mut keys: Vec<&str> = vec!["tm_c_an", "tm_c_aus", "tm_c_ja", "tm_c_nein", "tm_c_nicht_da"];
+    keys.extend(catalog::EVENT_NAMES.iter().filter(|k| !k.is_empty()));
+    for entry in CATALOG {
+        if let catalog::Source::Choice(_, names) = entry.source {
+            keys.extend(names.iter().filter(|k| !k.is_empty()));
+        }
+    }
+    for link in [Link::Off, Link::Waiting, Link::Reading] {
+        keys.push(link.text_key());
+    }
+    for kind in [Kind::General, Kind::Flight, Kind::OnFoot, Kind::Own] {
+        keys.push(kind.text_key());
+    }
+    for key in keys {
+        for lang in [Lang::De, Lang::En] {
+            assert!(crate::language::text_in(lang, key).is_some(), "{key} missing in {lang:?}");
+        }
+    }
+}
+
+#[test]
+fn values_are_written_with_the_numbers_and_units_of_the_language() {
+    let now = Instant::now();
+    let state = state_of(&sample::flying(), now);
+    let shown = |lang, key: &str| {
+        let entry = catalog::entry(key).unwrap();
+        shown_in(lang, entry, &state.read(entry, now).unwrap())
+    };
+    assert_eq!(shown(Lang::De, "konto"), "1.250.000 aUEC");
+    assert_eq!(shown(Lang::En, "konto"), "1,250,000 aUEC");
+    assert_eq!(shown(Lang::De, "zustand"), "98 %");
+    assert_eq!(shown(Lang::De, "aussentemperatur"), "21,0 °C");
+    assert_eq!(shown(Lang::En, "aussentemperatur"), "21.0 °C");
+    assert_eq!(shown(Lang::De, "tempo"), "123 m/s");
+    assert_eq!(shown(Lang::De, "g_kraft"), "6,37 g");
+    assert_eq!(shown(Lang::De, "atemluft"), crate::language::t_in(Lang::De, "tm_c_ja"));
+    assert_eq!(shown(Lang::En, "strom_waffen"), crate::language::t_in(Lang::En, "tm_c_an"));
+}
+
+/// A connection that answers with fixed bytes and keeps what the client writes.
+struct Script {
+    answer: io::Cursor<Vec<u8>>,
+    written: Vec<u8>,
+}
+
+impl Read for Script {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // Small pieces, so frames and messages arrive cut in the middle.
+        let n = buf.len().min(7);
+        self.answer.read(&mut buf[..n])
+    }
+}
+
+impl Write for Script {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.written.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn server_answer(messages: &[Vec<u8>]) -> Vec<u8> {
+    let data = sample::grpc_data(messages);
+    let (first, second) = data.split_at(data.len() / 3);
+    let mut out = http2::frame(4, 0, 0, &[0, 3, 0, 0, 0, 100]);
+    out.extend(http2::frame(1, 0x4, 1, &[0x88]));
+    out.extend(http2::frame(0, 0, 1, first));
+    out.extend(http2::frame(6, 0, 0, &[1, 2, 3, 4, 5, 6, 7, 8]));
+    let mut padded = vec![3u8];
+    padded.extend_from_slice(second);
+    padded.extend_from_slice(&[0, 0, 0]);
+    out.extend(http2::frame(0, 0x8, 1, &padded));
+    out.extend(http2::frame(1, 0x5, 1, &[0x88]));
+    out
+}
+
+#[test]
+fn the_client_reads_every_message_through_cut_and_padded_frames_and_answers_settings_and_ping() {
+    let messages = [sample::on_foot(), sample::flying(), sample::crash()].concat();
+    let mut link = Script { answer: io::Cursor::new(server_answer(&messages)), written: Vec::new() };
+    let mut got = Vec::new();
+    let end = http2::call(&mut link, "127.0.0.1:2942", &mut |m| {
+        got.push(m.to_vec());
+        true
+    }, &|| true)
+    .unwrap();
+    assert_eq!(end, End::Closed);
+    assert_eq!(got, messages);
+    let written = &link.written;
+    assert!(written.starts_with(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"));
+    let has = |needle: &[u8]| written.windows(needle.len()).any(|w| w == needle);
+    assert!(has(http2::STREAM_PATH.as_bytes()));
+    assert!(has(&http2::frame(4, 1, 0, &[])), "settings acknowledged");
+    assert!(has(&http2::frame(6, 1, 0, &[1, 2, 3, 4, 5, 6, 7, 8])), "ping answered");
+    assert!(!has(b"Trigger") && !has(b"ListTriggerable"), "no other method is ever named");
+}
+
+#[test]
+fn the_client_stops_when_asked_and_refuses_compressed_or_huge_messages() {
+    let messages = [sample::flying(), sample::flying()].concat();
+    let mut link = Script { answer: io::Cursor::new(server_answer(&messages)), written: Vec::new() };
+    let mut count = 0;
+    let end = http2::call(&mut link, "127.0.0.1:2942", &mut |_| {
+        count += 1;
+        false
+    }, &|| true)
+    .unwrap();
+    assert_eq!((end, count), (End::Stopped, 1));
+    let mut messages = http2::Messages::default();
+    assert!(messages.push(&[1, 0, 0, 0, 1, 0]).is_err(), "compressed");
+    let mut messages = http2::Messages::default();
+    let huge = (http2::MOST_MESSAGE as u32 + 1).to_be_bytes();
+    assert!(messages.push(&[0, huge[0], huge[1], huge[2], huge[3]]).is_err(), "too long");
+}
+
+#[test]
+fn the_client_reads_the_stream_over_a_real_connection_on_this_computer() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let messages = [sample::on_foot(), sample::flying()].concat();
+    let answer = server_answer(&messages);
+    let server = std::thread::spawn(move || {
+        let (mut peer, _) = listener.accept().unwrap();
+        let mut preface = [0u8; 24];
+        peer.read_exact(&mut preface).unwrap();
+        peer.write_all(&answer).unwrap();
+        let _ = io::copy(&mut peer, &mut io::sink());
+        preface
+    });
+    let mut link = TcpStream::connect(address).unwrap();
+    link.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut got = 0;
+    let end = http2::call(&mut link, "127.0.0.1:2942", &mut |_| {
+        got += 1;
+        true
+    }, &|| true)
+    .unwrap();
+    assert_eq!((end, got), (End::Closed, 2));
+    drop(link);
+    assert_eq!(&server.join().unwrap(), b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+}
+
+#[test]
+fn the_reader_connects_only_to_this_computer_and_stays_quiet_when_turned_off() {
+    assert_eq!(ADDRESS.ip(), std::net::IpAddr::V4(Ipv4Addr::LOCALHOST));
+    assert_eq!(ADDRESS.port(), 2942);
+    let woken = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&woken);
+    let reader = Reader::start(|| false, move || flag.store(true, Ordering::Relaxed));
+    let until = Instant::now() + Duration::from_secs(3);
+    while reader.link() != Link::Off && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(reader.link(), Link::Off);
+    assert!(woken.load(Ordering::Relaxed));
+    let (state, _) = reader.snapshot();
+    assert_eq!(state.messages(), 0);
+}
+
+#[test]
+fn the_reader_connects_while_allowed_and_not_while_turned_off() {
+    for allowed in [false, true] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let reader = Reader::start_at(address, move || allowed, || {});
+        let until = Instant::now() + Duration::from_secs(2);
+        let mut came = false;
+        while Instant::now() < until && !came {
+            came = listener.accept().is_ok();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(reader);
+        assert_eq!(came, allowed, "allowed {allowed}");
+    }
+}
+
+#[test]
+fn the_last_preset_is_never_removed() {
+    let odd = crate::jsonio::loads(r#"[{"art": "eigen", "name": "A", "werte": ["tempo"]}]"#).unwrap();
+    let mut board = Board::of_value(Some(&odd));
+    assert!(!board.remove(0));
+    assert_eq!(board.presets.len(), 1);
+}
+
+#[test]
+fn the_sample_reader_holds_values_without_a_thread() {
+    let reader = Reader::sample();
+    let (state, link) = reader.snapshot();
+    assert_eq!(link, Link::Reading);
+    assert_eq!(state.read_key("konto", Instant::now()), Some(Reading::Whole(sample::BALANCE)));
+}
+
+#[test]
+fn the_shipped_presets_are_lean_and_name_only_values_of_the_catalogue() {
+    let board = Board::shipped();
+    assert_eq!(board.presets.len(), 3);
+    for preset in &board.presets {
+        assert!((5..=8).contains(&preset.tiles.len()), "{:?}", preset.kind);
+        for tile in &preset.tiles {
+            assert!(tile.entry().is_some(), "{} not in the catalogue", tile.key);
+        }
+        assert!(preset.overlay);
+        assert!(preset.is_shipped());
+    }
+}
+
+#[test]
+fn presets_are_saved_and_read_back_and_bad_entries_are_dropped() {
+    let mut board = Board::shipped();
+    board.presets[0].hide("hunger");
+    board.presets[0].show("puls");
+    board.presets[0].tiles[0].cells = SIZES[1].1;
+    board.presets[0].tiles[1].cells = (4, 4);
+    board.presets[0].tiles[2].cells = (3, 2);
+    board.presets[1].move_tile(0, 3);
+    board.presets[2].overlay = false;
+    let own = board.add_own("Bergbau").unwrap();
+    board.presets[own].show("tempo");
+    let value = board.to_value();
+    assert_eq!(Board::of_value(Some(&value)), board);
+
+    let odd = crate::jsonio::loads(
+        r#"[{"art": "eigen", "name": "A", "werte": ["tempo", "tempo", "gibt_es_nicht", "konto:riesig", 5,
+            "puls:hoch", "durst:3x1", "druck:5x1", "hunger:3x"]},
+            {"art": "unbekannt"}, 7]"#,
+    )
+    .unwrap();
+    let read = Board::of_value(Some(&odd));
+    assert_eq!(read.presets.len(), 1);
+    let keys: Vec<(&str, (u8, u8))> = read.presets[0].tiles.iter().map(|t| (t.key.as_str(), t.cells)).collect();
+    assert_eq!(
+        keys,
+        vec![("tempo", (1, 1)), ("konto", (1, 1)), ("puls", (1, 2)), ("durst", (3, 1)), ("druck", (1, 1)), ("hunger", (1, 1))],
+        "named sizes, sizes in cells, and anything else as one cell"
+    );
+    assert_eq!(Board::of_value(Some(&Value::str("kaputt"))), Board::shipped());
+    assert_eq!(Board::of_value(None), Board::shipped());
+}
+
+#[test]
+fn shipped_presets_are_reset_not_removed_and_own_ones_stop_at_the_limit() {
+    let mut board = Board::shipped();
+    board.presets[0].hide("konto");
+    assert!(!board.remove(0));
+    assert!(board.reset(0));
+    assert!(board.presets[0].is_shipped());
+    while board.presets.len() < MOST {
+        assert!(board.add_own("x").is_some());
+    }
+    assert_eq!(board.add_own("zu viel"), None);
+    assert!(board.remove(MOST - 1));
+    assert!(!board.reset(MOST - 2), "an own preset has nothing to go back to");
+    let preset = Preset::shipped(Kind::Own);
+    assert!(preset.tiles.is_empty());
+    assert_eq!(preset.hidden().len(), CATALOG.len());
+    assert!(board.presets[0].show("puls"), "a hidden value comes onto the preset");
+    assert!(board.presets[0].contains("puls"));
+    assert!(!board.presets[0].show("puls"), "and only once");
+    assert!(!board.presets[0].show("gibt_es_nicht"));
+}
+
+#[test]
+fn the_stream_deck_gets_every_value_sent_short_and_nothing_without_telemetry() {
+    let now = Instant::now();
+    let state = state_of(&sample::flying(), now);
+    let limits = super::warnings::Limits::default();
+    let value = crate::streamdeck::telemetry_value(&state, now, Lang::De, &limits);
+    // 1.25 million is written with one decimal, rounded half to even: 1,2M.
+    assert_eq!(value["konto"]["kurz"], "1,2M");
+    assert_eq!(value["konto"]["wert"], "1.250.000 aUEC");
+    assert_eq!(value["zustand"]["anteil"].as_f64().map(|v| (v * 100.0).round()), Some(98.0));
+    assert!(value["konto"]["anteil"].is_null());
+    assert!(value.get("hoehe").is_none(), "what the game does not send is left out");
+    assert!(crate::streamdeck::telemetry_value(&State::default(), now, Lang::De, &limits).is_null());
+    // A supply carries its level, a value with a good middle its scale; the plugin reads both back.
+    assert_eq!(value["zustand"]["stufe"], "akzent");
+    assert!(value["konto"]["stufe"].is_null() && value["konto"]["skala"].is_null());
+    let fields = serde_json::json!({ crate::streamdeck::FIELD_TELEMETRY: value.clone() });
+    let deck = &crate::streamdeck::State { rev: 1, fields: fields.as_object().unwrap().clone() };
+    use super::look::Tone;
+    use crate::streamdeck::{TelemetryGauge, telemetry_gauge};
+    assert_eq!(telemetry_gauge(deck, "zustand"), Some(TelemetryGauge::Level(Tone::Accent)));
+    let Some(TelemetryGauge::Scale { at, stops }) = telemetry_gauge(deck, "druck") else { panic!("pressure scale") };
+    assert!((at - 0.5).abs() < 1e-3, "1 atm stands in the middle: {at}");
+    assert_eq!(stops.first().map(|s| s.1), Some(Tone::Red));
+    assert_eq!(telemetry_gauge(deck, "konto"), None);
+    // The heading carries its direction; the compass writes both.
+    assert_eq!(value["kurs"]["richtung"], "NW");
+    assert_eq!(value["kompass"]["wert"], "332° NW");
+    assert!(value["tempo"]["richtung"].is_null());
+    assert_eq!(crate::streamdeck::telemetry_direction(deck, "kompass").as_deref(), Some("NW"));
+    let hungry = state_of(&sample::on_foot_with(100.0, 15.0, 64.0), now);
+    let value = crate::streamdeck::telemetry_value(&hungry, now, Lang::De, &limits);
+    assert_eq!(value["hunger"]["stufe"], "orange");
+    assert_eq!(crate::streamdeck::turned(0, -1, 3), 2);
+    assert_eq!(crate::streamdeck::turned(2, 1, 3), 0);
+    assert_eq!(crate::streamdeck::turned(1, 7, 3), 2);
+    assert_eq!(crate::streamdeck::turned(5, 1, 0), 0);
+}

@@ -490,3 +490,59 @@ fn the_timeline_mixes_contracts_in_time_order() {
     assert_eq!((summary.contracts, summary.finds, summary.places, summary.duration), (2, 1, 2, 1800));
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A session of stays at made-up places: `(second, number)` changes of place, the session ends at second 1800.
+fn stays_session(start: i64, changes: &[(i64, &str)]) -> Session {
+    let events = changes
+        .iter()
+        .map(|(at, number)| Event { at: start + at, kind: Kind::Place, data: Data { place: Some((*number).to_string()), ..Data::default() } })
+        .chain([Event::new(start + 50, Kind::Target), Event::new(start + 60, Kind::Jump)])
+        .collect();
+    Session { start, end: start + 1800, account: String::new(), events }
+}
+
+fn book_with_places(sessions: Vec<Session>) -> Book {
+    let mut book = Book::of_sessions(sessions);
+    for (number, key) in [("11", "Stanton_Area18"), ("12", "Stanton_Area18"), ("22", "Nyx_Levski")] {
+        book.learned.insert(number.to_string(), key.to_string());
+    }
+    book
+}
+
+#[test]
+fn the_visits_leave_out_the_way_and_merge_the_same_place_one_after_the_other() {
+    let start = 1_790_000_000;
+    // Area18, out, Area18 under another number, Levski, out, an unknown place, out until the end.
+    let session = stays_session(start, &[(100, "11"), (200, "0"), (300, "12"), (500, "22"), (900, "0"), (1000, "77"), (1100, "0")]);
+    let book = book_with_places(vec![session.clone()]);
+    let visits = book.visits(&session);
+    let shown: Vec<(i64, i64, Option<&str>)> = visits.iter().map(|v| (v.from - start, v.to - start, v.name.as_deref())).collect();
+    assert_eq!(
+        shown,
+        [(100, 500, Some("Stanton Area18")), (500, 900, Some("Nyx Levski")), (1000, 1100, None)],
+        "the way, the target and the jump are no stay; Area18 twice in a row is one line from the first arrival to the last departure"
+    );
+    assert!(visits.iter().all(|v| v.before.is_none()), "nothing before the first session");
+    // A stay with no change after it lasts to the end of the session.
+    let last = stays_session(start, &[(100, "22")]);
+    assert_eq!(book_with_places(vec![last.clone()]).visits(&last)[0].to - start, 1800);
+    // A session without a place has no visit.
+    let none = stays_session(start, &[(100, "0")]);
+    assert!(book_with_places(vec![none.clone()]).visits(&none).is_empty());
+}
+
+#[test]
+fn a_place_visited_before_names_the_last_earlier_arrival() {
+    let day = 86_400;
+    let first = stays_session(1_790_000_000, &[(100, "22"), (200, "0")]);
+    let second = stays_session(1_790_000_000 + day, &[(100, "22"), (200, "0")]);
+    let third = stays_session(1_790_000_000 + 2 * day, &[(100, "11"), (200, "0"), (300, "22"), (400, "0"), (500, "12"), (600, "0")]);
+    let book = book_with_places(vec![third.clone(), first.clone(), second.clone()]);
+    let before: Vec<Option<i64>> = book.visits(&third).iter().map(|v| v.before).collect();
+    assert_eq!(
+        before,
+        [None, Some(second.start + 100), Some(third.start + 100)],
+        "Levski: the last earlier visit (the second session, not the first); Area18 again in the same session: its first stay"
+    );
+    assert_eq!(book.visits(&first)[0].before, None, "a later session does not count as before");
+}

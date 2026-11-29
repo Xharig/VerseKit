@@ -60,11 +60,6 @@ pub fn dial_layout() -> Value {
     })
 }
 
-/// Actions with a settings page.
-fn has_inspector(action: Action) -> bool {
-    matches!(action, Action::Page | Action::GameAction | Action::Emote)
-}
-
 /// Actions that follow the key down and up, which a multi action does not pass on.
 fn follows_the_key(action: Action) -> bool {
     matches!(action, Action::GameAction | Action::Emote)
@@ -198,7 +193,12 @@ fn manifest_of(profiles: &[String], edition: u32) -> Value {
                 "Icon": format!("images/actions/{id}"),
                 "States": [{"Image": format!("images/keys/{id}"), "ShowTitle": false}],
                 "Controllers": match action {
-                    Action::GameAction | Action::Emote | Action::Contested | Action::Wallet | Action::Health => {
+                    Action::GameAction
+                    | Action::Emote
+                    | Action::Contested
+                    | Action::Wallet
+                    | Action::Health
+                    | Action::Telemetry => {
                         json!(["Keypad", "Encoder"])
                     }
                     Action::Objective | Action::Status | Action::Ship => json!(["Encoder"]),
@@ -206,9 +206,8 @@ fn manifest_of(profiles: &[String], edition: u32) -> Value {
                 },
                 "SupportedInMultiActions": !follows_the_key(*action),
             });
-            if has_inspector(*action) {
-                entry["PropertyInspectorPath"] = json!("ui/inspector.html");
-            }
+            // Every key has a settings page: its colour at least.
+            entry["PropertyInspectorPath"] = json!("ui/inspector.html");
             // The circle of a dial in the editor shows its own symbol, without writing: else the program takes the
             // picture of the key, with the English name.
             if let Some(texts) = trigger_description(*action, Lang::En) {
@@ -289,6 +288,7 @@ fn trigger_keys(action: Action) -> Option<(Option<&'static str>, &'static str)> 
         Action::Wallet => (None, "sd_m_konto_druecken"),
         Action::Ship => (None, "sd_m_schiff_druecken"),
         Action::Health => (None, "sd_m_nur_anzeige"),
+        Action::Telemetry => (Some("sd_m_werte_drehen"), "sd_m_nur_anzeige"),
         Action::Status => (None, "sd_m_status_druecken"),
         _ => return None,
     })
@@ -446,6 +446,7 @@ mod tests {
             Action::Wallet,
             Action::Ship,
             Action::Health,
+            Action::Telemetry,
         ] {
             assert!(dials.contains(&action.uuid().as_str()), "{} can sit on a dial", action.id());
         }
@@ -594,16 +595,17 @@ mod tests {
 
     #[test]
     fn only_profiles_of_known_devices_go_into_the_manifest() {
+        let packed = |source: &str| packed_profile(source, PROFILE_EDITION).expect("known");
         let manifest = manifest(&[
-            "VerseKit-StreamDeck-Mobile-DE".into(),
-            "VerseKit-StreamDeck-Neo-EN".into(),
+            packed("VerseKit-StreamDeck-Mobile-DE"),
+            packed("VerseKit-StreamDeck-Neo-EN"),
             "VerseKit-Mobile-DE".into(),
             "Fremd".into(),
         ]);
         let profiles = manifest["Profiles"].as_array().expect("profiles");
         assert_eq!(profiles.len(), 2);
         assert_eq!(profiles[0]["DeviceType"], 3);
-        assert_eq!(profiles[0]["Name"], "profiles/VerseKit-StreamDeck-Mobile-DE");
+        assert_eq!(profiles[0]["Name"], profile_name(&packed("VerseKit-StreamDeck-Mobile-DE")));
         assert_eq!(profiles[1]["DeviceType"], 9);
         assert!(profiles.iter().all(|p| p["AutoInstall"] == false));
     }
@@ -612,7 +614,7 @@ mod tests {
     fn a_new_edition_of_the_profiles_gives_every_shipped_profile_a_new_name_and_the_first_keeps_it() {
         let sources: Vec<String> = shipped().into_iter().map(|(n, _)| n).collect();
         assert!(!sources.is_empty());
-        for edition in [1, 2] {
+        for edition in [1, 2, 3] {
             let packed: Vec<String> = sources.iter().map(|s| packed_profile(s, edition).expect("known")).collect();
             let manifest = manifest_of(&packed, edition);
             let names: Vec<&str> = manifest["Profiles"].as_array().expect("profiles").iter().filter_map(|p| p["Name"].as_str()).collect();
@@ -629,9 +631,9 @@ mod tests {
                 }
             }
         }
-        // Off today: the package keeps the names the installed profiles have.
-        assert_eq!(packed_profile("VerseKit-StreamDeck-MK2-DE", PROFILE_EDITION).as_deref(), Some("VerseKit-StreamDeck-MK2-DE"));
-        assert_eq!(packed_profile("VerseKit-StreamDeck-MK2-DE-2", 2), None, "sources are named as the first edition");
+        // Edition 3 is shipped (a page of telemetry values was added): the package names carry it.
+        assert_eq!(packed_profile("VerseKit-StreamDeck-MK2-DE", PROFILE_EDITION).as_deref(), Some("VerseKit-StreamDeck-MK2-DE-4"));
+        assert_eq!(packed_profile("VerseKit-StreamDeck-MK2-DE-3", 3), None, "sources are named as the first edition");
     }
 
     fn shipped() -> Vec<(String, Vec<u8>)> {
@@ -722,7 +724,7 @@ mod tests {
     /// A card picture: dark card, a filled square of `side` pixels in `colour` where the symbol stands.
     fn card(side: u32, colour: [u8; 3]) -> Vec<u8> {
         let mut picture = image::RgbaImage::from_pixel(144, 144, image::Rgba([22, 28, 40, 255]));
-        let start = 46 - side / 2;
+        let start = 34 - side / 2;
         for y in start..start + side {
             for x in 72 - side / 2..72 + side / 2 {
                 picture.put_pixel(x, y, image::Rgba([colour[0], colour[1], colour[2], 255]));
@@ -769,7 +771,7 @@ mod tests {
                     let Some(own) = key["States"][0]["Image"].as_str().filter(|p| !p.is_empty()) else { continue };
                     let Some(picture) = read(&format!("{folder}{own}")) else { continue };
                     let (look, action) = if reserved {
-                        let badge = crate::render::Badge { word: "ab SC 5.0".into(), filled: false, tone: Tone::Muted };
+                        let badge = crate::render::Badge { word: "ohne Daten".into(), filled: false, tone: Tone::Muted };
                         (Look { icon: Action::Wallet.icon(), icon_tone: Tone::Muted, label: "aUEC".into(), badge: Some(badge), colour: None, hold: None }, Action::Wallet)
                     } else {
                         let action = Action::from_uuid(uuid).expect("page key");
@@ -802,9 +804,9 @@ mod tests {
             measured += count;
             problems.extend(found.into_iter().map(|p| format!("{name} {p}")));
         }
-        // aUEC carries a picture of its own in every profile, so something is always measured.
-        assert!(measured > 0, "page keys were measured");
         assert!(problems.is_empty(), "page keys with a small symbol or small writing:\n{}", problems.join("\n"));
+        // Since the free choice of colours the plugin draws them all: a picture of their own would keep its colours.
+        assert_eq!(measured, 0, "page keys or aUEC with a picture of their own, which do not take the colours chosen");
     }
 
     /// Every UUID in the names and the JSON of a profile file, lower case.

@@ -28,6 +28,8 @@
 //!   (`Controller_Flight_AEGS_Gladius`: 226 m/s).
 //! - cargo: `cargoScu` of the ship in the catalog p4kx builds; left out where p4kx could not read every cargo grid
 //!   (`cargoGridsWithIssue` above 0), since the sum is then too low.
+//! - shield: `SCItemShieldEmitterParams.FaceType` of the shield controller in the loadout of the ship
+//!   (`Controller_Shield_RSI_Meteor` at `hardpoint_controller_shield`: `Bubble`).
 
 use std::collections::HashMap;
 
@@ -35,7 +37,7 @@ use p4kx_dataforge::{DataForge, TreeBuilder};
 use serde_json::Value as Json;
 use versekit_core::jsonio::{Map, Value};
 
-use crate::fields::{component, number, structure};
+use crate::fields::{component, number, structure, text};
 
 /// What the DataForge says about the ships beyond the catalog of p4kx.
 #[derive(Clone, Debug, Default)]
@@ -47,6 +49,9 @@ pub struct ShipValues {
     /// Mining pod identifier (lower case) → what the pod holds in SCU (`ResourceContainer.capacity`). The pods of the
     /// Mole, the Prospector and the Golem are no cargo grids, so the cargo of the catalog leaves them out.
     pub pods: HashMap<String, f64>,
+    /// Shield controller identifier (lower case) → how its shield covers the ship
+    /// (`SCItemShieldEmitterParams.FaceType`: `Bubble` or `Quadrant`).
+    pub shields: HashMap<String, versekit_core::streamdeck::ShieldKind>,
 }
 
 impl ShipValues {
@@ -82,6 +87,10 @@ impl ShipValues {
                 }
             } else if let Some(scm) = number(component(&tree, "IFCSParams"), "scmSpeed").filter(|v| *v > 0.0) {
                 values.scm.insert(guid, scm);
+            } else if let Some(kind) = text(component(&tree, "SCItemShieldEmitterParams"), "FaceType")
+                .and_then(versekit_core::streamdeck::ShieldKind::from_id)
+            {
+                values.shields.insert(guid, kind);
             }
         }
         values.sizes = real_sizes(boxes);
@@ -219,6 +228,7 @@ mod tests {
             sizes: HashMap::from([("aa".to_string(), [21.0, 17.5, 5.5])]),
             scm: HashMap::from([("cc".to_string(), 226.0)]),
             pods: HashMap::new(),
+            shields: HashMap::new(),
         }
     }
 
@@ -292,6 +302,7 @@ mod tests {
             sizes: HashMap::from([("aa".to_string(), [62.0, 26.6, 16.3])]),
             scm: HashMap::new(),
             pods: HashMap::new(),
+            shields: HashMap::new(),
         };
         let overfull = small.of(&ship("aa", serde_json::json!(14_000.0), 0), None, Some(0.0), 0).expect("size");
         assert_eq!(overfull.get("fracht"), None, "14,000 SCU are 27,300 m³ in a box of 26,880 m³");
@@ -387,6 +398,7 @@ mod tests {
             sizes: HashMap::from([("aa".to_string(), [4.0, 3.0, 2.0])]),
             scm: HashMap::new(),
             pods: HashMap::new(),
+            shields: HashMap::new(),
         };
         let overfull = small.of(&ship("aa", serde_json::json!(0.0), 0), None, Some(96.0), 0).expect("size");
         assert_eq!((overfull.get("fracht"), overfull.get("erz")), (None, None));

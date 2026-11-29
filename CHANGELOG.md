@@ -6,6 +6,80 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 
 Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.8.0 - 2026-11-29
+
+> VerseKit liest jetzt die lokale Telemetrie des Spiels, nur auf eurem PC.
+> Daraus entstehen ein Dashboard mit über 120 Werten, eine Biometrie-Karte,
+> ein Overlay mit Reitern, Warnungen und ein Kontoverlauf. Das Stream Deck
+> bekommt frei wählbare Farben und größere Schrift. Dazu mehrere Fehler
+> behoben, darunter eine Gesundheit, die Verletzungen löschte.
+
+### Neu
+
+- **Spieltelemetrie:** VerseKit liest die Telemetrie, die das Spiel auf eurem
+  PC schreibt. Nichts wird hochgeladen. Einschalten unter Spiel › Spiel
+  „Spieltelemetrie lesen“ (ab Werk an); das setzt eine Benutzervariable,
+  danach den RSI Launcher einmal neu starten. Läuft auf LIVE 4.10.3.
+- **Telemetrie-Dashboard:** Auf der Übersicht zeigt VerseKit über 120 Werte
+  als Kacheln. Presets sind Reiter, die Kacheln sind kompakt und färben sich
+  nach Stand. Das Preset folgt eurem Sitz: im Schiff „Flug“, zu Fuß „FPS“.
+  Kacheln ohne Wert blendet VerseKit aus, etwa Schilde und Quantum auf LIVE
+  4.10.3, weil das Spiel sie dort nicht sendet.
+- **Reiter „Anpassen“:** Auf der Übersicht schaltet ihr Kacheln ein und aus
+  und holt Ausgeblendetes zurück.
+- **Biometrie-Karte:** Eine Figur nach Spielvorlage zeigt verletzte
+  Körperteile nach Behandlungsstufe: T1 rot, T2 orange, T3 gelb. Eine Leiste
+  zeigt Gesundheit, Temperatur, Puls, Sauerstoff und Rauschstufe. Die Karte
+  lässt sich in der Größe ziehen. Wunsch von Lord Cyberus [KRT].
+- **Overlay mit Reitern:** Blaupausen, Aufträge, Dashboard, Logs und
+  Sonstiges. Jeder Reiter lässt sich herausziehen und rastet ein wie das
+  Overlay. Im Fahrzeug zeigt ein Kompass die Richtung, ab Werk aus. Wunsch von
+  Lord Cyberus [KRT] und J00ker.
+- **Auftrags-Countdown:** Nach einem Auftrag zeigt VerseKit, wann ihr ihn
+  wieder annehmen könnt. Wunsch von Lord Cyberus [KRT].
+- **Overlay-Warnungen:** Bei Hunger, Durst und Gesundheit meldet sich das
+  Overlay.
+- **Helm-Erinnerung:** Ist der Helm länger als 60 Sekunden ab, zeigt das
+  Overlay eine Zeile. Zeit und Ton sind einstellbar. Wunsch von Explosivo-GT
+  [KRT].
+- **Flugbuch:** „Nur besuchte Orte“ zeigt eine Zeile je Station. „Zerstört
+  durch“ nennt den Namen; ein Klick darauf öffnet die Handle-Suche. Wunsch von
+  J00ker.
+- **Finanzen:** Der Kontoverlauf nennt den Grund jeder Buchung, dazu kommt der
+  Gewinn je Sitzung.
+- **Hangar:** „Zuletzt geflogen“ sowie Flugzeit, Starts, Landungen und
+  Höchsttempo je Schiff.
+
+### Verbessert
+
+- **Stream Deck, Farben:** Die Farben sind frei wählbar: bunt, eine Farbe für
+  alle oder je Taste. Dafür bringt das Plugin die Profil-Ausgabe 4 mit; die
+  Stream-Deck-Software fragt einmal je Gerät „Profil installieren?“, bei
+  mehreren Geräten nacheinander. Eigene Änderungen am alten Profil wandern
+  nicht mit; es bleibt, bis ihr es löscht. Wunsch von LeerosTavanic [KRT].
+- **Stream Deck, Schrift:** Größer auf Tasten und Reglern. Gemeldet von
+  SirHinkebein [KRT].
+- **Stream Deck, Seiten und Regler:** Die Seite folgt eurem Sitz, die Regler
+  zeigen Werte, Tasten färben sich nach Stand. Neu ist die Seite „Telemetrie“
+  über Info.
+- **Farbschemata:** Alle Schemata haben ein eigenes Grün für „gut“.
+- **Overlay-Dashboard:** Es wächst mit, rollt bei Bedarf und zeigt Namen
+  ganz.
+
+### Behoben
+
+- **Gesundheit:** Bei einer Verletzung zeigte sie 100 % und löschte die
+  Verletzung.
+- **aUEC auf dem Stream Deck:** Regler und Taste zeigten nie den Kontostand.
+- **Signatur-Modell:** Es zeigte den alten Fundort statt des gezogenen
+  Rahmens. Gemeldet von Shanus86.
+- **Frische Installation:** Bei laufendem Spiel wartete die Statistik bis
+  Spielende und konnte einfrieren. Ein zweiter Start meldet jetzt ein
+  hängendes Fenster. Gemeldet von Chapnagarach [KRT].
+- **Stream Deck:** Bei geschlossenem VerseKit kamen die Tasten einzeln über
+  Minuten. Ein langsamer Seitenwechsel sperrte alle Seitentasten bis zum
+  Neustart. Bei zwei Geräten bekam nur eines das neue Profil.
+
 ## v5.7.0 - 2026-11-28
 
 > VerseKit steuert jetzt das Stream Deck: ein eigenes Plugin mit fertigen

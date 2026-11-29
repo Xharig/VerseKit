@@ -786,6 +786,18 @@ fn shard_changes(session: &Session) -> usize {
     ids.windows(2).filter(|pair| pair[0] != pair[1]).count()
 }
 
+/// One stay at a place of the list of the places visited: from the arrival to the next change of place or the end
+/// of the session. Stays at the same place one after the other, with only the way in between, are one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Visit {
+    pub from: i64,
+    pub to: i64,
+    /// The readable name; `None` while the book has not learned the number of the place.
+    pub name: Option<String>,
+    /// The arrival of the last earlier stay at the same place, in this session or an earlier one.
+    pub before: Option<i64>,
+}
+
 /// Everything the page needs, loaded once: the sessions, the contracts and the names of the places.
 #[derive(Clone, Debug, Default)]
 pub struct Book {
@@ -902,6 +914,50 @@ impl Book {
             }
         }
         counts.into_iter().max_by_key(|(_, n)| *n).map(|(class, _)| class)
+    }
+
+    /// The stays of a session at places, merged where the same place follows itself: (what tells the place apart,
+    /// the readable name, arrival, departure). The way between places is no stay. A place is told apart by its
+    /// learned key, or by its number while the key is unknown.
+    fn stays(&self, session: &Session) -> Vec<(String, Option<String>, i64, i64)> {
+        let changes: Vec<(&str, i64)> = session
+            .events
+            .iter()
+            .filter(|e| e.kind == Kind::Place)
+            .filter_map(|e| e.data.place.as_deref().map(|number| (number, e.at)))
+            .collect();
+        let mut out: Vec<(String, Option<String>, i64, i64)> = Vec::new();
+        for (i, (number, at)) in changes.iter().enumerate() {
+            if *number == location::NOWHERE {
+                continue;
+            }
+            let to = changes.get(i + 1).map_or(session.end, |(_, next)| *next).max(*at);
+            let key = self.learned.get(*number).cloned().unwrap_or_else(|| (*number).to_string());
+            match out.last_mut() {
+                Some(last) if last.0 == key => last.3 = to,
+                _ => out.push((key, self.place_name(number), *at, to)),
+            }
+        }
+        out
+    }
+
+    /// The places visited in a session, in the order of the arrivals, each with the last earlier stay at it.
+    pub fn visits(&self, session: &Session) -> Vec<Visit> {
+        let mut earlier: Vec<&Session> = self.sessions.iter().filter(|s| s.start < session.start).collect();
+        earlier.sort_by_key(|s| s.start);
+        let mut seen: HashMap<String, i64> = HashMap::new();
+        for before in earlier {
+            for (key, _, from, _) in self.stays(before) {
+                seen.insert(key, from);
+            }
+        }
+        self.stays(session)
+            .into_iter()
+            .map(|(key, name, from, to)| {
+                let before = seen.insert(key, from);
+                Visit { from, to, name, before }
+            })
+            .collect()
     }
 }
 

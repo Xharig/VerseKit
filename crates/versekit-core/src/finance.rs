@@ -555,8 +555,32 @@ pub fn account_with(counts: &[Count], sessions: &[Session], contracts: Contracts
     let mut counts = counts.to_vec();
     counts.sort_by_key(|c| c.time);
     let Some((first, later)) = counts.split_first() else { return Account::default() };
-    let mut lines: Vec<Entry> = Vec::new();
-    let line = |time: i64, kind: Booking, amount: f64| Entry {
+    let lines = bookings(sessions, contracts, namer, first.time);
+    let mut entries = vec![Entry { balance: first.balance as f64, ..line(first.time, Booking::Opening, first.balance as f64) }];
+    let mut running = first.balance as f64;
+    let mut later = later.iter().peekable();
+    let check = |entries: &mut Vec<Entry>, running: &mut f64, count: &Count| {
+        let difference = count.balance as f64 - *running;
+        *running = count.balance as f64;
+        entries.push(Entry { balance: *running, ..line(count.time, Booking::Check, difference) });
+    };
+    for mut entry in lines {
+        while let Some(count) = later.next_if(|count| count.time < entry.time) {
+            check(&mut entries, &mut running, count);
+        }
+        running += entry.amount;
+        entry.balance = running;
+        entries.push(entry);
+    }
+    for count in later {
+        check(&mut entries, &mut running, count);
+    }
+    Account { entries }
+}
+
+/// A line of the statement without balance, names or counts.
+fn line(time: i64, kind: Booking, amount: f64) -> Entry {
+    Entry {
         time,
         kind,
         amount,
@@ -566,7 +590,14 @@ pub fn account_with(counts: &[Count], sessions: &[Session], contracts: Contracts
         place: None,
         requested: false,
         approx: false,
-    };
+    }
+}
+
+/// Every booking the journal and the contracts show after `after` (seconds since 1970), oldest first, with no
+/// balance. The account is built from them; the telemetry looks here for the reason of a change of the balance.
+pub fn bookings(sessions: &[Session], contracts: Contracts<'_>, namer: &Namer<'_>, after: i64) -> Vec<Entry> {
+    let first = Count { time: after, balance: 0, logged: None, unseen: None, requested: 0.0 };
+    let mut lines: Vec<Entry> = Vec::new();
     for contract in contracts.iter().filter(|c| c.time > first.time) {
         let Some(reward) = contract.reward else { continue };
         lines.push(Entry {
@@ -613,26 +644,7 @@ pub fn account_with(counts: &[Count], sessions: &[Session], contracts: Contracts
     }
     // Stable: what the journal lists first stays first at one moment.
     lines.sort_by_key(|entry| entry.time);
-    let mut entries = vec![Entry { balance: first.balance as f64, ..line(first.time, Booking::Opening, first.balance as f64) }];
-    let mut running = first.balance as f64;
-    let mut later = later.iter().peekable();
-    let check = |entries: &mut Vec<Entry>, running: &mut f64, count: &Count| {
-        let difference = count.balance as f64 - *running;
-        *running = count.balance as f64;
-        entries.push(Entry { balance: *running, ..line(count.time, Booking::Check, difference) });
-    };
-    for mut entry in lines {
-        while let Some(count) = later.next_if(|count| count.time < entry.time) {
-            check(&mut entries, &mut running, count);
-        }
-        running += entry.amount;
-        entry.balance = running;
-        entries.push(entry);
-    }
-    for count in later {
-        check(&mut entries, &mut running, count);
-    }
-    Account { entries }
+    lines
 }
 
 #[cfg(test)]

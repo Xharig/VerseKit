@@ -372,3 +372,31 @@
   .sd-tasten td:last-child{width:auto;white-space:normal}
   .sd-tasten th,.sd-tasten td{padding:8px 6px}
 }
+
+/* ---------- Pictures: new block on the start page, Stream Deck views ---------- */
+.neu-punkte{margin:0 0 20px;padding-left:22px;color:var(--leise);font-size:17px;max-width:32em}
+.neu-punkte li{margin-bottom:8px}
+.sd-bilder figure{margin:0}
+.sd-bilder img{display:block;width:100%;height:auto;border:1px solid var(--linie);border-radius:var(--rund)}
+.sd-bilder figcaption{margin-top:8px;color:var(--leise);font-size:14px}
+.sd-uebersicht{margin:24px 0 32px;max-width:1100px}
+.sd-geraete.faq{max-width:none}
+.sd-galerie{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px;margin:8px 0 28px}
+@media (max-width:640px){
+  .sd-galerie{grid-template-columns:minmax(0,1fr)}
+}
+
+/* Click to enlarge (assets/seite.js) */
+img.zoom{cursor:zoom-in}
+img.zoom:focus-visible{outline:2px solid var(--neon);outline-offset:3px}
+.lightbox{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;
+  padding:max(16px,env(safe-area-inset-top)) 16px 16px;background:rgba(8,10,14,.94);cursor:zoom-out}
+.lightbox[hidden]{display:none}
+.lightbox img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:var(--rund)}
+.lightbox-zu{position:absolute;top:12px;right:12px;display:flex;align-items:center;justify-content:center;
+  min-width:44px;min-height:44px;padding:0;background:var(--flaeche);border:1px solid var(--linie-hell);
+  border-radius:6px;color:var(--text);cursor:pointer}
+.lightbox-zu:hover{border-color:var(--neon);color:var(--neon)}
+.lightbox-zu:focus-visible{outline:2px solid var(--neon);outline-offset:2px}
+.lightbox-zu .ic{width:22px;height:22px}
+body.lb-offen{overflow:hidden}

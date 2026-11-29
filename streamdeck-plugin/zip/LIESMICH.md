@@ -3,13 +3,15 @@
 English: README.md
 
 ### Was du wissen musst
-Profile für VerseKit 5.7.0.
+Profile für VerseKit 5.8.0 (Profil-Ausgabe 4).
 
 - **Spieltasten gehen sofort.** Jede Taste schickt die Tastenkombination, die Star Citizen ab Werk vorsieht. Du musst dafür nichts einstellen.
 - **Einige Kombinationen musst du im Spiel selbst eintragen**, weil das Spiel ab Werk keine Taste dafür hat (Liste unten). Ohne Eintrag passiert beim Druck nichts.
 - **VerseKit-Tasten F13 bis F24** (Overlay, Raffinerie lesen, Handle-Suche, Spielbild, Hauptfenster, Bauplan erfassen, Mein Lager scannen, Staffellager scannen, Anti-AFK, Mining Scanner, Overlay leeren, Signatur anlernen) gehen, sobald du die Kürzel in VerseKit einstellst (Tabelle unten). Overlay leeren (F23) und Signatur anlernen (F24) sind ab Werk ohne Belegung: in VerseKit unter Einstellungen › Tasten & Stream Deck eintragen. Signatur anlernen gibt es nur unter Windows (VerseKit muss dafür den Bildschirm lesen).
-- **Seitentasten in der Mitte der Startseite** (Mein Hangar, Mein Lager, Bergbau, Bauplan-Liste, Contested Zones und weitere) öffnen die Seiten in VerseKit. Sie brauchen das **VerseKit-Plugin**, das VerseKit selbst installiert (Knopf „Stream Deck einrichten“ auf „Tasten & Stream Deck“). Contested Zones zeigt dazu den Zyklus des Executive Hangars. „aUEC“ bleibt gedimmt und kommt mit 5.8.
+- **Seitentasten in der Mitte der Startseite** (Mein Hangar, Mein Lager, Bergbau, Bauplan-Liste, Contested Zones und weitere) öffnen die Seiten in VerseKit. Sie brauchen das **VerseKit-Plugin**, das VerseKit selbst installiert (Knopf „Stream Deck einrichten“ auf „Tasten & Stream Deck“). Contested Zones zeigt dazu den Zyklus des Executive Hangars. „aUEC“ zeigt den Kontostand, wenn „Spieltelemetrie lesen“ in VerseKit an ist.
 - **Overlay an/aus, Hauptfenster an/aus, Anti-AFK an/aus und Mining Scanner** (Startseite, Mining Scanner auch auf Bergbau) sind ebenfalls Plugin-Tasten und zeigen den Zustand (AN/AUS, OFFEN/ZU). Ohne Plugin oder wenn VerseKit nicht läuft, zeigen sie ein Stecker-Symbol und tun nichts.
+- **Profil über VerseKit oder von Hand.** Installiert VerseKit das Plugin (Knopf „Stream Deck einrichten“), bietet das Plugin jedem Stream Deck einmal sein eigenes Profil an: Die Stream-Deck-Software fragt „Profil installieren?“, bei mehreren Geräten nacheinander. In diesem Profil wechselt das Plugin die Seiten selbst. Dadurch nehmen alle Tasten die Farben an, die du in den Einstellungen einer Taste wählst (bunt, eine Farbe für alle oder je Art). Die Profile in diesem ZIP wechseln die Seiten mit den Tasten der Stream-Deck-Software; sie gehen auch ohne Plugin, behalten aber bei den Seitentasten ihre Farben. Hast du dein bisheriges VerseKit-Profil geändert: Deine Änderungen wandern nicht ins neue Profil. Das alte bleibt in der Liste der Profile, bis du es löschst.
+- **Seite „Telemetrie“** (über Info) zeigt Werte aus der Spieltelemetrie. Sie braucht „Spieltelemetrie lesen“ in VerseKit (Spiel › Spiel, ab Werk an). Das Deck folgt deinem Sitz: Die Seite wechselt zwischen Schiff und zu Fuß selbst.
 - Auf der Seite Info öffnen „VerseKit Webseite“ und „GitHub“ die Webseite und das GitHub-Projekt im Browser, „Anleitung öffnen“ die Stream-Deck-Seite der VerseKit-Webseite mit dieser Anleitung und „FAQ“ deren Abschnitt mit den häufigen Fragen.
 
 ### Welche Datei für welches Gerät?
@@ -134,6 +136,12 @@ Ja, in der Stream-Deck-Software am Rechner. Ändere eine Kombination immer im St
 Die Profile und das Plugin sind für Windows gebaut und dort erprobt.
 
 ### Update-Verlauf
+
+#### 5.8.0 (Profil-Ausgabe 4)
+- Farben frei wählbar (bunt, eine Farbe, je Art oder je Taste); die Stream-Deck-Software fragt einmal je Gerät „Profil installieren?“.
+- Größere Schrift, Regler zeigen Werte, neue Seite „Telemetrie“, Tasten färben sich nach Stand, die Seite folgt deinem Sitz.
+- „aUEC“ zeigt den Kontostand.
+- Behoben: Tasten kamen bei geschlossenem VerseKit einzeln über Minuten, ein langsamer Seitenwechsel sperrte die Seitentasten, bei zwei Geräten bekam nur eines das neue Profil.
 
 #### 5.7.0
 - Erste Fassung: Profile für Stream Deck Mini, Neo, MK.2, XL, + XL und Mobile, je auf Deutsch und Englisch.

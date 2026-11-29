@@ -6,6 +6,78 @@ All notable changes to this project are documented here.
 
 The project follows SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.8.0 - 2026-11-29
+
+> VerseKit now reads the game's local telemetry, on your PC only. It powers
+> a dashboard with over 120 values, a biometrics card, an overlay with tabs,
+> warnings and an account history. The Stream Deck gets free colours and
+> larger text. Plus several fixes, including a health value that wiped
+> injuries.
+
+### New
+
+- **Game telemetry:** VerseKit reads the telemetry the game writes on your
+  PC. Nothing is uploaded. Turn it on under Game › Game “Spieltelemetrie
+  lesen” (read game telemetry, on by default); this sets a user variable,
+  then restart the RSI Launcher once. Works on LIVE 4.10.3.
+- **Telemetry dashboard:** On the overview, VerseKit shows over 120 values as
+  tiles. Presets are tabs, tiles are compact and change colour with the
+  level. The preset follows your seat: “Flight” in a ship, “FPS” on foot.
+  VerseKit hides tiles without a value, such as shields and quantum on LIVE
+  4.10.3, because the game does not send them there.
+- **“Customize” tab:** On the overview you switch tiles on and off and bring
+  back hidden ones.
+- **Biometrics card:** A figure based on the game's template shows injured
+  body parts by treatment tier: T1 red, T2 orange, T3 yellow. A bar shows
+  health, temperature, pulse, oxygen and intoxication level. You can drag
+  the card to a new size. Wish of Lord Cyberus [KRT].
+- **Overlay with tabs:** Blueprints, Contracts, Dashboard, Logs and Other.
+  Each tab can be pulled out and snaps in like the overlay. In a vehicle a
+  compass shows the heading, off by default. Wish of Lord Cyberus [KRT] and
+  J00ker.
+- **Contract countdown:** After a contract, VerseKit shows when you can
+  accept it again. Wish of Lord Cyberus [KRT].
+- **Overlay warnings:** The overlay speaks up at hunger, thirst and health.
+- **Helmet reminder:** If the helmet stays off for more than 60 seconds, the
+  overlay shows a line. Time and sound are adjustable. Wish of Explosivo-GT
+  [KRT].
+- **Flight log:** “Visited places only” shows one line per station.
+  “Destroyed by” names the culprit; a click opens the handle search. Wish of
+  J00ker.
+- **Finances:** The account history gives the reason for every entry, plus
+  profit per session.
+- **Hangar:** “Last flown” as well as flight time, take-offs, landings and
+  top speed per ship.
+
+### Improved
+
+- **Stream Deck, colours:** Colours are free to choose: colourful, one colour
+  for all, or per key. For this the plugin brings profile edition 4; the
+  Stream Deck software asks “Install profile?” once per device, one after
+  the other with several devices. Your own changes to the old profile do not
+  move along; it stays until you delete it. Wish of LeerosTavanic [KRT].
+- **Stream Deck, text:** Larger on keys and dials. Reported by SirHinkebein
+  [KRT].
+- **Stream Deck, pages and dials:** The page follows your seat, the dials
+  show values, keys change colour with the level. New is the page
+  “Telemetry” from Info.
+- **Colour schemes:** Every scheme has a green of its own for “good”.
+- **Overlay dashboard:** It grows with its content, scrolls when needed and
+  shows names in full.
+
+### Fixed
+
+- **Health:** With an injury it showed 100 % and wiped the injury.
+- **aUEC on the Stream Deck:** The dial and the key never showed the balance.
+- **Signature model:** It showed the old location instead of the drawn
+  frame. Reported by Shanus86.
+- **Fresh install:** With the game running, the statistics waited until the
+  game ended and could freeze. A second start now reports a hanging window.
+  Reported by Chapnagarach [KRT].
+- **Stream Deck:** With VerseKit closed, the keys arrived one by one over
+  minutes. A slow page switch locked all page keys until a restart. With two
+  devices only one got the new profile.
+
 ## v5.7.0 - 2026-11-28
 
 > VerseKit now drives the Stream Deck: a plugin of its own with ready-made

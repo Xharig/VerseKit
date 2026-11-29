@@ -20,6 +20,13 @@
   label.check { display: flex; gap: 6px; align-items: center; color: #d8d8d8; font-size: 13px; }
   label.check input { width: auto; }
   option.aus { color: #8b98a5; }
+  .farbwahl { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; }
+  .farbwahl button { width: 22px; height: 22px; margin: 0; padding: 0; border: 1px solid #555; border-radius: 3px; }
+  .farbwahl button:hover { border-color: #e8e8e8; }
+  .farbwahl button[aria-pressed="true"] { outline: 2px solid #e8e8e8; outline-offset: 1px; }
+  .farbwahl input[type=color] { width: 34px; height: 24px; padding: 0 2px; }
+  .art { margin-top: 8px; font-size: 12px; color: #c8c8c8; }
+  hr { border: 0; border-top: 1px solid #444; margin: 14px 0 4px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -28,6 +35,19 @@
 <div id="seite" hidden>
   <label for="seiten" id="seiten_titel"></label>
   <select id="seiten"></select>
+</div>
+<div id="telemetrie" hidden>
+  <div id="wert_feld">
+    <label for="wert" id="wert_titel"></label>
+    <select id="wert"></select>
+  </div>
+  <div id="werte_feld" hidden>
+    <label id="werte_titel"></label>
+    <div id="werte_hinweis" class="hint"></div>
+    <div id="werte_liste" role="list" aria-labelledby="werte_titel"></div>
+    <select id="werte_neu" aria-labelledby="werte_titel"></select>
+    <button id="werte_hinzu" type="button"></button>
+  </div>
 </div>
 <div id="spiel" hidden>
   <label for="suche" id="suche_titel"></label>
@@ -43,6 +63,11 @@
     <label class="check"><input id="taste_zeigen" type="checkbox" aria-describedby="taste_zeigen_hinweis"> <span id="taste_zeigen_titel"></span></label>
     <div id="taste_zeigen_hinweis" class="hint"></div>
   </div>
+  <div id="anzeige_feld" hidden>
+    <label for="anzeige" id="anzeige_titel"></label>
+    <select id="anzeige" aria-describedby="anzeige_hinweis"></select>
+    <div id="anzeige_hinweis" class="hint"></div>
+  </div>
   <div id="zurueck_feld" hidden>
     <label for="zurueck" id="zurueck_titel"></label>
     <input id="zurueck" type="number" min="1" max="99" step="1" aria-describedby="zurueck_hinweis">
@@ -50,6 +75,17 @@
   </div>
   <div id="info" class="hint"></div>
   <button id="steuerung" type="button" hidden></button>
+</div>
+<div id="farben" hidden>
+  <hr>
+  <label for="farbe_taste" id="farbe_taste_titel"></label>
+  <select id="farbe_taste"><option value="alle"></option><option value="eigene"></option></select>
+  <div id="farbe_taste_wahl" hidden></div>
+  <label for="farbschema" id="farben_titel"></label>
+  <select id="farbschema"><option value="bunt"></option><option value="eine"></option><option value="je_art"></option></select>
+  <div id="farbe_alle_wahl" hidden></div>
+  <div id="farben_je_art_wahl" hidden></div>
+  <div id="farben_hinweis" class="hint"></div>
 </div>
 <script>
 "use strict";
@@ -111,6 +147,76 @@ function fields() {
     : [{ key: "aktion", title: "" }];
 }
 
+// The values of the telemetry as a select, grouped like the catalogue of VerseKit.
+function fillValues(select, chosen, leaveOut) {
+  select.replaceChildren();
+  const groups = new Map();
+  for (const v of data.werte || []) {
+    if (leaveOut && leaveOut.includes(v.id)) continue;
+    if (!groups.has(v.gruppe)) { const g = document.createElement("optgroup"); g.label = v.gruppe; groups.set(v.gruppe, g); select.appendChild(g); }
+    groups.get(v.gruppe).appendChild(option(v.id, v.name));
+  }
+  if (chosen) select.value = chosen;
+}
+
+function valueName(id) { const v = (data.werte || []).find((x) => x.id === id); return v ? v.name : id; }
+
+// The list of a dial: each value with up, down and remove; below it a select and a button to add one.
+function dialList() {
+  if (!Array.isArray(settings.werte) || !settings.werte.length) settings.werte = (data.vorschlag_regler || []).slice();
+  return settings.werte;
+}
+
+function fillDial() {
+  const list = dialList();
+  const box = $("werte_liste");
+  box.replaceChildren();
+  list.forEach((id, at) => {
+    const row = document.createElement("div");
+    row.setAttribute("role", "listitem");
+    row.style.display = "flex"; row.style.gap = "4px"; row.style.alignItems = "center"; row.style.marginBottom = "4px";
+    const name = document.createElement("span");
+    name.textContent = (at + 1) + ". " + valueName(id);
+    name.style.flex = "1";
+    row.appendChild(name);
+    const button = (label, act, off) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = label; b.disabled = off; b.style.width = "auto"; b.style.margin = "0";
+      b.addEventListener("click", () => { act(); settings.stelle = 0; save(); fillDial(); });
+      row.appendChild(b);
+    };
+    button(text("sd_pi_hoch"), () => { [list[at - 1], list[at]] = [list[at], list[at - 1]]; }, at === 0);
+    button(text("sd_pi_runter"), () => { [list[at + 1], list[at]] = [list[at], list[at + 1]]; }, at === list.length - 1);
+    button(text("sd_pi_weg"), () => { list.splice(at, 1); }, list.length <= 1);
+    box.appendChild(row);
+  });
+  fillValues($("werte_neu"), "", list);
+  $("werte_hinzu").disabled = !$("werte_neu").value;
+}
+
+function fillTelemetry() {
+  $("wert_titel").textContent = text("sd_pi_wert");
+  $("werte_titel").textContent = text("sd_pi_werte");
+  $("werte_hinweis").textContent = text("sd_pi_werte_h");
+  $("werte_hinzu").textContent = text("sd_pi_hinzu");
+  $("wert_feld").hidden = data.regler;
+  $("werte_feld").hidden = !data.regler;
+  if (data.regler) fillDial();
+  else fillValues($("wert"), settings.wert || data.vorschlag_taste, null);
+}
+
+// What a game action dial shows: the value of its game action, none, or a value of the telemetry chosen.
+function fillShown() {
+  $("anzeige_titel").textContent = text("sd_pi_anzeige");
+  $("anzeige_hinweis").textContent = text("sd_pi_anzeige_h");
+  const select = $("anzeige");
+  fillValues(select, "", null);
+  const auto = text("sd_pi_anzeige_auto") + (data.anzeige_auto ? " (" + data.anzeige_auto + ")" : "");
+  select.insertBefore(option("keiner", text("sd_pi_anzeige_keine")), select.firstChild);
+  select.insertBefore(option("automatisch", auto), select.firstChild);
+  select.value = settings.anzeige || "automatisch";
+}
+
 function fillGame() {
   const box = $("felder");
   box.replaceChildren();
@@ -126,7 +232,80 @@ function fillGame() {
   describe();
 }
 
+// A choice of colour: the palette as small buttons, then the free colour picker; `pick` gets `#rrggbb`.
+function picker(box, current, label, pick) {
+  box.replaceChildren();
+  box.className = "farbwahl";
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", label);
+  const now = (current || "").toLowerCase();
+  for (const c of data.farben.palette) {
+    const b = document.createElement("button");
+    b.type = "button"; b.style.background = c.farbe; b.title = c.name;
+    b.setAttribute("aria-label", c.name);
+    b.setAttribute("aria-pressed", String(c.farbe === now));
+    b.addEventListener("click", () => pick(c.farbe));
+    box.appendChild(b);
+  }
+  const free = document.createElement("input");
+  free.type = "color"; free.value = /^#[0-9a-f]{6}$/.test(now) ? now : "#9ce430";
+  free.title = text("sd_pi_farbe_frei");
+  free.setAttribute("aria-label", label + ": " + text("sd_pi_farbe_frei"));
+  free.addEventListener("change", () => pick(free.value.toLowerCase()));
+  box.appendChild(free);
+}
+
+// The colours of all keys go to the plugin, which keeps them for every key.
+function sendColours() {
+  const f = data.farben;
+  send({ event: "sendToPlugin", action: action, context: uuid,
+         payload: { frage: "farben", farbschema: f.farbschema, farbe_alle: f.farbe_alle, farben_je_art: f.farben_je_art || {} } });
+}
+
+function fillColours() {
+  const f = data.farben;
+  if (!f) { $("farben").hidden = true; return; }
+  $("farben").hidden = false;
+  $("farbe_taste_titel").textContent = text("sd_pi_farbe_taste");
+  $("farbe_taste").options[0].textContent = text("sd_pi_farbe_wie_alle");
+  $("farbe_taste").options[1].textContent = text("sd_pi_farbe_eigene");
+  const own = typeof settings.eigene_farbe === "string" && settings.eigene_farbe;
+  $("farbe_taste").value = own ? "eigene" : "alle";
+  $("farbe_taste_wahl").hidden = !own;
+  if (own) picker($("farbe_taste_wahl"), settings.eigene_farbe, text("sd_pi_farbe_eigene"), (c) => { settings.eigene_farbe = c; save(); fillColours(); });
+  $("farben_titel").textContent = text("sd_pi_farben");
+  $("farbschema").options[0].textContent = text("sd_pi_schema_bunt");
+  $("farbschema").options[1].textContent = text("sd_pi_schema_eine");
+  $("farbschema").options[2].textContent = text("sd_pi_schema_je_art");
+  $("farbschema").value = f.farbschema;
+  $("farbe_alle_wahl").hidden = f.farbschema !== "eine";
+  $("farben_je_art_wahl").hidden = f.farbschema !== "je_art";
+  if (f.farbschema === "eine") picker($("farbe_alle_wahl"), f.farbe_alle, text("sd_pi_schema_eine"), (c) => { f.farbe_alle = c; sendColours(); fillColours(); });
+  if (f.farbschema === "je_art") {
+    const box = $("farben_je_art_wahl");
+    box.replaceChildren();
+    if (!f.farben_je_art || typeof f.farben_je_art !== "object") f.farben_je_art = {};
+    for (const art of f.arten) {
+      const title = document.createElement("div");
+      title.className = "art"; title.textContent = art.name;
+      box.appendChild(title);
+      const row = document.createElement("div");
+      picker(row, f.farben_je_art[art.id] || art.farbe, art.name, (c) => { f.farben_je_art[art.id] = c; sendColours(); fillColours(); });
+      if (f.farben_je_art[art.id]) {
+        const back = document.createElement("button");
+        back.type = "button"; back.textContent = text("sd_pi_farbe_zurueck"); back.style.width = "auto"; back.style.margin = "0";
+        back.setAttribute("aria-label", art.name + ": " + text("sd_pi_farbe_zurueck"));
+        back.addEventListener("click", () => { delete f.farben_je_art[art.id]; sendColours(); fillColours(); });
+        row.appendChild(back);
+      }
+      box.appendChild(row);
+    }
+  }
+  $("farben_hinweis").textContent = text("sd_pi_farben_h");
+}
+
 function show() {
+  fillColours();
   $("getrennt").hidden = data.verbunden;
   $("getrennt").textContent = text("sd_pi_getrennt");
   $("seiten_titel").textContent = text("sd_pi_seite");
@@ -135,6 +314,7 @@ function show() {
   $("steuerung").textContent = text("sd_pi_steuerung");
   const game = data.aktion === "spielaktion" || data.aktion === "emote";
   $("seite").hidden = data.aktion !== "seite";
+  $("telemetrie").hidden = data.aktion !== "telemetriewert";
   $("spiel").hidden = !game;
   $("umschalter_feld").hidden = !(data.aktion === "spielaktion" && !data.regler);
   $("umschalter_titel").textContent = text("sd_pi_umschalter");
@@ -146,16 +326,33 @@ function show() {
   $("taste_zeigen").checked = settings.taste_anzeigen === true;
   $("nur_sendbar_titel").textContent = text("sd_pi_nur_sendbar");
   $("nur_sendbar_hinweis").textContent = text("sd_pi_nur_sendbar_h");
+  $("anzeige_feld").hidden = !(data.aktion === "spielaktion" && data.regler);
+  if (!$("anzeige_feld").hidden) fillShown();
   $("zurueck_feld").hidden = data.aktion !== "emote" || data.regler;
   $("zurueck_titel").textContent = text("sd_pi_zurueck");
   $("zurueck_hinweis").textContent = text("sd_pi_zurueck_h");
   $("zurueck").placeholder = text("sd_pi_zurueck_bsp");
   $("zurueck").value = Number.isInteger(settings.zurueck_seite) ? String(settings.zurueck_seite + 1) : "";
   if (data.aktion === "seite") fillPages();
+  if (data.aktion === "telemetriewert") fillTelemetry();
   if (game) fillGame();
 }
 
 $("seiten").addEventListener("change", () => { settings.seite = $("seiten").value; save(); });
+$("wert").addEventListener("change", () => { settings.wert = $("wert").value; save(); });
+$("werte_neu").addEventListener("change", () => { $("werte_hinzu").disabled = !$("werte_neu").value; });
+$("werte_hinzu").addEventListener("click", () => {
+  const id = $("werte_neu").value;
+  if (!id) return;
+  dialList().push(id);
+  save();
+  fillDial();
+});
+$("anzeige").addEventListener("change", () => {
+  // The factory choice is kept as no setting, so the dial follows a later change of its game action.
+  if ($("anzeige").value === "automatisch") delete settings.anzeige; else settings.anzeige = $("anzeige").value;
+  save();
+});
 $("umschalter").addEventListener("change", () => { settings.umschalter = $("umschalter").checked; save(); });
 $("taste_zeigen").addEventListener("change", () => { settings.taste_anzeigen = $("taste_zeigen").checked; save(); });
 $("zurueck").addEventListener("change", () => {
@@ -168,6 +365,14 @@ $("zurueck").addEventListener("change", () => {
 $("suche").addEventListener("input", () => { if (data) fillGame(); });
 $("nur_sendbar").addEventListener("change", () => { if (data) fillGame(); });
 $("steuerung").addEventListener("click", () => ask("steuerung"));
+$("farbe_taste").addEventListener("change", () => {
+  // An own colour begins with the colour of all keys; "like all" forgets it.
+  if ($("farbe_taste").value === "eigene") settings.eigene_farbe = data.farben.farbschema === "eine" ? data.farben.farbe_alle : "#9ce430";
+  else delete settings.eigene_farbe;
+  save();
+  fillColours();
+});
+$("farbschema").addEventListener("change", () => { data.farben.farbschema = $("farbschema").value; sendColours(); fillColours(); });
 
 // Called by the Stream Deck program when the settings of a key open.
 window.connectElgatoStreamDeckSocket = function (port, inUuid, registerEvent, info, actionInfo) {

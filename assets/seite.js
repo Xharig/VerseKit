@@ -12,6 +12,14 @@
 var WURZEL = document.currentScript.src.replace(/assets\/[^\/]*$/, "");
 
 var GRUPPEN = [
+  {de:"Telemetrie", en:"Telemetry", eintraege:[
+    {reiter:"telemetrie", bild:"telemetrie-biometrie.png", de:"Biometrie und Dashboard", en:"Biometrics and dashboard",
+     bde:"Die Übersicht zeigt die Spieltelemetrie: eine Körperfigur, deren Teile nach Verletzungsstufe aus der Game.log gefärbt sind, dazu Kacheln mit deinen Werten, Presets und Farben je Stand. Gelesen wird nur auf deinem PC, nichts wird hochgeladen.",
+     ben:"The overview shows the game telemetry: a body figure whose parts are coloured by injury level from the Game.log, plus tiles with your values, presets and colours per state. It reads on your PC only, nothing is uploaded."},
+    {reiter:"telemetrie_overlay", bild:"telemetrie-overlay.png", de:"Overlay mit Kompass", en:"Overlay with compass",
+     bde:"Im Overlay zeigt der Reiter „Dashboard“ Mini-Kacheln mit Namen, darüber das Kompass-Band. Bei Hunger, Durst oder Gesundheit unter der Schwelle klappt eine Warnung auf, auf Wunsch mit Warnton.",
+     ben:"In the overlay the “Dashboard” tab shows mini tiles with names, with the compass band above them. A warning opens when hunger, thirst or health fall below the threshold, with a warning sound if you like."}
+  ]},
   {de:"Overlay", en:"Overlay", eintraege:[
     {reiter:"overlay", bild:"screenshot-overlay.png", de:"Overlay", en:"Overlay",
      bde:"Das kleine Fenster über dem Spiel: schmal, immer im Vordergrund, durchscheinend. Es zeigt deine laufenden Aufträge und Raffinerie-Aufträge mit Restzeit, auf Wunsch auch die Fabrikator-Aufträge, und lässt auf Wunsch Mausklicks durch.",
@@ -238,6 +246,7 @@ function zeigen(i){
   var bild = document.getElementById("tourbild");
   bild.src = WURZEL + "assets/" + datei;
   bild.alt = eintrag[sprLage] + " in VerseKit";
+  if (bild.classList.contains("zoom")) zoomBeschriften(bild);
   document.getElementById("tourtext").textContent =
     eintrag[sprLage === "de" ? "bde" : "ben"];
   var knoepfe = document.querySelectorAll("#reiter button");
@@ -776,3 +785,90 @@ beiEreignis("verlauf-suche", "input", verlaufZeigen);
 beiEreignis("verlauf-suche", "keydown", function(event){ if (event.key === "Escape") sucheLeeren(); });
 beiEreignis("verlauf-leeren", "click", sucheLeeren);
 beiEreignis("verlauf-test", "change", verlaufZeigen);
+
+/* Click to enlarge: every img.zoom opens in a plain lightbox. Enter or Space
+   on the focused picture does the same; Escape, a click or the close button
+   shuts it and focus returns to the picture. No library, no inline code. */
+var lbBox = null, lbBild = null, lbZu = null, lbZurueck = null;
+
+function zoomBeschriften(img){
+  img.setAttribute("aria-label", (img.alt ? img.alt + ". " : "") +
+    (seitenSprache === "de" ? "Zum Vergrößern anklicken" : "Click to enlarge"));
+}
+
+function lightboxBauen(){
+  lbBox = document.createElement("div");
+  lbBox.className = "lightbox";
+  lbBox.hidden = true;
+  lbBox.setAttribute("role", "dialog");
+  lbBox.setAttribute("aria-modal", "true");
+  lbBild = document.createElement("img");
+  lbZu = document.createElement("button");
+  lbZu.type = "button";
+  lbZu.className = "lightbox-zu";
+  var xText = seitenSprache === "de" ? "Bild schließen" : "Close picture";
+  lbZu.setAttribute("aria-label", xText);
+  lbZu.title = xText;
+  var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "ic");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  var d1 = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  d1.setAttribute("d", "M18 6 6 18");
+  var d2 = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  d2.setAttribute("d", "m6 6 12 12");
+  svg.appendChild(d1);
+  svg.appendChild(d2);
+  lbZu.appendChild(svg);
+  lbBox.appendChild(lbBild);
+  lbBox.appendChild(lbZu);
+  lbBox.addEventListener("click", lightboxZu);
+  document.body.appendChild(lbBox);
+}
+
+function lightboxAuf(img){
+  if (!lbBox) lightboxBauen();
+  lbZurueck = img;
+  lbBild.src = img.currentSrc || img.src;
+  lbBild.alt = img.alt;
+  lbBox.hidden = false;
+  document.body.classList.add("lb-offen");
+  lbZu.focus();
+}
+
+function lightboxZu(){
+  if (!lbBox || lbBox.hidden) return;
+  lbBox.hidden = true;
+  document.body.classList.remove("lb-offen");
+  if (lbZurueck) lbZurueck.focus();
+}
+
+(function(){
+  var bilder = document.querySelectorAll("img.zoom");
+  for (var z = 0; z < bilder.length; z++){
+    bilder[z].tabIndex = 0;
+    bilder[z].setAttribute("role", "button");
+    zoomBeschriften(bilder[z]);
+  }
+  document.addEventListener("click", function(event){
+    var ziel = event.target.closest ? event.target.closest("img.zoom") : null;
+    if (ziel) lightboxAuf(ziel);
+  });
+  document.addEventListener("keydown", function(event){
+    if (lbBox && !lbBox.hidden){
+      if (event.key === "Escape"){ lightboxZu(); }
+      else if (event.key === "Tab"){ event.preventDefault(); lbZu.focus(); }
+      return;
+    }
+    if ((event.key === "Enter" || event.key === " ") && event.target.classList &&
+        event.target.classList.contains("zoom")){
+      event.preventDefault();
+      lightboxAuf(event.target);
+    }
+  });
+})();

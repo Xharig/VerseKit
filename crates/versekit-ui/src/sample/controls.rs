@@ -2900,6 +2900,15 @@ pub(in crate::sample) mod tests {
                 "s_ov_zeige_update",
                 "s_ov_zeige_schutzzone",
                 "s_ov_auftraege_max",
+                "s_ov_zeige_kontostand",
+                "s_ov_zeige_hunger_durst",
+                "s_ov_zeige_gesundheit",
+                "s_ov_schwelle_hunger_durst",
+                "s_ov_schwelle_gesundheit",
+                "s_ov_ton_gesundheit",
+                "s_ov_helm",
+                "s_ov_helm_nach",
+                "s_ov_helm_ton",
             ] {
                 let text = language::t(key).to_lowercase();
                 assert!(texts.iter().any(|(t, _)| t.to_lowercase() == text), "{key} ({text}) is not on the page");
@@ -2911,8 +2920,21 @@ pub(in crate::sample) mod tests {
         // The contracts off: written to the file, read back by a new page and by the overlay.
         bench.page.overlay_sections = Sections::default().with(Section::Contracts, false);
         bench.page.overlay_contracts_max = 12;
+        bench.page.overlay_sections = bench.page.overlay_sections.with(Section::Balance, true).with(Section::Health, false);
+        bench.page.overlay_warnings = versekit_core::telemetry::warnings::Limits {
+            needs_below: 35,
+            health_below: 45,
+            health_sound: true,
+        };
+        assert_eq!(bench.page.overlay_helmet, versekit_core::helmet::Reminder::default(), "on, 60 s, silent");
+        bench.page.overlay_helmet = versekit_core::helmet::Reminder { on: false, after: 120, sound: true };
         bench.settle();
         let file = std::fs::read_to_string(dir.join("einstellungen.json")).unwrap();
+        assert!(file.contains("\"overlay_zeige_kontostand\": true"), "{file}");
+        assert!(file.contains("\"overlay_zeige_gesundheit\": false"), "{file}");
+        assert!(file.contains("\"overlay_warnung_hunger_durst_unter\": 35"), "{file}");
+        assert!(file.contains("\"overlay_warnung_gesundheit_unter\": 45"), "{file}");
+        assert!(file.contains("\"overlay_warnung_gesundheit_ton\": true"), "{file}");
         assert!(file.contains("\"overlay_zeige_auftraege\": false"), "{file}");
         assert!(file.contains("\"overlay_auftraege_hoechstzahl\": 12"), "{file}");
         assert!(!file.contains("overlay_zeige_ort"), "only what changed is written: {file}");
@@ -2921,6 +2943,14 @@ pub(in crate::sample) mod tests {
         let read = versekit_core::overlay::Settings::read(&Paths::new(super::super::real_data::host_in(&dir, &[])));
         assert!(!read.sections.contains(Section::Contracts) && read.sections.contains(Section::Location));
         assert_eq!((again.overlay_contracts_max, read.contracts_max), (12, 12));
+        assert_eq!(again.overlay_warnings, bench.page.overlay_warnings);
+        assert_eq!(read.warnings, bench.page.overlay_warnings, "the overlay reads what the page wrote");
+        assert!(file.contains("\"overlay_warnung_helm\": false"), "{file}");
+        assert!(file.contains("\"overlay_warnung_helm_nach\": 120"), "{file}");
+        assert!(file.contains("\"overlay_warnung_helm_ton\": true"), "{file}");
+        assert_eq!(again.overlay_helmet, bench.page.overlay_helmet);
+        assert_eq!(read.helmet, bench.page.overlay_helmet, "the overlay reads the helmet reminder the page wrote");
+        assert!(read.sections.contains(Section::Balance) && !read.sections.contains(Section::Health));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2964,6 +2994,7 @@ pub(in crate::sample) mod tests {
                 "s_ov_bei_raffinerie",
                 "s_ov_bei_werkbank",
                 "s_ov_bei_katalog",
+                "s_ov_bei_warnung",
             ] {
                 let text = language::t(key).to_lowercase();
                 assert!(texts.iter().any(|(t, _)| t.to_lowercase() == text), "{key} ({text}) is not on the page");

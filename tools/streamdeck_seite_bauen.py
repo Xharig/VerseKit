@@ -43,6 +43,7 @@ English twin and the other way round.
 import html
 import os
 import re
+import struct
 import sys
 
 WURZEL = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -79,6 +80,25 @@ EINLEITUNG = (
     "Die Spieltasten gehen sofort, die VerseKit-Tasten öffnen Seiten und zeigen, was VerseKit gerade tut.",
     "Ready-made profiles for every Stream Deck, from the Mini to the Stream Deck + XL, in English and German. "
     "The game keys work right away, the VerseKit keys open pages and show what VerseKit is doing.")
+
+# Deck views (assets/streamdeck/deck-<id>-<page>.png, English twin with "-en"):
+# id, name, keys (German, English) in the order of the device table.
+ANSICHT_GERAETE = [
+    ("xl", ("Stream Deck XL", "Stream Deck XL"), ("32 Tasten", "32 keys")),
+    ("mobile", ("Stream Deck Mobile (App, iPad)", "Stream Deck Mobile (app, iPad)"), ("32 Tasten", "32 keys")),
+    ("mk2", ("Stream Deck MK.2 / Standard", "Stream Deck MK.2 / Standard"), ("15 Tasten", "15 keys")),
+    ("neo", ("Stream Deck Neo", "Stream Deck Neo"), ("8 Tasten", "8 keys")),
+    ("mini", ("Stream Deck Mini", "Stream Deck Mini"), ("6 Tasten", "6 keys")),
+    ("plusxl", ("Stream Deck + XL", "Stream Deck + XL"), ("36 Tasten, 6 Regler", "36 keys, 6 dials")),
+]
+ANSICHT_SEITEN = [
+    ("flug", ("Flug", "Flight")),
+    ("geschuetz", ("Geschütz", "Turret")),
+    ("telemetrie", ("Telemetrie", "Telemetry")),
+]
+# Small decks show only the first part of a page.
+ANSICHT_TEILE = ("mini", "neo", "mk2")
+BILD_ORDNER = os.path.join(WURZEL, "assets", "streamdeck")
 
 # Device id from the profile file name, in the order of the device table.
 GERAET_ID = re.compile(r"VerseKit-StreamDeck-([A-Za-z0-9]+)-DE\.streamDeckProfile")
@@ -353,6 +373,107 @@ def verlauf(bd, be):
     return '<div class="sd-verlauf">\n%s\n</div>' % "\n".join(html_teile), version
 
 
+# ---------- Pictures of the decks ----------
+
+def _png_groesse(name):
+    """Width and height of assets/streamdeck/<name> from the PNG header."""
+    pfad = os.path.join(BILD_ORDNER, name)
+    try:
+        with open(pfad, "rb") as f:
+            kopf = f.read(24)
+    except OSError:
+        raise Fehler("picture missing: assets/streamdeck/%s" % name)
+    if kopf[:8] != b"\x89PNG\r\n\x1a\n":
+        raise Fehler("not a PNG: assets/streamdeck/%s" % name)
+    return struct.unpack(">II", kopf[16:24])
+
+
+def bild(datei, alt_de, alt_en):
+    """One lazy picture; the English file carries "-en" (seite_en_bauen.py, seite.js)."""
+    b, h = _png_groesse(datei)
+    en = datei[:-4] + "-en.png"
+    _png_groesse(en)
+    return ('<img class="zoom" data-bild="streamdeck/%s" src="../assets/streamdeck/%s" width="%d" height="%d" loading="lazy"\n'
+            '     alt="%s"\n     data-en-alt="%s">'
+            % (datei, datei, b, h, html.escape(alt_de, quote=True), html.escape(alt_en, quote=True)))
+
+
+def ansichten():
+    """The section with the overview of all devices and the views per device."""
+    uebersicht = (
+        '<figure class="sd-uebersicht">\n  %s\n  %s\n</figure>'
+        % (bild("geraete-uebersicht.png",
+                "Alle sechs Stream Decks mit VerseKit-Profil nebeneinander, Tasten in gleicher Größe: "
+                "Mini, Neo, MK.2, XL, Mobile und + XL, jeweils mit Tastenzahl",
+                "All six Stream Decks with a VerseKit profile side by side, keys at one size: "
+                "Mini, Neo, MK.2, XL, Mobile and + XL, each with its number of keys"),
+           element("figcaption", "Alle Stream Decks mit VerseKit-Profil, Tasten in gleicher Größe.",
+                   "Every Stream Deck VerseKit ships a profile for, keys at one size.")))
+    geraete_html = []
+    for nr, (gid, (name_de, name_en), (tasten_de, tasten_en)) in enumerate(ANSICHT_GERAETE):
+        figuren = []
+        for sid, (sn_de, sn_en) in ANSICHT_SEITEN:
+            teil_de = ", Teil 1" if gid in ANSICHT_TEILE else ""
+            teil_en = ", part 1" if gid in ANSICHT_TEILE else ""
+            figuren.append(
+                "<figure>\n    %s\n    %s\n  </figure>"
+                % (bild("deck-%s-%s.png" % (gid, sid),
+                        "%s mit %s, Seite %s%s, mit Beispielwerten" % (name_de, tasten_de, sn_de, teil_de),
+                        "%s with %s, page %s%s, with example values" % (name_en, tasten_en, sn_en, teil_en)),
+                   element("figcaption", "%s, %s · Seite %s%s" % (name_de, tasten_de, sn_de, teil_de),
+                           "%s, %s · page %s%s" % (name_en, tasten_en, sn_en, teil_en))))
+        offen = " open" if nr == 0 else ""
+        geraete_html.append(
+            '<details%s>\n  %s\n  <div class="sd-galerie">\n  %s\n  </div>\n</details>'
+            % (offen, element("summary", "%s · %s" % (name_de, tasten_de), "%s · %s" % (name_en, tasten_en)),
+               "\n  ".join(figuren)))
+    return (
+        element("h2", "So sieht es auf deinem Deck aus", "What it looks like on your deck"),
+        element("p", "Alle Bilder zeigen Beispielwerte, keine echten Spieldaten. Wähle dein Gerät und sieh dir die "
+                     "Seiten Flug, Geschütz und Telemetrie an. Mini, Neo und MK.2 haben mehrere Teile je Seite, "
+                     "gezeigt wird jeweils Teil 1.",
+                "All pictures show example values, not real game data. Pick your device and look at the pages "
+                "Flight, Turret and Telemetry. Mini, Neo and MK.2 have several parts per page; part 1 is shown."),
+        uebersicht,
+        '<div class="faq sd-geraete">\n%s\n</div>' % "\n".join(geraete_html))
+
+
+def telemetrie_abschnitt():
+    """The section about the telemetry on the Stream Deck."""
+    punkte = [
+        ("**Rolle:** Das Deck folgt deiner Rolle. Als Pilot zeigt es die Seite Flug, am Geschütz oder Torpedo die "
+         "Seite Geschütz. Beim Einsteigen und Aussteigen wechselt die Seite von selbst.",
+         "**Role:** The deck follows your role. As pilot it shows the page Flight, at a turret or torpedo the page "
+         "Turret. The page changes by itself when you board or exit."),
+        ("**Seite Telemetrie:** Du erreichst sie über die Seite Info. Die Tasten zeigen Werte wie Gesundheit, "
+         "Sauerstoff, Hunger, Durst, Tempo und Kompass.",
+         "**Telemetry page:** You reach it through the Info page. The keys show values such as health, oxygen, "
+         "hunger, thirst, speed and compass."),
+        ("**Regler zeigen Werte:** Auf dem Stream Deck + XL steht der Wert auf dem Streifen über jedem Regler.",
+         "**Dials show values:** On the Stream Deck + XL the value is on the strip above each dial."),
+        ("**Taste Telemetriewert:** Damit legst du einen Wert deiner Wahl auf eine eigene Taste.",
+         "**Telemetry value key:** It puts a value of your choice on a key of its own."),
+        ("**Farben und Schrift:** Eigene Tastenfarben (bunt, eine Farbe, je Art oder je Taste) und größere Schrift, "
+         "lange Namen laufen in zwei Zeilen.",
+         "**Colours and text:** Your own key colours (colourful, one colour, per kind or per key) and larger text; "
+         "long names run on two lines."),
+    ]
+    liste = "<ul>\n%s\n</ul>" % "\n".join("  " + inhalt("li", a, b) for a, b in punkte)
+    knoepfe = (
+        '<p class="knopfreihe"><a class="knopf" href="../rundgang/">%s</a>'
+        '<a class="knopf" href="../deine-daten/#telemetrie">%s</a></p>'
+        % (element("span", "Telemetrie im Rundgang", "Telemetry in the tour"),
+           element("span", "Was dabei gelesen wird", "What is read for this")))
+    return (
+        element("h2", "Telemetrie auf dem Stream Deck", "Telemetry on the Stream Deck"),
+        "\n".join([
+            element("p", "Seit VerseKit 5.8.0 kennt das Stream Deck deine Spielwerte. Dafür muss die Spieltelemetrie "
+                         "an sein (Spiel › Spiel › „Spieltelemetrie lesen“). Alles bleibt auf deinem PC.",
+                    "Since VerseKit 5.8.0 the Stream Deck knows your game values. For this the game telemetry must "
+                    "be on (Game › Game › “Spieltelemetrie lesen”). Everything stays on your PC."),
+            liste, knoepfe]))
+
+
 # ---------- Page ----------
 
 def seite(de, en):
@@ -374,10 +495,14 @@ def seite(de, en):
     geraet_html = "\n".join([bloecke_html(bd[:t], be[:t]), geraete(bd, be),
                              '<div class="sd-text">\n%s\n</div>' % bloecke_html(bd[t + 1:], be[t + 1:])])
 
+    neu_inhalt = [("ansichten", "So sieht es aus", "What it looks like"),
+                  ("telemetrie", "Telemetrie", "Telemetry")]
     inhaltsliste = "\n".join(
-        '      <li><a href="#%s" %s>%s</a></li>'
-        % (sid, _attr(_rein(ab_d[sid][0]), _rein(ab_e[sid][0])), html.escape(_rein(ab_d[sid][0]), quote=False))
-        for sid in INHALT if sid in ab_d)
+        ['      <li><a href="#%s" %s>%s</a></li>' % (sid, _attr(de, en), html.escape(de, quote=False))
+         for sid, de, en in neu_inhalt] +
+        ['      <li><a href="#%s" %s>%s</a></li>'
+         % (sid, _attr(_rein(ab_d[sid][0]), _rein(ab_e[sid][0])), html.escape(_rein(ab_d[sid][0]), quote=False))
+         for sid in INHALT if sid in ab_d])
 
     laden = """<section id="laden" class="laden">
   <div class="mitte">
@@ -422,7 +547,14 @@ def seite(de, en):
                            % (bloecke_html(ruck_d, ruck_e), element("span", "Zum Discord", "Go to Discord")))
 
     # Sections in the order of the guide, the download first.
-    teile = [laden]
+    ans_h2, ans_p, ans_bild, ans_geraete = ansichten()
+    tel_h2, tel_inhalt = telemetrie_abschnitt()
+    teile = [
+        '<section id="ansichten" class="sd-abschnitt sd-bilder">\n  <div class="mitte">\n%s\n%s\n%s\n%s\n  </div>\n</section>'
+        % (ans_h2, ans_p, ans_bild, ans_geraete),
+        '<section id="telemetrie" class="sd-abschnitt">\n  <div class="mitte">\n%s\n%s\n  </div>\n</section>'
+        % (tel_h2, tel_inhalt),
+        laden]
     for sid in ids:
         if sid == "geraet":
             teile.append(sektion(sid, geraet_html))

@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use versekit_core::language::{self, Lang};
 use versekit_core::streamdeck::{self, Action, Command, Phase, State};
+use versekit_core::telemetry::catalog;
 
 use crate::render::{Badge, Look, Tone};
 use crate::verse::{Missing, Verse};
@@ -43,6 +44,9 @@ pub struct Key {
     pub settings: Value,
     pub device: String,
     pub controller: Controller,
+    /// The name of the page of the shipped profile the key appeared on, where the plugin knows the page its device
+    /// shows (after a switch of the plugin).
+    pub page: Option<String>,
 }
 
 /// How a game action can be pressed, as VerseKit says.
@@ -113,7 +117,15 @@ pub fn profile_base(kind: u64) -> Option<&'static str> {
 /// (new keys, another kind of action, other pages) needs a new edition: the files get the name of
 /// [`shipped_profile`] with the edition, the program knows no profile of that name, and the switch the plugin offers
 /// once per device and edition makes it ask whether to install it. The old profile stays until the player removes it.
-pub const PROFILE_EDITION: u32 = 1;
+pub const PROFILE_EDITION: u32 = 4;
+
+/// How long the next device waits at most for its offer after the one before: the Stream Deck program installs one
+/// profile at a time, and its question may stay open. A key of the plugin that appears on the device offered at least
+/// [`OFFER_SETTLED`] after the offer ends the wait sooner (the installed profile shows).
+pub const OFFER_PAUSE: Duration = Duration::from_secs(60);
+/// The time after an offer from which a key appearing on that device counts as its installed profile, not as one
+/// of the profile shown before.
+pub const OFFER_SETTLED: Duration = Duration::from_secs(1);
 
 /// The file name (without extension) of the profile shipped for a kind of device (`base`, see [`profile_base`]) in
 /// a language and an edition; the first edition has no number.
@@ -171,6 +183,10 @@ pub struct Plugin {
     /// The edition of the shipped profiles ([`PROFILE_EDITION`]; a test sets another).
     pub edition: u32,
     global_read: bool,
+    /// The global settings as the Stream Deck program keeps them, written back whole so no part is lost.
+    global: Value,
+    /// How the keys take their colours (kept in the global settings).
+    pub scheme: crate::paint::Scheme,
     devices: Vec<Device>,
     /// The hint about a device without a profile last told VerseKit.
     told_hint: Option<Option<String>>,
@@ -200,6 +216,10 @@ pub struct Plugin {
     pub pages: HashMap<String, Vec<String>>,
     /// The number of the last wish of VerseKit for a page of the device, switched or passed over.
     page_wish: Option<u64>,
+    /// A wish for a page that waits until no key is held down, and since when.
+    page_pending: Option<(streamdeck::DevicePage, Instant)>,
+    /// The page each device showed before the plugin switched it to the page of a seat, for the way back.
+    page_before: HashMap<String, u64>,
     /// The keys of the game actions the plugin presses itself while VerseKit does not run ([`crate::table`]).
     pub table: crate::table::Table,
     /// Where the table is kept; `None` keeps nothing (a test).
@@ -211,6 +231,10 @@ pub struct Plugin {
     /// Switches to a page sent and not seen yet, by device: the page and when; a switch is seen when a key of the
     /// plugin appears on that device.
     switch_waiting: HashMap<String, (u64, Instant)>,
+    /// The device whose profile was offered last and when, while the Stream Deck program may still install it: it
+    /// installs one profile at a time and drops a second offer meanwhile, so the next device waits (see
+    /// [`OFFER_PAUSE`]).
+    offer_waiting: Option<(String, Instant)>,
     /// The page of the shipped profile each device last showed after a switch of the plugin.
     device_page: HashMap<String, u64>,
     /// Devices whose profile the Stream Deck program does not take for the one of the plugin: a switch there brought
@@ -220,6 +244,8 @@ pub struct Plugin {
 
 /// How long a switch to a page may take before the device counts as showing a profile not linked to the plugin.
 pub const SWITCH_WAIT: Duration = Duration::from_secs(2);
+/// How long a wish of VerseKit for a page waits for the keys held down to come up before it is dropped.
+pub const PAGE_WAIT_MOST: Duration = Duration::from_secs(10);
 
 /// Keys of older shipped profiles the plugin brings up to date where they appear (the Stream Deck program never
 /// updates an installed profile): the game action and the short name it had, the game action and the short names
@@ -427,6 +453,8 @@ impl Plugin {
             offered: Vec::new(),
             edition: PROFILE_EDITION,
             global_read: false,
+            global: json!({}),
+            scheme: crate::paint::Scheme::default(),
             devices: Vec::new(),
             told_hint: None,
             pressed: HashMap::new(),
@@ -442,11 +470,14 @@ impl Plugin {
             hold_hint: HashMap::new(),
             pages: HashMap::new(),
             page_wish: None,
+            page_pending: None,
+            page_before: HashMap::new(),
             table: crate::table::Table::factory(),
             table_file: None,
             local: None,
             local_keys: versekit_core::streamdeck_keys::GameKeys::default(),
             switch_waiting: HashMap::new(),
+            offer_waiting: None,
             device_page: HashMap::new(),
             unlinked: Vec::new(),
         }
@@ -456,7 +487,13 @@ impl Plugin {
     /// device and its profile was not found unlinked. `watch`: the page differs for sure from the one shown, so a
     /// switch that brings no key tells an unlinked profile.
     fn switch_page(&mut self, device: &str, profile: &str, page: u64, watch: bool) -> Vec<Value> {
-        if self.unlinked.iter().any(|d| d == device) || !self.keys.values().any(|k| k.device == device) {
+        self.switch_page_by(device, profile, page, watch, false)
+    }
+
+    /// [`switch_page`](Self::switch_page); `by_hand` (a page key the player pressed) goes also to a device found
+    /// unlinked before: one slow switch must not stop every further one, and a switch that is seen links it again.
+    fn switch_page_by(&mut self, device: &str, profile: &str, page: u64, watch: bool, by_hand: bool) -> Vec<Value> {
+        if (!by_hand && self.unlinked.iter().any(|d| d == device)) || !self.keys.values().any(|k| k.device == device) {
             return Vec::new();
         }
         if watch {
@@ -465,10 +502,38 @@ impl Plugin {
         vec![json!({"event": "switchToProfile", "context": self.uuid, "device": device, "payload": {"profile": profile_name(profile), "page": page}})]
     }
 
+    /// A page switch key pressed: its device goes to the page `seite_nr` (from 0) of the profile the key names
+    /// (`profil`, as the first edition calls it), in the edition the plugin brings. A key that names no page or no
+    /// profile, or stands on a device whose profile is not linked to the plugin, gives a warning.
+    fn switch_by_key(&mut self, context: &str, key: &Key) -> Vec<Value> {
+        let page = key.settings["seite_nr"].as_u64();
+        let profile = key.settings["profil"].as_str().and_then(|p| crate::pack::packed_profile(p, self.edition));
+        let (Some(page), Some(profile)) = (page, profile) else { return vec![Self::alert(context)] };
+        // The page the player chose stays: a wish that waited for the keys to come up is dropped.
+        self.page_pending = None;
+        let out = self.switch_page_by(&key.device, &profile, page, true, true);
+        if out.is_empty() {
+            return vec![Self::alert(context)];
+        }
+        let mut out = out;
+        out.push(note(&format!("Seitenwechsel {context}: Seite {page} von {profile}")));
+        out
+    }
+
+    /// The name of the page of the shipped profile `device` shows, where the plugin switched it there.
+    fn page_shown(&self, device: &str) -> Option<String> {
+        let number = usize::try_from(*self.device_page.get(device)?).ok()?;
+        let kind = self.devices.iter().find(|d| d.id == device)?.kind;
+        let profile = shipped_profile(profile_base(kind)?, self.lang(), self.edition);
+        self.pages.get(&profile)?.get(number).cloned()
+    }
+
     /// A key of the plugin appeared on `device`: a switch sent there was seen.
     fn switch_seen(&mut self, device: &str) {
         if let Some((page, _)) = self.switch_waiting.remove(device) {
             self.device_page.insert(device.to_string(), page);
+            // The profile there is linked after all: the automatic switches go there again.
+            self.unlinked.retain(|d| d != device);
         }
     }
 
@@ -489,6 +554,12 @@ impl Plugin {
                 self.unlinked.push(device.clone());
             }
             out.push(note(&format!("Seitenwechsel ohne Tasten auf Gerät {device}: Profil nicht mit dem Plugin verbunden, keine weiteren Wechsel")));
+            // The page switch keys of that device say so.
+            let keys: Vec<String> =
+                self.keys.iter().filter(|(_, k)| k.device == device && k.action == Action::PageSwitch).map(|(c, _)| c.clone()).collect();
+            for context in keys {
+                out.extend(self.draw(&context));
+            }
         }
         out
     }
@@ -558,14 +629,23 @@ impl Plugin {
                     let kind = kind.filter(|_| payload["isInMultiAction"] != true)?;
                     place_updated_settings(&payload["settings"], kind, &payload["coordinates"], self.lang())
                 });
+                self.switch_seen(device);
+                let now = self.now();
+                let offer_done = self
+                    .offer_waiting
+                    .as_ref()
+                    .is_some_and(|(waiting, at)| waiting == device && now.duration_since(*at) >= OFFER_SETTLED);
+                if offer_done {
+                    self.offer_waiting = None;
+                }
                 let key = Key {
                     action,
                     settings: updated.clone().unwrap_or_else(|| payload["settings"].clone()),
-                    device: message["device"].as_str().unwrap_or("").to_string(),
+                    device: device.to_string(),
                     controller,
+                    page: self.page_shown(device),
                 };
                 let line = format!("willAppear {} {context} Gerät {} {:?}", action.id(), key.device, controller);
-                self.switch_seen(&key.device);
                 self.keys.insert(context.clone(), key);
                 self.shown.remove(&context);
                 let mut out = vec![note(&line), event("setTitle", &context, json!({"title": ""}))];
@@ -575,6 +655,9 @@ impl Plugin {
                 }
                 out.extend(self.draw(&context));
                 out.extend(self.report_game_actions(verse));
+                if offer_done {
+                    out.extend(self.offer_profiles(verse));
+                }
                 out
             }
             "willDisappear" => {
@@ -627,12 +710,16 @@ impl Plugin {
                 Vec::new()
             }
             "didReceiveGlobalSettings" => {
-                self.offered = payload["settings"]["profil_angeboten"]
+                let settings = &payload["settings"];
+                self.offered = settings["profil_angeboten"]
                     .as_array()
                     .map(|list| list.iter().filter_map(|v| v.as_str().map(String::from)).collect())
                     .unwrap_or_default();
+                self.global = if settings.is_object() { settings.clone() } else { json!({}) };
                 self.global_read = true;
-                self.offer_profiles(verse)
+                let mut out = self.take_scheme(crate::paint::Scheme::from_settings(settings));
+                out.extend(self.offer_profiles(verse));
+                out
             }
             "systemDidWakeUp" => {
                 self.shown.clear();
@@ -648,6 +735,8 @@ impl Plugin {
         let before_lang = self.lang();
         let was_away = self.missing.is_some() || self.state.is_none();
         match verse.state(since) {
+            // A device whose offer waited for the one before gets it once the wait is over.
+            Ok(None) if self.offer_waiting.is_some() => return self.offer_profiles(verse),
             Ok(None) => return Vec::new(),
             Ok(Some(state)) => {
                 // The switch that shows the keys is kept with the table: the deck looks the same without VerseKit.
@@ -745,12 +834,26 @@ impl Plugin {
         let warning = look.badge.as_ref().filter(|b| matches!(b.tone, Tone::Warning | Tone::Error)).map(|b| b.word.clone());
         let compact = self.state.as_ref().and_then(|s| s.get(streamdeck::FIELD_DIALS)).is_some_and(|d| d["kompakt"] == true);
         let motion = self.motion.get(context).and_then(|(frames, at, _)| frames.get(*at).copied()).unwrap_or_default();
+        let game = self.keys.get(context).filter(|k| matches!(k.action, Action::GameAction | Action::Emote));
+        let actions = game.map(Self::game_actions).unwrap_or_default();
+        // A dial of the faces of the shield in a ship with a bubble shield: the word in place of the symbol.
+        let bubble = game.is_some() && self.moves_bubble_faces(&actions);
+        // The value of the telemetry the dial shows: a switch as the ring full or dimmed, anything else as its short
+        // text in place of the symbol. Without telemetry nothing, and the dial looks as it does without.
+        let state = self.state.as_ref().filter(|_| self.missing.is_none());
+        let shown = game.and_then(|k| streamdeck::shown_value(&k.settings, &actions));
+        let on = shown.as_deref().and_then(|v| state.and_then(|s| streamdeck::telemetry_on(s, v)));
+        let value = match (bubble, on, shown.as_deref()) {
+            (true, _, _) => Some(self.t("sd_z_rundum")),
+            (false, None, Some(v)) => state.and_then(|s| streamdeck::telemetry_of(s, v)).map(|(text, _)| text),
+            _ => None,
+        };
         crate::render::DialLook {
             label: look.label.clone(),
             icon: look.icon,
             colour: look.colour.unwrap_or("gruen"),
-            value: None,
-            on: None,
+            value,
+            on,
             warning,
             compact,
             energy: self.keys.get(context).is_some_and(|k| k.settings["energie"] == true),
@@ -775,22 +878,33 @@ impl Plugin {
                     Some(false) => (self.t("sd_z_zu"), Tone::Muted),
                     None => (self.t("sd_z_keine"), Tone::Muted),
                 };
-                crate::render::InfoLook { label: self.t("sd_info_contested"), colour: "seite", value, line, tone }
+                crate::render::InfoLook { label: self.t("sd_info_contested"), colour: "seite", value, line, tone, share: None }
             }
             // The game tells the money only with its telemetry: nothing is made up before.
-            Action::Wallet => crate::render::InfoLook {
-                label: self.t("sd_info_konto"),
-                colour: "gruen",
-                value: none(),
-                line: self.t("sd_info_ab_telemetrie"),
-                tone: Tone::Muted,
+            Action::Wallet => match state.and_then(|s| streamdeck::telemetry_of(s, "konto")) {
+                Some((value, _)) => crate::render::InfoLook {
+                    label: self.t("sd_info_konto"),
+                    colour: "gruen",
+                    value,
+                    line: self.t("sd_a_konto"),
+                    tone: Tone::Accent,
+                    share: None,
+                },
+                None => crate::render::InfoLook {
+                    label: self.t("sd_info_konto"),
+                    colour: "gruen",
+                    value: none(),
+                    line: self.t("sd_info_ab_telemetrie"),
+                    tone: Tone::Muted,
+                    share: None,
+                },
             },
             Action::Ship => {
                 let (value, line, tone) = match state.and_then(streamdeck::ship_of) {
                     Some(name) => (name, self.t("sd_info_zuletzt"), Tone::Accent),
                     None => (none(), self.t("sd_info_kein_schiff"), Tone::Muted),
                 };
-                crate::render::InfoLook { label: self.t("sd_info_schiff"), colour: "gruen", value, line, tone }
+                crate::render::InfoLook { label: self.t("sd_info_schiff"), colour: "gruen", value, line, tone, share: None }
             }
             // The health comes only with the telemetry of the game: before it, nothing is made up.
             Action::Health => {
@@ -801,12 +915,12 @@ impl Plugin {
                     }
                     None => (none(), self.t("sd_info_ab_telemetrie"), Tone::Muted),
                 };
-                crate::render::InfoLook { label: self.t("sd_info_gesundheit"), colour: "gruen", value, line, tone }
+                crate::render::InfoLook { label: self.t("sd_info_gesundheit"), colour: "gruen", value, line, tone, share: None }
             }
             _ => {
                 let label = self.t("sd_info_status");
                 let Some(ready) = state.and_then(streamdeck::Readiness::of) else {
-                    return crate::render::InfoLook { label, colour: "gruen", value: none(), line: self.t("sd_z_getrennt"), tone: Tone::Warning };
+                    return crate::render::InfoLook { label, colour: "gruen", value: none(), line: self.t("sd_z_getrennt"), tone: Tone::Warning, share: None };
                 };
                 let value = self.t(if ready.game_runs { "sd_info_spiel" } else { "sd_info_kein_spiel" });
                 let mut problems = Vec::new();
@@ -819,8 +933,59 @@ impl Plugin {
                     n => problems.push(language::tf_in(self.lang(), "sd_info_tasten", &[("0", n.to_string().into())])),
                 }
                 let (line, tone) = if problems.is_empty() { (self.t("sd_info_bereit"), Tone::Accent) } else { (problems.join(" · "), Tone::Warning) };
-                crate::render::InfoLook { label, colour: "gruen", value, line, tone }
+                crate::render::InfoLook { label, colour: "gruen", value, line, tone, share: None }
             }
+        }
+    }
+
+    /// The values a dial "Telemetriewert" turns through now ([`streamdeck::dial_values_shown`]).
+    fn dial_values(&self, key: &Key) -> Vec<String> {
+        let state = self.state.as_ref().filter(|_| self.missing.is_none());
+        streamdeck::dial_values_shown(&key.settings, key.page.as_deref(), state)
+    }
+
+    /// What a dial "Telemetriewert" shows: the name of the value it stands at, the value large, a bar for a share
+    /// and otherwise its place in the list of the dial. A dash while the game sends nothing.
+    /// The bar of a key "Telemetriewert" as the dial draws it for the same value: the share in the colour of its level,
+    /// or the colour scale with its mark; `None` for any other key, a value without either, or without telemetry.
+    fn telemetry_key_bar(&self, key: &Key) -> Option<crate::render::Bar> {
+        if key.action != Action::Telemetry || key.controller != Controller::Keypad {
+            return None;
+        }
+        let state = self.state.as_ref().filter(|_| self.missing.is_none())?;
+        let chosen = key.settings[streamdeck::SETTING_VALUE].as_str().unwrap_or(streamdeck::SUGGESTED_KEYS[0]);
+        let (_, share) = streamdeck::telemetry_of(state, chosen)?;
+        telemetry_bar(share, streamdeck::telemetry_gauge(state, chosen))
+    }
+
+    fn telemetry_dial_look(&self, key: &Key) -> crate::render::InfoLook {
+        let values = self.dial_values(key);
+        let at = key.settings[streamdeck::SETTING_AT].as_u64().unwrap_or(0) as usize % values.len().max(1);
+        let chosen = values.get(at).map_or("", String::as_str);
+        let label = catalog::entry(chosen).map(|e| e.short_name_in(self.lang())).unwrap_or_default();
+        let state = self.state.as_ref().filter(|_| self.missing.is_none());
+        let place = format!("{}/{}", at + 1, values.len());
+        match state.and_then(|s| streamdeck::telemetry_of(s, chosen)) {
+            Some((value, share)) => {
+                let gauge = state.and_then(|s| streamdeck::telemetry_gauge(s, chosen));
+                let share = telemetry_bar(share, gauge);
+                // A heading: the degrees large, the direction below them in place of the place in the list.
+                match state.and_then(|s| streamdeck::telemetry_direction(s, chosen)) {
+                    Some(direction) => {
+                        let degrees = value.split_whitespace().next().unwrap_or(&value).to_string();
+                        crate::render::InfoLook { label, colour: "gruen", value: degrees, line: direction, tone: Tone::Accent, share }
+                    }
+                    None => crate::render::InfoLook { label, colour: "gruen", value, line: place, tone: Tone::Accent, share },
+                }
+            }
+            None => crate::render::InfoLook {
+                label,
+                colour: "gruen",
+                value: "—".to_string(),
+                line: self.t("sd_info_ab_telemetrie"),
+                tone: Tone::Muted,
+                share: None,
+            },
         }
     }
 
@@ -860,13 +1025,15 @@ impl Plugin {
             look.badge = self.badge("sd_z_halten", true, Tone::Warning);
         }
         let Some(key) = self.keys.get(context) else { return Vec::new() };
+        let colours = crate::paint::KeyColours::of(&self.scheme, &key.settings);
         if key.controller == Controller::Encoder {
             let picture = match key.action {
-                Action::Objective => crate::paint::objective_png(&self.objective_look(context)),
+                Action::Objective => crate::paint::objective_png_in(&self.objective_look(context), &colours),
                 Action::Contested | Action::Status | Action::Wallet | Action::Ship | Action::Health => {
-                    crate::paint::info_png(&self.info_look(key.action))
+                    crate::paint::info_png_in(&self.info_look(key.action), &colours)
                 }
-                _ => crate::paint::dial_png(&self.dial_look(context, &look)),
+                Action::Telemetry => crate::paint::info_png_in(&self.telemetry_dial_look(key), &colours),
+                _ => crate::paint::dial_png_in(&self.dial_look(context, &look), &colours),
             };
             let url = crate::paint::data_url(&picture);
             if self.shown.get(context) == Some(&url) {
@@ -882,7 +1049,10 @@ impl Plugin {
             self.shown.insert(context.to_string(), url.clone());
             return vec![event("setFeedback", context, json!({crate::pack::DIAL_PICTURE: url}))];
         }
-        let url = crate::paint::data_url(&crate::paint::png(&look, key.action));
+        // A page switch key of the page it stands on (`aktiv`, set by the profile) shows the bar of the page shown.
+        let here = key.action == Action::PageSwitch && key.settings["aktiv"] == true;
+        let gauge = self.telemetry_key_bar(key);
+        let url = crate::paint::data_url(&crate::paint::png_gauged(&look, key.action, &colours, here, gauge.as_ref()));
         if self.shown.get(context) == Some(&url) {
             return Vec::new();
         }
@@ -914,6 +1084,15 @@ impl Plugin {
         if matches!(action, Action::GameAction | Action::Emote) {
             self.game_style(key, &mut look);
             Self::profile_look(key, &mut look);
+        }
+        // A page switch works without VerseKit; on a device whose profile is not linked to the plugin it says so.
+        if action == Action::PageSwitch {
+            Self::profile_look(key, &mut look);
+            if self.unlinked.contains(&key.device) {
+                look.icon_tone = Tone::Warning;
+                look.badge = self.badge("sd_z_nicht_verbunden", false, Tone::Warning);
+            }
+            return look;
         }
         // The version the plugin came with, also without VerseKit.
         if action == Action::Version {
@@ -997,7 +1176,12 @@ impl Plugin {
                 }
                 None => look.badge = self.badge("sd_z_keine", false, Tone::Muted),
             },
-            Action::Wallet => look.badge = self.badge("sd_z_ab", false, Tone::Muted),
+            Action::Wallet => {
+                look.badge = match streamdeck::telemetry_of(state, "konto") {
+                    Some((word, _)) => Some(Badge { word, filled: true, tone: Tone::Accent }),
+                    None => self.badge("sd_z_ab", false, Tone::Muted),
+                };
+            }
             Action::Health => match streamdeck::health_of(state) {
                 Some(percent) => {
                     let (_, tone) = health_level(percent);
@@ -1006,6 +1190,18 @@ impl Plugin {
                 None => look.badge = self.badge("sd_z_ab", false, Tone::Muted),
             },
             Action::GameAction | Action::Emote => self.game_look(key, &mut look),
+            // The value the player chose for the key: its symbol, its name and the value; „ab 5.0“ without it.
+            Action::Telemetry => {
+                let chosen = key.settings[streamdeck::SETTING_VALUE].as_str().unwrap_or(streamdeck::SUGGESTED_KEYS[0]);
+                if let Some(entry) = catalog::entry(chosen) {
+                    look.label = entry.short_name_in(self.lang());
+                    look.icon = catalog::icon(entry);
+                }
+                look.badge = match streamdeck::telemetry_of(state, chosen) {
+                    Some((word, _)) => Some(Badge { word, filled: true, tone: Tone::Accent }),
+                    None => self.badge("sd_z_ab", false, Tone::Muted),
+                };
+            }
             _ => {}
         }
         look
@@ -1156,7 +1352,10 @@ impl Plugin {
                         versekit_core::controls::input_readable(&e.input, Some(versekit_core::joysticks::Kind::Keyboard))
                     }),
                 };
-                if wanted && !shown.is_empty() {
+                if self.moves_bubble_faces(&actions) {
+                    // A bubble shield has no faces to move: the key says so instead of its key.
+                    look.badge = self.badge("sd_z_rundum", false, Tone::Muted);
+                } else if wanted && !shown.is_empty() {
                     look.badge = Some(Badge { word: shown, filled: false, tone: Tone::Muted });
                 } else if actions.iter().all(|a| versekit_core::streamdeck::needs_weapon(a)) {
                     // A hand signal plays only with a weapon drawn: the key says so below its name.
@@ -1164,6 +1363,13 @@ impl Plugin {
                 }
             }
         }
+    }
+
+    /// Do these game actions all move the faces of the shield, while the ship the player sits in has a bubble shield?
+    fn moves_bubble_faces(&self, actions: &[String]) -> bool {
+        let bubble = self.state.as_ref().filter(|_| self.missing.is_none()).and_then(streamdeck::shield_of)
+            == Some(streamdeck::ShieldKind::Bubble);
+        bubble && !actions.is_empty() && actions.iter().all(|a| streamdeck::moves_shield_faces(a))
     }
 
     fn alert(context: &str) -> Value {
@@ -1176,6 +1382,9 @@ impl Plugin {
         // Without VerseKit only the game actions work: the plugin presses them itself.
         if key.action == Action::Version {
             return Vec::new();
+        }
+        if key.action == Action::PageSwitch {
+            return self.switch_by_key(context, &key);
         }
         if self.offline() && !matches!(key.action, Action::GameAction | Action::Emote) {
             return vec![Self::alert(context)];
@@ -1200,7 +1409,7 @@ impl Plugin {
             Action::Status => Command::Page(streamdeck::PAGE_KEYS.into()),
             Action::Ship => Command::Page(streamdeck::PAGE_SHIPS.into()),
             // Only a display: a press sends nothing to VerseKit and nothing to the game.
-            Action::Health | Action::Version => return Vec::new(),
+            Action::Health | Action::Version | Action::Telemetry | Action::PageSwitch => return Vec::new(),
             Action::Page => {
                 let page = key.settings["seite"].as_str().unwrap_or("");
                 if !streamdeck::page_allowed(page) {
@@ -1405,8 +1614,8 @@ impl Plugin {
         self.switch_page(&device.id, &profile, page, true)
     }
 
-    /// A new wish of VerseKit for a page of the device: every device with a shipped profile switches to that page of
-    /// it, once per wish. The wish VerseKit holds when it is reached anew (or first) is an old one and passed over.
+    /// A new wish of VerseKit for a page of the device: it is carried out once no key is held down. The wish VerseKit
+    /// holds when it is reached anew (or first) is an old one and passed over.
     fn follow_page_wish(&mut self, was_away: bool) -> Vec<Value> {
         let Some((nr, page)) = self.state.as_ref().and_then(streamdeck::device_page_of) else { return Vec::new() };
         if self.page_wish == Some(nr) {
@@ -1416,19 +1625,55 @@ impl Plugin {
         if was_away {
             return Vec::new();
         }
+        self.page_pending = Some((page, self.now()));
+        self.carry_out_page_wish()
+    }
+
+    /// Is a key held down: a game action, a dangerous one filling its ring, a key that tells a tap from a hold, or a
+    /// key the plugin presses itself?
+    fn pressing(&self) -> bool {
+        !self.held.is_empty() || !self.guarded.is_empty() || !self.pressed.is_empty() || self.local_keys.count() > 0
+    }
+
+    /// The waiting wish for a page, when no key is held down: every device with a shipped profile switches to that
+    /// page of it. A wish that waited longer than [`PAGE_WAIT_MOST`] for the keys to come up is dropped.
+    fn carry_out_page_wish(&mut self) -> Vec<Value> {
+        let Some((page, since)) = self.page_pending else { return Vec::new() };
+        if self.pressing() {
+            if self.now().saturating_duration_since(since) < PAGE_WAIT_MOST {
+                return Vec::new();
+            }
+            self.page_pending = None;
+            return vec![note(&format!("Seite {} verworfen: Tasten zu lange gedrückt", page.id()))];
+        }
+        self.page_pending = None;
         let mut out = Vec::new();
         for device in self.devices.clone() {
             let Some(base) = profile_base(device.kind) else { continue };
             let profile = shipped_profile(base, self.lang(), self.edition);
-            let Some(number) = self.profiles.contains(&profile).then(|| self.pages.get(&profile)).flatten().and_then(|p| page.number_in(p))
-            else {
-                continue;
+            let Some(names) = self.profiles.contains(&profile).then(|| self.pages.get(&profile)).flatten() else { continue };
+            let shown = self.device_page.get(&device.id).copied();
+            let number = if page == streamdeck::DevicePage::Back {
+                let before = self.page_before.remove(&device.id);
+                before.or_else(|| streamdeck::DevicePage::OnFoot.number_in(names).map(|n| n as u64))
+            } else {
+                page.number_in(names).map(|n| n as u64)
             };
-            // Watched only where the page shown is known to be another one.
-            let number = number as u64;
-            let watch = self.device_page.get(&device.id).is_some_and(|shown| *shown != number);
+            let Some(number) = number else { continue };
+            // Watched only where the page shown is known to be another one; otherwise taken as shown at once.
+            let watch = shown.is_some_and(|shown| shown != number);
+            // The way back leads to the page before the first seat, also after a change of seats.
+            if page != streamdeck::DevicePage::Back
+                && watch
+                && let Some(shown) = shown
+            {
+                self.page_before.entry(device.id.clone()).or_insert(shown);
+            }
             let switch = self.switch_page(&device.id, &profile, number, watch);
             if !switch.is_empty() {
+                if !watch {
+                    self.device_page.insert(device.id.clone(), number);
+                }
                 out.extend(switch);
                 out.push(note(&format!("Seite {} ({number}) für Gerät {}", page.id(), device.id)));
             }
@@ -1482,6 +1727,7 @@ impl Plugin {
             || !self.hold_hint.is_empty()
             || self.local_keys.count() > 0
             || !self.switch_waiting.is_empty()
+            || self.page_pending.is_some()
     }
 
     /// The next pictures of the dials whose time has come, the pictures that waited for the limit, the dangerous
@@ -1494,6 +1740,7 @@ impl Plugin {
         let switches = self.follow_switches();
         let mut out = switches;
         out.extend(self.follow_guards(verse));
+        out.extend(self.carry_out_page_wish());
         let due: Vec<String> = self.motion.iter().filter(|(_, (_, _, at))| *at <= now).map(|(c, _)| c.clone()).collect();
         for context in due {
             let ended = match self.motion.get_mut(&context) {
@@ -1522,6 +1769,9 @@ impl Plugin {
         if key.action == Action::Objective {
             return self.turn_contracts(context, ticks);
         }
+        if key.action == Action::Telemetry {
+            return self.turn_values(context, key, ticks);
+        }
         if !matches!(key.action, Action::GameAction | Action::Emote) || ticks == 0 {
             return Vec::new();
         }
@@ -1540,6 +1790,29 @@ impl Plugin {
             }
         }
         self.start_motion(context, crate::render::turn_frames(if ticks < 0 { -1 } else { 1 }))
+    }
+
+    /// A dial "Telemetriewert" turned: on to the next or the previous value of its list (around at the ends), kept
+    /// in its settings.
+    fn turn_values(&mut self, context: &str, key: Key, ticks: i64) -> Vec<Value> {
+        let values = self.dial_values(&key);
+        if ticks == 0 || values.is_empty() {
+            return Vec::new();
+        }
+        let at = key.settings[streamdeck::SETTING_AT].as_u64().unwrap_or(0) as usize;
+        let mut settings = match key.settings {
+            Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
+        settings.insert(streamdeck::SETTING_AT.into(), json!(streamdeck::turned(at, ticks, values.len())));
+        let settings = Value::Object(settings);
+        if let Some(key) = self.keys.get_mut(context) {
+            key.settings = settings.clone();
+        }
+        self.shown.remove(context);
+        let mut out = vec![event("setSettings", context, settings)];
+        out.extend(self.draw(context));
+        out
     }
 
     /// Tells VerseKit which game actions lie on the keys, when that changed.
@@ -1634,6 +1907,27 @@ impl Plugin {
             "sd_pi_seite_waehlen",
             "sd_pi_nur_sendbar",
             "sd_pi_nur_sendbar_h",
+            "sd_pi_wert",
+            "sd_pi_werte",
+            "sd_pi_werte_h",
+            "sd_pi_hinzu",
+            "sd_pi_weg",
+            "sd_pi_hoch",
+            "sd_pi_runter",
+            "sd_pi_anzeige",
+            "sd_pi_anzeige_h",
+            "sd_pi_anzeige_auto",
+            "sd_pi_anzeige_keine",
+            "sd_pi_farben",
+            "sd_pi_farben_h",
+            "sd_pi_schema_bunt",
+            "sd_pi_schema_eine",
+            "sd_pi_schema_je_art",
+            "sd_pi_farbe_taste",
+            "sd_pi_farbe_wie_alle",
+            "sd_pi_farbe_eigene",
+            "sd_pi_farbe_frei",
+            "sd_pi_farbe_zurueck",
         ]
         .iter()
         .map(|k| (k.to_string(), Value::from(language::t_in(lang, k))))
@@ -1647,6 +1941,12 @@ impl Plugin {
             "seiten": pages,
             "aktionen": actions,
             "einstellungen": key.settings,
+            "werte": catalogue_choices(lang),
+            "vorschlag_taste": streamdeck::SUGGESTED_KEYS[0],
+            "vorschlag_regler": key.page.as_deref().and_then(streamdeck::page_dial_values).unwrap_or(streamdeck::SUGGESTED_DIAL),
+            "anzeige_auto": chosen.iter().find_map(|a| streamdeck::auto_value(a))
+                .and_then(catalog::entry).map(|e| e.name_in(lang)),
+            "farben": self.colour_choices(),
         });
         vec![json!({"event": "sendToPropertyInspector", "context": context, "action": key.action.uuid(), "payload": payload})]
     }
@@ -1658,8 +1958,70 @@ impl Plugin {
                 Ok(()) => Vec::new(),
                 Err(_) => vec![Self::alert(context)],
             },
+            Some("farben") => self.colours_chosen(payload),
             _ => Vec::new(),
         }
+    }
+
+    /// The colours of all keys as the property inspector sends them: kept in the global settings, every key redrawn.
+    /// What is no known scheme or no colour `#rrggbb` is left out.
+    fn colours_chosen(&mut self, payload: &Value) -> Vec<Value> {
+        let schema = match payload["farbschema"].as_str() {
+            Some(s @ ("bunt" | "eine" | "je_art")) => s,
+            _ => return Vec::new(),
+        };
+        self.global["farbschema"] = json!(schema);
+        if let Some(one) = payload["farbe_alle"].as_str().and_then(versekit_core::theme::Color::parse) {
+            self.global["farbe_alle"] = json!(one.to_hex());
+        }
+        if let Some(chosen) = payload["farben_je_art"].as_object() {
+            let kept: serde_json::Map<String, Value> = chosen
+                .iter()
+                .filter(|(name, _)| crate::paint::KEY_COLOURS.contains(&name.as_str()))
+                .filter_map(|(name, v)| Some((name.clone(), json!(v.as_str().and_then(versekit_core::theme::Color::parse)?.to_hex()))))
+                .collect();
+            self.global["farben_je_art"] = Value::Object(kept);
+        }
+        let mut out = vec![self.save_global()];
+        out.extend(self.take_scheme(crate::paint::Scheme::from_settings(&self.global)));
+        out
+    }
+
+    /// The global settings as a whole, to the Stream Deck program.
+    fn save_global(&self) -> Value {
+        json!({"event": "setGlobalSettings", "context": self.uuid, "payload": self.global})
+    }
+
+    /// Takes the colours of all keys; where they changed, every key is drawn anew.
+    fn take_scheme(&mut self, scheme: crate::paint::Scheme) -> Vec<Value> {
+        if scheme == self.scheme {
+            return Vec::new();
+        }
+        self.scheme = scheme;
+        self.shown.clear();
+        self.redraw_all()
+    }
+
+    /// What the property inspector needs for the colours: the scheme kept, the palette, the categories with their
+    /// colours of the profiles.
+    fn colour_choices(&self) -> Value {
+        let lang = self.lang();
+        let style = crate::paint::style();
+        let palette: Vec<Value> = crate::paint::PALETTE
+            .iter()
+            .map(|(name, hex)| json!({"farbe": hex, "name": language::t_in(lang, name)}))
+            .collect();
+        let kinds: Vec<Value> = crate::paint::KEY_COLOURS
+            .iter()
+            .map(|c| json!({"id": c, "name": language::t_in(lang, &format!("sd_art_{c}")), "farbe": style.colour(c).to_hex()}))
+            .collect();
+        json!({
+            "farbschema": self.global["farbschema"].as_str().unwrap_or("bunt"),
+            "farbe_alle": self.global["farbe_alle"].as_str().unwrap_or("#9ce430"),
+            "farben_je_art": self.global["farben_je_art"].clone(),
+            "palette": palette,
+            "arten": kinds,
+        })
     }
 
     /// Offers the shipped profile in the language of VerseKit once per device; says when a device has none.
@@ -1670,6 +2032,12 @@ impl Plugin {
         let mut out = Vec::new();
         let mut hint: Option<String> = None;
         let mut changed = false;
+        let now = self.now();
+        if let Some((device, at)) = &self.offer_waiting
+            && (now.duration_since(*at) >= OFFER_PAUSE || !self.devices.iter().any(|d| &d.id == device))
+        {
+            self.offer_waiting = None;
+        }
         for device in self.devices.clone() {
             // A device without keys of its own (the virtual deck of a tool) gets no profile and no hint.
             if VIRTUAL_KINDS.contains(&device.kind) {
@@ -1685,16 +2053,18 @@ impl Plugin {
                 continue;
             }
             let mark = offer_mark(&device.id, self.edition);
-            if self.offered.contains(&mark) {
+            if self.offered.contains(&mark) || self.offer_waiting.is_some() {
                 continue;
             }
             self.offered.push(mark);
+            self.offer_waiting = Some((device.id.clone(), now));
             changed = true;
             out.push(json!({"event": "switchToProfile", "context": self.uuid, "device": device.id, "payload": {"profile": profile_name(&profile)}}));
             out.push(note(&format!("switchToProfile {} für Gerät {}", profile_name(&profile), device.id)));
         }
         if changed {
-            out.push(json!({"event": "setGlobalSettings", "context": self.uuid, "payload": {"profil_angeboten": self.offered}}));
+            self.global["profil_angeboten"] = json!(self.offered);
+            out.push(self.save_global());
         }
         if self.told_hint.as_ref() != Some(&hint) && verse.command(&Command::DeviceHint(hint.clone())).is_ok() {
             self.told_hint = Some(hint);
@@ -1711,6 +2081,34 @@ impl Plugin {
         if let Some(sink) = self.local.clone() {
             self.local_keys.release_all(sink.as_ref());
         }
+    }
+}
+
+/// The bar of a dial "Telemetriewert": a share filled in the colour of its level, or the colour scale of a value with
+/// a good middle with its mark; `None` for a value without either.
+pub fn telemetry_bar(share: Option<f64>, gauge: Option<streamdeck::TelemetryGauge>) -> Option<crate::render::Bar> {
+    use versekit_core::telemetry::look::Tone as Level;
+    let name = |tone: Level| match tone {
+        Level::Accent => None,
+        Level::Yellow => Some("gelb"),
+        Level::Orange => Some("orange"),
+        Level::Red => Some("rot"),
+        Level::Blue => Some("blau"),
+        Level::Green => Some("gruen"),
+    };
+    let percent = |part: f32| (part * 100.0).round().clamp(0.0, 100.0) as u8;
+    match gauge {
+        Some(streamdeck::TelemetryGauge::Scale { at, stops }) => Some(crate::render::Bar::Scale {
+            at: percent(at),
+            stops: stops.into_iter().map(|(p, t)| (percent(p), name(t).unwrap_or("gruen"))).collect(),
+        }),
+        level => share.map(|s| crate::render::Bar::Fill {
+            percent: percent(s as f32),
+            colour: match level {
+                Some(streamdeck::TelemetryGauge::Level(tone)) => name(tone),
+                _ => None,
+            },
+        }),
     }
 }
 
@@ -1734,5 +2132,20 @@ pub fn duration(seconds: u64) -> String {
     }
 }
 
+
+/// Every value of the telemetry for the settings page: key, name and group, in the language of VerseKit.
+fn catalogue_choices(lang: language::Lang) -> Vec<Value> {
+    catalog::CATALOG
+        .iter()
+        .map(|e| json!({"id": e.key, "name": e.name_in(lang), "gruppe": language::t_in(lang, e.group.text_key())}))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod telemetry_sheet;
+
+#[cfg(test)]
+mod deck_views;

@@ -100,6 +100,11 @@ fn dial(context: &str, settings: Value) -> Value {
            "payload": {"settings": settings, "controller": "Encoder"}})
 }
 
+/// The name a source profile (named as the first edition) has in the package of the edition the plugin brings.
+fn ed(source: &str) -> String {
+    crate::pack::packed_profile(source, PROFILE_EDITION).expect("a shipped profile")
+}
+
 fn events<'a>(out: &'a [Value], name: &str) -> Vec<&'a Value> {
     out.iter().filter(|m| m["event"] == name).collect()
 }
@@ -919,7 +924,17 @@ fn the_wallet_dial_makes_nothing_up_and_the_ship_dial_shows_the_last_ship() {
     let (mut plugin, mut verse) = ready();
     plugin.on_event(&info_dial("K1", Action::Wallet), &mut verse);
     let look = plugin.info_look(Action::Wallet);
-    assert_eq!((look.value.as_str(), look.line.as_str()), ("—", "ab SC 5.0"), "no money without telemetry");
+    assert_eq!((look.value.as_str(), look.line.as_str()), ("—", "ohne Daten"), "no money without telemetry");
+    // With the telemetry the dial and the key show the balance the game tells.
+    verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&[("konto", "27,4M", None)]));
+    plugin.poll(&mut verse);
+    let look = plugin.info_look(Action::Wallet);
+    assert_eq!((look.value.as_str(), look.line.as_str(), look.tone), ("27,4M", "Kontostand", Tone::Accent));
+    plugin.on_event(&appear("W1", Action::Wallet, json!({})), &mut verse);
+    let key = plugin.look_of("W1").expect("key");
+    assert_eq!(key.badge.map(|b| (b.word, b.tone)), Some(("27,4M".to_string(), Tone::Accent)), "the key too");
+    verse.set(streamdeck::FIELD_TELEMETRY, Value::Null);
+    plugin.poll(&mut verse);
     let picture = |out: &[Value]| events(out, "setFeedback")[0]["payload"][crate::pack::DIAL_PICTURE].clone();
     let none = picture(&plugin.on_event(&info_dial("F1", Action::Ship), &mut verse));
     let look = plugin.info_look(Action::Ship);
@@ -944,8 +959,8 @@ fn the_health_shows_its_per_cent_in_green_yellow_or_red_and_without_telemetry_ma
     plugin.on_event(&info_dial("G1", Action::Health), &mut verse);
     plugin.on_event(&appear("G2", Action::Health, json!({})), &mut verse);
     let dial = plugin.info_look(Action::Health);
-    assert_eq!((dial.value.as_str(), dial.line.as_str(), dial.tone), ("—", "ab SC 5.0", Tone::Muted), "no telemetry");
-    assert_eq!(plugin.look(&plugin.keys["G2"].clone()).badge.expect("badge").word, "ab SC 5.0");
+    assert_eq!((dial.value.as_str(), dial.line.as_str(), dial.tone), ("—", "ohne Daten", Tone::Muted), "no telemetry");
+    assert_eq!(plugin.look(&plugin.keys["G2"].clone()).badge.expect("badge").word, "ohne Daten");
     for (current, value, line, tone) in [
         (87.0, "87 %", "gut", Tone::Accent),
         (45.0, "45 %", "angeschlagen", Tone::Warning),
@@ -994,8 +1009,7 @@ fn the_compact_setting_of_verse_kit_draws_the_dials_anew() {
 
 #[test]
 fn the_profile_in_the_language_of_verse_kit_is_offered_once_and_a_device_without_one_is_told() {
-    let mut plugin =
-        Plugin::new("PLUGIN", vec!["VerseKit-StreamDeck-Mobile-DE".into(), "VerseKit-StreamDeck-Mobile-EN".into()]);
+    let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-Mobile-DE"), ed("VerseKit-StreamDeck-Mobile-EN")]);
     let mut verse = FakeVerse::new();
     verse.set("sprache", json!("en"));
     plugin.poll(&mut verse);
@@ -1004,10 +1018,10 @@ fn the_profile_in_the_language_of_verse_kit_is_offered_once_and_a_device_without
     let switch = events(&out, "switchToProfile");
     assert_eq!(switch.len(), 1);
     // The name as the manifest gives it: the path without the extension.
-    assert_eq!(switch[0]["payload"]["profile"], "profiles/VerseKit-StreamDeck-Mobile-EN");
+    assert_eq!(switch[0]["payload"]["profile"], profile_name(&ed("VerseKit-StreamDeck-Mobile-EN")));
     // The log of the plugin says when the profile was offered.
     assert!(events(&out, "logMessage").iter().any(|m| m["payload"]["message"].as_str().is_some_and(|l| l.starts_with("switchToProfile"))));
-    assert_eq!(events(&out, "setGlobalSettings")[0]["payload"]["profil_angeboten"], json!(["IPAD"]));
+    assert_eq!(events(&out, "setGlobalSettings")[0]["payload"]["profil_angeboten"], json!([offer_mark("IPAD", PROFILE_EDITION)]));
     // Once only.
     let again = plugin.on_event(&json!({"event": "deviceDidConnect", "device": "IPAD", "deviceInfo": {"type": 3, "name": "iPad"}}), &mut verse);
     assert!(events(&again, "switchToProfile").is_empty());
@@ -1017,9 +1031,58 @@ fn the_profile_in_the_language_of_verse_kit_is_offered_once_and_a_device_without
 }
 
 #[test]
+fn two_devices_are_offered_their_profiles_one_after_the_other() {
+    // The Stream Deck program installs one profile at a time; a second offer in the same moment is dropped
+    // („Another operation is already in progress“) and was marked as offered all the same.
+    let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-PlusXL-DE"), ed("VerseKit-StreamDeck-Mobile-DE")]);
+    let start = Instant::now();
+    plugin.fixed_now = Some(start);
+    let mut verse = FakeVerse::new();
+    plugin.poll(&mut verse);
+    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "XL", "deviceInfo": {"type": 13, "name": "Stream Deck + XL"}}), &mut verse);
+    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "IPAD", "deviceInfo": {"type": 3, "name": "Mobile"}}), &mut verse);
+    let out = plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {}}}), &mut verse);
+    let first = events(&out, "switchToProfile");
+    assert_eq!(first.len(), 1, "one offer at a time: {first:?}");
+    let first_device = first[0]["device"].as_str().expect("device").to_string();
+    let other = if first_device == "XL" { "IPAD" } else { "XL" };
+    // A key of the profile shown before, in the same moment, does not end the wait.
+    let early = plugin.on_event(&appear_on("K0", &first_device), &mut verse);
+    assert!(events(&early, "switchToProfile").is_empty(), "the installed profile has not shown yet");
+    // A key appearing later on that device is its installed profile: the other device is offered its own.
+    plugin.fixed_now = Some(start + OFFER_SETTLED);
+    let shown = plugin.on_event(&appear_on("K1", &first_device), &mut verse);
+    let second = events(&shown, "switchToProfile");
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0]["device"], other);
+    assert_eq!(
+        events(&shown, "setGlobalSettings")[0]["payload"]["profil_angeboten"],
+        json!([offer_mark(&first_device, PROFILE_EDITION), offer_mark(other, PROFILE_EDITION)])
+    );
+    // Without any key showing, the next device gets its offer after the pause.
+    let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-PlusXL-DE"), ed("VerseKit-StreamDeck-Mobile-DE")]);
+    plugin.fixed_now = Some(start);
+    plugin.poll(&mut verse);
+    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "XL", "deviceInfo": {"type": 13, "name": "Stream Deck + XL"}}), &mut verse);
+    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "IPAD", "deviceInfo": {"type": 3, "name": "Mobile"}}), &mut verse);
+    assert_eq!(events(&plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {}}}), &mut verse), "switchToProfile").len(), 1);
+    plugin.fixed_now = Some(start + OFFER_PAUSE / 2);
+    assert!(events(&plugin.poll(&mut verse), "switchToProfile").is_empty(), "still waiting");
+    plugin.fixed_now = Some(start + OFFER_PAUSE);
+    assert_eq!(events(&plugin.poll(&mut verse), "switchToProfile").len(), 1, "the pause is over");
+    assert!(events(&plugin.poll(&mut verse), "switchToProfile").is_empty(), "each device once");
+}
+
+/// A key of the plugin appearing on `device`.
+fn appear_on(context: &str, device: &str) -> Value {
+    json!({"event": "willAppear", "action": Action::Overlay.uuid(), "context": context, "device": device,
+           "payload": {"settings": {}, "controller": "Keypad", "coordinates": {"column": 0, "row": 0}}})
+}
+
+#[test]
 fn a_virtual_deck_gets_no_profile_and_no_hint() {
     // As the Stream Deck program reports the deck of a tool: kind 14, „MCP Deck“; beside it a real XL.
-    let mut plugin = Plugin::new("PLUGIN", vec!["VerseKit-StreamDeck-XL-DE".into()]);
+    let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-XL-DE")]);
     let mut verse = FakeVerse::new();
     plugin.poll(&mut verse);
     plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {}}}), &mut verse);
@@ -1141,7 +1204,13 @@ fn every_action_draws_in_both_languages_with_the_name_fitting() {
         for (i, action) in Action::ALL.iter().enumerate() {
             plugin.on_event(&appear(&format!("K{i}"), *action, json!({})), &mut verse);
             let look = plugin.look(&plugin.keys[&format!("K{i}")].clone());
-            assert!(crate::paint::lines_of(&look.label, true).is_some(), "{lang} {action:?}: {}", look.label);
+            // In one or two lines, as small as the hard minimum at the worst, never cut with „…“.
+            let (lines, size) = match &look.badge {
+                Some(_) => crate::paint::state_name(&look.label, crate::paint::style().font),
+                None => crate::paint::plain_name(&look.label, crate::paint::style().font),
+            };
+            let cut = lines.iter().any(|l| l.ends_with('…'));
+            assert!(!cut && size >= crate::paint::style().font_hard_min, "{lang} {action:?}: {} as {lines:?} at {size}", look.label);
             assert!(render::icon_known(look.icon), "{action:?}: {}", look.icon);
         }
     }
@@ -1184,8 +1253,7 @@ fn press_for(plugin: &mut Plugin, verse: &mut FakeVerse, context: &str, held: Du
 
 /// A plugin with the shipped iPad profiles and the iPad connected.
 fn ready_with_ipad() -> (Plugin, FakeVerse) {
-    let mut plugin =
-        Plugin::new("PLUGIN", vec!["VerseKit-StreamDeck-Mobile-DE".into(), "VerseKit-StreamDeck-Mobile-EN".into()]);
+    let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-Mobile-DE"), ed("VerseKit-StreamDeck-Mobile-EN")]);
     let mut verse = FakeVerse::new();
     plugin.poll(&mut verse);
     plugin.on_event(&json!({"event": "deviceDidConnect", "device": "D1", "deviceInfo": {"type": 3, "name": "iPad"}}), &mut verse);
@@ -1198,8 +1266,8 @@ fn ready_with_ipad() -> (Plugin, FakeVerse) {
 fn ipad_pages(plugin: &mut Plugin) {
     let de = ["", "Bergbau", "Bergung", "Dogfight", "Flug", "Zu Fuß", "Fahrzeug", "Emotes"];
     let en = ["VerseKit", "Mining", "Salvage", "Dogfight", "Flight", "On Foot", "Vehicle", "Emotes"];
-    plugin.pages.insert("VerseKit-StreamDeck-Mobile-DE".into(), de.iter().map(|s| (*s).to_string()).collect());
-    plugin.pages.insert("VerseKit-StreamDeck-Mobile-EN".into(), en.iter().map(|s| (*s).to_string()).collect());
+    plugin.pages.insert(ed("VerseKit-StreamDeck-Mobile-DE"), de.iter().map(|s| (*s).to_string()).collect());
+    plugin.pages.insert(ed("VerseKit-StreamDeck-Mobile-EN"), en.iter().map(|s| (*s).to_string()).collect());
 }
 
 fn wish(nr: u64) -> Value {
@@ -1215,7 +1283,7 @@ fn a_new_wish_of_verse_kit_switches_the_device_to_the_page_on_foot_once() {
     let switch = events(&out, "switchToProfile");
     assert_eq!(switch.len(), 1);
     assert_eq!(switch[0]["device"], "D1");
-    assert_eq!(switch[0]["payload"], json!({"profile": "profiles/VerseKit-StreamDeck-Mobile-DE", "page": 5}));
+    assert_eq!(switch[0]["payload"], json!({"profile": profile_name(&ed("VerseKit-StreamDeck-Mobile-DE")), "page": 5}));
     // Another field changes, the wish stays: no switch again.
     verse.set("overlay", json!(true));
     assert!(events(&plugin.poll(&mut verse), "switchToProfile").is_empty(), "never twice for one wish");
@@ -1223,7 +1291,7 @@ fn a_new_wish_of_verse_kit_switches_the_device_to_the_page_on_foot_once() {
     verse.set("sprache", json!("en"));
     verse.set(streamdeck::FIELD_DEVICE_PAGE, wish(2));
     let out = plugin.poll(&mut verse);
-    assert_eq!(events(&out, "switchToProfile")[0]["payload"], json!({"profile": "profiles/VerseKit-StreamDeck-Mobile-EN", "page": 5}));
+    assert_eq!(events(&out, "switchToProfile")[0]["payload"], json!({"profile": profile_name(&ed("VerseKit-StreamDeck-Mobile-EN")), "page": 5}));
 }
 
 #[test]
@@ -1245,12 +1313,90 @@ fn a_wish_switches_nothing_without_a_shipped_profile_or_without_its_page() {
     let (mut plugin, mut verse) = ready_with_ipad();
     verse.set(streamdeck::FIELD_DEVICE_PAGE, wish(1));
     assert!(events(&plugin.poll(&mut verse), "switchToProfile").is_empty(), "the page names are unknown");
-    plugin.pages.insert("VerseKit-StreamDeck-Mobile-DE".into(), vec!["Start".into(), "Flug".into()]);
+    plugin.pages.insert(ed("VerseKit-StreamDeck-Mobile-DE"), vec!["Start".into(), "Flug".into()]);
     verse.set(streamdeck::FIELD_DEVICE_PAGE, wish(2));
     assert!(events(&plugin.poll(&mut verse), "switchToProfile").is_empty(), "the profile has no page on foot");
     let (mut bare, mut verse) = ready();
     verse.set(streamdeck::FIELD_DEVICE_PAGE, wish(1));
     assert!(events(&bare.poll(&mut verse), "switchToProfile").is_empty(), "no device, no switch");
+}
+
+fn wish_for(nr: u64, page: streamdeck::DevicePage) -> Value {
+    streamdeck::device_page_value(Some((nr, page)))
+}
+
+/// The switches of `out` as (device, page).
+fn switched(out: &[Value]) -> Vec<(String, u64)> {
+    events(out, "switchToProfile")
+        .iter()
+        .map(|s| (s["device"].as_str().unwrap_or("").to_string(), s["payload"]["page"].as_u64().unwrap_or(u64::MAX)))
+        .collect()
+}
+
+/// The iPad on the page `page`, switched there by a page switch key of the plugin and seen.
+fn ipad_on_page(page: u64) -> (Plugin, FakeVerse) {
+    let (mut plugin, mut verse) = ready_with_ipad();
+    ipad_pages(&mut plugin);
+    plugin.on_event(&page_switch("S1", page), &mut verse);
+    plugin.on_event(&json!({"event": "keyDown", "context": "S1"}), &mut verse);
+    plugin.on_event(&appear("K1", Action::Overlay, json!({})), &mut verse);
+    (plugin, verse)
+}
+
+#[test]
+fn taking_a_seat_switches_to_its_page_and_leaving_goes_back_to_the_page_before() {
+    use streamdeck::DevicePage as P;
+    let (mut plugin, mut verse) = ipad_on_page(1);
+    verse.set(streamdeck::FIELD_DEVICE_PAGE, wish_for(1, P::Flight));
+    assert_eq!(switched(&plugin.poll(&mut verse)), [("D1".to_string(), 4)], "the page Flug");
+    plugin.on_event(&appear("K2", Action::Overlay, json!({})), &mut verse);
+    // A change of seats keeps the way back to the page before the first seat.
+    verse.set(streamdeck::FIELD_DEVICE_PAGE, wish_for(2, P::Vehicle));
+    assert_eq!(switched(&plugin.poll(&mut verse)), [("D1".to_string(), 6)], "the page Fahrzeug");
+    plugin.on_event(&appear("K3", Action::Overlay, json!({})), &mut verse);
+    verse.set(streamdeck::FIELD_DEVICE_PAGE, wish_for(3, P::Back));
+    assert_eq!(switched(&plugin.poll(&mut verse)), [("D1".to_string(), 1)], "back to Bergbau");
+    plugin.on_event(&appear("K4", Action::Overlay, json!({})), &mut verse);
+    // Without a page before (VerseKit started in the seat): the page on foot.
+    verse.set(streamdeck::FIELD_DEVICE_PAGE, wish_for(4, P::Back));
+    assert_eq!(switched(&plugin.poll(&mut verse)), [("D1".to_string(), 5)], "the page Zu Fuß");
+    // The turret page of a profile without one switches nothing.
+    verse.set(streamdeck::FIELD_DEVICE_PAGE, wish_for(5, P::Turret));
+    assert!(switched(&plugin.poll(&mut verse)).is_empty(), "the iPad pages here have no Geschütz");
+}
+
+#[test]
+fn a_wish_waits_while_a_key_is_held_and_a_page_chosen_by_hand_wins() {
+    use streamdeck::DevicePage as P;
+    let (mut plugin, mut verse) = ipad_on_page(1);
+    let start = Instant::now();
+    plugin.fixed_now = Some(start);
+    plugin.on_event(&appear("G1", Action::GameAction, json!({"aktion": "v_lights"})), &mut verse);
+    plugin.on_event(&json!({"event": "keyDown", "context": "G1"}), &mut verse);
+    verse.set(streamdeck::FIELD_DEVICE_PAGE, wish_for(1, P::Flight));
+    assert!(switched(&plugin.poll(&mut verse)).is_empty(), "never in the middle of a press");
+    assert!(plugin.busy(), "the wish waits");
+    assert!(switched(&plugin.tick(&mut verse)).is_empty(), "still held");
+    plugin.on_event(&json!({"event": "keyUp", "context": "G1"}), &mut verse);
+    assert_eq!(switched(&plugin.tick(&mut verse)), [("D1".to_string(), 4)], "switched once the key came up");
+    assert!(switched(&plugin.tick(&mut verse)).is_empty(), "once");
+    plugin.on_event(&appear("K2", Action::Overlay, json!({})), &mut verse);
+    // A page chosen by hand while a wish waits: the wish is dropped, the page of the player stays.
+    plugin.on_event(&json!({"event": "keyDown", "context": "G1"}), &mut verse);
+    verse.set(streamdeck::FIELD_DEVICE_PAGE, wish_for(2, P::Back));
+    plugin.poll(&mut verse);
+    plugin.on_event(&page_switch("S2", 2), &mut verse);
+    assert_eq!(switched(&plugin.on_event(&json!({"event": "keyDown", "context": "S2"}), &mut verse)), [("D1".to_string(), 2)]);
+    plugin.on_event(&json!({"event": "keyUp", "context": "G1"}), &mut verse);
+    assert!(switched(&plugin.tick(&mut verse)).is_empty(), "the wish was dropped");
+    // A key held too long: the wish is dropped, not carried out later.
+    plugin.on_event(&json!({"event": "keyDown", "context": "G1"}), &mut verse);
+    verse.set(streamdeck::FIELD_DEVICE_PAGE, wish_for(3, P::Flight));
+    plugin.poll(&mut verse);
+    plugin.fixed_now = Some(start + PAGE_WAIT_MOST + Duration::from_secs(1));
+    plugin.tick(&mut verse);
+    plugin.on_event(&json!({"event": "keyUp", "context": "G1"}), &mut verse);
+    assert!(switched(&plugin.tick(&mut verse)).is_empty(), "dropped after the longest wait");
 }
 
 #[test]
@@ -1265,8 +1411,14 @@ fn every_shipped_profile_has_a_page_on_foot_the_plugin_finds_by_its_name() {
         let bytes = std::fs::read(entry.path()).expect("profile");
         let pages = profile_pages(&bytes);
         assert!(pages.len() > 1, "{name}: {pages:?}");
-        let number = streamdeck::DevicePage::OnFoot.number_in(&pages);
-        assert!(number.is_some(), "{name} has no page on foot: {pages:?}");
+        for page in [
+            streamdeck::DevicePage::OnFoot,
+            streamdeck::DevicePage::Flight,
+            streamdeck::DevicePage::Turret,
+            streamdeck::DevicePage::Vehicle,
+        ] {
+            assert!(page.number_in(&pages).is_some(), "{name} has no page {}: {pages:?}", page.id());
+        }
         // As shipped: the same pages once the profile has UUIDs of its own.
         let shipped = crate::pack::with_own_uuids(&bytes).expect("shipped");
         assert_eq!(profile_pages(&shipped), pages, "{name}");
@@ -1286,7 +1438,7 @@ fn an_emote_tapped_goes_back_to_its_page_and_held_stays() {
     let switch = events(&tap, "switchToProfile");
     assert_eq!(switch.len(), 1, "a tap goes back");
     assert_eq!(switch[0]["device"], "D1");
-    assert_eq!(switch[0]["payload"]["profile"], "profiles/VerseKit-StreamDeck-Mobile-DE");
+    assert_eq!(switch[0]["payload"]["profile"], profile_name(&ed("VerseKit-StreamDeck-Mobile-DE")));
     assert_eq!(switch[0]["payload"]["page"], 5);
     let hold = press_for(&mut plugin, &mut verse, "E1", EMOTE_TAP + Duration::from_millis(50));
     assert!(events(&hold, "switchToProfile").is_empty(), "a hold stays");
@@ -1333,6 +1485,344 @@ fn an_emote_goes_back_only_on_its_own_device_and_an_unlinked_profile_is_asked_on
     assert_eq!(game_commands(&verse).len(), commands_before + 2, "the emote went to the game");
     verse.set(streamdeck::FIELD_DEVICE_PAGE, wish(2));
     assert!(events(&plugin.poll(&mut verse), "switchToProfile").is_empty(), "no wish goes there either");
+}
+
+/// A page switch key of the shipped iPad profile, as the profiles of the plugin carry it.
+fn page_switch(context: &str, page: u64) -> Value {
+    appear(
+        context,
+        Action::PageSwitch,
+        json!({"seite_nr": page, "profil": "VerseKit-StreamDeck-Mobile-DE", "name": "Bergbau", "symbol": "pickaxe", "farbe": "gruen"}),
+    )
+}
+
+#[test]
+fn a_page_switch_key_switches_its_device_to_its_page_also_without_verse_kit() {
+    let (mut plugin, mut verse) = ready_with_ipad();
+    plugin.on_event(&page_switch("S1", 4), &mut verse);
+    let out = plugin.on_event(&json!({"event": "keyDown", "context": "S1"}), &mut verse);
+    let switch = events(&out, "switchToProfile");
+    assert_eq!(switch.len(), 1);
+    assert_eq!(switch[0]["device"], "D1");
+    // The profile of the edition the plugin brings, the page counted from 0.
+    assert_eq!(switch[0]["payload"], json!({"profile": profile_name(&ed("VerseKit-StreamDeck-Mobile-DE")), "page": 4}));
+    assert!(without(&verse.commands).is_empty(), "nothing goes to VerseKit");
+    // Without VerseKit, too.
+    verse.away = true;
+    plugin.poll(&mut verse);
+    let out = plugin.on_event(&json!({"event": "keyDown", "context": "S1"}), &mut verse);
+    assert_eq!(events(&out, "switchToProfile").len(), 1, "a page switch needs no VerseKit");
+    assert!(events(&out, "showAlert").is_empty());
+    // Its name, symbol and colour come from the profile, and the key draws without a warning offline.
+    let look = plugin.look_of("S1").expect("key");
+    assert_eq!((look.label.as_str(), look.icon, look.colour, look.badge), ("Bergbau", "pickaxe", Some("gruen"), None));
+    // The key of the page it stands on (`aktiv` in the profile) carries the bar of the page shown: another picture.
+    let mut here = json!({"seite_nr": 4, "profil": "VerseKit-StreamDeck-Mobile-DE", "name": "Bergbau", "symbol": "pickaxe", "farbe": "gruen"});
+    here["aktiv"] = json!(true);
+    let marked = picture_in(&plugin.on_event(&appear("S9", Action::PageSwitch, here), &mut verse));
+    let plain = picture_in(&plugin.on_event(&page_switch("S8", 4), &mut verse));
+    assert_ne!(marked, plain, "the bar shows");
+    // A key that names no page or no profile of the plugin gives a warning and switches nothing.
+    for (context, settings) in [("S2", json!({"profil": "VerseKit-StreamDeck-Mobile-DE"})), ("S3", json!({"seite_nr": 2, "profil": "Fremd"}))] {
+        plugin.on_event(&appear(context, Action::PageSwitch, settings), &mut verse);
+        let out = plugin.on_event(&json!({"event": "keyDown", "context": context}), &mut verse);
+        assert!(events(&out, "switchToProfile").is_empty(), "{context}");
+        assert_eq!(events(&out, "showAlert").len(), 1, "{context}");
+    }
+}
+
+#[test]
+fn a_page_switch_on_a_profile_not_linked_to_the_plugin_says_so_and_only_a_key_pressed_tries_again() {
+    let (mut plugin, mut verse) = ready_with_ipad();
+    ipad_pages(&mut plugin);
+    plugin.on_event(&page_switch("S1", 4), &mut verse);
+    let start = Instant::now();
+    plugin.fixed_now = Some(start);
+    plugin.on_event(&json!({"event": "keyDown", "context": "S1"}), &mut verse);
+    // No key of the plugin appears on the page: the Stream Deck program does not link the profile.
+    plugin.fixed_now = Some(start + SWITCH_WAIT + Duration::from_millis(10));
+    let out = plugin.tick(&mut verse);
+    assert_eq!(plugin.unlinked, ["D1"]);
+    assert!(events(&out, "setImage").iter().any(|m| m["context"] == "S1"), "the page switch key is drawn anew");
+    let look = plugin.look_of("S1").expect("key");
+    assert_eq!(look.icon_tone, Tone::Warning);
+    assert_eq!(look.badge.map(|b| (b.word, b.tone)), Some((language::t_in(Lang::De, "sd_z_nicht_verbunden"), Tone::Warning)));
+    // No wish of VerseKit goes there while it stands unlinked.
+    verse.set(streamdeck::FIELD_DEVICE_PAGE, wish(2));
+    assert!(events(&plugin.poll(&mut verse), "switchToProfile").is_empty(), "no automatic switch");
+    // A key pressed by hand tries again: one slow switch does not stop every further one.
+    let later = start + SWITCH_WAIT * 3;
+    plugin.fixed_now = Some(later);
+    let again = plugin.on_event(&json!({"event": "keyDown", "context": "S1"}), &mut verse);
+    assert_eq!(events(&again, "switchToProfile").len(), 1, "the press switches");
+    assert!(events(&again, "showAlert").is_empty());
+    // A key of the plugin appears on the page: linked after all, the automatic switches go there again.
+    plugin.on_event(&page_switch("S5", 4), &mut verse);
+    assert!(plugin.unlinked.is_empty(), "linked again");
+    verse.set(streamdeck::FIELD_DEVICE_PAGE, wish(3));
+    assert_eq!(events(&plugin.poll(&mut verse), "switchToProfile").len(), 1, "a wish goes there again");
+}
+
+/// The keys of one shipped profile: (page number, place, UUID of the action, settings).
+fn keys_of_profile(bytes: &[u8]) -> Vec<(usize, String, String, Value)> {
+    let entries = versekit_core::zip::entries(bytes).expect("zip");
+    let read = |name: &str| -> Value {
+        let entry = entries.iter().find(|e| e.name == name).expect(name);
+        serde_json::from_slice(&versekit_core::zip::read(bytes, entry).expect("read")).expect("json")
+    };
+    let top = entries.iter().find(|e| e.name.split('/').count() == 2 && e.name.ends_with("/manifest.json")).expect("top");
+    let root = top.name.trim_end_matches("manifest.json").to_string();
+    let pages: Vec<String> = read(&top.name)["Pages"]["Pages"].as_array().expect("pages").iter().filter_map(|p| p.as_str().map(str::to_uppercase)).collect();
+    let mut out = Vec::new();
+    for (number, page) in pages.iter().enumerate() {
+        let manifest = read(&format!("{root}Profiles/{page}/manifest.json"));
+        for controller in manifest["Controllers"].as_array().into_iter().flatten() {
+            for (place, key) in controller["Actions"].as_object().into_iter().flatten() {
+                out.push((number, place.clone(), key["UUID"].as_str().unwrap_or("").to_string(), key["Settings"].clone()));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_profiles_of_the_plugin_switch_pages_with_keys_of_the_plugin_that_point_into_themselves() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    let (mut switches, mut marked) = (0, 0);
+    for entry in std::fs::read_dir(&folder).expect("profiles").flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".streamDeckProfile") else { continue };
+        let bytes = std::fs::read(entry.path()).expect("profile");
+        let names = profile_pages(&bytes);
+        let pages = names.len();
+        let mut marked_pages = std::collections::BTreeSet::new();
+        for (page, place, uuid, settings) in keys_of_profile(&bytes) {
+            // The Elgato keys that switch pages draw a picture of their own; in the profiles of the plugin none is left
+            // but the way back to a profile of the player, which the plugin cannot reach.
+            match uuid.as_str() {
+                "com.elgato.streamdeck.page.next" | "com.elgato.streamdeck.page.previous" => {
+                    panic!("{stem} page {page} {place}: {uuid} instead of the page switch of the plugin")
+                }
+                "com.elgato.streamdeck.profile.rotate" => {
+                    assert_eq!(settings["ProfileUUID"].as_str().unwrap_or(""), "", "{stem} page {page} {place}: a page switch of Elgato inside the profile")
+                }
+                _ => {}
+            }
+            if uuid == Action::PageSwitch.uuid() {
+                switches += 1;
+                let target = settings["seite_nr"].as_u64().expect("seite_nr") as usize;
+                assert!(target < pages, "{stem} page {page} {place}: page {target} of {pages}");
+                // The key marked as the page shown leads to the page it stands on, or it is the place shown of Mini and Neo,
+                // which leads to the choice of the pages.
+                if settings["aktiv"] == true {
+                    marked += 1;
+                    marked_pages.insert(page);
+                    let choice = names[target].starts_with("Seiten") || names[target].starts_with("Pages");
+                    assert!(target == page || choice, "{stem} page {page} {place}: marked, but leads to page {target} ({})", names[target]);
+                }
+                assert_eq!(settings["profil"], stem, "{stem} page {page} {place}");
+                assert!(settings["name"].as_str().is_some_and(|n| !n.trim().is_empty()), "{stem} page {page} {place}: no name");
+                let icon = settings["symbol"].as_str().unwrap_or("");
+                assert!(crate::render::known_icon(icon).is_some(), "{stem} page {page} {place}: symbol {icon}");
+            }
+        }
+        // Every page shows where the deck stands: the plate of the navigation row, or the place shown of Mini and Neo.
+        let unmarked: Vec<usize> = (0..pages).filter(|p| !marked_pages.contains(p)).collect();
+        assert!(unmarked.is_empty(), "{stem}: pages without a mark {unmarked:?} of {names:?}");
+    }
+    assert!(switches > 100, "page switch keys were found: {switches}");
+    assert!(marked >= 60, "keys of the page shown were marked: {marked}");
+}
+
+#[test]
+fn every_value_shown_from_the_factory_stands_whole_on_a_key_and_a_dial_in_both_languages() {
+    // The values on the keys and dials of the shipped profiles, the suggested ones and those of the lists of the pages.
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    let mut keys: Vec<String> = streamdeck::SUGGESTED_KEYS.iter().chain(streamdeck::SUGGESTED_DIAL).map(|k| k.to_string()).collect();
+    keys.extend(streamdeck::PAGE_DIAL_VALUES.iter().flat_map(|(_, values)| values.iter().map(|k| k.to_string())));
+    for entry in std::fs::read_dir(&folder).expect("profiles").flatten() {
+        let bytes = std::fs::read(entry.path()).expect("profile");
+        for (_, _, uuid, settings) in keys_of_profile(&bytes) {
+            if uuid == Action::Telemetry.uuid() {
+                keys.extend(named_values(&settings));
+            }
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    assert!(keys.len() >= 25, "{keys:?}");
+    let mut cut = Vec::new();
+    for entry in keys.iter().filter_map(|k| catalog::entry(k)) {
+        for lang in [Lang::De, Lang::En] {
+            let name = entry.short_name_in(lang);
+            if !crate::paint::name_fits(&name) {
+                cut.push(format!("{} {lang:?}: {name}", entry.key));
+            }
+        }
+    }
+    assert!(cut.is_empty(), "names cut with „…“ (give them a short name tm_k_<key>): {cut:#?}");
+}
+
+/// The state of VerseKit with the one value `key` of the telemetry at `reading`, as VerseKit writes it.
+fn telemetry_at(key: &str, reading: versekit_core::telemetry::catalog::Reading) -> Value {
+    let entry = catalog::entry(key).expect("value");
+    let limits = versekit_core::telemetry::warnings::Limits::default();
+    json!({key: streamdeck::telemetry_field(entry, &reading, Lang::De, &limits)})
+}
+
+#[test]
+fn a_telemetry_key_shows_the_level_of_a_supply_and_the_scale_of_a_range_as_the_dial_does() {
+    use crate::render::Bar;
+    use versekit_core::telemetry::catalog::Reading;
+    let (mut plugin, mut verse) = ready();
+    plugin.on_event(&appear("H", Action::Telemetry, json!({"wert": "gesundheit"})), &mut verse);
+    plugin.on_event(&appear("K", Action::Telemetry, json!({"wert": "koerpertemperatur"})), &mut verse);
+    let bar = |plugin: &Plugin, context: &str| plugin.telemetry_key_bar(&plugin.keys[context].clone());
+    assert_eq!(bar(&plugin, "H"), None, "without telemetry no bar");
+    for (share, level) in [(0.9, None), (0.45, Some("gelb")), (0.22, Some("orange")), (0.08, Some("rot"))] {
+        verse.set(streamdeck::FIELD_TELEMETRY, telemetry_at("gesundheit", Reading::Number(share)));
+        plugin.poll(&mut verse);
+        assert_eq!(bar(&plugin, "H"), Some(Bar::Fill { percent: (share * 100.0).round() as u8, colour: level }), "{share}");
+    }
+    verse.set(streamdeck::FIELD_TELEMETRY, telemetry_at("koerpertemperatur", Reading::Number(40.5)));
+    plugin.poll(&mut verse);
+    assert!(matches!(bar(&plugin, "K"), Some(Bar::Scale { at, .. }) if at > 80), "{:?}", bar(&plugin, "K"));
+    // The picture: the bar and the value of 8 % in red, also where every key takes one white.
+    verse.set(streamdeck::FIELD_TELEMETRY, telemetry_at("gesundheit", Reading::Number(0.08)));
+    plugin.poll(&mut verse);
+    let red = crate::paint::style().colour("rot");
+    for scheme in [crate::paint::Scheme::Categories, crate::paint::Scheme::One(versekit_core::theme::Color { r: 255, g: 255, b: 255 })] {
+        let key = plugin.keys["H"].clone();
+        let look = plugin.look(&key);
+        let colours = crate::paint::KeyColours::of(&scheme, &key.settings);
+        let png = crate::paint::png_gauged(&look, Action::Telemetry, &colours, false, bar(&plugin, "H").as_ref());
+        let picture = image::load_from_memory(&png).expect("png").to_rgba8();
+        let (left, _, y, _) = crate::paint::KEY_BAR;
+        let at = picture.get_pixel(left as u32 + 3, y as u32);
+        assert_eq!((at[0], at[1], at[2]), (red.r, red.g, red.b), "{scheme:?}: the filled part of the bar");
+        let reds = picture.pixels().filter(|p| (p[0], p[1], p[2]) == (red.r, red.g, red.b)).count();
+        assert!(reds > 40, "{scheme:?}: the value written in red besides the bar: {reds}");
+    }
+}
+
+/// The numbers of the pages of a profile file that hold keys or dials "Telemetriewert".
+fn telemetry_pages(bytes: &[u8]) -> Vec<usize> {
+    let mut pages: Vec<usize> =
+        keys_of_profile(bytes).into_iter().filter(|(_, _, uuid, _)| *uuid == Action::Telemetry.uuid()).map(|(p, ..)| p).collect();
+    pages.dedup();
+    pages
+}
+
+/// The values of the catalogue a key "Telemetriewert" of a profile names: the one of a key, the list of a dial.
+fn named_values(settings: &Value) -> Vec<String> {
+    match settings.get(streamdeck::SETTING_VALUES).and_then(Value::as_array) {
+        Some(list) => list.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect(),
+        None => vec![settings[streamdeck::SETTING_VALUE].as_str().unwrap_or("").to_string()],
+    }
+}
+
+#[test]
+fn every_profile_of_the_plugin_has_a_telemetry_page_of_values_of_the_catalogue_reached_from_info_and_back() {
+    use versekit_core::telemetry::catalog::Group;
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    let mut profiles = 0;
+    for entry in std::fs::read_dir(&folder).expect("profiles").flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(stem) = name.strip_suffix(".streamDeckProfile") else { continue };
+        let bytes = std::fs::read(entry.path()).expect("profile");
+        let names = profile_pages(&bytes);
+        let pages = telemetry_pages(&bytes);
+        assert!(!pages.is_empty(), "{stem}: no telemetry page in {names:?}");
+        for page in &pages {
+            let name = &names[*page];
+            assert!(name.starts_with("Telemetrie") || name.starts_with("Telemetry"), "{stem}: telemetry keys on {name}");
+        }
+        let keys = keys_of_profile(&bytes);
+        let telemetry = Action::Telemetry.uuid();
+        let mut groups = Vec::new();
+        for (page, place, uuid, settings) in &keys {
+            if *uuid != telemetry {
+                continue;
+            }
+            let values = named_values(settings);
+            assert!(!values.is_empty(), "{stem} {} {place}: no value", names[*page]);
+            for key in values {
+                let entry = catalog::entry(&key)
+                    .unwrap_or_else(|| panic!("{stem} {} {place}: {key:?} is no value of the catalogue", names[*page]));
+                groups.push(entry.group);
+            }
+        }
+        for page in &pages {
+            let on_page = keys.iter().filter(|(p, _, u, _)| p == page && *u == telemetry).count();
+            assert!(on_page >= 3, "{stem} {}: {on_page} telemetry keys", names[*page]);
+        }
+        // Player and vitals, ship, flight.
+        for group in [Group::Vitals, Group::Ship, Group::Flight] {
+            assert!(groups.contains(&group), "{stem}: no value of {group:?}");
+        }
+        // Only a key on the page Info leads to the telemetry page, and the telemetry page leads back to Info.
+        let switches: Vec<(usize, u64)> = keys
+            .iter()
+            .filter(|(_, _, u, _)| *u == Action::PageSwitch.uuid())
+            .map(|(p, _, _, s)| (*p, s["seite_nr"].as_u64().unwrap_or(u64::MAX)))
+            .collect();
+        let is_info = |page: usize| names[page].starts_with("Info");
+        let into: Vec<usize> = switches.iter().filter(|(p, t)| !pages.contains(p) && pages.contains(&(*t as usize))).map(|(p, _)| *p).collect();
+        assert!(!into.is_empty(), "{stem}: no key leads to {}", names[pages[0]]);
+        assert!(into.iter().all(|p| is_info(*p)), "{stem}: keys to the telemetry page on {:?}", into.iter().map(|p| &names[*p]).collect::<Vec<_>>());
+        for page in &pages {
+            let back = switches.iter().any(|(p, t)| p == page && is_info(*t as usize));
+            assert!(back, "{stem} {}: no way back to Info", names[*page]);
+        }
+        profiles += 1;
+    }
+    assert_eq!(profiles, 12, "six devices in two languages");
+}
+
+#[test]
+fn without_telemetry_every_key_of_the_telemetry_page_says_so() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../streamdeck-plugin/profiles/VerseKit-StreamDeck-PlusXL-DE.streamDeckProfile");
+    let bytes = std::fs::read(path).expect("profile");
+    let (mut plugin, mut verse) = ready();
+    let mut seen = 0;
+    for (n, (_, _, uuid, settings)) in keys_of_profile(&bytes).into_iter().enumerate() {
+        if uuid != Action::Telemetry.uuid() || settings.get(streamdeck::SETTING_VALUES).is_some() {
+            continue;
+        }
+        let context = format!("T{n}");
+        plugin.on_event(&appear(&context, Action::Telemetry, settings), &mut verse);
+        let look = plugin.look(&plugin.keys[&context].clone());
+        assert_eq!(look.badge.expect("badge").word, "ohne Daten", "{}", look.label);
+        seen += 1;
+    }
+    assert!(seen >= 24, "keys of the telemetry page: {seen}");
+}
+
+#[test]
+fn the_page_of_a_seat_is_never_a_telemetry_page() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    for entry in std::fs::read_dir(&folder).expect("profiles").flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let bytes = std::fs::read(entry.path()).expect("profile");
+        let names = profile_pages(&bytes);
+        let pages = telemetry_pages(&bytes);
+        assert!(!pages.is_empty(), "{name}");
+        for page in streamdeck::DevicePage::ALL {
+            // No telemetry page carries the name of a page the plugin switches to by itself, so none is ever taken for one.
+            for telemetry in &pages {
+                let named = page.names().iter().any(|n| names[*telemetry].trim().starts_with(n));
+                assert!(!named, "{name}: {} as {page:?}", names[*telemetry]);
+            }
+            if let Some(found) = page.number_in(&names) {
+                assert!(!pages.contains(&found), "{name}: {page:?} switches to {}", names[found]);
+            }
+        }
+        // Nor does a dial there turn through the list of a page of work.
+        for telemetry in &pages {
+            assert_eq!(streamdeck::page_dial_values(&names[*telemetry]), None, "{name}: {}", names[*telemetry]);
+        }
+    }
 }
 
 #[test]
@@ -1386,13 +1876,18 @@ fn appear_at(context: &str, device: &str, settings: Value, column: u64, row: u64
 
 #[test]
 fn a_new_edition_of_the_profiles_is_offered_once_more_to_a_device_that_had_the_old_one() {
+    // Edition 4 is shipped: edition 2 made the page switch keys of the profiles keys of the plugin, edition 3 added the
+    // page of telemetry values, edition 4 offers it once more to the devices whose offer of edition 3 was dropped
+    // while the Stream Deck program installed the profile of another device. The plugin cannot add a page to an
+    // installed profile. A new edition is a decision of the maintainer.
+    assert_eq!(PROFILE_EDITION, 4, "a new edition is a decision of the maintainer");
     // The first edition keeps the names and the marks from before editions: nothing is offered twice.
-    assert_eq!(PROFILE_EDITION, 1, "a new edition is a decision of the maintainer; until then the names stay");
     assert_eq!(shipped_profile("VerseKit-StreamDeck-MK2", Lang::En, 1), "VerseKit-StreamDeck-MK2-EN");
     assert_eq!(offer_mark("IPAD", 1), "IPAD");
     let had_one = json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {"profil_angeboten": ["IPAD"]}}});
     let connect = json!({"event": "deviceDidConnect", "device": "IPAD", "deviceInfo": {"type": 3, "name": "iPad"}});
     let mut plugin = Plugin::new("PLUGIN", vec!["VerseKit-StreamDeck-Mobile-DE".into()]);
+    plugin.edition = 1;
     let mut verse = FakeVerse::new();
     plugin.poll(&mut verse);
     plugin.on_event(&connect, &mut verse);
@@ -1408,6 +1903,17 @@ fn a_new_edition_of_the_profiles_is_offered_once_more_to_a_device_that_had_the_o
     assert_eq!(switch[0]["payload"]["profile"], "profiles/VerseKit-StreamDeck-Mobile-DE-2");
     assert_eq!(events(&out, "setGlobalSettings")[0]["payload"]["profil_angeboten"], json!(["IPAD", "IPAD#2"]));
     assert!(events(&plugin.on_event(&connect, &mut verse), "switchToProfile").is_empty(), "once only");
+    // Edition 3: offered once more to the device that had edition 2.
+    let had_two = json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {"profil_angeboten": ["IPAD", "IPAD#2"]}}});
+    let mut plugin = Plugin::new("PLUGIN", vec!["VerseKit-StreamDeck-Mobile-DE-3".into()]);
+    plugin.edition = 3;
+    plugin.poll(&mut verse);
+    plugin.on_event(&connect, &mut verse);
+    let out = plugin.on_event(&had_two, &mut verse);
+    let switch = events(&out, "switchToProfile");
+    assert_eq!(switch.len(), 1);
+    assert_eq!(switch[0]["payload"]["profile"], "profiles/VerseKit-StreamDeck-Mobile-DE-3");
+    assert_eq!(events(&out, "setGlobalSettings")[0]["payload"]["profil_angeboten"], json!(["IPAD", "IPAD#2", "IPAD#3"]));
 }
 
 #[test]
@@ -1558,10 +2064,9 @@ fn last_reported(verse: &FakeVerse) -> Vec<String> {
 
 #[test]
 fn the_game_actions_of_every_page_of_the_shipped_profile_are_reported_not_only_the_shown_keys() {
-    let mut plugin =
-        Plugin::new("PLUGIN", vec!["VerseKit-StreamDeck-Mobile-DE".into(), "VerseKit-StreamDeck-Mobile-EN".into()]);
-    plugin.profile_actions.insert("VerseKit-StreamDeck-Mobile-DE".into(), vec!["v_target_under_reticle".into(), "v_lights".into()]);
-    plugin.profile_actions.insert("VerseKit-StreamDeck-Mobile-EN".into(), vec!["v_english_only".into()]);
+    let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-Mobile-DE"), ed("VerseKit-StreamDeck-Mobile-EN")]);
+    plugin.profile_actions.insert(ed("VerseKit-StreamDeck-Mobile-DE"), vec!["v_target_under_reticle".into(), "v_lights".into()]);
+    plugin.profile_actions.insert(ed("VerseKit-StreamDeck-Mobile-EN"), vec!["v_english_only".into()]);
     let mut verse = FakeVerse::new();
     plugin.poll(&mut verse);
     plugin.on_event(&json!({"event": "deviceDidConnect", "device": "D1", "deviceInfo": {"type": 3, "name": "iPad"}}), &mut verse);
@@ -1579,18 +2084,18 @@ fn the_game_actions_of_every_page_of_the_shipped_profile_are_reported_not_only_t
 #[test]
 fn without_a_device_of_a_shipped_profile_only_the_shown_keys_count() {
     let (mut plugin, mut verse) = ready();
-    plugin.profile_actions.insert("VerseKit-StreamDeck-Mobile-DE".into(), vec!["v_target_under_reticle".into()]);
+    plugin.profile_actions.insert(ed("VerseKit-StreamDeck-Mobile-DE"), vec!["v_target_under_reticle".into()]);
     plugin.on_event(&appear("K1", Action::GameAction, json!({"aktion": "v_lights"})), &mut verse);
     assert_eq!(last_reported(&verse), vec!["v_lights"]);
 }
 
 #[test]
 fn the_report_of_the_game_actions_always_fits_into_one_command() {
-    let mut plugin = Plugin::new("PLUGIN", vec!["VerseKit-StreamDeck-Mobile-DE".into()]);
+    let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-Mobile-DE")]);
     // More actions than a report may name, each with a name of the longest form.
     let long: Vec<String> =
         (0..streamdeck::MAX_REPORTED_ACTIONS + 40).map(|n| format!("v_{n:04}_{}", "x".repeat(89))).collect();
-    plugin.profile_actions.insert("VerseKit-StreamDeck-Mobile-DE".into(), long);
+    plugin.profile_actions.insert(ed("VerseKit-StreamDeck-Mobile-DE"), long);
     let mut verse = FakeVerse::new();
     plugin.poll(&mut verse);
     plugin.on_event(&json!({"event": "deviceDidConnect", "device": "D1", "deviceInfo": {"type": 3, "name": "iPad"}}), &mut verse);
@@ -1763,7 +2268,7 @@ fn the_plugin_tells_verse_kit_its_version_whenever_verse_kit_answers_anew() {
 }
 
 #[test]
-fn the_name_of_a_key_with_a_state_stands_in_one_line_of_18_pixels() {
+fn the_name_of_a_key_with_a_state_stands_at_18_pixels_or_more_in_one_or_two_lines_without_a_cut() {
     let mut problems = Vec::new();
     for lang in ["de", "en"] {
         let (mut plugin, mut verse) = ready();
@@ -1776,13 +2281,13 @@ fn the_name_of_a_key_with_a_state_stands_in_one_line_of_18_pixels() {
             if look.badge.is_none() {
                 continue;
             }
-            let size = crate::paint::lines_of(&look.label, false).map(|(_, s)| s);
-            if size != Some(crate::paint::style().font) {
-                problems.push(format!("{lang} {action:?} „{}“: {size:?}", look.label));
+            let (lines, size) = crate::paint::state_name(&look.label, crate::paint::style().font);
+            if size < crate::paint::style().font_min || lines.iter().any(|l| l.ends_with('…')) {
+                problems.push(format!("{lang} {action:?} „{}“: {lines:?} at {size}", look.label));
             }
         }
     }
-    assert!(problems.is_empty(), "names of keys with a state too long for one line of 18 pixels:\n{}", problems.join("\n"));
+    assert!(problems.is_empty(), "names of keys with a state that stand smaller than 18 pixels or cut:\n{}", problems.join("\n"));
 }
 
 #[test]
@@ -1822,4 +2327,369 @@ fn durations_read_as_hours_minutes_or_seconds() {
     assert_eq!(duration(45), "45 s");
     assert_eq!(duration(61), "2 min");
     assert_eq!(duration(3725), "1:02 h");
+}
+
+fn telemetry(values: &[(&str, &str, Option<f64>)]) -> Value {
+    let map: serde_json::Map<String, Value> =
+        values.iter().map(|(k, v, s)| (k.to_string(), json!({"wert": v, "kurz": v, "anteil": s}))).collect();
+    Value::Object(map)
+}
+
+#[test]
+fn a_telemetry_key_shows_the_value_the_player_chose_and_nothing_made_up_without_it() {
+    let (mut plugin, mut verse) = ready();
+    plugin.on_event(&appear("T1", Action::Telemetry, json!({"wert": "durst"})), &mut verse);
+    plugin.on_event(&appear("T2", Action::Telemetry, json!({})), &mut verse);
+    let look = plugin.look(&plugin.keys["T1"].clone());
+    assert_eq!(look.label, "Durst");
+    assert_eq!(look.icon, "glass-water");
+    assert_eq!(look.badge.expect("badge").word, "ohne Daten", "no telemetry, no value");
+    verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&[("durst", "64 %", Some(0.64)), ("gesundheit", "97 %", Some(0.97))]));
+    plugin.poll(&mut verse);
+    assert_eq!(plugin.look(&plugin.keys["T1"].clone()).badge.expect("badge").word, "64 %");
+    // Without a choice the key shows the first suggested value.
+    let first = plugin.look(&plugin.keys["T2"].clone());
+    assert_eq!((first.label.as_str(), first.badge.expect("badge").word.as_str()), ("Gesundheit", "97 %"));
+    let before = verse.commands.len();
+    let pressed = plugin.on_event(&json!({"event": "keyDown", "context": "T1"}), &mut verse);
+    plugin.on_event(&json!({"event": "keyUp", "context": "T1"}), &mut verse);
+    assert_eq!(verse.commands.len(), before);
+    assert!(events(&pressed, "showAlert").is_empty());
+}
+
+#[test]
+fn a_telemetry_dial_turns_through_the_list_of_the_player_and_keeps_its_place() {
+    let (mut plugin, mut verse) = ready();
+    let settings = json!({"werte": ["tempo", "konto", "gibt_es_nicht", "tempo"]});
+    plugin.on_event(&json!({"event": "willAppear", "action": Action::Telemetry.uuid(), "context": "R1", "device": "D1",
+                            "payload": {"settings": settings, "controller": "Encoder"}}), &mut verse);
+    verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&[("tempo", "123 m/s", None), ("konto", "1,3M", None)]));
+    plugin.poll(&mut verse);
+    let look = plugin.telemetry_dial_look(&plugin.keys["R1"].clone());
+    assert_eq!((look.label.as_str(), look.value.as_str(), look.line.as_str()), ("Tempo", "123 m/s", "1/2"));
+    for (ticks, label) in [(1, "Kontostand"), (1, "Tempo"), (-1, "Kontostand"), (-3, "Tempo")] {
+        let out = plugin.on_event(&json!({"event": "dialRotate", "context": "R1", "payload": {"ticks": ticks}}), &mut verse);
+        assert_eq!(events(&out, "setSettings").len(), 1, "the place is kept in the settings");
+        assert_eq!(plugin.telemetry_dial_look(&plugin.keys["R1"].clone()).label, label, "after {ticks}");
+    }
+    let before = verse.commands.len();
+    plugin.on_event(&json!({"event": "dialDown", "context": "R1"}), &mut verse);
+    plugin.on_event(&json!({"event": "dialUp", "context": "R1"}), &mut verse);
+    assert_eq!(verse.commands.len(), before, "a press does nothing");
+    // A share draws its bar instead of the line.
+    verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&[("tempo", "50 %", Some(0.5))]));
+    plugin.poll(&mut verse);
+    assert_eq!(
+        plugin.telemetry_dial_look(&plugin.keys["R1"].clone()).share,
+        Some(crate::render::Bar::Fill { percent: 50, colour: None })
+    );
+    // A supply low on its threshold fills in the colour of its level; a value with a good middle shows its scale.
+    let mut low = telemetry(&[("tempo", "15 %", Some(0.15))]);
+    low["tempo"]["stufe"] = json!("orange");
+    verse.set(streamdeck::FIELD_TELEMETRY, low);
+    plugin.poll(&mut verse);
+    assert_eq!(
+        plugin.telemetry_dial_look(&plugin.keys["R1"].clone()).share,
+        Some(crate::render::Bar::Fill { percent: 15, colour: Some("orange") })
+    );
+    let mut scale = telemetry(&[("tempo", "1,00 atm", None)]);
+    scale["tempo"]["skala"] = json!({"stelle": 0.5, "stufen": [[0.0, "rot"], [0.5, "gruen"], [1.0, "rot"]]});
+    verse.set(streamdeck::FIELD_TELEMETRY, scale);
+    plugin.poll(&mut verse);
+    assert_eq!(
+        plugin.telemetry_dial_look(&plugin.keys["R1"].clone()).share,
+        Some(crate::render::Bar::Scale { at: 50, stops: vec![(0, "rot"), (50, "gruen"), (100, "rot")] })
+    );
+    // A heading shows its degrees large and its direction below them.
+    let mut heading = telemetry(&[("tempo", "332° NW", None)]);
+    heading["tempo"]["richtung"] = json!("NW");
+    verse.set(streamdeck::FIELD_TELEMETRY, heading);
+    plugin.poll(&mut verse);
+    let look = plugin.telemetry_dial_look(&plugin.keys["R1"].clone());
+    assert_eq!((look.value.as_str(), look.line.as_str()), ("332°", "NW"));
+    // Without a list of its own the dial takes the suggested one.
+    assert_eq!(streamdeck::dial_values(&json!({})), streamdeck::SUGGESTED_DIAL.to_vec());
+}
+
+/// The settings of every game action dial of the shipped profiles, all pages.
+fn shipped_dials() -> Vec<(String, Value)> {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    let mut dials = Vec::new();
+    for entry in std::fs::read_dir(&folder).expect("profiles").flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let bytes = std::fs::read(entry.path()).expect("profile");
+        let Ok(entries) = versekit_core::zip::entries(&bytes) else { continue };
+        for file in &entries {
+            if !file.name.to_ascii_lowercase().ends_with("/manifest.json") {
+                continue;
+            }
+            let Some(page) = versekit_core::zip::read(&bytes, file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
+                continue;
+            };
+            for controller in page["Controllers"].as_array().into_iter().flatten().filter(|c| c["Type"] == "Encoder") {
+                for action in controller["Actions"].as_object().into_iter().flat_map(|m| m.values()) {
+                    if action["UUID"] == Action::GameAction.uuid() {
+                        dials.push((format!("{name} {}", page["Name"]), action["Settings"].clone()));
+                    }
+                }
+            }
+        }
+    }
+    dials
+}
+
+/// The picture of a game action dial with these settings in this plugin, drawn as a new dial each time (a dial gets
+/// only so many pictures a second).
+fn dial_picture(plugin: &mut Plugin, verse: &mut FakeVerse, settings: Value) -> String {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let context = format!("RX{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let out = plugin.on_event(&dial(&context, settings), verse);
+    let picture = events(&out, "setFeedback").last().map(|e| e["payload"][crate::pack::DIAL_PICTURE].to_string());
+    plugin.on_event(&json!({"event": "willDisappear", "context": context}), verse);
+    picture.expect("a picture")
+}
+
+/// Without telemetry (the stream not switched on, or the game not running) every game action dial of the shipped
+/// profiles looks exactly as without a value to show; with telemetry the dials of speed and shields show theirs.
+#[test]
+fn without_telemetry_every_dial_of_the_profiles_looks_as_before() {
+    let dials = shipped_dials();
+    assert!(dials.len() >= 40, "the dials of the Plus XL profiles: {}", dials.len());
+    let (mut plugin, mut verse) = ready();
+    // Every game action of the dials is bound, so each dial draws its symbol, not the warning of a missing key.
+    if let Some(list) = verse.bindings["aktionen"].as_array_mut() {
+        for (_, settings) in &dials {
+            for field in ["aktion_links", "aktion_rechts", "aktion_druck"] {
+                if let Some(id) = settings[field].as_str().filter(|id| !id.is_empty()) {
+                    list.push(json!({"id": id, "art": "tastatur", "taste": "F1", "name": id, "gruppe": "Regler"}));
+                }
+            }
+        }
+    }
+    verse.set("belegung_stand", json!("regler"));
+    plugin.poll(&mut verse);
+    let mut shown = 0;
+    for (place, settings) in &dials {
+        let mut none = settings.clone();
+        none["anzeige"] = json!("keiner");
+        let before = dial_picture(&mut plugin, &mut verse, none.clone());
+        assert_eq!(dial_picture(&mut plugin, &mut verse, settings.clone()), before, "{place}: {settings}");
+        // On foot: the telemetry runs, but sends no value of a ship.
+        verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&[("gesundheit", "97 %", Some(0.97))]));
+        plugin.poll(&mut verse);
+        assert_eq!(dial_picture(&mut plugin, &mut verse, settings.clone()), before, "{place} on foot");
+        verse.set(streamdeck::FIELD_TELEMETRY, Value::Null);
+        plugin.poll(&mut verse);
+        let key = Key { action: Action::GameAction, settings: settings.clone(), device: "D1".into(), controller: Controller::Encoder, page: None };
+        if streamdeck::shown_value(settings, &Plugin::game_actions(&key)).is_some() {
+            shown += 1;
+        }
+    }
+    assert!(shown >= 10, "dials that will show a value with telemetry: {shown}");
+}
+
+#[test]
+fn a_game_action_dial_shows_the_value_of_the_telemetry_or_its_switch() {
+    let (mut plugin, mut verse) = ready();
+    let speed = json!({"aktion_links": "v_ifcs_speed_limiter_decrement", "aktion_rechts": "v_ifcs_speed_limiter_increment", "name": "Tempo"});
+    let weapons = json!({"aktion_links": "v_engineering_assignment_weapons_decrease", "name": "Waffen", "energie": true});
+    plugin.on_event(&dial("R1", speed.clone()), &mut verse);
+    plugin.on_event(&dial("R2", weapons), &mut verse);
+    let mut none = speed.clone();
+    none["anzeige"] = json!("keiner");
+    plugin.on_event(&dial("R3", none), &mut verse);
+    let mut chosen = speed;
+    chosen["anzeige"] = json!("quantum");
+    plugin.on_event(&dial("R4", chosen), &mut verse);
+    let mut values = telemetry(&[("tempo", "123 m/s", None), ("quantum", "85 %", Some(0.85))]);
+    values["strom_waffen"] = json!({"wert": "An", "kurz": "An", "anteil": null, "an": true});
+    verse.set(streamdeck::FIELD_TELEMETRY, values);
+    let out = plugin.poll(&mut verse);
+    assert!(!events(&out, "setFeedback").is_empty(), "drawn anew with the values");
+    let look = |plugin: &Plugin, context: &str| plugin.dial_look(context, &plugin.look(&plugin.keys[context].clone()));
+    assert_eq!(look(&plugin, "R1").value.as_deref(), Some("123 m/s"));
+    assert_eq!((look(&plugin, "R2").value, look(&plugin, "R2").on), (None, Some(true)), "a switch fills the ring");
+    assert_eq!((look(&plugin, "R3").value, look(&plugin, "R3").on), (None, None), "none chosen");
+    assert_eq!(look(&plugin, "R4").value.as_deref(), Some("85 %"), "another value chosen");
+    // VerseKit gone: nothing is shown that is not known now.
+    verse.away = true;
+    plugin.poll(&mut verse);
+    assert_eq!(look(&plugin, "R1").value, None);
+}
+
+#[test]
+fn a_telemetry_dial_takes_the_list_of_the_page_it_stands_on() {
+    let (mut plugin, mut verse) = ipad_on_page(4);
+    plugin.on_event(&json!({"event": "willAppear", "action": Action::Telemetry.uuid(), "context": "T1", "device": "D1",
+                            "payload": {"settings": {}, "controller": "Encoder"}}), &mut verse);
+    assert_eq!(plugin.keys["T1"].page.as_deref(), Some("Flug"));
+    let all = [("tempo", "12 m/s", None), ("wasserstoff", "99 %", Some(0.99)), ("quantum", "85 %", Some(0.85)),
+               ("schilde", "100 %", Some(1.0)), ("zustand", "98 %", Some(0.98))];
+    verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&all));
+    plugin.poll(&mut verse);
+    let look = plugin.telemetry_dial_look(&plugin.keys["T1"].clone());
+    assert_eq!((look.label.as_str(), look.line.as_str()), ("Tempo", "1/5"), "the list of Flug");
+    plugin.on_event(&json!({"event": "dialRotate", "context": "T1", "payload": {"ticks": 1}}), &mut verse);
+    assert_eq!(plugin.telemetry_dial_look(&plugin.keys["T1"].clone()).label, "Wasserstoff");
+    // LIVE 4.10.3 sends no quantum fuel, no health and no shields of the ship: the list of Flug leaves them out.
+    verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&all[..2]));
+    plugin.poll(&mut verse);
+    plugin.on_event(&json!({"event": "dialRotate", "context": "T1", "payload": {"ticks": 1}}), &mut verse);
+    let look = plugin.telemetry_dial_look(&plugin.keys["T1"].clone());
+    assert_eq!((look.label.as_str(), look.line.as_str()), ("Tempo", "1/2"), "around after Wasserstoff");
+    let out = plugin.on_event(&json!({"event": "propertyInspectorDidAppear", "context": "T1"}), &mut verse);
+    let payload = &events(&out, "sendToPropertyInspector")[0]["payload"];
+    assert_eq!(payload["vorschlag_regler"], json!(streamdeck::page_dial_values("Flug")), "the settings page starts from it");
+    // A page the plugin does not know: the suggested list.
+    let (mut other, mut verse) = ready();
+    other.on_event(&json!({"event": "willAppear", "action": Action::Telemetry.uuid(), "context": "T2", "device": "D1",
+                           "payload": {"settings": {}, "controller": "Encoder"}}), &mut verse);
+    let suggested: Vec<(&str, &str, Option<f64>)> = streamdeck::SUGGESTED_DIAL.iter().map(|k| (*k, "1", None)).collect();
+    verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&suggested));
+    other.poll(&mut verse);
+    assert_eq!(other.keys["T2"].page, None);
+    assert_eq!(other.telemetry_dial_look(&other.keys["T2"].clone()).line, format!("1/{}", streamdeck::SUGGESTED_DIAL.len()));
+}
+
+#[test]
+fn the_settings_page_of_a_game_action_dial_offers_what_it_shows() {
+    let (mut plugin, mut verse) = ready();
+    plugin.on_event(&dial("R1", json!({"aktion_links": "v_ifcs_speed_limiter_decrement"})), &mut verse);
+    let out = plugin.on_event(&json!({"event": "propertyInspectorDidAppear", "context": "R1"}), &mut verse);
+    let payload = &events(&out, "sendToPropertyInspector")[0]["payload"];
+    assert_eq!(payload["anzeige_auto"], "Tempo");
+    for key in ["sd_pi_anzeige", "sd_pi_anzeige_h", "sd_pi_anzeige_auto", "sd_pi_anzeige_keine"] {
+        assert!(!payload["texte"][key].as_str().unwrap_or("").is_empty(), "{key}");
+    }
+}
+
+/// The keys and dials that move the faces of the shield say "Rundum" in a ship with a bubble shield; with faces, with
+/// no ship known and on other keys they stay as they are.
+#[test]
+fn the_shield_faces_say_rundum_in_a_ship_with_a_bubble_shield() {
+    let (mut plugin, mut verse) = ready();
+    if let Some(list) = verse.bindings["aktionen"].as_array_mut() {
+        for (id, key) in [("v_shield_raise_level_back", "F1"), ("v_shield_raise_level_forward", "F2"), ("v_shield_reset_level", "F3"), ("v_power_toggle_shields", "O")] {
+            list.push(json!({"id": id, "art": "tastatur", "taste": key, "name": id, "gruppe": "Schilde"}));
+        }
+    }
+    verse.set("belegung_stand", json!("schilde"));
+    plugin.poll(&mut verse);
+    let faces = json!({"aktion_links": "v_shield_raise_level_back", "aktion_rechts": "v_shield_raise_level_forward",
+                       "aktion_druck": "v_shield_reset_level", "name": "Schild V/H"});
+    plugin.on_event(&dial("R1", faces), &mut verse);
+    plugin.on_event(&appear("K1", Action::GameAction, json!({"aktion": "v_shield_raise_level_back", "name": "Hinten"})), &mut verse);
+    plugin.on_event(&appear("K2", Action::GameAction, json!({"aktion": "v_power_toggle_shields", "name": "Schilde"})), &mut verse);
+    let dial_value = |plugin: &Plugin| {
+        let key = plugin.keys["R1"].clone();
+        plugin.dial_look("R1", &plugin.look(&key)).value
+    };
+    let badge = |plugin: &Plugin, context: &str| plugin.look(&plugin.keys[context].clone()).badge.map(|b| b.word);
+    assert_eq!(dial_value(&plugin), None, "no ship known");
+    verse.set(streamdeck::FIELD_SHIELD, streamdeck::shield_value(Some(streamdeck::ShieldKind::Quadrant)));
+    plugin.poll(&mut verse);
+    assert_eq!(dial_value(&plugin), None, "faces to move");
+    assert_ne!(badge(&plugin, "K1").as_deref(), Some("Rundum"));
+    verse.set(streamdeck::FIELD_SHIELD, streamdeck::shield_value(Some(streamdeck::ShieldKind::Bubble)));
+    let out = plugin.poll(&mut verse);
+    assert_eq!(dial_value(&plugin).as_deref(), Some("Rundum"));
+    assert_eq!(badge(&plugin, "K1").as_deref(), Some("Rundum"), "a key of one face");
+    assert_ne!(badge(&plugin, "K2").as_deref(), Some("Rundum"), "the power of the shields stays");
+    assert!(!events(&out, "setFeedback").is_empty(), "the dial is drawn anew");
+    verse.set("sprache", json!("en"));
+    plugin.poll(&mut verse);
+    assert_eq!(dial_value(&plugin).as_deref(), Some("Bubble"));
+    // A press still goes to the game: the hint changes only what the dial shows.
+    plugin.on_event(&json!({"event": "dialDown", "context": "R1"}), &mut verse);
+    assert!(game_presses(&verse).iter().any(|(a, _)| a == "v_shield_reset_level"));
+}
+
+#[test]
+fn the_settings_page_of_a_telemetry_key_gets_every_value_of_the_catalogue() {
+    let (mut plugin, mut verse) = ready();
+    plugin.on_event(&appear("T1", Action::Telemetry, json!({})), &mut verse);
+    let out = plugin.on_event(&json!({"event": "propertyInspectorDidAppear", "context": "T1"}), &mut verse);
+    let payload = &events(&out, "sendToPropertyInspector")[0]["payload"];
+    let values = payload["werte"].as_array().expect("values");
+    assert_eq!(values.len(), versekit_core::telemetry::catalog::CATALOG.len());
+    assert!(values.iter().any(|v| v["id"] == "durst" && v["name"] == "Durst" && v["gruppe"] == "Vitalwerte"));
+    assert_eq!(payload["vorschlag_taste"], streamdeck::SUGGESTED_KEYS[0]);
+    for key in ["sd_pi_wert", "sd_pi_werte", "sd_pi_hinzu", "sd_pi_weg", "sd_pi_hoch", "sd_pi_runter"] {
+        assert!(!payload["texte"][key].as_str().unwrap_or("").is_empty(), "{key}");
+    }
+}
+
+/// The picture a key was sent last in `out`.
+fn picture_in(out: &[Value]) -> String {
+    events(out, "setImage").last().and_then(|m| m["payload"]["image"].as_str()).expect("a picture").to_string()
+}
+
+#[test]
+fn the_colours_of_all_keys_come_from_the_global_settings_and_every_key_is_drawn_anew() {
+    let (mut plugin, mut verse) = ready();
+    let colourful = picture_in(&plugin.on_event(&appear("K1", Action::Overlay, json!({})), &mut verse));
+    let global = |settings: Value| json!({"event": "didReceiveGlobalSettings", "payload": {"settings": settings}});
+    let white = plugin.on_event(&global(json!({"farbschema": "eine", "farbe_alle": "#ffffff"})), &mut verse);
+    assert_eq!(plugin.scheme, crate::paint::Scheme::One(versekit_core::theme::Color::parse("#ffffff").expect("white")));
+    assert_ne!(picture_in(&white), colourful, "the key is drawn white");
+    // The same settings again draw nothing; back to colourful draws the first picture again.
+    assert!(events(&plugin.on_event(&global(json!({"farbschema": "eine", "farbe_alle": "#ffffff"})), &mut verse), "setImage").is_empty());
+    assert_eq!(picture_in(&plugin.on_event(&global(json!({"farbschema": "bunt"})), &mut verse)), colourful);
+}
+
+#[test]
+fn the_colour_of_a_key_goes_before_the_colour_of_all_keys() {
+    let (mut plugin, mut verse) = ready();
+    plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {"farbschema": "eine", "farbe_alle": "#ffffff"}}}), &mut verse);
+    let all_white = picture_in(&plugin.on_event(&appear("K1", Action::Overlay, json!({})), &mut verse));
+    let own = json!({"event": "didReceiveSettings", "context": "K1", "payload": {"settings": {"eigene_farbe": "#ff6fae"}}});
+    let pink = picture_in(&plugin.on_event(&own, &mut verse));
+    assert_ne!(pink, all_white);
+    let look = plugin.look_of("K1").expect("key");
+    let colours = crate::paint::KeyColours { scheme: crate::paint::Scheme::default(), own: versekit_core::theme::Color::parse("#ff6fae") };
+    assert_eq!(pink, crate::paint::data_url(&crate::paint::png_in(&look, Action::Overlay, &colours)), "pink whatever the scheme");
+}
+
+#[test]
+fn the_property_inspector_chooses_the_colours_of_all_keys_and_nothing_else_of_the_global_settings_is_lost() {
+    let (mut plugin, mut verse) = ready();
+    plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {"profil_angeboten": ["IPAD"]}}}), &mut verse);
+    let first = picture_in(&plugin.on_event(&appear("K1", Action::Overlay, json!({})), &mut verse));
+    let shown = plugin.on_event(&json!({"event": "propertyInspectorDidAppear", "context": "K1"}), &mut verse);
+    let colours = &events(&shown, "sendToPropertyInspector")[0]["payload"]["farben"];
+    assert_eq!(colours["farbschema"], "bunt");
+    assert_eq!(colours["palette"].as_array().expect("palette").len(), 10);
+    assert_eq!(colours["palette"][0], json!({"farbe": "#9ce430", "name": "VerseKit-Grün"}));
+    assert_eq!(colours["arten"].as_array().expect("kinds").len(), crate::paint::KEY_COLOURS.len());
+    assert!(colours["arten"].as_array().expect("kinds").iter().all(|k| !k["name"].as_str().unwrap_or("").is_empty()));
+    let ask = |payload: Value| json!({"event": "sendToPlugin", "context": "K1", "payload": payload});
+    let out = plugin.on_event(
+        &ask(json!({"frage": "farben", "farbschema": "je_art", "farbe_alle": "#ffffff", "farben_je_art": {"gruen": "#4da3ff", "lila": "#000000", "rot": "kaputt"}})),
+        &mut verse,
+    );
+    let saved = &events(&out, "setGlobalSettings")[0]["payload"];
+    assert_eq!(saved["profil_angeboten"], json!(["IPAD"]), "the offered profiles stay");
+    assert_eq!(saved["farbschema"], "je_art");
+    assert_eq!(saved["farben_je_art"], json!({"gruen": "#4da3ff"}), "only categories with a colour");
+    assert_ne!(picture_in(&out), first, "the green overlay key turns blue");
+    // An unknown scheme changes nothing.
+    assert!(plugin.on_event(&ask(json!({"frage": "farben", "farbschema": "grell"})), &mut verse).is_empty());
+    // A profile offered later keeps the colours.
+    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "MK2", "deviceInfo": {"type": 0, "name": "Stream Deck"}}), &mut verse);
+    plugin.profiles = vec![ed("VerseKit-StreamDeck-MK2-DE")];
+    let offered = plugin.on_event(&json!({"event": "deviceDidConnect", "device": "MK2", "deviceInfo": {"type": 0, "name": "Stream Deck"}}), &mut verse);
+    let saved = &events(&offered, "setGlobalSettings")[0]["payload"];
+    assert_eq!(saved["farbschema"], "je_art");
+    assert_eq!(saved["profil_angeboten"], json!(["IPAD", offer_mark("MK2", PROFILE_EDITION)]));
+}
+
+#[test]
+fn every_key_has_the_settings_page_with_its_colour() {
+    let manifest = crate::pack::manifest(&[]);
+    for entry in manifest["Actions"].as_array().expect("actions") {
+        assert_eq!(entry["PropertyInspectorPath"], "ui/inspector.html", "{}", entry["UUID"]);
+    }
+    for id in ["farbe_taste", "farbschema", "farbe_alle_wahl", "farben_je_art_wahl", "type = \"color\"", "eigene_farbe"] {
+        assert!(include_str!("../inspector.html").contains(id), "{id}");
+    }
 }

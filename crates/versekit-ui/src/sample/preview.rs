@@ -147,6 +147,7 @@ pub fn overlay_picture(
             contracts: &[],
             contracts_max: versekit_core::overlay::CONTRACTS_MAX_DEFAULT as usize,
             hidden: None,
+            cooldowns: &[],
             refinery: &[],
             bank: &[],
             launcher: false,
@@ -169,6 +170,13 @@ pub fn overlay_picture(
             drag_under_buttons: false,
             hangar: None,
             hints_outside: false,
+            parts: crate::overlay::Parts::CLASSIC,
+            tabs: None,
+            tab: crate::overlay::Pane::Blueprints,
+            dashboard: None,
+            telemetry: None,
+            compass: None,
+            compass_inside: false,
         };
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
         child.set_clip_rect(at);
