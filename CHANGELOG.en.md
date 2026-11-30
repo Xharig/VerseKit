@@ -6,6 +6,41 @@ All notable changes to this project are documented here.
 
 The project follows SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.8.1 - 2026-11-30
+
+> The dashboard in the overlay is small again: ring and value, the name on
+> hover, and the overlay can be drawn smaller again.
+
+### Fixed
+
+- **Overlay dashboard:** The tiles were huge, only two in a row, and the
+  overlay could no longer be drawn smaller. Now small tiles with ring and
+  value stand side by side, the name shows on hover. The size you draw stays;
+  where not everything fits, the dashboard scrolls. Names on the tiles remain
+  a switch, off by default. Following the design of Lord Cyberus [KRT].
+  Without the game running, the tiles stand dimmed with "–" instead of only a
+  line of text.
+- **Overlay tabs:** The tabs now hang right at the bar, under it or over it,
+  wherever it stands. The status line stands with the content. The symbol to
+  pull a tab out is gone: you drag a tab out of the overlay by its name. The
+  dashboard in the overlay shows no preset tabs any more; the preset follows
+  the seat or the choice on the overview. The pulled-out compass has no head
+  any more: you drag it by the band, the way back shows on hover. The hint on
+  hover no longer slips behind the overlay after a second. Following the
+  design of Lord Cyberus [KRT].
+- **Keys & Stream Deck:** The page stood in two parts with an empty column.
+  Now the shortcuts stand on the left, the Stream Deck plugin and the missing
+  keys on the right.
+- **Stream Deck:** While VerseKit was not running or restarting, a page switch
+  waited up to a few seconds for its pictures. The plugin now checks on the
+  side whether VerseKit is there, and the keys never wait for it.
+- **Intoxication level:** The tile always showed 0, also with drugs in the
+  blood. The game does not send the level, and the drug level in percent not
+  at all. Now the tile stays empty and hides with the empty tiles until the
+  game sends a level.
+- **Biometrics:** A minor injury (tier 3) stayed after death. Death and
+  respawn in the game now clear every injury.
+
 ## v5.8.0 - 2026-11-29
 
 > VerseKit now reads the game's local telemetry, on your PC only. It powers

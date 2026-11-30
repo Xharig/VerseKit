@@ -800,8 +800,8 @@ fn hidden_values(ui: &mut Ui, scheme: &Scheme, preset: &mut board::Preset) {
 
 /// The dashboard of the overlay: the presets that show there, the chosen one (`tab`, the first one shown where it
 /// is not among them) with its values as small tiles (without the values the game does not send, while the board
-/// leaves those out), or the state of the link while no telemetry comes; `names` writes the name of each value on
-/// its tile.
+/// leaves those out); while no telemetry comes, the state of the link and every tile of the preset with "–", so the
+/// player sees the board waiting; `names` writes the name of each value on its tile.
 pub fn dashboard_of(
     board: &Board,
     tab: usize,
@@ -814,15 +814,15 @@ pub fn dashboard_of(
     let presets: Vec<(usize, String)> = board.in_overlay().into_iter().map(|(i, p)| (i, p.title())).collect();
     let chosen = if presets.iter().any(|(i, _)| *i == tab) { tab } else { presets.first().map_or(0, |(i, _)| *i) };
     let waiting = (link != Link::Reading).then(|| t(link.text_key()));
-    let tiles = match (&waiting, board.presets.get(chosen)) {
-        (None, Some(preset)) => preset
+    let tiles = match board.presets.get(chosen) {
+        Some(preset) => preset
             .tiles
             .iter()
             .filter_map(board::Tile::entry)
             .filter_map(|entry| {
-                let reading = state.read(entry, now);
+                let reading = if waiting.is_some() { None } else { state.read(entry, now) };
                 // A value the game does not send shows no tile while the switch leaves those out.
-                if board.hide_empty && reading.is_none() {
+                if waiting.is_none() && board.hide_empty && reading.is_none() {
                     return None;
                 }
                 Some(crate::overlay::DashTile {
@@ -833,7 +833,7 @@ pub fn dashboard_of(
                 })
             })
             .collect(),
-        _ => Vec::new(),
+        None => Vec::new(),
     };
     crate::overlay::Dashboard { presets, chosen, tiles, waiting, names }
 }

@@ -20,6 +20,8 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -67,15 +69,39 @@ pub trait Verse {
     fn bindings(&mut self) -> Result<Value, Missing>;
 }
 
+/// How often the watch looks whether VerseKit answers on the port of its key file.
+pub const WATCH_EVERY: Duration = Duration::from_millis(500);
+
 /// VerseKit over HTTP on `127.0.0.1`.
 pub struct Http {
     paths: Paths,
     key: Option<KeyFile>,
+    /// Whether VerseKit answers, as a watch in a thread of its own last found ([`Http::watched`]); while it does
+    /// not, every request fails at once instead of waiting up to [`TIMEOUT`] for the connection, so the keys of the
+    /// deck never wait for a closed VerseKit.
+    reachable: Option<Arc<AtomicBool>>,
 }
 
 impl Http {
-    pub fn new(paths: Paths) -> Http {
-        Http { paths, key: None }
+    /// VerseKit over HTTP with a watch: a thread looks every [`WATCH_EVERY`] whether VerseKit answers on the port of
+    /// the key file, with the `Paths` that `make_paths` makes for it.
+    pub fn watched(paths: Paths, make_paths: impl Fn() -> Paths + Send + 'static) -> Http {
+        let reachable = Arc::new(AtomicBool::new(true));
+        let flag = Arc::clone(&reachable);
+        let started = std::thread::Builder::new().name("verse-wache".into()).spawn(move || {
+            let paths = make_paths();
+            loop {
+                flag.store(answers(streamdeck::read_key_file(&paths).as_ref()), Ordering::Relaxed);
+                std::thread::sleep(WATCH_EVERY);
+            }
+        });
+        Http { paths, key: None, reachable: started.is_ok().then_some(reachable) }
+    }
+
+    /// An [`Http`] whose watch says `reachable`, for a check.
+    #[cfg(test)]
+    pub fn with_reachable(paths: Paths, reachable: Arc<AtomicBool>) -> Http {
+        Http { paths, key: None, reachable: Some(reachable) }
     }
 
     fn key(&mut self) -> Result<KeyFile, Missing> {
@@ -88,12 +114,21 @@ impl Http {
     /// One request; the key file is read anew after a failure (VerseKit may have started again on another port).
     fn request(&mut self, method: &str, path: &str, body: Option<&str>) -> Result<(u16, String), Missing> {
         let key = self.key()?;
+        if self.reachable.as_ref().is_some_and(|flag| !flag.load(Ordering::Relaxed)) {
+            self.key = None;
+            return Err(Missing::Unreachable);
+        }
         let result = exchange(&key, method, path, body);
         if matches!(result, Err(Missing::Unreachable) | Ok((401 | 429, _))) {
             self.key = None;
         }
         result
     }
+}
+
+/// Whether something answers on the port of `key` within [`TIMEOUT`]; without a key file nothing does.
+fn answers(key: Option<&KeyFile>) -> bool {
+    key.is_some_and(|key| TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, key.port)), TIMEOUT).is_ok())
 }
 
 /// Sends one request and reads the whole answer.
@@ -239,6 +274,42 @@ mod tests {
         drop(listener);
         let key = KeyFile { port, key: KEY.into(), pid: 1 };
         assert_eq!(exchange(&key, "GET", streamdeck::PATH_STATE, None), Err(Missing::Unreachable));
+    }
+
+    /// While the watch finds VerseKit gone, a request fails at once and no connection is even tried (a closed
+    /// VerseKit cost the deck up to 2 s per request); once the watch finds it, the request reaches the port.
+    #[test]
+    fn a_request_does_not_wait_for_a_verse_kit_the_watch_found_gone() {
+        let folder = versekit_core::testdir::Dir::new("verse-wache");
+        let home = folder.path().to_string_lossy().into_owned();
+        let host = versekit_core::paths::Host::new(
+            versekit_core::pypath::Flavor::native(),
+            &[(versekit_core::envvars::ENV_HOME, home.as_str())],
+            &home,
+        );
+        let paths = Paths::new(host);
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let port = listener.local_addr().expect("addr").port();
+        streamdeck::write_key_file(&paths, &KeyFile { port, key: KEY.into(), pid: 1 }).expect("key file");
+        let flag = Arc::new(AtomicBool::new(false));
+        let mut verse = Http::with_reachable(paths, Arc::clone(&flag));
+        let started = std::time::Instant::now();
+        assert_eq!(verse.state(None), Err(Missing::Unreachable));
+        assert!(started.elapsed() < Duration::from_millis(200), "waited {:?}", started.elapsed());
+        assert!(listener.accept().is_err(), "no connection while the watch finds VerseKit gone");
+        // Counter check: found again, the request goes to the port.
+        flag.store(true, Ordering::Relaxed);
+        let asking = std::thread::spawn(move || verse.state(None));
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let mut reached = false;
+        while std::time::Instant::now() < deadline && !reached {
+            reached = listener.accept().is_ok();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(reached, "the request reaches the port once the watch finds VerseKit");
+        drop(listener);
+        let _ = asking.join();
     }
 
     #[test]

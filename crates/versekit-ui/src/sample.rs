@@ -1733,7 +1733,7 @@ impl SamplePage {
             overlay_tabs: false,
             overlay_dashboard: false,
             overlay_compass: false,
-            overlay_tile_names: true,
+            overlay_tile_names: false,
             overlay_contracts_max: versekit_core::overlay::CONTRACTS_MAX_DEFAULT,
             overlay_warnings: versekit_core::telemetry::warnings::Limits::default(),
             overlay_helmet: versekit_core::helmet::Reminder::default(),
@@ -2551,8 +2551,8 @@ impl SamplePage {
                         }
                     });
                 } else if g == 5 && r > versekit_core::overlay::Section::ALL.len() {
-                    // The tabs of the overlay, its dashboard, the names on its tiles (on from the start), then the
-                    // compass; the others off until the player switches them on.
+                    // The tabs of the overlay, its dashboard, the names on its tiles, then the compass; all off until
+                    // the player switches them on.
                     settings::setting_row(ui, scheme, &name, hint, false, |row| {
                         let after = r - versekit_core::overlay::Section::ALL.len();
                         let on = match after {
@@ -3566,7 +3566,7 @@ impl SamplePage {
         self.overlay_tabs = paths.setting_bool(versekit_core::overlay_tabs::keys::TABS, false);
         self.overlay_dashboard = paths.setting_bool(versekit_core::overlay_tabs::keys::DASHBOARD, false);
         self.overlay_compass = paths.setting_bool(versekit_core::overlay_tabs::keys::COMPASS, false);
-        self.overlay_tile_names = paths.setting_bool(versekit_core::overlay_tabs::keys::TILE_NAMES, true);
+        self.overlay_tile_names = paths.setting_bool(versekit_core::overlay_tabs::keys::TILE_NAMES, false);
         self.overlay_contracts_max = versekit_core::overlay::Settings::read(paths).contracts_max;
         self.overlay_warnings = versekit_core::telemetry::warnings::Limits::read(paths);
         self.overlay_helmet = versekit_core::helmet::Reminder::read(paths);
@@ -6208,11 +6208,20 @@ impl SamplePage {
                     }
                     "s_os_seite" => crate::org_connect_page::show_page(page, scheme, &mut self.orgs),
                     "hf_streamdeck" => {
-                        // All shortcuts first, then the Stream Deck.
-                        if !self.streamdeck_only {
-                            self.overlay_settings(page, scheme, true);
+                        // The shortcuts on the left, the Stream Deck on the right, each half stacking its own cards;
+                        // a window too narrow for two columns of cards stacks them all, the shortcuts first.
+                        let halves = !self.streamdeck_only && settings::card_columns(page.available_width()) > 1;
+                        if halves {
+                            page.columns_const(|[left, right]: &mut [egui::Ui; 2]| {
+                                self.overlay_settings(left, scheme, true);
+                                crate::streamdeck_page::show_page(right, scheme, &mut self.streamdeck);
+                            });
+                        } else {
+                            if !self.streamdeck_only {
+                                self.overlay_settings(page, scheme, true);
+                            }
+                            crate::streamdeck_page::show_page(page, scheme, &mut self.streamdeck);
                         }
-                        crate::streamdeck_page::show_page(page, scheme, &mut self.streamdeck);
                     }
                     ORG_STOCK_PAGE => {
                         let link = self.orgs.link();

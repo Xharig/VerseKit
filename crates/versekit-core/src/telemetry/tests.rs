@@ -161,6 +161,27 @@ fn an_injured_player_has_the_health_the_game_shows_and_keeps_the_injury() {
     assert!(body.any(), "the injury stands while the health is not full");
 }
 
+/// The intoxication the game leaves out (as it did at 27 % drugs in the blood) is no value, not a level of 0: its
+/// tile goes with the empty ones; a level the game sends above 0 is read.
+#[test]
+fn a_missing_intoxication_is_no_value_and_a_sent_level_is_read() {
+    let gauge = |current: f32| Writer::new().float(1, current).float(2, 100.0);
+    let vitals = |level: Option<i64>| {
+        let base = Writer::new().message(1, gauge(100.0)).float(7, 60.0);
+        match level {
+            Some(l) => base.int(10, l),
+            None => base,
+        }
+    };
+    let now = Instant::now();
+    let message = |level| Writer::new().message(6, Writer::new().message(1, vitals(level))).finish();
+    assert_eq!(state_of(&[message(None)], now).read_key("rausch", now), None, "left out: no value");
+    assert_eq!(state_of(&[message(Some(0))], now).read_key("rausch", now), None, "0: no value");
+    assert_eq!(state_of(&[message(Some(2))], now).read_key("rausch", now), Some(Reading::Whole(2)), "a level is read");
+    // Counter check: the pulse of the same message stands.
+    assert!(state_of(&[message(None)], now).read_key("puls", now).is_some());
+}
+
 #[test]
 fn a_negative_balance_and_broken_bytes_are_read_as_they_are() {
     let message = Writer::new().message(6, Writer::new().message(2, Writer::new().int(4, -1234))).finish();

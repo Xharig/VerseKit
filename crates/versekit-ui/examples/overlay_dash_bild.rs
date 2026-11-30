@@ -15,8 +15,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Pictures of the tab "Dashboard" of the overlay with the names on the tiles: a narrow and a wide window, and a low
-//! one whose tiles roll, in German or English.
+//! Pictures of the tab "Dashboard" of the overlay as it ships, the small tiles without names: a narrow and a wide
+//! window, and a low one whose tiles roll, in German or English.
 //!
 //! `cargo run -p versekit-ui --example overlay_dash_bild -- <folder> [en]`
 //!
@@ -139,26 +139,34 @@ fn main() -> eframe::Result {
     let choice = if english { Choice::En } else { Choice::De };
     language::set_language(choice);
     let lang = if english { "en" } else { "de" };
-    let plan = [("schmal", 240.0, 470.0), ("breit", 560.0, 300.0), ("niedrig", 300.0, 220.0)]
+    let plan = [("schmal", 264.0, 420.0), ("breit", 560.0, 300.0), ("niedrig", 300.0, 220.0)]
         .into_iter()
         .map(|(what, w, h)| Plan { window: vec2(w, h), name: format!("PRUEFBILD-overlay-dash-{what}-{lang}") })
         .collect();
     let tiles = [
-        ("konto", "wallet", "1,3M"),
-        ("gesundheit", "heart-pulse", "97 %"),
+        ("konto", "wallet", "27,3M"),
+        ("gesundheit", "heart-pulse", "100 %"),
+        ("sauerstoff", "gauge", "100 %"),
+        ("hunger", "utensils", "98 %"),
+        ("durst", "glass-water", "97 %"),
         ("koerpertemperatur", "thermometer", "36,5 °C"),
-        ("durst", "droplet", "7 %"),
-        ("schild_schwaechste", "shield", "18 %"),
+        ("puls", "activity", "60 bpm"),
+        ("schwerkraft", "weight", "1,00 g"),
+        ("druck", "gauge", "0,00 atm"),
+        ("rausch", "wine", "0"),
+        ("aussentemperatur", "thermometer-sun", "-0,0 °C"),
+        ("strahlung", "radiation", "0,00"),
+        ("atemluft", "wind", "Nein"),
     ]
     .into_iter()
     .map(|(key, icon, value)| DashTile { icon, name: t(&format!("tm_w_{key}")), value: value.into(), gauge: None })
     .collect();
     let board = Dashboard {
         presets: vec![(0, t("tm_preset_generell")), (1, t("tm_preset_flug")), (2, "FPS".into())],
-        chosen: 0,
+        chosen: 1,
         tiles,
         waiting: None,
-        names: true,
+        names: false,
     };
     let (send, receive) = channel();
     let mut options = eframe::NativeOptions {

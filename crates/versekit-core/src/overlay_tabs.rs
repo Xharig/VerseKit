@@ -32,8 +32,9 @@ pub mod keys {
     pub const DASHBOARD: &str = "overlay_zeige_dashboard";
     /// The compass band of the heading in a vehicle (off from the start).
     pub const COMPASS: &str = "overlay_zeige_kompass";
-    /// The small tiles of the dashboard name their value (on from the start).
-    pub const TILE_NAMES: &str = "overlay_dashboard_namen";
+    /// The small tiles of the dashboard name their value (off from the start: ring and value, the name on hover). A
+    /// key of its own, so a stored "on" under the former key `overlay_dashboard_namen` no longer counts.
+    pub const TILE_NAMES: &str = "overlay_dashboard_kachelnamen";
     /// The tab chosen last.
     pub const CHOSEN: &str = "overlay_reiter_gewaehlt";
 }

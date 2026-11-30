@@ -56,6 +56,7 @@ pub(super) fn usual(entry: &Entry) -> Reading {
     let whole = matches!(
         entry.source,
         Source::Int(_)
+            | Source::Level(_)
             | Source::Count(_)
             | Source::CountWhere(..)
             | Source::Countermeasure(_)

@@ -511,6 +511,8 @@ pub struct OverlayApp {
     telemetry_told: Option<u64>,
     /// The seat of the player from the telemetry, for the page of the Stream Deck.
     seat_watch: versekit_core::streamdeck::SeatWatch,
+    /// The dashboard took the preset of the first seat the telemetry told (the watch tells changes only).
+    seat_preset_taken: bool,
     /// Whether health, hunger and thirst stand below their thresholds, so sound and opening come once per fall.
     health_fall: versekit_core::telemetry::warnings::Fall,
     hunger_fall: versekit_core::telemetry::warnings::Fall,
@@ -3026,7 +3028,13 @@ impl OverlayApp {
         });
         let (state, link) = reader.snapshot();
         let now = Instant::now();
-        if let Some(page) = self.seat_watch.step(versekit_core::streamdeck::Seat::of(&state, now), now) {
+        let seat = versekit_core::streamdeck::Seat::of(&state, now);
+        // The first seat the telemetry tells sets the preset once (on foot: the one on foot); the deck keeps its page.
+        if let Some(first) = seat.filter(|_| !self.seat_preset_taken) {
+            self.seat_preset_taken = true;
+            self.preset_for_seat(first.page().unwrap_or(versekit_core::streamdeck::DevicePage::Back));
+        }
+        if let Some(page) = self.seat_watch.step(seat, now) {
             self.device_page_told(page);
             self.preset_for_seat(page);
         }
@@ -3613,6 +3621,7 @@ impl OverlayApp {
             telemetry_allowed: Arc::new(AtomicBool::new(false)),
             telemetry_told: None,
             seat_watch: Default::default(),
+            seat_preset_taken: false,
             health_fall: Default::default(),
             hunger_fall: Default::default(),
             thirst_fall: Default::default(),

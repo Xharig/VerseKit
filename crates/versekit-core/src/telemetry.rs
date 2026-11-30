@@ -170,6 +170,13 @@ impl State {
                     Some(_) => None,
                 }
             }
+            Source::Level(path) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                match wire::last(&fields, leaf) {
+                    Some(Raw::Varint(v)) if v > 0 => Some(Reading::Whole(v as i64)),
+                    _ => None,
+                }
+            }
             Source::Flag(path) => {
                 let (fields, leaf) = self.parent(path, now)?;
                 match wire::last(&fields, leaf) {

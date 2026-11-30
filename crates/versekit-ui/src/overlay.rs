@@ -366,8 +366,8 @@ pub struct Output {
     /// the edge of its screen, and only beyond that the bar rolls.
     pub contracts_need: Option<f32>,
     /// How many points the small tiles of the dashboard lack to stand whole in the window (above the kept rows where
-    /// finds or hints follow); less than nought where they have room to spare. `None` while no tile stands. Like
-    /// [`Self::contracts_need`]: the window grows by as much, and only beyond that the tiles roll.
+    /// finds or hints follow); less than nought where they have room to spare. `None` while no tile stands. Unlike
+    /// [`Self::contracts_need`] the window does not grow by it: the size the player drew holds, the tiles roll.
     pub dashboard_need: Option<f32>,
     /// A bank line was clicked: the bank page of the main window opens.
     pub open_bank: bool,
@@ -381,8 +381,6 @@ pub struct Output {
     pub pull_out: Option<Pane>,
     /// The tabs in window points, for a check.
     pub tab_rects: Vec<(Pane, Rect)>,
-    /// The button at the end of the row of tabs ("Als eigenes Fenster") in window points, for a check.
-    pub tab_button: Option<Rect>,
     /// The small tiles of the dashboard in window points, for a check.
     pub tile_rects: Vec<Rect>,
     /// A preset of the dashboard was chosen (its place on the board).
@@ -393,13 +391,10 @@ pub struct Output {
 }
 
 impl Output {
-    /// How many points the content lacks in all ([`Self::contracts_need`] and [`Self::dashboard_need`] together);
-    /// `None` while neither stands.
+    /// How many points the window grows by: what the bar of contracts lacks ([`Self::contracts_need`]); `None` while
+    /// no contract stands. The dashboard never makes the window grow, so the player can always draw it smaller.
     pub fn need(&self) -> Option<f32> {
-        match (self.contracts_need, self.dashboard_need) {
-            (None, None) => None,
-            (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
-        }
+        self.contracts_need
     }
 }
 
@@ -1126,7 +1121,26 @@ fn draw(ui: &mut Ui, view: &View) -> Output {
         // The grip sits at the free corner; text on its row keeps clear of it.
         let grip_rect = grip_rect(rect, view.bar, view.anchored);
         out.grip = Some(grip_rect);
+        // The tabs hang at the bar: right under it where it stands on top, right over it where it stands at the
+        // bottom; there they take the height they took the frame before (they wrap in a narrow window).
+        let mut body = body;
+        if let Some(tabs) = view.tabs.filter(|_| view.bar == BarSide::Bottom) {
+            let id = egui::Id::unique("overlay-reiter-hoehe");
+            let height = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(BAR_HEIGHT);
+            let tab_rect = Rect::from_min_max(pos2(body.min.x, body.max.y - height), body.max);
+            let mut tab_ui = ui.new_child(egui::UiBuilder::new().max_rect(tab_rect).layout(Layout::top_down(Align::Min)));
+            tab_row(&mut tab_ui, view, tabs, rect, &mut out);
+            let used = tab_ui.min_rect().height();
+            if (used - height).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(id, used));
+                ui.ctx().request_repaint();
+            }
+            body.max.y = (tab_rect.min.y - 4.0).max(body.min.y);
+        }
         let mut content = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
+        if let Some(tabs) = view.tabs.filter(|_| view.bar == BarSide::Top) {
+            tab_row(&mut content, view, tabs, rect, &mut out);
+        }
         let keep_clear = |ui: &mut Ui, text: RichText| {
             ui.horizontal(|ui| {
                 if bottom && right {
@@ -1148,9 +1162,6 @@ fn draw(ui: &mut Ui, view: &View) -> Output {
         }
         if let Some(heading) = view.compass.filter(|_| view.compass_inside) {
             compass_line(&mut content, view, heading, rect, &mut out);
-        }
-        if let Some(tabs) = view.tabs {
-            tab_row(&mut content, view, tabs, rect, &mut out);
         }
         parts_body(&mut content, view, &mut out);
         grip_and_marks(ui, view, rect, grip_rect, &mut out);
@@ -1295,16 +1306,15 @@ fn corner_brackets(ui: &Ui, s: &Scheme, rect: Rect, radius: egui::CornerRadius) 
     }
 }
 
-/// The tabs under the status: a click shows one, a tab dragged out of the window and let go there stands in a
-/// window of its own (as does the button at the end of the row for the tab shown).
+/// The tabs at the bar: a click shows one, a tab dragged out of the window by its name and let go there stands in a
+/// window of its own (the hint of the tabs says so).
 fn tab_row(ui: &mut Ui, view: &View, tabs: &[Pane], window: Rect, out: &mut Output) {
     let s = view.scheme;
     let hint = t("ov_reiter_h");
-    // The tabs wrap in the width the window shows, less the button that keeps the right end of the first line.
+    // The tabs wrap in the width the window shows.
     let left = ui.cursor().left();
     let right = ui.max_rect().right().min(ui.clip_rect().right() - PAD);
-    let room = (right - left - BAR_BUTTON - 4.0).max(BAR_BUTTON);
-    let top = ui.cursor().top();
+    let room = (right - left).max(BAR_BUTTON);
     let layout = Layout::left_to_right(Align::Center).with_main_wrap(true);
     ui.allocate_ui_with_layout(vec2(room, 0.0), layout, |row| {
         row.set_max_width(room);
@@ -1328,15 +1338,6 @@ fn tab_row(ui: &mut Ui, view: &View, tabs: &[Pane], window: Rect, out: &mut Outp
             hover_hint(row, tab, &hint, &mut out.hint);
         }
     });
-    // The button at the right end of the first line, beside the tabs however they wrap.
-    let first = out.tab_rects.first().map_or(top + BAR_BUTTON / 2.0, |(_, r)| r.center().y);
-    let rect = Rect::from_center_size(pos2(right - BAR_BUTTON / 2.0, first), Vec2::splat(BAR_BUTTON));
-    out.tab_button = Some(rect);
-    let meaning = t("ov_reiter_los");
-    let button = bar_button(ui, rect, "external-link", s.sub, s.accent, &meaning, "overlay-reiter-los", &mut out.hint);
-    if button.clicked() {
-        out.pull_out = Some(view.tab);
-    }
     ui.add_space(4.0);
 }
 
@@ -1358,29 +1359,46 @@ fn compass_line(ui: &mut Ui, view: &View, heading: f64, window: Rect, out: &mut 
 }
 
 /// The width of a small tile of the dashboard at least.
-const MINI_TILE: f32 = 60.0;
-const MINI_HEIGHT: f32 = 66.0;
+const MINI_TILE: f32 = 48.0;
+const MINI_HEIGHT: f32 = 54.0;
+
+/// The width of a small tile with its name on it.
+const TILE_TARGET: f32 = 72.0;
+
+/// The radius of the ring on a small tile and the size of its symbol.
+const MINI_RING: f32 = 12.0;
+const MINI_SYMBOL: f32 = 11.0;
+
+/// The smallest size a name on a small tile is set in to stand whole.
+const NAME_LEAST: f32 = 7.0;
 
 /// The space a name keeps from the sides of its tile.
 const NAME_INSET: f32 = 3.0;
 
-/// The narrowest a named tile may be so that `name` stands whole in at most two lines: the name in one line, or split
-/// at a space into two, whichever is narrower; never below [`MINI_TILE`].
-fn named_tile_width(ui: &Ui, name: &str) -> f32 {
-    let font = TextStyle::Small.resolve(ui.style());
+/// The width `name` takes in `font` when it stands in at most two lines: in one line, or split at a space into two,
+/// whichever is narrower.
+fn name_width(ui: &Ui, name: &str, font: &egui::FontId) -> f32 {
     let width = |text: &str| ui.painter().layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x;
-    let split = name
-        .char_indices()
+    name.char_indices()
         .filter(|(_, c)| *c == ' ')
         .map(|(at, _)| width(&name[..at]).max(width(&name[at + 1..])))
-        .fold(width(name), f32::min);
-    // One point more: the layout of the label rounds its glyphs.
-    (split.ceil() + 1.0 + 2.0 * NAME_INSET).max(MINI_TILE)
+        .fold(width(name), f32::min)
 }
 
-/// The lines `name` takes on a tile `cell` wide, as the label wraps it.
+/// The font `name` is set in on a tile `cell` wide: the small writing, made smaller in half points until the name
+/// stands whole in at most two lines, never below [`NAME_LEAST`].
+fn name_font(ui: &Ui, name: &str, cell: f32) -> egui::FontId {
+    let mut font = TextStyle::Small.resolve(ui.style());
+    // One point more: the layout of the label rounds its glyphs.
+    while font.size > NAME_LEAST && name_width(ui, name, &font).ceil() + 1.0 > cell - 2.0 * NAME_INSET {
+        font.size = (font.size - 0.5).max(NAME_LEAST);
+    }
+    font
+}
+
+/// The lines `name` takes on a tile `cell` wide, as the label wraps it in its font.
 fn name_lines(ui: &Ui, name: &str, cell: f32) -> usize {
-    let font = TextStyle::Small.resolve(ui.style());
+    let font = name_font(ui, name, cell);
     let galley = ui.painter().layout(name.to_string(), font, Color32::WHITE, cell - 2.0 * NAME_INSET);
     galley.rows.len().max(1)
 }
@@ -1396,16 +1414,13 @@ struct TileGrid {
 const TILE_GAP: f32 = 4.0;
 
 impl TileGrid {
-    /// The tiles of `dashboard` in `width`: as many columns as tiles of the narrowest width fit (wide enough for the
-    /// widest name where the names show), each tile as tall as the name that takes the most lines needs.
+    /// The tiles of `dashboard` in `width`: as many columns as tiles of [`TILE_TARGET`] fit (of [`MINI_TILE`] without
+    /// names), each exactly that wide and the rows from the left, never stretched across the window; a long name is
+    /// set smaller instead of widening the tiles ([`name_font`]). Each tile is as tall as the name that takes the most
+    /// lines needs.
     fn of(ui: &Ui, dashboard: &Dashboard, width: f32) -> TileGrid {
-        let least = if dashboard.names {
-            dashboard.tiles.iter().map(|tile| named_tile_width(ui, &tile.name)).fold(MINI_TILE, f32::max).min(width)
-        } else {
-            MINI_TILE
-        };
-        let columns = (((width + TILE_GAP) / (least + TILE_GAP)).floor() as usize).max(1);
-        let cell = (width - TILE_GAP * (columns - 1) as f32) / columns as f32;
+        let cell = if dashboard.names { TILE_TARGET } else { MINI_TILE }.min(width);
+        let columns = (((width + TILE_GAP) / (cell + TILE_GAP)).floor() as usize).max(1);
         // A named tile is as many lines of small writing taller as its longest name takes.
         let height = if dashboard.names {
             let lines = dashboard.tiles.iter().map(|tile| name_lines(ui, &tile.name, cell)).max().unwrap_or(1);
@@ -1422,25 +1437,32 @@ impl TileGrid {
     }
 }
 
-/// The dashboard: the presets shown in the overlay as small tabs, then the values of the chosen one as small tiles.
-/// `kept` is the height that stays for the rows below. Tiles that do not fit tell the window by how much
-/// ([`Output::dashboard_need`]); while it cannot grow so far they roll in their own area.
+/// The dashboard: the presets as one slim line of small names (the chosen one green, a click chooses), then the
+/// values of the chosen preset as small tiles. `kept` is the height that stays for the rows below. Tiles that do not
+/// fit tell the window by how much ([`Output::dashboard_need`]); they roll in their own area.
 fn dashboard_tiles(ui: &mut Ui, s: &Scheme, dashboard: &Dashboard, kept: f32, out: &mut Output) {
     if dashboard.presets.len() > 1 {
         ui.horizontal_wrapped(|row| {
-            row.spacing_mut().item_spacing.x = 2.0;
+            row.spacing_mut().item_spacing = vec2(8.0, 0.0);
             for (index, name) in &dashboard.presets {
-                if crate::widgets::tab(row, s, *index == dashboard.chosen, name).clicked() {
+                let tone = if *index == dashboard.chosen { s.accent } else { s.sub };
+                let label = egui::Label::new(RichText::new(name).small().color(color(tone))).sense(Sense::click());
+                let response = row.add(label).on_hover_cursor(CursorIcon::PointingHand);
+                if response.clicked() {
                     out.preset = Some(*index);
                 }
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(2.0);
     }
     if let Some(waiting) = &dashboard.waiting {
+        // The line above the tiles, which stay in their place dimmed and with "–" until the telemetry comes.
         ui.add(egui::Label::new(RichText::new(waiting).small().color(color(s.sub))).wrap());
         out.drawn.push(waiting.clone());
-        return;
+        ui.add_space(4.0);
+        if dashboard.tiles.is_empty() {
+            return;
+        }
     }
     if dashboard.tiles.is_empty() {
         let empty = t("ov_dash_leer");
@@ -1474,26 +1496,28 @@ fn tile_rows(ui: &mut Ui, s: &Scheme, dashboard: &Dashboard, grid: &TileGrid, wi
         for (column, tile) in chunk.iter().enumerate() {
             let left = line.left() + column as f32 * (grid.cell + TILE_GAP);
             let rect = Rect::from_min_size(pos2(left, line.top()), vec2(grid.cell, grid.height));
-            mini_tile(ui, s, tile, rect, row * grid.columns + column, dashboard.names, out);
+            mini_tile(ui, s, tile, rect, row * grid.columns + column, dashboard, out);
         }
         ui.add_space(TILE_GAP);
     }
 }
 
-/// One small tile in `rect`: the symbol in its ring, its name small under it where `named`, the value at the bottom;
-/// the name and the value on hover always.
-fn mini_tile(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize, named: bool, out: &mut Output) {
+/// One small tile in `rect`: the symbol in its ring, its name small under it where the board names its tiles, the
+/// value at the bottom; the name and the value on hover always. While the board waits for the telemetry the symbol
+/// and the value are dimmed.
+fn mini_tile(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize, board: &Dashboard, out: &mut Output) {
+    let named = board.names;
+    let dim = board.waiting.is_some();
     let response = ui.interact(rect, ui.make_persistent_id(("overlay-kachel", place)), Sense::hover());
     out.tile_rects.push(rect);
     let radius = crate::control_radius(s);
     ui.painter().rect(rect, radius, color(s.surface), Stroke::new(1.0, color(s.line)), StrokeKind::Inside);
     // The ring with its mark stays clear of the edge of the tile at every value.
     let reach = crate::telemetry_board::RING_REACH;
-    let radius = 18.0;
-    let center = pos2(rect.center().x, rect.top() + 4.0 + reach + radius);
-    crate::telemetry_board::ring(ui, s, center, radius, tile.gauge);
-    if let Some(symbol) = crate::icons::image(tile.icon, s.accent, 16.0) {
-        symbol.paint_at(ui, Rect::from_center_size(center, Vec2::splat(16.0)));
+    let center = pos2(rect.center().x, rect.top() + 4.0 + reach + MINI_RING);
+    crate::telemetry_board::ring(ui, s, center, MINI_RING, tile.gauge);
+    if let Some(symbol) = crate::icons::image(tile.icon, if dim { s.sub } else { s.accent }, MINI_SYMBOL) {
+        symbol.paint_at(ui, Rect::from_center_size(center, Vec2::splat(MINI_SYMBOL)));
     }
     let line = ui.text_style_height(&TextStyle::Small);
     let value_rect = Rect::from_min_max(
@@ -1501,17 +1525,18 @@ fn mini_tile(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize,
         pos2(rect.right() - NAME_INSET, rect.bottom() - 2.0),
     );
     // Placed without moving the cursor of the row: the row itself says where the next one starts.
-    let value = egui::Label::new(RichText::new(&tile.value).small().color(color(s.fg))).truncate();
+    let value = egui::Label::new(RichText::new(&tile.value).small().color(color(if dim { s.sub } else { s.fg }))).truncate();
     ui.place(value_rect, value);
     if named {
         // Whole, wrapped into as many lines as it takes: the tile is wide and tall enough for it ([`TileGrid::of`]).
+        let font = name_font(ui, &tile.name, rect.width());
         let lines = name_lines(ui, &tile.name, rect.width()) as f32;
         let name_rect = Rect::from_min_max(
             pos2(value_rect.left(), value_rect.top() - 1.0 - lines * line),
             pos2(value_rect.right(), value_rect.top() - 1.0),
         );
         // Centred, not justified: a justified layout spreads the letters of a wrapped first line over the width.
-        let name = egui::Label::new(RichText::new(&tile.name).small().color(color(s.sub))).wrap();
+        let name = egui::Label::new(RichText::new(&tile.name).font(font).color(color(s.sub))).wrap();
         ui.new_child(egui::UiBuilder::new().max_rect(name_rect).layout(Layout::top_down(Align::Center))).add(name);
         out.drawn.push(tile.name.clone());
     }
@@ -1522,7 +1547,8 @@ fn mini_tile(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize,
 }
 
 /// A part of the overlay in a window of its own: a head with its name (dragging it moves the window) and the way
-/// back into the tabs, the content of the part, and the grip at the lower right.
+/// back into the tabs, the content of the part, and the grip at the lower right. The compass has no head: the band
+/// fills the window, dragging it moves the window, and the way back shows while the pointer is over it.
 pub fn show_alone(ui: &mut Ui, view: &View, pane: Pane) -> Output {
     let mut out = Output::default();
     ui.ctx().data_mut(|d| d.insert_temp(hints_outside_id(), false));
@@ -1531,6 +1557,10 @@ pub fn show_alone(ui: &mut Ui, view: &View, pane: Pane) -> Output {
     ui.style_mut().interaction.selectable_labels = false;
     let radius = box_radius(s);
     ui.painter().rect(rect, radius, with_alpha(s.bg, view.opacity), Stroke::new(1.0, color(s.line)), StrokeKind::Inside);
+    if pane == Pane::Compass {
+        compass_alone(ui, view, rect, &mut out);
+        return out;
+    }
     let head = Rect::from_min_size(rect.min, vec2(rect.width(), BAR_HEIGHT));
     ui.painter().rect_filled(head.shrink(1.0), bar_corners(radius, Shown::Open, BarSide::Top), with_alpha(s.bar, view.opacity));
     let grab = ui.interact(head, ui.make_persistent_id(("overlay-teil-kopf", pane.saved())), Sense::drag());
@@ -1557,18 +1587,42 @@ pub fn show_alone(ui: &mut Ui, view: &View, pane: Pane) -> Output {
     let body = Rect::from_min_max(pos2(rect.min.x, head.max.y), rect.max).shrink2(vec2(PAD, 4.0));
     let alone = View { parts: Parts::only(pane), tabs: None, tab: pane, anchored: (false, false), ..*view };
     let mut content = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
-    if pane == Pane::Compass {
-        if let Some(heading) = view.compass {
-            crate::compass_band::band(&mut content, s, heading);
-            out.drawn.push(versekit_core::telemetry::compass::shown_in(versekit_core::language::current(), heading));
-        }
-    } else {
-        parts_body(&mut content, &alone, &mut out);
-    }
+    parts_body(&mut content, &alone, &mut out);
     let grip = grip_rect(rect, BarSide::Top, (false, false));
     out.grip = Some(grip);
     grip_and_marks(ui, &alone, rect, grip, &mut out);
     out
+}
+
+/// The compass in a window of its own, without a head: the band in the whole window (dragging it moves the window),
+/// the way back at the upper right while the pointer is over the window, the grip at the lower right.
+fn compass_alone(ui: &mut Ui, view: &View, rect: Rect, out: &mut Output) {
+    let s = view.scheme;
+    let body = rect.shrink2(vec2(PAD, 4.0));
+    let mut content = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
+    if let Some(heading) = view.compass {
+        let band = crate::compass_band::band(&mut content, s, heading);
+        out.drawn.push(versekit_core::telemetry::compass::shown_in(versekit_core::language::current(), heading));
+        if band.drag_started() {
+            out.drag = Some(Drag::Move);
+            out.head_drag = true;
+        }
+        let band = band.on_hover_cursor(CursorIcon::Grab);
+        hover_hint(ui, band, &t("ov_reiter_fenster_h"), &mut out.hint);
+    }
+    if ui.rect_contains_pointer(rect) {
+        let back_rect = Rect::from_min_size(pos2(rect.right() - BAR_BUTTON - 2.0, rect.top() + 2.0), Vec2::splat(BAR_BUTTON));
+        let meaning = t("ov_reiter_zurueck");
+        if bar_button(ui, back_rect, "undo-2", s.sub, s.accent, &meaning, ("overlay-teil-zurueck", Pane::Compass.saved()), &mut out.hint)
+            .clicked()
+        {
+            out.put_back = true;
+        }
+    }
+    let alone = View { parts: Parts::only(Pane::Compass), tabs: None, tab: Pane::Compass, anchored: (false, false), ..*view };
+    let grip = grip_rect(rect, BarSide::Top, (false, false));
+    out.grip = Some(grip);
+    grip_and_marks(ui, &alone, rect, grip, out);
 }
 #[cfg(test)]
 mod tests {
@@ -1661,10 +1715,11 @@ mod tests {
         }
     }
 
-    /// The compass band stands above the tabs while a heading comes, says the heading, and dragged out of the window
-    /// it asks to stand in a window of its own; without a heading nothing of it shows.
+    /// The compass band stands with the content under the tabs (they stay at the bar) while a heading comes, says the
+    /// heading, and dragged out of the window it asks to stand in a window of its own; without a heading nothing of
+    /// it shows.
     #[test]
-    fn the_compass_band_shows_the_heading_above_the_tabs_and_comes_out_by_dragging() {
+    fn the_compass_band_shows_the_heading_under_the_tabs_and_comes_out_by_dragging() {
         let _language = crate::language_lock();
         language::set_thread_language(language::Choice::De);
         let scheme = theme::by_id("original").expect("scheme");
@@ -1684,9 +1739,9 @@ mod tests {
         assert!(out.drawn.contains(&"332° NW".to_string()), "{:?}", out.drawn);
         assert!(painted.contains(&"332°".to_string()) && painted.contains(&"NW".to_string()), "{painted:?}");
         assert!(painted.contains(&"N".to_string()) && painted.contains(&"W".to_string()), "the directions: {painted:?}");
-        // The band stands above the row of tabs: they move down by its height.
+        // The tabs stay at the bar: the band does not push them away.
         let with = tabs_top(&out);
-        assert!(with >= without + crate::compass_band::BAND_HEIGHT, "tabs at {with}, before at {without}");
+        assert!((with - without).abs() < 0.5, "tabs at {with}, before at {without}");
         // In a window of its own the overlay shows no band.
         shown.compass_inside = false;
         let (out, _) = frame(&shown, size, None);
@@ -1764,7 +1819,7 @@ mod tests {
     /// However wide the overlay and in both languages, the tabs wrap into lines inside the content, none on another,
     /// and the button "Als eigenes Fenster" stays at the right end of the first line, clear of the tabs.
     #[test]
-    fn the_tabs_wrap_inside_the_window_and_the_button_keeps_its_place() {
+    fn the_tabs_wrap_inside_the_window() {
         let _language = crate::language_lock();
         let scheme = theme::by_id("original").expect("scheme");
         let (rows, status) = (rows(), Message::Plain("Status".into()));
@@ -1789,13 +1844,6 @@ mod tests {
                         for (_, b) in &out.tab_rects[i + 1..] {
                             assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{what}: {a:?} lies on {b:?}");
                         }
-                    }
-                    let button = out.tab_button.unwrap_or_else(|| panic!("{what}: the button is there"));
-                    assert!(button.right() <= right && button.right() >= right - 2.0, "{what}: {button:?} not at the right");
-                    let first = out.tab_rects[0].1;
-                    assert!(button.top() < first.bottom() && button.bottom() > first.top(), "{what}: {button:?} not on the first line {first:?}");
-                    for (pane, rect) in &out.tab_rects {
-                        assert!(!rect.intersects(button), "{what}: {pane:?} {rect:?} under the button");
                     }
                 }
             }
@@ -1886,13 +1934,91 @@ mod tests {
                 assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{what}: {a:?} lies on {b:?}");
             }
         }
-        // The first row is full where more tiles follow: its last tile ends at the right of the content.
+        // The first row is full where more tiles follow: no further tile of the counted width fits after it.
         let first_top = out.tile_rects[0].top();
         let first_row: Vec<&Rect> = out.tile_rects.iter().filter(|r| (r.top() - first_top).abs() < 0.5).collect();
         if first_row.len() < board.tiles.len() {
             let end = first_row.iter().map(|r| r.right()).fold(0.0, f32::max);
-            assert!(end >= width - PAD - 1.0, "{what}: the first row ends at {end}, room to {}", width - PAD);
+            let counted = if board.names { TILE_TARGET } else { MINI_TILE };
+            assert!(end + TILE_GAP + counted > width - PAD, "{what}: the first row ends at {end}, room to {}", width - PAD);
         }
+        // Small: never stretched across the window, every tile exactly its width.
+        let counted = if board.names { TILE_TARGET } else { MINI_TILE };
+        for tile in &out.tile_rects {
+            assert!((tile.width() - counted).abs() < 0.5, "{what}: {tile:?} not {counted} wide");
+        }
+    }
+
+    /// A narrow overlay with the names on stands at least three small tiles in a row: a long one-word name such as
+    /// "Körpertemperatur" is set smaller instead of widening every tile to two in a row.
+    #[test]
+    fn a_narrow_overlay_shows_three_small_named_tiles_in_a_row() {
+        let _language = crate::language_lock();
+        let scheme = theme::by_id("original").expect("scheme");
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        let keys = ["gesundheit", "sauerstoff", "puls", "koerpertemperatur", "aussentemperatur", "druck", "atemluft"];
+        for choice in [language::Choice::De, language::Choice::En] {
+            language::set_thread_language(choice);
+            let tiles: Vec<DashTile> = keys
+                .iter()
+                .map(|key| DashTile { icon: "gauge", name: t(&format!("tm_w_{key}")), value: "36,5 °C".into(), gauge: None })
+                .collect();
+            let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: true };
+            let mut shown = view(scheme, &rows, &status, Shown::Open);
+            shown.parts = Parts::only(Pane::Dashboard);
+            shown.dashboard = Some(&board);
+            let (out, _) = frame(&shown, vec2(264.0, 1200.0), None);
+            let first_top = out.tile_rects[0].top();
+            let in_row = out.tile_rects.iter().filter(|r| (r.top() - first_top).abs() < 0.5).count();
+            assert!(in_row >= 3, "{choice:?}: only {in_row} tiles in a row: {:?}", out.tile_rects);
+            for name in board.tiles.iter().map(|tile| &tile.name) {
+                assert!(out.drawn.contains(name), "{choice:?}: {name} not drawn whole");
+            }
+        }
+    }
+
+    /// An overlay about 230 points wide, the width that suits it best, stands four small tiles without names in a row.
+    #[test]
+    fn a_slim_overlay_shows_four_small_tiles_in_a_row() {
+        let _language = crate::language_lock();
+        language::set_thread_language(language::Choice::De);
+        let scheme = theme::by_id("original").expect("scheme");
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        let tiles: Vec<DashTile> = ["36,5 °C", "100 %", "60 bpm", "27,3M", "-0,0 °C"]
+            .iter()
+            .map(|value| DashTile { icon: "gauge", name: "x".into(), value: (*value).into(), gauge: None })
+            .collect();
+        let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: false };
+        let mut shown = view(scheme, &rows, &status, Shown::Open);
+        shown.parts = Parts::only(Pane::Dashboard);
+        shown.dashboard = Some(&board);
+        let (out, _) = frame(&shown, vec2(230.0, 600.0), None);
+        let first_top = out.tile_rects[0].top();
+        let in_row = out.tile_rects.iter().filter(|r| (r.top() - first_top).abs() < 0.5).count();
+        assert!(in_row >= 4, "only {in_row} tiles in a row: {:?}", out.tile_rects);
+    }
+
+    /// While the telemetry has not come, the dashboard says so in a line and keeps its tiles in their place with "–",
+    /// instead of only the line.
+    #[test]
+    fn a_waiting_dashboard_keeps_its_tiles_with_a_dash() {
+        let _language = crate::language_lock();
+        language::set_thread_language(language::Choice::De);
+        let scheme = theme::by_id("original").expect("scheme");
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        let tiles: Vec<DashTile> = ["gesundheit", "puls", "durst"]
+            .iter()
+            .map(|key| DashTile { icon: "gauge", name: t(&format!("tm_w_{key}")), value: "–".into(), gauge: None })
+            .collect();
+        let waiting = t("tm_status_wartet");
+        let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: Some(waiting.clone()), names: false };
+        let mut shown = view(scheme, &rows, &status, Shown::Open);
+        shown.parts = Parts::only(Pane::Dashboard);
+        shown.dashboard = Some(&board);
+        let (out, _) = frame(&shown, vec2(264.0, 600.0), None);
+        assert!(out.drawn.contains(&waiting), "the line says it waits: {:?}", out.drawn);
+        assert_eq!(out.tile_rects.len(), 3, "the tiles stay while it waits");
+        assert!(out.drawn.iter().filter(|text| *text == "–").count() == 3, "each tile shows a dash: {:?}", out.drawn);
     }
 
     /// With the names on, every name of the catalogue stands whole on its tile, in both languages and at every width
@@ -1992,7 +2118,7 @@ mod tests {
                 let out = run(Vec::new());
                 let lacks = out.dashboard_need.unwrap_or_else(|| panic!("{what}: the tiles say what they lack"));
                 assert!(lacks > 40.0, "{what}: too low, yet lacks only {lacks}");
-                assert_eq!(out.need(), Some(lacks), "{what}: the window learns it");
+                assert_eq!(out.need(), None, "{what}: the window does not grow for the tiles, its drawn size holds");
                 let last = *out.tile_rects.last().expect("tiles");
                 assert!(last.bottom() > height, "{what}: the last tile stands below the window at first: {last:?}");
                 // Rolled down, the last tile comes into the window.
@@ -2068,9 +2194,10 @@ mod tests {
         assert!(marks >= 9, "every tile has its mark: {marks}");
     }
 
-    /// The dashboard says why it is empty instead of drawing empty tiles, and offers its presets as small tabs.
+    /// The dashboard says why it is empty instead of drawing empty tiles, and offers its presets as one slim line of
+    /// small names.
     #[test]
-    fn the_dashboard_waits_calmly_without_telemetry_and_offers_its_presets() {
+    fn the_dashboard_waits_calmly_without_telemetry_and_offers_its_presets_slim() {
         let _language = crate::language_lock();
         language::set_thread_language(language::Choice::De);
         let scheme = theme::by_id("original").expect("scheme");
@@ -2081,7 +2208,7 @@ mod tests {
         shown.dashboard = Some(&waiting);
         let (out, painted) = frame(&shown, vec2(440.0, 300.0), None);
         assert!(out.drawn.contains(&t("tm_status_wartet")));
-        assert!(painted.contains(&"Zu Fuss".to_string()), "the presets stand as tabs: {painted:?}");
+        assert!(painted.contains(&"Zu Fuss".to_string()), "the presets stand as small names: {painted:?}");
         let empty = Dashboard { tiles: Vec::new(), ..dashboard() };
         shown.dashboard = Some(&empty);
         let (out, _) = frame(&shown, vec2(440.0, 300.0), None);
@@ -3119,6 +3246,32 @@ mod tests {
                     output.textures_delta.clear();
                 }
                 assert!((5..=7).contains(&seen), "{} Stufe {points}: {seen} Zeilen bei {size:?}", scheme.id);
+            }
+        }
+    }
+
+    /// The tabs hang at the bar wherever it stands: right under it on top, right over it at the bottom; the status
+    /// line stands on the side of the content, not between the bar and the tabs.
+    #[test]
+    fn the_tabs_hang_at_the_bar_on_top_and_at_the_bottom() {
+        let _language = crate::language_lock();
+        let scheme = theme::by_id("original").expect("original");
+        let (rows, status) = (rows(), Message::Plain("Status der Zeile".into()));
+        let tabs = [Pane::Blueprints, Pane::Contracts, Pane::Dashboard, Pane::Logs, Pane::Other];
+        let size = vec2(460.0, 320.0);
+        for bar in [BarSide::Top, BarSide::Bottom] {
+            let mut v = view(scheme, &rows, &status, Shown::Open);
+            v.bar = bar;
+            v.tabs = Some(&tabs);
+            let (out, _) = frame(&v, size, None);
+            let top = out.tab_rects.iter().map(|(_, r)| r.top()).fold(f32::MAX, f32::min);
+            let low = out.tab_rects.iter().map(|(_, r)| r.bottom()).fold(0.0, f32::max);
+            match bar {
+                BarSide::Top => assert!(top - BAR_HEIGHT < 12.0, "{bar:?}: tabs from {top}, bar ends at {BAR_HEIGHT}"),
+                BarSide::Bottom => {
+                    let bar_top = size.y - BAR_HEIGHT;
+                    assert!(bar_top - low < 12.0 && low <= bar_top, "{bar:?}: tabs end at {low}, bar from {bar_top}");
+                }
             }
         }
     }

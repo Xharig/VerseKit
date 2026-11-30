@@ -210,6 +210,9 @@ pub fn tier_of(text: &str, severity: Severity) -> u8 {
 /// The full health of the telemetry, with a hair of room for the rounding of the gauge.
 const FULL: f64 = 0.995;
 
+/// The mark of the lines that tell a corpse.
+const CORPSE_MARK: &str = "CSCActorCorpseUtils";
+
 /// The injuries now, by part: the tier of the bed each needs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Body {
@@ -218,6 +221,8 @@ pub struct Body {
     dipped: bool,
     /// The deaths and spawns the telemetry counted at the last step.
     events: Option<(i64, i64)>,
+    /// The number of the own body the Game.log brought last: a new one is a spawn.
+    body: Option<String>,
 }
 
 impl Body {
@@ -247,8 +252,26 @@ impl Body {
         }
     }
 
-    /// Takes one line of the Game.log: an injury notification marks its parts. `true` where it did.
+    /// Takes one line of the Game.log: an injury notification marks its parts; a new own body (a spawn) or the corpse
+    /// of the own body (a death) clears every injury. `true` where the injuries changed.
     pub fn take_line(&mut self, phrases: &Phrases, line: &str, health: Option<f64>) -> bool {
+        if let Some(number) = crate::play_stats::own_body_in(line, &|_| true) {
+            let spawned = self.body.as_ref().is_some_and(|before| *before != number);
+            self.body = Some(number);
+            if spawned && self.any() {
+                self.clear();
+                return true;
+            }
+            return false;
+        }
+        if line.contains(CORPSE_MARK)
+            && line.contains("Body_ItemPort")
+            && self.body.as_ref().is_some_and(|own| line.contains(&format!("_{own} ")))
+            && self.any()
+        {
+            self.clear();
+            return true;
+        }
         let Some((severity, text)) = phrases.notice(line) else { return false };
         let tier = tier_of(text, severity);
         let parts = parts_of(text);
@@ -335,6 +358,35 @@ mod tests {
 
     fn line(text: &str) -> String {
         format!("<2026-11-29T10:00:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"{text} : \" [91]")
+    }
+
+    /// A death or a spawn in the Game.log clears every injury, also one that never lowered the health (tier 3) and
+    /// also where the telemetry counts no deaths: the corpse of the own body, or a new own body.
+    #[test]
+    fn a_death_or_a_spawn_in_the_log_clears_the_injuries() {
+        let phrases = Phrases::table();
+        let body_line = |n: u64| {
+            format!("<AttachmentReceived> Player[Spieler] Attachment[b_{n}, body_01_noMagicPocket, {n}] Status[x] Port[Body_ItemPort]")
+        };
+        let corpse = |n: u64| format!("<Adding non kept item [CSCActorCorpseUtils::P]> Item 'body_01_noMagicPocket_{n} - Class(b)', Port Name 'Body_ItemPort'");
+        let injury = line("Leichte Verletzung erkannt - Linker Arm - Behandlung der Stufe 3 erforderlich");
+        // A spawn: a new body after the first.
+        let mut body = Body::default();
+        assert!(!body.take_line(&phrases, &body_line(100), Some(1.0)));
+        assert!(body.take_line(&phrases, &injury, Some(1.0)));
+        // Counter check: the same body again is no spawn, the injury stays.
+        body.take_line(&phrases, &body_line(100), Some(1.0));
+        assert_eq!(body.tier(Part::LeftArm), Some(3));
+        assert!(body.take_line(&phrases, &body_line(200), Some(1.0)), "a new body clears");
+        assert!(!body.any());
+        // A death: the corpse of the own body; the corpse of another body clears nothing.
+        let mut body = Body::default();
+        body.take_line(&phrases, &body_line(300), Some(1.0));
+        body.take_line(&phrases, &injury, Some(1.0));
+        assert!(!body.take_line(&phrases, &corpse(999), Some(1.0)));
+        assert!(body.any(), "another corpse");
+        assert!(body.take_line(&phrases, &corpse(300), Some(1.0)), "the own corpse clears");
+        assert!(!body.any());
     }
 
     #[test]

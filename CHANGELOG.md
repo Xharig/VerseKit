@@ -6,6 +6,42 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 
 Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.8.1 - 2026-11-30
+
+> Das Dashboard im Overlay ist wieder klein: Ring und Wert, der Name beim
+> Darüberfahren, und das Overlay lässt sich wieder kleiner ziehen.
+
+### Behoben
+
+- **Overlay-Dashboard:** Die Kacheln waren riesig, nur zwei in einer Reihe,
+  und das Overlay ließ sich nicht mehr kleiner ziehen. Jetzt stehen kleine
+  Kacheln mit Ring und Wert nebeneinander, der Name erscheint beim
+  Darüberfahren. Die gezogene Größe bleibt, passt nicht alles hinein, rollt
+  das Dashboard. Namen auf den Kacheln gibt es weiter als Schalter, ab Werk aus.
+  Nach der Vorlage von Lord Cyberus [KRT]. Ohne laufendes Spiel stehen die
+  Kacheln gedimmt mit „–“ da statt nur einer Textzeile.
+- **Overlay-Reiter:** Die Reiter hängen jetzt direkt an der Leiste, unter ihr
+  oder über ihr, je nachdem wo sie steht. Die Statuszeile steht beim Inhalt.
+  Das Symbol zum Herauslösen fällt weg: Einen Reiter zieht man am Namen aus
+  dem Overlay. Das Dashboard im Overlay zeigt keine Preset-Reiter mehr, das
+  Preset folgt dem Sitz oder der Wahl auf der Übersicht. Der herausgezogene
+  Kompass hat keine Kopfzeile mehr: man zieht ihn am Band, der Weg zurück
+  erscheint beim Darüberfahren. Der Hinweis beim Darüberfahren rutscht nicht
+  mehr nach einer Sekunde hinter das Overlay.
+  Nach der Vorlage von Lord Cyberus [KRT].
+- **Tasten & Stream Deck:** Die Seite stand in zwei Teilen mit einer leeren
+  Spalte. Jetzt stehen links die Tastenkürzel, rechts das Stream-Deck-Plugin
+  und die fehlenden Tasten.
+- **Stream Deck:** Solange VerseKit nicht lief oder neu startete, wartete ein
+  Seitenwechsel bis zu einige Sekunden auf die Bilder. Das Plugin prüft jetzt
+  nebenher, ob VerseKit da ist, und die Tasten warten nie darauf.
+- **Rauschstufe:** Die Kachel zeigte immer 0, auch mit Drogen im Blut. Das
+  Spiel sendet die Stufe nicht und den Drogenspiegel in Prozent gar nicht.
+  Jetzt bleibt die Kachel leer und blendet sich mit den leeren Kacheln aus,
+  bis das Spiel eine Stufe sendet.
+- **Biometrie:** Eine leichte Verletzung (Stufe 3) blieb nach dem Tod stehen.
+  Tod und Neustart im Spiel löschen jetzt alle Verletzungen.
+
 ## v5.8.0 - 2026-11-29
 
 > VerseKit liest jetzt die lokale Telemetrie des Spiels, nur auf eurem PC.

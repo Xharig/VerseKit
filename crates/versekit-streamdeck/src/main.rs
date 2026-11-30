@@ -138,7 +138,7 @@ fn run(launch: &Launch) -> std::io::Result<()> {
             }
         }
     })?;
-    let mut verse = verse::Http::new(Paths::new(Host::current()));
+    let mut verse = verse::Http::watched(Paths::new(Host::current()), || Paths::new(Host::current()));
     let mut plugin = plugin::Plugin::new(&launch.uuid, shipped_profiles());
     (plugin.pages, plugin.profile_actions) = shipped_content(&plugin.profiles);
     // The keys of the game actions the plugin keeps and presses itself while VerseKit is closed.

@@ -188,6 +188,11 @@ impl HintWindow {
             }
         }
         self.find_native();
+        // The overlay and the windows of its parts take the front every second: the hint, drawn after them, takes
+        // it back each frame it stands, or it would sink behind them while it is read.
+        if self.native != 0 {
+            super::os::reassert_topmost(self.native);
+        }
         if !self.may_show() {
             ctx.request_repaint();
         }

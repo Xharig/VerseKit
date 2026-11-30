@@ -147,6 +147,9 @@ pub enum Source {
     ShipFloat(&'static [u32]),
     /// A varint (`int32`, `int64`, `uint32`).
     Int(&'static [u32]),
+    /// A varint level the game leaves out while it is 0, and also where it does not track it: it counts only above
+    /// 0, otherwise it is no value.
+    Level(&'static [u32]),
     Flag(&'static [u32]),
     Text(&'static [u32]),
     /// An enum; the names of its values by number, `""` for the unspecified one.
@@ -274,7 +277,7 @@ pub const CATALOG: &[Entry] = &[
     e("puls", G::Vitals, S::Float(&[6, 1, 7]), U::Bpm, true),
     e("schwerkraft", G::Vitals, S::Float(&[6, 1, 8]), U::G, true),
     e("druck", G::Vitals, S::Float(&[6, 1, 9]), U::Atm, true),
-    e("rausch", G::Vitals, S::Int(&[6, 1, 10]), U::Plain, false),
+    e("rausch", G::Vitals, S::Level(&[6, 1, 10]), U::Plain, false),
     // Environment: `ActorFrame.environment` (6.3).
     e("aussentemperatur", G::Environment, S::Float(&[6, 3, 1]), U::Celsius, true),
     e("strahlung", G::Environment, S::Float(&[6, 3, 2]), U::Plain, false),
