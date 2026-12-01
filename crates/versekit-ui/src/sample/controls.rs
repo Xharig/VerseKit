@@ -37,18 +37,58 @@ pub(super) const DISCORD_URL: &str = "https://xharig.com/discord";
 /// Where the donate button leads.
 pub(super) const KOFI_URL: &str = "https://ko-fi.com/xharig";
 
+/// The pages of the settings that became a card or a part of another page: (old page, text key of the title of that
+/// card or the heading of that part).
+pub(super) const MOVED_SETTINGS: [(&str, &str); 10] = [
+    ("hf_darstellung", "hf_darstellung"),
+    ("hf_spielwerte", "s_sw_im_overlay"),
+    ("hf_tastenkuerzel", "s_ov_gruppe_kuerzel"),
+    ("hf_erkennung", "hf_erkennung"),
+    ("hf_ordner", "hf_ordner"),
+    // The start programs and the backup have a tab of their own: their first card.
+    ("hf_startprogramme", "s_pg_kopf"),
+    ("hf_sichern", "s_si_sicherung"),
+    ("hf_module", "hf_module"),
+    // The Basetool and the orgs have a tab of their own on the page Verbindungen: their first card.
+    ("k_basetool_verbindung", "s_btv_verbindung"),
+    ("s_os_seite", "s_os_neu"),
+];
+
 /// Pages that are no more in the menu and the page that took over: the hangar delivery settings
 /// sit in the fold "Kopplung verwalten" of Mein Hangar, the wishlist is the section "Planned" of it, the
 /// dismantle calculation is a view of the page "Dismantle & Salvage", and the evaluation of the statistics is
 /// part of their overview, the relations are a tab of the handle search, and the shader cache is the last card of
-/// the graphics page, and the detection is drawn at the top of the general settings. The list of what to farm is a
-/// view of the crafting page, the progress a view of the blueprint list, the refineries a view of the mining page.
-const REMOVED_PAGES: [(&str, &str); 11] = [
+/// the graphics page. The list of what to farm is a view of the crafting page, the progress a view of the blueprint
+/// list, the refineries a view of the mining page, the routes the tab "Fahrten" of the trade page (the former
+/// "Kaufen & Verkaufen", which keeps its key). The pages of the statistics are tabs of the page "Statistik" (the
+/// former overview, which keeps its key). The pages of the settings that became cards or parts of another page of
+/// the settings lead there ([`MOVED_SETTINGS`] says which card is framed).
+const REMOVED_PAGES: [(&str, &str); 30] = [
+    // Parts that have a tab of their own but never were a page: their key opens the page at that tab.
+    ("s_reiter_streamdeck", "hf_streamdeck"),
+    ("s_dienste", "hf_verbindungen"),
+    (super::SHOWING_PART, "hf_overlay"),
+    (super::INFO_BAR_PART, "hf_overlay"),
+    ("hf_darstellung", "hf_allgemein"),
+    ("hf_spielwerte", "hf_overlay"),
+    ("hf_tastenkuerzel", "hf_streamdeck"),
+    ("hf_erkennung", "hf_spieldaten"),
+    ("hf_ordner", "hf_spieldaten"),
+    ("hf_startprogramme", "hf_spieldaten"),
+    ("hf_sichern", "hf_spieldaten"),
+    ("hf_module", "hf_spieldaten"),
+    ("k_basetool_verbindung", "hf_verbindungen"),
+    ("s_os_seite", "hf_verbindungen"),
     ("hf_farmliste", "hf_herstellung"),
     ("hf_fortschritt", "hf_liste"),
     ("hf_raffinerien", "hf_bergbau"),
     ("hf_signatur", "hf_bergbau"),
-    ("hf_erkennung", "hf_allgemein"),
+    ("hf_routen", "hf_verkauf"),
+    ("hf_st_schiffe", "hf_st_uebersicht"),
+    ("hf_st_auftraege", "hf_st_uebersicht"),
+    ("hf_st_quantum", "hf_st_uebersicht"),
+    ("hf_st_stabil", "hf_st_uebersicht"),
+    ("hf_st_flugbuch", "hf_st_uebersicht"),
     ("hf_beziehungen", "hf_handlesuche"),
     ("hf_hangar_einlieferung", "hf_hangar"),
     ("hf_wunschliste", "hf_hangar"),
@@ -165,11 +205,23 @@ impl SamplePage {
             "hf_farmliste" => self.craft_farm = true,
             "hf_fortschritt" => self.list_progress = true,
             "hf_raffinerien" => self.mining_refineries = true,
+            "hf_routen" => self.trade_trips = true,
+            // The former overview of the statistics leads to its first tab.
+            "hf_st_auswertung" => self.stats_tab = 0,
             "hf_signatur" => {
                 self.mining_refineries = false;
                 self.mining.want_signature = true;
             }
-            _ => {}
+            // The page of the game values became the card of the telemetry displays on the tab Inhalt of the overlay.
+            "hf_spielwerte" => self.open_tab_of("hf_overlay"),
+            // A part of a page with tabs of the settings: the tab that shows it.
+            part if super::tab_of_part(part).is_some() => self.open_tab_of(part),
+            // A former page of the statistics is its tab of the page "Statistik".
+            other => {
+                if let Some(tab) = super::stats_tab_of(other) {
+                    self.stats_tab = tab;
+                }
+            }
         }
     }
 
@@ -180,7 +232,13 @@ impl SamplePage {
         if let Some((old, to)) = REMOVED_PAGES.iter().find(|(old, _)| *old == self.page) {
             self.page = (*to).to_string();
             self.show_view_of(old);
-            if *old == "hf_shader" {
+            if let Some((_, card)) = MOVED_SETTINGS.iter().find(|(page, _)| page == old) {
+                // The card or the part the old page became is framed and scrolled into view, unless the jump frames a
+                // row of it already.
+                if self.highlight.is_none() {
+                    self.highlight = Some((t(card), now));
+                }
+            } else if *old == "hf_shader" {
                 // The card of the shader cache is framed and scrolled into view, as a hit of the menu filter.
                 self.highlight = Some((t("s_sc_titel"), now));
             } else if *old == "hf_beziehungen" {
@@ -1116,54 +1174,47 @@ pub(in crate::sample) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The overlay page: „Anzeige“ and „Platz“ side by side and about equally tall, „Wann sichtbar“ in one line and
-    /// „Tastenkürzel“ under them, all four within 960 points of height.
+    /// The overlay page in its three tabs: on the tabs with two cards („Inhalt“ and „Telemetrie-Anzeigen“, „Wann
+    /// sichtbar“ and „Verhalten“) the second card stands beside the first, and every tab ends within 990 points of
+    /// height, so none needs much scrolling.
     #[test]
-    fn the_overlay_page_shows_display_and_place_side_by_side_and_scrolls_at_most_a_little() {
+    fn the_tabs_of_the_overlay_page_show_their_cards_side_by_side_and_scroll_at_most_a_little() {
         let _language = crate::language_lock();
         let (page, dir) = real_page("overlay-raster", "", &[]);
         let mut bench = Bench::new(page);
-        bench.page.go_to("hf_overlay");
-        bench.settle();
-        crate::widgets::drawn_cards::record(true);
-        bench.frame(Vec::new());
-        let (cards, _) = crate::widgets::drawn_cards::take_split();
-        crate::widgets::drawn_cards::record(false);
-        let cards: Vec<egui::Rect> = cards.into_iter().map(|(card, _)| card).collect();
-        assert!(cards.len() >= 4, "{cards:?}");
-        // The first card and the one beside it, then the ones right under each of them.
-        let display = cards[0];
-        let beside = |card: egui::Rect| {
-            cards.iter().copied().find(|c| (c.top() - card.top()).abs() < 1.0 && c.left() > card.right())
-        };
-        let under = |card: egui::Rect| {
-            cards
-                .iter()
-                .copied()
-                .filter(|c| (c.left() - card.left()).abs() < 1.0 && c.top() > card.bottom())
-                .min_by(|a, b| a.top().total_cmp(&b.top()))
-        };
-        let place = beside(display).expect("„Platz“ beside „Anzeige“");
-        let (low, high) = (display.height().min(place.height()), display.height().max(place.height()));
-        assert!(high - low < 0.2 * high, "about equally tall: {display:?} {place:?}");
-        let (when, keys) = (under(display).expect("„Wann sichtbar“"), under(place).expect("„Tastenkürzel“"));
-        // Side by side: their tops apart by less than a title and a row (the columns of cards even out their ends).
-        assert!(
-            (when.top() - keys.top()).abs() < 60.0,
-            "„Wann sichtbar“ and „Tastenkürzel“ side by side: {when:?} {keys:?}"
-        );
-        assert!((when.width() - display.width()).abs() < 1.0, "in the columns of cards: {when:?}");
-        // The card „Tastenkürzel“ holds the row that leads to the page of keys: the first four cards end within this
-        // height.
-        const PAGE_HEIGHT: f32 = 990.0;
-        assert!(keys.bottom() <= PAGE_HEIGHT, "the shortcuts end at {PAGE_HEIGHT} at most: {keys:?}");
+        for (part, count) in [("hf_overlay", 2), (super::super::SHOWING_PART, 2), (super::super::INFO_BAR_PART, 1)] {
+            bench.page.go_to("hf_overlay");
+            bench.page.open_tab_of(part);
+            bench.settle();
+            crate::widgets::drawn_cards::record(true);
+            bench.frame(Vec::new());
+            let (drawn, _) = crate::widgets::drawn_cards::take_split();
+            crate::widgets::drawn_cards::record(false);
+            // A frame runs several passes: each card is recorded once per pass.
+            let mut cards: Vec<egui::Rect> = Vec::new();
+            for (card, _) in drawn {
+                if !cards.contains(&card) {
+                    cards.push(card);
+                }
+            }
+            cards.sort_by(|a, b| a.left().total_cmp(&b.left()));
+            assert_eq!(cards.len(), count, "{part}: {cards:?}");
+            if let [first, second] = cards[..] {
+                assert!((first.top() - second.top()).abs() < 1.0 && second.left() > first.right(), "{part}: side by side");
+            }
+            const PAGE_HEIGHT: f32 = 990.0;
+            for card in &cards {
+                assert!(card.bottom() <= PAGE_HEIGHT, "{part}: a card ends below {PAGE_HEIGHT}: {card:?}");
+            }
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The sounds of the scans on the overlay page: each with its name and a button a screen reader names with it;
-    /// a click plays that sound at the volume set and says that it plays. At 0 % the buttons play nothing.
+    /// The sounds of the scans on the page of the sounds: each with its name and a button a screen reader names with
+    /// it; a click plays that sound at the volume set and says that it plays. The warning plays at the row of the
+    /// sound of the health warning. At 0 % the buttons play nothing.
     #[test]
-    fn every_sound_of_the_scans_can_be_heard_on_the_overlay_page() {
+    fn every_sound_of_the_scans_can_be_heard_on_the_page_of_the_sounds() {
         use versekit_core::language::Arg;
         use versekit_core::sound::Cue;
         static PLAYED: std::sync::Mutex<Vec<(Cue, i64)>> = std::sync::Mutex::new(Vec::new());
@@ -1177,14 +1228,15 @@ pub(in crate::sample) mod tests {
         bench.height = 4000.0;
         bench.page.play_sound = note;
         bench.page.volume = 45;
-        bench.page.go_to("hf_overlay");
+        bench.page.go_to("hf_toene");
         let texts = bench.settle();
         let shown = |text: &str| texts.iter().any(|(t, _)| t == text);
-        assert!(shown(&language::t("s_ei_toene")), "the card of the sounds");
+        assert!(shown(&language::t("s_ton_scans")), "the card of the sounds of the scans");
         // Every sound has its own stretch of time: the clock of the page never goes back between two of them.
         for (n, cue) in Cue::SCAN.into_iter().enumerate() {
             let start = 100.0 + 100.0 * n as f64;
-            let name = language::t(cue.name_key().expect("a name"));
+            let key = if cue == Cue::Warning { "s_ov_ton_gesundheit" } else { cue.name_key().expect("a name") };
+            let name = language::t(key);
             assert!(shown(&name), "{name}");
             let spoken = language::tf("s_ton_anhoeren_n", &[("0", Arg::from(name.as_str()))]);
             let buttons = bench.named(&spoken);
@@ -1590,11 +1642,10 @@ pub(in crate::sample) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The shortcuts stand on the page of keys and Stream Deck, all twelve with the Stream Deck below; the overlay page
-    /// shows none of them, only a row whose button leads there. The grey switch of the overlay's own shortcut says on
-    /// hover why it is always on.
+    /// The shortcuts stand on the page of keys and Stream Deck, all twelve in a card of their own beside the cards of
+    /// the Stream Deck; the overlay page shows none of them.
     #[test]
-    fn the_shortcuts_stand_on_the_page_of_keys_and_the_overlay_page_leads_there() {
+    fn the_shortcuts_stand_on_the_page_of_keys_and_stream_deck_in_a_card_of_their_own() {
         let _language = crate::language_lock();
         let (page, dir) = real_page("kuerzel-seite", "{}", &[]);
         let mut bench = Bench::new(page);
@@ -1607,23 +1658,50 @@ pub(in crate::sample) mod tests {
         for row in &rows {
             assert!(shown(&texts, row), "{row} on the page of keys: {texts:?}");
         }
-        assert!(shown(&texts, "sd_s_gruppe"), "the Stream Deck stays on the page");
+        assert!(shown(&texts, "s_ov_gruppe_kuerzel") && !shown(&texts, "sd_s_gruppe"), "the tab of the shortcuts");
+        assert!(!shown(&texts, "s_ov_kuerzel_wo"), "no row that leads elsewhere");
+        // The tab Stream Deck holds the plugin and the missing keys, no shortcut.
+        bench.click(&language::t("s_reiter_streamdeck"));
+        let texts = bench.settle();
+        assert!(shown(&texts, "sd_s_gruppe") && !shown(&texts, "s_hk_bild"), "the tab of the Stream Deck: {texts:?}");
+        bench.page.open_tab_of("hf_tastenkuerzel");
         bench.page.go_to("hf_overlay");
         let texts = bench.settle();
-        assert!(shown(&texts, "s_ov_kuerzel_wo"), "the row that leads to the shortcuts: {texts:?}");
-        // The name of the page stands in the menu and on the one button that leads there; the twelve rows of the
-        // shortcuts would bring it once each. (Their names read as the short words the overlay page uses
-        // elsewhere, `s_hk_kurz_*`, so the names alone cannot tell.)
-        let word = language::t("hf_streamdeck");
-        let places = texts.iter().filter(|(t, _)| *t == word).count();
-        assert_eq!(places, 2, "menu and one button, no rows of shortcuts");
-        bench.click_nth(&word, places - 1);
-        bench.settle();
-        assert_eq!(bench.page.page, "hf_streamdeck", "the button opens the page of keys");
+        // The shortcut of the handle search bears the name of its page in the menu.
+        let in_rows = rows.iter().filter(|row| language::t(row) != language::t("hf_handlesuche"));
+        assert!(!in_rows.clone().any(|row| shown(&texts, row)), "no shortcut on the overlay page: {texts:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The seconds before the picture of the game, in the card of the signature window: ten at first, a click on
+    /// The overlay's own shortcut is always on: its row has no switch, grey or not, and still its keys. A shortcut that
+    /// cannot be had keeps its grey switch, one that can its switch.
+    #[test]
+    fn the_shortcut_of_the_overlay_has_no_switch_but_its_keys() {
+        // The knobs of the switches drawn by one line (a switch paints its knob as a circle of radius 7), and whether
+        // its keys were drawn.
+        fn line(mut switch: Option<&mut bool>, always: bool) -> (usize, bool) {
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            let scheme = versekit_core::theme::current();
+            let mut keys = false;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                super::super::shortcut_line(ui, scheme, "Kürzel", "Hinweis", switch.as_deref_mut(), always, |_| keys = true);
+            });
+            output.textures_delta.clear();
+            let knobs = output
+                .shapes
+                .iter()
+                .filter(|clipped| matches!(&clipped.shape, Shape::Circle(circle) if (circle.radius - 7.0).abs() < 0.01))
+                .count();
+            (knobs, keys)
+        }
+        assert_eq!(line(None, true), (0, true), "always on: no switch, the keys");
+        assert_eq!(line(None, false), (1, true), "cannot be had: the grey switch, the reason in place of the keys");
+        let mut on = true;
+        assert_eq!(line(Some(&mut on), false), (1, true), "a shortcut that is on: its switch and its keys");
+    }
+
+    /// The seconds before the picture of the game, in the row of the shortcut "Spielbild": ten at first, a click on
     /// another choice keeps it in `spielbild_wartezeit`.
     #[test]
     fn the_seconds_before_the_picture_of_the_game_are_chosen_and_kept() {
@@ -1634,7 +1712,7 @@ pub(in crate::sample) mod tests {
         let (page, dir) = real_page("bild-wartezeit", "", &[]);
         let mut bench = Bench::new(page);
         bench.height = 9000.0;
-        bench.page.go_to("hf_overlay");
+        bench.page.go_to("hf_streamdeck");
         let texts = bench.settle();
         assert!(texts.iter().any(|(t, _)| *t == language::t("s_sg_bild_wartezeit")), "the row: {texts:?}");
         assert_eq!(bench.page.mining.scanner.delay, 10, "ten seconds at first");
@@ -1671,9 +1749,13 @@ pub(in crate::sample) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Waits for the search for the game folder (ten seconds at most) and takes its answer.
+    /// Waits for the search for the game folder and takes its answer.
+    ///
+    /// ⚠ The limit only stops a search that never ends; how fast it is, is no point of the tests. In the folders of a
+    /// test it takes milliseconds, but its thread may wait for its turn for seconds while every core builds and tests
+    /// (ten seconds were too few there), so the limit is two minutes.
     fn searched(page: &mut SamplePage) {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
         while page.settle_folder_search() {
             assert!(std::time::Instant::now() < until, "the search ends");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -1871,7 +1953,7 @@ pub(in crate::sample) mod tests {
         assert_eq!(keys.contains(&"raffinerie"), cfg!(windows), "the refinery where the terminal can be read");
         // A click on the hangar tile itself opens the page (the menu at the left names the page too). A tile of
         // one grid row has no room for a button below its lines: the click is the way in.
-        let menu = bench.place("Bauplan-Liste", 0).x + 100.0;
+        let menu = bench.place(&t("hf_liste"), 0).x + 100.0;
         let title = texts.iter().find(|(text, at)| *text == t("hf_hangar") && at.x > menu).expect("hangar card").1;
         bench.click_at(title + egui::vec2(6.0, 6.0));
         assert_eq!(bench.page.page, "hf_hangar");
@@ -1903,7 +1985,7 @@ pub(in crate::sample) mod tests {
         assert_eq!(tile.details, ["Lorville", "Area18", "Gold"], "three lines after the title, not the fourth");
         assert!((0..3).all(|at| tile.tone_of(at) == Tone::Muted), "{tile:?}");
         // The tile stands in the grid with its title; a click on it leads to the page.
-        let menu = bench.place("Bauplan-Liste", 0).x + 100.0;
+        let menu = bench.place(&t("hf_liste"), 0).x + 100.0;
         let at = texts.iter().find(|(text, at)| *text == "Titanium holen" && at.x > menu).expect("notes tile").1;
         bench.click_at(at + egui::vec2(6.0, 6.0));
         assert_eq!(bench.page.page, "hf_notizen");
@@ -1944,7 +2026,7 @@ pub(in crate::sample) mod tests {
         assert!(tile.details[1].starts_with("Öffnet um "), "{tile:?}");
         assert!(overview.hangar_ticking, "the tile counts every second");
         // The tile stands in the grid with its phase; a click on it leads to the page.
-        let menu = bench.place("Bauplan-Liste", 0).x + 100.0;
+        let menu = bench.place(&t("hf_liste"), 0).x + 100.0;
         let at = texts.iter().find(|(text, at)| *text == t("s_cz_geschlossen") && at.x > menu).expect("tile").1;
         bench.click_at(at + egui::vec2(6.0, 6.0));
         assert_eq!(bench.page.page, "hf_contested");
@@ -2020,7 +2102,7 @@ pub(in crate::sample) mod tests {
         let month = came_ago.iter().filter(|ago| now - **ago >= since(versekit_core::overview::Period::Month)).count();
         assert_eq!(tile.details.last(), Some(&tf("s_uv_monat", &[("0", Arg::from(month))])), "{tile:?}");
         assert!(tile.details.contains(&tf("s_uv_heute", &[("0", Arg::from(today))])), "{tile:?}");
-        let menu = bench.place("Bauplan-Liste", 0).x + 100.0;
+        let menu = bench.place(&t("hf_liste"), 0).x + 100.0;
         let at = texts.iter().find(|(text, at)| *text == tile.line && at.x > menu).expect("the line of the tile").1;
         bench.click_at(at + egui::vec2(6.0, 6.0));
         assert_eq!(bench.page.page, "hf_liste");
@@ -2048,7 +2130,7 @@ pub(in crate::sample) mod tests {
             bench.page.overview.as_ref().is_some_and(|o| o.tiles.contains_key("bauplaene"))
         });
         let tile = bench.page.overview.clone().expect("counted").tile("bauplaene");
-        let menu = bench.place("Bauplan-Liste", 0).x + 100.0;
+        let menu = bench.place(&t("hf_liste"), 0).x + 100.0;
         let at = texts.iter().find(|(text, at)| *text == tile.line && at.x > menu).expect("the line of the tile").1;
         bench.click_at(at + egui::vec2(6.0, 6.0));
         bench.settle();
@@ -2585,13 +2667,27 @@ pub(in crate::sample) mod tests {
         let mut bench = Bench::new(page);
         bench.page.choose_folder = chooses;
         bench.page.go_to("hf_ordner");
-        let browse = game_folder_buttons(&mut bench);
-        bench.click_at(browse[1]);
-        bench.click_at(browse[2]);
+        // ⚠ Each button is looked for right before it is used: on a busy machine the page still moves by a few points
+        // after it was first drawn (a line without text above the cards comes and goes with work beside the page), and
+        // a click or a pointer left where the button stood before hits nothing.
+        let hotfix = game_folder_buttons(&mut bench)[1];
+        bench.click_at(hotfix);
+        let ptu = game_folder_buttons(&mut bench)[2];
+        bench.click_at(ptu);
         assert!(asked().is_empty(), "no dialog for a channel of the copy");
-        bench.frame(vec![Event::PointerMoved(browse[1] + egui::vec2(3.0, 3.0))]);
         let reason = t("s_pf_gesperrt");
-        let texts = until(&mut bench, |_, texts| texts.iter().any(|(text, _)| *text == reason));
+        let mut hovered: Option<Pos2> = None;
+        let texts = until(&mut bench, |bench, texts| {
+            if texts.iter().any(|(text, _)| *text == reason) {
+                return true;
+            }
+            let at = game_folder_buttons(bench)[1] + egui::vec2(3.0, 3.0);
+            if hovered != Some(at) {
+                bench.frame(vec![Event::PointerMoved(at)]);
+                hovered = Some(at);
+            }
+            false
+        });
         assert!(texts.iter().any(|(text, _)| *text == reason), "{texts:?}");
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_dir_all(copy);
@@ -2889,32 +2985,47 @@ pub(in crate::sample) mod tests {
         assert_eq!(bench.page.overlay_sections, Sections::default(), "nothing written: everything shows");
         for lang in [language::Choice::De, language::Choice::En] {
             language::set_thread_language(lang);
-            let texts = scrolled_texts(&mut bench);
-            for key in [
-                "s_ov_anzeigen",
-                "s_ov_zeige_server",
-                "s_ov_zeige_ort",
-                "s_ov_zeige_auftraege",
-                "s_ov_zeige_raffinerie",
-                "s_ov_zeige_werkbank",
-                "s_ov_zeige_update",
-                "s_ov_zeige_schutzzone",
-                "s_ov_auftraege_max",
-                "s_ov_zeige_kontostand",
-                "s_ov_zeige_hunger_durst",
-                "s_ov_zeige_gesundheit",
-                "s_ov_schwelle_hunger_durst",
-                "s_ov_schwelle_gesundheit",
-                "s_ov_ton_gesundheit",
-                "s_ov_helm",
-                "s_ov_helm_nach",
-                "s_ov_helm_ton",
-            ] {
-                let text = language::t(key).to_lowercase();
-                assert!(texts.iter().any(|(t, _)| t.to_lowercase() == text), "{key} ({text}) is not on the page");
+            let pages: [(&str, &[&str]); 3] = [
+                (
+                    "hf_overlay",
+                    &[
+                        "s_ov_gruppe_inhalt",
+                        "s_ov_zeige_server",
+                        "s_ov_zeige_ort",
+                        "s_ov_zeige_auftraege",
+                        "s_ov_zeige_raffinerie",
+                        "s_ov_zeige_werkbank",
+                        "s_ov_zeige_update",
+                        "s_ov_zeige_schutzzone",
+                        "s_ov_auftraege_max",
+                        "s_ov_zeige_kontostand",
+                    ],
+                ),
+                (
+                    "hf_toene",
+                    &[
+                        "s_ov_zeige_hunger_durst",
+                        "s_ov_zeige_gesundheit",
+                        "s_ov_schwelle_hunger_durst",
+                        "s_ov_schwelle_gesundheit",
+                        "s_ov_helm",
+                        "s_ov_helm_nach",
+                        "s_ov_ton_gesundheit",
+                        "s_ov_helm_ton",
+                    ],
+                ),
+                ("hf_allgemein", &["hf_darstellung"]),
+            ];
+            for (page, keys) in pages {
+                bench.page.go_to(page);
+                let texts = scrolled_texts(&mut bench);
+                for key in keys {
+                    let text = language::t(key).to_lowercase();
+                    assert!(texts.iter().any(|(t, _)| t.to_lowercase() == text), "{key} ({text}) is not on {page}");
+                }
+                let bank = language::t("s_ov_zeige_kartellbank").to_lowercase();
+                assert!(!texts.iter().any(|(t, _)| t.to_lowercase() == bank), "no bank without the connection to it");
             }
-            let bank = language::t("s_ov_zeige_kartellbank").to_lowercase();
-            assert!(!texts.iter().any(|(t, _)| t.to_lowercase() == bank), "no bank without the connection to it");
         }
         language::set_thread_language(language::Choice::De);
         // The contracts off: written to the file, read back by a new page and by the overlay.
@@ -2961,6 +3072,7 @@ pub(in crate::sample) mod tests {
         let (page, dir) = real_page("ereignisse", "", &[]);
         let mut bench = Bench::new(page);
         bench.page.go_to("hf_overlay");
+        bench.page.open_tab_of(super::super::SHOWING_PART);
         assert_eq!(bench.page.overlay_events, Events::default(), "nothing written: only the blueprint");
         // Every event has its switch on the page, in German and in English.
         for lang in [language::Choice::De, language::Choice::En] {
@@ -3022,6 +3134,7 @@ pub(in crate::sample) mod tests {
         let (page, dir) = real_page("fps-zeile", "", &[]);
         let mut bench = Bench::new(page);
         bench.page.go_to("hf_overlay");
+        bench.page.open_tab_of(super::super::INFO_BAR_PART);
         assert!(!bench.page.overlay_fps, "off by default");
         for lang in [language::Choice::De, language::Choice::En] {
             language::set_thread_language(lang);
@@ -3075,6 +3188,7 @@ pub(in crate::sample) mod tests {
         let (page, dir) = real_page("infoleiste", "", &[]);
         let mut bench = Bench::new(page);
         bench.page.go_to("hf_overlay");
+        bench.page.open_tab_of(super::super::INFO_BAR_PART);
         assert!(bench.page.overlay_info_bar, "on by default");
         assert!(bench.page.overlay_info_bar_always, "without the game on by default");
         for lang in [language::Choice::De, language::Choice::En] {
@@ -3122,23 +3236,24 @@ pub(in crate::sample) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The switch "without the game" of the overlay stands in the first group of the page Overlay in both languages,
-    /// right under the row about the game, is on at first, is written only when touched and is what the overlay reads.
+    /// The switch "without the game" of the overlay is the first row of the page Overlay in both languages, is on at
+    /// first, is written only when touched and is what the overlay reads.
     #[test]
     fn the_switch_of_the_overlay_without_the_game_stands_on_the_page_and_reaches_the_overlay() {
         let _language = crate::language_lock();
         let (page, dir) = real_page("overlay-ohne-spiel", "", &[]);
         let mut bench = Bench::new(page);
         bench.page.go_to("hf_overlay");
+        bench.page.open_tab_of(super::super::SHOWING_PART);
         assert!(bench.page.overlay_always, "on by default");
         for lang in [language::Choice::De, language::Choice::En] {
             language::set_thread_language(lang);
             let texts = bench.settle();
             let at = |key: &str| texts.iter().find(|(t, _)| *t == language::t(key)).map(|(_, at)| at.y);
-            let (game, switch) = (at("s_ei_ov_spiel"), at("s_ov_ohne_spiel"));
-            assert!(game.is_some() && switch.is_some(), "{lang:?}: the rows are on the page: {texts:?}");
-            assert!(game < switch, "{lang:?}: under the row about the game");
-            assert!(texts.iter().any(|(t, _)| *t == language::t("s_ei_ov_durch")), "{lang:?}: the rows after it stay");
+            let (switch, through) = (at("s_ov_ohne_spiel"), at("s_ei_ov_durch"));
+            assert!(switch.is_some() && through.is_some(), "{lang:?}: the rows are on the page: {texts:?}");
+            assert!(switch < through, "{lang:?}: the first row of its card");
+            assert!(at("s_ei_ov_spiel").is_none(), "{lang:?}: no heading about the game above it");
         }
         language::set_thread_language(language::Choice::De);
         let file = dir.join("einstellungen.json");
@@ -3169,6 +3284,7 @@ pub(in crate::sample) mod tests {
         assert_eq!(versekit_core::overlay::Settings::read(&host()).rows, 3);
         let mut bench = Bench::new(page);
         bench.page.go_to("hf_overlay");
+        bench.page.open_tab_of(super::super::SHOWING_PART);
         let texts = bench.settle();
         let label = language::t("s_zeilen");
         let (_, at) = texts.iter().find(|(t, _)| *t == label).unwrap_or_else(|| panic!("{label} is not on the page"));
@@ -3213,18 +3329,22 @@ pub(in crate::sample) mod tests {
                 phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Wheel,
             };
-            // Over the left column of cards: on the overlay page the right one holds the picture of the signature
-            // window, which takes the wheel for itself.
-            bench.frame(vec![egui::Event::PointerMoved(Pos2::new(400.0, 450.0))]);
-            for _ in 0..80 {
-                bench.frame(vec![wheel(120.0)]);
-            }
-            let mut texts = bench.settle();
-            for _ in 0..16 {
-                for _ in 0..5 {
-                    bench.frame(vec![wheel(-120.0)]);
+            // The size of the overlay stands on the tab Sichtbarkeit & Verhalten, the one of the info bar on its tab.
+            let mut texts = Vec::new();
+            for part in [super::super::SHOWING_PART, super::super::INFO_BAR_PART] {
+                bench.page.go_to("hf_overlay");
+                bench.page.open_tab_of(part);
+                bench.frame(vec![egui::Event::PointerMoved(Pos2::new(400.0, 450.0))]);
+                for _ in 0..80 {
+                    bench.frame(vec![wheel(120.0)]);
                 }
                 texts.extend(bench.settle());
+                for _ in 0..16 {
+                    for _ in 0..5 {
+                        bench.frame(vec![wheel(-120.0)]);
+                    }
+                    texts.extend(bench.settle());
+                }
             }
             for key in ["s_ov_groesse", "s_ov_infoleiste_groesse"] {
                 let text = language::t(key).to_lowercase();
@@ -3353,12 +3473,11 @@ pub(in crate::sample) mod tests {
     }
 
     #[test]
-    fn the_general_page_has_no_row_for_the_usage_and_keeps_the_one_for_the_errors() {
+    fn the_general_page_has_no_row_for_the_errors_and_the_privacy_hint_says_they_are_written_down() {
         let _language = crate::language_lock();
         language::set_thread_language(language::Choice::De);
-        let usage = "Nutzung wird gezählt";
         let errors = "Fehler werden mitgeschrieben";
-        // Real data and the sample page: the row is neither drawn nor found by the menu filter.
+        // Real data and the sample page: the row without a switch is not drawn.
         let (mut page, dir) = real_page("usage-row", "", &[]);
         page.go_to("hf_allgemein");
         let mut real = Bench::new(page);
@@ -3367,21 +3486,14 @@ pub(in crate::sample) mod tests {
         for (what, bench) in [("real data", &mut real), ("sample page", &mut sample)] {
             assert_eq!(bench.page.page, "hf_allgemein");
             let texts = bench.settle();
-            assert!(!texts.iter().any(|(t, _)| t == usage), "{what}: the usage row is not drawn");
-            assert!(texts.iter().any(|(t, _)| t == errors), "{what}: the errors row stays: {texts:?}");
+            assert!(!texts.iter().any(|(t, _)| t == errors), "{what}: no row for the errors: {texts:?}");
+            assert!(texts.iter().any(|(t, _)| *t == language::t("s_nutzung")), "{what}: the usage switch: {texts:?}");
         }
-        for filter in ["Nutzung wird", "gezählt", "Nur Zahlen"] {
-            for sample_data in [true, false] {
-                let hits = super::super::nav_hits_in(filter, "", "hf_allgemein", sample_data);
-                assert!(
-                    !hits.iter().any(|hit| hit.ends_with(usage)),
-                    "the filter {filter:?} does not find the usage row: {hits:?}"
-                );
-            }
+        // The hint of the usage says it, so the menu filter finds the place by the old words.
+        for sample_data in [true, false] {
+            let hits = super::super::nav_hits_in("mitgeschrieben", "", "hf_allgemein", sample_data);
+            assert!(hits.iter().any(|hit| hit.ends_with(&language::t("s_nutzung"))), "{hits:?}");
         }
-        // Counter-check: the row that stays is found by the same way of asking.
-        let hits = super::super::nav_hits_in("mitgeschrieben", "", "hf_allgemein", true);
-        assert!(hits.iter().any(|hit| hit.ends_with(errors)), "{hits:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -3444,8 +3556,8 @@ pub(in crate::sample) mod tests {
         bench.settle();
         assert!(bench.page.tiles.iter().any(|tile| tile.pinned && tile.key == "hf_st_flugbuch"), "the stored pin is a tile");
         for (choice, text) in [
-            (language::Choice::De, "Was in einer Sitzung geschah, Zeile für Zeile, zum Exportieren."),
-            (language::Choice::En, "What happened in a session, line by line, ready to export."),
+            (language::Choice::De, "Jede Sitzung als Reise von Ort zu Ort, mit Aufträgen, Bauplänen und Toden."),
+            (language::Choice::En, "Each session as a journey from place to place, with contracts, blueprints and deaths."),
         ] {
             language::set_thread_language(choice);
             bench.page.overview = None;
@@ -3459,27 +3571,26 @@ pub(in crate::sample) mod tests {
     fn the_evaluation_of_the_statistics_is_part_of_the_overview_and_its_old_key_lands_there() {
         let _language = crate::language_lock();
         language::set_thread_language(language::Choice::De);
-        // One entry less in the group: the evaluation has no page of its own any more.
+        // The evaluation has no page of its own, and the other pages of the statistics are tabs of the one page.
         let group = super::super::NAV.iter().find(|(group, _)| *group == "hf_gruppe_statistik").expect("the group");
         let keys: Vec<&str> = group.1.iter().map(|(page, _)| *page).collect();
-        assert_eq!(
-            keys,
-            ["hf_st_uebersicht", "hf_st_schiffe", "hf_st_auftraege", "hf_st_quantum", "hf_st_stabil", "hf_st_flugbuch"]
-        );
+        assert_eq!(keys, ["hf_st_uebersicht"]);
         // A stored last page, a pinned tile or a jump with the old key opens the merged page, which has the buttons.
         let mut bench = preview();
+        bench.page.stats_tab = 2;
         bench.page.go_to("hf_st_auswertung");
         let texts = bench.settle();
         assert_eq!(bench.page.page, "hf_st_uebersicht");
+        assert_eq!(bench.page.stats_tab, 0, "on the tab of the overview");
         for key in ["s_sa_jetzt", "s_sa_neu", "s_sx_spielzeit"] {
             let name = language::t(key);
             assert!(texts.iter().any(|(text, _)| *text == name), "{name} on the merged page");
         }
         // Counter-check: another page named is left alone.
         let mut other = preview();
-        other.page.go_to("hf_st_schiffe");
+        other.page.go_to("hf_bergung");
         other.settle();
-        assert_eq!(other.page.page, "hf_st_schiffe");
+        assert_eq!(other.page.page, "hf_bergung");
     }
 
     #[test]
@@ -3624,6 +3735,7 @@ pub(in crate::sample) mod tests {
         let paths = bench.page.store.as_ref().map(|s| s.paths.working_copy()).expect("real data");
         assert!(overlay::save_place(&paths, Rect::new(1500, 900, 600, 400)));
         bench.page.go_to("hf_overlay");
+        bench.page.open_tab_of(super::super::SHOWING_PART);
         bench.click(&language::t("ov_s_mitte_knopf"));
         bench.settle();
         assert_eq!(overlay::load_remembered(&paths), None, "the default size, in the middle of the main screen");
@@ -3642,6 +3754,7 @@ pub(in crate::sample) mod tests {
             page.game_process = if running { |_| Some(true) } else { |_| Some(false) };
             let mut bench = Bench::new(page);
             bench.page.go_to("hf_overlay");
+            bench.page.open_tab_of(super::super::SHOWING_PART);
             // The game state is given: a real game on this machine writes its log and would count as running.
             bench.time = Some(1.0);
             bench.settle();

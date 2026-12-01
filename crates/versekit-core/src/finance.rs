@@ -647,5 +647,42 @@ pub fn bookings(sessions: &[Session], contracts: Contracts<'_>, namer: &Namer<'_
     lines
 }
 
+/// What the sales of a window add up to for one good or item, or for one place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Share {
+    /// The name of the good, item or place; empty where nothing names it.
+    pub key: String,
+    /// Everything sold, the requests included.
+    pub sum: f64,
+    /// How many sales.
+    pub count: usize,
+    /// Of them, how many the log shows only as a request.
+    pub requested_count: usize,
+}
+
+/// The sales among the lines of the statement ([`bookings`]) that fall into `window`, grouped by `key` of their line
+/// (the name of the good or item, or of the place): the largest sum first, then by name. These are the sales
+/// [`totals`] adds up as trade and shop sales, so the shares add up to `trade.sum + shop_sales.sum` of the window.
+pub fn sales_by(lines: &[Entry], window: Window, key: impl Fn(&Entry) -> Option<&str>) -> Vec<Share> {
+    let mut shares: Vec<Share> = Vec::new();
+    let sold = lines.iter().filter(|line| matches!(line.kind, Booking::GoodsSold | Booking::ItemSold));
+    for line in sold.filter(|line| window.contains(line.time)) {
+        let name = key(line).unwrap_or_default();
+        let at = match shares.iter().position(|share| share.key == name) {
+            Some(at) => at,
+            None => {
+                shares.push(Share { key: name.to_string(), ..Share::default() });
+                shares.len() - 1
+            }
+        };
+        let share = &mut shares[at];
+        share.sum += line.amount;
+        share.count += 1;
+        share.requested_count += usize::from(line.requested);
+    }
+    shares.sort_by(|a, b| b.sum.total_cmp(&a.sum).then_with(|| a.key.cmp(&b.key)));
+    shares
+}
+
 #[cfg(test)]
 mod tests;

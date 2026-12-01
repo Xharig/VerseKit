@@ -31,19 +31,21 @@ export const PAGES = {
   bergung: ['Abbau & Bergung', 'Was steckt drin?'],
   zerlegen: ['Abbau & Bergung', 'Lohnt das Zerlegen?'],
   laeden: ['Handel', 'Shops'],
-  verkauf: ['Handel', 'Kaufen & Verkaufen'],
-  routen: ['Handel', 'Routen'],
+  // Seit Dezember 2026 eine Seite „Handel“ mit zwei Reitern; jeder zählt weiter unter seiner alten Kennung.
+  verkauf: ['Handel', 'Handel · Waren (Kaufen & Verkaufen)'],
+  routen: ['Handel', 'Handel · Fahrten (Routen)'],
   bedarf: ['Beschaffung', 'Bedarf der Einheit'],
   orgaauftraege: ['Beschaffung', 'Orga-Aufträge'],
   einkaufsliste: ['Beschaffung', 'Einkaufsliste'],
   notizen: ['Beschaffung', 'Notizen'],
   contested: ['Beschaffung', 'Contested Zones'],
   statistik_auswertung: ['Statistik', 'Auswertung'],
-  statistik: ['Statistik', 'Übersicht'],
-  statistik_schiffe: ['Statistik', 'Schiffe & Ausrüstung'],
-  statistik_auftraege: ['Statistik', 'Aufträge'],
-  statistik_quantum: ['Statistik', 'Quantenreisen'],
-  statistik_stabil: ['Statistik', 'Stabilität'],
+  // Seit Dezember 2026 eine Seite „Statistik“ mit Reitern; jeder zählt weiter unter seiner alten Kennung.
+  statistik: ['Statistik', 'Statistik · Übersicht'],
+  statistik_schiffe: ['Statistik', 'Statistik · Schiffe & Ausrüstung'],
+  statistik_auftraege: ['Statistik', 'Statistik · Aufträge'],
+  statistik_quantum: ['Statistik', 'Statistik · Quantenreisen'],
+  statistik_stabil: ['Statistik', 'Statistik · Stabilität'],
   allgemein: ['Einstellungen', 'Allgemein'],
   anzeige: ['Einstellungen', 'Overlay'],
   darstellung: ['Einstellungen', 'Darstellung'],
@@ -84,7 +86,7 @@ export const PAGES = {
   signatur: ['Abbau & Bergung', 'Signaturen'],
   finanzen: ['Handel', 'Finanzen'],
   bank: ['Handel', 'Bank'],
-  statistik_flugbuch: ['Statistik', 'Flugbuch'],
+  statistik_flugbuch: ['Statistik', 'Statistik · Flugbuch'],
   streamdeck: ['Einstellungen', 'Tasten & Stream Deck'],
 };
 
@@ -155,3 +157,83 @@ export const SEARCH = {
 export const MAX_CLICKS = 10;
 export const MAX_COUNT = 9999;
 export const MAX_MISS_PAIRS = 20;
+
+// ------------------------------------------------------------ ab VerseKit 5.9
+//
+// Neue Felder der Meldung. Jede Liste hier muss zu `crates/versekit-core/src/usage.rs`
+// passen (Gleichheitsprüfung in `crates/versekit-parity/src/usage.rs`). Ältere
+// Fassungen schicken die Felder nicht; der Worker nimmt Meldungen mit und ohne an.
+
+// `pause`: ganze Tage seit der letzten eigenen Meldung, die angekommen ist, 0 bis
+// MAX_PAUSE (MAX_PAUSE heißt „so lange oder länger“). Fehlt bei der allerersten
+// Meldung einer Installation. Daraus: verschiedene Nutzer in 7, 30 und 90 Tagen
+// ohne Kennung (eine Meldung ist die erste im Zeitraum, wenn ihre Pause länger
+// ist als die Tage seit Zeitraumbeginn) und Rückkehrer.
+export const MAX_PAUSE = 92;
+
+// `funktionen`: wie oft etwas außerhalb der Seitenaufrufe geschah, seit der
+// letzten Meldung, je Kennung 1 bis MAX_COUNT. Nur die Anzahl, nie Inhalte.
+export const EVENTS = {
+  overlay_gezeigt: 'Overlay im Spiel eingeblendet',
+  streamdeck_taste: 'Stream-Deck-Taste gedrückt',
+  bauplan_erkannt: 'Bauplan im Spiel erkannt',
+  auftrag_erkannt: 'Auftrag im Spiel erkannt',
+  signatur_gelesen: 'Signatur gelesen',
+  raffinerie_gelesen: 'Raffinerie-Bildschirm gelesen',
+  uebersetzung_installiert: 'Übersetzung installiert oder aktualisiert',
+};
+
+// `einrichtung`: welche Schritte des Anfangs eine Installation schon geschafft
+// hat, als Liste von Kennungen (Zustand, keine Anzahl). Der Worker wertet sie nur
+// bei Installationen bis MAX_SETUP_AGE Tage aus: „Wo brechen Neue ab?“.
+export const SETUP_STEPS = {
+  spielordner: 'Spielordner gefunden',
+  spiel_gelesen: 'Spiel einmal mitgelesen (Game.log)',
+  erste_erkennung: 'Erstes Ereignis erkannt (Bauplan, Auftrag, Ort …)',
+};
+export const MAX_SETUP_AGE = 7;
+
+// `fenster`: wie lange das Hauptfenster je Öffnen offen war, als Stufen mit
+// Anzahl. Nur Stufen, nie Zeitpunkte.
+export const WINDOW_STEPS = {
+  unter_1: 'unter 1 Minute',
+  '1_5': '1 bis 5 Minuten',
+  '5_15': '5 bis 15 Minuten',
+  '15_60': '15 bis 60 Minuten',
+  ueber_60: 'über 60 Minuten',
+};
+
+// Altersgruppen für „Was nutzen die, die bleiben?“ (aus `alter`).
+// Fehlt `alter`, zählt die Meldung unter `unbekannt`.
+// `treu` reicht bis 31, dem höchsten Alter, das das Programm meldet („31 oder älter“).
+export const AGE_GROUPS = { neu: [0, 6], dabei: [7, 29], treu: [30, 31] };
+
+// Die Funktionen, nach denen die Übersicht fragt: „Welche Funktionen tragen?“.
+// Eine Meldung nutzt eine Funktion, wenn eine ihrer Seiten auf einem anderen Weg
+// als `start` geöffnet wurde (die Seite, mit der das Fenster aufgeht, ist keine
+// Nutzung), oder eine ihrer Handlungen oder Ereignisse vorkommt. Einstellungen,
+// Info- und Bereichsseiten sind keine Funktion.
+export const FEATURES = {
+  bauplaene: { name: 'Baupläne und Aufträge', seiten: ['liste', 'fortschritt', 'auftragslog', 'erkennung', 'auftragsfinder'],
+    handlungen: [], ereignisse: ['bauplan_erkannt', 'auftrag_erkannt'] },
+  overlay: { name: 'Overlay im Spiel', seiten: [], handlungen: [], ereignisse: ['overlay_gezeigt'] },
+  hangar: { name: 'Hangar und Wunschliste', seiten: ['hangar', 'wunschliste', 'asop'], handlungen: [], ereignisse: [] },
+  lager: { name: 'Lager', seiten: ['meinlager', 'staffellager', 'orgalager', 'lager', 'handelslager'],
+    handlungen: ['lager_hand', 'lager_raffinerie', 'lager_scan', 'lager_sync'], ereignisse: [] },
+  herstellung: { name: 'Herstellung', seiten: ['herstellung', 'farmliste'], handlungen: [], ereignisse: [] },
+  bergbau: { name: 'Bergbau und Signaturen', seiten: ['bergbau', 'raffinerien', 'signatur'],
+    handlungen: ['karte_raffinerie', 'karte_scanner'], ereignisse: ['signatur_gelesen', 'raffinerie_gelesen'] },
+  bergung: { name: 'Bergung und Zerlegen', seiten: ['bergung', 'zerlegen'], handlungen: [], ereignisse: [] },
+  handel: { name: 'Handel und Finanzen', seiten: ['laeden', 'verkauf', 'routen', 'finanzen', 'bank'], handlungen: [], ereignisse: [] },
+  beschaffung: { name: 'Beschaffung', seiten: ['bedarf', 'orgaauftraege', 'einkaufsliste', 'notizen', 'contested'],
+    handlungen: [], ereignisse: [] },
+  statistik: { name: 'Statistik und Flugbuch', seiten: ['statistik', 'statistik_auswertung', 'statistik_schiffe',
+    'statistik_auftraege', 'statistik_quantum', 'statistik_stabil', 'statistik_flugbuch'], handlungen: [], ereignisse: [] },
+  spieleinstellungen: { name: 'Spiel-Einstellungen', seiten: ['spiel', 'grafik', 'blickwinkel', 'joysticks', 'achsen', 'shader'],
+    handlungen: [], ereignisse: [] },
+  uebersetzung: { name: 'Übersetzung', seiten: ['uebersetzung'], handlungen: ['karte_tr_pruefen', 'karte_tr_neu'],
+    ereignisse: ['uebersetzung_installiert'] },
+  streamdeck: { name: 'Stream Deck', seiten: ['streamdeck'], handlungen: [], ereignisse: ['streamdeck_taste'] },
+  werkzeuge: { name: 'Handle-Suche, Serverstatus, Patchwerte', seiten: ['handlesuche', 'serverstatus', 'patchaenderungen'],
+    handlungen: [], ereignisse: [] },
+};

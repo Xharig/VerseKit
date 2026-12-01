@@ -434,6 +434,33 @@ fn crooked(cards: &[Rect]) -> Vec<String> {
     found
 }
 
+/// The pages of the settings, by the keys that open them and each of their tabs: their cards one below the other in
+/// a column are of one width.
+const SETTINGS_PAGES: [&str; 13] = [
+    "hf_allgemein",
+    "hf_toene",
+    "hf_overlay",
+    "s_reiter_ov_sichtbar",
+    "s_reiter_infoleiste",
+    "hf_streamdeck",
+    "s_reiter_streamdeck",
+    "hf_spieldaten",
+    "hf_startprogramme",
+    "hf_sichern",
+    "hf_verbindungen",
+    "s_os_seite",
+    "s_dienste",
+];
+
+/// Cards one below the other in one column that differ in width. A card with another one beside it stands in a row
+/// of several columns: it is compared with the cards of its column only, which a card over the whole width is not.
+fn uneven(cards: &[Rect]) -> Vec<String> {
+    versekit_ui::layout::uneven_columns(cards, TOLERANCE)
+        .into_iter()
+        .map(|(a, b)| format!("Karten untereinander verschieden breit: {a:?} und {b:?}"))
+        .collect()
+}
+
 /// A card whose height differs from what it had in the first frame of the watch.
 fn grown(first: &[Rect], later: &[Rect], at: usize) -> Vec<String> {
     if first.len() != later.len() {
@@ -503,6 +530,9 @@ fn measure(harness: &mut Harness<'_, Probe>, window: Vec2, watch: bool, place: &
     // The tiles of the overview are of the sizes the user chose: they stand next to each other unevenly.
     if !place.key.is_empty() {
         here.extend(crooked(&places(&first.cards)));
+    }
+    if SETTINGS_PAGES.contains(&place.key) {
+        here.extend(uneven(&places(&first.cards)));
     }
     if watch {
         for at in 1..=WATCHED_FRAMES {
@@ -597,7 +627,7 @@ fn page_keys() -> Vec<&'static str> {
 
 /// Pages that no click is made on, whatever the click would hit: they start programs, open folders and
 /// ask for files, and the check must never reach out of its own process.
-const NO_CLICKS: [&str; 4] = ["hf_ordner", "hf_startprogramme", "hf_sichern", "hf_diagnose"];
+const NO_CLICKS: [&str; 2] = ["hf_spieldaten", "hf_diagnose"];
 /// Sizes of the text of the states with a click (the usual one and the biggest).
 const CLICK_POINTS: [i64; 2] = [1, 7];
 /// How many labels of a page are clicked, one after the other, each in a page of its own.
@@ -1107,10 +1137,20 @@ fn map_drags(findings: &mut Vec<String>) {
         let place = |what: String| Place { key: MAP_PAGE, points, window, english: false, scheme: "krt", what };
         let mut harness = harness(MAP_PAGE);
         settle(&mut harness, points, window);
+        // The maps are a tab of the page: that tab first, then the tabs of the maps (not those of the page).
+        let page_tabs = ["s_cz_reiter_hangar", "s_cz_timer", "s_cz_karten"].map(versekit_core::language::t);
+        let maps_tab = frame_of(&mut harness, window)
+            .nodes
+            .into_iter()
+            .find(|node| node.role == Role::Tab && node.name == page_tabs[2]);
+        if let Some(tab) = maps_tab {
+            click(&mut harness, tab.rect.center());
+            settle(&mut harness, points, window);
+        }
         let tabs: Vec<String> = frame_of(&mut harness, window)
             .nodes
             .into_iter()
-            .filter(|node| node.role == Role::Tab)
+            .filter(|node| node.role == Role::Tab && !page_tabs.contains(&node.name))
             .map(|node| node.name)
             .collect();
         if tabs.is_empty() {
@@ -1629,6 +1669,33 @@ fn the_check_sees_cards_of_a_row_that_differ_and_a_card_that_grows() {
     assert!(grown_nodes(&boxes, &[node(3, "Testversion", 30.0)], 1).is_empty());
 }
 
+/// The check of the widths sees two cards one below the other of different widths, and leaves cards of one width,
+/// a row of two cards under a card over the whole width, and a card inside another one alone.
+#[test]
+fn the_check_sees_cards_of_a_column_that_differ_in_width() {
+    let column = [card(10.0, 10.0, 400.0, 100.0), card(10.0, 110.0, 400.0, 200.0)];
+    assert!(uneven(&column).is_empty(), "{:?}", uneven(&column));
+    let narrow = [card(10.0, 10.0, 400.0, 100.0), card(10.0, 110.0, 330.0, 200.0)];
+    assert!(uneven(&narrow).iter().any(|find| find.contains("verschieden breit")), "the narrow card is found");
+    let row = [card(10.0, 10.0, 400.0, 100.0), card(10.0, 110.0, 200.0, 200.0), card(208.0, 110.0, 400.0, 160.0)];
+    assert!(uneven(&row).is_empty(), "{:?}", uneven(&row));
+    let nested = [card(10.0, 10.0, 400.0, 200.0), card(20.0, 20.0, 200.0, 60.0)];
+    assert!(uneven(&nested).is_empty());
+    // A grid of two columns with an odd count between cards over the whole width: its last card is in its column.
+    let grid = [
+        card(10.0, 10.0, 400.0, 100.0),
+        card(10.0, 110.0, 200.0, 160.0),
+        card(208.0, 110.0, 400.0, 160.0),
+        card(10.0, 170.0, 200.0, 220.0),
+        card(10.0, 230.0, 400.0, 300.0),
+    ];
+    assert!(uneven(&grid).is_empty(), "{:?}", uneven(&grid));
+    // Every page of the settings and every tab of them is measured.
+    for key in SETTINGS_PAGES {
+        assert!(page_keys().contains(&key), "{key} is no page of the window");
+    }
+}
+
 #[test]
 fn the_parts_cover_every_page_once() {
     let keys = page_keys();
@@ -1802,7 +1869,11 @@ const LEAST_FILL: f32 = 0.65;
 const FILL_FROM_WIDTH: f32 = 320.0;
 
 /// Pages that keep a rule apart, each with its reason. A page here whose findings are gone has to leave the list.
-const RULE_EXCEPTIONS: [(&str, &str); 24] = [
+const RULE_EXCEPTIONS: [(&str, &str); 25] = [
+    // Cards one below the other fill the whole width of their column, also a card alone: in a wide window the short
+    // cards of these tabs run empty to the right. Which of the two rules gives way is open.
+    ("s_reiter_streamdeck", "breite Fenster: Plugin und Fehlende Tasten über volle Spaltenbreite (Regel gleiche Breite)"),
+    ("s_dienste", "breite Fenster: Karte Dienste allein über volle Breite (Regel gleiche Breite)"),
     // The tab of the signature scanner has the tabs only with data: in the sample window its key shows the mining page.
     ("hf_signatur", "zeigt im Beispielfenster die Bergbau-Seite, Umbau ausstehend wie dort"),
     // Pages whose rebuild on the building blocks comes in 5.1.4 after this change (a session of its own): each leaves
@@ -1813,11 +1884,13 @@ const RULE_EXCEPTIONS: [(&str, &str); 24] = [
     ("hf_einkaufsliste", "Umbau ausstehend: Karten über volle Breite"),
     ("hf_contested", "Umbau ausstehend: Karten über volle Breite"),
     ("hf_allgemein", "Umbau ausstehend: Accounts und Bestand über volle Breite"),
-    ("hf_ordner", "Umbau ausstehend: Spielkanäle schmal"),
-    ("hf_module", "Umbau ausstehend: eine Spalte bei 1280"),
+    // The pages made of parts carry the findings of the pages they are made of: Spielkanäle schmal, Module in einer
+    // Spalte bei 1280, Startprogramme und Sicherung über volle Breite, Basetool mit Verbindung und Datenschutz.
+    ("hf_spieldaten", "Umbau ausstehend: Teile Installation & Pfade (Spielkanäle schmal) und Module"),
+    // The tabs Startprogramme and Sichern & Zurücksetzen of the page Spiel & Daten, as their pages before.
     ("hf_startprogramme", "Umbau ausstehend: Karten über volle Breite"),
-    ("k_basetool_verbindung", "Umbau ausstehend: Verbindung und Datenschutz über volle Breite"),
     ("hf_sichern", "Umbau ausstehend: Karten über volle Breite"),
+    ("hf_verbindungen", "Umbau ausstehend: Teil Basetool mit Verbindung und Datenschutz über volle Breite"),
     ("hf_spiel", "Umbau ausstehend: Karten über volle Breite"),
     ("hf_grafik", "Umbau ausstehend: Schreib-Leiste und Rechner-Karte über volle Breite (Shader-Karte erfüllt die Regeln)"),
     ("hf_blickwinkel", "Umbau ausstehend: Karte über volle Breite"),
@@ -1831,7 +1904,7 @@ const RULE_EXCEPTIONS: [(&str, &str); 24] = [
     ("hf_diagnose", "Umbau ausstehend: Karten über volle Breite"),
     // Wide windows: a short sentence (the empty state, the hint of the export) in a card of the full width. How such
     // cards are to look is an open decision on rule 8.17; until then the page stands here.
-    ("hf_st_flugbuch", "breite Fenster: Sitzungsliste und kurzer Satz in Karte über volle Breite (Leerzustand, Export)"),
+    ("hf_st_flugbuch", "breite Fenster: ein Kasten je Sitzung und kurzer Satz in Karte über volle Breite (Leerzustand, Export)"),
 ];
 
 /// Cards that run empty to the right: the content (lines and controls seen in the card) ends before

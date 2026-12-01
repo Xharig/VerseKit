@@ -98,14 +98,14 @@ fn a_new_body_or_the_own_corpse_makes_the_helmet_unknown() {
 fn the_reminder_is_due_after_its_seconds_and_only_while_the_helmet_is_off() {
     let reminder = Reminder::default();
     let off = Worn::Off { since: 1000 };
-    assert_eq!(off.due_in(&reminder, 1000), Some(60));
-    assert_eq!(off.due_in(&reminder, 1059), Some(1));
-    assert_eq!(off.due_in(&reminder, 1060), Some(0));
+    assert_eq!(off.due_in(&reminder, 1000), Some(10));
+    assert_eq!(off.due_in(&reminder, 1009), Some(1));
+    assert_eq!(off.due_in(&reminder, 1010), Some(0));
     assert_eq!(off.due_in(&reminder, 5000), Some(0));
     assert_eq!(Worn::On.due_in(&reminder, 5000), None);
     assert_eq!(Worn::Unknown.due_in(&reminder, 5000), None);
     assert_eq!(off.due_in(&Reminder { on: false, ..reminder }, 5000), None, "switched off");
-    assert_eq!(off.due_in(&Reminder { after: 10, ..reminder }, 1010), Some(0));
+    assert_eq!(off.due_in(&Reminder { after: 60, ..reminder }, 1059), Some(1));
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn the_settings_come_back_inside_their_range_and_the_line_has_both_languages() {
     let dir = crate::testdir::Dir::new("helm-erinnerung");
     let home = dir.path().to_string_lossy().into_owned();
     let paths = Paths::new(Host::new(Flavor::Posix, &[("HOME", &home)], &home));
-    assert_eq!(Reminder::read(&paths), Reminder { on: true, after: 60, sound: false });
+    assert_eq!(Reminder::read(&paths), Reminder { on: true, after: 10, sound: false });
     paths.set_setting(keys::ON, crate::jsonio::Value::Bool(false));
     paths.set_setting(keys::AFTER, crate::jsonio::Value::int(5000));
     paths.set_setting(keys::SOUND, crate::jsonio::Value::Bool(true));

@@ -704,9 +704,12 @@ fn search_tab(ui: &mut Ui, scheme: &Scheme, state: &mut HandlePageState, now: f6
         widgets::hint(ui, scheme, &t("s_hqs_verlauf_h"));
         ui.add_space(4.0);
         list(ui, scheme, state, now, Which::Recent, &t("s_hqs_verlauf_leer"));
-        // The settings of the search stand with the info bar, in one place with its other settings.
-        ui.add_space(GAP);
-        widgets::hint(ui, scheme, &t("s_hqs_einstellungen_wo"));
+    });
+    // The settings of the search, in the info bar as here: what they are for as the small heading, then their rows.
+    ui.add_space(GAP);
+    titled_card(ui, scheme, &t("s_hqs_einstellungen"), |ui| {
+        crate::settings::subheading(ui, scheme, &t("s_hqs_einstellungen_h"), "");
+        state.search.settings(ui, scheme);
     });
     state.opened = false;
 }

@@ -461,6 +461,27 @@ fn sent_once(paths: &Paths, want: &[&str]) -> Vec<String> {
     }
 }
 
+/// Subscriptions mark what they sent at the same moment (an old one notices only at its next message that the page
+/// left, and gets a live blueprint as well): no blueprint one of them marked gets lost.
+#[test]
+fn subscriptions_marking_at_once_lose_no_blueprint() {
+    let (root, _, host) = scratch("scmdb-zugleich");
+    let paths = Paths::new(host);
+    let (threads, each) = (6, 40);
+    std::thread::scope(|scope| {
+        for t in 0..threads {
+            let paths = &paths;
+            scope.spawn(move || {
+                for n in 0..each {
+                    mark_sent(paths, [format!("Bauplan {t}-{n}")]);
+                }
+            });
+        }
+    });
+    assert_eq!(sent_products(&paths).len(), threads * each);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// Each subscription brings the stock the scmdb page has not received yet, before the session: the whole stock the
 /// first time, nothing the next, what was added in between after that; a blueprint the page got live does not come
 /// again; after the switch was off, everything again. A blueprint of the stock that the session brings comes once,

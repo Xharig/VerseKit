@@ -188,16 +188,27 @@ fn ask(paths: &Paths) -> Option<Report> {
     })
 }
 
+/// The kind of reason the game is not quiet, without its numbers (the age of a log grows every frame).
+type QuietKind = Option<std::mem::Discriminant<versekit_core::game_start::NotQuiet>>;
+
+/// Whether `reason` is of another kind than the one in `last`, which then takes the new kind.
+fn reason_changed(last: &mut Option<QuietKind>, reason: Option<&versekit_core::game_start::NotQuiet>) -> bool {
+    let kind = reason.map(std::mem::discriminant);
+    if *last == Some(kind) {
+        return false;
+    }
+    *last = Some(kind);
+    true
+}
+
 /// Why the keys cannot be written while the game is not quiet, exactly ([`versekit_core::game_start::not_quiet`]);
-/// a reason other than the last one goes to the error log.
+/// a reason of another kind than the last one goes to the error log.
 fn game_not_quiet(paths: &Paths) -> String {
-    static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    static LAST: std::sync::Mutex<Option<QuietKind>> = std::sync::Mutex::new(None);
     let reason = versekit_core::game_start::not_quiet(paths);
-    let said = format!("{reason:?}");
     let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if last.as_deref() != Some(said.as_str()) {
-        versekit_core::errors::note("streamdeck.eintragen_gesperrt", &said);
-        *last = Some(said);
+    if reason_changed(&mut last, reason.as_ref()) {
+        versekit_core::errors::note("streamdeck.eintragen_gesperrt", &format!("{reason:?}"));
     }
     not_quiet_text(reason.as_ref())
 }
@@ -1186,6 +1197,21 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A log that grows older stays the same reason: only a new kind of reason goes to the error log.
+    #[test]
+    fn the_lock_is_noted_once_per_kind_of_reason_not_per_age_of_the_log() {
+        use versekit_core::game_start::NotQuiet;
+        let mut last = None;
+        let fresh = |age| NotQuiet::LogFresh { age, listed: true };
+        assert!(reason_changed(&mut last, Some(&fresh(130.4))), "the first reason is noted");
+        assert!(!reason_changed(&mut last, Some(&fresh(132.5))), "older log, same kind");
+        assert!(!reason_changed(&mut last, Some(&fresh(140.8))));
+        assert!(reason_changed(&mut last, Some(&NotQuiet::Process)), "the game came back");
+        assert!(!reason_changed(&mut last, Some(&NotQuiet::Process)));
+        assert!(reason_changed(&mut last, None), "quiet again");
+        assert!(!reason_changed(&mut last, None));
+    }
 
     #[test]
     fn what_needs_something_comes_first_and_the_keys_already_bound_fold_under_one_line() {

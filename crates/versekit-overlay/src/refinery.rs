@@ -183,6 +183,7 @@ pub fn read_screen(
         let outcome = match screen::scan_from_game_then(&paths, &taken) {
             Ok(Some((jobs, kept))) => {
                 if screen::hand_over(&paths, &jobs, kept) {
+                    versekit_core::usage::count_event("raffinerie_gelesen");
                     Outcome::Read(Found::of(&jobs, versekit_core::refinery_jobs::all_known(&before, &jobs)))
                 } else {
                     Outcome::Failed

@@ -353,19 +353,23 @@ mod tests {
             texts.iter().any(|(text, at)| text.contains(part) && (at.y - y).abs() < 24.0)
         };
         assert_eq!(in_row(&t("s_tray"), &t("s_nur_win")), !cfg!(windows), "the icon: the reason off Windows");
-        let message = cfg!(windows) || notify::available();
-        assert_eq!(in_row(&t("s_systemmeldung"), &t("s_systemmeldung_fehlt")), !message, "notify-send missing");
-        // The entry in the application menu: a row with its button where there are such menus, on Windows a row that
-        // says the installer makes it, no row elsewhere.
-        let menus = desktop_entry::available();
-        assert_eq!(row_of(&t("s_menue")).is_some(), menus || cfg!(windows), "the row: {texts:?}");
+        // The entry in the application menu: a row with its button where there are such menus, no row elsewhere (on
+        // Windows the installer makes it, a row that only says so is not shown).
+        let menus = desktop_entry::available() && !cfg!(windows);
+        assert_eq!(row_of(&t("s_menue")).is_some(), menus, "the row: {texts:?}");
         if menus {
             assert!(in_row(&t("s_menue"), &t("s_menue_anlegen")), "the button where there are such menus");
         }
-        if cfg!(windows) {
-            assert!(in_row(&t("s_menue"), &t("s_ei_installer")), "on Windows the installer makes it: {texts:?}");
-            assert!(!in_row(&t("s_menue"), &t("s_ei_nur_linux")), "not \"only Linux\" on Windows");
-        }
+        // The message of the system stands with the sounds.
+        page.go_to("hf_toene");
+        let texts = super::super::docking::tests::draw(&mut page, 1280.0, 2400.0).1;
+        let row_of = |name: &str| texts.iter().find(|(text, _)| text == name).map(|(_, at)| at.y);
+        let in_row = |name: &str, part: &str| {
+            let y = row_of(name).unwrap_or_else(|| panic!("{name} not shown: {texts:?}"));
+            texts.iter().any(|(text, at)| text.contains(part) && (at.y - y).abs() < 24.0)
+        };
+        let message = cfg!(windows) || notify::available();
+        assert_eq!(in_row(&t("s_systemmeldung"), &t("s_systemmeldung_fehlt")), !message, "notify-send missing");
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -109,9 +109,19 @@ pub fn enabled(paths: &Paths) -> bool {
 /// The switch is off: the list of blueprints sent is emptied, so the next subscription after turning it on brings
 /// the whole stock again. Writes only where the list holds something.
 pub fn forget_stock(paths: &Paths) {
+    let _turn = sent_turn();
     if !sent_products(paths).is_empty() {
         write_sent(paths, &HashSet::new());
     }
+}
+
+/// One change of the list of blueprints sent at a time: the subscriptions mark from threads of their own (an old one
+/// still gets a live blueprint until it notices that the page left), and a list read before another one wrote would
+/// write that one's blueprints away.
+static SENT_TURN: Mutex<()> = Mutex::new(());
+
+fn sent_turn() -> MutexGuard<'static, ()> {
+    SENT_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The blueprints the scmdb page has received since the switch was turned on ([`SENT_FILE`]); none where there is no
@@ -145,6 +155,7 @@ fn write_sent(paths: &Paths, products: &HashSet<String>) {
 
 /// Adds `products` to the list of blueprints sent (read again first: another subscription may have added some).
 fn mark_sent(paths: &Paths, products: impl IntoIterator<Item = String>) {
+    let _turn = sent_turn();
     let mut sent = sent_products(paths);
     let before = sent.len();
     sent.extend(products);

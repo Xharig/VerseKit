@@ -332,17 +332,7 @@ fn close_expired(
     session: &str,
     silent_counts: bool,
 ) {
-    if pending.is_empty() {
-        return;
-    }
-    if reported.is_empty() {
-        if !silent_counts {
-            return;
-        }
-        for i in std::mem::take(pending) {
-            arena.expire(i);
-            done.push(i);
-        }
+    if pending.is_empty() || (reported.is_empty() && !silent_counts) {
         return;
     }
     for i in pending.clone() {
@@ -352,6 +342,10 @@ fn close_expired(
         // ⚠ Only what began before this session: one accepted in this very
         // session stands in `reported` anyway, and without this limit the order
         // within a file would count instead of the change of session.
+        // ⚠⚠ A silent session too: the saved contracts are judged against the
+        // last sessions, and a silent one BEFORE the acceptance proved nothing
+        // about it; without this limit a running contract read „verfallen“ at
+        // every reading after the first.
         if arena.when(i) >= session {
             continue;
         }
@@ -1214,6 +1208,37 @@ mod tests {
         // A contract that goes on is reported again after the arrival and stays open.
         let named = "<2026-10-02T11:00:00.000Z> [CSessionManager::OnClientSpawned] Spawned!\n<2026-10-02T11:00:30.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"Auftrag angenommen: Verschwunden: \" [1] MissionId: [m1], ObjectiveId: []\n<2026-10-02T11:40:00.000Z> ende\n".to_string();
         assert_eq!(state(named), RUNNING);
+    }
+
+    /// A contract accepted after a long silent session went from „läuft“ to „nicht mehr offen“ at the next reading,
+    /// though it ran. The silence of a session proves nothing about a contract accepted after it.
+    #[test]
+    fn a_silent_session_before_the_acceptance_does_not_end_the_contract() {
+        let lab = Lab::new("still");
+        // Silent and long enough to count: spawned, 47 minutes, no contract.
+        lab.backup(
+            "a.log",
+            "<2026-10-02T01:25:00.000Z> [CSessionManager::OnClientSpawned] Spawned!\n<2026-10-02T02:12:00.000Z> ende\n",
+        );
+        lab.backup(
+            "b.log",
+            "<2026-10-02T03:17:00.000Z> [CSessionManager::OnClientSpawned] Spawned!\n<2026-10-02T04:16:18.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"Auftrag angenommen: Verified Bounty: \" [21] MissionId: [m1], ObjectiveId: []\n<2026-10-02T04:24:00.000Z> ende\n",
+        );
+        let paths = lab.paths();
+        let src = LogSource::new(&paths, LogSource::sources_of(&paths));
+        let scan = MissionScan::new(&src);
+        assert_eq!(scan.scan_backlog(), Ok((1, 1)));
+        assert_eq!(state_of(&log::load(&paths)[0]), RUNNING, "read for the first time");
+        // The next reading judges the saved contract against the last sessions, the silent one among them.
+        assert_eq!(scan.scan_backlog(), Ok((1, 0)));
+        assert_eq!(state_of(&log::load(&paths)[0]), RUNNING, "still running at the next reading");
+        // A silent session AFTER the acceptance still ends it, as before.
+        lab.backup(
+            "c.log",
+            "<2026-10-02T05:00:00.000Z> [CSessionManager::OnClientSpawned] Spawned!\n<2026-10-02T05:47:00.000Z> ende\n",
+        );
+        scan.scan_backlog().expect("reading");
+        assert_eq!(state_of(&log::load(&paths)[0]), EXPIRED);
     }
 
     #[test]

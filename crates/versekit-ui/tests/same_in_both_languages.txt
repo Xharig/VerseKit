@@ -49,9 +49,8 @@ Arclight Pistol
 Morozov-SH Core
 Morozov-SH Helmet
 
-# Commodities and places of the income sample of the statistics page, as the game names them.
+# A commodity of sample data, as the game names it.
 Medical Supplies
-Grim HEX
 
 # Section names of the game data. They are looked up as they are and shown through a language key.
 Personal Weapons

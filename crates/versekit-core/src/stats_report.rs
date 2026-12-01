@@ -22,7 +22,8 @@
 //! the readable places and the export.
 //!
 //! ⚠ A session of another account does not count, like with the blueprints;
-//! a session without a known account does (`counts_for`). ⚠ Nothing that the
+//! a session without a known account does. A session under an earlier handle
+//! of the own account number is the own account (`OwnHandles`). ⚠ Nothing that the
 //! log does not prove stands here: no injuries, no zones.
 
 use std::collections::HashMap;
@@ -33,7 +34,7 @@ use regex::Regex;
 use crate::formats::{self, LocalTime};
 use crate::jsonio::{self, Map, Value};
 use crate::language::Lang;
-use crate::logsource::counts_for;
+use crate::logsource::OwnHandles;
 use crate::logtime::seconds;
 use crate::mission_log::{self, get, truthy};
 use crate::paths::Paths;
@@ -222,8 +223,128 @@ pub fn load_sessions(paths: &Paths) -> Vec<Session> {
 }
 
 /// The sessions that count for the own account.
-pub fn counted<'a>(sessions: &'a [Session], own: Option<&str>) -> Vec<&'a Session> {
-    sessions.iter().filter(|s| counts_for(own, Some(&s.account))).collect()
+pub fn counted<'a>(sessions: &'a [Session], own: &OwnHandles) -> Vec<&'a Session> {
+    sessions.iter().filter(|s| own.counts(Some(&s.account))).collect()
+}
+
+/// The periods of play of the own account, merged where they overlap, oldest first: the periods of
+/// `spielzeit.json` (`spans`) without those whose evaluated session belongs to another account, and the session
+/// running now. A period without an evaluation (the log is gone) counts: its account is unknown. The play time of
+/// the statistics; the head bar counts every account ([`playtime::played_spans`]).
+pub fn own_spans(stats: &[Session], spans: &[(i64, i64)], running: Option<(i64, i64)>, own: &OwnHandles) -> Vec<(i64, i64)> {
+    let by_start: HashMap<i64, &Session> = stats.iter().map(|s| (s.from, s)).collect();
+    let mut all: Vec<(i64, i64)> = spans
+        .iter()
+        .filter(|(start, _)| by_start.get(start).is_none_or(|mine| own.counts(Some(&mine.account))))
+        .copied()
+        .collect();
+    all.extend(running);
+    playtime::merge_spans(&all)
+}
+
+/// The play time of one account: shown under its newest handle, with the handles it had before.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccountTime {
+    pub name: String,
+    pub earlier: Vec<String>,
+    pub seconds: i64,
+}
+
+/// The play time of every account together and of each: an account is one account number, the handles of a
+/// renamed account are one account; a handle the remembered logs give no number is an account of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccountTimes {
+    /// All periods merged: what the head bar shows ([`playtime::played_spans`]).
+    pub total: i64,
+    /// Most time first.
+    pub accounts: Vec<AccountTime>,
+    /// The periods whose session is not evaluated or names no handle.
+    pub unassigned: i64,
+}
+
+/// The play time per account from the evaluated sessions (`stats`), the periods (`spans`), the session running
+/// now and the remembered logs (`remembered`, handle and account number). The running session goes to `own`, the
+/// handle of the settings, where there is one.
+pub fn account_times(
+    stats: &[Session],
+    spans: &[(i64, i64)],
+    running: Option<(i64, i64)>,
+    remembered: &[crate::logsource::Identity],
+    own: Option<&str>,
+) -> AccountTimes {
+    use crate::logsource::remembered_id;
+    let by_start: HashMap<i64, &Session> = stats.iter().map(|s| (s.from, s)).collect();
+    /// An account key, its periods, its handles with the start of their latest session.
+    type Group = (String, Vec<(i64, i64)>, Vec<(String, i64)>);
+    let mut groups: Vec<Group> = Vec::new();
+    let mut unassigned: Vec<(i64, i64)> = Vec::new();
+    let mut put = |handle: Option<&str>, span: (i64, i64), unassigned: &mut Vec<(i64, i64)>| {
+        let Some(handle) = handle.map(crate::text::py_strip).filter(|h| !h.is_empty() && *h != crate::logsource::ALL_ACCOUNTS)
+        else {
+            unassigned.push(span);
+            return;
+        };
+        let key = match remembered_id(remembered, handle) {
+            Some(id) => format!("id:{id}"),
+            None => format!("handle:{}", handle.to_lowercase()),
+        };
+        let index = match groups.iter().position(|(k, _, _)| *k == key) {
+            Some(i) => i,
+            None => {
+                groups.push((key, Vec::new(), Vec::new()));
+                groups.len() - 1
+            }
+        };
+        let (_, periods, handles) = &mut groups[index];
+        periods.push(span);
+        match handles.iter_mut().find(|(h, _)| h.eq_ignore_ascii_case(handle)) {
+            Some(seen) => seen.1 = seen.1.max(span.0),
+            None => handles.push((handle.to_string(), span.0)),
+        }
+    };
+    for &span in spans {
+        let handle = by_start.get(&span.0).map(|s| s.account.as_str());
+        put(handle, span, &mut unassigned);
+    }
+    if let Some(span) = running {
+        put(own, span, &mut unassigned);
+    }
+    let length = |periods: &[(i64, i64)]| -> i64 {
+        playtime::merge_spans(&periods.iter().copied().filter(|(from, to)| to > from).collect::<Vec<_>>())
+            .iter()
+            .map(|(from, to)| to - from)
+            .sum()
+    };
+    let mut accounts: Vec<AccountTime> = groups
+        .iter()
+        .map(|(key, periods, handles)| {
+            let mut handles = handles.clone();
+            // The other handles of the number, from logs without an evaluated session.
+            if let Some(id) = key.strip_prefix("id:") {
+                for identity in remembered.iter().filter(|i| i.id.as_deref() == Some(id)) {
+                    if let Some(h) = identity.handle.as_deref().filter(|h| !h.is_empty())
+                        && !handles.iter().any(|(seen, _)| seen.eq_ignore_ascii_case(h))
+                    {
+                        handles.push((h.to_string(), i64::MIN));
+                    }
+                }
+            }
+            handles.sort_by_key(|(_, latest)| std::cmp::Reverse(*latest));
+            let name = handles.first().map(|(h, _)| h.clone()).unwrap_or_default();
+            let earlier = handles.iter().skip(1).map(|(h, _)| h.clone()).collect();
+            AccountTime { name, earlier, seconds: length(periods) }
+        })
+        .collect();
+    accounts.sort_by(|a, b| b.seconds.cmp(&a.seconds).then_with(|| a.name.cmp(&b.name)));
+    let mut all: Vec<(i64, i64)> = spans.to_vec();
+    all.extend(running);
+    AccountTimes { total: length(&all), accounts, unassigned: length(&unassigned) }
+}
+
+/// The own account of the settings with the handles of its number; everything counts where none is set.
+pub fn own_handles(paths: &Paths) -> OwnHandles {
+    let own = paths.setting(crate::logsource::ACCOUNT_SETTING);
+    OwnHandles::of(paths, own.as_deref())
 }
 
 /// The biggest entries, biggest first.
@@ -343,15 +464,8 @@ pub struct Summary {
 /// Periods whose session is evaluated and belongs to another account are
 /// left out; one without an evaluation (the log is gone) counts for time and
 /// heat map, its account is unknown and unknown counts.
-pub fn summary(stats: &[Session], spans: &[(i64, i64)], running: Option<(i64, i64)>, own: Option<&str>) -> Summary {
-    let by_start: HashMap<i64, &Session> = stats.iter().map(|s| (s.from, s)).collect();
-    let mut all: Vec<(i64, i64)> = spans
-        .iter()
-        .filter(|(start, _)| by_start.get(start).is_none_or(|mine| counts_for(own, Some(&mine.account))))
-        .copied()
-        .collect();
-    all.extend(running);
-    let merged = playtime::merge_spans(&all);
+pub fn summary(stats: &[Session], spans: &[(i64, i64)], running: Option<(i64, i64)>, own: &OwnHandles) -> Summary {
+    let merged = own_spans(stats, spans, running, own);
     let total: i64 = merged.iter().map(|(start, end)| end.saturating_sub(*start)).sum();
     let mine = counted(stats, own);
     let sessions = merged.len() as i64;
@@ -409,7 +523,7 @@ pub struct Ships {
 }
 
 /// What was flown with, lost and carried. A ship counts once per session.
-pub fn ships(stats: &[Session], own: Option<&str>) -> Ships {
+pub fn ships(stats: &[Session], own: &OwnHandles) -> Ships {
     let mine = counted(stats, own);
     let (mut used, mut lost): (HashMap<String, i64>, HashMap<String, i64>) = (HashMap::new(), HashMap::new());
     let mut weapons: Vec<(&'static str, HashMap<String, i64>)> =
@@ -479,7 +593,7 @@ fn text(entry: &Map, key: &str) -> String {
 /// contract), the same as on the overview. Names are not there; they come
 /// from the contract log, which knows only contracts whose title shows in the
 /// log. So the lists are no sums.
-pub fn missions(stats: &[Session], log: &[Map], own: Option<&str>) -> Missions {
+pub fn missions(stats: &[Session], log: &[Map], own: &OwnHandles) -> Missions {
     let mine = counted(stats, own);
     let ended: Vec<&Map> = log.iter().filter(|e| text(e, "zustand") != mission_log::RUNNING).collect();
     let mut names: HashMap<String, i64> = HashMap::new();
@@ -523,7 +637,7 @@ pub struct Quantum {
 }
 
 /// Targets chosen, arrivals, the most frequent targets and starting points.
-pub fn quantum(stats: &[Session], own: Option<&str>) -> Quantum {
+pub fn quantum(stats: &[Session], own: &OwnHandles) -> Quantum {
     let mine = counted(stats, own);
     let (mut targets, mut starts): (HashMap<String, i64>, HashMap<String, i64>) = (HashMap::new(), HashMap::new());
     for session in &mine {
@@ -569,7 +683,7 @@ pub struct Stability {
     pub shards: Option<(i64, Vec<crate::shard::Join>)>,
 }
 
-pub fn stability(stats: &[Session], own: Option<&str>) -> Stability {
+pub fn stability(stats: &[Session], own: &OwnHandles) -> Stability {
     let mine = counted(stats, own);
     let crashed = mine.iter().filter(|s| s.crashed).count() as i64;
     let clean = mine.iter().filter(|s| s.clean && !s.crashed).count() as i64;
@@ -888,7 +1002,7 @@ pub fn export_value(
     stats: &[Session],
     spans: &[(i64, i64)],
     running: Option<(i64, i64)>,
-    own: Option<&str>,
+    own: &OwnHandles,
     version: &str,
     now: i64,
 ) -> Value {
@@ -952,8 +1066,18 @@ pub fn export(target: &str, value: &Value) -> bool {
 mod tests {
     use super::*;
 
+    /// The own account by its handle alone.
+    fn own(handle: &str) -> OwnHandles {
+        OwnHandles::just(Some(handle))
+    }
+
+    /// No own account: everything counts.
+    fn anyone() -> OwnHandles {
+        OwnHandles::just(None)
+    }
+
     fn session(from: i64, f: impl FnOnce(&mut Session)) -> Session {
-        let mut s = Session { from, to: from + 3600, account: "Xharig".into(), ..Session::default() };
+        let mut s = Session { from, to: from + 3600, account: "Spieler".into(), ..Session::default() };
         f(&mut s);
         s
     }
@@ -1004,7 +1128,7 @@ mod tests {
     #[test]
     fn the_tables_keep_only_the_latest_eight() {
         let many: Vec<Session> = (0..12).map(|n| session(1000 + n, |_| {})).collect();
-        let latest = stability(&many, None).latest;
+        let latest = stability(&many, &anyone()).latest;
         assert_eq!(latest.len(), RECENT);
         assert_eq!(latest[0].start, 1011, "newest first");
         let log: Vec<Map> = (0..12)
@@ -1016,7 +1140,7 @@ mod tests {
                 ]
             })
             .collect();
-        let latest = missions(&[], &log, None).latest;
+        let latest = missions(&[], &log, &anyone()).latest;
         assert_eq!(latest.len(), RECENT);
         assert_eq!(latest[0].name, "A11");
     }
@@ -1028,8 +1152,8 @@ mod tests {
             s.account = "Fremder".into();
             s.contracts = 5;
         });
-        assert_eq!(missions(&[a.clone(), b.clone()], &[], Some("*")).completed, 7);
-        assert_eq!(missions(&[a, b], &[], Some("xharig")).completed, 2);
+        assert_eq!(missions(&[a.clone(), b.clone()], &[], &own("*")).completed, 7);
+        assert_eq!(missions(&[a, b], &[], &own("spieler")).completed, 2);
     }
 
     #[test]
@@ -1047,7 +1171,7 @@ mod tests {
         });
         // The third period has no evaluation: its log is gone, it counts for time.
         let spans = [(100, 3700), (10_000, 13_600), (20_000, 21_000)];
-        let all = summary(&[mine, foreign], &spans, None, Some("xharig"));
+        let all = summary(&[mine, foreign], &spans, None, &own("spieler"));
         assert_eq!(all.playtime, 3600 + 1000, "the foreign period is out, the unknown one counts");
         assert_eq!((all.sessions, all.recorded), (2, 1));
         assert_eq!((all.contracts, all.failed, all.jumps), (4, 1, 10));
@@ -1077,20 +1201,102 @@ mod tests {
             Session::of(&map)
         };
         let sessions = [
-            entry(100, "Xharig", Some([2, 1, 0])),
-            entry(10_000, "Xharig", Some([1, 0, 1])),
+            entry(100, "Spieler", Some([2, 1, 0])),
+            entry(10_000, "Spieler", Some([1, 0, 1])),
             entry(20_000, "Fremder", Some([9, 9, 9])),
-            entry(30_000, "Xharig", None),
+            entry(30_000, "Spieler", None),
         ];
         assert_eq!(sessions[3].injuries, [0, 0, 0], "an older entry");
-        let all = summary(&sessions, &[], None, Some("xharig"));
+        let all = summary(&sessions, &[], None, &own("spieler"));
         assert_eq!(all.injuries, [3, 1, 1]);
+    }
+
+    /// A renamed account: its sessions under the earlier handle are its own, told by the account number the
+    /// remembered logs give both handles. Another account with a number of its own stays out of the statistics;
+    /// the head bar counts every account.
+    #[test]
+    fn the_sessions_under_an_earlier_handle_of_the_own_number_count() {
+        let dir = crate::testdir::Dir::new("statistik-umbenannt");
+        let home = dir.path().to_string_lossy().into_owned();
+        // ⚠ A game folder of its own, with no log in it: without one the program looks for the game on the drives of
+        // this computer, and a Star Citizen that runs there adds its running session to the head bar (the test then
+        // counted the minutes of whoever played while it ran).
+        let nowhere = dir.path().join("kein-spiel").to_string_lossy().into_owned();
+        let paths = Paths::new(crate::paths::Host::new(
+            crate::pypath::Flavor::native(),
+            &[
+                (crate::envvars::ENV_HOME, &home),
+                (crate::envvars::ENV_NO_NET, "1"),
+                (crate::paths::ENV_INSTALL_DIR, &nowhere),
+            ],
+            &home,
+        ));
+        let write = |file: &str, text: &str| {
+            let target = paths.app_file(file);
+            if let Some(folder) = std::path::Path::new(&target).parent() {
+                std::fs::create_dir_all(folder).expect("folder");
+            }
+            std::fs::write(target, text).expect("written");
+        };
+        write(
+            crate::logsource::ACCOUNTS_FILE,
+            r#"{"a.log": [1, 10, "AlterName", "1111"], "b.log": [2, 20, "NeuerName", "1111"],
+                "c.log": [3, 30, "Bruder", "2222"], "d.log": [4, 40, null]}"#,
+        );
+        paths.set_setting(crate::logsource::ACCOUNT_SETTING, Value::str("NeuerName"));
+        paths.set_setting(crate::logsource::ACCOUNT_ID_SETTING, Value::str("1111"));
+        write(
+            play_stats::FILE,
+            r#"{"format": 5, "sitzungen": {
+                "1": {"von": 1000, "bis": 4600, "account": "AlterName", "auftraege": 1},
+                "2": {"von": 10000, "bis": 13600, "account": "NeuerName", "auftraege": 2},
+                "3": {"von": 20000, "bis": 23600, "account": "Bruder", "auftraege": 40}}}"#,
+        );
+        write(
+            playtime::FILE,
+            r#"{"format": 1, "sitzungen": [{"von": 1000, "bis": 4600}, {"von": 10000, "bis": 13600},
+                {"von": 20000, "bis": 23600}, {"von": 30000, "bis": 30600}]}"#,
+        );
+        let own = own_handles(&paths);
+        assert!(own.counts(Some("altername")) && own.counts(Some("NeuerName")), "{own:?}");
+        assert!(!own.counts(Some("Bruder")), "another number is another account");
+        let sessions = load_sessions(&paths);
+        let all = summary(&sessions, &playtime::spans(&paths), None, &own);
+        assert_eq!(all.playtime, 3600 + 3600 + 600, "both handles and the period without an evaluation");
+        assert_eq!((all.recorded, all.contracts), (2, 3));
+        let head: i64 = playtime::played_spans(&paths).iter().map(|(from, to)| to - from).sum();
+        assert_eq!(head, 3 * 3600 + 600, "the head bar counts every account, the other one too");
+        // The tile of the statistics: all together as in the head bar, then one line per account number.
+        let remembered = crate::logsource::remembered_identities(&paths);
+        let split = account_times(&sessions, &playtime::spans(&paths), None, &remembered, Some("NeuerName"));
+        assert_eq!(split.total, head);
+        let lines: Vec<(&str, Vec<&str>, i64)> = split
+            .accounts
+            .iter()
+            .map(|a| (a.name.as_str(), a.earlier.iter().map(String::as_str).collect(), a.seconds))
+            .collect();
+        assert_eq!(
+            lines,
+            [("NeuerName", vec!["AlterName"], 2 * 3600), ("Bruder", vec![], 3600)],
+            "the renamed account is one line under its newest handle"
+        );
+        assert_eq!(split.unassigned, 600, "the period without an evaluation");
+        // The running session belongs to the account of the settings.
+        let running = account_times(&sessions, &[], Some((40_000, 40_100)), &remembered, Some("NeuerName"));
+        assert_eq!(running.accounts.len(), 1);
+        assert_eq!((running.accounts[0].name.as_str(), running.accounts[0].seconds), ("NeuerName", 100));
+        assert_eq!(running.accounts[0].earlier, ["AlterName"], "the earlier handle from the remembered logs");
+        // Without the number in the settings the remembered logs still tie the handles together.
+        paths.set_setting(crate::logsource::ACCOUNT_ID_SETTING, Value::str(""));
+        assert!(own_handles(&paths).counts(Some("AlterName")));
+        // The handle alone knows nothing of the earlier one.
+        assert!(!OwnHandles::just(Some("NeuerName")).counts(Some("AlterName")));
     }
 
     #[test]
     fn a_running_session_melts_into_the_saved_one() {
         let saved = [(1000, 2000)];
-        let now = summary(&[], &saved, Some((1000, 2500)), None);
+        let now = summary(&[], &saved, Some((1000, 2500)), &anyone());
         assert_eq!((now.playtime, now.sessions), (1500, 1), "not counted twice");
     }
 
@@ -1106,7 +1312,7 @@ mod tests {
             s.weapons = vec![("ruecken".into(), vec![("behr_rifle".into(), 1), ("klwe_rifle".into(), 1)])];
         });
         let c = session(3, |_| {});
-        let result = ships(&[a, b, c], None);
+        let result = ships(&[a, b, c], &anyone());
         assert_eq!(result.ships, 2);
         assert_eq!(result.most, Some(("AEGS_Sabre".to_string(), 2)));
         assert_eq!(result.sessions_with_ship, 2, "a session without a ship is not in the base");
@@ -1142,7 +1348,7 @@ mod tests {
             s.failed = 1;
             s.abandoned = 2;
         })];
-        let result = missions(&stats, &log, None);
+        let result = missions(&stats, &log, &anyone());
         assert_eq!((result.completed, result.failed, result.abandoned), (3, 1, 2));
         assert_eq!(result.frequent, vec![("A".to_string(), 2), ("C".to_string(), 1)]);
         let names: Vec<&str> = result.latest.iter().map(|r| r.name.as_str()).collect();
@@ -1159,7 +1365,7 @@ mod tests {
             s.drops = vec![("Timeout".into(), 2), ("Nub destroyed".into(), 1)];
         });
         let open = session(30, |_| {});
-        let result = stability(&[clean, crashed, open], None);
+        let result = stability(&[clean, crashed, open], &anyone());
         assert_eq!((result.sessions, result.clean, result.crashed, result.open), (3, 1, 1, 1));
         assert_eq!(result.drops, 3);
         assert_eq!(result.reasons[0], ("Timeout".to_string(), 2));
@@ -1173,7 +1379,7 @@ mod tests {
     #[test]
     fn the_stability_names_the_joins_of_the_newest_own_session() {
         let entry: Map = match jsonio::loads(
-            r#"{"von": 50, "bis": 90, "account": "Xharig",
+            r#"{"von": 50, "bis": 90, "account": "Spieler",
                 "shards": [[60, "pub_euw1b_12881860_420"], [null, "pub_use1a_7_8"], [70], "kaputt"]}"#,
         ) {
             Ok(Value::Object(map)) => map,
@@ -1192,10 +1398,10 @@ mod tests {
         let older =
             session(10, |s| s.shards = vec![crate::shard::Join { at: Some(11), shard: shard("pub_euw1b_1_1") }]);
         let stranger = session(80, |s| s.account = "Fremder".into());
-        let result = stability(&[older.clone(), newest.clone(), stranger], Some("Xharig"));
+        let result = stability(&[older.clone(), newest.clone(), stranger], &own("Spieler"));
         assert_eq!(result.shards, Some((50, newest.shards.clone())), "the newest session of the own account");
-        assert_eq!(stability(&[older], None).shards.map(|(from, joins)| (from, joins.len())), Some((10, 1)));
-        assert_eq!(stability(&[], None).shards, None);
+        assert_eq!(stability(&[older], &anyone()).shards.map(|(from, joins)| (from, joins.len())), Some((10, 1)));
+        assert_eq!(stability(&[], &anyone()).shards, None);
         // An entry of an older version has no joins.
         assert!(Session::of(&Vec::new()).shards.is_empty());
     }
@@ -1248,7 +1454,7 @@ mod tests {
             &[known, no_deaths],
             &[(100, 3700), (9000, 9600), (20_000, 20_600)],
             None,
-            Some("GeheimerName"),
+            &own("GeheimerName"),
             "5.0.0",
             1_761_040_800,
         );

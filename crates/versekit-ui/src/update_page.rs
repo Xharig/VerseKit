@@ -292,6 +292,10 @@ pub struct UpdateUi {
     /// A line under the field of the code that is not the status (a code in the wrong form, no net).
     code_note: Option<String>,
     code_slot: Arc<Mutex<CodeSlot>>,
+    /// Whether the open page looks at GitHub ([`UpdateUi::look`]): a window without an updater (a copy of the data, a
+    /// test run) has an environment that answers nothing, and asking it would only write an error down every five
+    /// minutes.
+    asks: bool,
 }
 
 /// An environment that fetches nothing: the pages of a window without an updater (and every check of this
@@ -314,7 +318,7 @@ fn offline_env(version: &str) -> Env {
 impl UpdateUi {
     /// A window that updates nothing, running `version`.
     pub fn offline(version: &str) -> UpdateUi {
-        UpdateUi::with_env(offline_env(version))
+        UpdateUi { asks: false, ..UpdateUi::with_env(offline_env(version)) }
     }
 
     pub fn with_env(env: Env) -> UpdateUi {
@@ -336,6 +340,7 @@ impl UpdateUi {
             code_masked: None,
             code_note: None,
             code_slot: Arc::default(),
+            asks: true,
         }
     }
 
@@ -594,7 +599,8 @@ impl UpdateUi {
     }
 
     /// Looks at GitHub from the open page: at once when the page opens, then every five minutes, in a thread of
-    /// its own. The result shows in the boxes (the list is read again) and, if it went wrong, in a line.
+    /// its own. The result shows in the boxes (the list is read again) and, if it went wrong, in a line. A window
+    /// without an updater ([`UpdateUi::offline`]) looks at nothing.
     pub fn look(&mut self, ctx: &egui::Context, paths: &Paths, now: f64, stage: Stage) {
         self.take_code_result(ctx, paths, now, stage);
         if self.checking_code() {
@@ -604,6 +610,9 @@ impl UpdateUi {
         if self.manual_wait.is_some() {
             // The seconds on the hint count down.
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        if !self.asks {
+            return;
         }
         let finished = {
             let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
@@ -993,6 +1002,30 @@ mod tests {
             drawn.push((page, DRAWN_BOXES.with(|boxes| boxes.borrow().clone())));
         }
         drawn
+    }
+
+    /// A window without an updater (a copy of the data, a test run: its net answers nothing) looks at nobody: the
+    /// look of the open page would write the error "the file is not there" down every five minutes and never
+    /// fill the list. A window with an updater looks.
+    #[test]
+    fn a_window_without_an_updater_does_not_look_at_github() {
+        let dir = versekit_core::testdir::Dir::new("update-ohne-updater");
+        let home = dir.path().to_string_lossy().into_owned();
+        let host = versekit_core::paths::Host::new(
+            versekit_core::pypath::Flavor::native(),
+            &[(versekit_core::envvars::ENV_HOME, &home)],
+            &home,
+        );
+        let paths = Paths::new(host);
+        let ctx = egui::Context::default();
+        let mut without = UpdateUi::offline("5.8.1");
+        without.look(&ctx, &paths, 1000.0, Stage::Stable);
+        assert_eq!(without.next_look, 0.0, "no look was planned");
+        assert!(!without.slot.lock().unwrap_or_else(PoisonError::into_inner).running, "and none runs");
+        // Counter-check: a window with an environment of its own looks (the look is planned at once).
+        let mut with = UpdateUi::with_env(offline_env("5.8.1"));
+        with.look(&ctx, &paths, 1000.0, Stage::Stable);
+        assert!(with.next_look > 1000.0, "a window with an updater looks");
     }
 
     fn stocked(own: &str) -> UpdateUi {

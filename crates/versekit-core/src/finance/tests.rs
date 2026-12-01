@@ -450,6 +450,41 @@ fn a_line_is_named_by_what_and_where_and_a_name_nobody_knows_stays_empty() {
     );
 }
 
+/// The sales of a window by good and by place come from the lines of the statement: the same sales the totals of
+/// that window add up as trade and shop sales, so both say the same sum; a request is counted apart, a name
+/// nobody knows stays empty, purchases stay out, and a sale outside the window is left out.
+#[test]
+fn the_sales_by_good_and_place_add_up_to_the_sales_of_the_totals_of_the_window() {
+    let mut one = session(0);
+    let mut odd = deal(400, 5.0, Proof::Answer, false);
+    odd.class = "odd_item".into();
+    one.sales = vec![
+        goods(200, 1000.0, Proof::BoxGone),
+        goods(250, 300.0, Proof::Requested),
+        odd,
+        goods(9_000, 7.0, Proof::BoxGone),
+    ];
+    let mut bought = deal(300, 50.0, Proof::Answer, false);
+    bought.class = "mag".into();
+    one.purchases = vec![bought];
+    let sessions = [one];
+    let names = namer();
+    let lines = bookings(&sessions, &[], &names, 0);
+    let window = Window { from: 100, to: 1_000 };
+    let goods_shares = sales_by(&lines, window, |line| line.what.as_deref());
+    let places = sales_by(&lines, window, |line| line.place.as_deref());
+    let sold = |shares: &[Share]| shares.iter().map(|share| share.sum).sum::<f64>();
+    let all = totals(&sessions, &[], window);
+    assert_eq!(sold(&goods_shares), all.trade.sum + all.shop_sales.sum, "one sum of the sales");
+    assert_eq!(sold(&places), all.trade.sum + all.shop_sales.sum);
+    let keys: Vec<(&str, f64, usize, usize)> =
+        goods_shares.iter().map(|s| (s.key.as_str(), s.sum, s.count, s.requested_count)).collect();
+    assert_eq!(keys, vec![("Gold", 1300.0, 2, 1), ("odd_item", 5.0, 1, 0)]);
+    let keys: Vec<(&str, f64)> = places.iter().map(|s| (s.key.as_str(), s.sum)).collect();
+    assert_eq!(keys, vec![("New Babbage", 1300.0), ("", 5.0)], "a sale nobody can place has an empty key");
+    assert!(sales_by(&lines, Window { from: 0, to: 100 }, |line| line.what.as_deref()).is_empty());
+}
+
 #[test]
 fn a_later_count_sets_the_balance_and_books_the_difference_as_a_check() {
     let mut one = session(0);

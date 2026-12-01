@@ -422,6 +422,9 @@ pub struct OverlayApp {
     shrink_at: Option<Instant>,
     /// For which state the window was placed last.
     placed_for: Option<(Shown, Layout)>,
+    /// Whether the overlay stood open and visible in the last frame: the usage report counts each time it comes up
+    /// (`overlay_gezeigt`), not each frame.
+    open_counted: bool,
     drag: Option<(Drag, (i32, i32), Rect)>,
     pub passing: bool,
     was_locked: bool,
@@ -2448,6 +2451,7 @@ impl OverlayApp {
             ctx.request_repaint_after(left + Duration::from_millis(50));
         }
         if step.hit {
+            versekit_core::usage::count_event("signatur_gelesen");
             // The reading is judged by the switches written before it, like a find.
             self.read_control_now();
             let now = self.now();
@@ -2617,6 +2621,11 @@ impl OverlayApp {
             self.vis.set_hovered(now, hovered, self.popup_seconds());
         }
         let shown = self.vis.shown(now);
+        let open = shown == Shown::Open && !self.waits_hidden();
+        if open && !self.open_counted {
+            versekit_core::usage::count_event("overlay_gezeigt");
+        }
+        self.open_counted = open;
         self.place(&ctx, shown);
         self.follow_drag(&ctx, shown);
         if self.last_topmost.elapsed() >= Duration::from_secs(1) {
@@ -3567,6 +3576,7 @@ impl OverlayApp {
             painted: Rect::default(),
             shrink_at: None,
             placed_for: None,
+            open_counted: false,
             drag: None,
             passing: false,
             was_locked: false,

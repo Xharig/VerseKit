@@ -666,7 +666,9 @@ pub(crate) mod tests {
                 assert!(!shows(&texts, sample), "{key}: made-up {sample}");
             }
         }
+        // The page keeps the tab it was left in (the stability): the overview is its first tab.
         page.go_to("hf_st_uebersicht");
+        page.stats_tab = 0;
         let texts = draw(&mut page, width, height).1;
         assert!(shows(&texts, "Noch keine Sitzung gefunden"), "{:?}", texts.iter().map(|t| &t.0).collect::<Vec<_>>());
         let _ = std::fs::remove_dir_all(&dir);

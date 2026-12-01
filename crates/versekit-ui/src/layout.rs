@@ -37,6 +37,41 @@ pub fn columns_that_fit(width: f32, min_width: f32, most: usize) -> usize {
     (((width + GAP) / (min_width + GAP)).floor() as usize).clamp(1, most.max(1))
 }
 
+/// Cards one below the other in one column that differ in width (the cards `cards` of a page, measured within
+/// `tolerance` points). A card inside another one is left out. A card with another one beside it stands in a row of
+/// several columns, and so does a card as wide as such a card and under it (the last card of a grid with an odd
+/// count): those are compared with the cards of their column only, which a card over the whole width is not.
+pub fn uneven_columns(cards: &[egui::Rect], tolerance: f32) -> Vec<(egui::Rect, egui::Rect)> {
+    let inside = |inner: egui::Rect, outer: egui::Rect| outer.expand(tolerance).contains_rect(inner);
+    let own: Vec<egui::Rect> =
+        cards.iter().copied().filter(|card| !cards.iter().any(|other| other != card && inside(*card, *other))).collect();
+    let next_to = |card: egui::Rect| {
+        own.iter().any(|other| {
+            *other != card
+                && (other.max.x <= card.min.x + tolerance || other.min.x >= card.max.x - tolerance)
+                && other.max.y.min(card.max.y) - other.min.y.max(card.min.y) > tolerance
+        })
+    };
+    let same_x = |a: egui::Rect, b: egui::Rect| {
+        (a.min.x - b.min.x).abs() <= tolerance && (a.max.x - b.max.x).abs() <= tolerance
+    };
+    let beside = |card: egui::Rect| next_to(card) || own.iter().any(|other| same_x(*other, card) && next_to(*other));
+    let mut found = Vec::new();
+    for (i, a) in own.iter().enumerate() {
+        for b in &own[i + 1..] {
+            let stacked = a.max.y <= b.min.y + tolerance || b.max.y <= a.min.y + tolerance;
+            let overlap = a.max.x.min(b.max.x) - a.min.x.max(b.min.x);
+            if !stacked || overlap < 0.5 * a.width().min(b.width()) {
+                continue;
+            }
+            if !same_x(*a, *b) && !beside(*a) && !beside(*b) {
+                found.push((*a, *b));
+            }
+        }
+    }
+    found
+}
+
 /// The width of a column of setting rows: the names, the gap and the column of controls, with a little room.
 pub const ROW_CELL: f32 = crate::widgets::NAME_WIDTH + GAP + crate::settings::CONTROL_WIDTH + 2.0 * GAP;
 

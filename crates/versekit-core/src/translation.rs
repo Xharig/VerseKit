@@ -1671,6 +1671,7 @@ fn fetch_and_place(
     note_head(paths, &key, &ini);
     // A fresh base file, in the note of original texts of its own channel.
     injection::discard_origtext_for(paths, &target);
+    crate::usage::count_event("uebersetzung_installiert");
     Ok(Fetched { source: source.to_string(), ident, bytes: ini.len(), target, language, backup })
 }
 

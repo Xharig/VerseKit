@@ -1,19 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
-// Die Rechnungen hinter dem Block „Wie läuft VerseKit?": je Kennzahl diese
-// Woche gegen die Vorwoche. Reine Funktionen ohne Seite und ohne Datenbank,
-// damit worker.test.mjs sie direkt prüfen kann. client.js setzt denselben
-// Quelltext (`Function.prototype.toString`) ins Skript der Seite.
+// Die Rechnungen hinter der Übersicht: je Kennzahl der gewählte Zeitraum gegen
+// den gleich langen Vorzeitraum. Reine Funktionen ohne Seite und ohne
+// Datenbank, damit worker.test.mjs sie direkt prüfen kann. client.js setzt
+// denselben Quelltext (`Function.prototype.toString`) ins Skript der Seite.
 // ⚠ Darum gilt hier dieselbe Regel wie in client.js: kein Gravis, kein Dollar
 // mit geschweifter Klammer, kein Rückwärtsschrägstrich (Prüfung im Test).
+// Darum auch keine regulären Ausdrücke mit Rückwärtsschrägstrich.
 //
-// „Woche" heißt immer: die letzten 7 VOLLEN Tage (gestern und sechs davor),
-// „Vorwoche" die 7 Tage davor. Der laufende Tag zählt nie mit, weil er noch
-// nicht zu Ende ist. Tage sind UTC-Daten als Text, JJJJ-MM-TT.
+// Ein Zeitraum ist eine Liste von Tagen (UTC-Daten als Text, JJJJ-MM-TT),
+// älteste zuerst. Die festen Zeiträume enden gestern: der laufende Tag zählt
+// nie mit, weil er noch nicht zu Ende ist.
 
-// Der Tag `n` Tage vor `day`.
+// Der Tag `n` Tage vor `day` (negativ: danach).
 export function dayBefore(day, n) {
   return new Date(Date.parse(day + 'T00:00:00Z') - n * 86400000).toISOString().slice(0, 10);
+}
+
+// Alle Tage von `from` bis `to`, beide eingeschlossen.
+export function spanDays(from, to) {
+  const out = [];
+  for (let t = from; t <= to; t = dayBefore(t, -1)) out.push(t);
+  return out;
+}
+
+// Die `n` vollen Tage bis gestern.
+export function lastDays(today, n) {
+  return spanDays(dayBefore(today, n), dayBefore(today, 1));
+}
+
+// Der gleich lange Zeitraum direkt davor.
+export function prevSpan(days) {
+  return spanDays(dayBefore(days[0], days.length), dayBefore(days[0], 1));
 }
 
 // Die 7 vollen Tage der Woche `back` (0 = diese, 1 = Vorwoche, …), älteste zuerst.
@@ -23,68 +41,69 @@ export function weekDays(today, back) {
   return out;
 }
 
+// Montag der Woche (UTC), in der `day` liegt.
+export function monday(day) {
+  return dayBefore(day, (new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7);
+}
+
 // Veränderung von `before` zu `now`. mode 'prozent': relativ in Prozent,
 // mode 'punkte': Unterschied zweier Anteile in Prozentpunkten.
 // Gibt { art: 'auf' | 'ab' | 'gleich' | 'neu' | 'keiner', pfeil, text } zurück;
 // der Pfeil steht immer auch als Zeichen da, nie nur als Farbe.
 export function trend(now, before, mode) {
   if (now === null || now === undefined) return { art: 'keiner', pfeil: '', text: 'noch kein Vergleich' };
-  if (before === null || before === undefined) return { art: 'keiner', pfeil: '', text: 'noch keine Vorwoche' };
+  if (before === null || before === undefined) return { art: 'keiner', pfeil: '', text: 'noch kein Vorzeitraum' };
   if (mode === 'punkte') {
     const d = Math.round((now - before) * 100);
-    if (d === 0) return { art: 'gleich', pfeil: '=', text: 'gleich wie Vorwoche' };
+    if (d === 0) return { art: 'gleich', pfeil: '=', text: 'gleich wie im Vorzeitraum' };
     return { art: d > 0 ? 'auf' : 'ab', pfeil: d > 0 ? '▲' : '▼',
-             text: (d > 0 ? '+' : '−') + Math.abs(d) + ' Punkte zur Vorwoche' };
+             text: (d > 0 ? '+' : '−') + Math.abs(d) + ' Punkte zum Vorzeitraum' };
   }
   if (before === 0) {
-    if (now === 0) return { art: 'gleich', pfeil: '=', text: 'gleich wie Vorwoche' };
-    return { art: 'neu', pfeil: '▲', text: 'neu, Vorwoche 0' };
+    if (now === 0) return { art: 'gleich', pfeil: '=', text: 'gleich wie im Vorzeitraum' };
+    return { art: 'neu', pfeil: '▲', text: 'neu, im Vorzeitraum 0' };
   }
   const p = Math.round(((now - before) / before) * 100);
-  if (p === 0) return { art: 'gleich', pfeil: '=', text: 'gleich wie Vorwoche' };
+  if (p === 0) return { art: 'gleich', pfeil: '=', text: 'gleich wie im Vorzeitraum' };
   return { art: p > 0 ? 'auf' : 'ab', pfeil: p > 0 ? '▲' : '▼',
-           text: (p > 0 ? '+' : '−') + Math.abs(p) + ' % zur Vorwoche' };
+           text: (p > 0 ? '+' : '−') + Math.abs(p) + ' % zum Vorzeitraum' };
 }
 
-// a) Aktive Installationen je Tag: Schnitt der Woche gegen die Vorwoche.
-// `sums` = [{ tag, n }] (Summe je Tag). Vor der ersten Meldung überhaupt gibt
-// es keine Vorwoche (null), sonst würde der Start als Wachstum aus 0 gelten.
-export function activeWeek(sums, today) {
+// a) Aktive Installationen je Tag: Schnitt im Zeitraum gegen den Vorzeitraum.
+// `sums` = [{ tag, n }]. Vor der ersten Meldung überhaupt gibt es keinen Wert
+// (null), sonst würde der Start als Wachstum aus 0 gelten.
+export function activeSpan(sums, days, prev) {
   const per = {};
   let first = null;
   for (const r of sums) {
     per[r.tag] = (per[r.tag] || 0) + r.n;
     if (r.n > 0 && (first === null || r.tag < first)) first = r.tag;
   }
-  const avg = (days) => days.reduce((a, t) => a + (per[t] || 0), 0) / days.length;
-  const now = weekDays(today, 0), prev = weekDays(today, 1);
-  if (first === null || first > now[6]) return { jetzt: null, vorher: null };
-  return { jetzt: avg(now), vorher: first <= prev[0] ? avg(prev) : null };
+  const avg = (list) => list.reduce((a, t) => a + (per[t] || 0), 0) / list.length;
+  if (first === null || first > days[days.length - 1]) return { jetzt: null, vorher: null };
+  return { jetzt: avg(days), vorher: first <= prev[0] ? avg(prev) : null };
 }
 
 // Erster Tag, an dem überhaupt ein Alter gemeldet wurde (ab VerseKit 5.2), oder null.
-function firstAge(ages) {
+export function firstAge(ages) {
   let first = null;
   for (const r of ages) if (first === null || r.tag < first) first = r.tag;
   return first;
 }
 
-// b) Neue Installationen (Alter 0) in der Woche gegen die Vorwoche.
-// `ages` = [{ tag, tage, n }]. Ohne jede Alters-Meldung: null (Kachel zeigt
-// „ab VerseKit 5.2"). Eine Woche zählt erst, wenn sie ganz in der Zeit mit
-// Alters-Meldungen liegt, sonst wäre der erste Teil der Woche fälschlich 0.
-export function newWeek(ages, today) {
+// b) Neue Installationen (Alter 0) im Zeitraum gegen den Vorzeitraum. Ohne jede
+// Alters-Meldung null. Ein Zeitraum zählt erst, wenn er ganz in der Zeit mit
+// Alters-Meldungen liegt, sonst wäre sein erster Teil fälschlich 0.
+export function newSpan(ages, days, prev) {
   const first = firstAge(ages);
   if (first === null) return { jetzt: null, vorher: null };
-  const sum = (days) => { const set = new Set(days);
+  const sum = (list) => { const set = new Set(list);
     return ages.reduce((a, r) => a + (r.tage === 0 && set.has(r.tag) ? r.n : 0), 0); };
-  const now = weekDays(today, 0), prev = weekDays(today, 1);
-  return { jetzt: first <= now[0] ? sum(now) : null, vorher: first <= prev[0] ? sum(prev) : null };
+  return { jetzt: first <= days[0] ? sum(days) : null, vorher: first <= prev[0] ? sum(prev) : null };
 }
 
-// b2) Solange es noch keine volle Woche mit Alters-Meldungen gibt: die Neuen
-// (Alter 0) vom ersten Meldetag bis gestern, dazu der erste Meldetag. Ohne
-// Alters-Meldungen null.
+// b2) Solange der Zeitraum noch nicht ganz in der Zeit mit Alters-Meldungen
+// liegt: die Neuen vom ersten Meldetag bis gestern, dazu der erste Meldetag.
 export function newSince(ages, today) {
   const first = firstAge(ages);
   if (first === null) return null;
@@ -93,48 +112,46 @@ export function newSince(ages, today) {
 }
 
 // c) Bleiben sie: von den Neuen eines Tages t (Alter 0) wie viele am Tag t+7
-// noch aktiv sind (Alter 7). Für „diese Woche" die Neuen, deren t+7 in der
-// Woche liegt, also t in der Vorwoche; für die Vorwoche eine Woche früher.
-// Gibt Anteile 0 … 1 zurück, null ohne Daten oder ohne Neue.
-export function stayWeek(ages, today) {
+// noch aktiv sind (Alter 7). Gezählt werden die Neuen aus dem Zeitraum, deren
+// Tag t+7 schon vorbei ist. Anteile 0 … 1, null ohne Daten oder ohne Neue.
+export function staySpan(ages, days, prev, today) {
   const first = firstAge(ages);
   if (first === null) return { jetzt: null, vorher: null, neu: 0 };
   const at = {};
   for (const r of ages) at[r.tag + '|' + r.tage] = (at[r.tag + '|' + r.tage] || 0) + r.n;
-  const rate = (back) => {
-    const starts = weekDays(today, back + 1);
-    if (first > starts[0]) return { anteil: null, neu: 0 };
+  const rate = (list) => {
+    if (first > list[0]) return { anteil: null, neu: 0 };
     let fresh = 0, kept = 0;
-    for (const t of starts) { fresh += at[t + '|0'] || 0; kept += at[dayBefore(t, -7) + '|7'] || 0; }
+    for (const t of list) {
+      const later = dayBefore(t, -7);
+      if (later >= today) continue;
+      fresh += at[t + '|0'] || 0; kept += at[later + '|7'] || 0;
+    }
     return { anteil: fresh ? Math.min(1, kept / fresh) : null, neu: fresh };
   };
-  const now = rate(0), prev = rate(1);
-  return { jetzt: now.anteil, vorher: prev.anteil, neu: now.neu };
+  const now = rate(days), before = rate(prev);
+  return { jetzt: now.anteil, vorher: before.anteil, neu: now.neu };
 }
 
-// d) Downloads der Woche gegen die Vorwoche aus dem Mitschreiben
-// (`verlauf` = [{ tag, je_gesehen }], je_gesehen sinkt nie). Ein Tag ohne
-// Messung schiebt seinen Zuwachs auf den nächsten gemessenen Tag. Gerechnet
-// wird der Stand am Ende des letzten Tags jeder Woche gegen den am Ende der
-// Woche davor; fehlt eine Messung vor einer Woche, gibt es dafür keine Zahl.
-export function downloadsWeek(verlauf, today) {
+// d) Downloads im Zeitraum aus dem Mitschreiben (`verlauf` = [{ tag, je_gesehen }],
+// je_gesehen sinkt nie): Stand am Ende des letzten Tags gegen den am Ende des
+// Tags vor dem Zeitraum. Fehlt eine Messung davor, gibt es keine Zahl.
+export function downloadsSpan(verlauf, days, prev) {
   const rows = verlauf.slice().sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
-  // Stand am Ende des Tags day: die letzte Messung an oder vor ihm.
   const standAt = (day) => { let v = null; for (const r of rows) if (r.tag <= day) v = r.je_gesehen; return v; };
-  const now = weekDays(today, 0), prev = weekDays(today, 1);
-  const end0 = standAt(now[6]), end1 = standAt(prev[6]), end2 = standAt(dayBefore(prev[0], 1));
+  const end0 = standAt(days[days.length - 1]), end1 = standAt(dayBefore(days[0], 1)), end2 = standAt(dayBefore(prev[0], 1));
   return {
     jetzt: end0 !== null && end1 !== null ? Math.max(0, end0 - end1) : null,
     vorher: end1 !== null && end2 !== null ? Math.max(0, end1 - end2) : null,
   };
 }
 
-// Neue Leute: Downloads über die Kurzlinks der Webseite (`kurzlinks` = [{ tag, n }])
-// in den 7 vollen Tagen gegen die 7 davor. Auto-Updates laufen nicht über die
-// Kurzlinks, darum zählt das neue Nutzer, nicht Updates bestehender.
-export function siteWeek(kurzlinks, today) {
-  const sum = (days) => { const set = new Set(days); let n = 0; for (const r of kurzlinks) if (set.has(r.tag)) n += r.n; return n; };
-  return { jetzt: sum(weekDays(today, 0)), vorher: sum(weekDays(today, 1)) };
+// Summe von `n` über die Tage einer Liste (`rows` = [{ tag, n }]).
+export function sumDays(rows, days) {
+  const set = new Set(days);
+  let n = 0;
+  for (const r of rows) if (set.has(r.tag)) n += r.n;
+  return n;
 }
 
 // Ab welcher Stelle eine Tagesreihe Daten hat: Index des ersten Tags mit einem
@@ -144,11 +161,11 @@ export function firstData(values) {
   return i < 0 ? 0 : i;
 }
 
-// Stärkster Kanal der Woche (`kanaele` = [{ tag, kanal, n }]) als
+// Stärkster Kanal im Zeitraum (`kanaele` = [{ tag, kanal, n }]) als
 // { kanal, n, gesamt } oder null, wenn kein Download ein Kennzeichen trug.
 // Bei Gleichstand der alphabetisch erste, damit die Anzeige nicht springt.
-export function topChannel(kanaele, today) {
-  const set = new Set(weekDays(today, 0));
+export function topChannel(kanaele, days) {
+  const set = new Set(days);
   // Ohne Prototyp: ein Kanal namens „constructor" (gültig, nur Kleinbuchstaben) darf nicht
   // auf die Eigenschaften eines normalen Objekts treffen.
   const m = Object.create(null);
@@ -193,7 +210,6 @@ export function weeklyActive(sums, today) {
   }
   const last = dayBefore(today, 1);
   if (first === null || first > last) return [];
-  const monday = (day) => dayBefore(day, (new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7);
   const out = [];
   for (let start = monday(first); start <= last; start = dayBefore(start, -7)) {
     let sum = 0, n = 0;
@@ -207,9 +223,9 @@ export function weeklyActive(sums, today) {
   return out;
 }
 
-// Fertige Versionen mit Datum für die Markierungen in der Wochenkurve, aus
-// den GitHub-Zahlen und dem Mitschreiben (gelöschte eingeschlossen), jede
-// Version einmal, älteste zuerst. Vorabversionen (-rc) zählen nicht.
+// Fertige Versionen mit Datum für die Markierungen in den Kurven, aus den
+// GitHub-Zahlen und dem Mitschreiben (gelöschte eingeschlossen), jede Version
+// einmal, älteste zuerst. Vorabversionen (-rc) zählen nicht.
 export function releaseMarks(downloads, bestand) {
   const seen = {};
   for (const r of downloads) if (!r.vorab && r.am) seen[r.tag] = String(r.am).slice(0, 10);
@@ -222,6 +238,205 @@ export function releaseMarks(downloads, bestand) {
     .sort((a, b) => (a.am < b.am ? -1 : a.am > b.am ? 1 : 0));
 }
 
+// Versionen vergleichen ('v5.9.0', '5.10.1-rc2'): negativ, 0 oder positiv.
+// Eine fertige Version ist neuer als ihre Vorabversionen.
+export function cmpVersion(a, b) {
+  const part = (v) => { let s = String(v); if (s.charAt(0) === 'v') s = s.slice(1);
+    const [core, pre] = s.split('-'); return [core.split('.').map(Number), pre ? Number(pre.slice(2)) || 0 : null]; };
+  const [na, pa] = part(a), [nb, pb] = part(b);
+  for (let i = 0; i < 3; i++) { const d = (na[i] || 0) - (nb[i] || 0); if (d) return d; }
+  if (pa === null || pb === null) return (pa === null ? 1 : 0) - (pb === null ? 1 : 0);
+  return pa - pb;
+}
+
+// e) Verschiedene Nutzer im Zeitraum aus der Pause (`meldungen_pause` =
+// [{ tag, pause, n }]): eine Meldung ist die erste ihrer Installation im
+// Zeitraum, wenn ihre Pause länger ist als die Tage seit Zeitraumbeginn, oder
+// wenn sie die allererste Meldung überhaupt ist (pause -2). Pause -1 = ältere
+// Fassung ohne das Feld, zählt nicht. Gibt { nutzer, mit, alle } zurück: mit =
+// Meldungen, die das Feld tragen (Fassung ab 5.9), alle = alle Meldungen.
+export function distinctUsers(pauses, days) {
+  const index = {};
+  days.forEach((t, i) => { index[t] = i; });
+  let nutzer = 0, mit = 0, alle = 0;
+  for (const r of pauses) {
+    if (!(r.tag in index)) continue;
+    alle += r.n;
+    if (r.pause === -1) continue;
+    mit += r.n;
+    if (r.pause === -2 || r.pause > index[r.tag]) nutzer += r.n;
+  }
+  return { nutzer, mit, alle };
+}
+
+// f) Anteil der Meldungen je Funktion im Zeitraum (`fn` = funktionen_nutzer
+// [{ tag, funktion, gruppe, n }], `groups` = meldungen_gruppe [{ tag, gruppe, n }]).
+// Grundmenge sind alle Meldungen, auch ältere Fassungen. Gibt { basis,
+// gruppen: { g: basis }, je: { f: { n, anteil, gruppen: { g: n } } } } zurück.
+export function featureShares(fn, groups, days) {
+  const set = new Set(days);
+  const out = { basis: 0, gruppen: Object.create(null), je: Object.create(null) };
+  for (const r of groups) if (set.has(r.tag)) { out.basis += r.n; out.gruppen[r.gruppe] = (out.gruppen[r.gruppe] || 0) + r.n; }
+  for (const r of fn) {
+    if (!set.has(r.tag)) continue;
+    const f = out.je[r.funktion] = out.je[r.funktion] || { n: 0, anteil: null, gruppen: Object.create(null) };
+    f.n += r.n; f.gruppen[r.gruppe] = (f.gruppen[r.gruppe] || 0) + r.n;
+  }
+  for (const k of Object.keys(out.je)) out.je[k].anteil = out.basis ? Math.min(1, out.je[k].n / out.basis) : null;
+  return out;
+}
+
+// Wochenverlauf einer Funktion: je Woche (Montag bis Sonntag, ohne den
+// laufenden Tag) ihr Anteil an den Meldungen, ab der ersten Woche mit Meldungen.
+export function featureWeekly(fn, groups, feature, today) {
+  const base = {}, used = {};
+  let first = null;
+  for (const r of groups) { base[r.tag] = (base[r.tag] || 0) + r.n; if (first === null || r.tag < first) first = r.tag; }
+  for (const r of fn) if (r.funktion === feature) used[r.tag] = (used[r.tag] || 0) + r.n;
+  const last = dayBefore(today, 1);
+  if (first === null || first > last) return [];
+  const out = [];
+  for (let start = monday(first); start <= last; start = dayBefore(start, -7)) {
+    let b = 0, u = 0;
+    for (let i = 0; i < 7; i++) { const t = dayBefore(start, -i); if (t > last) break; b += base[t] || 0; u += used[t] || 0; }
+    out.push({ ab: start, anteil: b ? Math.min(1, u / b) : null, basis: b });
+  }
+  return out;
+}
+
+// g) Bleiben sie, je Startwoche: Neue der Woche (Alter 0) und wie viele davon
+// an Tag 1, 7 und 30 noch aktiv waren (Alter k am Tag t+k). Gezählt werden für
+// Tag k nur Starttage, deren Tag t+k schon vorbei ist; `teil` sagt, ob das nur
+// ein Teil der Woche war. Neueste Woche zuerst, nur Wochen, die den Zeitraum
+// berühren, und nur ab der ersten Alters-Meldung.
+export function cohortTable(ages, days, today) {
+  const first = firstAge(ages);
+  if (first === null) return [];
+  const at = {};
+  for (const r of ages) at[r.tag + '|' + r.tage] = (at[r.tag + '|' + r.tage] || 0) + r.n;
+  const last = dayBefore(today, 1);
+  const out = [];
+  for (let start = monday(days[0]); start <= days[days.length - 1]; start = dayBefore(start, -7)) {
+    const starts = [];
+    for (let i = 0; i < 7; i++) { const t = dayBefore(start, -i); if (t >= first && t <= last) starts.push(t); }
+    if (!starts.length) continue;
+    const row = { ab: start, neu: starts.reduce((a, t) => a + (at[t + '|0'] || 0), 0), schritte: {} };
+    for (const k of [1, 7, 30]) {
+      const ok = starts.filter((t) => dayBefore(t, -k) <= last);
+      const fresh = ok.reduce((a, t) => a + (at[t + '|0'] || 0), 0);
+      const kept = ok.reduce((a, t) => a + (at[dayBefore(t, -k) + '|' + k] || 0), 0);
+      row.schritte[k] = ok.length && fresh ? { anteil: Math.min(1, kept / fresh), n: kept, neu: fresh, teil: ok.length < starts.length } : null;
+    }
+    out.push(row);
+  }
+  return out.reverse();
+}
+
+// Je Tag: wie viele Meldungen insgesamt und je Version (`tage` = [{ tag, version, n }]).
+function perDayVersion(tage) {
+  const tot = {}, ver = {};
+  for (const r of tage) {
+    tot[r.tag] = (tot[r.tag] || 0) + r.n;
+    const m = ver[r.tag] = ver[r.tag] || {};
+    m[r.version] = (m[r.version] || 0) + r.n;
+  }
+  return { tot, ver };
+}
+function shareAtLeast(pv, day, tag) {
+  const m = pv.ver[day];
+  if (!m || !pv.tot[day]) return null;
+  let n = 0;
+  for (const v of Object.keys(m)) if (cmpVersion(v, tag) >= 0) n += m[v];
+  return n / pv.tot[day];
+}
+
+// h) Update-Annahme: je Tag der Anteil der Aktiven auf der jeweils neuesten
+// fertigen Version (oder neuer), die an dem Tag schon draußen war
+// (`marks` = releaseMarks). Gibt [{ tag, version, anteil }] zurück; anteil null
+// ohne Meldungen oder ohne Version.
+export function adoption(tage, marks, days) {
+  const pv = perDayVersion(tage);
+  return days.map((t) => {
+    let cur = null;
+    for (const m of marks) if (m.am <= t) cur = m;
+    return { tag: t, version: cur ? cur.tag : null, anteil: cur ? shareAtLeast(pv, t, cur.tag) : null };
+  });
+}
+
+// i) Je fertiger Version: nach wie vielen Tagen `goal` (0,8) der Aktiven auf
+// ihr oder neuer waren, und der Anteil gestern. Nur Versionen, deren
+// Erscheinungstag in den Daten liegt (sonst begänne die Zählung zu spät).
+// Neueste zuerst: [{ tag, am, tage (oder null), jetzt }].
+export function daysToShare(tage, marks, today, goal) {
+  const pv = perDayVersion(tage);
+  const known = Object.keys(pv.tot).sort();
+  const last = dayBefore(today, 1);
+  const out = [];
+  for (const m of marks) {
+    if (!known.length || known[0] > m.am || m.am > last) continue;
+    let reached = null;
+    for (const t of spanDays(m.am, last)) {
+      const s = shareAtLeast(pv, t, m.tag);
+      if (s !== null && s >= goal) { reached = Math.round((Date.parse(t) - Date.parse(m.am)) / 86400000); break; }
+    }
+    out.push({ tag: m.tag, am: m.am, tage: reached, jetzt: shareAtLeast(pv, last, m.tag) });
+  }
+  return out.reverse();
+}
+
+// Der Median einer Zahlenliste, null wenn leer.
+export function median(list) {
+  if (!list.length) return null;
+  const s = list.slice().sort((a, b) => a - b), h = Math.floor(s.length / 2);
+  return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
+}
+
+// j) Wo stolpern sie? Die größten Hürden im Zeitraum in Klartext, höchstens
+// `max`. Quellen: Fehlgriffe (A sofort verlassen, dann B), Suchen ohne Treffer,
+// Seiten, die oft erst nach 4 oder mehr Klicks erreicht wurden, und
+// Einrichtungsschritte, die Meldungen neuer Installationen noch nicht geschafft
+// haben. `x` = { fehlgriffe, handlungen, klicks, einrichtung } (Zeilen der
+// Tabellen), `names` = { seite(p), schritt(k), alias(p), schritte: [Kennungen] }.
+// Sortiert nach der Zahl der betroffenen Vorgänge: [{ art, titel, detail, n }].
+// ⚠ Keine Konstanten außerhalb der Funktionen: ins Skript der Seite kommen nur sie.
+export function stumbles(x, days, names, max) {
+  const set = new Set(days);
+  const sum = (rows, key) => { const m = Object.create(null);
+    for (const r of rows || []) if (set.has(r.tag)) { const k = key(r); m[k] = (m[k] || 0) + r.n; } return m; };
+  const out = [];
+  const miss = sum(x.fehlgriffe, (r) => names.alias(r.von) + '>' + names.alias(r.nach));
+  for (const k of Object.keys(miss)) {
+    const [a, b] = k.split('>');
+    if (a === b) continue;
+    out.push({ art: 'fehlgriff', n: miss[k], titel: 'Öffnen „' + names.seite(a) + '“ und wechseln gleich zu „' + names.seite(b) + '“',
+      detail: miss[k] + ' mal: Wer zu „' + names.seite(b) + '“ will, landet erst auf „' + names.seite(a) + '“.' });
+  }
+  const acts = sum(x.handlungen, (r) => r.handlung);
+  const used = acts.suche_benutzt || 0;
+  const none = used ? Math.min(used, acts.suche_ohne_treffer || 0) : 0;
+  if (none) out.push({ art: 'suche', n: none, titel: 'Die Suche findet nichts',
+    detail: none + ' von ' + used + ' Suchen blieben ohne Treffer. Sie suchen etwas, das es nicht gibt oder anders heißt.' });
+  const many = 4;
+  const far = sum((x.klicks || []).filter((r) => Number(r.klicks) >= many), (r) => names.alias(r.seite));
+  const reach = sum(x.klicks, (r) => names.alias(r.seite));
+  for (const p of Object.keys(far)) {
+    out.push({ art: 'klicks', n: far[p], titel: '„' + names.seite(p) + '“ ist schwer zu finden',
+      detail: far[p] + ' von ' + reach[p] + ' mal erst nach ' + many + ' oder mehr Klicks erreicht.' });
+  }
+  // Jeder bekannte Schritt, auch einer ohne jede Zeile (den hat dann niemand geschafft).
+  const setup = sum(x.einrichtung, (r) => r.schritt);
+  const base = setup._basis || 0;
+  for (const k of names.schritte) {
+    const stuck = Math.max(0, base - (setup[k] || 0));
+    if (stuck) out.push({ art: 'einrichtung', n: stuck, titel: 'Neue schaffen „' + names.schritt(k) + '“ nicht',
+      detail: stuck + ' von ' + base + ' Meldungen neuer Installationen (bis 7 Tage alt, je Tag eine) ohne diesen Schritt, also '
+        + Math.round((stuck / base) * 100) + ' %.' });
+  }
+  return out.sort((a, b) => b.n - a.n || (a.titel < b.titel ? -1 : a.titel > b.titel ? 1 : 0)).slice(0, max);
+}
+
 // Alle Funktionen, in der Reihenfolge, in der client.js sie einsetzt.
-export const ERFOLG = [dayBefore, weekDays, trend, activeWeek, firstAge, newWeek, newSince, stayWeek,
-  downloadsWeek, siteWeek, firstData, topChannel, channelList, weeklyActive, releaseMarks];
+export const ERFOLG = [dayBefore, spanDays, lastDays, prevSpan, weekDays, monday, trend, activeSpan, firstAge,
+  newSpan, newSince, staySpan, downloadsSpan, sumDays, firstData, topChannel, channelList, weeklyActive,
+  releaseMarks, cmpVersion, distinctUsers, featureShares, featureWeekly, cohortTable, perDayVersion,
+  shareAtLeast, adoption, daysToShare, median, stumbles];

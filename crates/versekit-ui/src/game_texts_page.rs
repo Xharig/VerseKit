@@ -95,8 +95,66 @@ struct Custom {
     language: String,
 }
 
+/// The tabs of the page „Spiel“: the texts VerseKit writes into the game (source, switches, by hand), and the tools
+/// for the game (Anti-AFK, telemetry, user.cfg, copying a channel).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Texts,
+    Tools,
+}
+
+impl Tab {
+    /// Every tab in its order: the word the setting keeps and the name of the tab.
+    pub const ALL: [(Tab, &'static str, &'static str); 2] =
+        [(Tab::Texts, "spieltexte", "s_sp_reiter_texte"), (Tab::Tools, "werkzeuge", "s_sp_reiter_werkzeuge")];
+
+    /// The tab that shows the text `found` of the menu filter: what the filter finds on this page beside the names of
+    /// the tabs are the tools.
+    pub fn showing(found: &str) -> Option<Tab> {
+        if found == t("s_sp_reiter_texte") {
+            return Some(Tab::Texts);
+        }
+        let tools = TOOL_TEXTS.iter().any(|key| t(key) == found);
+        (tools || found == t("s_sp_reiter_werkzeuge")).then_some(Tab::Tools)
+    }
+}
+
+/// The texts of the tab of the tools the menu filter finds: the cards Anti-AFK, telemetry, user.cfg and copying a
+/// channel.
+pub const TOOL_TEXTS: [&str; 26] = [
+    "aafk_titel",
+    "aafk_h",
+    "aafk_warten",
+    "aafk_warten_h",
+    "aafk_nur_windows",
+    "aafk_hinweis",
+    "aafk_hinweis_h",
+    "aafk_taste",
+    "aafk_kuerzel",
+    "aafk_kuerzel_h",
+    "aafk_makro",
+    "aafk_makro_h",
+    "tm_titel",
+    "s_sp_telemetrie",
+    "s_sp_telemetrie_h",
+    "s_uc_titel",
+    "s_uc_lead",
+    "s_uc_kanal",
+    "s_uc_eigene",
+    "s_uc_eigene_h",
+    "s_uc_speichern",
+    "s_uc_neu",
+    "s_uc_ganz",
+    "s_kk_titel",
+    "s_kk_lead",
+    "s_kk_kopieren",
+];
+
 /// The state of both pages and the background.
 pub struct GameTextsState {
+    /// The tab the page „Spiel“ shows (the window keeps it in a setting).
+    pub tab: Tab,
     paths: Option<Arc<Paths>>,
     archive: Arc<dyn Archive>,
     net: Arc<dyn Net>,
@@ -151,6 +209,7 @@ const TELEMETRY_LOOK_EVERY: Duration = Duration::from_secs(5);
 impl Default for GameTextsState {
     fn default() -> Self {
         GameTextsState {
+            tab: Tab::Texts,
             paths: None,
             archive: Arc::new(game_texts::NoArchive),
             net: net(),
@@ -180,6 +239,8 @@ impl Default for GameTextsState {
 /// What a page asks the window to do.
 pub enum Jump {
     Translation,
+    /// The warnings of the game values (the card Warnungen of the page Töne & Warnungen).
+    GameValues,
 }
 
 impl GameTextsState {
@@ -745,6 +806,27 @@ fn added_names_report(ui: &mut Ui, scheme: &Scheme, added: &[injection::names::F
 pub fn show_game(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) -> Option<Jump> {
     state.poll();
     let paths = state.paths.clone()?;
+    if state.tab == Tab::Tools {
+        let mut jump = None;
+        widgets::card(ui, scheme, |ui| anti_afk::show(ui, scheme, state));
+        ui.add_space(GAP);
+        // The switch of the game telemetry stands with what it is read for: a row leads there.
+        widgets::card(ui, scheme, |ui| {
+            crate::settings::setting_group(ui, scheme, &t("tm_titel"));
+            crate::settings::setting_line(ui, scheme, &t("s_sp_telemetrie_wo"), &t("s_sp_telemetrie_wo_h"), false, |row| {
+                let word = t("hf_spielwerte");
+                let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("gauge");
+                if row.add(button).clicked() {
+                    jump = Some(Jump::GameValues);
+                }
+            });
+        });
+        ui.add_space(GAP);
+        widgets::card(ui, scheme, |ui| user_cfg::show(ui, scheme, state));
+        ui.add_space(GAP);
+        widgets::card(ui, scheme, |ui| channel_copy::show(ui, scheme, state));
+        return jump;
+    }
     let now = ui.input(|i| i.time);
     let mut jump = None;
     hint(ui, scheme, &t("s_sp_lead"));
@@ -853,14 +935,6 @@ pub fn show_game(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) -> Op
         ui.add_space(8.0);
         widgets::status_box(ui, scheme, scheme.gold, "shield-alert", &t("s_sp_warn"), &t("s_sp_warn_h"));
     });
-    ui.add_space(GAP);
-    widgets::card(ui, scheme, |ui| anti_afk::show(ui, scheme, state));
-    ui.add_space(GAP);
-    widgets::card(ui, scheme, |ui| telemetry_switch(ui, scheme, state, &paths));
-    ui.add_space(GAP);
-    widgets::card(ui, scheme, |ui| user_cfg::show(ui, scheme, state));
-    ui.add_space(GAP);
-    widgets::card(ui, scheme, |ui| channel_copy::show(ui, scheme, state));
     jump
 }
 
@@ -1451,9 +1525,16 @@ fn questions(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) {
     }
 }
 
-/// The switch of the game telemetry: VerseKit reads the live values of Star Citizen from 5.0 or leaves them alone.
+/// The row of the switch of the game telemetry, for a card of settings: VerseKit reads the live values of Star Citizen
+/// from 5.0 or leaves them alone. What the switch did is said under it.
+pub fn telemetry_row(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState, paths: &Paths) {
+    state.poll();
+    telemetry_switch(ui, scheme, state, paths);
+    said_line(ui, scheme, state);
+}
+
+/// The switch of the game telemetry and the hint under it.
 fn telemetry_switch(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState, paths: &Paths) {
-    crate::settings::setting_group(ui, scheme, &t("tm_titel"));
     let name = t("s_sp_telemetrie");
     let mut on = versekit_core::telemetry::enabled(paths);
     crate::settings::setting_row(ui, scheme, &name, &t("s_sp_telemetrie_h"), false, |row| {
@@ -1605,8 +1686,13 @@ mod tests {
     }
 
     enum Which {
+        /// The page „Spiel“ with both its tabs.
         Game,
+        /// One tab of the page „Spiel“ alone.
+        Tab(Tab),
         Translation,
+        /// The row of the game telemetry, as the page Spielwerte & Warnungen draws it.
+        Telemetry,
     }
 
     impl Page {
@@ -1645,8 +1731,27 @@ mod tests {
             };
             let mut jumped = false;
             let mut output = self.ctx.run_ui(input, |ui| match which {
-                Which::Game => jumped = show_game(ui, scheme, state).is_some(),
+                // The whole page: both tabs, one below the other, as if each stood open; the tab chosen stays.
+                Which::Game => {
+                    let kept = state.tab;
+                    for (tab, ..) in Tab::ALL {
+                        state.tab = tab;
+                        jumped |= show_game(ui, scheme, state).is_some();
+                    }
+                    state.tab = kept;
+                }
+                Which::Tab(tab) => {
+                    let kept = state.tab;
+                    state.tab = *tab;
+                    jumped = show_game(ui, scheme, state).is_some();
+                    state.tab = kept;
+                }
                 Which::Translation => show_translation(ui, scheme, state),
+                Which::Telemetry => {
+                    if let Some(paths) = state.paths.clone() {
+                        telemetry_row(ui, scheme, state, &paths);
+                    }
+                }
             });
             output.textures_delta.clear();
             let Some(update) = output.platform_output.accesskit_update else { return (Vec::new(), jumped) };
@@ -2471,18 +2576,32 @@ mod tests {
         let game = Game::new("telemetrie-variable");
         let (mut state, env) = telemetry_state(&game, Some("true"));
         let page = Page::new();
-        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_sp_telemetrie")));
+        assert!(page.click(&Which::Telemetry, &mut state, Role::CheckBox, &t("s_sp_telemetrie")));
         assert!(!versekit_core::telemetry::enabled(&game.paths));
         assert_eq!(env.get(), None, "off takes the variable out");
-        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_sp_telemetrie")));
+        assert!(page.click(&Which::Telemetry, &mut state, Role::CheckBox, &t("s_sp_telemetrie")));
         assert_eq!(env.get().as_deref(), Some("true"), "on writes it again");
         let (said, bad) = state.said().cloned().expect("a message");
         assert!(!bad && said.ends_with(&t("s_sp_telemetrie_neustart")), "the launcher runs: {said}");
         // The launcher started before the write: the line under the switch says it works after its next start.
         hold_look(&state);
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
+        let (nodes, _) = page.frame(&Which::Telemetry, &mut state, Vec::new());
         let texts = texts_of(&nodes);
         assert!(texts.iter().any(|text| crate::widgets::shown_as_hint(text, &t("s_sp_telemetrie_neustart"))), "{texts:?}");
+    }
+
+    /// The page Spiel has no switch of the game telemetry any more, only the row that leads to the page that has it.
+    #[test]
+    fn the_game_page_leads_to_the_switch_of_the_telemetry() {
+        let game = Game::new("telemetrie-verweis");
+        let (mut state, _) = telemetry_state(&game, Some("true"));
+        let page = Page::new();
+        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
+        assert!(!nodes.iter().any(|(role, label, _)| *role == Role::CheckBox && *label == t("s_sp_telemetrie")));
+        let (_, jumped) = page.frame(&Which::Game, &mut state, Vec::new());
+        assert!(!jumped, "no jump without a click");
+        assert!(page.click(&Which::Game, &mut state, Role::Button, &t("hf_spielwerte")), "the button is there");
+        assert!(versekit_core::telemetry::enabled(&game.paths), "the click changes no setting");
     }
 
     #[test]
@@ -2491,15 +2610,41 @@ mod tests {
         let (mut state, env) = telemetry_state(&game, Some("false"));
         hold_look(&state);
         let page = Page::new();
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
+        let (nodes, _) = page.frame(&Which::Telemetry, &mut state, Vec::new());
         let foreign = tf("s_sp_telemetrie_fremd", &[("0", Arg::from("false"))]);
         assert!(texts_of(&nodes).iter().any(|text| crate::widgets::shown_as_hint(text, &foreign)), "{nodes:?}");
-        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_sp_telemetrie")));
+        assert!(page.click(&Which::Telemetry, &mut state, Role::CheckBox, &t("s_sp_telemetrie")));
         assert_eq!(env.get().as_deref(), Some("false"), "switching off leaves it");
-        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_sp_telemetrie")));
+        assert!(page.click(&Which::Telemetry, &mut state, Role::CheckBox, &t("s_sp_telemetrie")));
         assert_eq!(env.get().as_deref(), Some("false"), "switching on leaves it");
         let (said, _) = state.said().cloned().expect("a message");
         assert!(said.ends_with(&foreign), "{said}");
+    }
+
+    /// The page has two tabs: the texts (source, switches, by hand) and the tools (Anti-AFK, telemetry, user.cfg,
+    /// copying a channel). Each tab shows its cards and none of the other, and a hit of the menu filter names the tab
+    /// that shows it.
+    #[test]
+    fn the_texts_and_the_tools_of_the_game_stand_on_two_tabs() {
+        let game = Game::new("reiter-spiel");
+        let (mut state, _env) = telemetry_state(&game, Some("true"));
+        hold_look(&state);
+        let page = Page::new();
+        let shown = |tab: Tab, state: &mut GameTextsState| -> Vec<String> {
+            page.frame(&Which::Tab(tab), state, Vec::new()).0.into_iter().map(|(_, label, _)| label).collect()
+        };
+        let texts = shown(Tab::Texts, &mut state);
+        let tools = shown(Tab::Tools, &mut state);
+        for key in ["s_sp_quelle", "s_sp_schalter", "s_sp_hand"] {
+            assert!(texts.contains(&t(key)) && !tools.contains(&t(key)), "{key}: {texts:?} {tools:?}");
+        }
+        for key in ["aafk_titel", "tm_titel", "s_uc_titel", "s_kk_titel"] {
+            assert!(tools.contains(&t(key)) && !texts.contains(&t(key)), "{key}: {texts:?} {tools:?}");
+        }
+        assert_eq!(Tab::showing(&t("aafk_titel")), Some(Tab::Tools));
+        assert_eq!(Tab::showing(&t("s_uc_lead")), Some(Tab::Tools));
+        assert_eq!(Tab::showing(&t("s_sp_reiter_texte")), Some(Tab::Texts));
+        assert_eq!(Tab::showing("Quantum"), None);
     }
 
     #[test]

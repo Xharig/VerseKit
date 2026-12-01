@@ -186,7 +186,32 @@ pub struct Followed<T> {
 
 /// What a reader keeps of the last few logs it read.
 pub struct Kept<T> {
-    slots: Mutex<Vec<Followed<T>>>,
+    slots: Mutex<Vec<(Owner, Followed<T>)>>,
+}
+
+/// Whose turn a kept log counts against: in the program everyone's, so a reader keeps [`KEPT`] logs in all. In the
+/// tests the thread's: the tests of the crate run side by side in one process and follow logs of their own, which
+/// must not push out the log another test follows between two of its readings.
+#[cfg(not(test))]
+type Owner = ();
+#[cfg(test)]
+type Owner = std::thread::ThreadId;
+
+#[cfg(not(test))]
+fn owner() -> Owner {}
+#[cfg(test)]
+fn owner() -> Owner {
+    std::thread::current().id()
+}
+
+/// Whether a kept log counts against the one keeping a log now.
+#[cfg(not(test))]
+fn is_own(_: &Owner) -> bool {
+    true
+}
+#[cfg(test)]
+fn is_own(of: &Owner) -> bool {
+    *of == owner()
 }
 
 impl<T> Kept<T> {
@@ -198,17 +223,24 @@ impl<T> Kept<T> {
     /// session's log now or shorter than where the reading stopped.
     pub fn take(&self, opened: &Opened) -> Option<Followed<T>> {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let index = slots.iter().position(|f| f.session.path == opened.session.path)?;
-        let followed = slots.remove(index);
+        let index = slots.iter().position(|(_, f)| f.session.path == opened.session.path)?;
+        let (_, followed) = slots.remove(index);
         (opened.session.continues(&followed.session) && opened.size >= followed.next).then_some(followed)
     }
 
-    /// Keeps what was read of a log, the newest first; the oldest one goes beyond [`KEPT`].
+    /// Keeps what was read of a log, the newest first; the oldest one of the same [`Owner`] goes beyond [`KEPT`].
     pub fn put(&self, followed: Followed<T>) {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        slots.retain(|f| f.session.path != followed.session.path);
-        slots.insert(0, followed);
-        slots.truncate(KEPT);
+        slots.retain(|(_, f)| f.session.path != followed.session.path);
+        slots.insert(0, (owner(), followed));
+        let mut mine = 0;
+        slots.retain(|(of, _)| {
+            if !is_own(of) {
+                return true;
+            }
+            mine += 1;
+            mine <= KEPT
+        });
     }
 }
 
@@ -471,6 +503,60 @@ mod tests {
         assert_eq!(bought(&entry), 1);
         assert!(read <= added_most, "only what was added: {read}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reader_keeps_the_newest_logs_and_lets_the_oldest_go() {
+        let dir = scratch("behalten");
+        let logs: Vec<String> = (0..=KEPT)
+            .map(|n| {
+                let path = dir.join(format!("Game-{n}.log")).to_string_lossy().into_owned();
+                std::fs::write(&path, format!("<2026-11-05T22:27:2{n}.000Z> Log started\n")).unwrap();
+                path
+            })
+            .collect();
+        let kept: Kept<usize> = Kept::new();
+        for (n, path) in logs.iter().enumerate() {
+            let opened = open(path).unwrap();
+            kept.put(Followed { session: opened.session, next: opened.size, state: n });
+        }
+        assert!(kept.take(&open(&logs[0]).unwrap()).is_none(), "the oldest went");
+        for (n, path) in logs.iter().enumerate().skip(1) {
+            assert_eq!(kept.take(&open(path).unwrap()).map(|f| f.state), Some(n));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What makes the test above shaky in a busy run: other tests follow logs of their own in the same process, in
+    /// threads of their own, between its two readings. Its log must still be read on from where it stopped.
+    #[test]
+    fn the_logs_other_threads_follow_meanwhile_do_not_push_out_the_one_of_this_thread() {
+        let log_in = |name: &str| {
+            let home = scratch(name).to_string_lossy().replace('\\', "/");
+            let game = format!("{home}/StarCitizen/LIVE");
+            std::fs::create_dir_all(&game).unwrap();
+            let log = format!("{game}/Game.log");
+            std::fs::write(&log, format!("{START}{}", flood(2))).unwrap();
+            (paths_in(&home, &game), log)
+        };
+        let (paths, log) = log_in("eigenes");
+        crate::location::place(&paths, None).expect("a log");
+        counted();
+        // As many logs as a reader keeps in mind, followed by another thread meanwhile.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for n in 0..=KEPT {
+                    let (paths, _) = log_in(&format!("fremdes-{n}"));
+                    crate::location::place(&paths, None).expect("a log");
+                }
+            });
+        });
+        let added = "<2026-11-05T23:00:00.000Z> <Update Inventory Location> Player [Xy] is changing location. Landing [4711] -> [0]\n";
+        append(&log, added);
+        let place = crate::location::place(&paths, None).expect("a log");
+        let (read, _) = counted();
+        assert_eq!(place.number.as_deref(), Some("0"));
+        assert!(read <= (added.len() + HEAD_ID) as u64 + 64 * 1024, "only what was added: {read}");
     }
 
     #[test]

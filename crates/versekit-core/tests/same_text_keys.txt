@@ -23,6 +23,10 @@ s_vk_ro_ansicht_route
 # The Stream Deck key "Emote": the game's own word, the same in both languages.
 sd_a_emote
 
+# The parts of the settings named by their products: the KRT Profit Basetool and the Stream Deck of Elgato.
+k_basetool_verbindung
+s_reiter_streamdeck
+
 # The colours of the Stream Deck keys: "Orange" and "Pink" are written the same in both languages, and the kind
 # "VerseKit" is the name of the program.
 sd_farbe_orange
@@ -270,4 +274,3 @@ tm_c_gravlev
 tm_c_nav
 tm_c_scm
 ov_reiter_dashboard
-ov_reiter_logs

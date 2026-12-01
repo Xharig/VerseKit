@@ -42,7 +42,10 @@ impl Setup {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let data = root.to_string_lossy().into_owned();
-        let mut all = vec![("HOME", data.as_str()), ("VERSEKIT_HOME", data.as_str())];
+        // A game folder that is not there, so that the game installed on this computer is not found.
+        let game = root.join("kein-spiel").to_string_lossy().into_owned();
+        let mut all =
+            vec![("HOME", data.as_str()), ("VERSEKIT_HOME", data.as_str()), ("SC_INSTALL_DIR", game.as_str())];
         all.extend_from_slice(vars);
         let host = Host::new(Flavor::native(), &all, &data);
         Setup { usage: PageUsage::new(Paths::new(host), version), root }
@@ -116,47 +119,56 @@ struct Lists {
     /// The way and the two counts of the search, new with VerseKit 5.
     routes_v5: BTreeSet<String>,
     search: BTreeSet<String>,
+    /// The lists of the fields new with 5.9.
+    events: BTreeSet<String>,
+    setup_steps: BTreeSet<String>,
+    window_steps: BTreeSet<String>,
     numbers: Vec<(String, i64)>,
+    /// Whether the receiver knows the fields of 5.9; one of before refuses them as unknown fields.
+    new_fields: bool,
 }
 
-/// The keys of `export const NAME = { … };` in `pages.js`, strings and comments left out.
+/// The keys of `export const NAME = { … };` in `pages.js`, comments left out: a word or a quoted word right before
+/// a `:`; what stands inside the quotes of a value is no key.
 fn worker_lists() -> Lists {
     let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/nutzung-worker/pages.js");
     let source = std::fs::read_to_string(file).unwrap();
-    let mut plain = String::new();
-    for line in source.lines() {
-        let line = line.split("//").next().unwrap_or_default();
-        let mut quoted = false;
-        for c in line.chars() {
-            if c == '\'' {
-                quoted = !quoted;
-            } else if !quoted {
-                plain.push(c);
-            }
-        }
-        plain.push('\n');
-    }
+    let plain: String =
+        source.lines().map(|line| line.split("//").next().unwrap_or_default()).collect::<Vec<_>>().join("\n");
     let block = |name: &str| -> BTreeSet<String> {
         let start = plain.find(&format!("export const {name} = {{")).unwrap_or_else(|| panic!("{name} missing"));
         let body = &plain[start..];
         let body = &body[body.find('{').unwrap() + 1..body.find("};").unwrap()];
         let mut keys = BTreeSet::new();
-        let mut word = String::new();
-        for c in body.chars() {
-            if c.is_ascii_lowercase() || c == '_' || (c.is_ascii_digit() && !word.is_empty()) {
-                word.push(c);
-            } else {
-                if c == ':' && !word.is_empty() {
-                    keys.insert(word.clone());
+        // The last word or quoted text, as long as nothing but blanks followed it.
+        let mut last: Option<String> = None;
+        let mut chars = body.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\'' {
+                let mut text = String::new();
+                for q in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                    text.push(q);
                 }
-                if !c.is_whitespace() || c == '\n' {
-                    word.clear();
+                last = Some(text);
+            } else if c.is_ascii_alphanumeric() || c == '_' {
+                let mut word = String::from(c);
+                while let Some(&n) = chars.peek().filter(|n| n.is_ascii_alphanumeric() || **n == '_') {
+                    word.push(n);
+                    chars.next();
                 }
+                last = Some(word);
+            } else if c == ':' {
+                keys.extend(last.take());
+            } else if !c.is_whitespace() {
+                last = None;
             }
         }
         keys
     };
-    let numbers = ["MAX_CLICKS", "MAX_COUNT", "MAX_MISS_PAIRS"]
+    let numbers = ["MAX_CLICKS", "MAX_COUNT", "MAX_MISS_PAIRS", "MAX_PAUSE"]
         .iter()
         .map(|name| {
             let at = plain.find(&format!("export const {name} = ")).unwrap() + name.len() + 16;
@@ -171,8 +183,17 @@ fn worker_lists() -> Lists {
         tiles: block("TILES"),
         routes_v5: block("ROUTES_V5"),
         search: block("SEARCH"),
+        events: block("EVENTS"),
+        setup_steps: block("SETUP_STEPS"),
+        window_steps: block("WINDOW_STEPS"),
         numbers,
+        new_fields: true,
     }
+}
+
+/// The lists of a receiver of before 5.9, which knows none of the new fields.
+fn old_worker_lists() -> Lists {
+    Lists { new_fields: false, ..worker_lists() }
 }
 
 const WORKER_FIELDS: [&str; 18] = [
@@ -195,6 +216,8 @@ const WORKER_FIELDS: [&str; 18] = [
     "v",
     "view",
 ];
+/// The fields new with 5.9; a receiver of before refuses them.
+const NEW_WORKER_FIELDS: [&str; 4] = ["einrichtung", "fenster", "funktionen", "pause"];
 const MAX_BYTES: usize = 24576;
 
 /// `VERSION_RE` of `worker.js`, `^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-rc\d{1,4})?$`, written out on its own
@@ -218,7 +241,8 @@ fn check(text: &str, lists: &Lists) -> Result<(), (u16, String)> {
     }
     let Ok(Value::Object(d)) = jsonio::loads(text) else { return bad("Form") };
     let get = |key: &str| d.iter().find(|(k, _)| k == key).map(|(_, v)| v);
-    if d.iter().any(|(k, _)| !WORKER_FIELDS.contains(&k.as_str())) {
+    let known = |k: &str| WORKER_FIELDS.contains(&k) || (lists.new_fields && NEW_WORKER_FIELDS.contains(&k));
+    if d.iter().any(|(k, _)| !known(k)) {
         return bad("Felder");
     }
     if !get("v").and_then(Value::as_str).is_some_and(worker_version) {
@@ -309,6 +333,23 @@ fn check(text: &str, lists: &Lists) -> Result<(), (u16, String)> {
             return bad("actions");
         }
     }
+    // The fields of 5.9, as the section "ab VerseKit 5.9" of `pages.js` describes them.
+    let max_pause = lists.numbers.iter().find(|(name, _)| name == "MAX_PAUSE").map(|(_, n)| *n).unwrap();
+    let pause_ok = |v: &Value| matches!(v, Value::Int(n) if n.parse::<i64>().is_ok_and(|n| (0..=max_pause).contains(&n)));
+    if get("pause").is_some_and(|v| !pause_ok(v)) {
+        return bad("pause");
+    }
+    for (field, keys) in [("funktionen", &lists.events), ("fenster", &lists.window_steps)] {
+        let Some(v) = get(field) else { continue };
+        let Value::Object(map) = v else { return bad(field) };
+        if !map.iter().all(|(k, n)| keys.contains(k) && is_count(n)) {
+            return bad(field);
+        }
+    }
+    let step = |s: &str| lists.setup_steps.contains(s);
+    if get("einrichtung").is_some_and(|v| !unique_strings(v, lists.setup_steps.len(), &step)) {
+        return bad("einrichtung");
+    }
     Ok(())
 }
 
@@ -331,11 +372,19 @@ struct Receiver {
 
 impl Receiver {
     fn start(forced: Option<u16>) -> Receiver {
+        Receiver::with(forced, worker_lists())
+    }
+
+    /// A receiver of before 5.9: refuses the new fields with 400, as `worker.js` refuses unknown fields.
+    fn old() -> Receiver {
+        Receiver::with(None, old_worker_lists())
+    }
+
+    fn with(forced: Option<u16>, lists: Lists) -> Receiver {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}/ping", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&seen);
-        let lists = worker_lists();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { break };
@@ -439,9 +488,14 @@ fn the_lists_match_the_receiver() {
         vec![
             ("MAX_CLICKS".to_string(), MAX_CLICKS),
             ("MAX_COUNT".to_string(), MAX_COUNT),
-            ("MAX_MISS_PAIRS".to_string(), MAX_MISS_PAIRS as i64)
+            ("MAX_MISS_PAIRS".to_string(), MAX_MISS_PAIRS as i64),
+            ("MAX_PAUSE".to_string(), MAX_PAUSE)
         ]
     );
+    assert_eq!(lists.events, EVENTS.iter().map(|s| s.to_string()).collect(), "the events of 5.9");
+    assert_eq!(lists.setup_steps, SETUP_STEPS.iter().map(|s| s.to_string()).collect(), "the setup steps of 5.9");
+    assert_eq!(lists.window_steps, WINDOW_STEPS.iter().map(|s| s.to_string()).collect(), "the window steps of 5.9");
+    assert_eq!(lists.window_steps.len(), 5, "quoted keys as `'1_5'` are read too");
     assert_eq!(lists.pages.len(), 74);
     for new in ["signatur", "finanzen", "bank", "statistik_flugbuch", "streamdeck"] {
         assert!(PAGES.contains(&new) && lists.pages.contains(new), "{new} is counted and taken");
@@ -482,6 +536,12 @@ fn the_receiver_refuses_wrong_counters() {
     assert_eq!(refused("\"tiles_off\": [\"keine\"]"), "tiles_off");
     assert_eq!(refused("\"rc\": 1"), "rc");
     assert_eq!(refused("\"ui\": \"deu\""), "ui");
+    assert_eq!(refused("\"pause\": 93"), "pause");
+    assert_eq!(refused("\"funktionen\": {\"geheim\": 1}"), "funktionen");
+    assert_eq!(refused("\"fenster\": {\"1_5\": 0}"), "fenster");
+    assert_eq!(refused("\"einrichtung\": [\"spielordner\", \"spielordner\"]"), "einrichtung");
+    assert!(check(&format!("{{{base}, \"pause\": 92, \"fenster\": {{\"1_5\": 1}}}}"), &lists).is_ok());
+    assert_eq!(check(&format!("{{{base}, \"pause\": 0}}"), &old_worker_lists()).unwrap_err().1, "Felder", "before 5.9");
 }
 
 // ------------------------------------------------------------ target, switches, version
@@ -639,9 +699,18 @@ fn the_largest_report_fits_and_is_taken() {
     for action in ACTIONS {
         add(block_mut(&mut counts, "actions"), action, 50_000);
     }
+    for event in EVENTS {
+        add(block_mut(&mut counts, "funktionen"), event, 50_000);
+    }
+    for step in WINDOW_STEPS {
+        add(block_mut(&mut counts, "fenster"), step, 50_000);
+    }
     let mut facts = plain_facts();
     facts.tiles_off = crate::overview::TILES.iter().map(|(id, _)| id.to_string()).collect();
-    let text = payload_text(&payload("123.456.789-rc9999", &facts, &counts));
+    let mut report = payload("123.456.789-rc9999", &facts, &counts);
+    let steps: Vec<String> = SETUP_STEPS.iter().map(|s| s.to_string()).collect();
+    report.extend(new_fields(Some(1000), &steps, &counts));
+    let text = payload_text(&report);
     assert!(text.len() <= MAX_BYTES, "{} bytes", text.len());
     assert_eq!(check(&text, &worker_lists()), Ok(()));
     let sent = jsonio::loads(&text).unwrap();
@@ -672,7 +741,7 @@ fn a_way_through_the_window_is_counted_as_4_12_counts_it() {
         "{\"pages\":{\"uebersicht\":1,\"verkauf\":1,\"routen\":1,\"laeden\":1},\
          \"entry\":{\"uebersicht\":{\"start\":1},\"verkauf\":{\"seitenleiste\":1},\"routen\":{\"seitenleiste\":1},\
          \"laeden\":{\"seitenleiste\":1}},\"clicks\":{\"uebersicht\":{\"0\":1},\"laeden\":{\"4\":1}},\
-         \"misses\":{\"verkauf>laeden\":1,\"routen>laeden\":1},\"actions\":{}}"
+         \"misses\":{\"verkauf>laeden\":1,\"routen>laeden\":1},\"actions\":{},\"fenster\":{\"unter_1\":1}}"
     );
     assert_eq!(s.file_text().as_deref(), Some(file_text(&stored).as_str()), "the file holds the same, compact");
 }
@@ -910,7 +979,8 @@ fn once_a_day_the_report_goes_out_and_the_counters_are_emptied() {
          \"mods\": [\"basetool\", \"schiffe\"], \"overlay\": \"immer\", \"autostart\": true, \"update\": true, \
          \"view\": \"reiter\", \"tiles_off\": [\"spielzeit\"], \"alter\": 3, \"tr\": \"dymerz_de\", \"pages\": {\"uebersicht\": 1}, \
          \"entry\": {\"uebersicht\": {\"start\": 1}}, \"clicks\": {\"uebersicht\": {\"0\": 1}}, \"misses\": {}, \
-         \"actions\": {\"galerie_offen\": 1}}"
+         \"actions\": {\"galerie_offen\": 1}, \"funktionen\": {}, \"einrichtung\": [], \"fenster\": {\"unter_1\": 1}}",
+        "the first report names no pause"
     );
     assert_eq!(s.paths().setting(LAST_SETTING).as_deref(), Some("2026-10-23"));
     assert!(s.file_text().is_none(), "the counters went out and are gone");
@@ -918,6 +988,111 @@ fn once_a_day_the_report_goes_out_and_the_counters_are_emptied() {
     assert_eq!(receiver.seen().len(), 1, "once a day");
     assert_eq!(send_if_due(&t, &s.usage, &plain_facts(), "2026-10-24"), Sent::Sent);
     assert_eq!(receiver.seen().len(), 2);
+    let next = jsonio::loads(&receiver.seen()[1].body).unwrap();
+    assert_eq!(next.get("pause"), Some(&Value::int(1)), "one day since the last report that arrived");
+}
+
+/// The four fields of 5.9: events and window steps counted and taken off after the report, the pause since the
+/// last report that arrived (cut at `MAX_PAUSE`), the setup steps as a state that stays.
+#[test]
+fn the_fields_of_5_9_go_out_and_are_taken() {
+    let receiver = Receiver::start(None);
+    let s = send_setup("neu59", &receiver, "5.9.0", &[]);
+    let u = &s.usage;
+    u.event("bauplan_erkannt");
+    u.event("bauplan_erkannt");
+    u.event("overlay_gezeigt");
+    u.event("geheim");
+    u.window_opened();
+    u.window_closed(Some(1.0e6));
+    u.setup_reached("spiel_gelesen");
+    u.setup_reached("erste_erkennung");
+    u.setup_reached("spiel_gelesen");
+    u.setup_reached("irgendwas");
+    assert!(s.paths().set_setting(LAST_SETTING, Value::str("2026-01-01")));
+    assert_eq!(send_if_due(&transport(), u, &plain_facts(), "2026-10-23"), Sent::Sent);
+    let seen = receiver.seen();
+    assert_eq!(seen[0].status, 204, "{}", seen[0].body);
+    let sent = jsonio::loads(&seen[0].body).unwrap();
+    assert_eq!(sent.get("pause"), Some(&Value::int(MAX_PAUSE)), "a long pause goes out as the bound");
+    assert_eq!(
+        sent.get("funktionen"),
+        Some(&Value::Object(obj("{\"bauplan_erkannt\": 2, \"overlay_gezeigt\": 1}"))),
+        "an unknown event counts nothing"
+    );
+    assert_eq!(
+        sent.get("einrichtung"),
+        Some(&Value::Array(vec![Value::str("spiel_gelesen"), Value::str("erste_erkennung")]))
+    );
+    assert_eq!(sent.get("fenster"), Some(&Value::Object(obj("{\"ueber_60\": 1}"))));
+    assert!(s.file_text().is_none(), "what was sent is taken off");
+    assert_eq!(setup_steps(s.paths()), ["spiel_gelesen", "erste_erkennung"], "the steps are a state and stay");
+    // An installation of before 5.9 that finds its game folder has reached the first step without noting it.
+    std::fs::create_dir_all(s.root.join("kein-spiel")).unwrap();
+    std::fs::write(s.root.join("kein-spiel").join("Game.log"), "").unwrap();
+    assert_eq!(setup_steps(s.paths()), ["spielordner", "spiel_gelesen", "erste_erkennung"]);
+    for (seconds, step) in [
+        (0.0, "unter_1"),
+        (59.9, "unter_1"),
+        (60.0, "1_5"),
+        (299.0, "1_5"),
+        (300.0, "5_15"),
+        (900.0, "15_60"),
+        (3599.0, "15_60"),
+        (3600.0, "ueber_60"),
+    ] {
+        assert_eq!(window_step(seconds), step, "{seconds} s");
+    }
+    assert_eq!(pause(s.paths(), "2026-10-24"), Some(1));
+    assert_eq!(pause(s.paths(), "2030-01-01"), Some(MAX_PAUSE), "cut at the bound already here");
+    assert_eq!(pause(s.paths(), "2026-10-20"), Some(0), "a clock that went back counts 0");
+}
+
+/// A receiver of before 5.9 refuses the new fields with 400: the same report goes out once more without them, is
+/// taken, and what the new fields counted waits for the next report.
+#[test]
+fn an_old_receiver_gets_the_report_without_the_new_fields() {
+    let receiver = Receiver::old();
+    let s = send_setup("alter-empfaenger", &receiver, "5.9.0", &[]);
+    s.usage.action("galerie_offen");
+    s.usage.event("auftrag_erkannt");
+    assert_eq!(send_if_due(&transport(), &s.usage, &plain_facts(), "2026-10-23"), Sent::Sent);
+    let seen = receiver.seen();
+    assert_eq!(seen.iter().map(|one| one.status).collect::<Vec<_>>(), [400, 204], "refused once, then taken");
+    assert!(seen[0].body.contains("\"funktionen\""));
+    assert!(seen[1].body.contains("\"galerie_offen\"") && !seen[1].body.contains("\"funktionen\""), "{}", seen[1].body);
+    assert_eq!(s.paths().setting(LAST_SETTING).as_deref(), Some("2026-10-23"));
+    assert_eq!(
+        s.file_text().as_deref(),
+        Some(
+            "{\"pages\":{},\"entry\":{},\"clicks\":{},\"misses\":{},\"actions\":{},\
+             \"funktionen\":{\"auftrag_erkannt\":1}}"
+        ),
+        "the event waits for the next report"
+    );
+}
+
+/// The main window and the overlay are two processes on one counter file: each builds on what the other wrote.
+#[test]
+fn two_processes_count_into_one_file() {
+    let s = Setup::new("zwei-prozesse", &[], "5.9.0");
+    let other = PageUsage::new(Paths::new(s.paths().host.clone()), "5.9.0");
+    s.usage.action("galerie_offen");
+    other.event("signatur_gelesen");
+    s.usage.action("galerie_offen");
+    let stored = other.stored();
+    assert_eq!(block(&stored, "actions"), &obj("{\"galerie_offen\": 2}"));
+    assert_eq!(block(&stored, "funktionen"), &obj("{\"signatur_gelesen\": 1}"));
+}
+
+/// A counter file that is no JSON is broken for good: counting starts anew instead of standing still (a file that
+/// is there but cannot be read just now counts nothing in that step, see `refresh`).
+#[test]
+fn a_broken_counter_file_does_not_stop_the_counting() {
+    let s = Setup::new("kaputt", &[], "5.9.0");
+    std::fs::write(s.file(), "kaputt").unwrap();
+    s.usage.event("signatur_gelesen");
+    assert_eq!(block(&s.usage.stored(), "funktionen"), &obj("{\"signatur_gelesen\": 1}"));
 }
 
 #[test]
@@ -928,7 +1103,8 @@ fn a_refused_report_keeps_the_counters_and_the_day_open() {
         s.usage.action("lager_hand");
         let before = s.file_text();
         assert_eq!(send_if_due(&transport(), &s.usage, &plain_facts(), "2026-10-23"), Sent::Failed);
-        assert_eq!(receiver.seen().len(), 1);
+        // A 400 may be a receiver of before 5.9: the report without the new fields is tried once more.
+        assert_eq!(receiver.seen().len(), if status == 400 { 2 } else { 1 });
         assert_eq!(s.paths().setting(LAST_SETTING), None);
         assert_eq!(s.file_text(), before);
         assert_eq!(wait_after(Sent::Failed), RETRY_AFTER);
@@ -971,7 +1147,10 @@ fn the_switch_off_sends_no_ping_and_counts_nothing() {
     assert_eq!(s.paths().setting(LAST_SETTING), None, "the day stays open");
     s.usage.page_opened("liste", Some("seitenleiste"), Some(1.0));
     s.usage.action("galerie_offen");
+    s.usage.event("bauplan_erkannt");
+    s.usage.setup_reached("spiel_gelesen");
     assert!(s.file_text().is_none(), "the counters are gone and nothing new is counted");
+    assert!(s.paths().settings_value(SETUP_SETTING).is_none(), "no setup step is noted while off");
     // On again: the report goes out.
     s.paths().set_setting(SETTING, Value::Bool(true));
     assert_eq!(send_if_due(&t, &s.usage, &plain_facts(), "2026-10-23"), Sent::Sent);

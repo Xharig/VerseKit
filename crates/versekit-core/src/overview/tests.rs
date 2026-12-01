@@ -39,7 +39,7 @@ fn ids(list: &[&str]) -> Vec<String> {
 
 #[test]
 fn the_flight_log_is_among_the_pages_that_can_be_pinned() {
-    assert_eq!(PAGES.len(), 50, "the count of the pages that can be pinned");
+    assert_eq!(PAGES.len(), 46, "the count of the pages that can be pinned");
     assert_eq!(page_key("statistik_flugbuch"), Some("hf_st_flugbuch"));
     assert_eq!(page_name("hf_st_flugbuch"), Some("statistik_flugbuch"));
     let names: std::collections::HashSet<_> = PAGES.iter().map(|(name, _)| name).collect();
@@ -198,15 +198,15 @@ fn the_pinned_shader_cache_counts_as_the_graphics_page() {
     assert_eq!(page_key(resolve("shader").0), Some("hf_grafik"));
 }
 
-/// The detection is part of the general settings: a pinned `erkennung` is the page Allgemein, once.
+/// The detection is a page of its own again (Erkennung & Protokolle): a pinned `erkennung` stays its own card beside
+/// the general settings.
 #[test]
-fn the_pinned_detection_counts_as_the_general_settings() {
+fn the_pinned_detection_is_its_own_page() {
     let (p, root) = paths("pinned-erkennung", r#"{"karten_angeheftet": ["erkennung", "hangar", "allgemein"]}"#);
-    assert_eq!(pinned(&p), ids(&["allgemein", "hangar"]), "once, at the place of the first");
+    assert_eq!(pinned(&p), ids(&["erkennung", "hangar", "allgemein"]));
     let _ = std::fs::remove_dir_all(root);
-    assert_eq!(resolve("erkennung").0, "allgemein");
-    assert_eq!(page_key("erkennung"), None, "no page of its own any more");
-    assert_eq!(page_key(resolve("erkennung").0), Some("hf_allgemein"));
+    assert_eq!(resolve("erkennung").0, "erkennung");
+    assert_eq!(page_key("erkennung"), Some("hf_erkennung"));
 }
 
 #[test]

@@ -272,22 +272,31 @@ test('die Übersicht hält das Design ein: eigene Schrift, kein Inline-Stil, kei
   assert.ok(!/<(script|style)(?![^>]*nonce="abc")[^>]*>/.test(html.replace(/<script type="application\/ld\+json">/g, '')), 'Skript oder Stil ohne Einmal-Wert');
   const text = html.split('<script nonce="abc">')[1];
   assert.ok(!/[—–](?!['"])/.test(text.replace(/const NONE = '–';/, '')), 'Gedankenstrich im Text der Seite');
-  assert.ok(html.includes('bester abgeschlossener Tag'), 'Beschriftung des besten Tags');
 });
 
-test('die Übersicht hat den Kompakt-Schalter mit gemerkter Wahl und bedienbaren Falt-Knöpfen', async () => {
+test('die Übersicht stellt genau sechs Fragen, in dieser Reihenfolge, und klappt den Rest unter „Rohdaten“ ein', async () => {
   const { dashboardHtml } = await import('./dashboard.js');
   const html = dashboardHtml('abc');
-  assert.ok(/<input type="checkbox" id="kompakt" role="switch">/.test(html), 'Schalter fehlt');
-  assert.ok(html.includes("localStorage.getItem('ansicht')") && html.includes("localStorage.setItem('ansicht'"), 'Wahl wird nicht gemerkt');
-  assert.ok(html.includes("class: 'faltet'") && html.includes("'aria-expanded'"), 'Falt-Knopf ohne aria-expanded');
+  // Zeilen, die nur Kommentar sind, zählen nicht.
+  const code = html.split('<script nonce="abc">')[1].split('</script>')[0]
+    .split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+  const asked = [...code.matchAll(/^\s*const b = block\('([^']+)', '[a-z]+'\);/gm)].map((m) => m[1]);
+  assert.deepEqual(asked, ['Läuft VerseKit?', 'Welche Funktionen tragen?', 'Bleiben sie?', 'Wo stolpern sie?',
+    'Kommen Updates an?', 'Wer nutzt VerseKit, woher kommen Neue?']);
+  assert.ok(asked.every((q) => q.endsWith('?')), 'jede Überschrift ist eine Frage');
+  // render ruft alle sechs Blöcke auf, in dieser Reihenfolge, danach die Rohdaten.
+  const body = code.split('function render(')[1].split('\nfunction ')[0];
+  const calls = [...body.matchAll(/^\s*(running|features|staying|stumbling|updates|who|raw)\(/gm)].map((m) => m[1]);
+  assert.deepEqual(calls, ['running', 'features', 'staying', 'stumbling', 'updates', 'who', 'raw']);
+  // Rohdaten zugeklappt, Wahl gemerkt, Knopf mit aria-expanded; alle Rohdaten-Abschnitte erst danach.
+  assert.ok(code.includes("localStorage.getItem('rohdaten') === '1'") && code.includes("class: 'faltet', 'aria-expanded'"), 'Rohdaten-Klappe');
+  const rawAt = code.indexOf('function raw(');
+  assert.ok(rawAt > 0 && [...code.matchAll(/card\('/g)].every((m) => m.index > rawAt), 'ein Rohdaten-Abschnitt steht vor der Klappe');
+  // Ein Zeitraum für alles: 7, 30, 90 Tage oder eigener; Filter Plattform und Version.
+  assert.deepEqual([...html.matchAll(/data-tage="([^"]+)"/g)].map((m) => m[1]), ['7', '30', '90', 'eigen']);
+  assert.ok(html.includes('id="f-system"') && html.includes('id="f-version"') && html.includes('id="von"') && html.includes('id="bis"'));
   const eigenerStil = html.split('/* ---------- Diese Seite')[1].split('</style>')[0];
   assert.ok(!/transition|animation/.test(eigenerStil), 'Animation im Stil dieser Seite');
-  for (const t of ['Downloads je Version', 'Länder: Nutzer und Downloads']) {
-    assert.ok(html.includes(`'${t}`) , t + ' fehlt');
-  }
-  assert.ok(html.includes("'Downloads je Version (neueste zuerst)', 'halb'") && html.includes("'Länder: Nutzer und Downloads', 'halb'"),
-    'Versionen und Länder nicht nebeneinander');
 });
 
 test('die Übersicht erlaubt Schrift nur als Daten-Adresse', async () => {
@@ -786,7 +795,7 @@ test('Export über den echten Weg: Dienst-Zeichen bekommt alle Tabellen', async 
 // ---------------------------------------------------------------- Erfolg: Alter, Kanal, Vorwoche
 
 import { channel, MAX_AGE } from './worker.js';
-import { trend, activeWeek, newWeek, newSince, stayWeek, downloadsWeek, topChannel, weeklyActive,
+import { trend, activeSpan, newSpan, newSince, staySpan, downloadsSpan, topChannel, weeklyActive,
          releaseMarks, weekDays, dayBefore, ERFOLG } from './erfolg.js';
 
 test('Vorbedingung: das Alter der Installation wird je Tag und Alter gezählt (echtes SQLite)', async () => {
@@ -886,9 +895,10 @@ test('die Übersicht bekommt Tagessummen über die ganze Zeit, Alter und Kanäle
   assert.equal(j.downloads_kanal.length, 1);
 });
 
-// Rechnungen gegen feste Tage. Heute = Donnerstag 05.11.2026; diese Woche =
-// 29.10. bis 04.11., Vorwoche = 22.10. bis 28.10.
+// Rechnungen gegen feste Tage. Heute = Donnerstag 05.11.2026; Zeitraum (7 Tage) =
+// 29.10. bis 04.11., Vorzeitraum = 22.10. bis 28.10.
 const HEUTE = '2026-11-05';
+const W0 = weekDays(HEUTE, 0), W1 = weekDays(HEUTE, 1), W2 = weekDays(HEUTE, 2);
 
 test('Wochen: die letzten 7 vollen Tage, ohne heute, und die 7 davor', () => {
   assert.deepEqual(weekDays(HEUTE, 0), ['2026-10-29', '2026-10-30', '2026-10-31', '2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04']);
@@ -897,42 +907,42 @@ test('Wochen: die letzten 7 vollen Tage, ohne heute, und die 7 davor', () => {
   assert.equal(dayBefore('2026-03-01', 1), '2026-02-28');
 });
 
-test('Vorwoche: aktive Installationen, Schnitt gegen Schnitt, der laufende Tag zählt nicht', () => {
+test('Vorzeitraum: aktive Installationen, Schnitt gegen Schnitt, der laufende Tag zählt nicht', () => {
   const sums = [];
-  for (const t of weekDays(HEUTE, 1)) sums.push({ tag: t, n: 40 });
-  for (const t of weekDays(HEUTE, 0)) sums.push({ tag: t, n: 50 });
+  for (const t of W1) sums.push({ tag: t, n: 40 });
+  for (const t of W0) sums.push({ tag: t, n: 50 });
   sums.push({ tag: HEUTE, n: 1000 });
-  const a = activeWeek(sums, HEUTE);
+  const a = activeSpan(sums, W0, W1);
   assert.deepEqual(a, { jetzt: 50, vorher: 40 });
-  assert.deepEqual(trend(a.jetzt, a.vorher, 'prozent'), { art: 'auf', pfeil: '▲', text: '+25 % zur Vorwoche' });
-  assert.deepEqual(trend(40, 50, 'prozent'), { art: 'ab', pfeil: '▼', text: '−20 % zur Vorwoche' });
+  assert.deepEqual(trend(a.jetzt, a.vorher, 'prozent'), { art: 'auf', pfeil: '▲', text: '+25 % zum Vorzeitraum' });
+  assert.deepEqual(trend(40, 50, 'prozent'), { art: 'ab', pfeil: '▼', text: '−20 % zum Vorzeitraum' });
   assert.equal(trend(50, 50, 'prozent').art, 'gleich');
   assert.equal(trend(50, 50, 'prozent').pfeil, '=');
   assert.equal(trend(3, 0, 'prozent').art, 'neu');
-  assert.deepEqual(trend(0.4, 0.3, 'punkte'), { art: 'auf', pfeil: '▲', text: '+10 Punkte zur Vorwoche' });
+  assert.deepEqual(trend(0.4, 0.3, 'punkte'), { art: 'auf', pfeil: '▲', text: '+10 Punkte zum Vorzeitraum' });
   // Ein fehlender Tag zählt als 0 (niemand aktiv), nicht als Lücke.
   const gap = sums.filter((r) => r.tag !== '2026-11-01');
-  assert.equal(activeWeek(gap, HEUTE).jetzt, 300 / 7);
+  assert.equal(activeSpan(gap, W0, W1).jetzt, 300 / 7);
 });
 
-test('Vorwoche: begann die Zählung erst in dieser Woche, gibt es keinen Vergleich', () => {
-  const a = activeWeek([{ tag: '2026-11-01', n: 10 }], HEUTE);
+test('Vorzeitraum: begann die Zählung erst im Zeitraum, gibt es keinen Vergleich', () => {
+  const a = activeSpan([{ tag: '2026-11-01', n: 10 }], W0, W1);
   assert.equal(a.vorher, null);
   assert.equal(trend(a.jetzt, a.vorher, 'prozent').art, 'keiner');
-  assert.deepEqual(activeWeek([], HEUTE), { jetzt: null, vorher: null });
+  assert.deepEqual(activeSpan([], W0, W1), { jetzt: null, vorher: null });
 });
 
-test('Neue bisher: ohne volle Woche zählen die Neuen ab dem ersten Meldetag bis gestern', () => {
+test('Neue bisher: ohne vollen Zeitraum zählen die Neuen ab dem ersten Meldetag bis gestern', () => {
   assert.equal(newSince([], HEUTE), null);
   const ages = [{ tag: dayBefore(HEUTE, 4), tage: 0, n: 3 }, { tag: dayBefore(HEUTE, 2), tage: 0, n: 2 },
                 { tag: dayBefore(HEUTE, 2), tage: 1, n: 9 }, { tag: HEUTE, tage: 0, n: 7 }];
   assert.deepEqual(newSince(ages, HEUTE), { n: 5, seit: dayBefore(HEUTE, 4) });
-  assert.equal(newWeek(ages, HEUTE).jetzt, null);
+  assert.equal(newSpan(ages, W0, W1).jetzt, null);
 });
 
 test('Neue und Bleiben: ohne Alters-Meldungen null, mit Meldungen aus Alter 0 und 7', () => {
-  assert.deepEqual(newWeek([], HEUTE), { jetzt: null, vorher: null });
-  assert.deepEqual(stayWeek([], HEUTE), { jetzt: null, vorher: null, neu: 0 });
+  assert.deepEqual(newSpan([], W0, W1), { jetzt: null, vorher: null });
+  assert.deepEqual(staySpan([], W0, W1, HEUTE), { jetzt: null, vorher: null, neu: 0 });
   const ages = [];
   // Vorvorwoche: 10 Neue am 15.10., davon am 22.10. noch 5 da.
   ages.push({ tag: '2026-10-15', tage: 0, n: 10 }, { tag: '2026-10-22', tage: 7, n: 5 });
@@ -941,20 +951,23 @@ test('Neue und Bleiben: ohne Alters-Meldungen null, mit Meldungen aus Alter 0 un
             { tag: '2026-10-29', tage: 7, n: 3 }, { tag: '2026-11-04', tage: 7, n: 3 });
   // Diese Woche: 6 Neue, heute zählt nicht mit; andere Alter zählen nicht als neu.
   ages.push({ tag: '2026-10-30', tage: 0, n: 6 }, { tag: HEUTE, tage: 0, n: 99 }, { tag: '2026-10-30', tage: 1, n: 50 });
-  assert.deepEqual(newWeek(ages, HEUTE), { jetzt: 6, vorher: 8 });
-  const st = stayWeek(ages, HEUTE);
+  assert.deepEqual(newSpan(ages, W0, W1), { jetzt: 6, vorher: 8 });
+  // Bleiben zählt die Neuen, deren Tag 7 vorbei ist: aus diesem Zeitraum noch keine.
+  assert.equal(staySpan(ages, W0, W1, HEUTE).jetzt, null);
+  const st = staySpan(ages, W1, W2, HEUTE);
   assert.equal(st.jetzt, 6 / 8);
   assert.equal(st.vorher, 0.5);
   assert.equal(st.neu, 8);
-  assert.equal(trend(st.jetzt, st.vorher, 'punkte').text, '+25 Punkte zur Vorwoche');
+  assert.equal(trend(st.jetzt, st.vorher, 'punkte').text, '+25 Punkte zum Vorzeitraum');
 });
 
-test('Neue: begann die Alters-Meldung mitten in der Woche, gibt es für sie keine Zahl', () => {
-  assert.deepEqual(newWeek([{ tag: '2026-11-02', tage: 0, n: 5 }], HEUTE), { jetzt: null, vorher: null });
-  assert.deepEqual(newWeek([{ tag: '2026-10-29', tage: 0, n: 5 }], HEUTE), { jetzt: 5, vorher: null });
+test('Neue: begann die Alters-Meldung mitten im Zeitraum, gibt es für ihn keine Zahl', () => {
+  assert.deepEqual(newSpan([{ tag: '2026-11-02', tage: 0, n: 5 }], W0, W1), { jetzt: null, vorher: null });
+  assert.deepEqual(newSpan([{ tag: '2026-10-29', tage: 0, n: 5 }], W0, W1), { jetzt: 5, vorher: null });
 });
 
-test('Downloads der Woche: Zuwachs des nie sinkenden Stands, Lücken schieben ihn weiter', () => {
+test('Downloads im Zeitraum: Zuwachs des nie sinkenden Stands, Lücken schieben ihn weiter', () => {
+  const downloadsWeek = (v) => downloadsSpan(v, W0, W1);
   const v = [
     { tag: '2026-10-21', je_gesehen: 100 },   // Ende der Vorvorwoche
     { tag: '2026-10-28', je_gesehen: 130 },   // Ende der Vorwoche
@@ -962,20 +975,20 @@ test('Downloads der Woche: Zuwachs des nie sinkenden Stands, Lücken schieben ih
     { tag: '2026-11-04', je_gesehen: 190 },   // Ende dieser Woche
     { tag: HEUTE, je_gesehen: 500 },          // heute zählt nicht
   ];
-  assert.deepEqual(downloadsWeek(v, HEUTE), { jetzt: 60, vorher: 30 });
+  assert.deepEqual(downloadsWeek(v), { jetzt: 60, vorher: 30 });
   // Messung fehlt am letzten Tag: der letzte Stand davor gilt.
-  assert.deepEqual(downloadsWeek(v.filter((r) => r.tag !== '2026-11-04'), HEUTE), { jetzt: 40, vorher: 30 });
-  // Mitschreiben begann erst am Ende der Vorwoche: kein Wert für die Vorwoche.
-  assert.deepEqual(downloadsWeek(v.slice(1), HEUTE), { jetzt: 60, vorher: null });
-  assert.deepEqual(downloadsWeek([], HEUTE), { jetzt: null, vorher: null });
+  assert.deepEqual(downloadsWeek(v.filter((r) => r.tag !== '2026-11-04')), { jetzt: 40, vorher: 30 });
+  // Mitschreiben begann erst am Ende des Vorzeitraums: kein Wert für ihn.
+  assert.deepEqual(downloadsWeek(v.slice(1)), { jetzt: 60, vorher: null });
+  assert.deepEqual(downloadsWeek([]), { jetzt: null, vorher: null });
 });
 
-test('stärkster Kanal der Woche, sonst null', () => {
-  assert.equal(topChannel([], HEUTE), null);
+test('stärkster Kanal im Zeitraum, sonst null', () => {
+  assert.equal(topChannel([], W0), null);
   const k = [{ tag: '2026-11-01', kanal: 'discord', n: 3 }, { tag: '2026-11-02', kanal: 'forum', n: 2 },
              { tag: '2026-11-03', kanal: 'forum', n: 2 }, { tag: '2026-10-20', kanal: 'reddit', n: 50 },
              { tag: HEUTE, kanal: 'reddit', n: 50 }];
-  assert.deepEqual(topChannel(k, HEUTE), { kanal: 'forum', n: 4, gesamt: 7 });
+  assert.deepEqual(topChannel(k, W0), { kanal: 'forum', n: 4, gesamt: 7 });
 });
 
 test('Wochenkurve: Montag bis Sonntag, Schnitt der vollen Tage ab der ersten Meldung', () => {
@@ -1017,26 +1030,23 @@ test('das Skript der Seite lässt sich übersetzen und hält die Zeichen-Regel e
   const html = dashboardHtml('abc');
   const code = html.split('<script nonce="abc">')[1].split('</script>')[0];
   assert.doesNotThrow(() => new Function(code), 'Syntaxfehler im Skript der Seite');
-  for (const t of ["'Wie läuft VerseKit?'", "'Aktive Installationen je Tag', 'paar'", "'Aktive Nutzer je Woche', 'paar'",
-                   "'Für die Entwicklung'", "localStorage.getItem('entwicklung')", "'ab VerseKit 5.2'",
-                   "'Kanal: noch keine Kennzeichen'", 'function activeWeek(']) {
-    assert.ok(code.includes(t), t + ' fehlt');
-  }
-  // Reihenfolge: Erfolg, Tageskurve, Wochenkurve, dann erst die Klappe.
-  const at = (t) => code.indexOf(t);
-  assert.ok(at("card('Wie läuft VerseKit?')") < at("card('Aktive Installationen je Tag'")
-    && at("card('Aktive Installationen je Tag'") < at("card('Aktive Nutzer je Woche'")
-    && at("card('Aktive Nutzer je Woche'") < at('target = dev;')
-    && at('target = dev;') < at("card('Downloads je Tag')"), 'Reihenfolge der Seite');
+  // Jede Rechnung aus erfolg.js steht im Skript (sonst bräche die Seite erst im Browser ab).
+  for (const f of ERFOLG) assert.ok(code.includes('function ' + f.name + '('), f.name + ' fehlt im Skript');
 });
 
-import { siteWeek, firstData } from './erfolg.js';
+import { sumDays, firstData, lastDays, prevSpan, spanDays } from './erfolg.js';
 
-test('Reichweite zählt nur Downloads über die Webseite, 7 volle Tage gegen die 7 davor', () => {
+test('Zeiträume enden gestern, der Vorzeitraum ist gleich lang und schließt direkt an', () => {
+  const days = lastDays(HEUTE, 30);
+  assert.equal(days.length, 30);
+  assert.equal(days[29], '2026-11-04');
+  const prev = prevSpan(days);
+  assert.equal(prev.length, 30);
+  assert.equal(prev[29], dayBefore(days[0], 1));
+  assert.deepEqual(lastDays(HEUTE, 7), W0);
   const kurz = [{ tag: '2026-11-04', n: 5 }, { tag: '2026-10-29', n: 2 }, { tag: '2026-10-28', n: 3 },
     { tag: '2026-10-22', n: 4 }, { tag: '2026-10-21', n: 8 }, { tag: '2026-11-05', n: 9 }];
-  // Heute (05.11.) zählt nicht mit; diese Woche 29.10.–04.11., Vorwoche 22.10.–28.10., der 21.10. gehört zu keiner.
-  assert.deepEqual(siteWeek(kurz, '2026-11-05'), { jetzt: 7, vorher: 7 });
+  assert.deepEqual([sumDays(kurz, W0), sumDays(kurz, W1)], [7, 7]);
 });
 
 test('die Tageskurve beginnt am ersten Tag mit Meldungen', () => {
@@ -1201,7 +1211,7 @@ test('Kanalliste: Gleichstand nach Besuchen, dann Name; leer ohne jede Zahl; Kan
   const odd = channelList([{ tag: '2026-11-01', kanal: 'constructor', n: 3 }], [{ tag: '2026-11-01', kanal: 'constructor', n: 1 }],
     [{ tag: '2026-11-01', n: 3 }], days);
   assert.deepEqual(odd, [{ kanal: 'constructor', downloads: 3, besuche: 1 }, { kanal: null, downloads: 0, besuche: null }]);
-  assert.deepEqual(topChannel([{ tag: '2026-11-01', kanal: 'constructor', n: 3 }], '2026-11-02'), { kanal: 'constructor', n: 3, gesamt: 3 });
+  assert.deepEqual(topChannel([{ tag: '2026-11-01', kanal: 'constructor', n: 3 }], weekDays('2026-11-02', 0)), { kanal: 'constructor', n: 3, gesamt: 3 });
 });
 
 // Das Skript der Webseite (assets/besuch.js), in einer leeren Umgebung ausgeführt:
@@ -1358,13 +1368,288 @@ test('Webseite: alle zehn Seiten laden das Skript, kein Inline-Skript dafür, di
   assert.ok(BESUCH.includes("'https://nutzung-versekit.xharig.com/besuch?ref='"));
 });
 
-test('die Seite zeigt die Herkunft zwischen Wochenkurve und Entwicklungs-Klappe', async () => {
-  const { dashboardHtml } = await import('./dashboard.js');
-  const code = dashboardHtml('abc').split('<script nonce="abc">')[1].split('</script>')[0];
-  assert.doesNotThrow(() => new Function(code), 'Syntaxfehler im Skript der Seite');
-  const at = (t) => code.indexOf(t);
-  assert.ok(at('function channelList(') >= 0, 'die Rechnung fehlt im Skript');
-  assert.ok(at("card('Aktive Nutzer je Woche'") < at("card('Herkunft: Downloads und Besuche (Zeitraum)')")
-    && at("card('Herkunft: Downloads und Besuche (Zeitraum)')") < at('target = dev;'), 'Reihenfolge der Seite');
-  assert.ok(code.includes("'ohne Kennzeichen'") && code.includes('d.besuche'), 'Zeile ohne Kennzeichen und Besuche');
+// ---------------------------------------------------------------- Felder ab VerseKit 5.9
+
+import { EVENTS, SETUP_STEPS, WINDOW_STEPS, MAX_PAUSE, MAX_SETUP_AGE, FEATURES, TILES } from './pages.js';
+import { NEW_TABLES, PAUSE_NONE, PAUSE_FIRST } from './worker.js';
+
+const V59 = {
+  ...FULL, v: '5.9.0', alter: 2, pause: 1,
+  // liste nur beim Start geöffnet (keine Nutzung), laeden über die Seitenleiste (Handel genutzt)
+  pages: { liste: 1, laeden: 2 }, entry: { liste: { start: 1 }, laeden: { seitenleiste: 2 } },
+  actions: { lager_scan: 1 },
+  funktionen: { overlay_gezeigt: 4, streamdeck_taste: 2 },
+  einrichtung: ['spielordner', 'spiel_gelesen'],
+  fenster: { unter_1: 3, '15_60': 1 },
+};
+const table = (e, t) => rows(e.DB.db, t).map((x) => Object.values(x).slice(1));
+
+test('Vorbedingung: eine Meldung ab 5.9 landet in den sechs neuen Tabellen (echtes SQLite)', async () => {
+  const e = { ...env(), DB: realD1() };
+  assert.equal((await worker.fetch(ping(V59), e)).status, 204);
+  assert.deepEqual(table(e, 'meldungen_pause'), [[1, 1]]);
+  assert.deepEqual(table(e, 'meldungen_gruppe'), [['neu', 1]]);
+  // Bauplan-Liste nur beim Start offen: keine Nutzung. Handel über die Seitenleiste,
+  // Lager über eine Handlung, Overlay und Stream Deck über Ereignisse.
+  assert.deepEqual(table(e, 'funktionen_nutzer'),
+    [['handel', 'neu', 1], ['lager', 'neu', 1], ['overlay', 'neu', 1], ['streamdeck', 'neu', 1]]);
+  assert.deepEqual(table(e, 'ereignisse'), [['overlay_gezeigt', 4], ['streamdeck_taste', 2]]);
+  assert.deepEqual(table(e, 'einrichtung'), [['_basis', 1], ['spiel_gelesen', 1], ['spielordner', 1]]);
+  assert.deepEqual(table(e, 'fenster'), [['15_60', 1], ['unter_1', 3]]);
+  // Eine zweite Meldung zählt dazu; die Installation zählt weiter genau einmal je Meldung.
+  await worker.fetch(ping({ ...V59, alter: 30, pause: 0 }), e);
+  assert.deepEqual(table(e, 'meldungen_gruppe'), [['neu', 1], ['treu', 1]]);
+  assert.equal(e.DB.db.prepare("SELECT SUM(n) AS n FROM ereignisse WHERE ereignis = 'overlay_gezeigt'").get().n, 8);
+  assert.equal(e.DB.db.prepare("SELECT n FROM einrichtung WHERE schritt = '_basis'").get().n, 1, 'Alter 30 zählt nicht zur Einrichtung');
+  assert.equal(e.DB.db.prepare('SELECT SUM(n) AS n FROM tage').get().n, 2);
 });
+
+test('ältere Meldungen bleiben gültig: Pause fehlt, Funktionen kommen aus Seiten und Handlungen', async () => {
+  const e = { ...env(), DB: realD1() };
+  assert.equal((await worker.fetch(ping({ ...FULL, ...NAV }), e)).status, 204);
+  assert.deepEqual(table(e, 'meldungen_pause'), [[PAUSE_NONE, 1]]);
+  assert.deepEqual(table(e, 'meldungen_gruppe'), [['unbekannt', 1]]);
+  // NAV: liste 3 Aufrufe davon 1 beim Start, verkauf und laeden über die Seitenleiste, lager_scan.
+  assert.deepEqual(table(e, 'funktionen_nutzer').map((r) => r[0]), ['bauplaene', 'handel', 'lager']);
+  for (const t of ['ereignisse', 'einrichtung', 'fenster']) assert.deepEqual(table(e, t), [], t);
+  // Eine Fassung ab 5.8.2 ohne Pause ist die allererste Meldung, eine ältere weiß es nicht.
+  await worker.fetch(ping({ ...FULL, v: '5.8.2' }), e);
+  await worker.fetch(ping({ ...FULL, v: '5.9.0-rc1' }), e);
+  await worker.fetch(ping({ ...FULL, v: '5.10.2' }), e);
+  await worker.fetch(ping({ ...FULL, v: '5.8.1' }), e);
+  assert.deepEqual(table(e, 'meldungen_pause'), [[PAUSE_FIRST, 3], [PAUSE_NONE, 2]]);
+});
+
+test('falsche Felder ab 5.9 werden abgelehnt, die ganze Meldung', async () => {
+  const bad = [
+    { pause: -1 }, { pause: MAX_PAUSE + 1 }, { pause: 1.5 }, { pause: '3' }, { pause: null }, { pause: true },
+    { funktionen: { unbekannt: 1 } }, { funktionen: { overlay_gezeigt: 0 } }, { funktionen: { overlay_gezeigt: MAX_COUNT + 1 } },
+    { funktionen: { overlay_gezeigt: '2' } }, { funktionen: [['overlay_gezeigt', 1]] }, { funktionen: { 'Gladius': 1 } },
+    { funktionen: JSON.parse('{"__proto__": 1}') },
+    { einrichtung: ['spielordner', 'spielordner'] }, { einrichtung: ['fremd'] }, { einrichtung: 'spielordner' },
+    { einrichtung: [1] }, { einrichtung: { spielordner: 1 } }, { einrichtung: [...Object.keys(SETUP_STEPS), 'x'] },
+    { fenster: { unter_2: 1 } }, { fenster: { unter_1: 0 } }, { fenster: { unter_1: 2.5 } }, { fenster: ['unter_1'] },
+    { fenster: { 'C:/Spiele': 1 } },
+  ];
+  for (const b of bad) {
+    const e = env();
+    const r = await worker.fetch(ping({ ...V59, ...b }), e);
+    assert.equal(r.status, 400, JSON.stringify(b));
+    assert.equal(e.DB.calls.length, 0, JSON.stringify(b));
+  }
+  assert.equal((await worker.fetch(ping(V59), env())).status, 204, 'Gegenprobe: ohne Fehler geht sie durch');
+});
+
+test('Einrichtung zählt nur bei Installationen bis MAX_SETUP_AGE Tage mit dem Feld', async () => {
+  const e = { ...env(), DB: realD1() };
+  for (const alter of [0, MAX_SETUP_AGE, MAX_SETUP_AGE + 1]) await worker.fetch(ping({ ...V59, alter }), e);
+  const { alter: _a, ...ohneAlter } = V59;
+  await worker.fetch(ping(ohneAlter), e);
+  const { einrichtung: _e, ...ohneFeld } = V59;
+  await worker.fetch(ping(ohneFeld), e);
+  assert.deepEqual(table(e, 'einrichtung'), [['_basis', 2], ['spiel_gelesen', 2], ['spielordner', 2]]);
+  assert.equal(e.DB.db.prepare('SELECT SUM(n) AS n FROM meldungen_gruppe').get().n, 5);
+});
+
+test('die neuen Tabellen kennen weder Version noch Land noch System', () => {
+  const db = realD1().db;
+  for (const t of NEW_TABLES) {
+    const cols = db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
+    assert.ok(cols.length >= 3, t + ' fehlt im Schema');
+    for (const c of cols) assert.ok(['tag', 'n', 'pause', 'gruppe', 'funktion', 'ereignis', 'schritt', 'stufe'].includes(c), `${t}.${c}`);
+  }
+});
+
+test('fehlen die neuen Tabellen noch, zählt die Installation trotzdem und die Übersicht bleibt erreichbar', async () => {
+  const e = { ...env(), DB: realD1() };
+  for (const t of NEW_TABLES) e.DB.db.exec('DROP TABLE ' + t);
+  assert.equal((await worker.fetch(ping(V59), e)).status, 204);
+  assert.equal(e.DB.db.prepare('SELECT SUM(n) AS n FROM tage').get().n, 1);
+  assert.equal(e.DB.db.prepare('SELECT SUM(n) AS n FROM seiten').get().n, 3, 'die Seitenzähler zählen weiter');
+  globalThis.fetch = async () => new Response('[]');
+  const d = await (await worker.fetch(statsReq('/daten?tage=30', await token()), e, undefined, verify)).json();
+  for (const t of NEW_TABLES) assert.deepEqual(d[t], [], t);
+});
+
+test('die größte mögliche Meldung ab 5.9 passt unter MAX_BYTES und wird angenommen', async () => {
+  const ids = Object.keys(PAGES);
+  const longest = ids.slice().sort((a, b) => b.length - a.length);
+  const big = {
+    v: '999.999.999-rc9999', os: 'windows', ui: 'de', game: 'en', rc: false, autostart: true, update: false,
+    overlay: 'popup', tr: 'x'.repeat(40), view: 'karten', tiles_off: Object.keys(TILES), alter: MAX_SETUP_AGE,
+    mods: Array.from({ length: 12 }, (_, i) => String.fromCharCode(97 + i).repeat(20)),
+    pages: Object.fromEntries(ids.map((p) => [p, MAX_COUNT])),
+    // Der Weg `start` mit 1, sonst wären alle Aufrufe beim Start und keine Seite genutzt.
+    entry: Object.fromEntries(ids.map((p) => [p, Object.fromEntries(Object.keys({ ...ROUTES, ...ROUTES_V5 })
+      .map((w) => [w, w === 'start' ? 1 : MAX_COUNT]))])),
+    clicks: Object.fromEntries(ids.map((p) => [p, Object.fromEntries(
+      Array.from({ length: MAX_CLICKS + 1 }, (_, k) => [String(k), MAX_COUNT]))])),
+    misses: Object.fromEntries(Array.from({ length: MAX_MISS_PAIRS }, (_, i) =>
+      [longest[i % 4] + '>' + longest[4 + (i % 16)], MAX_COUNT])),
+    actions: Object.fromEntries([...Object.keys(ACTIONS), ...Object.keys(SEARCH)].map((k) => [k, MAX_COUNT])),
+    pause: MAX_PAUSE,
+    funktionen: Object.fromEntries(Object.keys(EVENTS).map((k) => [k, MAX_COUNT])),
+    einrichtung: Object.keys(SETUP_STEPS),
+    fenster: Object.fromEntries(Object.keys(WINDOW_STEPS).map((k) => [k, MAX_COUNT])),
+  };
+  const size = new TextEncoder().encode(JSON.stringify(big)).length;
+  assert.ok(size <= MAX_BYTES, `${size} Byte > ${MAX_BYTES}`);
+  const e = { ...env(), DB: realD1() };
+  assert.equal((await worker.fetch(ping(big), e)).status, 204, `${size} Byte`);
+  assert.equal(e.DB.db.prepare('SELECT COUNT(*) AS n FROM funktionen_nutzer').get().n, Object.keys(FEATURES).length,
+    'jede Funktion genutzt');
+});
+
+test('die Übersicht bekommt die neuen Tabellen samt Vorzeitraum, das Alter für Tag 30, die Sicherung alles', async () => {
+  const e = { ...env0(), DB: realD1(), SERVICE_ID: 'abc.access' };
+  const day = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  for (const t of NEW_TABLES) {
+    const [a, b] = { meldungen_pause: ['pause', '3'], meldungen_gruppe: ['gruppe', "'neu'"], ereignisse: ['ereignis', "'overlay_gezeigt'"],
+      einrichtung: ['schritt', "'_basis'"], fenster: ['stufe', "'unter_1'"], funktionen_nutzer: ['funktion, gruppe', "'lager', 'neu'"] }[t];
+    // Tag 100 liegt vor dem Vorzeitraum und vor den 12 Wochen der Funktionen.
+    for (const n of [10, 50, 100]) e.DB.db.exec(`INSERT INTO ${t} (tag, ${a}, n) VALUES ('${day(n)}', ${b}, 1)`);
+  }
+  for (const n of [55, 70]) e.DB.db.exec(`INSERT INTO installationen_alter VALUES ('${day(n)}', 0, 1)`);
+  e.DB.db.exec(`INSERT INTO tage VALUES ('${day(50)}', '5.9.0', 'linux', 'DE', 1), ('${day(70)}', '5.9.0', 'linux', 'DE', 1)`);
+  globalThis.fetch = async () => new Response('[]');
+  const d = await (await worker.fetch(statsReq('/daten?tage=30', await token({ email: MAIL })), { ...e, ERLAUBTE_MAIL: MAIL }, undefined, verify)).json();
+  assert.equal(d.zeitraum, 30);
+  for (const t of NEW_TABLES) assert.equal(d[t].length, 2, t + ': Zeitraum und Vorzeitraum, nicht davor');
+  assert.equal(d.tage.length, 1, 'Tage auch im Vorzeitraum');
+  assert.deepEqual(d.alter.map((r) => r.tag), [day(55)], 'Alter: Zeitraum plus 31 Tage');
+  const j = await (await worker.fetch(statsReq('/export', await token({ email: undefined, common_name: 'abc.access' })), e, undefined, verify)).json();
+  for (const t of NEW_TABLES) assert.equal((j[t] || []).length, 3, 'Sicherung: ' + t);
+});
+
+test('kurze und lange Zeiträume: Pausen mindestens 31 Tage, Alter über den ganzen Vorzeitraum', async () => {
+  const e = { ...env(), DB: realD1() };
+  const day = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  e.DB.db.exec(`INSERT INTO meldungen_pause VALUES ('${day(25)}', 3, 1), ('${day(40)}', 3, 1)`);
+  e.DB.db.exec(`INSERT INTO funktionen_nutzer VALUES ('${day(60)}', 'lager', 'neu', 1)`);
+  e.DB.db.exec(`INSERT INTO installationen_alter VALUES ('${day(170)}', 0, 1), ('${day(190)}', 0, 1)`);
+  globalThis.fetch = async () => new Response('[]');
+  const get = async (n) => (await worker.fetch(statsReq('/daten?tage=' + n, await token()), e, undefined, verify)).json();
+  const d7 = await get(7);
+  assert.deepEqual(d7.meldungen_pause.map((r) => r.tag), [day(25)], '7 Tage: Pausen trotzdem 31 Tage zurück');
+  assert.equal(d7.funktionen_nutzer.length, 1, '7 Tage: Funktionen 12 Wochen zurück für den Wochenverlauf');
+  assert.deepEqual((await get(90)).alter.map((r) => r.tag), [day(170)], '90 Tage: Alter bis an den Anfang des Vorzeitraums');
+});
+
+test('die Rechnungen laufen auch als Kopie im Skript der Seite (ohne Konstanten des Moduls)', async () => {
+  // So setzt client.js sie ein: nur der Quelltext der Funktionen, ohne das Modul drumherum.
+  const names = ERFOLG.map((f) => f.name);
+  const page = new Function('const __name = (f) => f;\n' + ERFOLG.map((f) => f.toString()).join('\n') + '\nreturn { ' + names.join(', ') + ' };')();
+  const pageNames = { seite: (p) => PAGES[p][1], alias: (p) => p, schritt: (k) => k, schritte: Object.keys(SETUP_STEPS) };
+  const x = { fehlgriffe: [{ tag: '2026-11-01', von: 'liste', nach: 'bank', n: 2 }],
+    handlungen: [{ tag: '2026-11-01', handlung: 'suche_benutzt', n: 3 }, { tag: '2026-11-01', handlung: 'suche_ohne_treffer', n: 1 }],
+    klicks: [{ tag: '2026-11-01', seite: 'bank', klicks: 6, n: 1 }], einrichtung: [{ tag: '2026-11-01', schritt: '_basis', n: 2 }] };
+  const ages = [{ tag: '2026-10-26', tage: 0, n: 4 }, { tag: '2026-10-27', tage: 1, n: 2 }];
+  const calls = [
+    ['stumbles', [x, W0, pageNames, 5]], ['cohortTable', [ages, W0, HEUTE]], ['distinctUsers', [[{ tag: W0[0], pause: 2, n: 1 }], W0]],
+    ['adoption', [[{ tag: W0[0], version: '5.9.0', n: 1 }], [{ tag: 'v5.9.0', am: W0[0] }], W0]],
+    ['daysToShare', [[{ tag: W0[0], version: '5.9.0', n: 1 }], [{ tag: 'v5.9.0', am: W0[0] }], HEUTE, 0.8]],
+    ['featureShares', [[], [{ tag: W0[0], gruppe: 'neu', n: 1 }], W0]], ['staySpan', [ages, W1, W2, HEUTE]],
+    ['activeSpan', [[{ tag: W0[0], n: 1 }], W0, W1]], ['weeklyActive', [[{ tag: W0[0], n: 1 }], HEUTE]],
+  ];
+  for (const [fn, args] of calls) {
+    const mod = ERFOLG.find((f) => f.name === fn);
+    assert.deepEqual(JSON.parse(JSON.stringify(page[fn](...args))), JSON.parse(JSON.stringify(mod(...args))), fn);
+  }
+});
+
+// ---------------------------------------------------------------- Rechnungen der neuen Seite
+
+import { MERGED } from './pages.js';
+import { distinctUsers, featureShares, cohortTable, adoption, daysToShare, stumbles, cmpVersion, median } from './erfolg.js';
+
+test('verschiedene Nutzer aus der Pause: nur die erste Meldung je Installation im Fenster zählt', () => {
+  const days = lastDays(HEUTE, 7);   // 29.10. bis 04.11.
+  const p = [
+    { tag: '2026-10-29', pause: 3, n: 4 },    // erster Tag: jede Meldung mit Pause ab 1 ist neu im Fenster
+    { tag: '2026-10-29', pause: 0, n: 1 },    // am selben Tag schon gemeldet? zählt nicht (Pause 0)
+    { tag: '2026-10-31', pause: 2, n: 5 },    // letzte Meldung am 29.10., also im Fenster: zählt nicht
+    { tag: '2026-10-31', pause: 3, n: 2 },    // letzte am 28.10., vor dem Fenster: zählt
+    { tag: '2026-11-04', pause: -2, n: 3 },   // allererste Meldung (5.9 ohne Pause): zählt
+    { tag: '2026-11-04', pause: -1, n: 6 },   // ältere Fassung: zählt nicht, steht nur in „alle“
+    { tag: '2026-10-28', pause: 50, n: 9 },   // vor dem Fenster
+  ];
+  assert.deepEqual(distinctUsers(p, days), { nutzer: 9, mit: 15, alle: 21 });
+});
+
+test('Anteil je Funktion: geteilt durch alle Meldungen im Zeitraum, getrennt je Altersgruppe', () => {
+  const g = [{ tag: '2026-11-01', gruppe: 'neu', n: 4 }, { tag: '2026-11-01', gruppe: 'treu', n: 6 }, { tag: '2026-10-01', gruppe: 'treu', n: 90 }];
+  const f = [{ tag: '2026-11-01', funktion: 'lager', gruppe: 'treu', n: 3 }, { tag: '2026-11-01', funktion: 'lager', gruppe: 'neu', n: 1 },
+             { tag: '2026-10-01', funktion: 'lager', gruppe: 'treu', n: 90 }];
+  const s = featureShares(f, g, W0);
+  assert.equal(s.basis, 10);
+  assert.equal(s.je.lager.anteil, 0.4);
+  assert.deepEqual([s.gruppen.neu, s.gruppen.treu, s.je.lager.gruppen.treu], [4, 6, 3]);
+  assert.equal(featureShares(f, [], W0).je.lager.anteil, null, 'ohne Grundmenge kein Anteil');
+});
+
+test('Startwochen: Tag k zählt nur Starttage, deren Tag t+k schon vorbei ist', () => {
+  // Woche ab Mo 26.10.: 10 Neue am 26.10., 6 am 02.11. (nächste Woche); heute 05.11.
+  const ages = [{ tag: '2026-10-26', tage: 0, n: 10 }, { tag: '2026-10-27', tage: 1, n: 7 }, { tag: '2026-11-02', tage: 7, n: 4 },
+                { tag: '2026-11-02', tage: 0, n: 6 }, { tag: '2026-11-03', tage: 1, n: 3 }, { tag: '2026-10-26', tage: 30, n: 99 }];
+  const rows = cohortTable(ages, W0, HEUTE);
+  assert.deepEqual(rows.map((r) => [r.ab, r.neu]), [['2026-11-02', 6], ['2026-10-26', 10]], 'neueste zuerst');
+  assert.deepEqual(rows[1].schritte[1], { anteil: 0.7, n: 7, neu: 10, teil: false });
+  assert.deepEqual(rows[1].schritte[7], { anteil: 0.4, n: 4, neu: 10, teil: true }, 'nur 26.10. bis 28.10. sind schon 7 Tage her');
+  assert.equal(rows[1].schritte[30], null, 'Tag 30 ist noch nicht erreicht, die 99 vom Vortag zählen nicht');
+  assert.deepEqual(rows[0].schritte[1], { anteil: 0.5, n: 3, neu: 6, teil: true });
+});
+
+test('Update-Annahme bricht nach jedem Release ein und steigt wieder', () => {
+  // Drei Releases in neun Tagen; je Tag 10 Meldungen, die neue Fassung wird von Tag zu Tag mehr.
+  const days = spanDays('2026-11-01', '2026-11-09');
+  const marks = [{ tag: 'v5.8.0', am: '2026-11-01' }, { tag: 'v5.8.1', am: '2026-11-04' }, { tag: 'v5.9.0', am: '2026-11-07' }];
+  const newest = { 0: [['5.8.0', 4], ['5.7.0', 6]], 1: [['5.8.0', 7], ['5.7.0', 3]], 2: [['5.8.0', 9], ['5.7.0', 1]],
+    3: [['5.8.1', 3], ['5.8.0', 7]], 4: [['5.8.1', 6], ['5.8.0', 4]], 5: [['5.8.1', 9], ['5.8.0', 1]],
+    6: [['5.9.0', 2], ['5.8.1', 8]], 7: [['5.9.0', 5], ['5.8.1', 5]], 8: [['5.9.0', 8], ['5.8.1', 2]] };
+  const tage = days.flatMap((t, i) => newest[i].map(([version, n]) => ({ tag: t, version, n })));
+  const a = adoption(tage, marks, days);
+  assert.deepEqual(a.map((x) => x.version), ['v5.8.0', 'v5.8.0', 'v5.8.0', 'v5.8.1', 'v5.8.1', 'v5.8.1', 'v5.9.0', 'v5.9.0', 'v5.9.0']);
+  assert.deepEqual(a.map((x) => x.anteil), [0.4, 0.7, 0.9, 0.3, 0.6, 0.9, 0.2, 0.5, 0.8]);
+  // Am Erscheinungstag jedes Releases fällt die Kurve, danach steigt sie.
+  for (const i of [3, 6]) assert.ok(a[i].anteil < a[i - 1].anteil && a[i + 1].anteil > a[i].anteil, 'Einbruch am ' + days[i]);
+  // Wie schnell: v5.8.0 erreicht 80 % nach 2 Tagen, v5.8.1 nach 2, v5.9.0 nach 2 (am 09.11.).
+  assert.deepEqual(daysToShare(tage, marks, '2026-11-10', 0.8).map((x) => [x.tag, x.tage]),
+    [['v5.9.0', 2], ['v5.8.1', 2], ['v5.8.0', 2]]);
+});
+
+test('Update-Annahme: Anteil auf der neuesten fertigen Version oder neuer; Tage bis 80 %', () => {
+  assert.ok(cmpVersion('v5.10.0', '5.9.3') > 0 && cmpVersion('5.9.0-rc2', 'v5.9.0') < 0 && cmpVersion('5.9.0', 'v5.9.0') === 0);
+  assert.ok(cmpVersion('5.9.0-rc10', '5.9.0-rc9') > 0);
+  const marks = [{ tag: 'v5.8.0', am: '2026-10-01' }, { tag: 'v5.9.0', am: '2026-11-01' }];
+  const t = [
+    { tag: '2026-10-31', version: '5.8.0', n: 10 },
+    { tag: '2026-11-01', version: '5.8.0', n: 8 }, { tag: '2026-11-01', version: '5.9.0', n: 2 },
+    { tag: '2026-11-03', version: '5.8.0', n: 2 }, { tag: '2026-11-03', version: '5.9.0', n: 6 }, { tag: '2026-11-03', version: '5.10.0-rc1', n: 2 },
+    { tag: '2026-11-04', version: '5.9.0', n: 5 },
+  ];
+  const a = adoption(t, marks, ['2026-10-31', '2026-11-01', '2026-11-02', '2026-11-03']);
+  assert.deepEqual(a.map((x) => [x.version, x.anteil]), [['v5.8.0', 1], ['v5.9.0', 0.2], ['v5.9.0', null], ['v5.9.0', 0.8]]);
+  const r = daysToShare(t, marks, HEUTE, 0.8);
+  assert.deepEqual(r, [{ tag: 'v5.9.0', am: '2026-11-01', tage: 2, jetzt: 1 }], 'v5.8.0 erschien vor den Daten und fehlt');
+  assert.deepEqual([median([4, 1, 3]), median([4, 2]), median([])], [3, 3, null]);
+});
+
+test('Stolpersteine: Klartext, größte zuerst, höchstens fünf, Einrichtungsschritte ohne Zeile zählen voll', () => {
+  const x = {
+    fehlgriffe: [{ tag: '2026-11-01', von: 'lager', nach: 'liste', n: 7 }, { tag: '2026-09-01', von: 'lager', nach: 'liste', n: 500 }],
+    handlungen: [{ tag: '2026-11-01', handlung: 'suche_benutzt', n: 20 }, { tag: '2026-11-01', handlung: 'suche_ohne_treffer', n: 9 }],
+    klicks: [{ tag: '2026-11-01', seite: 'bank', klicks: 5, n: 3 }, { tag: '2026-11-01', seite: 'bank', klicks: 1, n: 8 }],
+    einrichtung: [{ tag: '2026-11-01', schritt: '_basis', n: 12 }, { tag: '2026-11-01', schritt: 'spielordner', n: 11 },
+                  { tag: '2026-11-01', schritt: 'spiel_gelesen', n: 4 }],
+  };
+  const names = { seite: (p) => PAGES[p][1], alias: (p) => MERGED[p] || p, schritt: (k) => SETUP_STEPS[k], schritte: Object.keys(SETUP_STEPS) };
+  const list = stumbles(x, W0, names, 5);
+  assert.deepEqual(list.map((s) => [s.art, s.n]),
+    [['einrichtung', 12], ['suche', 9], ['einrichtung', 8], ['fehlgriff', 7], ['klicks', 3]]);
+  assert.equal(list[0].titel, 'Neue schaffen „Erstes Ereignis erkannt (Bauplan, Auftrag, Ort …)“ nicht');
+  // Die alte Kennung lager zählt unter Mein Lager (MERGED).
+  assert.equal(list[3].titel, 'Öffnen „Mein Lager“ und wechseln gleich zu „Bauplan-Liste“');
+  assert.equal(stumbles(x, W0, names, 2).length, 2);
+  assert.deepEqual(stumbles({}, W0, names, 5), [], 'ohne Daten nichts');
+});
+

@@ -23,10 +23,10 @@ use egui::accesskit::Role;
 use egui::vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use versekit_core::envvars::ENV_HOME;
 use versekit_core::flugbuch;
 use versekit_core::language::{Choice, set_thread_language};
 use versekit_core::logsource::LogSource;
-use versekit_core::envvars::ENV_HOME;
 use versekit_core::paths::ENV_INSTALL_DIR;
 use versekit_core::pypath::Flavor;
 use versekit_core::{location, mission_log, theme};
@@ -98,8 +98,6 @@ fn fill(paths: &Paths, root: &std::path::Path) {
     mission_log::save(paths, &[contract]);
 }
 
-type Value = versekit_core::jsonio::Value;
-
 fn harness(state: FlightState, width: f32) -> Harness<'static, FlightState> {
     let mut harness = Harness::builder()
         .with_size(vec2(width, 2400.0))
@@ -128,116 +126,206 @@ fn loaded(tag: &str, width: f32) -> (PathBuf, Paths, Harness<'static, FlightStat
     (root, paths, harness)
 }
 
+/// The page of made-up sessions, nothing read.
+fn of_sessions(sessions: Vec<Session>) -> Harness<'static, FlightState> {
+    set_thread_language(Choice::De);
+    theme::set_thread_current("krt");
+    let mut state = FlightState::sample();
+    state.view = Some(Arc::new(View::of(Book::of_sessions(sessions))));
+    harness(state, 1100.0)
+}
+
 fn labels(harness: &Harness<'static, FlightState>, part: &str) -> usize {
     harness.query_all_by_label_contains(part).count()
 }
 
+fn click_tab(harness: &mut Harness<'static, FlightState>, key: &str) {
+    harness.get_by_role_and_label(Role::Tab, &t(key)).click();
+    harness.run_steps(3);
+}
+
+/// What a screen reader says for the head of a session.
+fn head_name(brief: &Brief) -> String {
+    let when = formats::date_time(language::current(), brief.start as f64);
+    tf("s_flb_z_name", &[("when", Arg::from(when)), ("summary", Arg::from(brief_text(brief)))])
+}
+
+/// How many heads of sessions stand.
+fn heads(harness: &Harness<'static, FlightState>) -> usize {
+    let view = harness.state().view.clone().expect("loaded");
+    view.briefs.iter().filter(|brief| harness.query_by_role_and_label(Role::Button, &head_name(brief)).is_some()).count()
+}
+
+/// Clicks the head of the session that began at `start`.
+fn click_head(harness: &mut Harness<'static, FlightState>, start: i64) {
+    let view = harness.state().view.clone().expect("loaded");
+    let brief = view.briefs.iter().find(|b| b.start == start).expect("a session");
+    harness.get_by_role_and_label(Role::Button, &head_name(brief)).click();
+    harness.run_steps(3);
+}
+
 #[test]
-fn the_page_lists_the_sessions_newest_first_and_shows_the_timeline_of_the_newest() {
+fn the_page_shows_a_box_per_session_the_newest_open() {
     let (root, _, harness) = loaded("liste", 1100.0);
-    for title in ["Sitzungen", "Zusammenfassung", "Zeitstrahl", "Exportieren"] {
+    for title in ["Sitzungen", "Exportieren", "Alles", "Reisen", "Aufträge & Baupläne", "Gefahr"] {
         assert!(harness.query_by_label(title).is_some(), "{title}");
     }
     let state = harness.state();
     let view = state.view.clone().expect("loaded");
     assert_eq!(view.briefs.len(), 2);
     assert!(view.briefs[0].start > view.briefs[1].start, "the newest first");
-    assert_eq!(state.selected, Some(view.briefs[0].start), "the newest is chosen");
-    // The newest session has the contract and its blueprint; the older one has not.
+    assert_eq!(state.open, [view.briefs[0].start].into_iter().collect(), "only the newest is open");
+    assert_eq!(state.selected, Some(view.briefs[0].start), "the export takes the newest");
+    // The head of each box counts what happened; only the newest has the contract and its blueprint.
+    assert!(head_name(&view.briefs[0]).contains("1 Ort · Aufträge: 1 angenommen, 1 beendet · 1 Bauplan"), "the head of the newest");
+    assert!(!head_name(&view.briefs[1]).contains("Aufträge"), "the older one has no contract");
+    assert_eq!(heads(&harness), 2, "a head per session");
+    // The newest is open: its legs and below them what happened.
     assert!(labels(&harness, "Auftrag angenommen: Retake the Outpost") > 0);
     assert!(labels(&harness, "Bauplan erhalten: Arclight Helm") > 0);
     assert!(labels(&harness, "Quantensprung nach") > 0, "an own jump to the target");
+    assert!(labels(&harness, "Nyx Levski · ") > 0, "the stay at the place is a leg");
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
-fn a_click_on_a_session_shows_its_timeline() {
+fn a_click_on_the_head_opens_and_closes_a_session_and_the_export_takes_the_one_opened_last() {
     let (root, _, mut harness) = loaded("klick", 1100.0);
     let view = harness.state().view.clone().expect("loaded");
-    let older = view.briefs[1].start;
-    let when = formats::date_time(language::current(), older as f64);
-    harness.get_by_label_contains(&format!("Sitzung vom {when}")).click();
-    harness.run_steps(3);
-    assert_eq!(harness.state().selected, Some(older));
-    assert_eq!(labels(&harness, "Auftrag angenommen: Retake the Outpost"), 0, "the older session has no contract");
-    assert!(labels(&harness, "Quantensprung nach") > 0);
+    let (newest, older) = (view.briefs[0].start, view.briefs[1].start);
+    let jumps = labels(&harness, "Quantensprung nach");
+    click_head(&mut harness, older);
+    assert!(harness.state().open.contains(&older) && harness.state().open.contains(&newest), "both open");
+    assert_eq!(harness.state().selected, Some(older), "the export takes the one opened last");
+    assert!(labels(&harness, "Quantensprung nach") > jumps, "the jump of the older one shows too");
+    click_head(&mut harness, newest);
+    assert!(!harness.state().open.contains(&newest), "closed again");
+    assert_eq!(labels(&harness, "Auftrag angenommen: Retake the Outpost"), 0, "the closed box shows only its head");
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
-fn a_switch_hides_a_kind_and_the_search_narrows_the_lines() {
-    let (root, _, mut harness) = loaded("schalter", 1100.0);
-    assert!(labels(&harness, "Angekommen: Nyx Levski") > 0, "the place by its learned name");
-    harness.get_by_role_and_label(Role::CheckBox, "Ortswechsel").click();
+fn the_views_choose_the_lines_and_are_kept() {
+    let (root, paths, mut harness) = loaded("ansichten", 1100.0);
+    assert_eq!(harness.state().lens, Lens::All, "everything from the start");
+    click_tab(&mut harness, "s_flb_l_gefahr");
+    assert_eq!(labels(&harness, "Auftrag angenommen"), 0, "no contract under danger");
+    assert_eq!(labels(&harness, "Quantensprung nach"), 0, "no jump under danger");
+    assert!(labels(&harness, &t("s_flb_a_leer")) > 0, "the open session says that it has nothing of the view");
+    click_tab(&mut harness, "s_flb_l_auftraege");
+    assert!(labels(&harness, "Auftrag angenommen: Retake the Outpost") > 0);
+    assert!(labels(&harness, "Bauplan erhalten: Arclight Helm") > 0);
+    assert_eq!(labels(&harness, "Quantensprung nach"), 0, "no jump under contracts");
+    assert!(labels(&harness, "Nyx Levski · ") > 0, "the contract stands under the leg it happened in");
+    click_tab(&mut harness, "s_flb_l_reisen");
+    assert!(labels(&harness, "Quantensprung nach") > 0);
+    assert_eq!(labels(&harness, "Auftrag angenommen"), 0, "no contract under travel");
+    // Kept in the settings: the page opened anew starts with it.
+    assert_eq!(paths.setting(SETTING_VIEW).as_deref(), Some("reisen"));
+    assert_eq!(FlightState::of(&paths).lens, Lens::Travel, "a new page reads it");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_switch_only_the_places_of_before_opens_the_travels() {
+    let (root, paths) = world("alt-orte");
+    assert_eq!(FlightState::of(&paths).lens, Lens::All);
+    paths.set_setting(SETTING_ONLY_PLACES, Value::Bool(true));
+    assert_eq!(FlightState::of(&paths).lens, Lens::Travel, "the old switch was on");
+    paths.set_setting(SETTING_VIEW, Value::str("gefahr"));
+    assert_eq!(FlightState::of(&paths).lens, Lens::Danger, "a view kept wins");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_technical_lines_stand_only_on_request_and_the_switch_is_kept() {
+    let (root, paths, mut harness) = loaded("technik", 1100.0);
+    assert!(!harness.state().technical, "off from the start");
+    assert_eq!(labels(&harness, "Shard gewechselt"), 0, "the shard is technical");
+    harness.get_by_role_and_label(Role::CheckBox, &t("s_flb_technik")).click();
     harness.run_steps(3);
-    assert_eq!(labels(&harness, "Angekommen: Nyx Levski"), 0, "the switch hides the arrivals");
-    assert!(labels(&harness, "Quantensprung nach") > 0, "the others stay");
-    harness.get_by_role_and_label(Role::CheckBox, "Ortswechsel").click();
-    harness.run_steps(3);
+    assert!(labels(&harness, "Shard gewechselt") > 0, "on request");
+    assert!(paths.setting_bool(SETTING_TECHNICAL, false), "in the settings");
+    assert!(FlightState::of(&paths).technical, "a new page reads it");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn every_on_the_way_one_after_the_other_is_one_line_from_place_to_place() {
+    let at = SAMPLE_START;
+    let place = |seconds: i64, number: &str| Event {
+        at: at + seconds,
+        kind: Kind::Place,
+        data: Data { place: Some(number.to_string()), ..Data::default() },
+    };
+    let jump = |seconds: i64| Event { at: at + seconds, kind: Kind::Jump, data: Data::default() };
+    let events = vec![
+        place(100, "1"),
+        place(200, "0"),
+        place(300, "0"),
+        jump(350),
+        place(400, "0"),
+        jump(450),
+        place(500, "0"),
+        place(600, "2"),
+    ];
+    let mut harness = of_sessions(vec![Session { start: at, end: at + 1800, account: String::new(), events }]);
+    assert_eq!(labels(&harness, "Unterwegs"), 0, "no line of its own for the way");
+    let view = harness.state().view.clone().expect("loaded");
+    let filtered = harness.state_mut().filtered(&view, at, Lang::De).expect("worked out");
+    let shown: Vec<(bool, &str)> = filtered
+        .entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Leg { text, .. } => (true, text.as_str()),
+            Entry::Line { text, .. } => (false, text.as_str()),
+        })
+        .collect();
+    assert_eq!(shown.len(), 5, "three legs and the two jumps: {shown:?}");
+    assert!(shown[0].0 && shown[1].0 && shown[4].0, "{shown:?}");
+    assert!(shown[1].1.contains(" → ") && shown[1].1.contains("2 eigene Sprünge"), "one leg from place to place: {shown:?}");
+    assert_eq!((shown[2], shown[3]), ((false, "Quantensprung"), (false, "Quantensprung")), "each jump below the way");
+}
+
+#[test]
+fn the_search_keeps_the_sessions_and_lines_that_hold_the_word() {
+    let (root, _, mut harness) = loaded("suche", 1100.0);
     harness.state_mut().search = "retake".to_string();
     harness.run_steps(3);
+    assert_eq!(heads(&harness), 1, "only the session with the contract");
     assert!(labels(&harness, "Auftrag angenommen: Retake the Outpost") > 0);
     assert_eq!(labels(&harness, "Quantensprung nach"), 0, "the search finds only what holds the word");
+    harness.state_mut().search = "levski".to_string();
+    harness.run_steps(3);
+    assert!(labels(&harness, "Quantensprung nach") > 0, "a leg that holds the word keeps its lines");
     harness.state_mut().search = "gibt es nicht".to_string();
     harness.run_steps(3);
     assert!(harness.query_by_label(&t("s_flb_kein_treffer")).is_some());
+    assert_eq!(heads(&harness), 0);
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
-fn only_the_places_visited_hides_the_way_says_the_earlier_visit_and_is_kept() {
-    let (root, paths, mut harness) = loaded("nur-orte", 1100.0);
-    assert!(!harness.state().only_places, "off from the start");
-    harness.get_by_role_and_label(Role::CheckBox, "Nur besuchte Orte").click();
+fn many_sessions_stand_in_pages() {
+    let sessions: Vec<Session> = (0..45)
+        .map(|n| {
+            let start = SAMPLE_START + n * 86_400;
+            Session { start, end: start + 600, account: String::new(), events: vec![Event { at: start, kind: Kind::Start, data: Data::default() }] }
+        })
+        .collect();
+    let mut harness = of_sessions(sessions);
+    assert_eq!(heads(&harness), SESSIONS_AT_ONCE);
+    let more = tf("s_flb_z_mehr", &[("n", Arg::from(SESSIONS_AT_ONCE as i64))]);
+    harness.get_by_role_and_label(Role::Button, &more).click();
     harness.run_steps(3);
-    assert!(harness.state().only_places);
-    assert!(labels(&harness, "Nyx Levski · bis ") > 0, "one line for the place with its departure");
-    assert_eq!(labels(&harness, "Quantensprung nach"), 0, "no jump");
-    assert_eq!(labels(&harness, "Auftrag angenommen"), 0, "no contract");
-    assert_eq!(labels(&harness, "Shard gewechselt"), 0, "no shard");
-    assert!(
-        harness.query_by_role_and_label(Role::CheckBox, &topic_name(Topic::Jump)).is_none(),
-        "the switches of the kinds have nothing to choose and stay out of sight"
-    );
-    harness.state_mut().search = "gibt es nicht".to_string();
+    assert_eq!(heads(&harness), 2 * SESSIONS_AT_ONCE);
+    // The button now stands below the window of the test: it names the rest, the next page is turned by hand.
+    let rest = tf("s_flb_z_mehr", &[("n", Arg::from(5_i64))]);
+    assert!(harness.query_by_role_and_label(Role::Button, &rest).is_some(), "the button names the five left");
+    harness.state_mut().showing += SESSIONS_AT_ONCE;
     harness.run_steps(3);
-    assert_eq!(labels(&harness, &t("s_flb_orte_kein_treffer")), 2, "no place matches, in the timeline and the export");
-    assert_eq!(labels(&harness, &t("s_flb_kein_treffer")), 0, "no word of the kinds, they are out of sight");
-    harness.state_mut().search.clear();
-    harness.run_steps(3);
-    let view = harness.state().view.clone().expect("loaded");
-    let first_visit = view.book.visits(&view.book.sessions[0])[0].from;
-    let earlier = formats::date_time(Lang::De, first_visit as f64);
-    assert!(labels(&harness, &format!("schon besucht am {earlier}")) > 0, "the visit of the day before");
-    // The export follows: one arrival per place.
-    let lines = harness.state().shown.as_ref().map(|shown| shown.lines.clone()).unwrap_or_default();
-    assert_eq!(lines.iter().map(|line| line.what).collect::<Vec<_>>(), [What::Arrived]);
-    // Kept in the settings: the page opened anew starts with it.
-    assert!(paths.setting_bool(SETTING_ONLY_PLACES, false), "in the settings");
-    assert!(FlightState::of(&paths).only_places, "a new page reads it");
-    harness.get_by_role_and_label(Role::CheckBox, "Nur besuchte Orte").click();
-    harness.run_steps(3);
-    assert!(!paths.setting_bool(SETTING_ONLY_PLACES, true), "off again in the settings");
-    assert!(labels(&harness, "Quantensprung nach") > 0, "the events are back");
-    let _ = std::fs::remove_dir_all(root);
-}
-
-#[test]
-fn a_session_without_a_place_says_so_with_only_the_places() {
-    set_thread_language(Choice::De);
-    theme::set_thread_current("krt");
-    let mut state = FlightState::sample();
-    state.only_places = true;
-    let sample = harness(state, 1100.0);
-    assert!(labels(&sample, " · bis ") > 0, "the sample has places");
-    let at = SAMPLE_START;
-    let away = Event { at: at + 10, kind: Kind::Place, data: Data { place: Some("0".into()), ..Data::default() } };
-    let session = Session { start: at, end: at + 600, account: String::new(), events: vec![away] };
-    let mut state = FlightState::sample();
-    state.view = Some(Arc::new(View::of(Book::of_sessions(vec![session]))));
-    state.only_places = true;
-    let empty = harness(state, 1100.0);
-    assert_eq!(labels(&empty, &t("s_flb_orte_leer")), 2, "the empty list and the export say why");
+    assert_eq!(heads(&harness), 45);
+    assert_eq!(labels(&harness, "ältere Sitzungen zeigen"), 0, "no button when all stand");
 }
 
 #[test]
@@ -293,7 +381,9 @@ fn only_destroyed_by_shows_the_deaths_with_a_killer_and_a_player_is_a_link_to_th
 
 #[test]
 fn the_shard_stands_in_no_line_and_covered_in_the_hover_of_streamer_mode() {
-    let (root, _, harness) = loaded("shard", 1100.0);
+    let (root, _, mut harness) = loaded("shard", 1100.0);
+    harness.state_mut().technical = true;
+    harness.run_steps(3);
     assert!(labels(&harness, "Shard gewechselt") > 0, "the line says only that it changed");
     for part in ["12881860", "pub_euw1b", "35.241", "64388", "5629"] {
         assert_eq!(labels(&harness, part), 0, "{part} is on no line");
@@ -320,7 +410,8 @@ fn an_empty_folder_says_so_and_the_sample_page_reads_nothing() {
     harness.state_mut().wait();
     harness.run_steps(3);
     assert!(harness.query_by_label_contains("Noch keine Sitzung").is_some());
-    assert!(harness.query_by_label("Zeitstrahl").is_none(), "no timeline without a session");
+    assert!(harness.query_by_label("Exportieren").is_none(), "no export without a session");
+    assert!(harness.query_by_role(Role::Tab).is_none(), "no views without a session");
     let sample = harness_for_sample();
     assert!(sample.state().is_sample());
     assert!(sample.query_all_by_label_contains("Quantensprung nach").count() > 0, "made-up lines");
@@ -333,7 +424,7 @@ fn harness_for_sample() -> Harness<'static, FlightState> {
 }
 
 #[test]
-fn the_export_copies_saves_and_keeps_out_what_is_not_the_whitelist() {
+fn the_export_has_the_legs_copies_saves_and_keeps_out_what_is_not_the_whitelist() {
     let (root, _, mut harness) = loaded("export", 1100.0);
     for name in ["In die Zwischenablage kopieren", "Als Text speichern", "Als JSON speichern"] {
         assert!(harness.query_by_role_and_label(Role::Button, name).is_some(), "{name}");
@@ -355,6 +446,14 @@ fn the_export_copies_saves_and_keeps_out_what_is_not_the_whitelist() {
     let text = std::fs::read_to_string(&text_file).unwrap();
     let json = std::fs::read_to_string(&json_file).unwrap();
     assert!(text.contains("Quantensprung nach") && text.contains("Retake the Outpost"), "{text}");
+    // The same order as the page: the leg at Levski, below it its events.
+    let lines: Vec<&str> = text.lines().collect();
+    let stay = lines
+        .iter()
+        .position(|l| !l.starts_with(' ') && l.contains("  Nyx Levski"))
+        .unwrap_or_else(|| panic!("the leg: {text}"));
+    assert!(lines[stay + 1].starts_with("    ") && lines[stay + 1].contains("Ziel gewählt"), "{text}");
+    assert!(json.contains("\"legs\"") && json.contains("\"type\": \"stay\""), "{json}");
     assert!(json.contains("\"type\": \"jump\"") && json.contains("\"title\": \"Retake the Outpost\""), "{json}");
     for secret in ["12881860", "pub_euw1b", "35.241", "64388", "5629", "Xharig"] {
         assert!(!text.contains(secret) && !json.contains(secret), "{secret} in the export");
@@ -370,13 +469,14 @@ fn the_export_copies_saves_and_keeps_out_what_is_not_the_whitelist() {
 }
 
 #[test]
-fn the_switches_the_search_and_the_buttons_have_a_name_and_a_hover() {
+fn the_views_the_switch_the_search_and_the_heads_have_a_name() {
     let (root, _, harness) = loaded("namen", 1100.0);
-    for topic in Topic::ALL {
-        let name = topic_name(topic);
-        assert!(harness.query_by_role_and_label(Role::CheckBox, &name).is_some(), "switch {name}");
+    for key in ["s_flb_l_alles", "s_flb_l_reisen", "s_flb_l_auftraege", "s_flb_l_gefahr"] {
+        assert!(harness.query_by_role_and_label(Role::Tab, &t(key)).is_some(), "tab {key}");
     }
+    assert!(harness.query_by_role_and_label(Role::CheckBox, &t("s_flb_technik")).is_some());
     assert!(harness.query_by_role(Role::TextInput).is_some(), "the search field");
+    assert_eq!(heads(&harness), 2, "each head is a button with what happened in its name");
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -419,22 +519,14 @@ fn the_page_fits_at_every_width_in_both_languages() {
 
 #[test]
 fn a_long_session_draws_only_the_lines_in_view() {
-    set_thread_language(Choice::De);
-    theme::set_thread_current("krt");
-    let at = 1_790_848_800;
+    let at = SAMPLE_START;
+    // Two places by turns: every change is a leg of its own.
     let events = (0..4000)
-        .map(|n| Event {
-            at: at + n,
-            kind: Kind::Place,
-            data: Data { place: Some((n % 2).to_string()), ..Data::default() },
-        })
+        .map(|n| Event { at: at + n, kind: Kind::Place, data: Data { place: Some((1 + n % 2).to_string()), ..Data::default() } })
         .collect();
-    let session = Session { start: at, end: at + 4000, account: String::new(), events };
-    let mut state = FlightState::sample();
-    state.view = Some(Arc::new(View::of(Book::of_sessions(vec![session]))));
-    let harness = harness(state, 1100.0);
-    let drawn = harness.query_all_by_label_contains("Angekommen:").count();
-    assert!(drawn > 0 && drawn < 200, "{drawn} lines drawn of 2000");
+    let harness = of_sessions(vec![Session { start: at, end: at + 4000, account: String::new(), events }]);
+    let drawn = harness.query_all_by_label_contains(&t("s_uv_ort_unbekannt")).count();
+    assert!(drawn > 0 && drawn < 200, "{drawn} legs drawn of 4000");
 }
 
 /// The game is closed: the last session still lies in the `Game.log`, the one before it in `logbackups`.
@@ -485,13 +577,8 @@ fn drawn_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, usize, boo
     out
 }
 
-/// The page on files with a long contract and a long place name, drawn at `width`.
-fn draw_long(width: f32, language: Choice, tag: &str) -> (Vec<(String, usize, bool)>, f32) {
-    draw_long_with(width, language, tag, false)
-}
-
-/// [`draw_long`] with "only the places visited" on or off.
-fn draw_long_with(width: f32, language: Choice, tag: &str, only_places: bool) -> (Vec<(String, usize, bool)>, f32) {
+/// The page on files with a long contract and a long place name, drawn at `width` in the view `lens`.
+fn draw_long(width: f32, language: Choice, tag: &str, lens: Lens) -> (Vec<(String, usize, bool)>, f32) {
     set_thread_language(language);
     theme::set_thread_current("krt");
     let (root, paths) = world(tag);
@@ -506,7 +593,7 @@ fn draw_long_with(width: f32, language: Choice, tag: &str, only_places: bool) ->
     ];
     mission_log::save(&paths, &[contract]);
     let mut state = FlightState::of(&paths);
-    state.only_places = only_places;
+    state.lens = lens;
     let ctx = egui::Context::default();
     crate::install(&ctx);
     let scheme = theme::current();
@@ -534,7 +621,7 @@ fn draw_long_with(width: f32, language: Choice, tag: &str, only_places: bool) ->
 fn long_lines_wrap_and_nothing_is_cut_at_any_width_in_both_languages() {
     for language in [Choice::De, Choice::En] {
         for width in [380.0, 520.0, 900.0] {
-            let (texts, overflow) = draw_long(width, language, "lang");
+            let (texts, overflow) = draw_long(width, language, "lang", Lens::All);
             assert!(overflow <= 0.5, "{language:?} at {width}: {overflow}");
             let cut: Vec<&str> = texts.iter().filter(|(_, _, elided)| *elided).map(|(text, ..)| text.as_str()).collect();
             assert!(cut.is_empty(), "{language:?} at {width}: shortened {cut:?}");
@@ -544,7 +631,7 @@ fn long_lines_wrap_and_nothing_is_cut_at_any_width_in_both_languages() {
             }
         }
         // At the narrow width the long contract needs more than one row.
-        let (texts, _) = draw_long(380.0, language, "lang-schmal");
+        let (texts, _) = draw_long(380.0, language, "lang-schmal", Lens::All);
         let rows = texts.iter().find(|(text, ..)| text.contains(LONG_CONTRACT)).map(|(_, rows, _)| *rows);
         assert!(rows.is_some_and(|rows| rows > 1), "{language:?}: {rows:?}");
     }
@@ -552,22 +639,22 @@ fn long_lines_wrap_and_nothing_is_cut_at_any_width_in_both_languages() {
 }
 
 #[test]
-fn the_lines_of_the_places_wrap_and_nothing_is_cut_at_any_width_in_both_languages() {
+fn the_legs_of_the_travels_wrap_and_nothing_is_cut_at_any_width_in_both_languages() {
     for language in [Choice::De, Choice::En] {
         for width in [360.0, 380.0, 520.0, 900.0] {
-            let (texts, overflow) = draw_long_with(width, language, "orte-breit", true);
+            let (texts, overflow) = draw_long(width, language, "reisen-breit", Lens::Travel);
             assert!(overflow <= 0.5, "{language:?} at {width}: {overflow}");
             let cut: Vec<&str> = texts.iter().filter(|(_, _, elided)| *elided).map(|(text, ..)| text.as_str()).collect();
             assert!(cut.is_empty(), "{language:?} at {width}: shortened {cut:?}");
             assert!(texts.iter().any(|(text, ..)| text.contains(LONG_PLACE)), "{language:?} at {width}: the place whole");
-            assert!(!texts.iter().any(|(text, ..)| text.contains(LONG_CONTRACT)), "{language:?} at {width}: no contract line");
+            assert!(!texts.iter().any(|(text, ..)| text.contains(LONG_CONTRACT)), "{language:?} at {width}: no contract line under travel");
         }
     }
     set_thread_language(Choice::Auto);
 }
 
 #[test]
-fn the_rows_of_the_timeline_are_as_tall_as_their_text() {
+fn the_rows_of_a_session_are_as_tall_as_their_text() {
     set_thread_language(Choice::De);
     theme::set_thread_current("krt");
     let ctx = egui::Context::default();
@@ -602,25 +689,24 @@ fn the_hover_of_a_line_holds_the_whole_sentence() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A death is a death: no word of a guess, in the head, the line or the export.
 #[test]
-fn the_words_say_what_they_count() {
-    for (lang, found, deaths, one, many) in [
-        (Lang::De, "Erhaltene Baupläne", "Todesfälle (vermutet)", "1 Todesfall (vermutet)", "3 Todesfälle (vermutet)"),
-        (Lang::En, "Blueprints received", "Deaths (presumed)", "1 death (presumed)", "3 deaths (presumed)"),
-    ] {
+fn the_words_say_what_they_count_and_a_death_is_no_guess() {
+    for (lang, one, many, line) in [(Lang::De, "1 Tod", "3 Tode", "Tod"), (Lang::En, "1 death", "3 deaths", "Death")] {
         let said = |key: &str| language::t_in(lang, key);
-        assert_eq!(said("s_flb_k_funde"), found);
-        assert_eq!(said("s_flb_t_find"), found, "the switch and the figure say the same");
-        assert_eq!(said("s_flb_k_tode"), deaths);
-        assert_eq!(said("s_flb_t_death"), deaths, "the switch and the figure say the same");
         assert_eq!(said("s_flb_z_tod_eins"), one);
         assert_eq!(language::tf_in(lang, "s_flb_z_tod", &[("n", Arg::from(3_i64))]), many);
+        assert_eq!(said("s_flb_e_tod"), line);
+        for key in ["s_flb_z_tod_eins", "s_flb_z_tod", "s_flb_e_tod"] {
+            let text = said(key).to_lowercase();
+            assert!(!text.contains("vermut") && !text.contains("presum"), "{key}: {text}");
+        }
     }
 }
 
-/// A foreign ship arriving is no jump of the player, in the summary and in the list.
+/// A foreign ship arriving is no jump of the player, in the head and in the lines.
 #[test]
-fn the_jumps_of_the_summary_are_the_own_ones_only() {
+fn the_jumps_of_a_session_are_the_own_ones_only() {
     set_thread_language(Choice::De);
     theme::set_thread_current("krt");
     let (root, paths) = world("fremd");
@@ -639,7 +725,7 @@ fn the_jumps_of_the_summary_are_the_own_ones_only() {
     harness.run_steps(3);
     let view = harness.state().view.clone().expect("loaded");
     assert_eq!(view.briefs[0].summary.jumps, 1, "the own jump only");
-    assert!(harness.query_all_by_label("Eigene Sprünge").count() >= 2, "the figure and the switch say that they are the own ones");
+    assert!(labels(&harness, "1 eigener Sprung") >= 2, "the head and the leg say that it is the own one");
     let session = &view.book.sessions[0];
     let jump_rows = view.book.rows(session).iter().filter(|row| row.topic() == Topic::Jump).count();
     assert_eq!(jump_rows, 1, "one line of a jump");

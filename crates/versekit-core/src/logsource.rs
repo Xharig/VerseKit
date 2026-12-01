@@ -258,6 +258,90 @@ fn same_handle(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 
+/// Handle and account number of every log remembered in [`ACCOUNTS_FILE`], in the order of the file. Reads only
+/// that file, never a log.
+pub fn remembered_identities(paths: &Paths) -> Vec<Identity> {
+    match jsonio::read_json(&paths.app_file(ACCOUNTS_FILE)) {
+        Ok(Value::Object(logs)) => logs
+            .iter()
+            .filter_map(|(_, entry)| match entry {
+                Value::Array(parts) => Some(Identity {
+                    handle: parts.get(2).and_then(Value::as_str).map(str::to_string),
+                    id: parts.get(3).and_then(Value::as_str).map(str::to_string),
+                }),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The account number the remembered logs give a handle, the first one found.
+pub fn remembered_id(remembered: &[Identity], handle: &str) -> Option<String> {
+    remembered
+        .iter()
+        .find(|i| i.id.is_some() && i.handle.as_deref().is_some_and(|h| same_handle(h, handle)))
+        .and_then(|i| i.id.clone())
+}
+
+/// The handles that count as the own account where only a handle is kept (the sessions of the statistics): the own
+/// handle and every handle the remembered logs ([`ACCOUNTS_FILE`]) show under the same account number, so the
+/// sessions under an earlier handle of a renamed account count too. Without an own handle, or with
+/// [`ALL_ACCOUNTS`], everything counts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnHandles {
+    /// Empty where everything counts.
+    handles: Vec<String>,
+}
+
+impl OwnHandles {
+    /// The handle alone, without the handles of the same number.
+    pub fn just(own: Option<&str>) -> OwnHandles {
+        let own = own.map(py_strip).filter(|o| !o.is_empty() && *o != ALL_ACCOUNTS);
+        OwnHandles { handles: own.map(|o| vec![o.to_string()]).unwrap_or_default() }
+    }
+
+    /// The handle `own` and the handles of its account number. The numbers are those the remembered logs give
+    /// the handle, and the number of the settings where `own` is the handle of the settings. Reads only the data
+    /// folder, never a log.
+    pub fn of(paths: &Paths, own: Option<&str>) -> OwnHandles {
+        let mut found = OwnHandles::just(own);
+        let Some(handle) = found.handles.first().cloned() else { return found };
+        let remembered = remembered_identities(paths);
+        let mut ids: Vec<String> = remembered
+            .iter()
+            .filter(|i| i.handle.as_deref().is_some_and(|h| same_handle(h, &handle)))
+            .filter_map(|i| i.id.clone())
+            .collect();
+        let settings_handle = paths.setting(ACCOUNT_SETTING).map(|h| py_strip(&h).to_string());
+        if settings_handle.is_some_and(|h| same_handle(&h, &handle))
+            && let Some(id) = paths.setting(ACCOUNT_ID_SETTING).filter(|id| !id.is_empty())
+        {
+            ids.push(id);
+        }
+        for identity in &remembered {
+            if let (Some(theirs), Some(id)) = (&identity.handle, &identity.id)
+                && !theirs.is_empty()
+                && ids.contains(id)
+                && !found.handles.iter().any(|h| same_handle(h, theirs))
+            {
+                found.handles.push(theirs.clone());
+            }
+        }
+        found
+    }
+
+    /// Does a session of this handle count? One without a handle does (unknown counts, as in [`counts_for`]).
+    pub fn counts(&self, account: Option<&str>) -> bool {
+        let account = account.map(py_strip).filter(|a| !a.is_empty());
+        match account {
+            None => true,
+            Some(_) if self.handles.is_empty() => true,
+            Some(account) => self.handles.iter().any(|h| same_handle(h, account)),
+        }
+    }
+}
+
 // ------------------------------------------------------------ blueprints of other accounts
 
 /// What the logs of other accounts held and did not count. No handle, no number: only how many blueprints
@@ -1287,6 +1371,9 @@ impl<'s, 'p> LogTail<'s, 'p> {
         self.state.set_active(&path, self.offset, &*self.src.clock);
         self.state.save();
         let text = decode_ignore(&chunk[..cut]);
+        if !text.is_empty() {
+            crate::usage::count_setup("spiel_gelesen");
+        }
         if let Some(contracts) = &mut self.contracts {
             self.last_text.clone_from(&text);
             contracts.scan(&text);

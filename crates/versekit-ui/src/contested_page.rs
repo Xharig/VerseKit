@@ -57,8 +57,54 @@ struct Entry {
     timer: SelfTimer,
 }
 
+/// The tabs of the page: the clock of the hangar (with its start and the overlay), the self timers, the maps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Hangar,
+    Timers,
+    Maps,
+}
+
+impl Tab {
+    /// Every tab in its order: the word the setting keeps and the name of the tab.
+    pub const ALL: [(Tab, &'static str, &'static str); 3] = [
+        (Tab::Hangar, "hangar", "s_cz_reiter_hangar"),
+        (Tab::Timers, "timer", "s_cz_timer"),
+        (Tab::Maps, "karten", "s_cz_karten"),
+    ];
+
+    /// The tab that shows the text `found` of the menu filter, when one of the timers or the maps does.
+    pub fn showing(found: &str) -> Option<Tab> {
+        let names = |keys: &[&str]| keys.iter().any(|key| t(key) == found);
+        if names(&["s_cz_timer", "s_cz_timer_lead", "s_cz_start", "s_cz_stopp", "s_cz_zurueck", "s_cz_fertig"]) {
+            Some(Tab::Timers)
+        } else if names(&["s_cz_karten", "s_cz_karten_lead", "s_cz_karte_von"]) {
+            Some(Tab::Maps)
+        } else if names(&[
+            "s_cz_reiter_hangar",
+            "s_cz_hangar",
+            "s_cz_naechste",
+            "s_cz_start_kopf",
+            "s_cz_hand_kopf",
+            "s_cz_hand_auf",
+            "s_cz_hand_reset",
+            "s_cz_fortgeschritten",
+            "s_cz_overlay_kopf",
+            "s_cz_overlay",
+            "s_cz_overlay_h",
+        ]) {
+            Some(Tab::Hangar)
+        } else {
+            None
+        }
+    }
+}
+
 /// What the page keeps: the start of the cycle, the fetch of it, the typed start and the self timers.
 pub struct ContestedState {
+    /// The tab that stands open (the window keeps it in a setting).
+    pub tab: Tab,
     /// Where the start is kept; without it (the preview) it lives in the window only.
     paths: Option<Paths>,
     /// The way to the page that publishes the start; none in the preview and in tests.
@@ -199,6 +245,7 @@ impl ContestedState {
             }
         }
         ContestedState {
+            tab: Tab::Hangar,
             paths,
             net,
             kept,
@@ -364,18 +411,26 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut ContestedState) {
     state.tick(ui.ctx());
     // The clocks tick on the second.
     ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(1.02 - now.fract()));
-    ui.add(egui::Label::new(sub(scheme, t("s_cz_lead"))).wrap());
-    ui.add_space(6.0);
-    hangar_card(ui, scheme, state, now);
-    ui.add_space(GAP);
-    start_card(ui, scheme, state);
-    ui.add_space(GAP);
-    widgets::card(ui, scheme, |ui| {
-        widgets::card_title(ui, scheme, &t("s_cz_overlay_kopf"));
-        widgets::switch_row_help(ui, scheme, &t("s_cz_overlay"), &t("s_cz_overlay_h"), &mut state.overlay);
-    });
-    ui.add_space(GAP);
-    // The self timers: one card, each group of them under its name.
+    match state.tab {
+        Tab::Hangar => {
+            ui.add(egui::Label::new(sub(scheme, t("s_cz_lead"))).wrap());
+            ui.add_space(6.0);
+            hangar_card(ui, scheme, state, now);
+            ui.add_space(GAP);
+            start_card(ui, scheme, state);
+            ui.add_space(GAP);
+            widgets::card(ui, scheme, |ui| {
+                widgets::card_title(ui, scheme, &t("s_cz_overlay_kopf"));
+                widgets::switch_row_help(ui, scheme, &t("s_cz_overlay"), &t("s_cz_overlay_h"), &mut state.overlay);
+            });
+        }
+        Tab::Timers => timers_card(ui, scheme, state, now),
+        Tab::Maps => maps_section(ui, scheme, state),
+    }
+}
+
+/// The self timers: one card, each group of them under its name.
+fn timers_card(ui: &mut Ui, scheme: &Scheme, state: &mut ContestedState, now: f64) {
     widgets::card(ui, scheme, |ui| {
         widgets::card_title(ui, scheme, &t("s_cz_timer"));
         ui.add(egui::Label::new(sub(scheme, t("s_cz_timer_lead"))).wrap());
@@ -408,8 +463,6 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut ContestedState) {
             });
         }
     });
-    ui.add_space(GAP);
-    maps_section(ui, scheme, state);
 }
 
 /// One map built into the program: its tab, the file and who made it.
@@ -983,7 +1036,7 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                over = layout::page(ui, scheme, "contested-test", |ui| show_page(ui, scheme, state)).overflow;
+                over = layout::page(ui, scheme, "contested-test", |ui| every_tab(ui, scheme, state)).overflow;
             });
             output.textures_delta.clear();
             shown = texts(&output.shapes);
@@ -1371,6 +1424,17 @@ mod tests {
         assert_eq!(constrain_view(Rect::NOTHING, frame, PICTURE), whole);
     }
 
+    /// The whole page: its tabs one below the other, as if each stood open; the tab chosen stays.
+    fn every_tab(ui: &mut Ui, scheme: &Scheme, state: &mut ContestedState) {
+        let kept = state.tab;
+        for (tab, ..) in Tab::ALL {
+            state.tab = tab;
+            show_page(ui, scheme, state);
+            ui.add_space(GAP);
+        }
+        state.tab = kept;
+    }
+
     fn drive(ctx: &egui::Context, state: &mut ContestedState, events: Vec<egui::Event>) {
         drive_in(ctx, state, events, 4000.0);
     }
@@ -1384,7 +1448,7 @@ mod tests {
             ..Default::default()
         };
         let mut output = ctx.run_ui(input, |ui| {
-            layout::page(ui, scheme, "contested-map-test", |ui| show_page(ui, scheme, state));
+            layout::page(ui, scheme, "contested-map-test", |ui| every_tab(ui, scheme, state));
         });
         output.textures_delta.clear();
     }

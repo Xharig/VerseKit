@@ -25,7 +25,7 @@
 
 use std::sync::Arc;
 
-use super::{Measure, ScannedItem, UnitError, UnitStock};
+use super::{Measure, NoRightWhy, ScannedItem, UnitError, UnitStock};
 use crate::basetool::connection::{Clock, Connection, system_clock};
 use crate::basetool::orgstock::{
     self, Entry, Lot, OrgStock, OrgStockData, PIECE, Resolved, SCU, op_book_in, op_book_out,
@@ -125,7 +125,7 @@ pub fn plan(
     force: bool,
 ) -> Result<Plan, UnitError> {
     if !data.can_write(unit_id) {
-        return Err(UnitError::NoRight);
+        return Err(UnitError::NoRight(NoRightWhy::NotWritable(unit_id.to_string())));
     }
     let (lots, total) = lots_at(data, unit_id, item, place);
     let before = (!lots.is_empty()).then_some(total);
@@ -137,7 +137,7 @@ pub fn plan(
     }
     if delta > 0.0 {
         if own_ref.is_empty() {
-            return Err(UnitError::NoRight);
+            return Err(UnitError::NoRight(NoRightWhy::NotInRoster));
         }
         let bt = match lots.iter().map(|l| l.material_bt.clone()).find(|bt| !bt.is_empty()) {
             Some(bt) => bt,
@@ -163,7 +163,7 @@ pub fn plan(
     // Less: out of the entries, the player's own first. Without the entries of a lot the amounts are not known.
     let mut entries: Vec<&Entry> = Vec::new();
     for lot in &lots {
-        entries.extend(lot.entries.as_ref().ok_or(UnitError::NoRight)?.iter());
+        entries.extend(lot.entries.as_ref().ok_or(UnitError::NoRight(NoRightWhy::NoEntries))?.iter());
     }
     entries.sort_by_key(|e| e.holder_ref != own_ref);
     let mut left = -delta;
@@ -250,11 +250,26 @@ impl OrgLink {
         Some(OrgLink::new(conn, own_account, paths))
     }
 
-    fn may_write(&self) -> bool {
+    /// Whether the settings let the program write at the Basetool and it is linked there; asks nothing.
+    fn may_try(&self) -> Result<(), UnitError> {
+        if !self.paths.setting_bool(SETTING_ORGSTOCK_WRITE, false) {
+            return Err(UnitError::NoRight(NoRightWhy::SwitchedOff));
+        }
+        if !self.conn.connected() {
+            return Err(UnitError::NoRight(NoRightWhy::NotConnected));
+        }
+        Ok(())
+    }
+
+    /// Whether the Basetool granted the right to write. ⚠ Known only once the connection has fetched a token: a
+    /// connection made for one scan (the overlay makes one at every press) knows no rights before its first request.
+    fn granted_write(&self) -> Result<(), UnitError> {
         let granted = self.conn.granted();
-        self.paths.setting_bool(SETTING_ORGSTOCK_WRITE, false)
-            && self.conn.connected()
-            && SCOPES_ORGSTOCK_WRITE.iter().all(|s| granted.iter().any(|g| g == s))
+        if SCOPES_ORGSTOCK_WRITE.iter().all(|s| granted.iter().any(|g| g == s)) {
+            Ok(())
+        } else {
+            Err(UnitError::NoRight(NoRightWhy::NotGranted(granted)))
+        }
     }
 
     fn fetch(&self) -> Result<Arc<OrgStockData>, UnitError> {
@@ -279,11 +294,11 @@ impl UnitStock for OrgLink {
         amount: Option<f64>,
         force: bool,
     ) -> Result<Option<f64>, UnitError> {
-        if !self.may_write() {
-            return Err(UnitError::NoRight);
-        }
+        self.may_try()?;
+        // The fetch fetches a token where the connection has none yet; the rights come with it.
         let data = self.fetch()?;
-        let unit_id = self.unit_of(&data).ok_or(UnitError::NoRight)?;
+        self.granted_write()?;
+        let unit_id = self.unit_of(&data).ok_or(UnitError::NoRight(NoRightWhy::NoUnit))?;
         let own_ref = data
             .rosters
             .get(&unit_id)

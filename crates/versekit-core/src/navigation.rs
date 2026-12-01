@@ -30,13 +30,30 @@ pub const COUNT_SETTING: &str = "bereich_zaehler";
 /// The page the window starts with, as a page key; absent or empty is the overview.
 pub const START_SETTING: &str = "startseite";
 
-/// Pages that became a view of another page: the stored name leads to the page that took over (a stored last page, a
-/// counter), the view itself is the business of the window.
-pub const MOVED_PAGES: [(&str, &str); 4] = [
+/// Pages that became a view, a card, a tab or a part of another page: the stored name leads to the page that took
+/// over (a stored last page, a counter), the view or the card itself is the business of the window.
+pub const MOVED_PAGES: [(&str, &str); 20] = [
     ("hf_farmliste", "hf_herstellung"),
     ("hf_fortschritt", "hf_liste"),
     ("hf_raffinerien", "hf_bergbau"),
     ("hf_signatur", "hf_bergbau"),
+    ("hf_darstellung", "hf_allgemein"),
+    ("hf_spielwerte", "hf_overlay"),
+    ("hf_tastenkuerzel", "hf_streamdeck"),
+    ("hf_erkennung", "hf_spieldaten"),
+    ("hf_ordner", "hf_spieldaten"),
+    ("hf_startprogramme", "hf_spieldaten"),
+    ("hf_sichern", "hf_spieldaten"),
+    ("hf_module", "hf_spieldaten"),
+    ("k_basetool_verbindung", "hf_verbindungen"),
+    ("s_os_seite", "hf_verbindungen"),
+    ("hf_routen", "hf_verkauf"),
+    // The pages of the statistics are tabs of the page "Statistik", which keeps the key of the former overview.
+    ("hf_st_schiffe", "hf_st_uebersicht"),
+    ("hf_st_auftraege", "hf_st_uebersicht"),
+    ("hf_st_quantum", "hf_st_uebersicht"),
+    ("hf_st_stabil", "hf_st_uebersicht"),
+    ("hf_st_flugbuch", "hf_st_uebersicht"),
 ];
 
 /// The page that took over from `page` when it became a view, else `page`.

@@ -15,7 +15,7 @@ Dieselben Angaben, mit Links auf den Quellcode, stehen auf
 
 VerseKit liest die Protokolldateien von Star Citizen (`Game.log` und
 `logbackups/`), deine Steuerungsdateien und die Textdatei des Spiels. Daraus
-entstehen deine Bauplan-Liste, dein Auftragsprotokoll und deine Statistik.
+entstehen dein Bauplan-Katalog, dein Auftragsprotokoll und deine Statistik.
 
 In den Protokollen stehen auch dein RSI-Handle und deine RSI-Kontonummer.
 VerseKit merkt sich beide in deinen Einstellungen (`eigener_account`,
@@ -38,12 +38,12 @@ deinen Klick. Auf den Speicher des laufenden Spiels greift VerseKit nicht zu.
 ### Dein Datenordner
 
 Ab Werk der Ordner `VerseKit` in deinen Dokumenten; den Ort änderst du unter
-Einstellungen › Installation & Pfade. Liegen deine Dokumente in OneDrive,
+Einstellungen › Spiel & Daten › Installation & Pfade. Liegen deine Dokumente in OneDrive,
 iCloud oder einer anderen Cloud, liegt der Ordner dort mit. Darin liegt alles,
 was VerseKit über dich weiß: Bauplan-Bestand, Merkliste, Einstellungen,
 Auftragsprotokoll, Statistik, Spielzeit, Lager, Hangar, Beziehungen,
 Fehlerprotokoll und die Bilder der Scanner. Die Sicherungs-ZIP
-(*Einstellungen › Sichern & Zurücksetzen*) nimmt all das mit.
+(*Einstellungen › Spiel & Daten › Sichern & Zurücksetzen*) nimmt all das mit.
 
 Außerhalb des Datenordners legt VerseKit nur ab: einen kleinen Verweis auf den
 Ort des Datenordners und Sperrdateien in deinem Benutzerprofil, die
@@ -163,7 +163,7 @@ Einmal am Tag schickt VerseKit an `nutzung-versekit.xharig.com` genau diese Anga
 | der Update-Schalter aus Einstellungen älterer Versionen (in VerseKit 5 ohne Wirkung) | ja / nein |
 | welche Ansicht das Hauptfenster hat (in VerseKit 5 immer dieselbe) | Reiter |
 | welche Kacheln der Startseite du ausgeblendet hast | Spielzeit, Rechner … |
-| welche Seiten im Hauptfenster du geöffnet hast, wie oft | Bauplan-Liste 12×, Shops 3× |
+| welche Seiten im Hauptfenster du geöffnet hast, wie oft | Bauplan-Katalog 12×, Shops 3× |
 | auf welchem Weg eine Seite geöffnet wurde | Seitenleiste, Sprung, Overlay, Programmstart, Menüfilter |
 | wie viele Klicks es bis zu einer Seite brauchte | Shops: 5× nach 2 Klicks |
 | welche Seite du nach wenigen Sekunden wieder verlassen hast, und wo du danach geblieben bist | Verkauf → Shops: 7× |
@@ -171,10 +171,24 @@ Einmal am Tag schickt VerseKit an `nutzung-versekit.xharig.com` genau diese Anga
 | wie oft du die Galerie „Was ist neu" geöffnet und daraus eine Seite geöffnet hast | Galerie geöffnet: 1× |
 | wie oft du den Menüfilter benutzt hast und wie oft er nichts fand, nie das Suchwort | benutzt: 4×, ohne Treffer: 1× |
 | das Alter der Installation in ganzen Tagen, ohne Kennung (ab 31 Tagen immer 31) | 3 Tage |
+| wie viele ganze Tage seit deiner letzten Meldung vergangen sind, ohne Datum (ab 92 Tagen immer 92; fehlt bei der allerersten Meldung) | 3 Tage |
+| wie oft etwas außerhalb der Seiten geschah: Overlay eingeblendet, Stream-Deck-Taste gedrückt, Bauplan oder Auftrag im Spiel erkannt, Signatur oder Raffinerie-Bildschirm gelesen, Übersetzung installiert, nur die Anzahl | Bauplan erkannt: 4× |
+| welche Schritte des Anfangs geschafft sind: Spielordner gefunden, Spiel einmal mitgelesen, erstes Ereignis erkannt | Spielordner, Spiel mitgelesen |
+| wie lange das Hauptfenster je Öffnen offen war, nur in Stufen | 5 bis 15 Minuten: 2× |
 
-Das Alter wird für sich gezählt, nicht zusammen mit Version, System oder
-Land. Damit lässt sich sehen, wie viele neu dazukommen und wie viele nach
-einer Woche noch dabei sind, aber nicht, wer. Gesendet wird nur die Zahl der
+Das Alter wird nicht zusammen mit Version, System oder Land gezählt. Damit
+lässt sich sehen, wie viele neu dazukommen und wie viele nach einer Woche noch
+dabei sind, aber nicht, wer. Nur in drei groben Gruppen (neu bis 6 Tage, 7 bis
+29 Tage, älter) zählt der Empfänger mit, welche Bereiche von VerseKit genutzt
+wurden; so lässt sich sehen, was Leute nutzen, die bleiben. Gruppen mit weniger
+als 5 Meldungen zeigt die Übersicht nicht.
+
+Aus der Pause lässt sich zählen, wie viele verschiedene Leute VerseKit in einer
+Woche oder einem Monat nutzen, ohne dass dafür eine Kennung nötig ist. Die
+Anfangsschritte zeigen, wo neue Nutzer hängen bleiben. Auch hier geht kein Name,
+kein Inhalt und kein Zeitpunkt hinaus, nur Zahlen und feste Bezeichnungen.
+Welche Anfangsschritte geschafft sind, merkt sich VerseKit in deinen
+Einstellungen (`nutzung_einrichtung`). Gesendet wird nur die Zahl der
 Tage, nie das Datum. Das Datum der Installation merkt sich VerseKit einmal als
 Tag ohne Uhrzeit in deinen Einstellungen (`installiert_am`). Bei einer
 Installation, die es schon gab, ist es der älteste Tag, den dein Datenordner
@@ -194,7 +208,7 @@ Dazu das **Land**, das Cloudflare bei jeder Anfrage selbst erkennt, nur das
 Länderkürzel, keine Stadt, keine Region. Keine Kennung, kein Name, kein
 RSI-Handle, keine Pfade. Gespeichert werden dort nur Zähler je Tag: Version,
 System und Land zusammen, jede weitere Angabe für sich, das Alter getrennt von
-allem anderen. Angaben, die nicht auf der Liste stehen, lehnt der Empfänger ab.
+allem anderen außer den genutzten Bereichen in drei groben Gruppen (siehe oben). Angaben, die nicht auf der Liste stehen, lehnt der Empfänger ab.
 Deine IP-Adresse dient nur kurz der Mengenbremse und wird nicht abgelegt.
 Damit lässt sich zählen, wie viele
 VerseKit an einem Tag nutzen und was davon, aber nicht, wer, und auch keine
@@ -276,7 +290,7 @@ Orga-Seite sichtbar ist, entscheidet zusätzlich ein Schalter je Orga und Bereic
   öffnest und die Daten älter als zehn Minuten sind, und auf den Knopf
   „Aktualisieren“, nie im Takt. Sie bleiben nur im Arbeitsspeicher: nie in
   einer Datei, nie in der Sicherung, nie im Fehlerbericht. Dein eigenes Lager
-  und deine eigene Bauplan-Liste ändern sie nie. Im Streamer-Modus erscheinen
+  und dein eigener Bauplan-Katalog ändern sie nie. Im Streamer-Modus erscheinen
   die Namen der Mitglieder und die Adresse der Orga nicht.
 - **Was hinausgeht:** nur auf deinen Klick. „Bestand teilen“ schickt die Liste,
   die die Bestätigungskarte vorher zeigt: Name, Menge, Einheit, Qualität und
@@ -368,7 +382,7 @@ merkt sich VerseKit je Auftrag den Schlüssel bzw. die Kennung des
 Basetool-Auftrags; übernommene Aufträge stehen dort mit Material, Ausbeute,
 Ort und Endzeit wie deine eigenen. Die Stand-Datei liegt
 im Datenordner und kommt deshalb mit in die **Sicherungs-ZIP**
-(*Einstellungen → Sichern & Zurücksetzen*). Liegt dein Datenordner in einer
+(*Einstellungen → Spiel & Daten → Sichern & Zurücksetzen*). Liegt dein Datenordner in einer
 Cloud (OneDrive, iCloud …) oder auf einer geteilten Platte, liegt sie dort mit.
 Die Zugangsdaten selbst sind nie im Datenordner und nie in der Sicherung.
 

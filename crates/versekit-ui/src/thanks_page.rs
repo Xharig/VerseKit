@@ -44,8 +44,40 @@ const SITE: (&str, &str) = ("versekit.xharig.com", "https://versekit.xharig.com/
 const SOURCE: (&str, &str) = ("github.com/Xharig/VerseKit", "https://github.com/Xharig/VerseKit");
 const RSI_PROFILE: &str = "https://robertsspaceindustries.com/en/citizens/Xharig";
 
+/// The tabs of the page: the program and its sources (who built it, what comes with it, what is fetched, the fan
+/// kit), and the people it thanks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Program,
+    People,
+}
+
+impl Tab {
+    /// Every tab in its order: the word the setting keeps and the name of the tab.
+    pub const ALL: [(Tab, &'static str, &'static str); 2] =
+        [(Tab::Program, "programm", "s_dk_reiter_programm"), (Tab::People, "danke", "s_dk_reiter_danke")];
+
+    /// The tab that shows the text `found` of the menu filter: the people are on their own tab.
+    pub fn showing(found: &str) -> Option<Tab> {
+        let people = ["s_dk_reiter_danke", "s_dk_leute", "s_dkv_leute_h", "s_dk_aufklappen"];
+        if people.iter().any(|key| t(key) == found) || PEOPLE.iter().any(|person| person.name == found) {
+            Some(Tab::People)
+        } else if ["s_dk_reiter_programm", "hf_wer", "s_dk_dabei", "s_dk_extern", FAN_CONTENT_HEAD]
+            .iter()
+            .any(|key| t(key) == found)
+        {
+            Some(Tab::Program)
+        } else {
+            None
+        }
+    }
+}
+
 /// What the page keeps: which people and which licence texts are unfolded, and the last link's answer.
 pub struct ThanksState {
+    /// The tab that stands open (the window keeps it in a setting).
+    pub tab: Tab,
     open: HashSet<&'static str>,
     licences: HashSet<&'static str>,
     version: String,
@@ -56,6 +88,7 @@ pub struct ThanksState {
 impl ThanksState {
     pub fn new(version: &str) -> ThanksState {
         ThanksState {
+            tab: Tab::Program,
             open: HashSet::new(),
             licences: HashSet::new(),
             version: version.to_string(),
@@ -225,6 +258,15 @@ fn person_entry(ui: &mut Ui, scheme: &Scheme, state: &mut ThanksState, person: &
 /// The page.
 pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut ThanksState) {
     small(ui, &t("s_dkv_lead"), color(scheme.sub));
+    if state.tab == Tab::People {
+        group(ui, scheme, &t("s_dk_leute"), &t("s_dkv_leute_h"), |ui| {
+            small(ui, &t("s_dk_aufklappen"), color(scheme.sub));
+            ui.add_space(GAP);
+            entries(ui, scheme, &PEOPLE, |ui, entry| person_entry(ui, scheme, state, entry));
+        });
+        ui.add_space(GAP);
+        return;
+    }
 
     // Who built it: first, with the picture; the page names other people's
     // work and this belongs before it. The answer of the last link stands at the top of it.
@@ -267,12 +309,6 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut ThanksState) {
         entries(ui, scheme, &FETCHED, |ui, entry| credit_entry(ui, scheme, state, entry));
     });
 
-    group(ui, scheme, &t("s_dk_leute"), &t("s_dkv_leute_h"), |ui| {
-        small(ui, &t("s_dk_aufklappen"), color(scheme.sub));
-        ui.add_space(GAP);
-        entries(ui, scheme, &PEOPLE, |ui, entry| person_entry(ui, scheme, state, entry));
-    });
-
     // The marks and the notice of the fan kit, in a card under the head of the notice.
     ui.add_space(GAP);
     widgets::card(ui, scheme, |ui| {
@@ -313,6 +349,48 @@ mod tests {
         guard
     }
 
+    /// The whole page: its tabs one below the other, as if each stood open; the tab chosen stays.
+    fn every_tab(ui: &mut Ui, scheme: &Scheme, state: &mut ThanksState) {
+        let kept = state.tab;
+        for (tab, ..) in Tab::ALL {
+            state.tab = tab;
+            show(ui, scheme, state);
+        }
+        state.tab = kept;
+    }
+
+    /// The page has two tabs: the program with its sources and the fan kit, and the people it thanks; each shows its
+    /// cards and none of the other, and a hit of the menu filter names the tab that shows it.
+    #[test]
+    fn the_program_and_the_people_stand_on_two_tabs() {
+        let _language = german();
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        ctx.enable_accesskit();
+        let scheme = versekit_core::theme::current();
+        let mut state = ThanksState::new("5.0.0").with_opener(record);
+        let shown = |tab: Tab, state: &mut ThanksState| {
+            state.tab = tab;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 12000.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| show(ui, scheme, state));
+            output.textures_delta.clear();
+            crate::highlight::probe::texts(&output.shapes).into_iter().map(|(text, _)| text).collect::<Vec<_>>()
+        };
+        let program = shown(Tab::Program, &mut state);
+        let people = shown(Tab::People, &mut state);
+        for key in ["hf_wer", "s_dk_dabei", "s_dk_extern", FAN_CONTENT_HEAD] {
+            assert!(program.contains(&t(key)) && !people.contains(&t(key)), "{key}");
+        }
+        assert!(people.contains(&t("s_dk_leute")) && !program.contains(&t("s_dk_leute")));
+        assert!(PEOPLE.iter().all(|person| people.iter().any(|text| text == person.name)), "every person: {people:?}");
+        assert_eq!(Tab::showing(PEOPLE[0].name), Some(Tab::People));
+        assert_eq!(Tab::showing(&t("s_dk_dabei")), Some(Tab::Program));
+        assert_eq!(Tab::showing("Quantum"), None);
+    }
+
     /// One frame; the accesskit nodes with role, label and the middle of their place.
     fn frame(
         ctx: &egui::Context,
@@ -325,7 +403,7 @@ mod tests {
             events,
             ..Default::default()
         };
-        let mut output = ctx.run_ui(input, |ui| show(ui, scheme, state));
+        let mut output = ctx.run_ui(input, |ui| every_tab(ui, scheme, state));
         output.textures_delta.clear();
         let Some(update) = output.platform_output.accesskit_update else { return Vec::new() };
         update
@@ -522,9 +600,9 @@ mod tests {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 12000.0))),
             ..Default::default()
         };
-        let mut first = ctx.run_ui(input.clone(), |ui| show(ui, scheme, &mut state));
+        let mut first = ctx.run_ui(input.clone(), |ui| every_tab(ui, scheme, &mut state));
         first.textures_delta.clear();
-        let mut output = ctx.run_ui(input, |ui| show(ui, scheme, &mut state));
+        let mut output = ctx.run_ui(input, |ui| every_tab(ui, scheme, &mut state));
         output.textures_delta.clear();
         let update = output.platform_output.accesskit_update.expect("accesskit is on");
         let links = update.nodes.iter().filter(|(_, n)| n.role() == Role::Link).count();

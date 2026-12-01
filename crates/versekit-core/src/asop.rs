@@ -334,7 +334,7 @@ pub struct Match {
     pub key: String,
     /// The value of the key in the table.
     pub factory: String,
-    /// The step that found it: `kurz`, `name`, `wertende`, `kurzanfang`,
+    /// The step that found it: `kurz`, `variante`, `name`, `wertende`, `kurzanfang`,
     /// `imwert`, `gekuerzt`; without a key `mehrdeutig` or `nichts`.
     pub way: &'static str,
 }
@@ -384,6 +384,23 @@ pub fn naming_summary(matches: &[Match]) -> (usize, usize, Vec<String>) {
     (matches.len() - without.len(), matches.len(), without)
 }
 
+/// A short name may name the base ship of a variant (`AEGS_Gladius` for the Gladius Valiant). When the factory
+/// name of `hit` does not end with the slimmed hangar name `n`, the one key that continues the key of `hit` and
+/// whose factory name does end with it; none when `hit` fits, `n` is empty, or no or several keys qualify.
+fn variant<'a>(hit: &str, n: &str, rows: &[Row<'a>]) -> Option<&'a str> {
+    let base = rows.iter().find(|r| r.key == hit)?;
+    if n.is_empty() || base.value_slim.ends_with(n) {
+        return None;
+    }
+    let mut hits = rows
+        .iter()
+        .filter(|r| r.key_slim.len() > base.key_slim.len() && r.key_slim.starts_with(&base.key_slim))
+        .filter(|r| r.value_slim.ends_with(n))
+        .map(|r| r.key);
+    let first = hits.next()?;
+    hits.next().is_none().then_some(first)
+}
+
 /// `_ladder`: exact first, fuzzy last, and never with several candidates.
 /// A step with several candidates hands on; when nothing is left, it makes
 /// the answer `mehrdeutig` instead of `nichts`.
@@ -406,6 +423,11 @@ fn ladder<'a>(
     if !k.is_empty()
         && let Some(found) = step(by_key.get(k.as_str()).cloned().unwrap_or_default(), "kurz")
     {
+        if let (Some(hit), _) = found
+            && let Some(better) = variant(hit, &n, rows)
+        {
+            return (Some(better), "variante");
+        }
         return found;
     }
     if !n.is_empty() {
@@ -710,6 +732,34 @@ mod tests {
         assert_eq!((renamable, all), (2, 4));
         assert_eq!(without, ["Cutlass Black", "Idris"], "sorted as the matches, ambiguous ones among them");
         assert_eq!(naming_summary(&[]), (0, 0, Vec::<String>::new()));
+    }
+
+    #[test]
+    fn a_short_name_of_the_base_ship_gives_the_variant_with_the_name() {
+        let t = table(&[
+            "vehicle_NameAEGS_Gladius=Aegis Gladius",
+            "vehicle_NameAEGS_Gladius_Valiant=Aegis Gladius Valiant",
+            "vehicle_NameAEGS_Gladius_PIR=Aegis Gladius Pirate",
+            "vehicle_NameARGO_ATLS=Argo ATLS",
+            "vehicle_NameARGO_ATLS_GEO=Argo ATLS GEO",
+            "vehicle_NameAEGS_Idris_P=Aegis Idris-P",
+            "vehicle_NameAEGS_Idris_P_Ext=Aegis Idris-P Frigate",
+            "vehicle_NameAEGS_Idris_M=Aegis Idris-M",
+            "vehicle_NameDRAK_Cutter=Drake Cutter",
+            "vehicle_NameDRAK_Cutter_Rambler=Drake Cutter Rambler",
+            "vehicle_NameDRAK_Cutter_Rambler_Ext=Drake Cutter Rambler",
+        ]);
+        let gladius = ("vehicle_NameAEGS_Gladius_Valiant".to_string(), "variante");
+        assert_eq!(one("Gladius Valiant", "AEGS_Gladius", &t), gladius);
+        assert_eq!(one("ATLS GEO", "ARGO_ATLS", &t), ("vehicle_NameARGO_ATLS_GEO".to_string(), "variante"));
+        // The short name fits the name: it stays, variants or not.
+        assert_eq!(one("ATLS", "ARGO_ATLS", &t), ("vehicle_NameARGO_ATLS".to_string(), "kurz"));
+        assert_eq!(one("Gladius", "AEGS_Gladius", &t), ("vehicle_NameAEGS_Gladius".to_string(), "kurz"));
+        // A name the variant spells out picks it; a name no variant spells keeps the short name.
+        assert_eq!(one("Idris-P Frigate", "AEGS_Idris_P", &t).0, "vehicle_NameAEGS_Idris_P_Ext");
+        assert_eq!(one("Idris-P Warship", "AEGS_Idris_P", &t), ("vehicle_NameAEGS_Idris_P".to_string(), "kurz"));
+        // Two variants with the name: the short name stays rather than a guess.
+        assert_eq!(one("Cutter Rambler", "DRAK_Cutter", &t), ("vehicle_NameDRAK_Cutter".to_string(), "kurz"));
     }
 
     #[test]

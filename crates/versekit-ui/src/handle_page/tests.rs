@@ -487,7 +487,6 @@ fn every_text_key_of_the_page_exists_in_both_languages() {
         "s_hqs_mehr",
         "s_hqs_einstellungen",
         "s_hqs_einstellungen_h",
-        "s_hqs_einstellungen_wo",
     ];
     for key in keys {
         for lang in [language::Lang::De, language::Lang::En] {

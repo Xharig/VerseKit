@@ -694,27 +694,6 @@ impl SamplePage {
         }
     }
 
-    /// The row "start the setup again" of the pages that can: the name and what it does at the left, the button at
-    /// the right. Clicking opens the assistant.
-    pub(super) fn repeat_setup_row(&mut self, ui: &mut Ui, scheme: &Scheme) {
-        if Self::repeat_setup_line(ui, scheme) {
-            self.open_setup();
-        }
-    }
-
-    /// [`Self::repeat_setup_row`] for a caller that opens the assistant itself: whether the button was clicked.
-    pub(super) fn repeat_setup_line(ui: &mut Ui, scheme: &Scheme) -> bool {
-        let (name, hint, label) = (t("s_si_einrichtung"), t("s_si_einrichtung_h"), t("hf_einrichtung"));
-        let found_by_name = crate::highlight::pointed(ui, &[&name]);
-        let mut clicked = false;
-        settings::setting_row(ui, scheme, &name, &hint, found_by_name, |row| {
-            // The head bar has a button of the same label: the row's one is named by its row.
-            let button = widgets::Button::new(&label, ButtonKind::Normal, scheme).icon("wand-sparkles").spoken(&name);
-            clicked = row.add(button).clicked();
-        });
-        clicked
-    }
-
     fn step_language(&mut self, ui: &mut Ui, scheme: &Scheme) {
         Self::paragraph(ui, scheme, &t("schritt_sprache_text"), false);
         ui.add_space(8.0);
@@ -2074,7 +2053,13 @@ mod tests {
         }
         // A switch (in the column of controls of its row, as on the page Modules) is in the file at once.
         let label = language::t(versekit_core::modules::label("handel"));
-        let at = texts.iter().find(|(t, _)| *t == label).map(|(_, at)| *at).expect("the label of the module");
+        // The page "Handel" in the menu on the left has the same name: the label of the module stands to its right.
+        let at = texts
+            .iter()
+            .filter(|(t, _)| *t == label)
+            .map(|(_, at)| *at)
+            .max_by(|a, b| a.x.total_cmp(&b.x))
+            .expect("the label of the module");
         let mut off = false;
         for x in (0..60).map(|i| at.x + 200.0 + i as f32 * 12.0) {
             bench.click_at(Pos2::new(x, at.y + 8.0));
@@ -2522,26 +2507,26 @@ mod tests {
     }
 
     #[test]
-    fn the_setup_starts_again_from_the_page_backup_and_reset_and_from_the_page_about_the_program() {
+    fn the_setup_starts_again_from_the_head_bar_and_from_the_page_about_the_program() {
         let _language = crate::language_lock();
         let (page, dir) = real_page("einrichtung-wieder", "{\"einrichtung_fertig\": true}\n", &[]);
         let mut bench = Bench::new(page);
-        // The head bar has a button of that name too: on the page of the backup the row's one is the second.
-        let cases =
-            [("hf_sichern", language::t("hf_einrichtung"), 1), ("hf_ueber", language::t("s_ub_einrichtung"), 0)];
-        for (key, button, nth) in cases {
+        // The page of the backup has no row for it any more: only the button of the head bar has the name there.
+        bench.page.go_to("hf_sichern");
+        bench.scroll_to_foot();
+        let texts = bench.settle();
+        assert!(!shows(&texts, &language::t("s_si_einrichtung")), "no row on the page of the backup");
+        let heads = texts.iter().filter(|(text, _)| *text == language::t("hf_einrichtung")).count();
+        assert_eq!(heads, 1, "the button of the head bar alone");
+        let cases = [("hf_sichern", language::t("hf_einrichtung")), ("hf_ueber", language::t("s_ub_einrichtung"))];
+        for (key, button) in cases {
             bench.page.go_to(key);
             bench.settle();
-            // The row stands at the foot of a long page.
+            // The button of the page about the program stands at the foot of a long page.
             bench.scroll_to_foot();
-            let texts = bench.settle();
+            bench.settle();
             assert!(!bench.page.setup_open(), "{key}: closed before the click");
-            if key == "hf_sichern" {
-                assert!(shows(&texts, &language::t("s_si_einrichtung")), "the row has its name");
-                // What it does stands on hover behind the symbol `info`, not as a line.
-                assert!(!shows(&texts, &language::t("s_si_einrichtung_h")), "and says what it does on hover");
-            }
-            bench.click_nth(&button, nth);
+            bench.click(&button);
             bench.settle();
             assert!(bench.page.setup_open(), "{key}: the assistant opens");
             let w = bench.page.setup.as_ref().expect("open");
@@ -2558,9 +2543,8 @@ mod tests {
         let mut bench = Bench::new(page);
         bench.page.go_to("hf_sichern");
         bench.settle();
-        // The row stands at the foot of a long page.
-        bench.scroll_to_foot();
-        bench.click_nth(&language::t("hf_einrichtung"), 1);
+        // The button of the head bar.
+        bench.click(&language::t("hf_einrichtung"));
         assert!(bench.page.setup_open());
         bench.frame(vec![egui::Event::Key {
             key: egui::Key::Escape,

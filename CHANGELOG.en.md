@@ -6,6 +6,71 @@ All notable changes to this project are documented here.
 
 The project follows SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.8.2 - 2026-12-01
+
+> The flight log is rebuilt, buying, selling and routes share one page
+> “Trade”, and the settings are sorted into six pages. Plus several fixes,
+> including play time per account and the desktop shortcut after an update.
+
+### New
+
+- **Flight log:** It shows sessions with a header and trip legs, in four
+  views. The many “Underway” lines without context are gone. Deaths no longer
+  say “presumed”.
+- **Trade:** Buy & Sell and Routes are one page with the tabs “Goods” and
+  “Trade runs”.
+- **Statistics, play time:** Play time shows in total (“across N accounts”) and
+  per account. The header still counts all accounts.
+- **Usage counter:** The anonymous count now covers more: which features are
+  used, roughly how long the window stays open, and how far setup got. Still
+  no personal data. The privacy page explains it in detail.
+
+### Improved
+
+- **Settings:** Six pages with cards, all stacked cards the same width.
+  Needless items are gone. Overlay has three tabs, the helmet its own card.
+- **Tabs:** Several pages now have folder tabs: Game, Changed game values,
+  Thanks & licences, Contested Zones, Keys & Stream Deck.
+- **Statistics:** One page instead of several. aUEC shows only once: goods and
+  location moved to Finances.
+- **Overlay tabs:** Small and in one line, also at 115 % scaling. The tabs are
+  called “Blueprints” and “Hints”. The stick tabs are adjusted.
+- **Wording:** “Blueprint catalogue” and “shop catalogue” everywhere. Amounts
+  read “according to game data”.
+- **Catalogue hints:** One sentence each instead of two.
+- **Helmet reminder:** Now 10 seconds by default instead of 60.
+
+### Fixed
+
+- **Desktop shortcut:** An update re-created a shortcut you had deleted. It no
+  longer does. Reported by Aeternitas26.
+- **Play time:** A renamed handle counted as a foreign account in the
+  statistics. VerseKit now tells the account by its ID. Reported by Morkhan.
+- **“New in game”:** It always showed 0 after a hotfix. Now it counts the
+  latest patch with blueprints.
+- **Ship name:** Your own name for variants (Gladius Valiant, ATLS GEO) now
+  lands on the right ship.
+- **scmdb:** Blueprints could be reported to scmdb.net twice when several
+  connections ran at once.
+- **Squadron stock scan:** The “no write permission” message came wrongly. The
+  permission is now checked before the fetch, and the reason goes to the error
+  log.
+- **Shrinkage warning:** The message “shrinkage 483 instead of 485” came
+  wrongly when stocks were merged.
+- **Log:** A quiet session before acceptance ended a contract too early.
+  “Running” and “no longer open” are now correct.
+- **Second start:** If a test version with a different data folder is already
+  running, the start menu does not open it. VerseKit now says so in a message.
+- **Stream Deck:** The “entry locked” error wrote to the error log every 2
+  seconds. If the game is missing for a stock shortcut, you get a hint instead
+  of an error.
+- **Game page:** The button “Game values & warnings” jumped to the wrong card.
+  It now opens the Warnings card.
+- **Help texts:** For the game screenshot they said “main window under
+  overlay”. The right place is “Mining › Signature”.
+- **Test versions:** On a copy of your data they no longer ask GitHub for
+  updates. Before, the log showed the error “the file is not there”.
+
 ## v5.8.1 - 2026-11-30
 
 > The dashboard in the overlay is small again: ring and value, the name on
@@ -18,8 +83,8 @@ The project follows SemVer: `MAJOR.MINOR.PATCH`.
   value stand side by side, the name shows on hover. The size you draw stays;
   where not everything fits, the dashboard scrolls. Names on the tiles remain
   a switch, off by default. Following the design of Lord Cyberus [KRT].
-  Without the game running, the tiles stand dimmed with "–" instead of only a
-  line of text.
+  Without the game running, the tiles stand dimmed with a placeholder instead
+  of only a line of text.
 - **Overlay tabs:** The tabs now hang right at the bar, under it or over it,
   wherever it stands. The status line stands with the content. The symbol to
   pull a tab out is gone: you drag a tab out of the overlay by its name. The

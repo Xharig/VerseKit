@@ -1592,22 +1592,37 @@ pub fn hint_line(ui: &mut Ui, scheme: &Scheme, text: &str) -> (Response, bool) {
     (response, true)
 }
 
-/// A row of tabs: text, the chosen one in the accent with a line below,
-/// a thin line under the whole row. Returns whether the choice changed.
+/// A row of tabs like the tabs of folders: each a field of its own, the chosen one in the color of the cards with the
+/// accent on top, open towards the line in the accent under the whole row; a row too narrow for all of them wraps.
+/// Returns whether the choice changed.
 pub fn tab_bar(ui: &mut Ui, scheme: &Scheme, tabs: &[&str], chosen: &mut usize) -> bool {
     let mut changed = false;
+    let mut chosen_rect = None;
     let row = ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
         for (i, text) in tabs.iter().enumerate() {
-            if tab(ui, scheme, *chosen == i, text).clicked() && *chosen != i {
+            let shown = tab(ui, scheme, *chosen == i, text);
+            if *chosen == i {
+                chosen_rect = Some(shown.rect);
+            }
+            if shown.clicked() && *chosen != i {
                 *chosen = i;
                 changed = true;
             }
         }
     });
-    let rect = row.response.rect;
-    ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, color(scheme.line)));
+    tab_row_line(ui, scheme, row.response.rect, chosen_rect);
     changed
+}
+
+/// The line in the accent under a row of tabs at `row`; the chosen tab at `chosen` opens into what is below it.
+pub fn tab_row_line(ui: &Ui, scheme: &Scheme, row: Rect, chosen: Option<Rect>) {
+    let painter = ui.painter();
+    painter.hline(row.x_range(), row.bottom(), Stroke::new(1.0, color(scheme.accent)));
+    if let Some(tab) = chosen.filter(|tab| (tab.bottom() - row.bottom()).abs() < 1.0) {
+        let gap = Rect::from_min_max(pos2(tab.left() + 1.0, tab.bottom() - 1.0), pos2(tab.right() - 1.0, tab.bottom() + 1.0));
+        painter.rect_filled(gap, CornerRadius::ZERO, color(scheme.surface));
+    }
 }
 
 /// A rare action of a page (back up, read in, clear): shown with icon and
@@ -1631,7 +1646,7 @@ pub fn tab_bar_with_actions(
     actions: &[PageAction<'_>],
 ) -> (bool, Option<usize>) {
     const GAP_X: f32 = 4.0;
-    let tab_width: f32 = tabs.iter().map(|t| line_galley(ui, t, TextStyle::Button).size().x + 16.0 + GAP_X).sum();
+    let tab_width: f32 = tabs.iter().map(|t| line_galley(ui, t, TextStyle::Button).size().x + 24.0 + GAP_X).sum();
     let kind_of = |a: &PageAction<'_>| if a.on { ButtonKind::Strong } else { ButtonKind::Normal };
     let action_width: f32 = actions.iter().map(|a| icon_button_size(ui, scheme, kind_of(a), a.text).x + GAP_X).sum();
     let one_line = tab_width + action_width + 16.0 <= ui.available_width();
@@ -1663,10 +1678,15 @@ pub fn tab_bar_with_actions(
             });
         }
     };
+    let mut chosen_rect = None;
     let row = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = GAP_X;
         for (i, text) in tabs.iter().enumerate() {
-            if tab(ui, scheme, *chosen == i, text).clicked() && *chosen != i {
+            let shown = tab(ui, scheme, *chosen == i, text);
+            if *chosen == i {
+                chosen_rect = Some(shown.rect);
+            }
+            if shown.clicked() && *chosen != i {
                 *chosen = i;
                 changed = true;
             }
@@ -1675,8 +1695,7 @@ pub fn tab_bar_with_actions(
             draw_actions(ui);
         }
     });
-    let rect = row.response.rect;
-    ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, color(scheme.line)));
+    tab_row_line(ui, scheme, row.response.rect, chosen_rect);
     if !one_line {
         ui.add_space(4.0);
         if wraps {
@@ -1688,30 +1707,92 @@ pub fn tab_bar_with_actions(
     (changed, clicked)
 }
 
-/// One tab of a [`tab_bar`].
+/// One tab of a [`tab_bar`]: a field with a border and round upper corners. The chosen one in the color of the cards
+/// with a line in the accent on top; the others dimmed (the darker color of the bars, grey text), with a border in the
+/// accent while the mouse is over them.
 pub fn tab(ui: &mut Ui, scheme: &Scheme, on: bool, text: &str) -> Response {
-    let galley = line_galley(ui, text, TextStyle::Button);
-    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(16.0, 12.0), Sense::click());
+    tab_in(ui, scheme, on, text, TabSize::Page, f32::INFINITY)
+}
+
+/// The size of a [`tab`]: on a page, or small for the overlay (the small writing of its bar, about one line of text
+/// high).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TabSize {
+    Page,
+    Small,
+}
+
+impl TabSize {
+    /// The style of its text and the room around it (left and right together, top and bottom together).
+    fn style(self) -> (TextStyle, Vec2) {
+        match self {
+            TabSize::Page => (TextStyle::Button, vec2(24.0, 14.0)),
+            TabSize::Small => (TextStyle::Small, vec2(12.0, 4.0)),
+        }
+    }
+
+    /// The width a tab with `text` takes in `ui`.
+    pub fn width(self, ui: &Ui, text: &str) -> f32 {
+        let (style, room) = self.style();
+        line_galley(ui, text, style).size().x + room.x
+    }
+}
+
+/// A [`tab`] of the size `size`, at most `most` wide: a longer name ends with an ellipsis (the whole name is the name
+/// of the tab for screen readers).
+pub fn tab_in(ui: &mut Ui, scheme: &Scheme, on: bool, text: &str, size: TabSize, most: f32) -> Response {
+    tab_drawn(ui, scheme, on, text, size, most, egui::TextWrapMode::Truncate)
+}
+
+/// A [`tab`] at most `most` wide whose longer name wraps into more lines (a name that has to stand whole, such as
+/// the name of a device).
+pub fn tab_wrapped(ui: &mut Ui, scheme: &Scheme, on: bool, text: &str, most: f32) -> Response {
+    tab_drawn(ui, scheme, on, text, TabSize::Page, most, egui::TextWrapMode::Wrap)
+}
+
+fn tab_drawn(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    on: bool,
+    text: &str,
+    size: TabSize,
+    most: f32,
+    wrap: egui::TextWrapMode,
+) -> Response {
+    let (style, room) = size.style();
+    let galley = WidgetText::from(text).into_galley(ui, Some(wrap), (most - room.x).max(1.0), FontSelection::Style(style));
+    let (rect, response) = ui.allocate_exact_size(galley.size() + room, Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::selected(Role::Tab, enabled, on, text));
     if ui.is_rect_visible(rect) {
-        let text_color = if on {
-            scheme.accent
-        } else if response.hovered() {
-            scheme.fg
-        } else {
-            scheme.sub
-        };
-        let pos = pos2(rect.center().x - galley.size().x / 2.0, rect.min.y + 4.0);
-        ui.painter().galley(pos, galley, color(text_color));
-        if on || response.hovered() {
-            let line = if on { scheme.accent } else { scheme.line };
-            ui.painter().hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(2.0, color(line)));
+        let radius = control_radius(scheme).nw;
+        let corners = CornerRadius { nw: radius, ne: radius, sw: 0, se: 0 };
+        let colors = tab_colors(scheme, on, response.hovered());
+        let painter = ui.painter();
+        painter.rect(rect, corners, color(colors.fill), Stroke::new(1.0, color(colors.border)), StrokeKind::Inside);
+        if on {
+            // The line in the accent on top of the chosen tab, inside its round corners.
+            let top = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + 2.0));
+            painter.rect_filled(top, corners, color(scheme.accent));
         }
+        let pos = pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0);
+        painter.galley(pos, galley, color(colors.text));
     }
     focus_ring(ui, &response, scheme, control_radius(scheme));
     crate::highlight::mark(ui, scheme, rect, &[text]);
     response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Text, fill and border of a [`tab`]: chosen in the color of the cards, the mouse over a dimmed one gives it the
+/// color of the cards and a border in the accent, otherwise the darker color of the bars with grey text.
+pub fn tab_colors(scheme: &Scheme, on: bool, hovered: bool) -> ButtonColors {
+    if on {
+        ButtonColors { text: scheme.fg, fill: scheme.surface, border: scheme.line }
+    } else if hovered {
+        ButtonColors { text: scheme.fg, fill: scheme.surface, border: scheme.accent }
+    } else {
+        ButtonColors { text: scheme.sub, fill: scheme.bar, border: scheme.line }
+    }
 }
 
 /// Width of the accent bar at the left of a chosen list row.
@@ -4039,6 +4120,68 @@ mod tests {
                     s.id
                 );
             }
+        }
+    }
+
+    /// Every row of tabs is drawn by [`tab`] (the folder tabs with their colors, hover and contrast): no other code of
+    /// the window names a control of its own a tab for screen readers. The tests of a file are left aside.
+    #[test]
+    fn every_tab_is_drawn_by_the_tab_of_the_widgets() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).expect("the folder of the sources").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, found);
+                    continue;
+                }
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+                if !name.ends_with(".rs") || name == "widgets.rs" || name == "tests.rs" {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                // The code before the module of the tests (single items for tests stay in).
+                let code = text.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
+                if code.contains("Role::Tab") {
+                    found.push(path.display().to_string());
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        assert!(found.is_empty(), "tabs of their own, not drawn by widgets::tab: {found:?}");
+    }
+
+    /// A tab that is not chosen changes its fill or border with the mouse over it, and draws something else then, in
+    /// every scheme.
+    #[test]
+    fn a_tab_shows_the_mouse_over_it() {
+        for s in theme::schemes() {
+            let rest = tab_colors(s, false, false);
+            let hover = tab_colors(s, false, true);
+            assert!(rest.fill != hover.fill || rest.border != hover.border, "{}: no hover change of the tab", s.id);
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            let mut chosen = 0;
+            let mut drawn = |events: Vec<egui::Event>| {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 200.0))),
+                    events,
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    tab_bar(ui, s, &["Eins", "Zwei"], &mut chosen);
+                });
+                output.textures_delta.clear();
+                format!("{:?}", output.shapes)
+            };
+            // The second tab begins after the first one (text plus 24 points) and the gap of 4.
+            let over_second = egui::Event::PointerMoved(pos2(90.0, 20.0));
+            drawn(vec![]);
+            let rest = drawn(vec![]);
+            drawn(vec![over_second.clone()]);
+            let over = drawn(vec![over_second]);
+            assert_ne!(rest, over, "{}: no change with the mouse over the second tab", s.id);
+            assert_eq!(chosen, 0);
         }
     }
 

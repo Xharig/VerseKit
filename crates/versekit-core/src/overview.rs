@@ -88,7 +88,7 @@ pub const ONE_AREA_SETTING: &str = "uebersicht_ein_bereich";
 
 /// The pages that can be pinned: (page name of 4.12, text key of its name in
 /// v5) (`cards.PAGES`).
-pub const PAGES: [(&str, &str); 50] = [
+pub const PAGES: [(&str, &str); 46] = [
     ("liste", "hf_liste"),
     ("fortschritt", "hf_fortschritt"),
     ("auftragslog", "hf_auftragslog"),
@@ -119,12 +119,9 @@ pub const PAGES: [(&str, &str); 50] = [
     ("allgemein", "hf_allgemein"),
     ("anzeige", "hf_overlay"),
     ("streamdeck", "hf_streamdeck"),
-    ("darstellung", "hf_darstellung"),
-    ("ordner", "hf_ordner"),
-    ("module", "hf_module"),
-    ("basetool", "k_basetool_verbindung"),
-    ("bestand", "hf_sichern"),
-    ("startprogramme", "hf_startprogramme"),
+    ("toene", "hf_toene"),
+    ("spieldaten", "hf_spieldaten"),
+    ("verbindungen", "hf_verbindungen"),
     ("spiel", "hf_spiel"),
     ("uebersetzung", "hf_uebersetzung"),
     ("grafik", "hf_grafik"),
@@ -138,16 +135,29 @@ pub const PAGES: [(&str, &str); 50] = [
     ("handlesuche", "hf_handlesuche"),
     ("orgalager", "s_ol_seite"),
     ("orgaauftraege", "s_oa_seite"),
+];
+
+/// Pages of the settings that became a card or a part of another page of the settings: (page name, page key). Their
+/// names still lead to their keys (a pinned card, the target of a tile), and the window opens the page that holds
+/// them with that card framed; they are no pages to pin any more.
+const MOVED_PAGES: [(&str, &str); 10] = [
+    ("darstellung", "hf_darstellung"),
+    ("spielwerte", "hf_spielwerte"),
+    ("tastenkuerzel", "hf_tastenkuerzel"),
+    ("erkennung", "hf_erkennung"),
+    ("ordner", "hf_ordner"),
+    ("startprogramme", "hf_startprogramme"),
+    ("bestand", "hf_sichern"),
+    ("module", "hf_module"),
+    ("basetool", "k_basetool_verbindung"),
     ("orgaverbinden", "s_os_seite"),
 ];
 
 /// Old page names that count as their new page (`my_stock_page.ALIASES`); the wishlist is the section
 /// "Planned" of the hangar page, the dismantle calculation a view of the page "Dismantle & Salvage", the
 /// evaluation of the statistics part of their overview, naming the ships part of the hangar page, the relations
-/// a tab of the handle search, the shader cache the last card of the graphics page (since 5.1.4), the detection
-/// part of the general settings (since 5.4.0).
-const PAGE_ALIASES: [(&str, &str); 9] = [
-    ("erkennung", "allgemein"),
+/// a tab of the handle search, the shader cache the last card of the graphics page (since 5.1.4).
+const PAGE_ALIASES: [(&str, &str); 8] = [
     ("shader", "grafik"),
     ("beziehungen", "handlesuche"),
     ("lager", "meinlager"),
@@ -179,14 +189,14 @@ pub fn resolve(page: &str) -> (&str, Option<Preset>) {
     (new, PAGE_PRESETS.iter().find(|(old, _)| *old == page).map(|(_, preset)| *preset))
 }
 
-/// The page key of v5 for a page name of 4.12.
+/// The page key of v5 for a page name of 4.12, also of a page that became a part of another ([`MOVED_PAGES`]).
 pub fn page_key(page: &str) -> Option<&'static str> {
-    PAGES.iter().find(|(name, _)| *name == page).map(|(_, key)| *key)
+    PAGES.iter().chain(MOVED_PAGES.iter()).find(|(name, _)| *name == page).map(|(_, key)| *key)
 }
 
-/// The page name of 4.12 for a page key of v5.
+/// The page name of 4.12 for a page key of v5, also of a page that became a part of another ([`MOVED_PAGES`]).
 pub fn page_name(key: &str) -> Option<&'static str> {
-    PAGES.iter().find(|(_, k)| *k == key).map(|(name, _)| *name)
+    PAGES.iter().chain(MOVED_PAGES.iter()).find(|(_, k)| *k == key).map(|(name, _)| *name)
 }
 
 /// The page a tile's "Öffnen" leads to, as a page key of v5.
@@ -609,19 +619,15 @@ pub fn latest_finds(own: &[(String, Value)], most: usize) -> Vec<(String, i64)> 
     finds
 }
 
-/// The blueprints that came with the catalog's version: (new, owned of them)
-/// (`overview.patch_numbers`, `catalog.new_ones`); none without a version.
-pub fn patch_numbers(catalog: &crate::catalog_cache::CatalogCache, owned: &dyn Fn(&str) -> bool) -> (usize, usize) {
-    if catalog.version.is_empty() {
-        return (0, 0);
-    }
-    let new: Vec<&str> = catalog
-        .blueprints
-        .iter()
-        .filter(|b| b.since.as_deref() == Some(catalog.version.as_str()))
-        .map(|b| b.key.as_str())
-        .collect();
-    (new.len(), new.iter().filter(|key| owned(key)).count())
+/// The blueprints new in the game ([`crate::blueprints::new_in_game`]): (patch, new, owned of them); no patch
+/// and none without a patch history.
+pub fn patch_numbers(
+    catalog: &crate::catalog_cache::CatalogCache,
+    owned: &dyn Fn(&str) -> bool,
+) -> (Option<String>, usize, usize) {
+    let Some((patch, rows)) = crate::blueprints::new_in_game(catalog) else { return (None, 0, 0) };
+    let mine = rows.iter().filter(|&&i| owned(&catalog.blueprints[i].key)).count();
+    (Some(patch), rows.len(), mine)
 }
 
 /// How long a finished refinery job stays (`refinery_jobs.KEEP_DONE_SEC`).

@@ -248,7 +248,11 @@ impl eframe::App for MainWindow {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
                 }
-                Closing::Keep => ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose),
+                Closing::Keep => {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    // The page counted the closing already; the window stays, so its use counts on as a new opening.
+                    self.page.count_window_again();
+                }
             }
         }
         // Out of sight, the window watches the overlay that can bring it back: with the overlay gone (ended without
@@ -256,7 +260,11 @@ impl eframe::App for MainWindow {
         // it would hold the program file and its ports. Then it ends as the overlay would have ended it.
         if self.hidden {
             match hidden_without_overlay(window_signal::is_shown(self.hwnd), window_signal::find(Role::Overlay)) {
-                Watch::Shown => self.hidden = false,
+                Watch::Shown => {
+                    self.hidden = false;
+                    // Back in sight: a new opening for the usage report (its page, how long it stays open).
+                    self.page.count_window_again();
+                }
                 Watch::Alone => {
                     trail::step("Fenster verborgen und kein Overlay mehr: endet");
                     self.end(ui.ctx());
@@ -451,6 +459,8 @@ pub fn run(args: &[String]) -> eframe::Result {
         page.use_autostart(autostart::real(), crate::autostart_command(&[]));
         // Only the player's own program updates itself; a copy of the data or a test run never replaces a file.
         page.use_updates(crate::updates::window_env(env!("CARGO_PKG_VERSION")));
+        // What this window recognises counts for the daily report (off with the switch, as the report).
+        page.count_usage_here();
     } else if !page.use_copy_autostart(
         &std::env::current_exe().unwrap_or_default(),
         std::env::var("APPIMAGE").ok().as_deref(),

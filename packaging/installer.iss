@@ -261,6 +261,8 @@ var
   ShortcutsChecked, ShortcutsOk: Boolean;
   DesktopChecked, DesktopOk: Boolean;
   UninstallChecked, UninstallOk: Boolean;
+  { A silent update over an installation without a desktop shortcut makes none (set at the start of the copy). }
+  DesktopLeftAway: Boolean;
 
 function OpenProcess(DesiredAccess: DWORD; InheritHandle: BOOL; ProcessId: DWORD): THandle;
   external 'OpenProcess@kernel32.dll stdcall'; { privacy-ok: a function of a Windows library, no address }
@@ -298,7 +300,32 @@ begin
 #ifdef TestRun
   if ExpandConstant('{param:VKVERKNUEPFUNGEN|}') <> '' then
     Result := ExpandConstant('{param:VKVERKNUEPFUNGEN|}');
+  if ExpandConstant('{param:VKDESKTOP|}') <> '' then
+    Result := ExpandConstant('{param:VKDESKTOP|}');
 #endif
+end;
+
+{ Are the tasks named on the command line (/TASKS= or /MERGETASKS=)? Then they hold as given. }
+function TasksGiven(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount() do
+    if (Pos('/TASKS=', Uppercase(ParamStr(I))) = 1) or (Pos('/MERGETASKS=', Uppercase(ParamStr(I))) = 1) then
+      Result := True;
+end;
+
+{ Is a desktop shortcut of the program there, under its name or a name an earlier installer gave it? }
+function DesktopShortcutThere(): Boolean;
+var
+  Dir: String;
+begin
+  Dir := AddBackslash(DesktopFolder(''));
+  Result := FileExists(Dir + '{#AppName}.lnk');
+  // old-names: begin
+  Result := Result or FileExists(Dir + 'Verse-Kit.lnk') or FileExists(Dir + 'SC BP Watcher.lnk');
+  // old-names: end
 end;
 
 { May Setup save a file in `Dir`? Saves an empty file there and removes it; a folder made for the test only goes
@@ -335,6 +362,9 @@ end;
 
 function DesktopPossible(): Boolean;
 begin
+  Result := False;
+  if DesktopLeftAway then
+    Exit;
   if not DesktopChecked then
   begin
     DesktopOk := FolderWritable(DesktopFolder(''));
@@ -526,7 +556,14 @@ var
   Command: String;
 begin
   if CurStep = ssInstall then
-    Installing := True
+  begin
+    Installing := True;
+    { Read before [InstallDelete] removes the shortcuts of the earlier names: a silent update renews a desktop
+      shortcut that is there and brings none back that the player removed; tasks named on the command line hold. }
+    DesktopLeftAway := WasInstalled and WizardSilent() and not TasksGiven() and not DesktopShortcutThere();
+    if DesktopLeftAway then
+      Log('Update without a desktop shortcut: none is made');
+  end
   else if CurStep = ssPostInstall then
   begin
     Installed := True;

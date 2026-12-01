@@ -304,6 +304,11 @@ pub fn already_running(by_main_window: bool) -> bool {
         NO_ANSWER.store(true, std::sync::atomic::Ordering::Relaxed);
         trail_start_notes();
     }
+    let own_data = window_signal::key().is_empty();
+    if other_data_runs(&found, by_main_window, own_data, || window_signal::find_other_run(Role::Overlay).is_some()) {
+        tell_with_title(&language::t("s_fassung_sperre_titel"), &language::t("zweitstart_andere_daten_text"));
+        return true;
+    }
     let send = |overlay| window_signal::send(overlay, Signal::Overview);
     settle(found, window_signal::answers, send, window_signal::bring_to_front, tell_no_answer)
 }
@@ -332,6 +337,14 @@ fn settle(
         }
         Found::Silent | Found::Nothing => false,
     }
+}
+
+/// Whether a start on the player's own data (`own_data`) that found no run of its own (`found`) meets the overlay of
+/// a run on another data folder (`other`, a copy of the data): it tells the player so and ends. ⚠ It used to start a
+/// second VerseKit beside it without a word, whose overlay stays out of sight without the game, so the start seemed
+/// to do nothing. A start on a copy (tests) and the overlay of this run's main window go on as before.
+fn other_data_runs(found: &Found, by_main_window: bool, own_data: bool, other: impl FnOnce() -> bool) -> bool {
+    *found == Found::Nothing && !by_main_window && own_data && other()
 }
 
 /// Tells the player that VerseKit runs already but its window does not answer, in a message box of the system
@@ -511,6 +524,24 @@ mod tests {
         // A later start that finds no window of the first one waits for it, then goes on by itself.
         assert_eq!(look_for_first(false, false, || None, || None, pause), Found::Silent);
         assert_eq!(pauses.get(), 74, "75 looks with a pause between them");
+    }
+
+    /// The start menu on the player's own data while VerseKit runs on a copy of the data: told and ended, not a
+    /// second VerseKit in silence. Every other case goes on as before and does not even look.
+    #[test]
+    fn a_start_on_the_own_data_beside_a_run_on_a_copy_is_told() {
+        assert!(other_data_runs(&Found::Nothing, false, true, || true), "own data, a copy runs: told");
+        assert!(!other_data_runs(&Found::Nothing, false, true, || false), "nothing else runs: goes on");
+        let looked = Cell::new(false);
+        let look = || {
+            looked.set(true);
+            true
+        };
+        assert!(!other_data_runs(&Found::Nothing, false, false, look), "a start on a copy goes on");
+        assert!(!other_data_runs(&Found::Nothing, true, true, look), "the overlay of this run's main window");
+        assert!(!other_data_runs(&Found::Overlay(3), false, true, look), "its own run is handed over");
+        assert!(!other_data_runs(&Found::Silent, false, true, look), "its own run, waited for");
+        assert!(!looked.get(), "none of them looks for other runs");
     }
 
     /// Only a start that found the single instance taken and waited in vain is noted for the trail: the first

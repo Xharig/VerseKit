@@ -306,18 +306,20 @@ fn a_jump_to_a_hint_frames_the_hint() {
 fn a_jump_to_a_setting_on_the_overlay_page_frames_its_row() {
     let _language = crate::language_lock();
     let rows = super::settings_of("hf_overlay");
-    let name = super::label(rows[0].1[1].0);
-    let other = super::label(rows[0].1[0].0);
+    // The most contracts and the switch of the contracts above it (the place, a word as short as „Ort“, is the name of
+    // pages of the menu as well).
+    let name = super::label(rows[0].1[3].0);
+    let other = super::label(rows[0].1[2].0);
     // One line each on this card: the hint stands on hover, not in the frame.
     let case = Case::new(false, "hf_overlay", &name).beside(&[other]);
     check(&case, "filter-jump-overlay-row");
 }
 
 #[test]
-fn the_own_account_is_found_by_its_words_and_the_jump_frames_its_row_on_the_general_page() {
+fn the_own_account_is_found_by_its_words_and_the_jump_frames_its_row_on_the_page_of_the_detection() {
     let _language = crate::language_lock();
     // Its hint on hover: the frame holds the row by its name.
-    let case = Case::new(true, "hf_allgemein", &t("s_er_acc")).typing("handl");
+    let case = Case::new(true, "hf_spieldaten", &t("s_er_acc")).typing("handl");
     check(&case, "filter-jump-account");
 }
 
@@ -325,9 +327,9 @@ fn the_own_account_is_found_by_its_words_and_the_jump_frames_its_row_on_the_gene
 fn the_account_words_find_the_own_account_and_not_the_card_the_connection_page_shows_only_now_and_then() {
     let _language = crate::language_lock();
     language::set_thread_language(language::Choice::De);
-    let general = format!("{} › {}", t("hf_allgemein"), t("s_er_acc"));
+    let general = format!("{} › {}", t("hf_spieldaten"), t("s_er_acc"));
     for filter in ["acc", "handl", "konto", "spielername"] {
-        let hits = super::nav_hits_in(filter, "hf_gruppe_einst", "hf_allgemein", false);
+        let hits = super::nav_hits_in(filter, "hf_gruppe_einst", "hf_spieldaten", false);
         assert!(hits.contains(&general), "{filter}: {hits:?}");
     }
     let connection = super::nav_hits_in("acc", "hf_gruppe_einst", "k_basetool_verbindung", false);
@@ -336,8 +338,8 @@ fn the_account_words_find_the_own_account_and_not_the_card_the_connection_page_s
     let sample = super::nav_hits_in("acc", "hf_gruppe_einst", "k_basetool_verbindung", true);
     assert!(sample.iter().any(|h| h.contains(&t("s_btv_konto"))), "{sample:?}");
     language::set_thread_language(language::Choice::En);
-    let hits = super::nav_hits_in("player name", "hf_gruppe_einst", "hf_allgemein", false);
-    assert!(hits.contains(&format!("{} › {}", t("hf_allgemein"), t("s_er_acc"))), "{hits:?}");
+    let hits = super::nav_hits_in("player name", "hf_gruppe_einst", "hf_spieldaten", false);
+    assert!(hits.contains(&format!("{} › {}", t("hf_spieldaten"), t("s_er_acc"))), "{hits:?}");
     language::set_thread_language(language::Choice::De);
 }
 
@@ -363,7 +365,7 @@ fn the_menu_filter_finds_the_basetool_parts_only_where_they_show() {
 }
 
 /// While blueprints of another account did not count, the blueprint tile of the overview leads to the own account
-/// on the page Allgemein and frames its row; without any it leads where it always leads.
+/// on the page Erkennung & Protokolle and frames its row; without any it leads where it always leads.
 #[test]
 fn the_blueprint_tile_leads_to_the_own_account_while_blueprints_of_another_account_did_not_count() {
     let _language = crate::language_lock();
@@ -387,12 +389,12 @@ fn the_blueprint_tile_leads_to_the_own_account_while_blueprints_of_another_accou
         window.frames(2);
     };
     click_tile(&mut window);
-    assert_ne!(window.page.page, "hf_allgemein", "without blueprints left out: the usual page");
+    assert_ne!(window.page.page, "hf_spieldaten", "without blueprints left out: the usual page");
     let file = window.page.store.as_ref().expect("real data").paths.app_file(versekit_core::logsource::FOREIGN_FILE);
     let tally = r#"{"sitzungen": {"datei:a.log": {"datei": "a.log", "bauplaene": ["x"]}}}"#;
     std::fs::write(file, tally).unwrap();
     click_tile(&mut window);
-    assert_eq!(window.page.page, "hf_allgemein", "to the own account");
+    assert_eq!(window.page.page, "hf_spieldaten", "to the own account");
     let scheme = theme::current();
     let lit = window.frames(30);
     let frames = probe::frames(&lit, scheme);

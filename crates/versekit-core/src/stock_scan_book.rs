@@ -144,8 +144,8 @@ pub enum Reading {
 /// Why the stock of the unit did not book.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UnitError {
-    /// No connection to the unit's stock, no right to write, or not a logistician there.
-    NoRight,
+    /// No connection to the unit's stock, no right to write, or not a logistician there; why, for the error log.
+    NoRight(NoRightWhy),
     /// The item is not known there (nothing, or several): it is not booked.
     Unknown(String),
     /// The Basetool held the change or refused it; its reasons.
@@ -155,6 +155,46 @@ pub enum UnitError {
     /// The amount asked for is below what orders and missions have set aside (the amount set aside): nothing was
     /// booked; with `force` it is.
     Reserved(f64),
+}
+
+/// Why the stock of the unit refused a booking as not allowed. Every such refusal of a scan goes to the error log
+/// as a note with this reason: the notice on the screen says only that there is no right.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoRightWhy {
+    /// The process that runs the scan has no link to the stock of the unit.
+    NoLink,
+    /// The setting that lets the program book into the stock of the unit is off.
+    SwitchedOff,
+    /// The program is not linked to the Basetool (no refresh token).
+    NotConnected,
+    /// The Basetool did not grant the right to write in the stock of the unit; the rights it granted.
+    NotGranted(Vec<String>),
+    /// There is no unit the player may write in.
+    NoUnit,
+    /// The snapshot says the player may not write in this unit (the id).
+    NotWritable(String),
+    /// The own account is not in the member list of the unit, so nothing can be booked in in his name.
+    NotInRoster,
+    /// A lot of the item came without its entries, so nothing can be booked out of it.
+    NoEntries,
+}
+
+impl std::fmt::Display for NoRightWhy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NoRightWhy::NoLink => write!(f, "no link to the stock of the unit in this process"),
+            NoRightWhy::SwitchedOff => write!(f, "booking into the stock of the unit is switched off"),
+            NoRightWhy::NotConnected => write!(f, "not linked to the Basetool"),
+            NoRightWhy::NotGranted(granted) => {
+                let list = if granted.is_empty() { "(none)".to_string() } else { granted.join(" ") };
+                write!(f, "write right not granted; granted: {list}")
+            }
+            NoRightWhy::NoUnit => write!(f, "no unit to write in"),
+            NoRightWhy::NotWritable(unit) => write!(f, "no right to write in unit {unit}"),
+            NoRightWhy::NotInRoster => write!(f, "own account not in the member list of the unit"),
+            NoRightWhy::NoEntries => write!(f, "a lot came without its entries"),
+        }
+    }
 }
 
 /// The stock of the unit, as far as a scan needs it.
@@ -904,12 +944,15 @@ fn settle(run: &Run<'_>, journal: &mut Journal, pending: Pending, force: bool) -
         }),
         Target::Unit => match run.unit {
             Some(unit) => unit.set(&item, &place, Some(wanted), force).map(|before| Booked { before, after: wanted }),
-            None => Err(UnitError::NoRight),
+            None => Err(UnitError::NoRight(NoRightWhy::NoLink)),
         },
     };
     let booked = match set {
         Ok(booked) => booked,
-        Err(UnitError::NoRight) => return Outcome::NoRight,
+        Err(UnitError::NoRight(why)) => {
+            errors::note("stock_scan_book.kein_recht", &why);
+            return Outcome::NoRight;
+        }
         Err(UnitError::Unknown(name)) => return Outcome::UnknownInUnit(name),
         Err(UnitError::Reserved(reserved)) => {
             let name = item.name.clone();
@@ -1128,7 +1171,10 @@ pub fn undo(paths: &Paths, unit: Option<&dyn UnitStock>, id: i64) -> Result<(), 
             }
             let unit = unit.ok_or(UndoError::NoRight)?;
             unit.set(&scan.item, &scan.place, scan.before, false).map_err(|error| match error {
-                UnitError::NoRight => UndoError::NoRight,
+                UnitError::NoRight(why) => {
+                    errors::note("stock_scan_book.zurueck_kein_recht", &why);
+                    UndoError::NoRight
+                }
                 _ => UndoError::Failed,
             })?;
         }

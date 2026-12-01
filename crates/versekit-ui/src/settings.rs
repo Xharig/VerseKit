@@ -313,9 +313,10 @@ pub fn card_columns(width: f32) -> usize {
 }
 
 /// A settings page: each group a card of its own, as tall as its content, in columns like a wall of bricks (the
-/// next card goes into the shortest column; two columns, more in a wide window, see [`card_columns`]); if the window
-/// is too narrow for two, the cards stack. These rules hold for every page that lays its cards out here: a card is
-/// never stretched, never wider than a column, and short cards stand side by side.
+/// next card goes into the shortest column; two columns, more in a wide window, see [`card_columns`], but never more
+/// columns than cards); if the window is too narrow for two, the cards stack. These rules hold for every page that
+/// lays its cards out here: a card is as wide as its column, and cards one below the other in a column are of one
+/// width.
 /// `groups` are (title, number of rows); `row(ui, group, row)` draws one row,
 /// usually with [`setting_row`]. Returns the cards drawn, in order.
 pub fn settings_page(
@@ -374,8 +375,8 @@ pub fn settings_page_wide(
         let height = |ui: &Ui, i: usize| -> f32 {
             ui.ctx().data(|d| d.get_temp(egui::Id::unique(("settings-card", id_salt, i)))).unwrap_or(0.0)
         };
-        // Always the columns of the page, also for fewer cards: a card keeps the width it asks for and does not run
-        // empty over a wider column.
+        // No more columns than cards: a card alone fills the whole width, as the cards above and below it do.
+        let count = count.min(end - g);
         let mut columns: Vec<Vec<usize>> = vec![Vec::new(); count];
         let mut filled = vec![0.0_f32; count];
         for i in g..end {
@@ -1008,7 +1009,8 @@ mod tests {
         assert!(wide.top() > a.bottom(), "the wide group starts a line of its own");
         assert!(wide.width() > a.width() * 1.9, "and takes the whole width: {wide:?} against {a:?}");
         assert!(last.top() > wide.bottom(), "the next group starts the line after it");
-        assert!(last.width() < wide.width() * 0.6, "and is half as wide again");
+        // Alone in its line it is as wide as the card above it: cards one below the other are of one width.
+        assert!((last.width() - wide.width()).abs() < 1.0, "and as wide as the wide group: {last:?} against {wide:?}");
     }
 
     #[test]

@@ -14,7 +14,7 @@ The same details, with links to the source code, are on
 ### Game folder
 
 VerseKit reads Star Citizen's log files (`Game.log` and `logbackups/`), your
-control files and the game's text file. From them come your blueprint list,
+control files and the game's text file. From them come your blueprint catalogue,
 your contract log and your statistics.
 
 The logs also contain your RSI handle and your RSI account number. VerseKit
@@ -37,11 +37,11 @@ access the memory of the running game.
 ### Your data folder
 
 Out of the box the folder `VerseKit` in your documents; you change the place
-under Settings › Installation & paths. If your documents are in OneDrive,
+under Settings › Game & data › Installation & paths. If your documents are in OneDrive,
 iCloud or another cloud, the folder is there too. It holds everything VerseKit
 knows about you: blueprint collection, watchlist, settings, contract log,
 statistics, play time, inventory, hangar, relations, error log and the scanner
-pictures. The backup zip (*Settings › Backup & reset*) takes all of that along.
+pictures. The backup zip (*Settings › Game & data › Backup & reset*) takes all of that along.
 
 Outside the data folder VerseKit only keeps: a small pointer to the data
 folder's place and lock files in your user profile, the update files, the
@@ -157,7 +157,7 @@ Once a day VerseKit sends exactly these details to `nutzung-versekit.xharig.com`
 | the update switch from settings of older versions (no effect in VerseKit 5) | yes / no |
 | which view the main window has (always the same in VerseKit 5) | tabs |
 | which tiles of the start page you have hidden | Play time, Computer … |
-| which pages of the main window you opened, how often | Blueprint list 12×, Shops 3× |
+| which pages of the main window you opened, how often | Blueprint catalogue 12×, Shops 3× |
 | how a page was opened | sidebar, jump, overlay, program start, menu filter |
 | how many clicks it took to reach a page | Shops: 5× after 2 clicks |
 | which page you left again after a few seconds, and where you stayed next | Selling → Shops: 7× |
@@ -165,10 +165,22 @@ Once a day VerseKit sends exactly these details to `nutzung-versekit.xharig.com`
 | how often you opened the "What's new" gallery and opened a page from it | gallery opened: 1× |
 | how often you used the menu filter and how often it found nothing, never the word searched for | used: 4×, no match: 1× |
 | the age of the installation in whole days, without an ID (from 31 days always 31) | 3 days |
+| how many whole days have passed since your last report, never the date (92 or more is sent as 92; missing on the very first report) | 3 days |
+| how often something happened outside the pages: overlay shown, Stream Deck key pressed, blueprint or contract recognised in the game, signature or refinery screen read, translation installed, only the count | blueprint recognised: 4× |
+| which first steps are done: game folder found, game read along once, first event recognised | game folder, game read |
+| how long the main window stayed open each time, only in ranges | 5 to 15 minutes: 2× |
 
-The age is counted on its own, not together with version, system or country.
-This shows how many people are new and how many are still there after a week,
-but not who. Only the number of days is sent, never the date. VerseKit keeps
+The age is not counted together with version, system or country. This shows
+how many people are new and how many are still there after a week, but not
+who. Only in three rough groups (new up to 6 days, 7 to 29 days, older) does
+the receiver count which parts of VerseKit were used; this shows what people
+who stay use. The overview does not show groups with fewer than 5 reports.
+
+The gap in days makes it possible to count how many different people use
+VerseKit in a week or a month, without any identifier. The first steps show
+where new users get stuck. Here too, no name, no content and no time of day is
+sent, only numbers and fixed labels. VerseKit keeps the first steps that are
+done in your settings (`nutzung_einrichtung`). Only the number of days is sent, never the date. VerseKit keeps
 the date of the installation once, as a day without a time, in your settings
 (`installiert_am`). For an installation that already existed it is the oldest
 day your data folder proves, otherwise the day of the first start.
@@ -186,7 +198,8 @@ it (`nutzung_zuletzt`).
 Plus the **country** that Cloudflare detects on every request by itself, only
 the country code, no city, no region. No ID, no name, no RSI handle, no paths.
 All that is stored there are counters per day: version, system and country
-together, every other detail on its own, the age apart from everything else.
+together, every other detail on its own, the age apart from everything else
+except the parts used, in three rough groups (see above).
 Details that are not on the list are refused by the receiver. Your IP address
 only serves the rate limit for a moment and is not stored.
 This counts how many people use VerseKit on a given day and which
@@ -263,7 +276,7 @@ more switch per org and area (off from the start).
   and the data are older than ten minutes, and on the "Update" button, never on
   a clock. They stay in memory only: never in a file, never in the backup,
   never in the problem report. They never change your own stock or your own
-  blueprint list. In streamer mode the names of the members and the address of
+  blueprint catalogue. In streamer mode the names of the members and the address of
   the org do not show.
 - **What goes out:** only when you click. "Share stock" sends the list the
   confirmation card shows first: name, quantity, unit, quality and place of each

@@ -176,7 +176,7 @@ const fn person(
 pub const PEOPLE: [Person; 53] = [
     person("Haldjas", "pr0", &["s_dkv_haldjas_idee"], &["s_dkv_haldjas_bugs"]),
     person("rurudotorg", "SC4M", &["s_dkv_rurudotorg_idee"], &["s_dkv_rurudotorg_bugs", "s_dkv_rurudotorg_bugs2"]),
-    person("Morkhan", "KRT", &["s_dkv_morkhan_idee"], &["s_dk_morkhan_bugs", "s_dkv_morkhan_bugs2"]),
+    person("Morkhan", "KRT", &["s_dkv_morkhan_idee"], &["s_dk_morkhan_bugs", "s_dkv_morkhan_bugs2", "s_dkv_morkhan_bugs3"]),
     person("Horthy", "KRT", &["s_dkv_horthy_idee"], &["s_dkv_horthy_bugs", "s_dkv_horthy_bugs2"]),
     person(
         "Bushwick4711",
@@ -217,6 +217,7 @@ pub const PEOPLE: [Person; 53] = [
             "s_dkv_aeternitas_bugs3",
             "s_dkv_aeternitas_bugs4",
             "s_dkv_aeternitas_bugs5",
+            "s_dkv_aeternitas_bugs6",
         ],
     ),
     person("KynoTnis", "ADI", &["s_dkv_kynotnis_idee"], &["s_dkv_kynotnis_bugs"]),

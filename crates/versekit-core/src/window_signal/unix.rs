@@ -123,6 +123,11 @@ pub fn find_all(role: Role, key: &str) -> Vec<isize> {
     find(role, key).into_iter().collect()
 }
 
+/// The sockets of other runs are not looked through: none is found.
+pub fn find_other(_role: Role, _key: &str) -> Option<isize> {
+    None
+}
+
 fn write(handle: isize, asked: Asked) -> bool {
     let Some(mut stream) = connect(handle) else { return false };
     let _ = stream.set_write_timeout(Some(WAIT));

@@ -700,7 +700,7 @@ pub struct Row {
     pub place: Where,
 }
 
-/// What a switch of the timeline shows or hides.
+/// What kind a line of the timeline is; the views of the page choose by it (see [`legs::Lens`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Topic {
     Session,
@@ -732,11 +732,6 @@ impl Topic {
         Topic::Ship,
         Topic::Loading,
     ];
-
-    /// Shown from the start: all but the ones that come in numbers and tell little.
-    pub fn on_at_start(self) -> bool {
-        !matches!(self, Topic::Ship | Topic::Loading)
-    }
 
     /// The topics an export may carry; a ship or a loading screen has no line in it.
     pub fn exportable(self) -> bool {
@@ -773,10 +768,15 @@ pub struct Summary {
     /// Own quantum jumps.
     pub jumps: usize,
     pub contracts: usize,
+    /// The contracts of the session that ended, in whatever way.
+    pub ended: usize,
     pub finds: usize,
     pub deaths: usize,
     pub server_changes: usize,
+    /// Changes of place.
     pub places: usize,
+    /// The places visited, each counted once.
+    pub visited: usize,
 }
 
 /// How often the shard changed in a session: a join on another shard than the one before. The first join is none.
@@ -888,19 +888,27 @@ impl Book {
 
     pub fn summary(&self, session: &Session) -> Summary {
         let mut contracts = 0;
+        let mut ended = 0;
         let mut finds = 0;
         for (mission, _) in self.contracts_of(session) {
             contracts += 1;
+            // Counted as the timeline counts it: a contract with an end of its own.
+            if mission.state != mission_log::RUNNING && seconds(&mission.until).is_some_and(|s| s != 0) {
+                ended += 1;
+            }
             finds += mission.blueprints.len();
         }
+        let visited: HashSet<String> = self.stays(session).into_iter().map(|(key, ..)| key).collect();
         Summary {
             duration: session.end - session.start,
             jumps: session.count(Kind::Jump),
             contracts,
+            ended,
             finds,
             deaths: session.count(Kind::Death),
             server_changes: session.count(Kind::ServerChange) + shard_changes(session),
             places: session.count(Kind::Place),
+            visited: visited.len(),
         }
     }
 
@@ -960,6 +968,8 @@ impl Book {
             .collect()
     }
 }
+
+pub mod legs;
 
 #[cfg(test)]
 mod tests;

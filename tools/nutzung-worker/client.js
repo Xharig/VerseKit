@@ -5,12 +5,19 @@
 // ⚠ Im Text darf weder ein Gravis noch ein Dollar mit geschweifter Klammer noch
 // ein Rückwärtsschrägstrich stehen (Vorlage-Zeichenkette): Texte also mit "+"
 // zusammensetzen.
+//
+// Aufbau: sechs Blöcke, jeder mit einer Frage als Überschrift,
+// das Wichtigste groß oben, Einzelheiten nur auf Klick, EIN Zeitraum für die
+// ganze Seite mit Vergleich zum gleich langen Vorzeitraum, je Kachel ein Satz
+// „Was heißt das?“. Alles, was keine Frage beantwortet, steht eingeklappt unter
+// „Rohdaten“.
 
-import { PAGES, ROUTES, ROUTES_V5, ACTIONS, SEARCH, MERGED, TILES, MAX_CLICKS } from './pages.js';
+import { PAGES, ROUTES, ROUTES_V5, ACTIONS, SEARCH, MERGED, TILES, MAX_CLICKS,
+  EVENTS, SETUP_STEPS, WINDOW_STEPS, FEATURES } from './pages.js';
 import { ERFOLG } from './erfolg.js';
 
-// Die Rechnungen des Blocks „Wie läuft VerseKit?" als Quelltext (erfolg.js,
-// dort in Node geprüft). `export` steht nicht im Text einer Funktion.
+// Die Rechnungen als Quelltext (erfolg.js, dort in Node geprüft). `export`
+// steht nicht im Text einer Funktion.
 // ⚠ Der Bündler von wrangler setzt beim Hochladen Aufrufe `__name(fn, "…")`
 // in den Quelltext; ohne die Zeile davor bricht die Seite im Browser ab.
 const successCode = () => 'const __name = (f) => f;\n' + ERFOLG.map((f) => f.toString()).join('\n');
@@ -18,6 +25,9 @@ const successCode = () => 'const __name = (f) => f;\n' + ERFOLG.map((f) => f.toS
 // Für das Skript der Seite: als JSON, `<` maskiert, damit kein Name das
 // Skript-Element beenden kann.
 const asScript = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
+
+// Kleinste Gruppe, die die Übersicht bei „Bleiber gegen Neue“ zeigt.
+export const MIN_GROUP = 5;
 
 export function clientScript() {
   return `(() => {
@@ -34,19 +44,16 @@ const $ = (t, a = {}, kids = []) => {
   for (const c of kids) e.appendChild(c);
   return e;
 };
-// A note on how something is counted: closed, opened on demand.
-const erklaerung = (text) => $('details', { class: 'erklaerung' }, [$('summary', { text: 'So wird gezählt' }), $('p', { class: 'hinweis', text })]);
 const NS = 'http://www.w3.org/2000/svg';
 const s = (t, a = {}) => { const e = document.createElementNS(NS, t);
   for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); return e; };
-const today = new Date().toISOString().slice(0, 10);
-const dayList = (n) => { const out = []; const d = new Date(today + 'T00:00:00Z');
-  for (let i = n - 1; i >= 0; i--) out.push(new Date(d - i * 86400000).toISOString().slice(0, 10)); return out; };
+// Neu bei jedem Laden: nach Mitternacht (UTC) verschiebt sich der Zeitraum mit.
+let today = new Date().toISOString().slice(0, 10);
 const short = (t) => t.slice(8, 10) + '.' + t.slice(5, 7) + '.';
 let land;
 try { land = new Intl.DisplayNames(['de'], { type: 'region' }); } catch (e) { land = null; }
 const landName = (c) => c === 'XX' ? 'unbekannt' : c === 'T1' ? 'Tor' : (land && land.of(c)) || c;
-const NAMES = { ui: { de: 'Deutsch', en: 'Englisch' }, overlay: { immer: 'immer sichtbar', popup: 'nur bei neuen Bauplänen' },
+const NAMES = { overlay: { immer: 'immer sichtbar', popup: 'nur bei neuen Bauplänen' },
   mod: { basetool: 'Basetool', schiffe: 'Schiffe', werkstatt: 'Herstellung', bergbau: 'Bergbau & Raffinerien',
     bergung: 'Bergung', handel: 'Handel', beschaffung: 'Beschaffung', statistiken: 'Statistik' } };
 const langName = (c) => ({ de: 'Deutsch', en: 'Englisch', fr: 'Französisch', es: 'Spanisch', it: 'Italienisch',
@@ -70,47 +77,70 @@ const ACTIONS = ${asScript(ACTIONS)};
 const SEARCH = ${asScript(SEARCH)};
 const MERGED = ${asScript(MERGED)};
 const TILES = ${asScript(TILES)};
+const EVENTS = ${asScript(EVENTS)};
+const SETUP_STEPS = ${asScript(SETUP_STEPS)};
+const WINDOW_STEPS = ${asScript(WINDOW_STEPS)};
+const FEATURES = ${asScript(Object.fromEntries(Object.entries(FEATURES).map(([k, v]) => [k, v.name])))};
 const MAX_CLICKS = ${MAX_CLICKS};
+const MIN_GROUP = ${MIN_GROUP};
 ${successCode()}
 // Zahlen deutsch: 59,3 und 1.234.
 const num1 = (v) => v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const int = (v) => Math.round(v).toLocaleString('de-DE');
+const pct0 = (x) => Math.round(x * 100) + ' %';
 // Seite, unter der eine Kennung gezählt wird (MERGED, sonst sie selbst).
 const alias = (p) => MERGED[p] || p;
-// Farben: gesamt Neon; Windows blau und Linux orange (auch für Farbschwache
-// trennbar, Linux zusätzlich gestrichelt); die Wege der Seitenleiste nach Okabe und Ito.
-const C_ALL = 'var(--neon)', C_WIN = 'var(--win)', C_LIN = 'var(--lin)';
+// Farben: gesamt Neon, Vorzeitraum leise und gestrichelt; Windows blau, Linux
+// orange (auch für Farbschwache trennbar); die Wege nach Okabe und Ito.
+const C_ALL = 'var(--neon)', C_PREV = 'var(--leise)', C_WIN = 'var(--win)', C_LIN = 'var(--lin)';
 const ROUTE_COLORS = { seitenleiste: 'var(--neon)', sprung: 'var(--weg-blau)', overlay: 'var(--lin)',
   tray: 'var(--weg-rosa)', start: 'var(--weg-grau)', karte: 'var(--weg-rot)', pfad: 'var(--weg-eis)',
   suche: 'var(--weg-suche)' };
 const pageName = (p) => (PAGES[p] || ['', p])[1];
 const stepName = (k) => (Number(k) >= MAX_CLICKS ? MAX_CLICKS + '+' : String(k));
-// „1 Klick“, sonst „Klicks“ (auch „0 Klicks“ und „10+ Klicks“).
 const clicksText = (k) => stepName(k) + (stepName(k) === '1' ? ' Klick' : ' Klicks');
 const NONE = '–';
 
-// Ansicht: ausführlich (wie bisher) oder kompakt. Die Wahl merkt sich der
-// Browser (nur bequem, fehlt der Speicher, gilt ausführlich).
-const readMode = () => { try { return localStorage.getItem('ansicht') === 'kompakt'; } catch (e) { return false; } };
-let compact = readMode();
-// In der kompakten Ansicht aufgeklappte Abschnitte (nach Titel). Bleibt beim
-// Neuladen der Zahlen erhalten, beim Neuladen der Seite ist wieder alles zu.
-const openSections = new Set();
 let lastData = null;
-// Wohin card() die Abschnitte hängt: erst oben in die Seite, ab der Überschrift
-// „Für die Entwicklung" in deren Klappbereich.
+// Wohin card() die Abschnitte der Rohdaten hängt.
 let target = null;
 
-// Ein Abschnitt: Überschrift plus Inhalt. kind: 'klein' (drei je Reihe),
-// 'halb' (zwei nebeneinander), 'paar' (nur kompakt nebeneinander). Gibt den Inhalt zurück.
+// ------------------------------------------------------------ Bausteine
+
+// Ein Frage-Block: Überschrift als Frage, darunter der Inhalt. Gibt den Inhalt zurück.
+function block(frage, id) {
+  const sec = $('section', { class: 'block frage', id: 'b-' + id, 'aria-labelledby': 'h-' + id });
+  sec.appendChild($('h2', { id: 'h-' + id, text: frage }));
+  const body = $('div', { class: 'inhalt' });
+  sec.appendChild(body);
+  document.getElementById('daten').appendChild(sec);
+  return body;
+}
+
+// Ein Abschnitt der Rohdaten: Überschrift plus Inhalt. kind 'halb' = zwei nebeneinander.
 function card(title, kind) {
   const sec = $('section', { class: 'block' + (kind ? ' ' + kind : '') });
-  const h2 = $('h2', { text: title });
+  sec.appendChild($('h3', { text: title }));
   const body = $('div', { class: 'inhalt' });
-  sec.appendChild(h2); sec.appendChild(body);
+  sec.appendChild(body);
   (target || document.getElementById('daten')).appendChild(sec);
-  body.sec = sec; body.h2 = h2; body.title = title;
   return body;
+}
+
+// Einzelheiten auf Klick: zugeklappt, mit Titel. Gibt den Inhalt zurück.
+function mehr(parent, title) {
+  const body = $('div', { class: 'mehr-inhalt' });
+  parent.appendChild($('details', { class: 'mehr' }, [$('summary', { text: title }), body]));
+  return body;
+}
+
+// Wie gezählt wird: zugeklappt, auf Klick.
+const erklaerung = (text) => $('details', { class: 'erklaerung' }, [$('summary', { text: 'So wird gezählt' }), $('p', { class: 'hinweis', text })]);
+
+// Sind Plattform oder Version gewählt und greifen in diesem Block nicht: sichtbar sagen.
+function notLinked(parent) {
+  if (!filterOn()) return;
+  parent.appendChild($('p', { class: 'nichtverknuepft', text: 'Der Filter Plattform/Version greift hier nicht: Diese Zahlen werden bewusst getrennt von System und Version gezählt. Sie gelten für alle.' }));
 }
 
 function chevron() {
@@ -120,22 +150,21 @@ function chevron() {
   return e;
 }
 
-// Kompakt: der Abschnitt zeigt nur Überschrift und die wichtigste Zahl und
-// klappt auf Klick auf (Knopf mit aria-expanded, per Tastatur bedienbar).
-// Ausführlich: bleibt wie er ist.
-function zusammen(body, text) {
-  if (!compact) return;
-  const open = openSections.has(body.title);
-  const btn = $('button', { type: 'button', class: 'faltet', 'aria-expanded': String(open) }, [
-    $('span', { class: 't', text: body.title }), $('span', { class: 'z', text: text || 'Noch keine Daten' }), chevron()]);
-  body.h2.textContent = ''; body.h2.appendChild(btn); body.h2.classList.add('mitfalt');
-  const apply = (o) => { body.hidden = !o; body.sec.classList.toggle('offen', o); btn.setAttribute('aria-expanded', String(o)); };
-  apply(open);
-  btn.addEventListener('click', () => {
-    const o = !openSections.has(body.title);
-    if (o) openSections.add(body.title); else openSections.delete(body.title);
-    apply(o);
-  });
+// Eine Kachel: Frage, große Zahl, Pfeil zum Vorzeitraum (Zeichen UND Farbe),
+// darunter „Was heißt das?“ in einem Satz. Wartet sie auf eine Fassung, steht
+// das an der Stelle der Zahl.
+function tile(frage, value, tr, was, waits) {
+  const line = $('div', { class: 'trend ' + (waits || !tr ? 'keiner' : tr.art) });
+  if (!waits && tr && tr.pfeil) line.appendChild($('span', { class: 'pfeil', 'aria-hidden': 'true', text: tr.pfeil }));
+  line.appendChild(document.createTextNode(waits ? 'noch keine Daten' : tr ? tr.text : ''));
+  return $('div', { class: 'kpi' }, [
+    $('div', { class: 'l frage-l', text: frage }),
+    $('div', { class: 'v' + (waits ? ' wartet' : ''), text: waits || value }), line,
+    $('p', { class: 'was' }, [$('strong', { text: 'Was heißt das? ' }), document.createTextNode(was)])]);
+}
+function tiles(parent, list, cls) {
+  parent.appendChild($('div', { class: 'winkel datenblatt' }, [$('div', { class: 'zellen' }, [
+    $('div', { class: 'kpis ' + (cls || 'vier') }, list)])]));
 }
 
 // Farbmuster der Legende; gestrichelt wie die Linie im Diagramm.
@@ -155,71 +184,80 @@ function legend(items) {
 // Handy lesbar bleibt (sonst schrumpft eine feste Zeichenfläche mit).
 const charts = [];
 
-// opts (alles freiwillig): marks = [{ i, name }] dünne senkrechte Markierungen
-// (etwa fertige Versionen), der Name steht beim Überfahren im Tipp und als
-// Titel der Linie; when(i) = Text vor dem Doppelpunkt im Tipp (sonst das Datum);
-// je Reihe fmt(v) = Schreibweise der Zahl im Tipp.
+// Linien über days (Beschriftung der x-Achse). Je Reihe: name, color, values
+// (null = Lücke), dash, fill, width, fmt(v) für den Tipp, dates (eigene Tage
+// je Punkt, etwa beim Vorzeitraum; stehen im Tipp in Klammern).
+// opts: marks = [{ i, name }] senkrechte Markierungen (Name im Tipp und als
+// Titel), when(i) = Text vor dem Doppelpunkt im Tipp, top = feste Obergrenze,
+// yfmt(v) = Beschriftung der y-Achse.
 function lineChart(parent, days, series, label, opts = {}) {
   const tip = $('p', { class: 'tipp' });
   const holder = $('div', { class: 'diagramm' });
   parent.appendChild($('div', { class: 'winkel bild' }, [tip, holder]));
   const marks = opts.marks || [];
-  // Mehrere Markierungen an einer Stelle: bis drei mit Namen, sonst erste bis letzte.
   const names = {};
   for (const m of marks) (names[m.i] = names[m.i] || []).push(m.name);
   const markAt = {};
   for (const i of Object.keys(names)) { const n = names[i];
     markAt[i] = n.length <= 3 ? n.join(', ') : n[0] + ' bis ' + n[n.length - 1] + ' (' + n.length + ' Versionen)'; }
   const keys = series.map((sr) => ({ name: sr.name, color: sr.color, dash: sr.dash }));
-  if (marks.length) keys.push({ name: opts.markName || 'Markierung', color: 'var(--leise)', dash: true });
+  if (marks.length) keys.push({ name: opts.markName || 'fertige Version (Name beim Überfahren)', color: 'var(--leise)', dash: true });
   parent.appendChild(legend(keys));
   const when = opts.when || ((i) => short(days[i]));
-  const showDay = (i) => { tip.textContent = when(i) + ': ' + series.map((sr) => sr.name + ' ' + (sr.fmt ? sr.fmt(sr.values[i]) : sr.values[i])).join(' · ')
-    + (markAt[i] ? ' · ' + markAt[i] : ''); };
-
-  // Obergrenze auf ein Vielfaches von 4, sonst ergeben die fünf Teilstriche
-  // krumme Werte, und gerundet fehlt einer (0, 1, 3, 4, 5).
-  const max = Math.max(1, ...series.flatMap((x) => x.values));
-  const top = Math.max(4, Math.ceil((max * 1.15) / 4) * 4);
+  const val = (sr, i) => { const v = sr.values[i]; return v === null || v === undefined ? NONE : sr.fmt ? sr.fmt(v) : int(v); };
+  const showDay = (i) => { tip.textContent = when(i) + ': ' + series.map((sr) => sr.name + ' ' + val(sr, i)
+      + (sr.dates && sr.dates[i] ? ' (' + short(sr.dates[i]) + ')' : '')).join(' · ')
+    + (markAt[i] ? ' · Version ' + markAt[i] : ''); };
+  // Obergrenze auf ein Vielfaches von 4, sonst ergeben die fünf Teilstriche krumme Werte.
+  const max = Math.max(1, ...series.flatMap((x) => x.values.filter((v) => v !== null && v !== undefined)));
+  const top = opts.top || Math.max(4, Math.ceil((max * 1.15) / 4) * 4);
+  const yfmt = opts.yfmt || ((v) => String(v));
 
   function draw() {
     holder.textContent = '';
-    // Kompakt etwa ein Drittel der Höhe, mit drei statt fünf Teilstrichen.
-    const W = Math.max(260, Math.round(holder.clientWidth) || 600), H = compact ? 100 : W < 520 ? 210 : 280;
-    const L = 34, R = 8, T = 8, B = 26;
+    const W = Math.max(260, Math.round(holder.clientWidth) || 600), H = W < 520 ? 200 : 250;
+    const L = 40, R = 8, T = 8, B = 26;
     const X = (i) => L + (days.length < 2 ? 0 : (i * (W - L - R)) / (days.length - 1));
     const Y = (v) => T + (H - T - B) * (1 - v / top);
     const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H, role: 'img', 'aria-label': label });
-    const ticks = compact ? 2 : 4;
-    for (let k = 0; k <= ticks; k++) {
-      const v = Math.round((top * k) / ticks), y = Y(v);
+    for (let k = 0; k <= 4; k++) {
+      const v = Math.round((top * k) / 4), y = Y(v);
       svg.appendChild(s('line', { x1: L, x2: W - R, y1: y, y2: y, stroke: 'var(--linie)' }));
-      const t = s('text', { x: L - 6, y: y + 4, 'text-anchor': 'end' }); t.textContent = v; svg.appendChild(t);
+      const t = s('text', { x: L - 6, y: y + 4, 'text-anchor': 'end' }); t.textContent = yfmt(v); svg.appendChild(t);
     }
     // So viele Tagesmarken, wie nebeneinander passen.
     const fit = Math.max(2, Math.floor((W - L - R) / 62));
     const step = Math.max(1, Math.ceil(days.length / fit));
     days.forEach((d, i) => { if ((days.length - 1 - i) % step === 0) {
       const t = s('text', { x: X(i), y: H - 8, 'text-anchor': i === days.length - 1 ? 'end' : i === 0 ? 'start' : 'middle' }); t.textContent = short(d); svg.appendChild(t); } });
-    // Markierungen unter den Linien, dünn und gestrichelt, damit sie die Kurve nicht verdecken.
     for (const i of Object.keys(markAt)) {
       const mk = s('line', { x1: X(Number(i)), x2: X(Number(i)), y1: T, y2: H - B, stroke: 'var(--leise)',
         'stroke-width': 1, 'stroke-dasharray': '2 3', class: 'marke-linie' });
-      const ti = s('title'); ti.textContent = markAt[i]; mk.appendChild(ti);
+      const ti = s('title'); ti.textContent = 'Version ' + markAt[i]; mk.appendChild(ti);
       svg.appendChild(mk);
+      // Der Versionsname steht oben an der Linie, damit man ihn ohne Überfahren sieht.
+      const tx = s('text', { x: X(Number(i)) + 3, y: T + 10, class: 'marke-name' }); tx.textContent = names[i][names[i].length - 1].replace(/^v/, '');
+      svg.appendChild(tx);
     }
     const guide = s('line', { y1: T, y2: H - B, stroke: 'var(--linie-hell)', visibility: 'hidden' });
     svg.appendChild(guide);
     for (const sr of series) {
-      const pts = sr.values.map((v, i) => X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join(' ');
-      if (sr.fill) svg.appendChild(s('polygon', { points: X(0) + ',' + Y(0) + ' ' + pts + ' ' + X(days.length - 1) + ',' + Y(0),
-        fill: sr.color, opacity: '0.12' }));
-      const line = { points: pts, fill: 'none', stroke: sr.color, 'stroke-width': sr.width || 2,
-        'stroke-linejoin': 'round', 'stroke-linecap': 'round' };
-      if (sr.dash) line['stroke-dasharray'] = '7 5';
-      svg.appendChild(s('polyline', line));
+      // Je Stück ohne Lücke eine Linie.
+      const parts = [[]];
+      sr.values.forEach((v, i) => { if (v === null || v === undefined) { if (parts[parts.length - 1].length) parts.push([]); }
+        else parts[parts.length - 1].push(X(i).toFixed(1) + ',' + Y(v).toFixed(1)); });
+      for (const p of parts) {
+        if (!p.length) continue;
+        if (sr.fill && parts.length === 1 && p.length === days.length) svg.appendChild(s('polygon', {
+          points: X(0) + ',' + Y(0) + ' ' + p.join(' ') + ' ' + X(days.length - 1) + ',' + Y(0), fill: sr.color, opacity: '0.12' }));
+        const line = { points: p.join(' '), fill: 'none', stroke: sr.color, 'stroke-width': sr.width || 2,
+          'stroke-linejoin': 'round', 'stroke-linecap': 'round' };
+        if (sr.dash) line['stroke-dasharray'] = '7 5';
+        if (p.length === 1) { const [cx, cy] = p[0].split(','); svg.appendChild(s('circle', { cx, cy, r: 2.5, fill: sr.color })); }
+        else svg.appendChild(s('polyline', line));
+      }
     }
-    // Wert beim Überfahren oder Antippen; sonst der letzte Tag
+    // Genaue Werte beim Überfahren oder Antippen; sonst der letzte Tag.
     const at = (ev) => {
       const r = svg.getBoundingClientRect(); const x = ((ev.clientX - r.left) / r.width) * W;
       const i = Math.max(0, Math.min(days.length - 1, Math.round(((x - L) / (W - L - R)) * (days.length - 1))));
@@ -241,10 +279,8 @@ function lineChart(parent, days, series, label, opts = {}) {
 // (auch nach dem Aufklappen: zugeklappt hat ein Diagramm keine Breite).
 const redraw = () => { for (const c of charts) if (c.holder.dataset.breite !== String(c.holder.clientWidth)) c.draw(); };
 let resizeTimer = 0;
-window.addEventListener('resize', () => {
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(redraw, 150);
-});
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(redraw, 150); });
+document.addEventListener('toggle', () => redraw(), true);
 
 // Knopf „Alle zeigen": in der Liste die Zeilen ab dem Grenzwert ein- und ausklappen.
 function foldButton(parent, label, onToggle) {
@@ -254,16 +290,10 @@ function foldButton(parent, label, onToggle) {
   return b;
 }
 
-// Balkenlisten mit mehr als BARS_LIMIT Zeilen zeigen eingeklappt die ersten
-// BARS_SHOWN, bei jedem Laden, ohne gemerkten Zustand.
-const BARS_SHOWN = 3, BARS_LIMIT = 4;
-
-// Gibt die Kurzfassung für die kompakte Ansicht zurück: die Zeile mit dem
-// größten Wert (bei Gleichstand die erste).
+// Balkenlisten mit mehr als BARS_LIMIT Zeilen zeigen eingeklappt die ersten BARS_SHOWN.
+const BARS_SHOWN = 5, BARS_LIMIT = 6;
 function bars(parent, rows, fmt) {
-  if (!rows.length) { parent.appendChild($('div', { class: 'empty', text: 'Noch keine Daten.' })); return ''; }
-  const best = rows.reduce((a, r) => (r[1] > a[1] ? r : a), rows[0]);
-  const summary = best[0] + ': ' + fmt(best[1], best[2]);
+  if (!rows.length) { parent.appendChild($('div', { class: 'empty', text: 'Noch keine Daten.' })); return; }
   const max = Math.max(...rows.map((r) => r[1]), 1e-9);
   const extra = [];
   const fold = rows.length > BARS_LIMIT;
@@ -277,225 +307,399 @@ function bars(parent, rows, fmt) {
     list.appendChild(line);
   });
   parent.appendChild(list);
-  if (!extra.length) return summary;
+  if (!extra.length) return;
   let open = false;
   const label = (o) => (o ? 'Nur die ersten ' + BARS_SHOWN : 'Alle zeigen (' + rows.length + ')');
   const b = foldButton(parent, label, () => { open = !open; for (const x of extra) x.hidden = !open; return open; });
   b.textContent = label(false); b.setAttribute('aria-expanded', 'false');
-  return summary;
 }
 
 // Versionsnummern absteigend: 4.10.0 vor 4.9.0, eine fertige vor ihren -rc.
-function versionDesc(a, b) {
-  const part = (v) => String(v).replace(/^v/, '').split('-');
-  const [ka, pa] = part(a), [kb, pb] = part(b);
-  const na = ka.split('.').map(Number), nb = kb.split('.').map(Number);
-  for (let i = 0; i < Math.max(na.length, nb.length); i++) {
-    const d = (nb[i] || 0) - (na[i] || 0);
-    if (d) return d;
-  }
-  if (!pa !== !pb) return pa ? 1 : -1;
-  return String(pb || '').localeCompare(String(pa || ''), undefined, { numeric: true });
-}
+const versionDesc = (a, b) => cmpVersion(b, a);
 
-function render(d, span) {
+// ------------------------------------------------------------ Zeitraum und Filter
+
+// Zeitraum: 7, 30 oder 90 volle Tage bis gestern, oder eigener (von, bis).
+let range = { tage: 30, von: '', bis: '' };
+let filter = { system: 'alle', version: 'alle' };
+const filterOn = () => filter.system !== 'alle' || filter.version !== 'alle';
+const currentDays = () => (range.tage ? lastDays(today, range.tage) : spanDays(range.von, range.bis));
+const spanText = (days) => short(days[0]) + ' bis ' + short(days[days.length - 1]) + ' (' + days.length + (days.length === 1 ? ' Tag)' : ' Tage)');
+const keep = (r) => (filter.system === 'alle' || r.system === filter.system) && (filter.version === 'alle' || r.version === filter.version);
+
+// ------------------------------------------------------------ Die Seite
+
+function render(d) {
   lastData = d;
   const main = document.getElementById('daten'); main.textContent = '';
   charts.length = 0;
   target = null;
-  const days = dayList(span);
-  const perDay = {}, perSys = { windows: {}, linux: {} };
-  for (const r of d.tage) {
-    perDay[r.tag] = (perDay[r.tag] || 0) + r.n;
-    perSys[r.system][r.tag] = (perSys[r.system][r.tag] || 0) + r.n;
-  }
-  const total = days.map((t) => perDay[t] || 0);
-  const yesterday = days[days.length - 2], full = days.slice(0, -1);
-  // Der laufende Tag ist noch nicht zu Ende und zählt bei Durchschnitt und
-  // bestem Tag bewusst nicht mit (Absicht, nicht Fehler).
-  const peak = Math.max(0, ...full.map((t) => perDay[t] || 0));
-  const peakDay = full.find((t) => (perDay[t] || 0) === peak);
-  // ⭐ Gesamt aus dem Mitschreiben (höchster je gesehener Stand, gelöschte
-  // Releases eingeschlossen), sinkt nie. Ohne Verlauf: was GitHub gerade hat.
-  const dlNow = d.downloads.reduce((a, r) => a + r.windows + r.linux, 0);
-  const lastV = (d.verlauf || [])[(d.verlauf || []).length - 1];
-  const dlTotal = lastV ? Math.max(lastV.je_gesehen, dlNow) : dlNow;
+  const days = currentDays(), prev = prevSpan(days);
+  const inSpan = new Set(days);
+  document.getElementById('zeitraum-text').textContent = 'Zeitraum ' + spanText(days) + ', verglichen mit ' + spanText(prev);
+  fillVersions(d);
 
-  // ⭐ Oben die Antwort auf „Wie erfolgreich ist VerseKit?": vier Zahlen mit
-  // Vergleich zur Vorwoche, darunter die übrigen Eckzahlen (vorher „Überblick"),
-  // jede genau einmal. Unabhängig vom gewählten Zeitraum, außer wo es dasteht.
-  const sums = d.tage_summe || Object.keys(perDay).map((t) => ({ tag: t, n: perDay[t] }));
-  const allDay = {}; for (const r of sums) allDay[r.tag] = (allDay[r.tag] || 0) + r.n;
+  // Aktive je Tag, mit dem Filter (nur die Tabelle tage kennt System und Version).
+  const rows = d.tage.filter(keep);
+  const perDay = {};
+  for (const r of rows) perDay[r.tag] = (perDay[r.tag] || 0) + r.n;
+  const allDay = {};
+  for (const r of d.tage) allDay[r.tag] = (allDay[r.tag] || 0) + r.n;
+  // Ohne Filter über die ganze Zeit (für den Vergleich, ob es den Vorzeitraum schon gab).
+  const sums = filterOn() ? Object.keys(perDay).map((t) => ({ tag: t, n: perDay[t] })) : (d.tage_summe || []);
+  const marks = releaseMarks(d.downloads || [], d.bestand || []);
+  const marksIn = (list) => marks.map((m) => ({ i: list.indexOf(m.am), name: m.tag })).filter((m) => m.i >= 0);
+
+  running(d, days, prev, perDay, sums, marksIn);
+  features(d, days, prev);
+  staying(d, days);
+  stumbling(d, days);
+  updates(d, days, rows, marks, marksIn);
+  who(d, days, inSpan, allDay, rows);
+  raw(d, days, inSpan);
+
+  document.getElementById('stand').textContent = 'Stand ' + new Date().toLocaleString('de-DE')
+    + ' · lädt alle 10 Minuten neu';
+  redraw();
+}
+
+// 1. Läuft VerseKit?
+function running(d, days, prev, perDay, sums, marksIn) {
+  const b = block('Läuft VerseKit?', 'laeuft');
   const ages = d.alter || [];
-  const a = activeWeek(sums, today), nw = newWeek(ages, today), st = stayWeek(ages, today);
-  // Ohne volle Woche: bisherige Neue seit dem ersten Meldetag, und ab wann „Bleiben" rechnen kann.
+  const a = activeSpan(sums, days, prev), nw = newSpan(ages, days, prev), st = staySpan(ages, days, prev, today);
   const since = nw.jetzt === null ? newSince(ages, today) : null;
-  const stayFrom = st.jetzt === null && ages.length ? dayBefore(firstAge(ages), -14) : null;
-  const dw = downloadsWeek(d.verlauf || [], today), ch = topChannel(d.kanaele || [], today);
-  const k = card('Wie läuft VerseKit?');
-  const kpi = (v, l) => $('div', { class: 'kpi' }, [$('div', { class: 'v', text: String(v) }), $('div', { class: 'l', text: l })]);
-  // Eine Erfolgszahl: Wert, Pfeil mit Veränderung (Zeichen UND Farbe), Beschriftung.
-  // Wartet sie auf VerseKit 5.2, steht das an der Stelle der Zahl, im selben Aussehen.
-  const goal = (value, tr, label, more) => {
-    const waits = value === null;
-    const line = $('div', { class: 'trend ' + (waits ? 'keiner' : tr.art) });
-    if (!waits && tr.pfeil) line.appendChild($('span', { class: 'pfeil', 'aria-hidden': 'true', text: tr.pfeil }));
-    line.appendChild(document.createTextNode(waits ? 'noch keine Daten' : tr.text));
-    const kids = [$('div', { class: 'v' + (waits ? ' wartet' : ''), text: waits ? 'ab VerseKit 5.2' : value }), line,
-      $('div', { class: 'l', text: label })];
-    if (more) kids.push($('div', { class: 'l zusatz', text: more }));
-    return $('div', { class: 'kpi erfolg' }, kids);
-  };
+  const kurz = (d.kurzlinks || []).filter((r) => filter.system === 'alle' || r.system === filter.system);
+  const reach = { jetzt: sumDays(kurz, days), vorher: sumDays(kurz, prev) };
   const noAges = !ages.length;
   const ta = trend(a.jetzt, a.vorher, 'prozent');
   if (a.vorher !== null && ta.art !== 'keiner') ta.text += ' (' + num1(a.vorher) + ')';
-  const tb = since ? { art: 'keiner', pfeil: '', text: 'seit ' + short(since.seit) + ', volle Woche ab '
-      + short(dayBefore(since.seit, -7)) } : trend(nw.jetzt, nw.vorher, 'prozent');
+  const tb = since ? { art: 'keiner', pfeil: '', text: 'seit ' + short(since.seit) } : trend(nw.jetzt, nw.vorher, 'prozent');
   if (!since && nw.vorher !== null && tb.art !== 'keiner') tb.text += ' (' + int(nw.vorher) + ')';
-  const tst = stayFrom ? { art: 'keiner', pfeil: '', text: 'erste Zahl ab ' + short(stayFrom) }
-    : trend(st.jetzt, st.vorher, 'punkte');
-  const sw = siteWeek(d.kurzlinks || [], today);
-  const td = trend(sw.jetzt, sw.vorher, 'prozent');
-  if (td.art !== 'keiner') td.text += ' (' + int(sw.vorher) + ')';
-  const reachMore = (ch ? 'stärkster Kanal: ' + ch.kanal + ' (' + int(ch.n) + ' von ' + int(ch.gesamt) + ', alle unter Herkunft)' : 'Kanal: noch keine Kennzeichen')
-    + (dw.jetzt === null ? '' : ' · alle GitHub-Downloads mit Updates: ' + int(dw.jetzt));
-  const pct0 = (x) => Math.round(x * 100) + ' %';
-  // Wie viele gestern noch auf einer Fassung vor 5.0 liefen, unabhängig vom Zeitraum.
-  const oldYesterday = d.tage.filter((r) => r.tag === yesterday && parseInt(String(r.version), 10) < 5)
-    .reduce((a, r) => a + r.n, 0);
-  const activeYesterday = perDay[yesterday] || 0;
-  const yesterdayLabel = 'aktiv gestern' + (activeYesterday
-    ? ', davon ' + oldYesterday + ' vor 5.0 (' + pct0(oldYesterday / activeYesterday) + ')' : '');
-  const thirty = (() => { let sum = 0; for (let i = 1; i <= 30; i++) sum += allDay[dayBefore(today, i)] || 0; return sum / 30; })();
-  k.appendChild($('div', { class: 'winkel datenblatt' }, [$('div', { class: 'zellen' }, [
-    $('div', { class: 'kpis vier' }, [
-      goal(a.jetzt === null ? NONE : num1(a.jetzt), ta, 'Nutzen es Leute? Aktive Installationen je Tag, Schnitt der letzten 7 Tage'),
-      goal(noAges ? null : since ? int(since.n) : nw.jetzt === null ? NONE : int(nw.jetzt), tb,
-        since ? 'Kommen neue dazu? Neue Installationen bisher' : 'Kommen neue dazu? Neue Installationen in den letzten 7 Tagen'),
-      goal(noAges ? null : st.jetzt === null ? NONE : pct0(st.jetzt), tst,'Bleiben sie? Von den Neuen nach 7 Tagen noch aktiv',
-        noAges || stayFrom ? '' : st.neu ? 'von ' + int(st.neu) + ' Neuen der Vorwoche' : 'Vorwoche ohne Neue'),
-      goal(int(sw.jetzt), td, 'Reichweite: neue Downloads über die Webseite in den letzten 7 Tagen (ohne Auto-Updates)', reachMore)]),
-    $('div', { class: 'kpis sechs neben' }, [
-      kpi(perDay[today] || 0, 'aktiv heute bisher'), kpi(activeYesterday, yesterdayLabel),
-      kpi(num1(thirty), 'Schnitt letzte 30 Tage'),
-      kpi(peak, 'bester abgeschlossener Tag im Zeitraum' + (peak && peakDay ? ' (' + short(peakDay) + ')' : '')),
-      kpi(int(dlTotal), 'Downloads gesamt (mit gelöschten)'),
-      kpi((d.kurzlinks || []).filter((r) => days.includes(r.tag)).reduce((a, r) => a + r.n, 0),
-          'über die Webseite (Zeitraum)')])])]));
-  k.appendChild(erklaerung('Pfeil = die letzten 7 vollen Tage gegen die 7 Tage davor, in Klammern der Wert der Vorwoche. Aktiv = hat sich an dem Tag gemeldet (UTC), jede Installation höchstens einmal am Tag, ohne Kennung. Wer die Meldung abschaltet, fehlt. Der laufende Tag zählt bei Schnitt, Vergleich und bestem Tag nicht mit, weil er noch nicht zu Ende ist. Neue und Bleiben erst ab VerseKit 5.2. Reichweite zählt nur Downloads über xharig.com/windows und /linux, also neue Leute; Auto-Updates bestehender Nutzer stehen klein darunter. Der Kanal erscheint, sobald gepostete Links ein Kennzeichen tragen.'));
+  const ts = trend(st.jetzt, st.vorher, 'punkte');
+  const tr = trend(reach.jetzt, reach.vorher, 'prozent');
+  if (tr.art !== 'keiner') tr.text += ' (' + int(reach.vorher) + ')';
+  const newN = since ? since.n : nw.jetzt;
+  tiles(b, [
+    tile('Nutzen es Leute?', a.jetzt === null ? NONE : num1(a.jetzt), ta,
+      a.jetzt === null ? 'Im Zeitraum hat sich noch keine Installation gemeldet.'
+        : 'An einem Tag im Zeitraum war VerseKit im Schnitt auf ' + num1(a.jetzt) + ' Rechnern an.'),
+    tile('Kommen neue dazu?', newN === null ? NONE : int(newN), tb,
+      newN === null ? 'Noch keine Zahl.' : int(newN) + (newN === 1 ? ' Installation hat ' : ' Installationen haben ')
+        + 'VerseKit ' + (since ? 'seit ' + short(since.seit) : 'im Zeitraum') + ' zum ersten Mal gestartet.', noAges ? 'ab VerseKit 5.2' : ''),
+    tile('Bleiben sie?', st.jetzt === null ? NONE : pct0(st.jetzt), ts,
+      st.jetzt === null ? 'Noch keine Neuen, deren erste Woche schon vorbei ist.'
+        : int(Math.round(st.jetzt * st.neu)) + ' von ' + int(st.neu) + ' Neuen haben VerseKit 7 Tage später wieder gestartet.',
+      noAges ? 'ab VerseKit 5.2' : ''),
+    tile('Reichweite', int(reach.jetzt), tr,
+      int(reach.jetzt) + ' Downloads über die Webseite im Zeitraum. Das sind neue Leute, Auto-Updates zählen hier nicht.'),
+  ]);
 
-  // Erst ab dem ersten Tag mit Meldungen: davor wurde noch nicht gezählt (bei „1 Jahr“ sonst Monate Nulllinie).
-  const from = firstData(total), shown = days.slice(from);
-  lineChart(card('Aktive Installationen je Tag', 'paar'), shown, [
-    { name: 'gesamt', color: C_ALL, values: total.slice(from), fill: true, width: 2.5 },
-    { name: 'Windows', color: C_WIN, values: shown.map((t) => perSys.windows[t] || 0) },
-    { name: 'Linux', color: C_LIN, dash: true, values: shown.map((t) => perSys.linux[t] || 0) }],
-    'Aktive Installationen je Tag');
+  // Verschiedene Nutzer aus der Pause (ab 5.8.2): ehrlich, wie viel der Meldungen das tragen.
+  const pause = d.meldungen_pause || [];
+  const u7 = distinctUsers(pause, lastDays(today, 7)), u30 = distinctUsers(pause, lastDays(today, 30));
+  const share = u30.alle ? u30.mit / u30.alle : 0;
+  b.appendChild($('p', { class: 'nutzer' }, u30.mit
+    ? [$('strong', { text: 'Verschiedene Nutzer: ' + int(u7.nutzer) + ' in 7 Tagen, ' + int(u30.nutzer) + ' in 30 Tagen. ' }),
+       document.createTextNode('Nur Fassungen ab 5.8.2 liefern das; sie tragen ' + pct0(share) + ' der Meldungen der letzten 30 Tage. '
+         + (share < 0.95 ? 'Die echte Zahl ist also höher.' : ''))]
+    : [$('strong', { text: 'Verschiedene Nutzer: ' }), document.createTextNode('ab VerseKit 5.8.2. Bis dahin zählt die Seite Tage mit VerseKit, nicht Personen.')]));
 
-  // Aktive Nutzer je Woche über die ganze Zeit, mit einer Markierung je
-  // fertiger Version: zeigt, nach welchem Release es mehr wurden.
+  // Tageskurve des Zeitraums, darunter gestrichelt der Vorzeitraum.
+  const cur = days.map((t) => perDay[t] || 0), before = prev.map((t) => perDay[t] || 0);
+  lineChart(b, days, [
+    { name: 'aktiv je Tag', color: C_ALL, values: cur, fill: true, width: 2.5 },
+    { name: 'Vorzeitraum', color: C_PREV, dash: true, values: before, dates: prev }],
+    'Aktive Installationen je Tag, gestrichelt der Vorzeitraum', { marks: marksIn(days) });
+  if (filterOn()) b.appendChild($('p', { class: 'hinweis', text: 'Gefiltert: ' + filterText() + '. Neue, Bleiben und verschiedene Nutzer gelten für alle, die sind nicht mit System und Version verknüpft.' }));
+
+  const m = mehr(b, 'Mehr dazu: Wochenkurve, heute, bester Tag, Downloads gesamt');
   const weeks = weeklyActive(sums, today);
-  const wc = card('Aktive Nutzer je Woche', 'paar');
-  if (!weeks.length) {
-    wc.appendChild($('div', { class: 'empty', text: 'Noch keine Daten.' }));
-  } else {
+  if (weeks.length) {
     const weekOf = (day) => weeks.findIndex((w) => w.ab <= day && day <= dayBefore(w.ab, -6));
-    const marks = releaseMarks(d.downloads || [], d.bestand || [])
-      .map((r) => ({ i: weekOf(r.am), name: r.tag })).filter((m) => m.i >= 0);
-    lineChart(wc, weeks.map((w) => w.ab), [
+    const wm = releaseMarks(d.downloads || [], d.bestand || []).map((r) => ({ i: weekOf(r.am), name: r.tag })).filter((x) => x.i >= 0);
+    lineChart(m, weeks.map((w) => w.ab), [
       { name: 'Schnitt je Tag', color: C_ALL, values: weeks.map((w) => w.schnitt), fill: true, width: 2.5, fmt: num1 }],
       'Aktive Nutzer je Woche, mit Markierungen der Versionen',
-      { marks, markName: 'fertige Version (Name beim Überfahren)',
-        when: (i) => 'Woche ab ' + short(weeks[i].ab) + (weeks[i].tage < 7 ? ' (' + weeks[i].tage + ' Tage)' : '') });
-    wc.appendChild(erklaerung('Je Woche (Montag bis Sonntag, UTC) der Schnitt der aktiven Installationen je Tag, über die ganze Zeit seit der ersten Meldung. Senkrechte Linie = in dieser Woche kam eine fertige Version heraus.'));
+      { marks: wm, when: (i) => 'Woche ab ' + short(weeks[i].ab) + (weeks[i].tage < 7 ? ' (' + weeks[i].tage + ' Tage)' : '') });
   }
+  const full = days;
+  const peak = Math.max(0, ...full.map((t) => perDay[t] || 0));
+  const peakDay = full.find((t) => (perDay[t] || 0) === peak);
+  const dlNow = (d.downloads || []).reduce((x, r) => x + r.windows + r.linux, 0);
+  const lastV = (d.verlauf || [])[(d.verlauf || []).length - 1];
+  const kpi = (v, l) => $('div', { class: 'kpi' }, [$('div', { class: 'v', text: String(v) }), $('div', { class: 'l', text: l })]);
+  m.appendChild($('div', { class: 'winkel datenblatt' }, [$('div', { class: 'zellen' }, [$('div', { class: 'kpis vier neben' }, [
+    kpi(int(perDay[today] || 0), 'aktiv heute bisher'),
+    kpi(int(perDay[dayBefore(today, 1)] || 0), 'aktiv gestern'),
+    kpi(int(peak), 'bester Tag im Zeitraum' + (peak && peakDay ? ' (' + short(peakDay) + ')' : '')),
+    kpi(int(lastV ? Math.max(lastV.je_gesehen, dlNow) : dlNow), 'Downloads gesamt (mit gelöschten, mit Updates)')])])]));
+  m.appendChild(erklaerung('Aktiv = hat sich an dem Tag gemeldet (UTC), jede Installation höchstens einmal am Tag, ohne Kennung. Wer die Meldung abschaltet, fehlt. Der Zeitraum endet gestern, weil heute noch nicht zu Ende ist. Pfeil = Zeitraum gegen den gleich langen Zeitraum davor, in Klammern dessen Wert. Neue und Bleiben erst ab VerseKit 5.2: Neu = Alter 0, Bleiben = von den Neuen eines Tages, wie viele 7 Tage später wieder da waren (nur Neue, deren Tag 7 schon vorbei ist). Verschiedene Nutzer ab 5.9: jede Meldung schickt, wie viele Tage seit ihrer letzten vergangen sind; ist das länger als die Tage seit Beginn des Fensters, ist es die erste dieser Installation im Fenster. Reichweite zählt nur Downloads über xharig.com/windows und /linux.'));
+}
 
-  // Herkunft: alle Kanäle des gewählten Zeitraums mit ihren Downloads (Kurzlinks
-  // mit ?ref=) und Besuchen (Webseite mit ?ref=), dazu die Downloads ohne Kennzeichen.
-  const hc = card('Herkunft: Downloads und Besuche (Zeitraum)');
+// 2. Welche Funktionen tragen?
+function features(d, days, prev) {
+  const b = block('Welche Funktionen tragen?', 'funktionen');
+  const fn = d.funktionen_nutzer || [], grp = d.meldungen_gruppe || [];
+  const now = featureShares(fn, grp, days), before = featureShares(fn, grp, prev);
+  if (!now.basis) {
+    b.appendChild($('div', { class: 'empty', text: 'Noch keine Daten. Die Anteile je Funktion zählt der Worker ab der Fassung, die sie kennt; ältere VerseKit-Fassungen zählen dann sofort mit.' }));
+    notLinked(b);
+    return;
+  }
+  const keys = Object.keys(FEATURES).sort((x, y) => ((now.je[y] || {}).anteil || 0) - ((now.je[x] || {}).anteil || 0));
+  const best = keys[0];
+  b.appendChild($('p', { class: 'was gross' }, [$('strong', { text: 'Was heißt das? ' }), document.createTextNode(
+    'In ' + pct0((now.je[best] || { anteil: 0 }).anteil || 0) + ' der Tagesmeldungen kam „' + FEATURES[best]
+    + '“ vor: Von den Installationen, die an einem Tag laufen, nutzt im Schnitt so ein Anteil die Funktion. Je länger der Balken, desto mehr brauchen sie. Klick auf eine Zeile zeigt ihren Wochenverlauf.')]));
+  const wrap = $('div', { class: 'zwei-spalten' });
+  const list = $('div', { class: 'liste funktionsliste' });
+  for (const k of keys) {
+    const x = now.je[k] || { n: 0, anteil: 0 }, y = before.je[k];
+    const tr = trend(x.anteil || 0, before.basis ? (y ? y.anteil : 0) : null, 'punkte');
+    const fill = $('div', { class: 'fill' }); fill.style.width = ((x.anteil || 0) * 100).toFixed(1) + '%';
+    const trendEl = $('span', { class: 'trend ' + tr.art }, tr.pfeil ? [$('span', { class: 'pfeil', 'aria-hidden': 'true', text: tr.pfeil }),
+      document.createTextNode(tr.text.replace(' zum Vorzeitraum', ''))] : [document.createTextNode(tr.text)]);
+    const head = $('button', { type: 'button', class: 'bar zeile', 'aria-expanded': 'false', title: int(x.n) + ' von ' + int(now.basis) + ' Meldungen' }, [
+      $('span', { class: 'nm', text: FEATURES[k] }), $('div', { class: 'track' }, [fill]),
+      $('span', { class: 'n' }, [document.createTextNode(pct0(x.anteil || 0) + ' '), trendEl])]);
+    const detail = $('div', { class: 'verlauf' });
+    detail.hidden = true;
+    let drawn = false;
+    head.addEventListener('click', () => {
+      const open = detail.hidden;
+      detail.hidden = !open; head.setAttribute('aria-expanded', String(open));
+      if (open && !drawn) {
+        drawn = true;
+        const w = featureWeekly(fn, grp, k, today);
+        if (w.length < 2) detail.appendChild($('p', { class: 'hinweis', text: 'Noch zu wenige Wochen für einen Verlauf.' }));
+        else lineChart(detail, w.map((r) => r.ab), [{ name: FEATURES[k], color: C_ALL, width: 2.5,
+          values: w.map((r) => (r.anteil === null ? null : Math.round(r.anteil * 1000) / 10)), fmt: (v) => num1(v) + ' %' }],
+          'Wochenverlauf ' + FEATURES[k], { top: 100, yfmt: (v) => v + ' %', when: (i) => 'Woche ab ' + short(w[i].ab) });
+      }
+      redraw();
+    });
+    list.appendChild(head); list.appendChild(detail);
+  }
+  wrap.appendChild(list);
+
+  // Bleiber gegen Neue: Anteil bei treu gegen neu; Gruppen unter MIN_GROUP Meldungen nicht zeigen.
+  const side = $('div', { class: 'bleiber' });
+  side.appendChild($('h3', { text: 'Was nutzen die, die bleiben?' }));
+  const gb = (g) => now.gruppen[g] || 0;
+  const cell = (k, g) => {
+    if (gb(g) < MIN_GROUP) return $('td', { class: 'num leise', text: NONE, title: 'weniger als ' + MIN_GROUP + ' Meldungen' });
+    const x = now.je[k];
+    return $('td', { class: 'num', text: pct0(x && x.gruppen[g] ? x.gruppen[g] / gb(g) : 0) });
+  };
+  side.appendChild($('div', { class: 'scroll' }, [$('table', { class: 'tab' }, [
+    $('thead', {}, [$('tr', {}, [$('th', { text: 'Funktion' }),
+      $('th', {}, [document.createTextNode('Neue'), $('small', { text: 'bis 6 Tage, ' + int(gb('neu')) })]),
+      $('th', {}, [document.createTextNode('Treue'), $('small', { text: 'ab 30 Tagen, ' + int(gb('treu')) })])])]),
+    $('tbody', {}, keys.map((k) => $('tr', {}, [$('td', { text: FEATURES[k] }), cell(k, 'neu'), cell(k, 'treu')])))])]));
+  side.appendChild($('p', { class: 'was' }, [$('strong', { text: 'Was heißt das? ' }), document.createTextNode(
+    'Was Treue deutlich öfter nutzen als Neue, hält die Leute. Was Neue oft probieren und Treue kaum noch, überzeugt nicht auf Dauer. Gruppen unter ' + MIN_GROUP + ' Meldungen bleiben leer.')]));
+  wrap.appendChild(side);
+  b.appendChild(wrap);
+  notLinked(b);
+  b.appendChild(erklaerung('Anteil = Meldungen, die die Funktion genutzt haben, geteilt durch alle Meldungen im Zeitraum (ein Schnitt über Tage, keine Personenzahl). Genutzt = eine ihrer Seiten auf einem anderen Weg als beim Programmstart geöffnet, oder eine ihrer Handlungen oder Ereignisse (etwa Overlay eingeblendet) kam vor. Ereignisse kennt erst VerseKit 5.9; ältere Fassungen zählen nur über Seiten und Handlungen, Overlay und Stream Deck wirken bei ihnen also seltener. Pfeil = Unterschied zum Vorzeitraum in Prozentpunkten. Neue = Installationen bis 6 Tage, Treue = ab 30 Tagen; die Altersgruppe ist die einzige Verknüpfung.'));
+}
+
+// 3. Bleiben sie?
+function staying(d, days) {
+  const b = block('Bleiben sie?', 'bleiben');
+  const rows = cohortTable(d.alter || [], days, today);
+  if (!rows.length) { b.appendChild($('div', { class: 'empty', text: 'Noch keine Daten (ab VerseKit 5.2).' })); notLinked(b); return; }
+  const best = rows.find((r) => r.schritte[7] && !r.schritte[7].teil && r.neu);
+  b.appendChild($('p', { class: 'was gross' }, [$('strong', { text: 'Was heißt das? ' }), document.createTextNode(best
+    ? 'Von den ' + int(best.neu) + ' Neuen der Woche ab ' + short(best.ab) + ' waren nach 7 Tagen noch ' + pct0(best.schritte[7].anteil) + ' dabei. Je höher die Zahlen nach rechts bleiben, desto besser hält VerseKit die Leute.'
+    : 'Je höher die Zahlen nach rechts bleiben, desto besser hält VerseKit die Leute.')]));
+  const cell = (x) => {
+    if (!x) return $('td', { class: 'num leise', text: 'offen', title: 'Dieser Tag ist noch nicht erreicht.' });
+    return $('td', { class: 'num', title: int(x.n) + ' von ' + int(x.neu) + ' Neuen wieder aktiv' + (x.teil ? ', nur ein Teil der Woche ist schon so weit' : '') },
+      [document.createTextNode(pct0(x.anteil) + (x.teil ? '*' : ''))]);
+  };
+  const body = rows.map((r) => $('tr', {}, [$('td', { text: 'ab ' + short(r.ab) }), $('td', { class: 'num', text: int(r.neu) }),
+    cell(r.schritte[1]), cell(r.schritte[7]), cell(r.schritte[30])]));
+  b.appendChild($('div', { class: 'scroll' }, [$('table', { class: 'tab kohorten' }, [
+    $('thead', {}, [$('tr', {}, ['Startwoche', 'Neue', 'Tag 1', 'Tag 7', 'Tag 30'].map((t) => $('th', { text: t })))]),
+    $('tbody', {}, body)])]));
+  // Sichtbar, nicht nur zugeklappt: was offen und das Sternchen heißen.
+  const partial = rows.some((r) => [1, 7, 30].some((k) => r.schritte[k] && r.schritte[k].teil));
+  b.appendChild($('p', { class: 'hinweis', text: 'offen = dieser Tag ist für die Woche noch nicht erreicht.'
+    + (partial ? ' * = erst ein Teil der Woche ist so weit: gezählt sind nur die Neuen der Starttage, deren Tag schon vorbei ist. Bei wenigen Neuen schwankt die Zahl stark; wie viele es sind, steht beim Überfahren.' : '') }));
+  notLinked(b);
+  b.appendChild(erklaerung('Je Startwoche (Montag bis Sonntag): wie viele Installationen neu waren (Alter 0) und welcher Anteil davon genau 1, 7 und 30 Tage später wieder gemeldet hat. Wer an genau dem Tag VerseKit nicht startet, fehlt; die Zahlen sind also eher zu niedrig. offen = der Tag ist noch nicht erreicht, * = nur für einen Teil der Woche schon erreicht.'));
+}
+
+// 4. Wo stolpern sie?
+function stumbling(d, days) {
+  const b = block('Wo stolpern sie?', 'stolpern');
+  const list = stumbles({ fehlgriffe: d.seiten_fehlgriffe, handlungen: d.seiten_handlungen, klicks: d.seiten_klicks, einrichtung: d.einrichtung },
+    days, { seite: pageName, alias, schritt: (k) => SETUP_STEPS[k] || k, schritte: Object.keys(SETUP_STEPS) }, 5);
+  if (!list.length) b.appendChild($('div', { class: 'empty', text: 'Nichts Auffälliges im Zeitraum.' }));
+  else {
+    b.appendChild($('p', { class: 'was gross' }, [$('strong', { text: 'Was heißt das? ' }),
+      document.createTextNode('Die fünf größten Hürden im Zeitraum, die größte zuerst. Hier lohnt sich ein besserer Name, ein kürzerer Weg oder ein Hinweis.')]));
+    b.appendChild($('ol', { class: 'stolper' }, list.map((x) => $('li', {}, [$('strong', { text: x.titel }), $('span', { text: x.detail })]))));
+  }
+  notLinked(b);
+  b.appendChild(erklaerung('Fehlgriff = Seite nach weniger als 3 Sekunden wieder verlassen, danach auf einer anderen geblieben. Suche ohne Treffer = nur die Anzahl, nie das Suchwort. Schwer zu finden = Seite erst nach 4 oder mehr Klicks erreicht. Einrichtung (ab 5.8.2) = Meldungen von Installationen bis 7 Tage alt, die einen Schritt noch nicht geschafft haben; jede Installation meldet sich in der Zeit bis zu einmal am Tag.'));
+}
+
+// 5. Kommen Updates an?
+function updates(d, days, rows, marks, marksIn) {
+  const b = block('Kommen Updates an?', 'updates');
+  const ad = adoption(rows, marks, days);
+  const reached = daysToShare(rows, marks, today, 0.8);
+  const typical = median(reached.filter((x) => x.tage !== null).slice(0, 5).map((x) => x.tage));
+  const newest = reached[0];
+  const k1 = tile('Wie schnell?', typical === null ? NONE : int(typical) + (typical === 1 ? ' Tag' : ' Tage'), null,
+    typical === null ? 'Noch keine Version hat im geladenen Zeitraum 80 % erreicht. Ein längerer Zeitraum zeigt mehr.'
+      : 'So lange dauert es meist, bis 80 % der Aktiven auf einer neuen Fassung sind (Median der letzten Versionen).');
+  const k2 = tile('Neueste Fassung', newest ? newest.tag : NONE, null, newest
+    ? (newest.jetzt === null ? 'Gestern kam keine Meldung.' : 'Gestern liefen ' + pct0(newest.jetzt) + ' der Aktiven auf ' + newest.tag + ' oder neuer'
+      + (newest.tage !== null ? ', 80 % waren nach ' + newest.tage + (newest.tage === 1 ? ' Tag' : ' Tagen') + ' erreicht.' : ', seit ' + short(newest.am) + '.'))
+    : 'Im Zeitraum kam keine fertige Version heraus.');
+  tiles(b, [k1, k2], 'zwei');
+  if (ad.some((x) => x.anteil !== null)) {
+    lineChart(b, days, [{ name: 'auf der neuesten Fassung', color: C_ALL, width: 2.5,
+      values: ad.map((x) => (x.anteil === null ? null : Math.round(x.anteil * 1000) / 10)),
+      fmt: (v) => num1(v) + ' %' }], 'Update-Annahme: Anteil der Aktiven auf der jeweils neuesten fertigen Version',
+      { top: 100, yfmt: (v) => v + ' %', marks: marksIn(days), when: (i) => short(days[i]) + (ad[i].version ? ' (neueste ' + ad[i].version + ')' : '') });
+  }
+  // Downloads je Tag aus dem Mitschreiben, mit den Versionen als Markierung.
+  const vl = d.verlauf || [];
+  const perDl = {};
+  for (let i = 1; i < vl.length; i++) perDl[vl[i].tag] = Math.max(0, vl[i].je_gesehen - vl[i - 1].je_gesehen);
+  const m = mehr(b, 'Downloads je Tag mit den Versionen');
+  if (vl.length < 2) m.appendChild($('div', { class: 'empty', text: 'Noch zu wenig Messungen. Der Worker schreibt stündlich mit.' }));
+  else lineChart(m, days, [{ name: 'Downloads', color: C_ALL, values: days.map((t) => perDl[t] || 0), fill: true, width: 2.5 }],
+    'Downloads je Tag, mit Markierungen der Versionen', { marks: marksIn(days) });
+  if (filter.version !== 'alle') b.appendChild($('p', { class: 'nichtverknuepft', text: 'Der Filter Version greift hier nicht sinnvoll: gezeigt wird, wie viele auf die neueste Fassung wechseln. Plattform wirkt.' }));
+  b.appendChild(erklaerung('Update-Annahme = je Tag der Anteil der Aktiven, die auf der neuesten fertigen Version (oder neuer) laufen, die an dem Tag schon draußen war. Wie schnell = je Version die Tage vom Erscheinen bis 80 %, davon der Median der letzten fünf; gerechnet nur mit Versionen, deren Erscheinungstag in den geladenen Tagen liegt (Zeitraum plus Vorzeitraum). Downloads je Tag = Zuwachs aller GitHub-Downloads samt Auto-Updates, stündlich mitgeschrieben.'));
+}
+
+// 6. Wer nutzt VerseKit, woher kommen Neue?
+function who(d, days, inSpan, allDay, rows) {
+  const b = block('Wer nutzt VerseKit, woher kommen Neue?', 'wer');
+  // Merkmale sind nicht mit System und Version verknüpft: Grundmenge sind alle Meldungen.
+  const base = days.reduce((x, t) => x + (allDay[t] || 0), 0);
+  const share = (trait) => { const m = {};
+    for (const r of d.merkmale) if (r.merkmal === trait && inSpan.has(r.tag)) m[r.wert] = (m[r.wert] || 0) + r.n;
+    return Object.entries(m).sort((x, y) => y[1] - x[1]); };
+  const pct = (v) => (base ? Math.round((v / base) * 100) + ' %' : NONE);
+  const sys = { Windows: 0, Linux: 0 };
+  for (const r of d.tage) if (inSpan.has(r.tag)) sys[r.system === 'linux' ? 'Linux' : 'Windows'] += r.n;
+  const sysBase = sys.Windows + sys.Linux;
+  const ui = share('ui'), trRows = share('tr');
+  const trBase = trRows.reduce((x, r) => x + r[1], 0);
+  const trPct = (v) => (trBase ? Math.round((v / trBase) * 100) + ' %' : NONE);
+  tiles(b, [
+    tile('Wie viele auf Linux?', sysBase ? pct0(sys.Linux / sysBase) : NONE, null,
+      sysBase ? pct0(sys.Linux / sysBase) + ' der Meldungen kommen von Linux, ' + pct0(sys.Windows / sysBase) + ' von Windows.' : 'Noch keine Meldungen.'),
+    tile(ui.length ? 'Wie viele auf ' + langName(ui[0][0]) + '?' : 'Welche Sprache?', ui.length ? pct(ui[0][1]) : NONE, null,
+      ui.length ? pct(ui[0][1]) + ' nutzen VerseKit auf ' + langName(ui[0][0]) + '.' : 'Noch keine Daten.'),
+    tile('Welche Übersetzung?', trRows.length ? trPct(trRows[0][1]) : NONE, null,
+      trRows.length ? 'Am häufigsten gewählt: ' + trName(trRows[0][0]) + ' (' + trPct(trRows[0][1]) + ' derer, die eine Übersetzung melden).' : 'Noch keine Daten (ab 5.5.0).'),
+  ], 'drei');
+  b.appendChild($('p', { class: 'hinweis', text: 'Sprache und Übersetzung lassen sich nicht filtern: Sie werden getrennt von System und Version gezählt, damit kleine Gruppen nicht erkennbar werden.' }));
+
+  const m = mehr(b, 'Mehr: Spielsprache, Module, Einstellungen, Kacheln, Übersetzungen');
+  const sub = (title, rowsX, fmt) => { const c = $('div', { class: 'teil' }); c.appendChild($('h3', { text: title })); bars(c, rowsX, fmt); m.appendChild(c); };
+  sub('Sprache der Oberfläche', ui.map(([c, v]) => [langName(c), v]), pct);
+  sub('Sprache des Spiels', share('game').map(([c, v]) => [langName(c), v]), pct);
+  sub('Übersetzung (ab 5.5.0)', trRows.map(([c, v]) => [trName(c), v]), trPct);
+  const mods = Object.fromEntries(share('mod'));
+  sub('Module an', [...Object.keys(NAMES.mod).map((c) => [NAMES.mod[c], mods[c] || 0]),
+    ...Object.keys(mods).filter((c) => !NAMES.mod[c]).map((c) => [c, mods[c]])], pct);
+  const yes = (k) => (share(k).find((x) => x[0] === 'ja') || [0, 0])[1];
+  sub('Einstellungen', [['Testversionen an', yes('rc')], ['Autostart an', yes('autostart')], ['Auto-Update an', yes('update')],
+    ...share('overlay').map(([c, v]) => ['Overlay ' + (NAMES.overlay[c] || c), v]),
+    ...share('ansicht').map(([c, v]) => ['Ansicht ' + c, v])], pct);
+  const off = Object.fromEntries(share('kachel_aus'));
+  sub('Ausgeblendete Kacheln der Startseite', Object.keys(TILES).map((k) => [TILES[k], off[k] || 0]), pct);
+
+  // Herkunft: Kanäle des Zeitraums mit Downloads und Besuchen.
+  const h = $('div', { class: 'teil' });
+  h.appendChild($('h3', { text: 'Woher kommen Neue?' }));
   const origin = channelList(d.kanaele || [], d.besuche || [], d.kurzlinks || [], days);
   const dlWord = (v) => int(v) + (v === 1 ? ' Download' : ' Downloads');
-  zusammen(hc, bars(hc, origin.map((r) => [r.kanal === null ? 'ohne Kennzeichen' : r.kanal, r.downloads, r.besuche]),
-    (v, visits) => dlWord(v) + (visits === null ? '' : ' · ' + int(visits) + (visits === 1 ? ' Besuch' : ' Besuche'))));
-  hc.appendChild(erklaerung('Downloads = über xharig.com/windows und /linux, Besuche = Aufrufe von versekit.xharig.com mit demselben Kennzeichen (?ref=). Beides je Kanal, absteigend nach Downloads. Ohne Kennzeichen = Downloads ohne ?ref=; Besuche ohne Kennzeichen werden nicht gezählt. Roboter zählen nicht, dieselbe Adresse höchstens ein paar Mal je Minute. Ein Besuch ist kein Mensch: wer die Seite neu lädt, zählt erneut. Besuche gibt es erst, seit die Webseite das Kennzeichen meldet, und die Übersicht lädt sie nur für die letzten 35 Tage. Je Tag zählen höchstens 30 verschiedene Kanäle einzeln, weitere neue Namen stehen unter sonstige.'));
+  bars(h, origin.map((r) => [r.kanal === null ? 'ohne Kennzeichen' : r.kanal, r.downloads, r.besuche]),
+    (v, visits) => dlWord(v) + (visits === null ? '' : ' · ' + int(visits) + (visits === 1 ? ' Besuch' : ' Besuche')));
+  h.appendChild(erklaerung('Downloads = über xharig.com/windows und /linux, Besuche = Aufrufe von versekit.xharig.com mit demselben Kennzeichen (?ref=). Ohne Kennzeichen = Downloads ohne ?ref=; Besuche ohne Kennzeichen werden nicht gezählt. Roboter zählen nicht. Je Tag zählen höchstens 30 verschiedene Kanäle einzeln, weitere neue Namen stehen unter sonstige.'));
+  b.appendChild(h);
 
-  // Alles Weitere ist für die Entwicklung: eingeklappt unter einer Überschrift.
-  // Die Wahl merkt sich der Browser (nur bequem, fehlt der Speicher, bleibt es zu).
-  let devOpen = false;
-  try { devOpen = localStorage.getItem('entwicklung') === '1'; } catch (e) { devOpen = false; }
-  const devHead = $('section', { class: 'block entwicklung-kopf' });
-  const devBtn = $('button', { type: 'button', class: 'faltet', 'aria-expanded': String(devOpen), 'aria-controls': 'entwicklung' }, [
-    $('span', { class: 't', text: 'Für die Entwicklung' }),
-    $('span', { class: 'z', text: 'Downloads je Tag und Version, Länder, Versionen, Sprachen, Module, Einstellungen, Seiten, Suche, Klicks' }),
+  // Länder, klein: Nutzer je Tag (mit Filter) und Downloads über die Kurzlinks.
+  const lands = {};
+  const row = (c) => (lands[c] = lands[c] || { users: 0, dl: 0 });
+  for (const r of rows) if (inSpan.has(r.tag)) row(r.land).users += r.n;
+  for (const r of (d.kurzlinks || [])) if (inSpan.has(r.tag) && (filter.system === 'alle' || r.system === filter.system)) row(r.land).dl += r.n;
+  const entries = Object.entries(lands).sort((x, y) => (y[1].users - x[1].users) || (y[1].dl - x[1].dl));
+  const lc = mehr(b, 'Länder (' + entries.length + ')');
+  if (!entries.length) lc.appendChild($('div', { class: 'empty', text: 'Noch keine Daten.' }));
+  else {
+    const userSum = entries.reduce((x, e) => x + e[1].users, 0);
+    lc.appendChild($('div', { class: 'scroll' }, [$('table', { class: 'tab klein' }, [
+      $('thead', {}, [$('tr', {}, [$('th', { text: 'Land' }), $('th', { text: 'Nutzer je Tag' }), $('th', { text: 'Anteil' }), $('th', { text: 'Downloads' })])]),
+      $('tbody', {}, entries.map(([c, x]) => $('tr', {}, [$('td', { text: landName(c) }),
+        $('td', { class: 'num', text: num1(x.users / days.length) }),
+        $('td', { class: 'num', text: userSum ? pct0(x.users / userSum) : NONE }),
+        $('td', { class: 'num', text: int(x.dl) })])))])]));
+    lc.appendChild($('p', { class: 'hinweis', text: 'Land = das Kürzel, das Cloudflare aus der Anfrage ableitet. Downloads hier nur über die Kurzlinks; direkt bei GitHub und per Auto-Update verrät GitHub kein Land.' }));
+  }
+}
+
+// ------------------------------------------------------------ Rohdaten
+
+function raw(d, days, inSpan) {
+  const main = document.getElementById('daten');
+  const head = $('section', { class: 'block rohdaten-kopf' });
+  let open = false;
+  try { open = localStorage.getItem('rohdaten') === '1'; } catch (e) { open = false; }
+  const btn = $('button', { type: 'button', class: 'faltet', 'aria-expanded': String(open), 'aria-controls': 'rohdaten' }, [
+    $('span', { class: 't', text: 'Rohdaten' }),
+    $('span', { class: 'z', text: 'Downloads je Version, Versionen, Seiten, Wege, Klicks, Fehlgriffe, Suche, Handlungen, Ereignisse, Fensterdauer' }),
     chevron()]);
-  devHead.appendChild($('h2', { class: 'mitfalt' }, [devBtn]));
-  main.appendChild(devHead);
-  const dev = $('div', { class: 'entwicklung', id: 'entwicklung' });
-  dev.hidden = !devOpen;
-  main.appendChild(dev);
-  devBtn.addEventListener('click', () => {
-    const o = dev.hidden;
-    dev.hidden = !o; devBtn.setAttribute('aria-expanded', String(o));
-    try { localStorage.setItem('entwicklung', o ? '1' : '0'); } catch (e) { /* nur bequem */ }
+  head.appendChild($('h2', { class: 'mitfalt' }, [btn]));
+  main.appendChild(head);
+  const box = $('div', { class: 'rohdaten', id: 'rohdaten' });
+  box.hidden = !open;
+  main.appendChild(box);
+  btn.addEventListener('click', () => {
+    const o = box.hidden;
+    box.hidden = !o; btn.setAttribute('aria-expanded', String(o));
+    try { localStorage.setItem('rohdaten', o ? '1' : '0'); } catch (e) { /* nur bequem */ }
     if (o) redraw();
   });
-  target = dev;
+  target = box;
+  versionBlock(d);
+  const vers = {};
+  let vBase = 0;
+  for (const r of d.tage) if (inSpan.has(r.tag)) { vers[r.version] = (vers[r.version] || 0) + r.n; vBase += r.n; }
+  const vc = card('Versionen im Zeitraum (Anteil der Meldungen)', 'halb');
+  bars(vc, Object.entries(vers).sort((x, y) => versionDesc(x[0], y[0])), (v) => (vBase ? Math.round((v / vBase) * 100) + ' %' : NONE));
+  pageBlocks(d, inSpan);
+  const sumBy = (list, key) => { const m = {}; for (const r of list || []) if (inSpan.has(r.tag)) m[r[key]] = (m[r[key]] || 0) + r.n; return m; };
+  const ev = sumBy(d.ereignisse, 'ereignis');
+  const ec = card('Ereignisse (Zeitraum, ab 5.8.2)', 'halb');
+  bars(ec, Object.keys(EVENTS).map((k) => [EVENTS[k], ev[k] || 0]), (v) => int(v));
+  const fw = sumBy(d.fenster, 'stufe');
+  const fc = card('Wie lange das Fenster offen bleibt (Zeitraum, ab 5.8.2)', 'halb');
+  bars(fc, Object.keys(WINDOW_STEPS).map((k) => [WINDOW_STEPS[k], fw[k] || 0]), (v) => int(v) + ' mal');
+}
 
-  // Downloads je Tag: aus dem Mitschreiben (Zuwachs des nie sinkenden
-  // Gesamtstands). Fehlt ein Tag, steht sein Zuwachs am nächsten gemessenen.
-  const perDayDl = {}, perDayW = {}, perDayL = {};
-  const vl = d.verlauf || [];
-  for (let i = 1; i < vl.length; i++) {
-    perDayDl[vl[i].tag] = Math.max(0, vl[i].je_gesehen - vl[i - 1].je_gesehen);
-    perDayW[vl[i].tag] = Math.max(0, vl[i].windows - vl[i - 1].windows);
-    perDayL[vl[i].tag] = Math.max(0, vl[i].linux - vl[i - 1].linux);
-  }
-  const dayCard = card('Downloads je Tag');
-  if (vl.length < 2) {
-    dayCard.appendChild($('div', { class: 'empty', text: 'Noch zu wenig Messungen. Der Worker schreibt stündlich mit.' }));
-  } else {
-    lineChart(dayCard, days, [
-      { name: 'gesamt', color: C_ALL, values: days.map((t) => perDayDl[t] || 0), fill: true, width: 2.5 },
-      { name: 'Windows', color: C_WIN, values: days.map((t) => perDayW[t] || 0) },
-      { name: 'Linux', color: C_LIN, dash: true, values: days.map((t) => perDayL[t] || 0) }],
-      'Downloads je Tag');
-    dayCard.appendChild(erklaerung('Gemessen stündlich. Fehlt ein Tag, steht sein Zuwachs am nächsten gemessenen Tag. Gelöschte Releases zählen mit.'));
-  }
-
-  // Anteile über die letzten 7 Tage INKLUSIVE heute, aber nur Tage mit
-  // Meldungen: Summe der Meldungen mit dem Wert geteilt durch alle Meldungen,
-  // ein Durchschnitt, keine Personenzahl. (Nur volle Tage hieße: am ersten Tag
-  // stünde überall der Leer-Hinweis, obwohl schon Meldungen da sind.)
-  const win = new Set(days.slice(-7).filter((t) => perDay[t]));
-  const base = [...win].reduce((a, t) => a + (perDay[t] || 0), 0);
-  const share = (trait) => { const m = {};
-    for (const r of d.merkmale) if (r.merkmal === trait && win.has(r.tag)) m[r.wert] = (m[r.wert] || 0) + r.n;
-    return Object.entries(m).sort((a, b) => b[1] - a[1]); };
-  const pct = (v) => base ? Math.round((v / base) * 100) + ' %' : NONE;
-
-  // ⭐ Feste Reihenfolge (Symmetrie): erst die breiten Blöcke, dann genau ZWEI
-  // Reihen zu je DREI kleinen. Wer einen kleinen Block dazubaut oder
-  // wegnimmt, hält die Zahl durch drei teilbar, sonst steht einer allein.
-
-  // Downloads je Version: Windows und Linux je in eigener Farbe, dieselben
-  // wie in der Kurve oben. Eingeklappt die letzten 5, ausgeklappt alle fertigen
-  // Versionen. Die Wahl merkt sich der Browser (nur bequem, fehlt der Speicher,
-  // gilt eingeklappt). Versionen ohne einen einzigen Download (frühe Fassungen)
-  // blähen nur auf, außer der neuesten fertigen, die steht immer da, auch mit 0.
+// Downloads je Version: Windows und Linux in eigener Farbe; je Reihe (5.5, 5.4 …)
+// eine Zeile mit der Summe, auf Klick ihre Versionen. Alles vor 5.0 ist eine Reihe.
+function versionBlock(d) {
   const current = new Set(d.downloads.map((r) => r.tag));
   const newest = d.downloads.filter((r) => !r.vorab)
-    .reduce((a, r) => (!a || String(r.am).localeCompare(String(a.am)) > 0 ? r : a), null);
-  // Gelöschte fertige Versionen aus dem Mitschreiben dazu, sonst wären ihre
-  // Downloads aus der Liste verschwunden.
-  const gone = (d.bestand || []).filter((b) => !b.vorab && b.gesamt > 0 && !current.has(b.version))
-    .map((b) => ({ tag: b.version, am: b.veroeffentlicht || b.zuletzt, windows: b.windows, linux: b.linux,
-                   gesamt: b.gesamt, weg: true }));
+    .reduce((x, r) => (!x || String(r.am).localeCompare(String(x.am)) > 0 ? r : x), null);
+  const gone = (d.bestand || []).filter((x) => !x.vorab && x.gesamt > 0 && !current.has(x.version))
+    .map((x) => ({ tag: x.version, am: x.veroeffentlicht || x.zuletzt, windows: x.windows, linux: x.linux, gesamt: x.gesamt, weg: true }));
   const rel = d.downloads.filter((r) => !r.vorab && (r.windows + r.linux > 0 || r === newest))
     .map((r) => ({ ...r, gesamt: r.windows + r.linux })).concat(gone)
-    .sort((a, b) => String(b.am).localeCompare(String(a.am)));
-  // Oben die neueste Version einzeln, darunter je Reihe (5.5, 5.4 …) eine Zeile
-  // mit der Summe, zugeklappt; ein Klick zeigt ihre Versionen. Alles vor 5.0 ist
-  // eine Reihe. Welche Reihen offen sind, merkt sich der Browser (nur bequem).
+    .sort((x, y) => String(y.am).localeCompare(String(x.am)));
   const series = (tag) => { const p = String(tag).replace(/^v/, '').split('.');
     const major = parseInt(p[0], 10), minor = parseInt(p[1], 10);
     return major >= 5 && minor >= 0 ? major + '.' + minor : 'vor 5.0'; };
@@ -506,212 +710,75 @@ function render(d, span) {
     if (!g) { g = { key, rows: [], windows: 0, linux: 0, gesamt: 0 }; groups.push(g); }
     g.rows.push(r); g.windows += r.windows; g.linux += r.linux; g.gesamt += r.gesamt;
   }
-  // „vor 5.0“ immer zuletzt, die übrigen bleiben neueste zuerst.
-  groups.sort((a, b) => (a.key === 'vor 5.0') - (b.key === 'vor 5.0'));
-  let opened = [];
-  try { opened = JSON.parse(localStorage.getItem('dl-reihen') || '[]'); } catch (e) { opened = []; }
-  if (!Array.isArray(opened)) opened = [];
-  const dlCard = card('Downloads je Version (neueste zuerst)', 'halb');
-  zusammen(dlCard, rel.length ? rel[0].tag + ': ' + rel[0].gesamt + ' Downloads' : '');
+  groups.sort((x, y) => (x.key === 'vor 5.0') - (y.key === 'vor 5.0'));
+  const c = card('Downloads je Version (neueste zuerst)', 'halb');
   const dlMax = Math.max(1, ...groups.map((g) => g.gesamt), ...rel.map((r) => r.gesamt));
-  const dlList = $('div', { class: 'liste versionen' });
+  const list = $('div', { class: 'liste versionen' });
   const bar = (label, r, inner) => {
     const seg = (n, color) => { const f = $('div', { class: 'fill' }); f.style.width = ((n / dlMax) * 100).toFixed(1) + '%'; f.style.background = color; return f; };
-    // Bei übernommenen Altdaten ist die Aufteilung unbekannt: dann ein grauer
-    // Balken für den Rest, statt eine Aufteilung zu erfinden.
     const rest = Math.max(0, r.gesamt - r.windows - r.linux);
     const split = r.windows + r.linux > 0 ? '  (' + r.windows + ' Windows · ' + r.linux + ' Linux)' : '';
-    const line = $('div', { class: 'bar' }, [
-      $('span', { text: label }),
+    const line = $('div', { class: 'bar' }, [$('span', { text: label }),
       $('div', { class: 'track stack' }, [seg(r.windows, C_WIN), seg(r.linux, C_LIN), seg(rest, 'var(--leise)')]),
       $('span', { class: 'n', text: r.gesamt + split })]);
     if (inner) line.style.paddingLeft = '1.4em';
     return line;
   };
   const single = (r, inner) => bar(r.tag + ' · ' + short(String(r.am)) + (r.weg ? ' · gelöscht' : ''), r, inner);
-  if (rel.length) dlList.appendChild(single(rel[0], false));
+  if (rel.length) list.appendChild(single(rel[0], false));
   for (const g of groups) {
-    const open = opened.includes(g.key);
-    const word = g.key === 'vor 5.0' ? 'vor 5.0' : g.key;
-    const label = (o) => (o ? '▾ ' : '▸ ') + word + ' · ' + g.rows.length + (g.rows.length === 1 ? ' Version' : ' Versionen');
-    const head = bar(label(open), g, false);
-    head.setAttribute('role', 'button');
-    head.setAttribute('tabindex', '0');
-    head.setAttribute('aria-expanded', String(open));
+    const label = (o) => (o ? '▾ ' : '▸ ') + g.key + ' · ' + g.rows.length + (g.rows.length === 1 ? ' Version' : ' Versionen');
+    const head = bar(label(false), g, false);
+    head.setAttribute('role', 'button'); head.setAttribute('tabindex', '0'); head.setAttribute('aria-expanded', 'false');
     head.style.cursor = 'pointer';
-    const kids = g.rows.map((r) => { const l = single(r, true); l.hidden = !open; return l; });
+    const kids = g.rows.map((r) => { const l = single(r, true); l.hidden = true; return l; });
     const toggle = () => {
       const now = head.getAttribute('aria-expanded') !== 'true';
       head.setAttribute('aria-expanded', String(now));
       head.firstChild.textContent = label(now);
       for (const k of kids) k.hidden = !now;
-      opened = now ? opened.concat(g.key) : opened.filter((x) => x !== g.key);
-      try { localStorage.setItem('dl-reihen', JSON.stringify(opened)); } catch (e) { /* nur bequem */ }
     };
     head.addEventListener('click', toggle);
     head.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
-    dlList.appendChild(head);
-    for (const k of kids) dlList.appendChild(k);
+    list.appendChild(head);
+    for (const k of kids) list.appendChild(k);
   }
-  dlCard.appendChild(dlList);
-  if (!rel.length) dlCard.appendChild($('div', { class: 'empty', text: 'Noch keine Daten.' }));
-  dlCard.appendChild(legend([{ name: 'Windows', color: C_WIN }, { name: 'Linux', color: C_LIN }]));
+  c.appendChild(list);
+  if (!rel.length) c.appendChild($('div', { class: 'empty', text: 'Noch keine Daten.' }));
+  c.appendChild(legend([{ name: 'Windows', color: C_WIN }, { name: 'Linux', color: C_LIN }]));
   if (d.downloads_stand) {
     const at = new Date(d.downloads_stand).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-    dlCard.appendChild($('p', { class: 'hinweis', text: d.downloads_alt
-      ? 'GitHub antwortet gerade nicht. Das sind die Zahlen von ' + at + ' Uhr.'
-      : 'Zahlen von GitHub, Stand ' + at + ' Uhr.' }));
+    c.appendChild($('p', { class: 'hinweis', text: d.downloads_alt
+      ? 'GitHub antwortet gerade nicht. Das sind die Zahlen von ' + at + ' Uhr.' : 'Zahlen von GitHub, Stand ' + at + ' Uhr.' }));
   } else if (d.downloads_alt) {
-    dlCard.appendChild($('p', { class: 'hinweis', text: 'GitHub antwortet gerade nicht. Es gibt noch keine gespeicherten Zahlen.' }));
+    c.appendChild($('p', { class: 'hinweis', text: 'GitHub antwortet gerade nicht. Es gibt noch keine gespeicherten Zahlen.' }));
   }
-
-  // Länder: aktive Nutzer (Durchschnitt 7 Tage) und Downloads über die Kurzlinks
-  // im gewählten Zeitraum nebeneinander. Downloads direkt bei GitHub und
-  // Auto-Updates kennen kein Land und fehlen hier.
-  const lands = {};
-  const row = (c) => (lands[c] = lands[c] || { users: 0, dl: 0 });
-  for (const r of d.tage) if (win.has(r.tag)) row(r.land).users += r.n;
-  const inSpan = new Set(days);
-  for (const r of (d.kurzlinks || [])) if (inSpan.has(r.tag)) row(r.land).dl += r.n;
-  const userSum = Object.values(lands).reduce((a, x) => a + x.users, 0);
-  const dlSum = Object.values(lands).reduce((a, x) => a + x.dl, 0);
-  const lc = card('Länder: Nutzer und Downloads', 'halb');
-  const entries = Object.entries(lands).sort((a, b) => (b[1].users - a[1].users) || (b[1].dl - a[1].dl));
-  const userPct = (x) => (userSum ? Math.round((x.users / userSum) * 100) + ' %' : NONE);
-  const dlPct = (x) => (dlSum ? Math.round((x.dl / dlSum) * 100) + ' %' : NONE);
-  zusammen(lc, entries.length ? landName(entries[0][0]) + ': ' + userPct(entries[0][1]) + ' der Nutzer' : '');
-  if (!entries.length) {
-    lc.appendChild($('div', { class: 'empty', text: 'Noch keine Daten.' }));
-  } else {
-    // Drei Spalten, damit die Tabelle auch halbbreit ohne Rollen passt; der
-    // Anteil steht klein unter der Zahl.
-    const th = (t, sub) => $('th', {}, [document.createTextNode(t), $('small', { text: sub })]);
-    const head = $('tr', {}, [th('Land', ''), th('Nutzer/Tag', 'Durchschnitt 7 Tage'), th('Downloads', 'Zeitraum')]);
-    const zelle = (zahl, anteil) => $('td', { class: 'num' }, [$('span', { class: 'zahl', text: zahl }), $('span', { class: 'anteil', text: anteil })]);
-    // Wie bei den Versionen: eingeklappt die ersten 5, ausgeklappt alle.
-    // Eigener Merker, damit beide Listen unabhängig auf- und zuklappen.
-    const LAND_SHOWN = 5;
-    let landOpen = false;
-    try { landOpen = localStorage.getItem('land-alle') === '1'; } catch (e) { landOpen = false; }
-    const landExtra = [];
-    const body = entries.map(([c, x], i) => {
-      const tr = $('tr', {}, [
-        $('td', { text: landName(c) }),
-        zelle(win.size ? (x.users / win.size).toFixed(1) : NONE, userPct(x)),
-        zelle(String(x.dl), dlPct(x))]);
-      if (i >= LAND_SHOWN) { landExtra.push(tr); tr.hidden = !landOpen; }
-      return tr;
-    });
-    lc.appendChild($('div', { class: 'scroll' }, [$('table', { class: 'tab' }, [$('thead', {}, [head]), $('tbody', {}, body)])]));
-    if (landExtra.length) {
-      const label = (o) => (o ? 'Nur die ersten ' + LAND_SHOWN : 'Alle Länder zeigen (' + entries.length + ')');
-      const b = foldButton(lc, label, () => {
-        landOpen = !landOpen;
-        for (const x of landExtra) x.hidden = !landOpen;
-        try { localStorage.setItem('land-alle', landOpen ? '1' : '0'); } catch (e) { /* nur bequem */ }
-        return landOpen;
-      });
-      b.textContent = label(landOpen); b.setAttribute('aria-expanded', String(landOpen));
-    }
-  }
-  lc.appendChild(erklaerung('Nutzer/Tag = aktive Nutzer je Tag im Durchschnitt der letzten 7 Tage, Downloads = im gewählten Zeitraum, klein darunter der Anteil. Downloads hier = über xharig.com/windows und /linux (Knöpfe der Webseite). Direkt bei GitHub und per Auto-Update verrät GitHub kein Land.'));
-
-  // Zwei Reihen zu je drei kleinen Blöcken.
-  // Versionen über die letzten 7 vollen Tage, unabhängig vom Zeitraum oben
-  // (über 90 Tage zählten sonst die Wochen vor einer Version mit, Robert 12.11.);
-  // alles vor 5.0 zusammen in einer Zeile.
-  const spanDays = new Set(days.slice(-8, -1).filter((t) => perDay[t]));
-  const vers = {}; let beforeFive = 0, spanBase = 0;
-  for (const r of d.tage) {
-    if (!spanDays.has(r.tag)) continue;
-    spanBase += r.n;
-    if (parseInt(String(r.version), 10) < 5) beforeFive += r.n;
-    else vers[r.version] = (vers[r.version] || 0) + r.n;
-  }
-  // „vor 5.0“ zuerst (die Zahl für den Namenswechsel), danach die neueste Version oben.
-  const versRows = Object.entries(vers).sort((a, b) => versionDesc(a[0], b[0])).slice(0, 9);
-  if (beforeFive) versRows.unshift(['vor 5.0', beforeFive]);
-  const spanPct = (v) => spanBase ? Math.round((v / spanBase) * 100) + ' %' : NONE;
-  const klein = (title, rows, fmt) => { const b = card(title, 'klein'); zusammen(b, bars(b, rows, fmt)); };
-  klein('Versionen (Durchschnitt letzte 7 vollen Tage)', versRows, spanPct);
-  const sys = { Windows: 0, Linux: 0 };
-  for (const r of d.tage) if (win.has(r.tag)) sys[r.system === 'linux' ? 'Linux' : 'Windows'] += r.n;
-  klein('System (Durchschnitt 7 Tage)', Object.entries(sys), pct);
-  klein('Sprache der Oberfläche (Durchschnitt 7 Tage)', share('ui').map(([c, v]) => [langName(c), v]), pct);
-
-  klein('Sprache des Spiels (Durchschnitt 7 Tage)', share('game').map(([c, v]) => [langName(c), v]), pct);
-  // Die gewählte Übersetzung von LIVE, ab 5.5.0: Sprache und Quelle, damit ungenutzte Quellen auffallen.
-  // Ab 5.6 getrennt: „nie gewählt“ (Einstellung fehlt) und „Nicht anfassen“ (bewusst leer); 5.5 meldete beides als „keine“.
-  // Geteilt nur durch die Meldungen, die eine Übersetzung nennen: ältere Fassungen
-  // melden keine, sonst wirkten die Anteile zu klein, solange nicht alle aktualisiert haben.
-  const trRows = share('tr');
-  const trBase = trRows.reduce((a, r) => a + r[1], 0);
-  const trPct = (v) => trBase ? Math.round((v / trBase) * 100) + ' %' : NONE;
-  klein('Übersetzung (Durchschnitt 7 Tage, ab 5.5.0, getrennt ab 5.6)', trRows.map(([c, v]) => [trName(c), v]), trPct);
-  // Jedes Modul steht da, auch eins, das niemand an hat (0 %): sonst fiele ein ganz abgeschaltetes nicht auf.
-  // Bergbau und Beschaffung melden erst Fassungen ab 5.1.1, ältere zählen sie unter Herstellung und Schiffe.
-  const mods = Object.fromEntries(share('mod'));
-  klein('Module an (Durchschnitt 7 Tage, Bergbau und Beschaffung ab 5.1.1)', [
-    ...Object.keys(NAMES.mod).map((c) => [NAMES.mod[c], mods[c] || 0]),
-    ...Object.keys(mods).filter((c) => !NAMES.mod[c]).map((c) => [c, mods[c]])], pct);
-  klein('Einstellungen (Durchschnitt 7 Tage)', [
-    ['Testversionen an', (share('rc').find((x) => x[0] === 'ja') || [0, 0])[1]],
-    ['Autostart an', (share('autostart').find((x) => x[0] === 'ja') || [0, 0])[1]],
-    ['Auto-Update an', (share('update').find((x) => x[0] === 'ja') || [0, 0])[1]],
-    ...share('overlay').map(([c, v]) => ['Overlay ' + (NAMES.overlay[c] || c), v])], pct);
-
-  // Seiten des Hauptfensters und Handlungen über den gewählten Zeitraum:
-  // breite Blöcke unter den kleinen, damit die zwei Dreierreihen geschlossen bleiben.
-  pageBlocks(d, inSpan);
-
-  // Ausgeblendete Kacheln der Startseite: jede aus TILES, auch mit 0.
-  // Anteil an den Meldungen der letzten 7 Tage (ältere Fassungen melden
-  // nichts und ziehen den Anteil nach unten, bis sie ausgetauscht sind).
-  const off = Object.fromEntries(share('kachel_aus'));
-  const tc = card('Ausgeblendete Kacheln der Startseite (Durchschnitt 7 Tage)');
-  zusammen(tc, bars(tc, Object.keys(TILES).map((k) => [TILES[k], off[k] || 0]), pct));
-  tc.appendChild(erklaerung('Erst ab v4.1.2 gemeldet. Ab Werk ist nur die Spielzeit ausgeblendet.'));
-
-  document.getElementById('stand').textContent = 'Stand ' + new Date().toLocaleString('de-DE')
-    + ' · lädt alle 10 Minuten neu';
 }
 
 function pageBlocks(d, inSpan) {
   const sum = (rows, key) => { const m = {};
     for (const r of rows || []) if (inSpan.has(r.tag)) { const k = key(r); m[k] = (m[k] || 0) + r.n; }
     return m; };
-
-  // Rangliste: jede Seite aus PAGES, auch mit 0, der Balken nach Wegen
-  // aufgeteilt. Bei gleicher Zahl gilt die Reihenfolge der Seitenleiste.
   const views = sum(d.seiten, (r) => alias(r.seite));
   const ways = sum(d.seiten_wege, (r) => alias(r.seite) + '|' + r.weg);
   const order = Object.keys(PAGES).filter((p) => !MERGED[p]);
-  const ranked = order.slice().sort((a, b) => ((views[b] || 0) - (views[a] || 0)) || (order.indexOf(a) - order.indexOf(b)));
-  // Suche: nur zwei Zahlen. Wie oft gesucht wurde und wie oft die Suche nichts
-  // fand; nie, was eingegeben wurde. So sieht man, wo Nutzer etwas nicht finden.
+  const ranked = order.slice().sort((x, y) => ((views[y] || 0) - (views[x] || 0)) || (order.indexOf(x) - order.indexOf(y)));
+
   const searched = sum(d.seiten_handlungen, (r) => r.handlung);
   const used = searched.suche_benutzt || 0, none = searched.suche_ohne_treffer || 0;
-  const viaSearch = Object.keys(PAGES).reduce((a, p) => a + (ways[p + '|suche'] || 0), 0);
-  const nonePct = used ? Math.min(100, Math.round((none / used) * 100)) + ' %' : NONE;
-  const sc = card('Suche (Zeitraum)');
-  zusammen(sc, used ? used + ' mal gesucht, ' + none + ' ohne Treffer (' + nonePct + ')' : '');
-  const sk = (v, l) => $('div', { class: 'kpi' }, [$('div', { class: 'v', text: String(v) }), $('div', { class: 'l', text: l })]);
-  sc.appendChild($('div', { class: 'winkel datenblatt' }, [$('div', { class: 'zellen' }, [
-    $('div', { class: 'kpis vier' }, [sk(used, SEARCH.suche_benutzt), sk(none, SEARCH.suche_ohne_treffer),
-      sk(nonePct, 'ohne Treffer, Anteil an allen Suchen'), sk(viaSearch, 'Seiten über die Suche geöffnet')])])]));
-  sc.appendChild($('p', { class: 'hinweis', text: used || viaSearch
-    ? 'Gezählt wird nur, wie oft gesucht wurde und wie oft nichts gefunden wurde, nie was eingegeben wurde. Ohne Treffer = die Suche zeigte keine Ergebnisse. Wer die Meldung abschaltet, fehlt.'
-    : 'Noch keine Suchen im Zeitraum. Gezählt wird nur die Anzahl, nie das Suchwort. Erst ab VerseKit 5.' }));
+  const viaSearch = Object.keys(PAGES).reduce((x, p) => x + (ways[p + '|suche'] || 0), 0);
+  const sc = card('Suche (Zeitraum)', 'halb');
+  bars(sc, [[SEARCH.suche_benutzt, used], [SEARCH.suche_ohne_treffer, none], ['Seiten über die Suche geöffnet', viaSearch]], (v) => int(v));
+
+  const done = sum(d.seiten_handlungen, (r) => r.handlung);
+  const ac = card('Handlungen (Zeitraum)', 'halb');
+  bars(ac, Object.keys(ACTIONS).map((k) => [ACTIONS[k], done[k] || 0]), (v) => int(v));
 
   const rc = card('Seiten nach Aufrufen (Zeitraum)');
   const top = Math.max(1, ...ranked.map((p) => views[p] || 0));
-  const total = ranked.reduce((a, p) => a + (views[p] || 0), 0);
-  zusammen(rc, total ? pageName(ranked[0]) + ': ' + (views[ranked[0]] || 0) + ' von ' + total + ' Aufrufen' : '');
   const list = $('div', { class: 'liste cols' });
-  // Eingeklappt die ersten SEITEN_SHOWN, gerade Zahl, damit beide Spalten
-  // gleich lang sind; bei jedem Laden, ohne gemerkten Zustand.
   const SEITEN_SHOWN = 10;
-  const seitenExtra = [];
+  const extra = [];
   ranked.forEach((p, i) => {
     const v = views[p] || 0;
     const parts = Object.keys(ROUTES).map((w) => {
@@ -722,24 +789,19 @@ function pageBlocks(d, inSpan) {
       return seg;
     });
     const line = $('div', { class: 'bar' + (v ? '' : ' dim') }, [
-      $('span', { class: 'nm' }, [$('span', { class: 't', text: pageName(p), title: pageName(p) }),
-        $('span', { class: 'grp', text: PAGES[p][0] })]),
-      $('div', { class: 'track stack' }, parts),
-      $('span', { class: 'n', text: String(v) })]);
-    if (i >= SEITEN_SHOWN) { seitenExtra.push(line); line.hidden = true; }
+      $('span', { class: 'nm' }, [$('span', { class: 't', text: pageName(p), title: pageName(p) }), $('span', { class: 'grp', text: PAGES[p][0] })]),
+      $('div', { class: 'track stack' }, parts), $('span', { class: 'n', text: String(v) })]);
+    if (i >= SEITEN_SHOWN) { extra.push(line); line.hidden = true; }
     list.appendChild(line);
   });
   rc.appendChild(list);
-  if (seitenExtra.length) {
-    let seitenOpen = false;
-    const label = (o) => (o ? 'Nur die ersten ' + SEITEN_SHOWN : 'Alle Seiten zeigen (' + ranked.length + ')');
-    const b = foldButton(rc, label, () => { seitenOpen = !seitenOpen; for (const x of seitenExtra) x.hidden = !seitenOpen; return seitenOpen; });
+  if (extra.length) {
+    let o = false;
+    const label = (x) => (x ? 'Nur die ersten ' + SEITEN_SHOWN : 'Alle Seiten zeigen (' + ranked.length + ')');
+    const b = foldButton(rc, label, () => { o = !o; for (const x of extra) x.hidden = !o; return o; });
     b.textContent = label(false); b.setAttribute('aria-expanded', 'false');
   }
   rc.appendChild(legend(Object.keys(ROUTES).map((w) => ({ name: ROUTES[w], color: ROUTE_COLORS[w] }))));
-  rc.appendChild($('p', { class: 'hinweis', text: total
-    ? total + ' Aufrufe im Zeitraum. Wer die Meldung abschaltet, fehlt; ältere Fassungen zählen keine Seiten.'
-    : 'Noch keine Seitenaufrufe im Zeitraum.' }));
 
   // Klicks bis zum Ziel: je Seite die Verteilung 0 … MAX_CLICKS+ und ihr Median.
   const dist = {};
@@ -749,71 +811,73 @@ function pageBlocks(d, inSpan) {
     const m = dist[alias(r.seite)] = dist[alias(r.seite)] || {};
     m[k] = (m[k] || 0) + r.n;
   }
-  const median = (m) => { const n = Object.values(m).reduce((a, x) => a + x, 0); let run = 0;
+  const med = (m) => { const n = Object.values(m).reduce((x, y) => x + y, 0); let run = 0;
     for (let k = 0; k <= MAX_CLICKS; k++) { run += m[k] || 0; if (run * 2 >= n) return k; } return MAX_CLICKS; };
-  const kc = card('Klicks bis zum Ziel');
+  const kc = card('Klicks bis zum Ziel (Zeitraum)');
   const targets = Object.keys(dist).filter((p) => PAGES[p])
-    .map((p) => [p, Object.values(dist[p]).reduce((a, x) => a + x, 0)])
-    .sort((a, b) => (b[1] - a[1]) || (order.indexOf(a[0]) - order.indexOf(b[0])));
-  zusammen(kc, targets.length ? pageName(targets[0][0]) + ': Median ' + clicksText(median(dist[targets[0][0]])) : '');
-  if (!targets.length) {
-    kc.appendChild($('div', { class: 'empty', text: 'Noch keine Daten.' }));
-  } else {
+    .map((p) => [p, Object.values(dist[p]).reduce((x, y) => x + y, 0)])
+    .sort((x, y) => (y[1] - x[1]) || (order.indexOf(x[0]) - order.indexOf(y[0])));
+  if (!targets.length) kc.appendChild($('div', { class: 'empty', text: 'Noch keine Daten.' }));
+  else {
     const axis = $('div', { class: 'hist axis' });
     for (let k = 0; k <= MAX_CLICKS; k++) axis.appendChild($('span', { text: stepName(k) }));
     const head = $('tr', {}, [$('th', { text: 'Seite' }), $('th', { text: 'erreicht' }), $('th', { text: 'Median' }),
       $('th', {}, [document.createTextNode('Verteilung (Klicks) '), axis])]);
-    // Eingeklappt auf die ersten KLICK_SHOWN Seiten, bei jedem Laden, ohne
-    // gemerkten Zustand.
-    const KLICK_SHOWN = 5;
-    const klickExtra = [];
-    const body = targets.map(([p, n], i) => {
+    const body = targets.map(([p, n]) => {
       const m = dist[p]; const hi = Math.max(1, ...Object.values(m));
       const hist = $('div', { class: 'hist' });
       for (let k = 0; k <= MAX_CLICKS; k++) {
-        const b = $('div'); b.style.height = (((m[k] || 0) / hi) * 100).toFixed(0) + '%';
-        if (!m[k]) b.style.background = 'var(--linie)';
-        b.title = clicksText(k) + ': ' + (m[k] || 0); hist.appendChild(b);
+        const x = $('div'); x.style.height = (((m[k] || 0) / hi) * 100).toFixed(0) + '%';
+        if (!m[k]) x.style.background = 'var(--linie)';
+        x.title = clicksText(k) + ': ' + (m[k] || 0); hist.appendChild(x);
       }
-      const tr = $('tr', {}, [$('td', { text: pageName(p) }), $('td', { class: 'num', text: String(n) }),
-        $('td', { class: 'num', text: stepName(median(m)) }), $('td', { class: 'num' }, [hist])]);
-      if (i >= KLICK_SHOWN) { klickExtra.push(tr); tr.hidden = true; }
-      return tr;
+      return $('tr', {}, [$('td', { text: pageName(p) }), $('td', { class: 'num', text: String(n) }),
+        $('td', { class: 'num', text: stepName(med(m)) }), $('td', { class: 'num' }, [hist])]);
     });
     kc.appendChild($('div', { class: 'scroll' }, [$('table', { class: 'tab' }, [$('thead', {}, [head]), $('tbody', {}, body)])]));
-    if (klickExtra.length) {
-      let klickOpen = false;
-      const label = (o) => (o ? 'Nur die ersten ' + KLICK_SHOWN : 'Alle Seiten zeigen (' + targets.length + ')');
-      const b = foldButton(kc, label, () => { klickOpen = !klickOpen; for (const x of klickExtra) x.hidden = !klickOpen; return klickOpen; });
-      b.textContent = label(false); b.setAttribute('aria-expanded', 'false');
-    }
   }
-  kc.appendChild($('p', { class: 'hinweis', text: 'Ziel = eine Seite, auf der man mindestens 3 Sekunden bleibt. Klicks = Seitenwechsel und Auf- oder Zuklappen in der Seitenleiste, ab dem Öffnen des Fensters bzw. seit dem letzten Ziel. 0 = gleich beim Öffnen da, ' + MAX_CLICKS + '+ = ' + MAX_CLICKS + ' oder mehr.' }));
 
-  // Häufigste Fehlgriffe als „A → B".
   const miss = sum(d.seiten_fehlgriffe, (r) => alias(r.von) + '>' + alias(r.nach));
   const pairs = Object.entries(miss).filter(([k]) => k.split('>').every((p) => PAGES[p]))
-    .sort((a, b) => b[1] - a[1]).slice(0, 15)
-    .map(([k, n]) => { const [a, b] = k.split('>'); return [pageName(a) + ' → ' + pageName(b), n]; });
-  const mc = card('Häufigste Fehlgriffe');
-  zusammen(mc, bars(mc, pairs, (v) => v));
-  mc.appendChild($('p', { class: 'hinweis', text: 'Fehlgriff = Seite nach weniger als 3 Sekunden wieder verlassen. Rechts die Seite, auf der man danach geblieben ist.' }));
-
-  // Handlungen: jede aus ACTIONS, auch mit 0, in der Reihenfolge der Liste.
-  const done = sum(d.seiten_handlungen, (r) => r.handlung);
-  const ac = card('Handlungen (Zeitraum)');
-  zusammen(ac, bars(ac, Object.keys(ACTIONS).map((k) => [ACTIONS[k], done[k] || 0]), (v) => v));
-  ac.appendChild($('p', { class: 'hinweis', text: 'Wie oft eine Handlung genutzt wurde. Es zählt nur die Anzahl, keine Mengen oder Namen.' }));
+    .sort((x, y) => y[1] - x[1]).slice(0, 15)
+    .map(([k, n]) => { const [x, y] = k.split('>'); return [pageName(x) + ' → ' + pageName(y), n]; });
+  const mc = card('Fehlgriffe (Zeitraum)', 'halb');
+  bars(mc, pairs, (v) => int(v));
 }
 
-let span = 90;
+// ------------------------------------------------------------ Kopfzeile
+
+function filterText() {
+  const parts = [];
+  if (filter.system !== 'alle') parts.push(filter.system === 'linux' ? 'Linux' : 'Windows');
+  if (filter.version !== 'alle') parts.push('Version ' + filter.version);
+  return parts.join(', ');
+}
+
+// Die Versionen im geladenen Zeitraum als Auswahl; eine gewählte, die es nicht mehr gibt, bleibt stehen.
+function fillVersions(d) {
+  const sel = document.getElementById('f-version');
+  const list = Array.from(new Set(d.tage.map((r) => r.version))).sort(versionDesc);
+  if (filter.version !== 'alle' && !list.includes(filter.version)) list.unshift(filter.version);
+  sel.textContent = '';
+  sel.appendChild($('option', { value: 'alle', text: 'alle Versionen' }));
+  for (const v of list) sel.appendChild($('option', { value: v, text: v }));
+  sel.value = filter.version;
+}
+
 const rangeButtons = Array.from(document.querySelectorAll('#zeitraum button'));
 const button = document.getElementById('neu');
 const buttonText = document.getElementById('neu-text');
+const eigen = document.getElementById('eigen');
+const von = document.getElementById('von'), bis = document.getElementById('bis');
 async function load() {
   button.disabled = true; buttonText.textContent = 'Lädt …';
   try {
-    const r = await fetch('/daten?tage=' + span, { credentials: 'same-origin', redirect: 'manual' });
+    today = new Date().toISOString().slice(0, 10);
+    const days = currentDays();
+    // Vom ersten Tag des Zeitraums bis heute; der Worker liefert den Vorzeitraum mit.
+    const back = Math.round((Date.parse(today) - Date.parse(days[0])) / 86400000);
+    const r = await fetch('/daten?tage=' + Math.max(1, back), { credentials: 'same-origin', redirect: 'manual' });
     // Nach 24 Stunden läuft die Anmeldung ab, dann leitet Access um, und
     // nur ein Neuladen der ganzen Seite führt durch die Anmeldung.
     if (r.type === 'opaqueredirect' || r.status === 0 || r.status === 403) {
@@ -821,29 +885,45 @@ async function load() {
       return;
     }
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    render(await r.json(), span);
+    render(await r.json());
   } catch (e) {
     document.getElementById('stand').textContent = 'Laden fehlgeschlagen (' + e.message + ')';
   } finally {
     button.disabled = false; buttonText.textContent = 'Aktualisieren';
   }
 }
+const pressed = (b) => { for (const o of rangeButtons) o.setAttribute('aria-pressed', String(o === b)); };
 for (const b of rangeButtons) b.addEventListener('click', () => {
-  span = Number(b.dataset.tage);
-  for (const o of rangeButtons) o.setAttribute('aria-pressed', String(o === b));
+  pressed(b);
+  if (b.dataset.tage === 'eigen') {
+    eigen.hidden = false;
+    if (!bis.value) bis.value = dayBefore(today, 1);
+    if (!von.value) von.value = dayBefore(today, 30);
+    von.focus();
+    return;
+  }
+  eigen.hidden = true;
+  range = { tage: Number(b.dataset.tage), von: '', bis: '' };
   load();
 });
-// Kompakt / ausführlich: Schalter oben. Die Wahl merkt sich der Browser; die
-// Zahlen werden nicht neu geholt, nur anders aufgebaut.
-const modeSwitch = document.getElementById('kompakt');
-const showMode = () => { document.getElementById('inhalt').classList.toggle('kompakt', compact); };
-modeSwitch.checked = compact; showMode();
-modeSwitch.addEventListener('change', () => {
-  compact = modeSwitch.checked;
-  try { localStorage.setItem('ansicht', compact ? 'kompakt' : 'ausfuehrlich'); } catch (e) { /* nur bequem */ }
-  showMode();
-  if (lastData) render(lastData, span);
+// Eigener Zeitraum: höchstens 400 Tage zurück, bis spätestens gestern.
+document.getElementById('eigen-los').addEventListener('click', () => {
+  const last = dayBefore(today, 1), first = dayBefore(today, 400);
+  let a = von.value, z = bis.value;
+  if (!a || !z) return;
+  if (z > last) z = last;
+  if (a < first) a = first;
+  if (a > z) { const t = a; a = z; z = t; }
+  von.value = a; bis.value = z;
+  range = { tage: 0, von: a, bis: z };
+  load();
 });
+for (const [id, key] of [['f-system', 'system'], ['f-version', 'version']]) {
+  document.getElementById(id).addEventListener('change', (e) => {
+    filter[key] = e.target.value;
+    if (lastData) render(lastData);
+  });
+}
 // Der Knopf lädt die GANZE Seite neu, nicht nur die Zahlen, sonst blieb nach
 // einer neuen Fassung der Übersicht die alte stehen, bis jemand F5 drückt.
 button.addEventListener('click', () => location.reload());

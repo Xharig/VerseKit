@@ -634,7 +634,7 @@ fn the_old_shader_page_and_the_filter_lead_to_the_card_on_the_graphics_page() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The block Signatur-Fenster of the page Overlay with its two models in a card each: at every size, scheme and
+/// The card Signatur-Fenster under the signature scanner with its two models in a card each: at every size, scheme and
 /// language, at the smallest window of the size, nothing sticks out and both cards are drawn with their titles.
 #[test]
 fn the_two_models_of_the_signature_window_hold_at_every_size_scheme_and_language() {
@@ -649,7 +649,7 @@ fn the_two_models_of_the_signature_window_hold_at_every_size_scheme_and_language
             for width in [min_width, min_width * 2.0] {
                 for english in [false, true] {
                     language::set_thread_language(if english { language::Choice::En } else { language::Choice::De });
-                    page.go_to("hf_overlay");
+                    page.go_to("hf_signatur");
                     let (overflow, texts) = draw(&mut page, width, min_height);
                     if overflow > 0.5 {
                         findings
@@ -694,6 +694,8 @@ fn the_blocks_of_user_cfg_and_anti_afk_and_the_bubbles_of_the_channels_hold_long
     let live = root.join("LIVE").to_string_lossy().into_owned();
     let vars = [(versekit_core::paths::ENV_INSTALL_DIR, live.as_str())];
     let (mut page, page_dir) = real_page("kanaele-lang", "", &vars);
+    // The blocks stand on the tab of the tools of the page Spiel.
+    page.game_texts.tab = crate::game_texts_page::Tab::Tools;
     let paths = &page.store.as_ref().expect("real data").paths;
     // The states the bubbles must show.
     let live_folder = root.join("LIVE").to_string_lossy().into_owned();
@@ -764,22 +766,23 @@ fn a_module_that_is_off_takes_its_pages_and_its_group_from_the_menu_and_a_jump_t
         draw(page, 1280.0, 2600.0).1
     };
     let (shops, trade) = (language::t("hf_laeden"), language::t("hf_gruppe_handel").to_uppercase());
-    let texts = tall(&mut page, "hf_ordner");
+    // A page without the list of the modules, whose switch of the module "Handel" bears the name of the page.
+    let texts = tall(&mut page, "hf_toene");
     assert!(shows(&texts, &shops) && shows(&texts, &trade), "all is on at the start: {texts:?}");
 
     let paths = &page.store.as_ref().expect("real data").paths;
     assert!(versekit_core::modules::set_enabled(paths, "handel", false));
     page.reload_settings();
-    let texts = tall(&mut page, "hf_ordner");
+    let texts = tall(&mut page, "hf_toene");
     assert!(!shows(&texts, &shops), "the pages of the module are gone from the menu: {texts:?}");
     assert!(!shows(&texts, &language::t("hf_verkauf")) && !shows(&texts, &language::t("hf_routen")), "{texts:?}");
     assert!(!shows(&texts, &trade), "and the group with them: {texts:?}");
     assert!(shows(&texts, &language::t("hf_hangar")), "the other modules stay: {texts:?}");
     assert!(shows(&texts, &language::t("hf_liste")), "and the core can not be switched off: {texts:?}");
 
-    // A jump to a page of the module (from the blueprint list, a pinned tile): the page Modules says what is off.
+    // A jump to a page of the module (from the blueprint list, a pinned tile): the part Module says what is off.
     let texts = tall(&mut page, "hf_laeden");
-    assert_eq!(page.page_key(), "hf_module", "{texts:?}");
+    assert_eq!(page.page_key(), "hf_spieldaten", "{texts:?}");
     assert!(shows(&texts, &language::t("s_mo_lead")), "{texts:?}");
     let said = page.pin_notice.as_ref().map(|(_, text)| text.clone());
     let expected =
@@ -790,7 +793,7 @@ fn a_module_that_is_off_takes_its_pages_and_its_group_from_the_menu_and_a_jump_t
     let paths = &page.store.as_ref().expect("real data").paths;
     assert!(versekit_core::modules::set_enabled(paths, "handel", true));
     page.reload_settings();
-    let texts = tall(&mut page, "hf_ordner");
+    let texts = tall(&mut page, "hf_toene");
     assert!(shows(&texts, &shops) && shows(&texts, &trade), "{texts:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -975,11 +978,15 @@ fn real_data_read_and_write_the_settings_of_allgemein_like_4_12() {
     page.go_to("hf_allgemein");
     let texts = draw(&mut page, 1280.0, 1600.0).1;
     assert_eq!(not_yet_count(&texts), 0, "{texts:?}");
-    let reason = shows(&texts, "nur unter Linux");
-    assert_eq!(reason, !cfg!(target_os = "linux"), "MangoHud: the reason where the system cannot");
     // Updates are always looked for quietly: no switch for it.
     assert!(!shows(&texts, "Nach Updates suchen"), "no update switch");
-    // The check interval has its row with the stored number (at the end of the page: a tall window).
+    // MangoHud stands with the start of the game, only where the game is started that way: no row elsewhere.
+    page.go_to("hf_ordner");
+    let texts = draw(&mut page, 1280.0, 3000.0).1;
+    assert_eq!(shows(&texts, &language::t("s_ei_mango")), cfg!(target_os = "linux"), "{texts:?}");
+    assert!(!shows(&texts, "nur unter Linux"), "no row that only says it cannot");
+    // The check interval has its row with the stored number, on the page of the detection.
+    page.go_to("hf_erkennung");
     let tall = draw(&mut page, 1280.0, 1600.0).1;
     assert!(shows(&tall, &language::t("s_takt")), "{tall:?}");
     assert!(shows(&tall, "7"), "{tall:?}");

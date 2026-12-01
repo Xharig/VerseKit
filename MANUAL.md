@@ -22,7 +22,7 @@ Hier steht das Technische: wie VerseKit Baupläne erkennt, welche Dateien es anl
 …\StarCitizen\LIVE\logbackups\             (frühere Sitzungen, beim Start nachgelesen)
 ```
 
-Eigene Dateien (Bestand, Einstellungen, Zwischenspeicher) liegen in einem eigenen Ordner unter *Dokumente*. Wo genau, zeigt **Einstellungen → Installation & Pfade**; dort lässt er sich auch verlegen. Für einen einzelnen Start geht das ebenso mit der Umgebungsvariablen `VERSEKIT_HOME`.
+Eigene Dateien (Bestand, Einstellungen, Zwischenspeicher) liegen in einem eigenen Ordner unter *Dokumente*. Wo genau, zeigt **Einstellungen → Spiel & Daten → Installation & Pfade**; dort lässt er sich auch verlegen. Für einen einzelnen Start geht das ebenso mit der Umgebungsvariablen `VERSEKIT_HOME`.
 
 ### Spielsprache
 
@@ -52,7 +52,7 @@ In `spiel_ordner` gehört der Ordner des Spiels (meist `LIVE`). Die `Game.log` m
 
 Wer denselben Rechner mal unter Windows und mal unter Linux startet, führt sonst **zwei getrennte Bauplan-Bestände** und merkt es nicht. Jedes System liest die Spiel-Logs, die es gerade sieht, und schreibt in seinen eigenen Ordner unter *Dokumente*. Erst Monate später fällt auf, dass auf der einen Seite Baupläne fehlen.
 
-**Die Lösung ist eine Einstellung, kein Abgleich:** Leg den Ordner für deine Daten auf eine Platte, die **beide Systeme sehen**, und stell ihn in beiden Systemen auf denselben Pfad, unter *Einstellungen → Installation & Pfade → Ordner für deine Daten*. Linux liest NTFS, eine gemeinsame Datenplatte reicht also aus.
+**Die Lösung ist eine Einstellung, kein Abgleich:** Leg den Ordner für deine Daten auf eine Platte, die **beide Systeme sehen**, und stell ihn in beiden Systemen auf denselben Pfad, unter *Einstellungen → Spiel & Daten → Installation & Pfade → Ordner für deine Daten*. Linux liest NTFS, eine gemeinsame Datenplatte reicht also aus.
 
 Danach gibt es nur **einen** Bestand. Es wird nichts kopiert und nichts abgeglichen, also kann auch nichts auseinanderlaufen oder sich überschreiben.
 
@@ -88,7 +88,7 @@ Liegt dein Präfix woanders, trägst du den Ordner des Spiels im Assistenten ode
 
 ### Auf bestimmte Gegenstände warten
 
-Wartest du auf einen ganz bestimmten Bauplan, klick in der Bauplan-Liste auf den **Stern** neben seinem Namen. Über das Suchfeld findest du ihn in Sekunden, und der Filter **Merkliste** zeigt dir, worauf du gerade wartest.
+Wartest du auf einen ganz bestimmten Bauplan, klick im Bauplan-Katalog auf den **Stern** neben seinem Namen. Über das Suchfeld findest du ihn in Sekunden, und der Filter **Merkliste** zeigt dir, worauf du gerade wartest.
 
 Taucht ein beobachteter Bauplan auf, meldet VerseKit ihn auffällig in Gold mit einem Stern und eigenem Signalton und **hakt ihn auf der Merkliste ab**. Er bleibt dort stehen, damit der Bauplan-Fortschritt „Nur Merkliste“ ihn mitzählt; über den Stern nimmst du ihn wieder herunter.
 

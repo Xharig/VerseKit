@@ -99,11 +99,46 @@ enum Source {
     Sample(Vec<(String, Vec<Change>, Option<i64>)>),
 }
 
+/// The tabs of the page: the patches and the comparison (where a patch is chosen), the overview of the chosen one
+/// (biggest changes, figures, gaps) and the list of its changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Patches,
+    Overview,
+    Changes,
+}
+
+impl Tab {
+    /// Every tab in its order: the word the setting keeps and the name of the tab.
+    pub const ALL: [(Tab, &'static str, &'static str); 3] = [
+        (Tab::Patches, "patches", "s_pa_reiter_patches"),
+        (Tab::Overview, "ueberblick", "s_pa_reiter_ueberblick"),
+        (Tab::Changes, "aenderungen", "s_pa_aenderungen_kopf"),
+    ];
+
+    /// The tab that shows the text `found` of the menu filter, by the names of the tabs and the titles of their cards.
+    pub fn showing(found: &str) -> Option<Tab> {
+        let names = |keys: &[&str]| keys.iter().any(|key| t(key) == found);
+        if names(&["s_pa_reiter_patches", "s_pa_patches_kopf", "s_pv_vergl_kopf", "s_pa_suchen", "s_pv_vergleichen"]) {
+            Some(Tab::Patches)
+        } else if names(&["s_pa_reiter_ueberblick", "s_pag_kopf", "s_pv_kennzahlen_kopf", "s_pv_warn_kopf"]) {
+            Some(Tab::Overview)
+        } else if names(&["s_pa_aenderungen_kopf", "s_pa_kategorie", "s_pv_suche_platz"]) {
+            Some(Tab::Changes)
+        } else {
+            None
+        }
+    }
+}
+
 /// What fetching brought: the versions kept anew (or why none), and what erkul offers.
 type Fetched = (Result<Vec<String>, Unreachable>, Option<Vec<Offered>>);
 
 /// What the page keeps.
 pub struct PatchChangesState {
+    /// The tab that stands open (the window keeps it in a setting).
+    pub tab: Tab,
     source: Source,
     /// What erkul offered at the last look; `None` before it answered.
     offered: Option<Vec<Offered>>,
@@ -167,6 +202,7 @@ impl PatchChangesState {
 
     fn with_source(source: Source) -> PatchChangesState {
         let mut state = PatchChangesState {
+            tab: Tab::Patches,
             source,
             offered: None,
             list: Vec::new(),
@@ -829,12 +865,15 @@ pub fn show_page(
     catalog: &CatalogCache,
 ) -> Option<Action> {
     state.tick(ui.ctx());
-    small(ui, &t("s_pav_lead"), scheme.sub);
-    ui.add_space(GAP);
-    patch_list(ui, scheme, state);
-    ui.add_space(GAP);
-    compare_card(ui, scheme, state);
-    ui.add_space(GAP);
+    if state.tab == Tab::Patches {
+        small(ui, &t("s_pav_lead"), scheme.sub);
+        ui.add_space(GAP);
+        patch_list(ui, scheme, state);
+        ui.add_space(GAP);
+        compare_card(ui, scheme, state);
+        ui.add_space(GAP);
+        return None;
+    }
     if state.hidden() {
         widgets::card(ui, scheme, |ui| {
             ui.set_width(ui.available_width());
@@ -844,14 +883,19 @@ pub fn show_page(
         });
         return None;
     }
-    if biggest(ui, scheme, state) {
-        ui.add_space(GAP);
-    }
-    if figures(ui, scheme, state) {
-        ui.add_space(GAP);
-    }
-    if gaps(ui, scheme, state) {
-        ui.add_space(GAP);
+    if state.tab == Tab::Overview {
+        let mut drawn = false;
+        for card in [biggest, figures, gaps] {
+            if card(ui, scheme, state) {
+                ui.add_space(GAP);
+                drawn = true;
+            }
+        }
+        // Nothing to sum up before a patch kept here is chosen: the way to one, in the tab before.
+        if !drawn {
+            widgets::empty_state(ui, scheme, "clock", &t("s_pa_ueberblick_leer"));
+        }
+        return None;
     }
     area_choice(ui, scheme, state);
     ui.add_space(GAP);

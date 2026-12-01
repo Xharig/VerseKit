@@ -1594,21 +1594,28 @@ mod tests {
     /// A copy of the command interpreter under the name of the game, started with `tail` as its command line.
     /// The name of the stand-in of the game the checks start. Never the name of the game: every program on the
     /// computer that looks for the game (the running VerseKit, the brakes of other runs) would take it for the game.
-    const STAND_IN_EXE: &str = "vk-test-game.exe";
+    ///
+    /// ⚠ Each check has a name of its own, and so has each run of the checks: the list of processes is the one of the
+    /// whole computer, and a stand-in of the game that another check or another run starts at the same moment must
+    /// not count for this check.
+    fn stand_in(check: &str) -> String {
+        format!("vk-test-game-{check}-{}.exe", std::process::id())
+    }
 
     #[test]
     fn no_check_starts_a_process_named_like_the_game() {
-        assert!(!STAND_IN_EXE.eq_ignore_ascii_case(GAME_EXE), "the stand-in is named like the game");
-        assert!(!counts_as_game(STAND_IN_EXE, || None), "the program counts the stand-in as the game");
+        let name = stand_in("name");
+        assert!(!name.eq_ignore_ascii_case(GAME_EXE), "the stand-in is named like the game");
+        assert!(!counts_as_game(&name, || None), "the program counts the stand-in as the game");
     }
 
     #[cfg(windows)]
-    fn fake_game(name: &str, tail: &str) -> (std::process::Child, std::path::PathBuf) {
+    fn fake_game(exe_name: &str, folder: &str, tail: &str) -> (std::process::Child, std::path::PathBuf) {
         use std::os::windows::process::CommandExt;
-        let dir = std::env::temp_dir().join(format!("versekit-start-{}-{name}", crate::testdir::run_tag()));
+        let dir = std::env::temp_dir().join(format!("versekit-start-{}-{folder}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("folder");
-        let exe = dir.join(STAND_IN_EXE);
+        let exe = dir.join(exe_name);
         let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
         std::fs::copy(Path::new(&system).join("System32").join("cmd.exe"), &exe).expect("copy");
         let child = std::process::Command::new(&exe).raw_arg(tail).spawn().expect("start");
@@ -1619,12 +1626,13 @@ mod tests {
     #[test]
     fn the_command_line_of_a_running_process_is_read_and_decides() {
         let waits = "/c ping -n 20 127.0.0.1 >nul & rem";
-        let (mut shader, shader_dir) = fake_game("shader", &format!("{waits} -PSOCacheGen"));
-        let (mut game, game_dir) = fake_game("spiel", &format!("{waits} -nosplash"));
+        let own = stand_in("befehlszeile");
+        let (mut shader, shader_dir) = fake_game(&own, "shader", &format!("{waits} -PSOCacheGen"));
+        let (mut game, game_dir) = fake_game(&own, "spiel", &format!("{waits} -nosplash"));
         let shader_line = windows_command_line(shader.id()).expect("readable");
         let game_line = windows_command_line(game.id()).expect("readable");
-        let shader_counts = counts_as_program(STAND_IN_EXE, STAND_IN_EXE, || windows_command_line(shader.id()));
-        let game_counts = counts_as_program(STAND_IN_EXE, STAND_IN_EXE, || windows_command_line(game.id()));
+        let shader_counts = counts_as_program(&own, &own, || windows_command_line(shader.id()));
+        let game_counts = counts_as_program(&own, &own, || windows_command_line(game.id()));
         let _ = shader.kill();
         let _ = game.kill();
         let _ = shader.wait();
@@ -1642,17 +1650,24 @@ mod tests {
     fn the_process_list_holds_a_game_but_not_a_shader_run() {
         let waits = "/c ping -n 20 127.0.0.1 >nul & rem";
         // The list is searched for the stand-in, under its own name: the same way as for the game.
-        let before = program_process(STAND_IN_EXE);
-        let (mut shader, shader_dir) = fake_game("liste-shader", &format!("{waits} -PSOCacheGen"));
-        let with_shader = program_process(STAND_IN_EXE);
-        let (mut game, game_dir) = fake_game("liste-spiel", &format!("{waits} -nosplash"));
-        let with_game = program_process(STAND_IN_EXE);
+        let own = stand_in("liste");
+        let before = program_process(&own);
+        // The game of another check, started at this moment, as it happens in a busy run: it does not count here.
+        let other = stand_in("befehlszeile");
+        let (mut fremd, fremd_dir) = fake_game(&other, "liste-fremd", &format!("{waits} -nosplash"));
+        let (mut shader, shader_dir) = fake_game(&own, "liste-shader", &format!("{waits} -PSOCacheGen"));
+        let with_shader = program_process(&own);
+        let (mut game, game_dir) = fake_game(&own, "liste-spiel", &format!("{waits} -nosplash"));
+        let with_game = program_process(&own);
         let _ = shader.kill();
         let _ = game.kill();
+        let _ = fremd.kill();
         let _ = shader.wait();
         let _ = game.wait();
+        let _ = fremd.wait();
         let _ = std::fs::remove_dir_all(shader_dir);
         let _ = std::fs::remove_dir_all(game_dir);
+        let _ = std::fs::remove_dir_all(fremd_dir);
         assert_eq!(with_game, Some(true), "a process named like the game");
         if before == Some(false) {
             assert_eq!(with_shader, Some(false), "the shader run is not the game");

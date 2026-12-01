@@ -22,7 +22,7 @@ Files watched:
 …\StarCitizen\LIVE\logbackups\              (earlier sessions, read on start)
 ```
 
-Its own files (collection, settings, cache) live in a folder of their own under *Documents*. Where exactly is shown under **Settings → Installation & paths**, which can also move it. For a single run the `VERSEKIT_HOME` environment variable does the same.
+Its own files (collection, settings, cache) live in a folder of their own under *Documents*. Where exactly is shown under **Settings → Game & data → Installation & paths**, which can also move it. For a single run the `VERSEKIT_HOME` environment variable does the same.
 
 ### Game language
 
@@ -52,7 +52,7 @@ If Star Citizen isn't in one of the usual places, you enter the folder yourself,
 
 If you boot the same machine into Windows sometimes and Linux other times, you otherwise keep **two separate blueprint collections** without noticing. Each system reads the game logs it can see and writes into its own folder under *Documents*. You only find out months later, when blueprints are missing on one side.
 
-**The fix is a setting, not a sync:** put the folder for your data on a disk **both systems can see**, and point both systems at the same path, under *Settings → Installation & paths → Folder for your data*. Linux reads NTFS, so a shared data drive is enough.
+**The fix is a setting, not a sync:** put the folder for your data on a disk **both systems can see**, and point both systems at the same path, under *Settings → Game & data → Installation & paths → Folder for your data*. Linux reads NTFS, so a shared data drive is enough.
 
 After that there is only **one** collection. Nothing is copied and nothing is synced, so nothing can drift apart or overwrite anything.
 
@@ -88,7 +88,7 @@ If your prefix lies elsewhere, enter the folder of the game in the assistant or 
 
 ### Waiting for specific items
 
-Waiting for one particular blueprint? Click the **star** next to its name in the blueprint list. The search box finds it in seconds, and the **watchlist** filter shows what you're waiting for.
+Waiting for one particular blueprint? Click the **star** next to its name in the blueprint catalogue. The search box finds it in seconds, and the **watchlist** filter shows what you're waiting for.
 
 When a watched blueprint appears, VerseKit announces it in gold with a star and its own sound and **ticks it off on the watchlist**. It stays there so the "Watchlist only" progress counts it; the star takes it off again.
 

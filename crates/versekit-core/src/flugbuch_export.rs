@@ -23,15 +23,15 @@
 //! server, the number of a place, the handle of anyone and every id are not in the type: they cannot get into the
 //! export by a mistake of a filter.
 
-use std::collections::HashSet;
-
 use crate::export::utc_text;
-use crate::flugbuch::{Book, Item, Kind, Row, Session, Topic};
+use crate::flugbuch::legs::{Leg, Lens, Stop, Stretch};
+use crate::flugbuch::{Book, Item, Kind, Row, Session};
 use crate::jsonio::{self, Value};
 use crate::language::{Lang, t_in, tf_in};
 use crate::mission_log;
 
-pub const FORMAT: i64 = 1;
+/// 2: the events stand in the legs of the session (`legs`), no longer in one list.
+pub const FORMAT: i64 = 2;
 
 /// What a line tells; the names are the ones of the JSON file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,13 +137,96 @@ fn injury_result(stored: &str) -> &'static str {
     }
 }
 
-/// The lines of a session for the topics chosen, in time order. A topic that cannot be exported is left out
-/// whether it was chosen or not.
-pub fn lines(book: &Book, session: &Session, lang: Lang, topics: &HashSet<Topic>) -> Vec<Line> {
-    book.rows(session)
+/// What a section is; the names are the ones of the JSON file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Before the first place of the session.
+    Opening,
+    Stay,
+    Travel,
+}
+
+impl Part {
+    pub fn stored(self) -> &'static str {
+        match self {
+            Part::Opening => "opening",
+            Part::Stay => "stay",
+            Part::Travel => "travel",
+        }
+    }
+}
+
+/// One leg of the export: from when to when (UTC), what it was, the readable names of its places, the own jumps
+/// and the lines that happened in it.
+///
+/// ⚠ As with [`Line`]: only names, never the number or the key of a place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    pub from: i64,
+    pub to: i64,
+    pub part: Part,
+    /// The place of a stay, or where a travel arrived; `None` for a travel that ended on the way.
+    pub place: Option<String>,
+    /// Where a travel set out from; `None` when the session began on the way.
+    pub origin: Option<String>,
+    pub jumps: usize,
+    pub lines: Vec<Line>,
+}
+
+/// The readable name of a stop: the name, or the words for a place nobody learned.
+fn stop_name(stop: &Stop, lang: Lang) -> String {
+    stop.name.clone().unwrap_or_else(|| t_in(lang, "s_uv_ort_unbekannt"))
+}
+
+/// The section of a leg with the lines that stand in it.
+pub fn section_of(leg: &Leg, lang: Lang, lines: Vec<Line>) -> Section {
+    let (part, place, origin) = match &leg.stretch {
+        Stretch::Opening => (Part::Opening, None, None),
+        Stretch::Stay { at, .. } => (Part::Stay, Some(stop_name(at, lang)), None),
+        Stretch::Travel { from, to } => {
+            (Part::Travel, to.as_ref().map(|s| stop_name(s, lang)), from.as_ref().map(|s| stop_name(s, lang)))
+        }
+    };
+    Section { from: leg.from, to: leg.to, part, place, origin, jumps: leg.jumps, lines }
+}
+
+/// The own jumps of a section in words; `None` without any.
+pub fn jumps_text(jumps: usize, lang: Lang) -> Option<String> {
+    match jumps {
+        0 => None,
+        1 => Some(t_in(lang, "s_flb_z_sprung_eins")),
+        n => Some(tf_in(lang, "s_flb_z_sprung", &[("n", (n as i64).into())])),
+    }
+}
+
+/// Where a section was, in words: the place, or the way from one place to the next.
+pub fn section_text(section: &Section, lang: Lang) -> String {
+    match (section.part, &section.origin, &section.place) {
+        (Part::Opening, ..) => t_in(lang, "s_flb_a_anfang"),
+        (Part::Stay, _, place) => place.clone().unwrap_or_else(|| t_in(lang, "s_uv_ort_unbekannt")),
+        (Part::Travel, Some(from), Some(to)) => {
+            tf_in(lang, "s_flb_a_reise", &[("0", from.as_str().into()), ("1", to.as_str().into())])
+        }
+        (Part::Travel, None, Some(to)) => tf_in(lang, "s_flb_a_reise_nach", &[("0", to.as_str().into())]),
+        (Part::Travel, Some(from), None) => tf_in(lang, "s_flb_a_reise_ab", &[("0", from.as_str().into())]),
+        (Part::Travel, None, None) => t_in(lang, "s_uv_unterwegs"),
+    }
+}
+
+/// The sections of a session in a view, every line of the view in its leg, without a search. A leg the view keeps
+/// only for its lines is left out when none stands in it.
+pub fn sections(book: &Book, session: &Session, lang: Lang, lens: Lens, technical: bool) -> Vec<Section> {
+    book.legs(session)
         .iter()
-        .filter(|row| row.topic().exportable() && topics.contains(&row.topic()))
-        .filter_map(|row| line_of(book, row, lang))
+        .filter_map(|leg| {
+            let lines: Vec<Line> = leg
+                .rows
+                .iter()
+                .filter(|row| row.topic().exportable() && lens.shows(row.topic(), technical))
+                .filter_map(|row| line_of(book, row, lang))
+                .collect();
+            (lens.keeps_quiet_legs() || !lines.is_empty()).then(|| section_of(leg, lang, lines))
+        })
         .collect()
 }
 
@@ -215,30 +298,65 @@ pub fn sentence(line: &Line, lang: Lang) -> String {
     text
 }
 
-/// The text export: a head line with the day and one line per event, `moment (UTC)  sentence`.
-pub fn render_text(lines: &[Line], session: &Session, lang: Lang) -> String {
+/// How many lines a text export of these sections has below its head: one per section and one per event.
+pub fn line_count(sections: &[Section]) -> usize {
+    sections.iter().map(|section| 1 + section.lines.len()).sum()
+}
+
+/// The text export: a head line with the day, then each section with its span (UTC) and below it, indented, its
+/// events, `moment (UTC)  sentence`.
+pub fn render_text(sections: &[Section], session: &Session, lang: Lang) -> String {
     let mut out = tf_in(lang, "s_flb_x_kopf", &[("0", utc_text(session.start, false).as_str().into())]);
     out.push('\n');
-    for line in lines {
+    for section in sections {
         out.push('\n');
-        out.push_str(&format!("{}  {}", utc_text(line.at, false), sentence(line, lang)));
+        let span = tf_in(
+            lang,
+            "s_flb_a_spanne",
+            &[("0", utc_text(section.from, false).as_str().into()), ("1", utc_text(section.to, false).as_str().into())],
+        );
+        out.push_str(&format!("{span}  {}", section_text(section, lang)));
+        if let Some(jumps) = jumps_text(section.jumps, lang) {
+            out.push_str(&format!(" · {jumps}"));
+        }
+        for line in &section.lines {
+            out.push_str(&format!("\n    {}  {}", utc_text(line.at, false), sentence(line, lang)));
+        }
+        out.push('\n');
     }
-    out.push('\n');
     out
 }
 
-/// The JSON export: `{"format", "session": {"start", "end"}, "events": [{"at", "type", …}]}`; a field a line does
-/// not have is left out.
-pub fn render_json(lines: &[Line], session: &Session) -> String {
-    let events = lines
+fn line_value(line: &Line) -> Value {
+    let mut map = vec![("at".to_string(), Value::str(utc_text(line.at, false))), ("type".into(), Value::str(line.what.stored()))];
+    for (key, value) in [("place", &line.place), ("ship", &line.ship), ("title", &line.title), ("result", &line.result)] {
+        if let Some(text) = value {
+            map.push((key.into(), Value::str(text.as_str())));
+        }
+    }
+    Value::Object(map)
+}
+
+/// The JSON export: `{"format", "session": {"start", "end"}, "legs": [{"start", "end", "type", "from", "place",
+/// "jumps", "events": [{"at", "type", …}]}]}`; a field a section or a line does not have is left out.
+pub fn render_json(sections: &[Section], session: &Session) -> String {
+    let legs = sections
         .iter()
-        .map(|line| {
-            let mut map = vec![("at".to_string(), Value::str(utc_text(line.at, false))), ("type".into(), Value::str(line.what.stored()))];
-            for (key, value) in [("place", &line.place), ("ship", &line.ship), ("title", &line.title), ("result", &line.result)] {
+        .map(|section| {
+            let mut map = vec![
+                ("start".to_string(), Value::str(utc_text(section.from, false))),
+                ("end".into(), Value::str(utc_text(section.to, false))),
+                ("type".into(), Value::str(section.part.stored())),
+            ];
+            for (key, value) in [("from", &section.origin), ("place", &section.place)] {
                 if let Some(text) = value {
                     map.push((key.into(), Value::str(text.as_str())));
                 }
             }
+            if section.jumps > 0 {
+                map.push(("jumps".into(), Value::int(section.jumps as i64)));
+            }
+            map.push(("events".into(), Value::Array(section.lines.iter().map(line_value).collect())));
             Value::Object(map)
         })
         .collect();
@@ -251,7 +369,7 @@ pub fn render_json(lines: &[Line], session: &Session) -> String {
                 ("end".into(), Value::str(utc_text(session.end, false))),
             ]),
         ),
-        ("events".into(), Value::Array(events)),
+        ("legs".into(), Value::Array(legs)),
     ]);
     jsonio::dumps(&root, Some(2), false)
 }

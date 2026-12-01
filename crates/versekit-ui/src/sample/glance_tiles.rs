@@ -101,13 +101,9 @@ pub(super) fn hangar_tile(start: Option<i64>, now: f64, lang: Lang) -> Glance {
     glance(t_in(lang, line), vec![left, when]).line_tone(tone).lamps(hangar.lamps)
 }
 
-/// The play sessions as saved, with the running one, merged where they overlap, oldest first
-/// (`playtime.total`); a session without length is none.
+/// The play sessions of all accounts as saved, with the running one ([`playtime::played_spans`]).
 pub(super) fn played_spans(paths: &Paths) -> Vec<(i64, i64)> {
-    let mut spans = playtime::spans(paths);
-    spans.extend(playtime::running_span(paths));
-    spans.retain(|(from, to)| to > from);
-    playtime::merge_spans(&spans)
+    playtime::played_spans(paths)
 }
 
 /// The least time between two readings of the game log by one tile.
@@ -775,17 +771,17 @@ impl SamplePage {
         }
         lap.lap("auftraege");
 
-        // New in the patch: the blueprints that came with the catalog's version.
+        // New in the game: the blueprints of the newest patch that brought any.
         if real_catalog {
-            let (new, mine) = overview::patch_numbers(catalog, &owned);
-            let short = blueprints::version_short(&catalog.version);
+            let (patch, new, mine) = overview::patch_numbers(catalog, &owned);
             let version_word = t_in(lang, "s_kt_diese_version");
+            let short = patch.as_deref().unwrap_or_else(|| blueprints::version_short(&catalog.version));
             let short = if short.is_empty() { version_word.as_str() } else { short };
             // The new blueprints the player does not have yet come first, then the ones he has.
             let mut names: Vec<(bool, &str)> = catalog
                 .blueprints
                 .iter()
-                .filter(|b| !catalog.version.is_empty() && b.since.as_deref() == Some(catalog.version.as_str()))
+                .filter(|b| patch.as_deref().is_some_and(|p| blueprints::came_with(b, p)))
                 .map(|b| (owned(&b.key), b.name.as_str()))
                 .collect();
             names.sort();

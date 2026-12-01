@@ -206,6 +206,16 @@ pub fn spans(paths: &Paths) -> Vec<(i64, i64)> {
     list.iter().filter_map(|entry| Some((whole(entry.get("von"))?, whole(entry.get("bis"))?))).collect()
 }
 
+/// The play sessions of all accounts as saved, with the running one, merged where they overlap, oldest first
+/// (`playtime.total`); a session without length is none. What the head bar and the play time tile count: unlike
+/// the statistics, every account counts here.
+pub fn played_spans(paths: &Paths) -> Vec<(i64, i64)> {
+    let mut spans = spans(paths);
+    spans.extend(running_span(paths));
+    spans.retain(|(from, to)| to > from);
+    merge_spans(&spans)
+}
+
 /// Overlapping periods melt into one, or the time would count twice
 /// (`_merge_spans`). ⚠ In the real data there was exactly one such case,
 /// with 7.9 hours of overlap.

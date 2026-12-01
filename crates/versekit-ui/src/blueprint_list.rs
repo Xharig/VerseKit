@@ -102,6 +102,8 @@ pub struct ListData {
     /// A write of the watch list failed.
     pub save_failed: bool,
     caps: HashMap<String, (i64, Option<String>)>,
+    /// The newest patch that brought blueprints, short ([`bp::newest_patch`]): the state „new in the game“.
+    new_patch: Option<String>,
     size_kinds: HashSet<String>,
     grade_kinds: HashSet<String>,
     /// Category and subcategory per blueprint ([`bp::classify_blueprint`]: from the recipe where the catalog
@@ -216,6 +218,7 @@ impl ListData {
             paths: None,
             save_failed: false,
             caps: HashMap::new(),
+            new_patch: None,
             size_kinds: HashSet::new(),
             grade_kinds: HashSet::new(),
             categories: Vec::new(),
@@ -240,6 +243,7 @@ impl ListData {
     /// Works out what depends on the catalog alone.
     fn derive(&mut self) {
         self.caps = bp::reward_caps(&self.catalog);
+        self.new_patch = bp::newest_patch(&self.catalog);
         self.size_kinds = bp::kinds_with_spread(&self.catalog, |b| b.size);
         self.grade_kinds = bp::kinds_with_spread(&self.catalog, |b| b.grade);
         self.categories = self.catalog.blueprints.iter().map(bp::classify_blueprint).collect();
@@ -1122,7 +1126,7 @@ fn fits_state(data: &ListData, i: usize, s: usize) -> bool {
         2 => !have,
         3 => data.is_watched(blueprint),
         4 => data.noted.contains(&slim(&blueprint.name)),
-        5 => !data.catalog.version.is_empty() && blueprint.since.as_deref() == Some(data.catalog.version.as_str()),
+        5 => data.new_patch.as_deref().is_some_and(|patch| bp::came_with(blueprint, patch)),
         6 => !have && data.caps.contains_key(&blueprint.key),
         7 => data.org_blueprints.holders(&blueprint.key).is_some(),
         _ => true,
@@ -1523,6 +1527,10 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
     let since = state.period.since(now);
     let passing: Vec<usize> = (0..total).filter(|&i| passes(data, state, i, &search, since)).collect();
     let mut words: Vec<String> = STATES.iter().map(|k| t(k)).collect();
+    // The state „new in the game“ names its patch.
+    if let Some(patch) = &data.new_patch {
+        words[5] = tf("filter_neu_patch", &[("0", Arg::from(patch.as_str()))]);
+    }
     // The state "the org has it" is there only while an org shows its blueprints.
     if !data.org_blueprints.is_empty() {
         words.push(t("s_od_filter_orga"));
@@ -1636,7 +1644,11 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
         };
         widgets::list_frame_marked(ui, scheme, |list| {
             list.set_width(list.available_width());
-            widgets::empty_state(list, scheme, "scan-search", &t(empty));
+            let text = match (empty, &data.new_patch) {
+                ("neu_leer", Some(patch)) => tf("neu_leer_patch", &[("0", Arg::from(patch.as_str()))]),
+                _ => t(empty),
+            };
+            widgets::empty_state(list, scheme, "scan-search", &text);
         });
         return;
     }
@@ -2775,6 +2787,57 @@ mod tests {
         assert_eq!(state.state, 0, "without data a stored state of the org is not kept");
     }
 
+    /// The state „new in the game“ keeps the blueprints of the newest patch with any after a hotfix without new
+    /// ones, names that patch and says it when other filters leave none of them.
+    #[test]
+    fn new_in_game_keeps_the_last_patch_with_blueprints_after_a_hotfix() {
+        use versekit_core::language::{Choice, set_thread_language};
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let came = |n: usize, since: &str| -> Vec<Blueprint> {
+            (0..n)
+                .map(|i| {
+                    let name = format!("Kühler {since} {i}");
+                    Blueprint {
+                        key: versekit_core::paths::name_key(&name),
+                        name,
+                        kind: "Cooler".into(),
+                        since: Some(since.into()),
+                        ..Blueprint::default()
+                    }
+                })
+                .collect()
+        };
+        let mut blueprints = came(6, "4.10.2-live.12881860");
+        blueprints.extend(came(16, "4.10.3-live.13165946"));
+        let catalog = CatalogCache { version: "4.10.3-live.13220821".into(), blueprints, ..CatalogCache::default() };
+        let mut data = ListData::new(catalog.clone(), HashSet::new(), HashSet::new(), HashSet::new());
+        let mut state = ListState { state: 5, ..ListState::default() };
+        let new: BTreeSet<String> = data.catalog.blueprints[6..].iter().map(|b| b.key.clone()).collect();
+        assert_eq!(shown_keys(&data, &state), new, "the 16 of 4.10.3 after its hotfix");
+        let shown = frame(&ctx, &mut data, &mut state);
+        let word = tf("filter_neu_patch", &[("0", Arg::from("4.10.3"))]);
+        assert!(shown.iter().any(|s| s.starts_with(&word)), "the button names the patch: {shown:?}");
+        state.search = "nichts dergleichen".into();
+        let empty = frame(&ctx, &mut data, &mut state);
+        assert!(empty.contains(&tf("neu_leer_patch", &[("0", Arg::from("4.10.3"))])), "{empty:?}");
+        // The next patch with blueprints takes over, also after its own hotfix.
+        let mut next = catalog;
+        next.blueprints.extend(came(59, "5.0.0-live.14000000"));
+        next.version = "5.0.1-live.14100000".into();
+        let data = ListData::new(next, HashSet::new(), HashSet::new(), HashSet::new());
+        state.search.clear();
+        assert_eq!(shown_keys(&data, &state).len(), 59);
+        // Without any patch nothing is new and the empty list says so.
+        let mut bare = ListData::new(CatalogCache::default(), HashSet::new(), HashSet::new(), HashSet::new());
+        bare.catalog.blueprints = came(2, "x").into_iter().map(|b| Blueprint { since: None, ..b }).collect();
+        bare.derive();
+        assert!(shown_keys(&bare, &state).is_empty());
+        assert!(frame(&ctx, &mut bare, &mut state).contains(&t("neu_leer")));
+    }
+
     /// One frame of the list as the window runs it: take over a finished
     /// catalog, then draw. Returns the texts drawn.
     fn frame(ctx: &egui::Context, data: &mut ListData, state: &mut ListState) -> Vec<String> {
@@ -3018,7 +3081,7 @@ mod tests {
 
         data.set_build_progress(Some(at(Step::Contracts, 0.31, false)));
         let empty = frame(&ctx, &mut data, &mut state);
-        assert!(empty.iter().any(|t| t == "Katalog: Schritt 4 von 9 · Aufträge lesen"), "{empty:?}");
+        assert!(empty.iter().any(|t| t == "Bauplan-Katalog: Schritt 4 von 9 · Aufträge lesen"), "{empty:?}");
         assert!(empty.iter().any(|t| t == "31 %"), "the percent of the bar: {empty:?}");
         assert!(empty.iter().any(|t| t == "seit 3:07"), "the time: {empty:?}");
 
@@ -3028,7 +3091,7 @@ mod tests {
         let hints = ["kat_baut_hilfe", "s_vk_wartet_spiel", "s_vk_wartet_launcher"].map(t_de);
         assert!(waiting.iter().any(|t| hints.contains(t)), "{waiting:?}");
         assert!(
-            waiting.iter().any(|t| t == "Der Katalog wird gelesen, sobald Star Citizen geschlossen ist."),
+            waiting.iter().any(|t| t == "Der Bauplan-Katalog wird gelesen, sobald Star Citizen geschlossen ist."),
             "the wait says what it waits for: {waiting:?}"
         );
 
@@ -3037,7 +3100,7 @@ mod tests {
         shown.set_build_progress(Some(at(Step::Reputation, 0.8, false)));
         let over = frame(&ctx, &mut shown, &mut state);
         assert!(over.iter().any(|t| *t == t_de("kat_fortschritt_kopf")), "{over:?}");
-        assert!(over.iter().any(|t| t.starts_with("Katalog: Schritt 7 von 9")), "{over:?}");
+        assert!(over.iter().any(|t| t.starts_with("Bauplan-Katalog: Schritt 7 von 9")), "{over:?}");
         shown.set_build_progress(None);
         let after = frame(&ctx, &mut shown, &mut state);
         assert!(!after.iter().any(|t| *t == t_de("kat_fortschritt_kopf")), "no build, no line: {after:?}");
@@ -3045,7 +3108,7 @@ mod tests {
         // The end: a catalogue is told with its size, none as a failure, and it goes after a while.
         shown.set_build_ended(Some(crate::catalog_progress::Ended { blueprints: Some(540), at: 0.0 }));
         let ready = frame(&ctx, &mut shown, &mut state);
-        assert!(ready.iter().any(|t| t == "Katalog fertig: 540 Baupläne."), "{ready:?}");
+        assert!(ready.iter().any(|t| t == "Bauplan-Katalog fertig: 540 Baupläne."), "{ready:?}");
         shown.set_build_ended(Some(crate::catalog_progress::Ended { blueprints: None, at: 0.0 }));
         let failed = frame(&ctx, &mut shown, &mut state);
         assert!(failed.iter().any(|t| *t == t_de("kat_fehler")), "{failed:?}");

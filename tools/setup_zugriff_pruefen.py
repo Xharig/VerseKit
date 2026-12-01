@@ -24,7 +24,10 @@ an antivirus or a lock on exactly that key does), on an invisible desktop of its
      file and the uninstaller are there, no entry, one message only (the summary, not one error box per shortcut),
      and the log names what was left out and what to use instead; the uninstaller in the folder removes the
      installation,
-  2. without either: the shortcuts and the entry are made, the log names nothing left out; uninstalled again.
+  2. without either: the shortcuts and the entry are made, the log names nothing left out; uninstalled again,
+  3. the desktop shortcut in a silent update (the way the program updates itself): installed with the task
+     "desktopicon" the shortcut is in the desktop folder (/VKDESKTOP); removed by the player, a silent update over it
+     does not bring it back although Setup remembers the task; put back, a silent update keeps it.
 
 Only the check setup of this script (its own id, name, program, start value and key) and a throwaway folder: the
 real installation, the real start menu and the real entry are never touched, and no rights are changed. The setup:
@@ -157,6 +160,32 @@ def free(setup, work):
     check(rc == 0 and key_values(UNINSTALL_KEY) is None, 'uninstalled, entry gone (exit code %s)' % rc)
 
 
+def update_desktop(setup, work):
+    target = os.path.join(work, 'Programme desktop')
+    shortcuts = os.path.join(work, 'Startmenue desktop')
+    desktop = os.path.join(work, 'Desktop')
+    os.makedirs(desktop)
+    extra = ['/VKDESKTOP=%s' % desktop]
+    with_task = extra + ['/MERGETASKS=desktopicon']
+    rc = install(setup, target, shortcuts, os.path.join(work, 'setup-desktop-1.txt'), with_task)
+    made = links(desktop)
+    check(rc == 0 and len(made) == 1, 'first installation with the task: one desktop shortcut %s' % made)
+    for name in made:
+        os.remove(os.path.join(desktop, name))
+    log = os.path.join(work, 'setup-desktop-2.txt')
+    rc = install(setup, target, shortcuts, log, extra)
+    check(rc == 0 and links(desktop) == [],
+          'a silent update brings back no desktop shortcut the player removed: %s' % links(desktop))
+    check('none is made' in log_text(log), 'the log names the desktop shortcut left away')
+    rc = install(setup, target, shortcuts, os.path.join(work, 'setup-desktop-3.txt'), with_task)
+    check(rc == 0 and len(links(desktop)) == 1, 'the task chosen again: the shortcut is back %s' % links(desktop))
+    rc = install(setup, target, shortcuts, os.path.join(work, 'setup-desktop-4.txt'), extra)
+    check(rc == 0 and links(desktop) == made,
+          'a silent update keeps a desktop shortcut that is there: %s' % links(desktop))
+    rc = uninstall(target, os.path.join(work, 'uninstall-desktop.txt'))
+    check(rc == 0 and links(desktop) == [], 'uninstalled, the desktop shortcut goes too (exit code %s)' % rc)
+
+
 def inside(setup):
     work = tempfile.mkdtemp(prefix='versekit-setupzugriff-')
     try:
@@ -165,6 +194,7 @@ def inside(setup):
             return
         denied(setup, work)
         free(setup, work)
+        update_desktop(setup, work)
     except Exception as error:
         check(False, 'the check broke off: %s: %s' % (type(error).__name__, error))
     finally:

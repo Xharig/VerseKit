@@ -701,13 +701,18 @@ fn head_bar(
         let room = (row.available_width() - menus - GAP).max(120.0);
         row.scope(|tabs| {
             tabs.set_max_width(room);
-            tabs.horizontal_wrapped(|tabs| {
+            // The devices as folder tabs (as every row of tabs), the line in the accent under them.
+            let mut chosen = None;
+            let wrapped = tabs.horizontal_wrapped(|tabs| {
+                tabs.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                 for block in live {
                     let on = block.ident == state.device;
-                    let kind = if on { ButtonKind::Strong } else { ButtonKind::Normal };
                     let label = device_label(look, block);
-                    let response = tabs.add(widgets::Button::new(&label, kind, scheme).wrapping());
-                    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, &label));
+                    // A long name of a device wraps inside its tab and stands whole.
+                    let response = widgets::tab_wrapped(tabs, scheme, on, &label, room);
+                    if on {
+                        chosen = Some(response.rect);
+                    }
                     // The device that is chosen already stays as it is, with the axis the player chose.
                     if response.clicked() && !on {
                         state.device = block.ident.clone();
@@ -715,6 +720,7 @@ fn head_bar(
                     }
                 }
             });
+            widgets::tab_row_line(tabs, scheme, wrapped.response.rect, chosen);
         });
         row.with_layout(egui::Layout::right_to_left(egui::Align::Min), |row| {
             let sets = sets_menu(row, scheme, state, look, &set_word);

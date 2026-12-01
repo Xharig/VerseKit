@@ -15,20 +15,24 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The page "Flugbuch", the sixth of the group "Statistik": the sessions, what happened in the chosen one in the
-//! order it happened, a summary and the export of the lines the player chooses.
+//! The page "Flugbuch", the sixth of the group "Statistik": one box per session, the newest open, the older ones
+//! closed to their head line. An open box shows the legs of the session (a stay at a place, the way to the next one)
+//! and below each leg, indented, what happened in it. Four views choose the lines; the technical ones stand only on
+//! request. The export takes the session opened last, in the same order.
 //!
 //! ⚠ The flight log stays on this computer. The page reads `flugbuch.json` and the contract log, shows them and
 //! sends nothing; the export is a file or the clipboard, handed on by the player. The shard stands only in the
 //! hover of its line, and covered in streamer mode.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use egui::{FontSelection, RichText, Role, Sense, TextStyle, Ui, WidgetInfo, WidgetText, vec2};
-use versekit_core::flugbuch::{self, Book, Data, Event, Item, Kind, Row, Session, Summary, Topic, Where};
-use versekit_core::flugbuch_export::{self, Line, What};
+use versekit_core::flugbuch::legs::{Leg, Lens, Stretch};
+use versekit_core::flugbuch::{self, Book, Data, Event, Item, Kind, Row, Session, Summary, Topic};
+use versekit_core::flugbuch_export::{self, Section, What};
+use versekit_core::jsonio::Value;
 use versekit_core::language::{self, Arg, Lang, t, tf};
 use versekit_core::logsource::LogSource;
 use versekit_core::play_stats;
@@ -37,25 +41,31 @@ use versekit_core::theme::{IconTint, Scheme};
 use versekit_core::{formats, playtime, shard, streamer, telemetry_book, writeguard};
 
 use crate::book_view;
-use crate::layout::{self, GAP};
+use crate::layout::GAP;
 use crate::widgets::{self, ButtonKind};
 use crate::{color, file_dialog};
 
 /// How often the open page loads the files again (seconds).
 const REFRESH_SECONDS: f64 = 300.0;
-/// Narrowest a tile gets before the tiles stack.
-const TILE_MIN: f32 = 150.0;
-/// How high the list of the sessions and the timeline stand at most; the rest scrolls.
-const LIST_HEIGHT: f32 = 240.0;
-const TIMELINE_HEIGHT: f32 = 360.0;
+/// How high the lines of an open session stand at most; the rest scrolls.
+const SESSION_HEIGHT: f32 = 420.0;
+/// How many sessions stand at first, and how many more each press of the button below them adds.
+const SESSIONS_AT_ONCE: usize = 20;
 /// How many lines of the export the preview shows.
 const PREVIEW_LINES: usize = 12;
-/// The room between the time of day and the symbol of a line of the timeline.
+/// The room between the time of day and the symbol of a line.
 const TIME_GAP: f32 = 8.0;
 const ICON_SIZE: f32 = 16.0;
+/// How far the lines of a leg stand in from the leg.
+const INDENT: f32 = 24.0;
 /// The start of the session of the sample page (seconds since 1970).
 const SAMPLE_START: i64 = 1_790_848_800;
-/// The setting of the switch "only the places visited".
+/// The setting of the view the page opens with.
+pub const SETTING_VIEW: &str = "flugbuch_ansicht";
+/// The setting of the switch that shows the technical lines too.
+pub const SETTING_TECHNICAL: &str = "flugbuch_technik";
+/// The setting of the switch "only the places visited" of before: where it was on and no view is kept yet, the page
+/// opens with the travels.
 pub const SETTING_ONLY_PLACES: &str = "flugbuch_nur_orte";
 /// The setting of the switch that shows only the deaths with someone who destroyed the ship.
 pub const SETTING_ONLY_DESTROYED: &str = "flugbuch_nur_zerstoert";
@@ -113,12 +123,17 @@ enum Format {
     Json,
 }
 
-/// The lines of the timeline as shown, for the session, the switches and the search as they were worked out.
+/// The lines of the sessions as shown, for the view, the switch and the search as they were worked out; a session
+/// is worked out when it is first needed.
 struct Shown {
-    key: (i64, u32, bool, String, Lang, usize),
+    key: (Lens, bool, String, Lang, usize),
+    sessions: HashMap<i64, Filtered>,
+}
+
+/// The lines of one session: what the box shows and what the export carries.
+struct Filtered {
     entries: Vec<Entry>,
-    /// The lines of the export of the same switches.
-    lines: Vec<Line>,
+    sections: Vec<Section>,
     /// How tall each entry stands at the width it was last drawn at.
     metrics: Option<Metrics>,
 }
@@ -131,8 +146,9 @@ struct Metrics {
 }
 
 enum Entry {
-    /// The place the lines below happened at.
-    Header(String),
+    /// A leg: where, from when to when, the own jumps.
+    Leg { icon: &'static str, text: String },
+    /// What happened in the leg above, indented.
     Line { time: String, icon: &'static str, text: String, tip: String },
 }
 
@@ -144,11 +160,17 @@ pub struct FlightState {
     shared: Arc<Mutex<Shared>>,
     started: Option<f64>,
     last_frame: Option<u64>,
-    /// The start of the chosen session.
+    lens: Lens,
+    /// The technical lines too: connection, server, shard, loading screens, ships.
+    technical: bool,
+    /// The starts of the sessions whose box is open.
+    open: HashSet<i64>,
+    /// Whether the newest session was opened once by itself.
+    opened_first: bool,
+    /// The session the export takes: the one opened last.
     selected: Option<i64>,
-    topics: HashSet<Topic>,
-    /// One line per place visited instead of the events.
-    only_places: bool,
+    /// How many sessions stand.
+    showing: usize,
     /// Only the deaths with someone who destroyed the ship.
     only_destroyed: bool,
     /// The handle whose link was clicked: the window opens the handle search with it.
@@ -174,9 +196,12 @@ impl FlightState {
             shared: Arc::default(),
             started: None,
             last_frame: None,
+            lens: Lens::All,
+            technical: false,
+            open: HashSet::new(),
+            opened_first: false,
             selected: None,
-            topics: Topic::ALL.into_iter().filter(|topic| topic.on_at_start()).collect(),
-            only_places: false,
+            showing: SESSIONS_AT_ONCE,
             only_destroyed: false,
             handle_jump: None,
             search: String::new(),
@@ -190,26 +215,45 @@ impl FlightState {
 
     /// The state for the data folder of `paths`: the first look loads the files in the background.
     pub fn of(paths: &Paths) -> FlightState {
+        let kept = paths.setting(SETTING_VIEW).and_then(|name| Lens::from_stored(&name));
+        let before = if paths.setting_bool(SETTING_ONLY_PLACES, false) { Lens::Travel } else { Lens::All };
         FlightState {
             host: Some(paths.host.clone()),
             view: None,
-            only_places: paths.setting_bool(SETTING_ONLY_PLACES, false),
+            lens: kept.unwrap_or(before),
+            technical: paths.setting_bool(SETTING_TECHNICAL, false),
             only_destroyed: paths.setting_bool(SETTING_ONLY_DESTROYED, false),
             ..FlightState::sample()
         }
     }
 
-    /// Keeps a switch of the page in the settings; the sample page keeps it only in its state.
-    fn keep(&self, setting: &str, on: bool) {
+    /// Keeps a setting of the page; the sample page keeps it only in its state.
+    fn keep(&self, setting: &str, value: Value) {
         if let Some(host) = &self.host {
-            Paths::new(host.clone()).set_setting(setting, versekit_core::jsonio::Value::Bool(on));
+            Paths::new(host.clone()).set_setting(setting, value);
         }
     }
 
-    /// Turns "only the places visited" on or off and keeps it.
-    fn set_only_places(&mut self, on: bool) {
-        self.only_places = on;
-        self.keep(SETTING_ONLY_PLACES, on);
+    fn set_lens(&mut self, lens: Lens) {
+        self.lens = lens;
+        self.keep(SETTING_VIEW, Value::str(lens.stored()));
+    }
+
+    fn set_technical(&mut self, on: bool) {
+        self.technical = on;
+        self.keep(SETTING_TECHNICAL, Value::Bool(on));
+    }
+
+    /// Opens or closes the box of a session; the one opened is the one the export takes.
+    fn toggle(&mut self, start: i64) {
+        if self.open.remove(&start) {
+            if self.selected == Some(start) {
+                self.selected = self.open.iter().max().copied();
+            }
+        } else {
+            self.open.insert(start);
+            self.selected = Some(start);
+        }
     }
 
     /// The handle whose link was clicked since the last look, for the handle search.
@@ -287,8 +331,18 @@ impl FlightState {
         assert!(ended, "the load does not end");
     }
 
-    fn topic_bits(&self) -> u32 {
-        Topic::ALL.iter().enumerate().filter(|(_, topic)| self.topics.contains(topic)).fold(0, |bits, (i, _)| bits | 1 << i)
+    /// The lines of a session for the view, the switch and the search as they are now; worked out once.
+    fn filtered(&mut self, view: &View, start: i64, lang: Lang) -> Option<&mut Filtered> {
+        let loaded = Arc::as_ptr(self.view.as_ref()?) as usize;
+        let key = (self.lens, self.technical, self.search.trim().to_lowercase(), lang, loaded);
+        if self.shown.as_ref().is_none_or(|shown| shown.key != key) {
+            self.shown = Some(Shown { key, sessions: HashMap::new() });
+        }
+        let shown = self.shown.as_mut()?;
+        let session = view.session(start)?;
+        let (lens, technical) = (shown.key.0, shown.key.1);
+        let needle = shown.key.2.clone();
+        Some(shown.sessions.entry(start).or_insert_with(|| filter(&view.book, session, lens, technical, &needle, lang)))
     }
 }
 
@@ -313,109 +367,36 @@ fn sample_session() -> Session {
 }
 
 // ---------------------------------------------------------------------------
-// Drawing
+// The lines
 // ---------------------------------------------------------------------------
-
-fn small(ui: &mut Ui, scheme: &Scheme, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).small().color(color(scheme.sub))).wrap());
-}
 
 fn counted(n: usize, one: &str, many: &str) -> String {
     if n == 1 { t(one) } else { tf(many, &[("n", Arg::from(formats::count(language::current(), n as i64)))]) }
 }
 
-/// The line under the date of a session: the ship, then what was done.
+/// The line under the date of a session: the places, the contracts, the blueprints and the deaths, then the ship
+/// and the own jumps.
 fn brief_text(brief: &Brief) -> String {
     let s = &brief.summary;
     let mut parts: Vec<String> = Vec::new();
-    parts.extend(brief.ship.clone());
-    if s.jumps > 0 {
-        parts.push(counted(s.jumps, "s_flb_z_sprung_eins", "s_flb_z_sprung"));
+    if s.visited > 0 {
+        parts.push(counted(s.visited, "s_flb_z_orte_eins", "s_flb_z_orte"));
     }
     if s.contracts > 0 {
-        parts.push(counted(s.contracts, "s_flb_z_auftrag_eins", "s_flb_z_auftrag"));
+        let count = |n: usize| Arg::from(formats::count(language::current(), n as i64));
+        parts.push(tf("s_flb_z_auftraege", &[("a", count(s.contracts)), ("b", count(s.ended))]));
+    }
+    if s.finds > 0 {
+        parts.push(counted(s.finds, "s_flb_z_bauplan_eins", "s_flb_z_bauplan"));
     }
     if s.deaths > 0 {
         parts.push(counted(s.deaths, "s_flb_z_tod_eins", "s_flb_z_tod"));
     }
+    parts.extend(brief.ship.clone());
+    if s.jumps > 0 {
+        parts.push(counted(s.jumps, "s_flb_z_sprung_eins", "s_flb_z_sprung"));
+    }
     if parts.is_empty() { t("s_flb_z_nichts") } else { parts.join(" · ") }
-}
-
-/// A row of the list of sessions: the date and the length, under it what happened. The whole width, chosen = the
-/// dark accent area with the bar at the left.
-fn session_row(ui: &mut Ui, scheme: &Scheme, chosen: bool, title: &str, below: &str, name: &str) -> egui::Response {
-    let inner = (ui.available_width() - 20.0).max(1.0);
-    let head = WidgetText::from(RichText::new(title).strong().color(color(scheme.fg))).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Wrap),
-        inner,
-        FontSelection::Style(TextStyle::Body),
-    );
-    let foot = WidgetText::from(RichText::new(below).small().color(color(scheme.sub))).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Wrap),
-        inner,
-        FontSelection::Style(TextStyle::Small),
-    );
-    let height = head.size().y + foot.size().y + 12.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    let enabled = ui.is_enabled();
-    response.widget_info(|| WidgetInfo::selected(Role::ListBoxOption, enabled, chosen, name));
-    if ui.is_rect_visible(rect) {
-        let radius = crate::control_radius(scheme);
-        if chosen {
-            ui.painter().rect_filled(rect, radius, color(scheme.accent_dark));
-            let bar = egui::Rect::from_min_size(rect.min, vec2(widgets::LIST_BAR_WIDTH, rect.height()));
-            ui.painter().rect_filled(bar, egui::CornerRadius::ZERO, color(scheme.accent));
-        } else if response.hovered() {
-            ui.painter().rect_filled(rect, radius, color(scheme.hover));
-        }
-        let left = rect.min.x + 10.0;
-        let top = rect.min.y + 5.0;
-        let below_at = top + head.size().y + 2.0;
-        ui.painter().galley(egui::pos2(left, top), head, color(scheme.fg));
-        ui.painter().galley(egui::pos2(left, below_at), foot, color(scheme.sub));
-    }
-    widgets::focus_ring(ui, &response, scheme, crate::control_radius(scheme));
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// Figures without a frame, each of equal width.
-fn tiles(ui: &mut Ui, scheme: &Scheme, items: &[(String, String)], columns: usize) {
-    for (row, chunk) in items.chunks(columns).enumerate() {
-        if row > 0 {
-            ui.add_space(GAP);
-        }
-        layout::columns_or_stack(ui, TILE_MIN, columns, |ui, i| {
-            let Some((title, value)) = chunk.get(i) else { return };
-            ui.vertical(|ui| {
-                ui.set_min_width(ui.available_width());
-                small(ui, scheme, title);
-                let size = TextStyle::Heading.resolve(ui.style()).size;
-                ui.add(
-                    egui::Label::new(RichText::new(value).font(crate::fonts::bold(size)).color(color(scheme.accent)))
-                        .wrap(),
-                );
-            });
-        });
-    }
-}
-
-fn topic_name(topic: Topic) -> String {
-    t(match topic {
-        Topic::Session => "s_flb_t_session",
-        Topic::Place => "s_flb_t_place",
-        Topic::Target => "s_flb_t_target",
-        Topic::Jump => "s_flb_t_jump",
-        Topic::Contract => "s_flb_t_contract",
-        Topic::Find => "s_flb_t_find",
-        Topic::Death => "s_flb_t_death",
-        Topic::Injury => "s_flb_t_injury",
-        Topic::Connection => "s_flb_t_connection",
-        Topic::Shard => "s_flb_t_shard",
-        Topic::Ship => "s_flb_t_ship",
-        Topic::Loading => "s_flb_t_loading",
-    })
 }
 
 /// The symbol of a topic: one meaning, one symbol.
@@ -445,18 +426,21 @@ fn row_icon(row: &Row) -> &'static str {
     }
 }
 
+/// The symbol of a leg.
+fn leg_icon(leg: &Leg) -> &'static str {
+    match leg.stretch {
+        Stretch::Opening => "circle-play",
+        Stretch::Stay { .. } => "map-pin",
+        Stretch::Travel { .. } => "navigation",
+    }
+}
+
 fn clock(at: i64) -> String {
     formats::local_time(at).map(|time| formats::strftime_shown("%H:%M:%S", &time)).unwrap_or_default()
 }
 
-/// The place of a header: the readable name, "on the move", or "unknown place".
-fn place_text(place: &Where) -> Option<String> {
-    match place {
-        Where::Unknown => None,
-        Where::Underway => Some(t("s_uv_unterwegs")),
-        Where::At(Some(name)) => Some(name.clone()),
-        Where::At(None) => Some(t("s_uv_ort_unbekannt")),
-    }
+fn short_clock(at: i64) -> String {
+    formats::local_time(at).map(|time| formats::strftime_shown("%H:%M", &time)).unwrap_or_default()
 }
 
 /// The sentence of a row, and what stands in its hover.
@@ -496,79 +480,60 @@ fn row_text(book: &Book, row: &Row, lang: Lang) -> (String, String) {
     (text.clone(), text)
 }
 
-/// The lines of the timeline for what is chosen.
-fn shown_of(view: &View, session: &Session, topics: &HashSet<Topic>, search: &str, lang: Lang) -> (Vec<Entry>, Vec<Line>) {
-    let book = &view.book;
-    let needle = search.trim().to_lowercase();
-    let mut entries = Vec::new();
-    let mut lines = Vec::new();
-    let mut header: Option<String> = None;
-    for row in book.rows(session).iter().filter(|row| topics.contains(&row.topic())) {
-        let (text, tip) = row_text(book, row, lang);
-        let place = place_text(&row.place);
-        if !needle.is_empty()
-            && !text.to_lowercase().contains(&needle)
-            && !place.as_deref().is_some_and(|p| p.to_lowercase().contains(&needle))
-        {
-            continue;
-        }
-        if place != header {
-            if let Some(name) = &place {
-                entries.push(Entry::Header(name.clone()));
-            }
-            header = place;
-        }
-        entries.push(Entry::Line { time: clock(row.at), icon: row_icon(row), text, tip });
-        if row.topic().exportable()
-            && let Some(line) = flugbuch_export::line_of(book, row, lang)
-        {
-            lines.push(line);
-        }
-    }
-    (entries, lines)
-}
-
-/// The text of a stay at a place: the name, until when, and the last earlier visit where there was one. The
-/// earlier visit says only the time where it was on the same day as this one.
-fn visit_text(visit: &flugbuch::Visit, lang: Lang) -> String {
-    let name = visit.name.clone().unwrap_or_else(|| language::t_in(lang, "s_uv_ort_unbekannt"));
-    let mut text = language::tf_in(lang, "s_flb_o_bis", &[("0", Arg::from(name)), ("1", Arg::from(clock(visit.to)))]);
-    if let Some(before) = visit.before {
+/// The line of a leg: where, from when to when, the own jumps, and at a place visited before when that was.
+fn leg_text(leg: &Leg, section: &Section, lang: Lang) -> String {
+    let span = language::tf_in(lang, "s_flb_a_spanne", &[("0", Arg::from(short_clock(leg.from))), ("1", Arg::from(short_clock(leg.to)))]);
+    let mut parts = vec![flugbuch_export::section_text(section, lang), span];
+    parts.extend(flugbuch_export::jumps_text(section.jumps, lang));
+    if let Stretch::Stay { before: Some(before), .. } = leg.stretch {
         let day = |at: i64| formats::local_time(at).map(|time| (time.year, time.month, time.day));
-        let said = if day(before) == day(visit.from) {
+        parts.push(if day(before) == day(leg.from) {
             language::tf_in(lang, "s_flb_o_vorher_um", &[("0", Arg::from(clock(before)))])
         } else {
             language::tf_in(lang, "s_flb_o_vorher_am", &[("0", Arg::from(formats::date_time(lang, before as f64)))])
-        };
-        text = format!("{text} · {said}");
+        });
     }
-    text
+    parts.join(" · ")
 }
 
-/// What an empty timeline or export says: with only the places, that the session had no place or that no place
-/// matches the search; else `events`, the word of the events.
-fn empty_key(only_places: bool, search: &str, events: &'static str) -> &'static str {
-    match (only_places, search.trim().is_empty()) {
-        (true, true) => "s_flb_orte_leer",
-        (true, false) => "s_flb_orte_kein_treffer",
-        (false, _) => events,
-    }
-}
-
-/// The lines of "only the places visited": one per stay, with the arrival as its time.
-fn places_of(view: &View, session: &Session, search: &str, lang: Lang) -> (Vec<Entry>, Vec<Line>) {
-    let needle = search.trim().to_lowercase();
+/// The lines of a session in a view: each leg, below it the lines of the view that happened in it. With a search,
+/// a leg whose own line holds the word keeps all of them, any other only the lines that hold it.
+fn filter(book: &Book, session: &Session, lens: Lens, technical: bool, needle: &str, lang: Lang) -> Filtered {
     let mut entries = Vec::new();
-    let mut lines = Vec::new();
-    for visit in view.book.visits(session) {
-        let text = visit_text(&visit, lang);
-        if !needle.is_empty() && !text.to_lowercase().contains(&needle) {
+    let mut sections = Vec::new();
+    for leg in book.legs(session) {
+        let mut section = flugbuch_export::section_of(&leg, lang, Vec::new());
+        let head = leg_text(&leg, &section, lang);
+        let hit = needle.is_empty() || head.to_lowercase().contains(needle);
+        let mut lines = Vec::new();
+        for row in leg.rows.iter().filter(|row| lens.shows(row.topic(), technical)) {
+            let (text, tip) = row_text(book, row, lang);
+            if !hit && !text.to_lowercase().contains(needle) {
+                continue;
+            }
+            lines.push(Entry::Line { time: clock(row.at), icon: row_icon(row), text, tip });
+            if row.topic().exportable()
+                && let Some(line) = flugbuch_export::line_of(book, row, lang)
+            {
+                section.lines.push(line);
+            }
+        }
+        if lines.is_empty() && !(hit && lens.keeps_quiet_legs()) {
             continue;
         }
-        entries.push(Entry::Line { time: clock(visit.from), icon: topic_icon(Topic::Place), text: text.clone(), tip: text });
-        lines.push(Line { at: visit.from, what: What::Arrived, place: visit.name, ship: None, title: None, result: None });
+        entries.push(Entry::Leg { icon: leg_icon(&leg), text: head });
+        entries.extend(lines);
+        sections.push(section);
     }
-    (entries, lines)
+    Filtered { entries, sections, metrics: None }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+fn small(ui: &mut Ui, scheme: &Scheme, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).small().color(color(scheme.sub))).wrap());
 }
 
 /// Draws the page. Returns what it wants said in the corner of the window.
@@ -602,15 +567,35 @@ fn draw(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState) -> Option<String>
         return state.take_notice();
     };
     let lang = language::current();
-    widgets::card(ui, scheme, |ui| {
-        widgets::card_title(ui, scheme, &t("s_flb_sitzungen"));
-        ui.add_space(4.0);
-        if view.briefs.is_empty() {
-            widgets::empty_state(ui, scheme, "plane-landing", &t("s_flb_leer"));
-            return;
+    // The newest session stands open the first time the page shows it.
+    if !state.opened_first
+        && let Some(newest) = view.briefs.first()
+    {
+        state.opened_first = true;
+        state.open.insert(newest.start);
+        state.selected = Some(newest.start);
+    }
+    let listed = listed_sessions(state, &view, lang);
+    widgets::card(ui, scheme, |ui| controls(ui, scheme, state, &view, listed.is_empty()));
+    let total = listed.len();
+    for start in listed.into_iter().take(state.showing) {
+        ui.add_space(GAP);
+        widgets::card(ui, scheme, |ui| session_box(ui, scheme, state, &view, start, lang));
+    }
+    if total > state.showing {
+        ui.add_space(GAP);
+        let more = (total - state.showing).min(SESSIONS_AT_ONCE);
+        let text = tf("s_flb_z_mehr", &[("n", Arg::from(more as i64))]);
+        let button = widgets::Button::new(&text, ButtonKind::Normal, scheme).icon("chevron-down");
+        if ui.add(button).on_hover_text(t("s_flb_z_mehr_tip")).clicked() {
+            state.showing += SESSIONS_AT_ONCE;
         }
-        sessions_list(ui, scheme, state, &view, lang);
-    });
+    }
+    let chosen = state.selected.filter(|start| view.session(*start).is_some()).or_else(|| view.briefs.first().map(|b| b.start));
+    if let Some(start) = chosen {
+        ui.add_space(GAP);
+        widgets::card(ui, scheme, |ui| export(ui, scheme, state, &view, start, lang));
+    }
     if !view.telemetry.ships.is_empty() || !view.telemetry.deaths.is_empty() {
         ui.add_space(GAP);
         let mut only_destroyed = state.only_destroyed;
@@ -620,135 +605,130 @@ fn draw(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState) -> Option<String>
         .inner;
         if only_destroyed != state.only_destroyed {
             state.only_destroyed = only_destroyed;
-            state.keep(SETTING_ONLY_DESTROYED, only_destroyed);
+            state.keep(SETTING_ONLY_DESTROYED, Value::Bool(only_destroyed));
         }
         if clicked.is_some() {
             state.handle_jump = clicked;
         }
     }
-    let chosen = state.selected.filter(|start| view.session(*start).is_some()).or_else(|| view.briefs.first().map(|b| b.start));
-    let Some(start) = chosen else { return state.take_notice() };
-    state.selected = Some(start);
-    let (Some(session), Some(brief)) = (view.session(start), view.briefs.iter().find(|b| b.start == start)) else {
-        return state.take_notice();
-    };
-    ui.add_space(GAP);
-    widgets::card(ui, scheme, |ui| {
-        widgets::card_title(ui, scheme, &t("s_flb_zusammenfassung"));
-        ui.add_space(4.0);
-        summary(ui, scheme, &brief.summary, lang);
-    });
-    ui.add_space(GAP);
-    widgets::card(ui, scheme, |ui| timeline(ui, scheme, state, &view, session, lang));
-    ui.add_space(GAP);
-    widgets::card(ui, scheme, |ui| export(ui, scheme, state, session, lang));
     state.take_notice()
 }
 
-fn sessions_list(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, lang: Lang) {
-    let mut picked = None;
-    let area = egui::ScrollArea::vertical()
-        .id_salt("flight-sessions")
-        .auto_shrink([false, true])
-        .max_height(LIST_HEIGHT)
-        .min_scrolled_height(LIST_HEIGHT);
-    widgets::scroll_area(ui, scheme, area, |ui| {
-        for brief in &view.briefs {
-            let when = formats::date_time(lang, brief.start as f64);
-            let end = view.session(brief.start).map_or(brief.start, |s| s.end);
-            let title = format!("{when} · {}", playtime::as_text(end - brief.start));
-            let below = brief_text(brief);
-            let name = tf("s_flb_z_name", &[("when", Arg::from(when)), ("summary", Arg::from(below.clone()))]);
-            let chosen = state.selected == Some(brief.start);
-            let row = session_row(ui, scheme, chosen, &title, &below, &name).on_hover_text(t("s_flb_z_tip"));
-            if row.clicked() {
-                picked = Some(brief.start);
-            }
+/// The sessions that stand, the newest first: all of them, or with a search the ones with a line that holds it.
+fn listed_sessions(state: &mut FlightState, view: &View, lang: Lang) -> Vec<i64> {
+    let searching = !state.search.trim().is_empty();
+    let mut listed = Vec::new();
+    for brief in &view.briefs {
+        if !searching || state.filtered(view, brief.start, lang).is_some_and(|f| !f.entries.is_empty()) {
+            listed.push(brief.start);
         }
-    });
-    if let Some(start) = picked {
-        state.selected = Some(start);
     }
+    listed
 }
 
-fn summary(ui: &mut Ui, scheme: &Scheme, s: &Summary, lang: Lang) {
-    let count = |n: usize| formats::count(lang, n as i64);
-    let items = [
-        (t("s_flb_k_dauer"), playtime::as_text(s.duration)),
-        (t("s_flb_k_spruenge"), count(s.jumps)),
-        (t("s_flb_k_auftraege"), count(s.contracts)),
-        (t("s_flb_k_funde"), count(s.finds)),
-        (t("s_flb_k_tode"), count(s.deaths)),
-        (t("s_flb_k_server"), count(s.server_changes)),
-        (t("s_flb_k_orte"), count(s.places)),
-    ];
-    let columns = (ui.available_width() / TILE_MIN).floor().clamp(1.0, 4.0) as usize;
-    tiles(ui, scheme, &items, columns);
-}
-
-fn timeline(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, session: &Session, lang: Lang) {
-    widgets::card_title(ui, scheme, &t("s_flb_zeitstrahl"));
+/// The views, the switch of the technical lines and the search.
+fn controls(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, none_listed: bool) {
+    widgets::card_title(ui, scheme, &t("s_flb_sitzungen"));
     ui.add_space(4.0);
-    // The switches, one per kind of event, side by side where the page is wide; "only the places visited" stands
-    // in the first column above them. With only the places the kinds have nothing to choose and stay out of sight.
-    let columns = ((ui.available_width() / 260.0).floor() as usize).clamp(1, 3);
-    let per = Topic::ALL.len().div_ceil(columns);
-    let mut only_places = state.only_places;
-    let mut switched = false;
-    layout::columns_or_stack_loose(ui, 240.0, columns, |ui, column| {
-        if column == 0 {
-            switched = widgets::switch_row_help(ui, scheme, &t("s_flb_nur_orte"), &t("s_flb_nur_orte_tip"), &mut only_places)
-                .changed();
-        }
-    });
-    if switched {
-        state.set_only_places(only_places);
+    if view.briefs.is_empty() {
+        widgets::empty_state(ui, scheme, "plane-landing", &t("s_flb_leer"));
+        return;
     }
-    if !state.only_places {
-        ui.add_space(4.0);
-        layout::columns_or_stack_loose(ui, 240.0, columns, |ui, column| {
-            for topic in Topic::ALL.iter().skip(column * per).take(per) {
-                let mut on = state.topics.contains(topic);
-                let name = topic_name(*topic);
-                let help = tf("s_flb_t_tip", &[("topic", Arg::from(name.clone()))]);
-                if widgets::switch_row_help(ui, scheme, &name, &help, &mut on).changed() {
-                    if on {
-                        state.topics.insert(*topic);
-                    } else {
-                        state.topics.remove(topic);
-                    }
-                }
-            }
-        });
+    let names: Vec<String> =
+        ["s_flb_l_alles", "s_flb_l_reisen", "s_flb_l_auftraege", "s_flb_l_gefahr"].into_iter().map(t).collect();
+    let tabs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut chosen = Lens::ALL.iter().position(|lens| *lens == state.lens).unwrap_or(0);
+    if widgets::tab_bar(ui, scheme, &tabs, &mut chosen) {
+        state.set_lens(Lens::ALL[chosen]);
+    }
+    ui.add_space(GAP);
+    let mut technical = state.technical;
+    if widgets::switch_row_help(ui, scheme, &t("s_flb_technik"), &t("s_flb_technik_tip"), &mut technical).changed() {
+        state.set_technical(technical);
     }
     ui.add_space(GAP);
     let width = ui.available_width().min(420.0);
-    let hint = t(if state.only_places { "s_flb_suche_orte" } else { "s_flb_suche" });
-    widgets::search_field(ui, &mut state.search, &hint, scheme, width).on_hover_text(t("s_flb_suche_tip"));
-    ui.add_space(GAP);
-    let loaded = state.view.as_ref().map_or(0, |view| Arc::as_ptr(view) as usize);
-    let key = (session.start, state.topic_bits(), state.only_places, state.search.clone(), lang, loaded);
-    if state.shown.as_ref().is_none_or(|shown| shown.key != key) {
-        let (entries, lines) = if state.only_places {
-            places_of(view, session, &state.search, lang)
-        } else {
-            shown_of(view, session, &state.topics, &state.search, lang)
-        };
-        state.shown = Some(Shown { key, entries, lines, metrics: None });
+    widgets::search_field(ui, &mut state.search, &t("s_flb_suche"), scheme, width).on_hover_text(t("s_flb_suche_tip"));
+    if none_listed {
+        ui.add_space(4.0);
+        small(ui, scheme, &t("s_flb_kein_treffer"));
     }
-    let Some(shown) = &mut state.shown else { return };
-    if shown.entries.is_empty() {
-        small(ui, scheme, &t(empty_key(state.only_places, &state.search, "s_flb_kein_treffer")));
+}
+
+/// The head of a session: the date and the length, under it what happened. A click opens or closes the box.
+fn session_head(ui: &mut Ui, scheme: &Scheme, open: bool, title: &str, below: &str, name: &str) -> egui::Response {
+    let chevron = ICON_SIZE + TIME_GAP;
+    let inner = (ui.available_width() - chevron - 12.0).max(1.0);
+    let head = WidgetText::from(RichText::new(title).strong().color(color(scheme.fg))).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Wrap),
+        inner,
+        FontSelection::Style(TextStyle::Body),
+    );
+    let foot = WidgetText::from(RichText::new(below).small().color(color(scheme.sub))).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Wrap),
+        inner,
+        FontSelection::Style(TextStyle::Small),
+    );
+    let height = head.size().y + foot.size().y + 10.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, open, name));
+    if ui.is_rect_visible(rect) {
+        let radius = crate::control_radius(scheme);
+        if response.hovered() {
+            ui.painter().rect_filled(rect, radius, color(scheme.hover));
+        }
+        let tint = if response.hovered() { IconTint::Hover } else { IconTint::Normal };
+        let icon = if open { "chevron-down" } else { "chevron-right" };
+        if let Some(image) = crate::icons::themed(icon, scheme, tint, ICON_SIZE) {
+            let top = rect.min.y + 4.0 + (head.size().y - ICON_SIZE).max(0.0) / 2.0;
+            image.paint_at(ui, egui::Rect::from_min_size(egui::pos2(rect.min.x + 4.0, top), vec2(ICON_SIZE, ICON_SIZE)));
+        }
+        let left = rect.min.x + 4.0 + chevron;
+        let top = rect.min.y + 4.0;
+        let below_at = top + head.size().y + 2.0;
+        ui.painter().galley(egui::pos2(left, top), head, color(scheme.fg));
+        ui.painter().galley(egui::pos2(left, below_at), foot, color(scheme.sub));
+    }
+    widgets::focus_ring(ui, &response, scheme, crate::control_radius(scheme));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The box of one session: its head, and while open its legs with what happened in them.
+fn session_box(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, start: i64, lang: Lang) {
+    let Some(brief) = view.briefs.iter().find(|b| b.start == start) else { return };
+    let when = formats::date_time(lang, start as f64);
+    let end = view.session(start).map_or(start, |s| s.end);
+    let title = format!("{when} · {}", playtime::as_text(end - start));
+    let below = brief_text(brief);
+    let name = tf("s_flb_z_name", &[("when", Arg::from(when)), ("summary", Arg::from(below.clone()))]);
+    let open = state.open.contains(&start);
+    if session_head(ui, scheme, open, &title, &below, &name).on_hover_text(t("s_flb_z_tip")).clicked() {
+        state.toggle(start);
+    }
+    if !state.open.contains(&start) {
         return;
     }
+    ui.add_space(4.0);
+    let Some(filtered) = state.filtered(view, start, lang) else { return };
+    if filtered.entries.is_empty() {
+        small(ui, scheme, &t("s_flb_a_leer"));
+        return;
+    }
+    timeline(ui, scheme, filtered, start);
+}
+
+/// The entries of an open session. Only the ones in view are drawn: a long line wraps, so each entry is as tall as
+/// its text needs at this width; the heights are worked out once for a width and a size of text.
+fn timeline(ui: &mut Ui, scheme: &Scheme, filtered: &mut Filtered, start: i64) {
     let area = egui::ScrollArea::vertical()
-        .id_salt("flight-timeline")
+        .id_salt(("flight-session", start))
         .auto_shrink([false, true])
-        .max_height(TIMELINE_HEIGHT)
-        .min_scrolled_height(TIMELINE_HEIGHT);
+        .max_height(SESSION_HEIGHT)
+        .min_scrolled_height(SESSION_HEIGHT);
     widgets::scroll_area(ui, scheme, area, |ui| {
-        // Only the lines in view are drawn. A long line wraps, so each entry is as tall as its text needs at this
-        // width; the heights are worked out once for a width and a size of text.
         ui.spacing_mut().item_spacing.y = 0.0;
         let width = ui.available_width();
         // The width of the time follows the size of the text: the widest clock reading.
@@ -758,17 +738,17 @@ fn timeline(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, 
             (ui.ctx().pixels_per_point() * 100.0).round() as i32,
             (ui.text_style_height(&TextStyle::Body) * 10.0).round() as i32,
         );
-        if shown.metrics.as_ref().is_none_or(|metrics| metrics.key != key) {
-            let mut tops = Vec::with_capacity(shown.entries.len() + 1);
+        if filtered.metrics.as_ref().is_none_or(|metrics| metrics.key != key) {
+            let mut tops = Vec::with_capacity(filtered.entries.len() + 1);
             let mut top = 0.0;
-            for entry in &shown.entries {
+            for entry in &filtered.entries {
                 tops.push(top);
                 top += entry_height(ui, entry, width, time_width);
             }
             tops.push(top);
-            shown.metrics = Some(Metrics { key, tops });
+            filtered.metrics = Some(Metrics { key, tops });
         }
-        let (Some(metrics), entries) = (&shown.metrics, &shown.entries) else { return };
+        let (Some(metrics), entries) = (&filtered.metrics, &filtered.entries) else { return };
         let tops = &metrics.tops;
         let clip = ui.clip_rect();
         let origin = ui.cursor().min.y;
@@ -782,19 +762,19 @@ fn timeline(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, 
     });
 }
 
-/// The room beside the text of an entry: the time and the symbol of a line, the symbol of a header.
+/// The room beside the text of an entry: the symbol of a leg; the indent, the time and the symbol of a line.
 fn text_offset(entry: &Entry, time_width: f32) -> f32 {
     match entry {
-        Entry::Header(_) => ICON_SIZE + TIME_GAP,
-        Entry::Line { .. } => time_width + ICON_SIZE + TIME_GAP,
+        Entry::Leg { .. } => ICON_SIZE + TIME_GAP,
+        Entry::Line { .. } => INDENT + time_width + ICON_SIZE + TIME_GAP,
     }
 }
 
-/// How tall an entry stands when its text wraps at the room left beside the time and the symbol.
+/// How tall an entry stands when its text wraps at the room left beside it.
 fn entry_height(ui: &Ui, entry: &Entry, width: f32, time_width: f32) -> f32 {
     let room = (width - text_offset(entry, time_width)).max(1.0);
     let text = match entry {
-        Entry::Header(name) => RichText::new(name).strong(),
+        Entry::Leg { text, .. } => RichText::new(text).strong(),
         Entry::Line { text, .. } => RichText::new(text),
     };
     widgets::wrapped_height(ui, text, room, TextStyle::Body).max(ICON_SIZE) + 8.0
@@ -813,20 +793,20 @@ fn entry_row(ui: &mut Ui, scheme: &Scheme, entry: &Entry, height: f32, time_widt
     let text_room = egui::Rect::from_min_max(egui::pos2(text_x, top), egui::pos2(rect.max.x.max(text_x + 1.0), rect.max.y));
     let beside = egui::Layout::top_down(egui::Align::Min);
     match entry {
-        Entry::Header(name) => {
-            if let Some(image) = crate::icons::themed("map-pin", scheme, IconTint::Highlight, ICON_SIZE) {
+        Entry::Leg { icon, text } => {
+            if let Some(image) = crate::icons::themed(icon, scheme, IconTint::Highlight, ICON_SIZE) {
                 ui.put(icon_at(rect.min.x), image);
             }
             ui.scope_builder(egui::UiBuilder::new().max_rect(text_room).layout(beside), |ui| {
-                let label = egui::Label::new(RichText::new(name).strong().color(color(scheme.accent))).wrap();
-                ui.add(label.sense(Sense::hover())).on_hover_text(name);
+                let label = egui::Label::new(RichText::new(text).strong().color(color(scheme.accent))).wrap();
+                ui.add(label.sense(Sense::hover())).on_hover_text(text);
             });
         }
         Entry::Line { time, icon, text, tip } => {
             let clock = egui::Label::new(RichText::new(time).small().color(color(scheme.sub)));
-            ui.put(at(rect.min.x, time_width - TIME_GAP), clock);
+            ui.put(at(rect.min.x + INDENT, time_width - TIME_GAP), clock);
             if let Some(image) = crate::icons::themed(icon, scheme, IconTint::Normal, ICON_SIZE) {
-                ui.put(icon_at(rect.min.x + time_width), image);
+                ui.put(icon_at(rect.min.x + INDENT + time_width), image);
             }
             ui.scope_builder(egui::UiBuilder::new().max_rect(text_room).layout(beside), |ui| {
                 ui.add(egui::Label::new(text.as_str()).wrap().sense(Sense::hover())).on_hover_text(tip);
@@ -835,29 +815,31 @@ fn entry_row(ui: &mut Ui, scheme: &Scheme, entry: &Entry, height: f32, time_widt
     }
 }
 
-fn export(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, session: &Session, lang: Lang) {
+fn export(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, start: i64, lang: Lang) {
     widgets::card_title(ui, scheme, &t("s_flb_export"));
     ui.add_space(4.0);
+    small(ui, scheme, &tf("s_flb_export_welche", &[("0", Arg::from(formats::date_time(lang, start as f64)))]));
     // What the file holds stands in the hover of the line, not in a block of text.
     let hint = egui::Label::new(RichText::new(t("s_flb_export_hinweis")).small().color(color(scheme.sub))).wrap();
     ui.add(hint.sense(Sense::hover())).on_hover_text(t("s_flb_export_inhalt"));
     ui.add_space(GAP);
-    let lines: Vec<Line> = state.shown.as_ref().map(|shown| shown.lines.clone()).unwrap_or_default();
-    if lines.is_empty() {
-        small(ui, scheme, &t(empty_key(state.only_places, &state.search, "s_flb_export_leer")));
+    let (Some(session), Some(sections)) =
+        (view.session(start), state.filtered(view, start, lang).map(|f| f.sections.clone()))
+    else {
+        return;
+    };
+    let count = flugbuch_export::line_count(&sections);
+    if count == 0 {
+        small(ui, scheme, &t("s_flb_export_leer"));
         return;
     }
-    let text = flugbuch_export::render_text(&lines, session, lang);
+    let text = flugbuch_export::render_text(&sections, session, lang);
     ui.label(RichText::new(t("s_flb_export_vorschau")).strong());
-    // The head line and the empty line between it and the events do not count as lines of events.
-    let preview: Vec<&str> = text.lines().take(PREVIEW_LINES + 2).collect();
+    // The head line and the empty line between it and the legs do not count as lines.
+    let preview: Vec<&str> = text.lines().filter(|line| !line.is_empty()).take(PREVIEW_LINES + 1).collect();
     ui.add(egui::Label::new(RichText::new(preview.join("\n")).monospace().small().color(color(scheme.sub))).wrap());
-    let shown = lines.len().min(PREVIEW_LINES);
-    small(
-        ui,
-        scheme,
-        &tf("s_flb_export_zeilen", &[("shown", Arg::from(shown as i64)), ("total", Arg::from(lines.len() as i64))]),
-    );
+    let shown = count.min(PREVIEW_LINES);
+    small(ui, scheme, &tf("s_flb_export_zeilen", &[("shown", Arg::from(shown as i64)), ("total", Arg::from(count as i64))]));
     ui.add_space(GAP);
     let mut pressed = None;
     let (copy_text, text_text, json_text) = (t("s_flb_export_kopieren"), t("s_flb_export_text"), t("s_flb_export_json"));
@@ -910,7 +892,7 @@ impl FlightState {
         self.dialog = Some((pending, format));
     }
 
-    /// The answer of the save dialog: writes the file.
+    /// The answer of the save dialog: writes the file of the session the export takes.
     fn finish_save(&mut self) {
         let Some(answer) = self.dialog.as_ref().and_then(|(pending, _)| pending.take()) else { return };
         let Some((_, format)) = self.dialog.take() else { return };
@@ -920,12 +902,17 @@ impl FlightState {
         if !target.to_lowercase().ends_with(extension) {
             target.push_str(extension);
         }
-        let (Some(shown), Some(view)) = (&self.shown, &self.view) else { return };
-        let Some(session) = view.session(shown.key.0) else { return };
+        let Some(view) = self.view.clone() else { return };
+        let Some(start) = self.selected.or_else(|| view.briefs.first().map(|b| b.start)) else { return };
         let lang = language::current();
+        let (Some(session), Some(sections)) =
+            (view.session(start), self.filtered(&view, start, lang).map(|f| f.sections.clone()))
+        else {
+            return;
+        };
         let body = match format {
-            Format::Text => flugbuch_export::render_text(&shown.lines, session, lang),
-            Format::Json => flugbuch_export::render_json(&shown.lines, session),
+            Format::Text => flugbuch_export::render_text(&sections, session, lang),
+            Format::Json => flugbuch_export::render_json(&sections, session),
         };
         self.notice = Some(match std::fs::write(&target, body) {
             Ok(()) => {

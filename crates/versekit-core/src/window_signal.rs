@@ -103,6 +103,12 @@ fn mark_value(role: Role, key: &str) -> usize {
     (((hash as usize) & room) << 8) | role as usize
 }
 
+/// Whether the mark `value` of a window is one of `role` in a run other than `key`: another data folder.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn of_other_run(value: usize, role: Role, key: &str) -> bool {
+    value != 0 && value & 0xFF == role as usize && value != mark_value(role, key)
+}
+
 const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
 
 fn fnv_step(hash: u64, byte: u8) -> u64 {
@@ -424,26 +430,43 @@ mod imp {
         search(role, key, false)
     }
 
+    /// The first window marked with `role` in any run but `key`.
+    pub fn find_other(role: Role, key: &str) -> Option<isize> {
+        let mut search = Search { mark: mark_value(role, key), first: true, found: Vec::new(), other: Some((role, key)) };
+        // SAFETY: the callback only touches `search`, which outlives the call.
+        unsafe { EnumWindows(Some(each), &mut search as *mut Search as LPARAM) };
+        search.found.into_iter().next()
+    }
+
+    struct Search<'k> {
+        mark: usize,
+        first: bool,
+        found: Vec<isize>,
+        /// Windows of this role in any other run than this key, instead of the mark.
+        other: Option<(Role, &'k str)>,
+    }
+
+    unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: `lparam` is a search of this module, alive during EnumWindows.
+        let search = unsafe { &mut *(lparam as *mut Search<'_>) };
+        // SAFETY: reads a property of a window by a terminated name.
+        let value = unsafe { GetPropW(hwnd, mark_name().as_ptr()) } as usize;
+        let hit = match search.other {
+            Some((role, key)) => super::of_other_run(value, role, key),
+            None => value == search.mark,
+        };
+        if hit {
+            search.found.push(hwnd as isize);
+            if search.first {
+                return 0;
+            }
+        }
+        1
+    }
+
     /// The windows marked with `role` in the run `key`, in the order of the system; only the first with `first`.
     fn search(role: Role, key: &str, first: bool) -> Vec<isize> {
-        struct Search {
-            mark: usize,
-            first: bool,
-            found: Vec<isize>,
-        }
-        unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> windows_sys::core::BOOL {
-            // SAFETY: `lparam` is the search below, alive during EnumWindows.
-            let search = unsafe { &mut *(lparam as *mut Search) };
-            // SAFETY: reads a property of a window by a terminated name.
-            if unsafe { GetPropW(hwnd, mark_name().as_ptr()) } as usize == search.mark {
-                search.found.push(hwnd as isize);
-                if search.first {
-                    return 0;
-                }
-            }
-            1
-        }
-        let mut search = Search { mark: mark_value(role, key), first, found: Vec::new() };
+        let mut search = Search { mark: mark_value(role, key), first, found: Vec::new(), other: None };
         // SAFETY: the callback only touches `search`, which outlives the call.
         unsafe { EnumWindows(Some(each), &mut search as *mut Search as LPARAM) };
         search.found
@@ -547,6 +570,12 @@ pub fn find(role: Role) -> Option<isize> {
 /// [`find`] in the run `key`.
 pub fn find_as(role: Role, key: &str) -> Option<isize> {
     imp::find(role, key)
+}
+
+/// A window with that role in another run on this desktop (another data folder), if one runs. Only under
+/// Windows; elsewhere a run cannot see the others and this finds none.
+pub fn find_other_run(role: Role) -> Option<isize> {
+    imp::find_other(role, &key())
 }
 
 /// Every window with that role in the run of this process on this desktop (more than one main window can run: one
@@ -937,6 +966,19 @@ mod tests {
                 assert!(seen.insert(mark), "{key:?} {role:?} marks like another");
             }
         }
+    }
+
+    /// A start on the user's own data sees the overlay of a run on a copy of the data, and the other way round;
+    /// never its own run, another role or a window without a mark.
+    #[test]
+    fn the_overlay_of_another_data_folder_is_told_from_the_own_one() {
+        let copy = folder_key("C:/Testkopie");
+        assert!(of_other_run(mark_value(Role::Overlay, &copy), Role::Overlay, ""), "a copy, seen from the own data");
+        assert!(of_other_run(mark_value(Role::Overlay, ""), Role::Overlay, &copy), "the own data, seen from a copy");
+        assert!(!of_other_run(mark_value(Role::Overlay, ""), Role::Overlay, ""), "the own run");
+        assert!(!of_other_run(mark_value(Role::Overlay, &copy), Role::Overlay, &copy), "the own copy");
+        assert!(!of_other_run(mark_value(Role::Main, &copy), Role::Overlay, ""), "another role");
+        assert!(!of_other_run(0, Role::Overlay, ""), "no mark");
     }
 
     #[test]

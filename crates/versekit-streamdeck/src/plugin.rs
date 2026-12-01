@@ -206,6 +206,9 @@ pub struct Plugin {
     dial_sent: HashMap<String, std::collections::VecDeque<Instant>>,
     /// Dials whose new picture waits for the limit.
     dial_waiting: std::collections::HashSet<String>,
+    /// What the log last said of the telemetry VerseKit gives (none, the balance there or missing), to say it again
+    /// only when it changes.
+    telemetry_noted: Option<&'static str>,
     /// The running contract each objective dial stands at, by its place in the list.
     contract_at: HashMap<String, usize>,
     /// Dangerous game actions held down, by context: the action, since when, sent already, the last picture.
@@ -429,6 +432,22 @@ pub fn note(text: &str) -> Value {
     json!({"event": "logMessage", "payload": {"message": text}})
 }
 
+/// What the log says of the telemetry a state carries: none at all, or whether the balance is among the values
+/// (never the amount); with the line, which tells how many values came too. Only the first changes the log.
+fn telemetry_note(state: &streamdeck::State) -> (&'static str, String) {
+    match state.get(streamdeck::FIELD_TELEMETRY).and_then(Value::as_object) {
+        None => ("keine", "Telemetrie: keine von VerseKit (Spiel ohne Telemetrie, oder in VerseKit aus)".into()),
+        Some(values) => {
+            let wallet = match values.get("konto") {
+                Some(field) if field["kurz"].is_string() => "da",
+                Some(_) => "ohne Text",
+                None => "fehlt",
+            };
+            (wallet, format!("Telemetrie: {} Werte, Kontostand {wallet}", values.len()))
+        }
+    }
+}
+
 fn event(name: &str, context: &str, payload: Value) -> Value {
     if payload.is_null() {
         json!({"event": name, "context": context})
@@ -465,6 +484,7 @@ impl Plugin {
             motion: HashMap::new(),
             dial_sent: HashMap::new(),
             dial_waiting: std::collections::HashSet::new(),
+            telemetry_noted: None,
             contract_at: HashMap::new(),
             guarded: HashMap::new(),
             hold_hint: HashMap::new(),
@@ -773,6 +793,14 @@ impl Plugin {
         let mut out = Vec::new();
         if was_away {
             out.push(note("VerseKit antwortet"));
+        }
+        // Whether the telemetry and the balance in it reach the plugin, once per change: the log tells where the
+        // balance stopped when a key shows none.
+        if let Some((kind, text)) = self.state.as_ref().map(telemetry_note)
+            && self.telemetry_noted != Some(kind)
+        {
+            out.push(note(&text));
+            self.telemetry_noted = Some(kind);
         }
         out.extend(self.follow_page_wish(was_away));
         let mark = self.state.as_ref().and_then(|s| s.get("belegung_stand")).and_then(Value::as_str).map(String::from);

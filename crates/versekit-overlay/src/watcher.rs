@@ -1286,6 +1286,9 @@ fn run(
                 }
                 if run.collection.add(&mut run.data, &name, "log", None) {
                     changed = true;
+                    // A blueprint new to the collection, read while the game runs; once each.
+                    versekit_core::usage::count_event("bauplan_erkannt");
+                    versekit_core::usage::count_setup("erste_erkennung");
                 }
                 let row = run.found_row(&name, extra.as_ref(), false);
                 run.tell(News::Row(row));

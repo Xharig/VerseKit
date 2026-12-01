@@ -79,6 +79,14 @@ pub struct Data {
     pub journal_off: bool,
     /// The book of the game telemetry with the bookings that explain its changes.
     pub ledger: Ledger,
+    /// The sales among the lines of the statement, with the names of the goods, items and places: the tables of the
+    /// sales by good and by place of the period are grouped from them.
+    pub sales: Vec<Entry>,
+}
+
+/// The sales among the bookings: what the tables by good and by place group.
+fn sold(lines: &[Entry]) -> Vec<Entry> {
+    lines.iter().filter(|line| matches!(line.kind, Booking::GoodsSold | Booking::ItemSold)).cloned().collect()
 }
 
 impl Data {
@@ -93,12 +101,10 @@ impl Data {
         let (items, places) = (Items::load(paths), Places::load(paths));
         let account = account_of(&counts, &sessions, &contracts, &items, &places);
         let book = telemetry_book::load(paths);
-        let ledger = if book.is_empty() {
-            Ledger::default()
-        } else {
-            Ledger::new(book, bookings_of(&sessions, &contracts, &items, &places))
-        };
-        Data { now: now_seconds(), sessions, contracts, spans, counts, account, journal_off, ledger }
+        let lines = bookings_of(&sessions, &contracts, &items, &places);
+        let sales = sold(&lines);
+        let ledger = if book.is_empty() { Ledger::default() } else { Ledger::new(book, lines) };
+        Data { now: now_seconds(), sessions, contracts, spans, counts, account, journal_off, ledger, sales }
     }
 
     /// Made-up numbers for the sample page: nothing of the user's.
@@ -184,10 +190,9 @@ impl Data {
             contract(2500, &t("s_fi_muster_auftrag_c"), None, Some(Reward { amount: 9_000, approx: false })),
         ];
         let account = account_of(&counts, &sessions, &contracts, &items, &Places::default());
-        let ledger = Ledger::new(
-            telemetry_book::sample::book(now),
-            bookings_of(&sessions, &contracts, &items, &Places::default()),
-        );
+        let lines = bookings_of(&sessions, &contracts, &items, &Places::default());
+        let sales = sold(&lines);
+        let ledger = Ledger::new(telemetry_book::sample::book(now), lines);
         Data {
             now,
             sessions,
@@ -197,6 +202,7 @@ impl Data {
             account,
             journal_off: false,
             ledger,
+            sales,
         }
     }
 }
@@ -705,6 +711,44 @@ fn figures(ui: &mut Ui, scheme: &Scheme, data: &Data, view: &View) {
     sources(ui, now);
     ui.add_space(4.0);
     small(ui, scheme, &contracts_line(now));
+    // The sales of the period by good and by place: the same sales the tiles and the sources add up.
+    sales_table(ui, scheme, &finance::sales_by(&data.sales, view.window, |line| line.what.as_deref()), Split::Goods);
+    sales_table(ui, scheme, &finance::sales_by(&data.sales, view.window, |line| line.place.as_deref()), Split::Places);
+}
+
+/// What [`sales_table`] groups the sales by.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Split {
+    Goods,
+    Places,
+}
+
+/// "Verkäufe nach Ware" or "nach Ort" in the chosen period: one row per good or place with the sum and how many
+/// sales, of them how many only requested. Nothing is drawn without a sale in the period.
+fn sales_table(ui: &mut Ui, scheme: &Scheme, shares: &[finance::Share], split: Split) {
+    if shares.is_empty() {
+        return;
+    }
+    let (title, column, unknown, id) = match split {
+        Split::Goods => ("s_lj_nach_ware", "s_lj_spalte_ware", "s_lj_ware_offen", "finanzen-ware"),
+        Split::Places => ("s_lj_nach_ort", "s_lj_spalte_ort", "s_lj_ort_offen", "finanzen-ort"),
+    };
+    let count = |n: usize| crate::statistics_page::count(n as i64);
+    section(ui, scheme, &t(title), "");
+    let rows: Vec<Vec<Cell>> = shares
+        .iter()
+        .map(|share| {
+            let name = if share.key.is_empty() { (t(unknown), Some(scheme.sub)) } else { (share.key.clone(), None) };
+            let deals = if share.requested_count == 0 {
+                count(share.count)
+            } else {
+                tf("s_lj_n_angefragt", &[("0", Arg::from(count(share.count))), ("1", Arg::from(count(share.requested_count)))])
+            };
+            vec![name, (money(share.sum), None), (deals, Some(scheme.sub))]
+        })
+        .collect();
+    let headers = [t(column), t("s_fi_k_betrag"), t("s_lj_spalte_verkaeufe")];
+    table(ui, id, &headers, &rows, &[false, true, true]);
 }
 
 /// The table by source: income, spending and how many deals.

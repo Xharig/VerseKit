@@ -32,10 +32,12 @@
 // gezählt wird die Menge, nicht die Person.
 
 import { dashboardHtml } from './dashboard.js';
-import { PAGES, ROUTES, ROUTES_V5, ACTIONS, SEARCH, TILES, MAX_CLICKS, MAX_COUNT, MAX_MISS_PAIRS } from './pages.js';
+import { PAGES, ROUTES, ROUTES_V5, ACTIONS, SEARCH, TILES, MAX_CLICKS, MAX_COUNT, MAX_MISS_PAIRS,
+  MAX_PAUSE, EVENTS, SETUP_STEPS, MAX_SETUP_AGE, WINDOW_STEPS, AGE_GROUPS, FEATURES } from './pages.js';
 
 // Reicht für die größte Meldung, die das Programm bauen kann: jede Seite mit
-// jedem Weg und jeder Klickstufe, dazu alle Fehlgriff-Paare (Prüfung im Test).
+// jedem Weg und jeder Klickstufe, dazu alle Fehlgriff-Paare und die Felder ab
+// 5.9 (etwa 21,5 KB, Prüfung im Test).
 export const MAX_BYTES = 24576;
 const VERSION_RE = /^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-rc\d{1,4})?$/;
 const SYSTEMS = ['windows', 'linux'];
@@ -44,8 +46,9 @@ const MODULE_RE = /^[a-z]{1,20}$/;
 const MAX_MODULES = 12;
 const OVERLAY = ['immer', 'popup'];
 const VIEWS = ['karten', 'reiter'];
-const FIELDS = ['actions', 'alter', 'autostart', 'clicks', 'entry', 'game', 'misses', 'mods', 'os',
-                'overlay', 'pages', 'rc', 'tiles_off', 'tr', 'ui', 'update', 'v', 'view'];
+const FIELDS = ['actions', 'alter', 'autostart', 'clicks', 'einrichtung', 'entry', 'fenster', 'funktionen',
+                'game', 'misses', 'mods', 'os', 'overlay', 'pages', 'pause', 'rc', 'tiles_off', 'tr', 'ui',
+                'update', 'v', 'view'];
 // Die gewählte Übersetzung als Kennung ihrer Quelle (`dymerz_de`, `luftwerft_nl`,
 // `original`, `eigene`, `ungewaehlt`, `nicht_anfassen`; vor 5.6 `keine`), nie eine Adresse.
 const SOURCE_RE = /^[a-z0-9_]{1,40}$/;
@@ -150,7 +153,80 @@ export async function check(request) {
     out.alter = d.alter;
   }
   out.nav = navigation(d);
+  out.neu = fields59(d, out.version);
+  out.funktionen = usedFeatures(d);
   return out;
+}
+
+// Ab VerseKit 5.8.2 sendet das Programm `pause` bei jeder Meldung außer der
+// allerersten. Fehlt das Feld bei einer Fassung ab 5.8.2, ist es also die erste
+// Meldung dieser Installation (PAUSE_FIRST); bei älteren Fassungen heißt es nur
+// „weiß nicht“ (PAUSE_NONE). So zählt die Übersicht neue Installationen mit.
+export const PAUSE_SINCE = [5, 8, 2];
+export const PAUSE_NONE = -1;
+export const PAUSE_FIRST = -2;
+
+function versionAtLeast(version, min) {
+  const p = String(version).split('-')[0].split('.').map(Number);
+  for (let i = 0; i < min.length; i++) if (p[i] !== min[i]) return p[i] > min[i];
+  return true;
+}
+
+// Die Felder ab 5.9 (`pause`, `funktionen`, `einrichtung`, `fenster`), streng
+// wie die übrigen: Schlüssel nur aus den festen Listen in pages.js, Zahlen nur
+// ganze 1 bis MAX_COUNT, sonst wird die ganze Meldung abgelehnt.
+export function fields59(d, version) {
+  const bad = (key) => { throw { status: 400, text: key }; };
+  const out = { pause: PAUSE_NONE, ereignisse: [], einrichtung: null, fenster: [] };
+  if (d.pause !== undefined) {
+    if (!Number.isInteger(d.pause) || d.pause < 0 || d.pause > MAX_PAUSE) bad('pause');
+    out.pause = d.pause;
+  } else if (versionAtLeast(version, PAUSE_SINCE)) {
+    out.pause = PAUSE_FIRST;
+  }
+  for (const [field, list, target] of [['funktionen', EVENTS, 'ereignisse'], ['fenster', WINDOW_STEPS, 'fenster']]) {
+    if (d[field] === undefined) continue;
+    if (!isMap(d[field])) bad(field);
+    for (const [key, n] of Object.entries(d[field])) {
+      if (!own(list, key) || !isCount(n)) bad(field);
+      out[target].push([key, n]);
+    }
+  }
+  if (d.einrichtung !== undefined) {
+    const steps = Object.keys(SETUP_STEPS);
+    if (!Array.isArray(d.einrichtung) || d.einrichtung.length > steps.length) bad('einrichtung');
+    const seen = new Set();
+    for (const k of d.einrichtung) {
+      if (typeof k !== 'string' || !own(SETUP_STEPS, k) || seen.has(k)) bad('einrichtung');
+      seen.add(k);
+    }
+    out.einrichtung = [...seen];
+  }
+  return out;
+}
+
+// Altersgruppe aus `alter` (AGE_GROUPS), ohne Alter `unbekannt`.
+export function ageGroup(alter) {
+  if (alter === null || alter === undefined) return 'unbekannt';
+  for (const [g, [lo, hi]] of Object.entries(AGE_GROUPS)) if (alter >= lo && alter <= hi) return g;
+  return 'unbekannt';
+}
+
+// Welche Funktionen (FEATURES) diese Meldung genutzt hat: eine ihrer Seiten auf
+// einem anderen Weg als `start` geöffnet, oder eine ihrer Handlungen oder
+// Ereignisse kommt vor. Läuft nach der Prüfung, die Felder sind also gültig.
+// Gilt auch für ältere Fassungen (pages, entry, actions gibt es seit 5.0).
+export function usedFeatures(d) {
+  const pages = isMap(d.pages) ? d.pages : {};
+  const entry = isMap(d.entry) ? d.entry : {};
+  const actions = isMap(d.actions) ? d.actions : {};
+  const events = isMap(d.funktionen) ? d.funktionen : {};
+  const opened = (p) => own(pages, p)
+    && pages[p] - (isMap(entry[p]) && own(entry[p], 'start') ? entry[p].start : 0) > 0;
+  return Object.keys(FEATURES).filter((f) => {
+    const x = FEATURES[f];
+    return x.seiten.some(opened) || x.handlungen.some((k) => own(actions, k)) || x.ereignisse.some((k) => own(events, k));
+  });
 }
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -228,6 +304,42 @@ export function navStatements(db, day, nav) {
     .map((k) => db.prepare(NAV_SQL[k]).bind(day, JSON.stringify(nav[k])));
 }
 
+// Die Tabellen ab 5.9. Jede Meldung zählt einmal in `meldungen_pause` und
+// `meldungen_gruppe` (die Grundmenge für alle Anteile), dazu je genutzter
+// Funktion einmal in `funktionen_nutzer`. Die Einrichtung nur bei Installationen
+// bis MAX_SETUP_AGE Tage, mit der Zeile `_basis` als Grundmenge.
+export const SETUP_BASE = '_basis';
+const ADD = ' WHERE true ON CONFLICT DO UPDATE SET n = n + excluded.n';
+const json2 = (i) => 'json_extract(value, \'$[' + i + ']\')';
+export const NEW_TABLES = ['meldungen_pause', 'meldungen_gruppe', 'funktionen_nutzer', 'ereignisse', 'einrichtung', 'fenster'];
+
+export function statements59(db, day, c) {
+  const group = ageGroup(c.alter);
+  const out = [
+    db.prepare('INSERT INTO meldungen_pause (tag, pause, n) VALUES (?1, ?2, 1) ON CONFLICT DO UPDATE SET n = n + 1')
+      .bind(day, c.neu.pause),
+    db.prepare('INSERT INTO meldungen_gruppe (tag, gruppe, n) VALUES (?1, ?2, 1) ON CONFLICT DO UPDATE SET n = n + 1')
+      .bind(day, group),
+  ];
+  if (c.funktionen.length) {
+    out.push(db.prepare('INSERT INTO funktionen_nutzer (tag, funktion, gruppe, n) SELECT ?1, value, ?2, 1 FROM json_each(?3)' + ADD)
+      .bind(day, group, JSON.stringify(c.funktionen)));
+  }
+  if (c.neu.ereignisse.length) {
+    out.push(db.prepare('INSERT INTO ereignisse (tag, ereignis, n) SELECT ?1, ' + json2(0) + ', ' + json2(1) + ' FROM json_each(?2)' + ADD)
+      .bind(day, JSON.stringify(c.neu.ereignisse)));
+  }
+  if (c.neu.fenster.length) {
+    out.push(db.prepare('INSERT INTO fenster (tag, stufe, n) SELECT ?1, ' + json2(0) + ', ' + json2(1) + ' FROM json_each(?2)' + ADD)
+      .bind(day, JSON.stringify(c.neu.fenster)));
+  }
+  if (c.neu.einrichtung !== null && c.alter !== null && c.alter <= MAX_SETUP_AGE) {
+    out.push(db.prepare('INSERT INTO einrichtung (tag, schritt, n) SELECT ?1, value, 1 FROM json_each(?2)' + ADD)
+      .bind(day, JSON.stringify([SETUP_BASE, ...c.neu.einrichtung])));
+  }
+  return out;
+}
+
 async function ping(request, env) {
   if (request.method !== 'POST') return answer(405, 'nur POST');
   if (!env.DB || !env.LIMIT) return answer(503, 'nicht eingerichtet');
@@ -276,6 +388,12 @@ async function ping(request, env) {
     } catch (e) {
       await store(env, 'fehler_seiten', { ausnahme: String(e && e.message).slice(0, 200) }).catch(() => {});
     }
+  }
+  // Ebenso die Tabellen ab 5.9: fehlen sie noch, zählt die Meldung oben trotzdem.
+  try {
+    await env.DB.batch(statements59(env.DB, day, c));
+  } catch (e) {
+    await store(env, 'fehler_59', { ausnahme: String(e && e.message).slice(0, 200) }).catch(() => {});
   }
   return new Response(null, { status: 204 });
 }
@@ -431,12 +549,25 @@ export async function downloads(env, now = Date.now()) {
 
 async function data(env, ctx, days) {
   const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+  // Für den Vergleich mit dem Vorzeitraum: Tage, Merkmale, Kurzlinks und die
+  // Tabellen ab 5.9 reichen doppelt so weit zurück wie der Zeitraum.
+  const since2 = new Date(Date.now() - 2 * days * 86400000).toISOString().slice(0, 10);
   const [t, m, dl, links] = await Promise.all([
-    env.DB.prepare('SELECT tag, version, system, land, n FROM tage WHERE tag >= ?1').bind(since).all(),
-    env.DB.prepare('SELECT tag, merkmal, wert, n FROM merkmale WHERE tag >= ?1').bind(since).all(),
+    env.DB.prepare('SELECT tag, version, system, land, n FROM tage WHERE tag >= ?1').bind(since2).all(),
+    env.DB.prepare('SELECT tag, merkmal, wert, n FROM merkmale WHERE tag >= ?1').bind(since2).all(),
     downloads(env),
-    env.DB.prepare('SELECT tag, system, land, n FROM downloads WHERE tag >= ?1').bind(since).all(),
+    env.DB.prepare('SELECT tag, system, land, n FROM downloads WHERE tag >= ?1').bind(since2).all(),
   ]);
+  // Fehlen die Tabellen ab 5.9 noch, bleiben ihre Blöcke leer statt der Seite.
+  // Die Pausen mindestens 31 Tage zurück: „verschiedene Nutzer in 30 Tagen“
+  // steht auch beim Zeitraum 7 Tage da. Funktionen und ihre Grundmenge
+  // mindestens 12 Wochen: der Wochenverlauf einer Funktion hängt nicht am Zeitraum.
+  const back = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  const reach = { meldungen_pause: back(31), meldungen_gruppe: back(84), funktionen_nutzer: back(84) };
+  const fresh = await Promise.all(NEW_TABLES.map((table) =>
+    env.DB.prepare(`SELECT * FROM ${table} WHERE tag >= ?1`)
+      .bind(reach[table] && reach[table] < since2 ? reach[table] : since2).all()
+      .then((r) => r.results || []).catch(() => [])));
   const [bestand, verlauf] = await Promise.all([
     env.DB.prepare('SELECT version, windows, linux, gesamt, veroeffentlicht, vorab, zuletzt FROM download_bestand').all(),
     env.DB.prepare('SELECT * FROM download_verlauf ORDER BY tag').all(),
@@ -449,7 +580,11 @@ async function data(env, ctx, days) {
   // gewählten Zeitraum. Je Tag nur die Summe (eine Zeile je Tag, auch über
   // Jahre klein); Alter und Kanäle nur die letzten Wochen, mehr braucht der
   // Vergleich mit der Vorwoche nicht.
+  // Das Alter zusätzlich so weit zurück, dass jede Startwoche im Zeitraum ihren
+  // Tag 30 findet (Tabelle „Bleiben sie?“).
   const recent = new Date(Date.now() - SUCCESS_DAYS * 86400000).toISOString().slice(0, 10);
+  // Und mindestens den ganzen Vorzeitraum, für Neue und Bleiben im Vergleich.
+  const agesSince = new Date(Date.now() - Math.max(SUCCESS_DAYS, 2 * days, days + COHORT_DAYS) * 86400000).toISOString().slice(0, 10);
   // Die Download-Kanäle reichen mindestens so weit zurück wie der gewählte
   // Zeitraum: die Liste „Herkunft" zeigt den ganzen Zeitraum, die Wochenzahl
   // oben braucht nur die letzten Tage. Die Besuche reichen genauso weit, damit
@@ -460,7 +595,7 @@ async function data(env, ctx, days) {
   const [sums, ages, refs, visits] = await Promise.all([
     env.DB.prepare('SELECT tag, SUM(n) AS n FROM tage GROUP BY tag ORDER BY tag').all()
       .then((r) => r.results || []).catch(() => []),
-    env.DB.prepare('SELECT tag, tage, n FROM installationen_alter WHERE tag >= ?1').bind(recent).all()
+    env.DB.prepare('SELECT tag, tage, n FROM installationen_alter WHERE tag >= ?1').bind(agesSince).all()
       .then((r) => r.results || []).catch(() => []),
     env.DB.prepare('SELECT tag, kanal, n FROM downloads_kanal WHERE tag >= ?1 ORDER BY n DESC LIMIT ?2')
       .bind(channelsSince, MAX_ROWS).all().then((r) => r.results || []).catch(() => []),
@@ -471,12 +606,16 @@ async function data(env, ctx, days) {
            downloads_stand: dl.stand, downloads_alt: dl.alt, kurzlinks: links.results || [],
            bestand: bestand.results || [], verlauf: verlauf.results || [],
            seiten: nav[0], seiten_wege: nav[1], seiten_klicks: nav[2], seiten_fehlgriffe: nav[3],
-           seiten_handlungen: nav[4], tage_summe: sums, alter: ages, kanaele: refs, besuche: visits };
+           seiten_handlungen: nav[4], tage_summe: sums, alter: ages, kanaele: refs, besuche: visits,
+           zeitraum: days, meldungen_pause: fresh[0], meldungen_gruppe: fresh[1], funktionen_nutzer: fresh[2],
+           ereignisse: fresh[3], einrichtung: fresh[4], fenster: fresh[5] };
 }
 
 // Wie weit „Alter" und „Kanäle" zurückreichen: drei Wochen für das Bleiben
-// (Neue der Vorwoche plus 7 Tage) und etwas Luft.
+// (Neue der Vorwoche plus 7 Tage) und etwas Luft. Für die Startwochen zusätzlich
+// 31 Tage vor dem Zeitraum (Tag 30 plus der laufende Tag).
 const SUCCESS_DAYS = 35;
+const COHORT_DAYS = 31;
 
 const NAV_TABLES = ['seiten', 'seiten_wege', 'seiten_klicks', 'seiten_fehlgriffe', 'seiten_handlungen'];
 
@@ -622,7 +761,7 @@ async function exportAll(env) {
   for (const t of tables) {
     out[t] = (await env.DB.prepare('SELECT * FROM ' + t).all()).results || [];
   }
-  for (const t of [...NAV_TABLES, 'installationen_alter']) {
+  for (const t of [...NAV_TABLES, 'installationen_alter', ...NEW_TABLES]) {
     out[t] = await env.DB.prepare('SELECT * FROM ' + t).all()
       .then((r) => r.results || []).catch(() => []);
   }

@@ -70,6 +70,8 @@ mod handle_tabs;
 #[cfg(test)]
 mod nav_groups;
 #[cfg(test)]
+mod settings_order;
+#[cfg(test)]
 mod org_areas;
 mod crash_hint;
 mod first_backup_hint;
@@ -410,14 +412,20 @@ pub struct SamplePage {
     blueprint_view: blueprint_list::ListState,
     /// What the blueprint progress is set to.
     progress_view: blueprint_progress::ProgressState,
-    /// The page "Bauplan-Liste" shows its progress view, not the list.
+    /// The page "Bauplan-Katalog" shows its progress view, not the list.
     list_progress: bool,
-    /// The page "Bauplan-Liste" shows its scans view: the open questions and the last scans.
+    /// The page "Bauplan-Katalog" shows its scans view: the open questions and the last scans.
     list_scans: bool,
     /// The page "Herstellung" shows the list of what to farm, not the crafting.
     craft_farm: bool,
     /// The page "Bergbau" shows the table of the refineries, not the mining.
     mining_refineries: bool,
+    /// The tab each page of [`TABBED_PAGES`] shows, by its number there.
+    tab_of: [usize; TABBED_PAGES.len()],
+    /// The tab the page "Statistik" shows: an index of [`STATS_TABS`], the former pages of the statistics.
+    stats_tab: usize,
+    /// The page "Handel" shows its tab "Fahrten" (the former page "Routen"), not the goods.
+    trade_trips: bool,
     /// The overview shows its tab "Anpassen" (the settings of the dashboard, the hidden cards and values), not the cards.
     overview_customize: bool,
     /// The page id the usage counters last saw, to count a switch of the view of a page.
@@ -492,8 +500,6 @@ pub struct SamplePage {
     orgs: crate::org_connect_page::OrgConnectState,
     /// The page of the Stream Deck plugin.
     streamdeck: crate::streamdeck_page::StreamDeckState,
-    /// The page of keys without the shortcuts above the Stream Deck: only for its picture on the website.
-    streamdeck_only: bool,
     org_lots: crate::org_data_stock_page::OrgLotsState,
     org_orders: crate::org_data_orders_page::OrgOrdersState,
     org_index: crate::org_data::IndexCache,
@@ -747,8 +753,10 @@ pub struct SamplePage {
     volume: i64,
     /// Plays a sound at a volume: the one of the system; a test notes it instead.
     play_sound: fn(Cue, i64),
-    /// The sound played on the page Overlay and until when it plays.
+    /// The sound played on the page of the sounds and until when it plays.
     sound_playing: Option<(Cue, f64)>,
+    /// The switch of the game telemetry on the sample page, which stores nothing.
+    telemetry_sample: bool,
     saved_at: Option<f64>,
     selection: widgets::Selection,
     revealed: bool,
@@ -999,7 +1007,10 @@ impl MainSignals {
         };
         // A page of the Stream Deck: any page of the menu, with its group.
         let asked = self.page_key.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
-        let (key, group) = match asked.as_deref().and_then(|k| Some((k, group_of(k)?))) {
+        // A key made for a page that became a view (`hf_routen`) opens the page that took over, at that view.
+        let view_of = asked.as_deref().filter(|k| SamplePage::successor_of(k).is_some());
+        let wanted = asked.as_deref().map(|k| SamplePage::successor_of(k).unwrap_or(k));
+        let (key, group) = match wanted.and_then(|k| Some((k, group_of(k)?))) {
             Some((asked, group)) if key.is_empty() => {
                 (versekit_core::streamdeck::PAGES.iter().copied().find(|k| *k == asked).unwrap_or(""), group)
             }
@@ -1007,9 +1018,16 @@ impl MainSignals {
         };
         if !key.is_empty() {
             page.open_page(ctx, key, group);
+            if let Some(old) = view_of.filter(|old| SamplePage::successor_of(old) == Some(key)) {
+                page.show_view_of(old);
+            }
             // The scanner of the overlay asks for the mining itself, not the refineries.
             if key == "hf_bergbau" {
                 page.mining_refineries = false;
+            }
+            // The Stream Deck asks for its own tab: the plugin and the missing keys.
+            if key == versekit_core::streamdeck::PAGE_KEYS {
+                page.open_tab_of(STREAMDECK_PART);
             }
             page.usage_route = Some("overlay");
         }
@@ -1549,6 +1567,9 @@ impl SamplePage {
             list_scans: false,
             craft_farm: false,
             mining_refineries: false,
+            tab_of: [0; TABBED_PAGES.len()],
+            stats_tab: 0,
+            trade_trips: false,
             overview_customize: false,
             view_counted: None,
             hangar: hangar_page::HangarState::default(),
@@ -1585,7 +1606,6 @@ impl SamplePage {
             connection: basetool_page::ConnectionState::new(None),
             orgs: crate::org_connect_page::OrgConnectState::sample(),
             streamdeck: crate::streamdeck_page::StreamDeckState::default(),
-            streamdeck_only: false,
             org_lots: crate::org_data_stock_page::OrgLotsState::default(),
             org_orders: crate::org_data_orders_page::OrgOrdersState::default(),
             org_index: crate::org_data::IndexCache::default(),
@@ -1751,6 +1771,7 @@ impl SamplePage {
             volume: 70,
             play_sound: if cfg!(test) { |_, _| {} } else { versekit_core::sound::play_cue },
             sound_playing: None,
+            telemetry_sample: true,
             saved_at: None,
             selection: widgets::Selection::new(ORES.len()),
             revealed: false,
@@ -1839,12 +1860,12 @@ impl SamplePage {
     }
 
     /// [`Self::preview_still`] with the Stream Deck plugin connected and keys missing
-    /// ([`crate::streamdeck_page::StreamDeckState::example`]), the shortcuts above it left out: for the picture of
-    /// the page of keys, which shows what the page does for the Stream Deck.
+    /// ([`crate::streamdeck_page::StreamDeckState::example`]), at the tab of the Stream Deck: for the picture of the
+    /// page of keys, which shows what the page does for the Stream Deck.
     pub fn preview_still_streamdeck() -> Self {
         let mut page = Self::preview_still();
         page.streamdeck = crate::streamdeck_page::StreamDeckState::example();
-        page.streamdeck_only = true;
+        page.open_tab_of(STREAMDECK_PART);
         page
     }
 
@@ -1950,8 +1971,10 @@ impl SamplePage {
     /// a connection of the preview (the sample page) every page is there.
     fn page_hidden(&self, page: &str) -> bool {
         use versekit_core::basetool::scopes::{SETTING_BANK, SETTING_DEMAND, SETTING_ORGSTOCK};
-        // A module that is switched off hides its pages (the page "Module" itself is never one of them).
-        if self.module_hidden.contains(&page) {
+        // A module that is switched off hides its pages (the page "Module" itself is never one of them), and the
+        // views of them that were pages of their own (a pinned card of the trips).
+        let shown_by = Self::successor_of(page).unwrap_or(page);
+        if self.module_hidden.contains(&page) || self.module_hidden.contains(&shown_by) {
             return true;
         }
         // A connection an embedding program gave the storage shows the pages of the Basetool as they are.
@@ -2015,28 +2038,35 @@ impl SamplePage {
         }
     }
 
-    /// The settings of the overlay page (`shortcuts` false) or its twelve shortcuts alone, which stand on the page of
-    /// keys and Stream Deck (`shortcuts` true). Both write the same settings. Gives whether the overlay page asked
-    /// for the page of the shortcuts.
-    fn overlay_settings(&mut self, page: &mut egui::Ui, scheme: &Scheme, shortcuts: bool) -> bool {
-        // The groups of the overlay page, in the numbers the rows below use; for the shortcuts alone their fourth holds
-        // all twelve in place of the row that leads to them.
-        let mut table: Vec<(&'static str, &'static [Row])> = settings_of("hf_overlay").to_vec();
-        if shortcuts {
-            table[SHORTCUT_GROUP] = SHORTCUT_ROWS;
-        }
-        let rows = table.as_slice();
-        let mut to_keys = false;
-        let mut groups = group_sizes(rows);
-        // The switch of the bank stands only while the bank is connected: the rows after it move up.
-        let bank_at = versekit_core::overlay::Section::ALL
-            .iter()
-            .position(|section| *section == versekit_core::overlay::Section::Bank)
-            .unwrap_or(usize::MAX);
+    /// The cards of settings `table` (a page of [`PAGE_SETTINGS`] or a card of one), drawn as cards of rows. Each row
+    /// is found by its name in one of the tables [`OVERLAY_ALL`], [`GENERAL`] and [`LOOK_ALL`] and drawn as there, so a
+    /// setting looks and works the same on whichever page it stands; rows of none of them are drawn below.
+    fn settings_cards(&mut self, page: &mut egui::Ui, scheme: &Scheme, salt: &str, table: Groups) {
+        let rows = OVERLAY_ALL;
+        // What the rows of the page General need, asked before the fields are lent to the rows.
+        let real = self.real();
+        let mango_installed = self.store.as_ref().is_none_or(|s| self.start_look.poll(&s.paths, false).mangohud);
+        // The start with the system: does this system have one, and what the entry says now.
+        let autostart_possible = self.autostart.possible();
+        let autostart_writable = self.autostart.writable();
+        let start_choices = self.start_choices();
+        // The switch of the bank stands only while the bank is connected; the row above the choice of what stands on
+        // top of the overview only with two areas.
         let bank_hidden = !self.area_shown(versekit_core::basetool::scopes::SETTING_BANK);
-        if bank_hidden {
-            groups[5].1 -= 1;
-        }
+        let one_area = !self.overview_two;
+        let shown_table: Vec<(String, Vec<Row>)> = table
+            .iter()
+            .map(|(title, group)| {
+                let kept = group
+                    .iter()
+                    .filter(|(name, ..)| !(bank_hidden && *name == "s_ov_zeige_kartellbank"))
+                    .filter(|(name, ..)| !(one_area && *name == "s_ei_oben"))
+                    .copied()
+                    .collect();
+                (label(title), kept)
+            })
+            .collect();
+        let groups: Vec<(&str, usize)> = shown_table.iter().map(|(title, group)| (title.as_str(), group.len())).collect();
         let choices: Vec<String> = rows[1].1[0].2.iter().map(|c| label(c)).collect();
         let texts = settings::OverlayTexts {
             corners: [&choices[0], &choices[1], &choices[2], &choices[3]],
@@ -2127,50 +2157,284 @@ impl SamplePage {
         let overlay_always = &mut self.overlay_always;
         let info_bar_corner = &mut self.overlay_info_bar_corner;
         let (overlay_size, info_bar_size) = (&mut self.overlay_size, &mut self.overlay_info_bar_size);
-        let handles = &mut self.handles;
         let scanner = &mut self.mining.scanner;
-        let (volume, play_sound, sound_playing) =
-            (self.volume, self.play_sound, &mut self.sound_playing);
+        let (play_sound, sound_playing) = (self.play_sound, &mut self.sound_playing);
         let mut reset = false;
         let mut hotkey_refused = false;
         // A key another shortcut holds: the row that holds it.
         let mut hotkey_taken: Option<usize> = None;
         // Switched off in the settings file, the overlay's own hotkey holds no key either.
         let overlay_on = self.hotkey_on;
-        let (desktop, mut shortcut_copied) = (&self.desktop, false);
-        // The cards this page shows, by their numbers in the table: the shortcuts alone, or all with one row in
-        // place of the shortcuts that leads to them.
-        let shown: Vec<usize> = if shortcuts { vec![SHORTCUT_GROUP] } else { (0..groups.len()).collect() };
-        let shown_groups: Vec<(String, usize)> = shown.iter().map(|g| groups[*g].clone()).collect();
-        // The signature window, an editor on pictures of the game, over the whole width under the other cards.
-        let wide: Vec<usize> = shown.iter().position(|g| *g == 9).into_iter().collect();
-        settings::settings_page_wide(
-            page,
-            scheme,
-            if shortcuts { "tastenkuerzel" } else { "overlay" },
-            &group_refs(&shown_groups),
-            &wide,
-            &mut |ui, g, r| {
-                let g = shown[g];
-                let r = if bank_hidden && g == 5 && r >= bank_at { r + 1 } else { r };
+        let mut shortcut_copied = false;
+        let mut mango_said: Option<bool> = None;
+        let mut autostart_wanted: Option<bool> = None;
+        let on_copy = self.store.as_ref().is_some_and(|s| versekit_core::testmode::on_copy(&s.paths));
+        let telemetry_paths = self.store.as_ref().filter(|_| real).map(|s| &s.paths);
+        let autostart_on = &mut self.autostart_on;
+        let (switches, sounds) = (&mut self.general_switches, &mut self.sounds);
+        let (english, volume) = (&mut self.general_english, &mut self.volume);
+        let language_auto = &mut self.language_auto;
+        let (gpu, later, mangohud) = (&mut self.gpu, &mut self.restart_later, &mut self.mangohud);
+        let clock_24 = &mut self.clock_24;
+        let mut clock_changed = false;
+        let streamer = &mut self.streamer;
+        let usage_on = &mut self.usage_on;
+        let main_at_start = &mut self.main_at_start;
+        let start_page = &mut self.start_page;
+        let mut streamer_changed = false;
+        let play_head = &mut self.play_head;
+        let mut play_head_changed = false;
+        let check_interval = &mut self.check_interval;
+        let mut interval_changed = false;
+        let desktop = &mut self.desktop;
+        let mut desktop_wish = None;
+        let uex_row = &mut self.uex_token;
+        let mut uex_wish = None;
+        let game_texts = &mut self.game_texts;
+        let telemetry_sample = &mut self.telemetry_sample;
+        // What the rows of the page Darstellung need.
+        let basetool_order: Vec<usize> = (0..NAV.len()).collect();
+        let same = t("s_ei_steht_schon");
+        let already = (self.group_order == basetool_order).then_some(same.as_str());
+        let (order, two, mine_first, size) =
+            (&mut self.group_order, &mut self.overview_two, &mut self.mine_first, &mut self.size);
+        // The signature window, an editor on pictures of the game, over the whole width.
+        let wide: Vec<usize> = (0..table.len()).filter(|g| table[*g].0 == "s_sg_titel").collect();
+        settings::settings_page_wide(page, scheme, salt, &groups, &wide, &mut |ui, g, r| {
+            let row_key = shown_table[g].1[r].0;
+            if let Some((g, r)) = row_place(GENERAL, row_key) {
+                let (name, hint, choices) = GENERAL[g].1[r];
+                // The same row for every system: its name says Windows or the login.
+                let name = label(if name == "autostart_win" && !cfg!(windows) { "autostart_linux" } else { name });
+                // Without an icon next to the clock (off Windows) closing ends the window: the hint says so.
+                let hint = match hint {
+                    "s_tray_h" if !cfg!(windows) => "s_tray_h_ohne",
+                    // The message of the system is a Windows message on Windows, a desktop one elsewhere.
+                    "s_systemmeldung_h" if !cfg!(windows) => "s_systemmeldung_h_linux",
+                    other => other,
+                };
+                let hint = label(hint);
+                let choices: Vec<String> = choices.iter().map(|c| label(c)).collect();
+                settings::setting_row(ui, scheme, &name, &hint, false, |row| match (g, r) {
+                    // Icon next to the clock, message of the system, menu entry: by system.
+                    (0, r) if r >= desktop_rows::FIRST_ROW => {
+                        if let Some(wish) = desktop.control(row, scheme, r - desktop_rows::FIRST_ROW) {
+                            desktop_wish = Some(wish);
+                        }
+                    }
+                    // The bridge to scmdb.net.
+                    (3, 1) => {
+                        if let Some(wish) = desktop.control(row, scheme, desktop_rows::SCMDB_ROW) {
+                            desktop_wish = Some(wish);
+                        }
+                    }
+                    // The start with the system is the entry itself, written at once.
+                    (0, 0) if real && !autostart_possible => {
+                        row.label(RichText::new(language::t("s_nicht_moegl")).color(color(scheme.sub)));
+                    }
+                    // The test build shows the entry of the installed program and says why it leaves it alone.
+                    (0, 0) if real && !autostart_writable => {
+                        row.label(RichText::new(autostart_shown(*autostart_on)).color(color(scheme.sub)));
+                    }
+                    (0, 0) if real => {
+                        if row.add(widgets::Toggle::new(autostart_on, scheme)).changed() {
+                            autostart_wanted = Some(*autostart_on);
+                        }
+                    }
+                    // On the sample page the switch stores nothing.
+                    (0, 0) => {
+                        row.add(widgets::Toggle::new(&mut switches[0], scheme));
+                    }
+                    // A start by hand opens this window: stored at the end of the frame.
+                    (0, 1) => {
+                        row.add(widgets::Toggle::new(main_at_start, scheme));
+                    }
+                    // The page the window starts with: the overview or any page of the menu.
+                    (0, 2) => {
+                        let shown = start_choices
+                            .iter()
+                            .find(|(key, _)| key == start_page)
+                            .map_or_else(|| start_choices[0].1.clone(), |(_, word)| word.clone());
+                        settings::choice_box(row, "startseite", &name, &shown, |list| {
+                            for (key, word) in &start_choices {
+                                if list.selectable_label(key == start_page, word).clicked() {
+                                    key.clone_into(start_page);
+                                }
+                            }
+                        });
+                    }
+                    (0, _) => {
+                        if row.add(widgets::Toggle::new(gpu, scheme)).changed() {
+                            *later = false;
+                        }
+                    }
+                    (1, 0) => {
+                        // The choice takes effect at once (the hint says so): the texts switch.
+                        let before = (*english, *language_auto);
+                        // The two languages with their flags on one line, the language of the system below them.
+                        let chosen = !*language_auto;
+                        let auto_word = language::t("e_sprache_auto");
+                        row.vertical(|column| {
+                            column.horizontal(|flags| {
+                                if widgets::radio_flag(flags, scheme, chosen && !*english, &choices[1], "de").clicked()
+                                {
+                                    *english = false;
+                                    *language_auto = false;
+                                }
+                                if widgets::radio_flag(flags, scheme, chosen && *english, &choices[0], "gb").clicked() {
+                                    *english = true;
+                                    *language_auto = false;
+                                }
+                            });
+                            if widgets::radio(column, scheme, !chosen, &auto_word).clicked() {
+                                *language_auto = true;
+                            }
+                        });
+                        if (*english, *language_auto) != before {
+                            let choice = match (*language_auto, *english) {
+                                (true, _) => language::Choice::Auto,
+                                (false, true) => language::Choice::En,
+                                (false, false) => language::Choice::De,
+                            };
+                            language::set_language(choice);
+                            // Following the system, the texts are in its language.
+                            if *language_auto {
+                                *english = language::current() == language::Lang::En;
+                            }
+                            row.ctx().request_repaint();
+                        }
+                    }
+                    // The clock of every time of day: at once, in the whole program.
+                    (1, 1) => {
+                        if row.add(widgets::Toggle::new(clock_24, scheme)).changed() {
+                            clock_changed = true;
+                        }
+                    }
+                    // The play time in the head bar, at once.
+                    (1, _) => {
+                        if row.add(widgets::Toggle::new(play_head, scheme)).changed() {
+                            play_head_changed = true;
+                        }
+                    }
+                    (2, 2) => {
+                        settings::slider_with_value(row, scheme, &name, volume, (0, 100), false, |n| format!("{n} %"));
+                    }
+                    // The sound of a new blueprint and of a refinery job that is done: its switch and a button that
+                    // plays it.
+                    (2, k) => {
+                        row.add(widgets::Toggle::new(&mut sounds[k], scheme));
+                        listen_button(row, scheme, &name, Cue::Find, *volume, play_sound, sound_playing);
+                    }
+                    // Streamer mode: takes effect at once, in the whole program.
+                    (3, 0) => {
+                        if row.add(widgets::Toggle::new(streamer, scheme)).changed() {
+                            streamer_changed = true;
+                        }
+                    }
+                    // The daily usage report: stored at the end of the frame with the other settings.
+                    (3, _) => {
+                        row.add(widgets::Toggle::new(usage_on, scheme));
+                    }
+                    // MangoHud starts the game with an overlay: only where the game is started that way.
+                    (4, 0) if !cfg!(target_os = "linux") => {
+                        row.label(RichText::new(choices[0].as_str()).color(color(scheme.sub)));
+                    }
+                    // Linux, real data, MangoHud not set up: the reason, a stored switch would do nothing.
+                    (4, 0) if real && !mango_installed => {
+                        row.label(RichText::new(language::t("s_mango_fehlt")).color(color(scheme.sub)));
+                    }
+                    (4, 0) => {
+                        if row.add(widgets::Toggle::new(mangohud, scheme)).changed() {
+                            mango_said = Some(*mangohud);
+                        }
+                    }
+                    // Seconds between two looks at Game.log; the watcher reads it before each look.
+                    (4, _) => {
+                        let unit = choices[0].trim();
+                        if widgets::number_field(row, scheme, "pruefintervall", check_interval, 1..=60, unit) {
+                            interval_changed = true;
+                        }
+                    }
+                    // The player's own UEX token: field, buttons and how it stands.
+                    _ => {
+                        uex_wish = uex_row.control(row, scheme, on_copy);
+                    }
+                });
+                return;
+            }
+            if let Some((g, r)) = row_place(LOOK_ALL, row_key) {
+                let (name, hint, choices) = LOOK_ALL[g].1[r];
+                let name = label(name);
+                let choices: Vec<String> = choices.iter().map(|c| label(c)).collect();
+                let hint = label(hint);
+                if (g, r) == (0, 0) {
+                    // The scheme: its name as the small heading over its cards (a row without a control is one).
+                    subheading(ui, scheme, &name, &hint);
+                    // A small picture of the window per scheme, in its colors. The names in the order of
+                    // `theme::schemes()` (a test keeps them alike).
+                    if let Some(id) = widgets::scheme_cards(ui, scheme, theme::schemes(), &choices) {
+                        theme::set_current(id);
+                    }
+                    return;
+                }
+                settings::setting_row(ui, scheme, &name, &hint, false, |row| match (g, r) {
+                    // The size: slider in the column of controls, the quick choices below the row.
+                    (0, _) => size_slider(row, scheme, size),
+                    (1, _) => {
+                        let button = widgets::Button::new(&choices[0], ButtonKind::Normal, scheme);
+                        if row.add(button.blocked(already)).clicked() {
+                            *order = basetool_order.clone();
+                        }
+                    }
+                    (2, 0) => {
+                        if widgets::radio(row, scheme, *two, &choices[0]).clicked() {
+                            *two = true;
+                        }
+                        if widgets::radio(row, scheme, !*two, &choices[1]).clicked() {
+                            *two = false;
+                        }
+                    }
+                    _ => {
+                        if widgets::radio(row, scheme, *mine_first, &choices[0]).clicked() {
+                            *mine_first = true;
+                        }
+                        if widgets::radio(row, scheme, !*mine_first, &choices[1]).clicked() {
+                            *mine_first = false;
+                        }
+                    }
+                });
+                if (g, r) == (0, 1) {
+                    size_presets(ui, scheme, size);
+                }
+                return;
+            }
+            let Some((g, r)) = row_place(rows, row_key) else {
+                let (name, hint, _) = shown_table[g].1[r];
+                let (name, hint) = (label(name), label(hint));
+                if row_key == "s_sp_telemetrie" {
+                    // The game telemetry: on real data the switch that also sets the variable of the system.
+                    match telemetry_paths {
+                        Some(paths) => crate::game_texts_page::telemetry_row(ui, scheme, game_texts, paths),
+                        None => {
+                            settings::setting_row(ui, scheme, &name, &hint, false, |row| {
+                                row.add(widgets::Toggle::new(telemetry_sample, scheme));
+                            });
+                        }
+                    }
+                } else {
+                    // A row without a control: the small heading over the rows it is about.
+                    subheading(ui, scheme, &name, &hint);
+                }
+                return;
+            };
+            {
                 let (name, hint, choices) = rows[g].1[r];
                 let name = label(name);
                 // The opacity of an overlay drawn without transparency says why it has no effect.
                 let hint = if (g, r, opaque) == (0, 5, true) { "ov_s_deck_ohne_h" } else { hint };
                 let hint = label(hint);
                 let hint = hint.as_str();
-                if g == SHORTCUT_GROUP && !shortcuts {
-                    // The shortcuts stand on the page of keys and Stream Deck: a button leads there.
-                    settings::setting_line(ui, scheme, &name, hint, false, |row| {
-                        let word = language::t("hf_streamdeck");
-                        let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("keyboard");
-                        to_keys |= row.add(button).clicked();
-                    });
-                } else if (g, r) == (0, 0) {
-                    // Comes and folds with the game, no switch: a small heading over the two switches
-                    // that change it, its hint on hover.
-                    subheading(ui, scheme, &name, hint);
-                } else if g == 0 {
+                if g == 0 {
                     // What the overlay shows and how: one line each, the hint on hover.
                     settings::setting_line(ui, scheme, &name, hint, false, |row| match r {
                         1 => {
@@ -2226,8 +2490,8 @@ impl SamplePage {
                         });
                     });
                 } else if g == 3 {
-                    // A shortcut in one line: its switch (the overlay's own is always on, its switch
-                    // stands on and grey), its name, the modifier keys and the key.
+                    // A shortcut in one line: its switch (the overlay's own is always on and has none), its name,
+                    // the modifier keys and the key.
                     let names: Vec<String> = choices.iter().map(|w| label(w)).collect();
                     let keys = hotkey_names();
                     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
@@ -2411,34 +2675,28 @@ impl SamplePage {
                         // shows the main window of a running program.
                         shortcut_copied |= desktop.shortcut_hint(ui, scheme);
                     }
-                } else if g == 7 {
-                    // The settings of the handle search, which shows in the bar: what they are for
-                    // as the small heading, then their rows.
-                    subheading(ui, scheme, hint, "");
-                    crate::handle_page::show_settings(ui, scheme, handles);
+                    if r == 3 {
+                        // The seconds between "Spielbild holen" and the picture, under the shortcut that takes
+                        // the picture at once.
+                        let (wait_name, wait_hint) = (label("s_sg_bild_wartezeit"), label("s_sg_bild_wartezeit_h"));
+                        settings::setting_row(ui, scheme, &wait_name, &wait_hint, false, |row| {
+                            if picture_possible {
+                                for seconds in versekit_core::game_picture::DELAYS {
+                                    let chosen = scanner.delay == seconds;
+                                    if widgets::radio(row, scheme, chosen, &format!("{seconds} s")).clicked() {
+                                        scanner.delay = seconds;
+                                    }
+                                }
+                            } else {
+                                row.label(RichText::new(language::t("s_nicht_moegl")).color(color(scheme.sub)));
+                            }
+                        });
+                    }
                 } else if g == 8 {
-                    // The sounds of the scans: the name, what it means on hover, a button that plays
-                    // it at the volume set and, while it plays, a word that says so.
-                    let cue = Cue::SCAN[r];
-                    let now = ui.input(|i| i.time);
-                    let sounding = sound_playing.is_some_and(|(c, until)| c == cue && now < until);
+                    // The sounds of the scans: the name, what it means on hover, a button that plays it at the
+                    // volume set and, while it plays, a word that says so.
                     settings::setting_row(ui, scheme, &name, hint, false, |row| {
-                        let play = label(choices[0]);
-                        let spoken = tf("s_ton_anhoeren_n", &[("0", Arg::from(name.as_str()))]);
-                        let silent = (volume <= 0).then(|| t("s_ton_stumm"));
-                        let button = widgets::Button::new(&play, ButtonKind::Normal, scheme)
-                            .icon("volume-2")
-                            .spoken(&spoken)
-                            .blocked(silent.as_deref());
-                        if row.add(button).clicked() && volume > 0 {
-                            play_sound(cue, volume);
-                            *sound_playing = Some((cue, now + cue.duration().as_secs_f64() + 0.4));
-                            row.ctx().request_repaint();
-                        }
-                        if sounding {
-                            row.label(RichText::new(t("s_ton_spielt")).color(color(scheme.accent)));
-                            row.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-                        }
+                        listen_button(row, scheme, &name, Cue::SCAN[r], *volume, play_sound, sound_playing);
                     });
                 } else if g == 9 {
                     // The window with the scanned material: its place and the search frame on two
@@ -2485,20 +2743,6 @@ impl SamplePage {
                                     format!("{n} s")
                                 });
                             }
-                            // The seconds between "Spielbild holen" and the picture.
-                            6 if !picture_possible => {
-                                let reason = language::t("s_nicht_moegl");
-                                row.label(RichText::new(reason).color(color(scheme.sub)));
-                            }
-                            6 => {
-                                for seconds in versekit_core::game_picture::DELAYS {
-                                    let chosen = scanner.delay == seconds;
-                                    if widgets::radio(row, scheme, chosen, &format!("{seconds} s")).clicked()
-                                    {
-                                        scanner.delay = seconds;
-                                    }
-                                }
-                            }
                             _ => {}
                         });
                     }
@@ -2535,6 +2779,7 @@ impl SamplePage {
                             }
                             2 => {
                                 row.add(widgets::Toggle::new(&mut warnings.health_sound, scheme));
+                                listen_button(row, scheme, &name, Cue::Warning, *volume, play_sound, sound_playing);
                             }
                             // The helmet reminder: on, after how many seconds, with a sound.
                             3 => {
@@ -2547,6 +2792,7 @@ impl SamplePage {
                             }
                             _ => {
                                 row.add(widgets::Toggle::new(&mut helmet.sound, scheme));
+                                listen_button(row, scheme, &name, Cue::Warning, *volume, play_sound, sound_playing);
                             }
                         }
                     });
@@ -2602,7 +2848,7 @@ impl SamplePage {
                     settings::setting_row(ui, scheme, &name, hint, false, |row| {
                         row.add(widgets::Toggle::new(switch, scheme));
                     });
-                } else if r == 0 {
+                } else if (g, r) == (1, 0) {
                     // The place: its name as the small heading (a row without a control is one), under
                     // it the field of the four corners with free movement in the middle row and the bar
                     // beside it.
@@ -2621,10 +2867,31 @@ impl SamplePage {
                         }
                     });
                 }
-            },
-        );
+            }
+        });
         if shortcut_copied {
             self.copied_at = Some(page.input(|i| i.time));
+        }
+        self.after_general_rows(page, clock_changed, play_head_changed, interval_changed, streamer_changed);
+        if let Some(wanted) = autostart_wanted {
+            let said = self.change_autostart(wanted);
+            self.pin_notice = Some((page.input(|i| i.time), said));
+        }
+        if let Some(wish) = uex_wish {
+            let real = self.store.as_ref().filter(|_| real).map(|s| &s.paths);
+            self.uex_token.apply(wish, real, page.ctx());
+        }
+        if let Some(wish) = desktop_wish {
+            let host = self.store.as_ref().map(|s| &s.paths.host);
+            if let Some(said) = self.desktop.apply(wish, host) {
+                self.pin_notice = Some((page.input(|i| i.time), said));
+            }
+        }
+        // The switch of MangoHud says what it does at the next start.
+        if let Some(on) = mango_said {
+            let word = t(if on { "e_an" } else { "e_aus" });
+            let said = tf("s_mango_sagen", &[("0", Arg::from(word.as_str()))]);
+            self.pin_notice = Some((page.input(|i| i.time), said));
         }
         // The hotkey of the picture as the hint under its button in the signature window names it, while it is on
         // and can be had; on both pages, as either can change it.
@@ -2769,21 +3036,116 @@ impl SamplePage {
             self.place_reset_at = Some(page.ctx().input(|i| i.time));
             self.place_reset_waits = waits_hidden;
         }
-        to_keys
+    }
+
+    /// What follows a change of the rows of the page General once the page is drawn: the clock, the play time in the
+    /// head, the notice of the interval and the streamer mode take effect at once.
+    fn after_general_rows(&mut self, page: &egui::Ui, clock: bool, play_head: bool, interval: bool, streamer: bool) {
+        if clock {
+            versekit_core::formats::set_clock_24(self.clock_24);
+            page.ctx().request_repaint();
+        }
+        if play_head && let Some(store) = &self.store {
+            store.paths.set_setting(versekit_core::overview::PLAYTIME_HEAD_SETTING, Value::Bool(self.play_head));
+        }
+        // Written with the other settings at the end of the frame.
+        if interval {
+            let said = tf("s_takt_sagen", &[("0", Arg::from(self.check_interval))]);
+            self.pin_notice = Some((page.input(|i| i.time), said));
+        }
+        if streamer && let Some(store) = &self.store {
+            self.apply_streamer(&store.paths);
+        } else if streamer {
+            versekit_core::streamer::set_active(self.streamer);
+        }
+    }
+
+    /// The bar that asks for a restart after the switch of the graphics card changed, at the top of the page that has
+    /// the switch.
+    fn gpu_restart_bar(&mut self, page: &mut egui::Ui, scheme: &Scheme) {
+        if self.gpu == self.gpu_started || self.restart_later {
+            return;
+        }
+        let message = tf("s_ul_neustart_noetig", &[("name", Arg::from(label("s_ei_gpu")))]);
+        let (restart_word, later_word) = (t("s_ub_neustart"), t("hf_update_spaeter"));
+        let texts = settings::UpdateTexts {
+            message: &message,
+            update: &restart_word,
+            news: &later_word,
+            update_blocked: None,
+            urgent: false,
+        };
+        match settings::restart_bar(page, scheme, &texts) {
+            Some(settings::UpdateChoice::Update) => {
+                if self.real() {
+                    // The window starts again and closes; a refused start is said and the bar stays.
+                    if self.restart_now(page.ctx()) {
+                        self.gpu_started = self.gpu;
+                    }
+                } else {
+                    self.gpu_started = self.gpu;
+                    let now = page.input(|i| i.time);
+                    self.pin_notice = Some((now, t("s_pf_startet_neu")));
+                }
+            }
+            Some(settings::UpdateChoice::News) => self.restart_later = true,
+            None => {}
+        }
+        page.add_space(GAP);
     }
 
     /// The row of tabs of a page that has views: the blueprint list (list, progress), the crafting page
-    /// (crafting, what to farm), the mining page (mining, refineries) and the overview (cards, customize). Other pages
-    /// have none.
+    /// (crafting, what to farm), the mining page (mining, refineries), the trade page (goods, trips) and the overview
+    /// (cards, customize). Other pages have none.
     fn page_tabs(&mut self, ui: &mut egui::Ui, scheme: &Scheme) {
         if self.page == "hf_liste" {
             self.list_tabs(ui, scheme);
             return;
         }
+        if let Some((which, tabs)) = tabs_of(&self.page) {
+            // The tabs of a page of the settings; a tab whose parts the modules hide is left out.
+            let shown = self.shown_tabs(which);
+            let names: Vec<String> = shown.iter().map(|tab| t(tabs[*tab].1)).collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let mut index = shown.iter().position(|tab| *tab == self.current_tab(which)).unwrap_or(0);
+            if widgets::tab_bar(ui, scheme, &names, &mut index) {
+                self.tab_of[which] = shown[index];
+            }
+            ui.add_space(GAP);
+            return;
+        }
+        if self.page == STATS_PAGE {
+            let names: Vec<String> = STATS_TABS.iter().map(|(_, name)| t(name)).collect();
+            let shown: Vec<&str> = names.iter().map(String::as_str).collect();
+            widgets::tab_bar(ui, scheme, &shown, &mut self.stats_tab);
+            ui.add_space(GAP);
+            return;
+        }
+        // The pages whose cards stand on tabs of their own.
+        match self.page.as_str() {
+            "hf_spiel" if self.real() => {
+                inner_tabs(ui, scheme, &game_texts_page::Tab::ALL, &mut self.game_texts.tab);
+                return;
+            }
+            "hf_patchaenderungen" => {
+                inner_tabs(ui, scheme, &crate::patch_changes_page::Tab::ALL, &mut self.patch_changes.tab);
+                return;
+            }
+            "hf_danke" => {
+                inner_tabs(ui, scheme, &thanks_page::Tab::ALL, &mut self.thanks.tab);
+                return;
+            }
+            "hf_contested" => {
+                inner_tabs(ui, scheme, &contested_page::Tab::ALL, &mut self.contested.tab);
+                return;
+            }
+            _ => {}
+        }
         let (words, chosen) = match self.page.as_str() {
             "hf_liste" => (["hf_liste", "hf_fortschritt"], &mut self.list_progress),
             "hf_herstellung" => (["hf_herstellung", "hf_farmliste"], &mut self.craft_farm),
             "hf_bergbau" => (["hf_bergbau", "hf_raffinerien"], &mut self.mining_refineries),
+            "hf_verkauf" => (TRADE_TABS, &mut self.trade_trips),
             "" => (["hf_uebersicht", "s_ub_reiter_anpassen"], &mut self.overview_customize),
             _ => return,
         };
@@ -2793,6 +3155,26 @@ impl SamplePage {
             *chosen = index == 1;
         }
         ui.add_space(GAP);
+    }
+
+    /// The tabs of the page `which` of [`TABBED_PAGES`] that show: those with a part the modules do not hide.
+    fn shown_tabs(&self, which: usize) -> Vec<usize> {
+        let tabs = TABBED_PAGES[which].2;
+        (0..tabs.len()).filter(|tab| tabs[*tab].2.iter().any(|part| !self.page_hidden(part))).collect()
+    }
+
+    /// The tab the page `which` of [`TABBED_PAGES`] shows: the one chosen, or the first that shows when that one is
+    /// hidden.
+    fn current_tab(&self, which: usize) -> usize {
+        let shown = self.shown_tabs(which);
+        if shown.contains(&self.tab_of[which]) { self.tab_of[which] } else { shown.first().copied().unwrap_or(0) }
+    }
+
+    /// Opens the tab that shows the part `part`, when it is a part of a page with tabs.
+    pub(super) fn open_tab_of(&mut self, part: &str) {
+        if let Some((which, tab)) = tab_of_part(part) {
+            self.tab_of[which] = tab;
+        }
     }
 
     /// The tab "Anpassen" of the overview: the settings of the dashboard while the telemetry comes, then the hidden
@@ -2848,6 +3230,39 @@ impl SamplePage {
         ("hf_handlesuche".to_string(), group_of("hf_handlesuche").unwrap_or(""))
     }
 
+    /// A hit of the menu filter on `page` that has tabs: the tab that shows the text `found` comes up. A text no tab
+    /// names leaves the tab as it is.
+    fn show_tab_holding(&mut self, page: &str, found: &str) {
+        match page {
+            STATS_PAGE => {
+                if let Some(tab) = stats_tab_showing(found) {
+                    self.stats_tab = tab;
+                }
+            }
+            "hf_spiel" => {
+                if let Some(tab) = game_texts_page::Tab::showing(found) {
+                    self.game_texts.tab = tab;
+                }
+            }
+            "hf_patchaenderungen" => {
+                if let Some(tab) = crate::patch_changes_page::Tab::showing(found) {
+                    self.patch_changes.tab = tab;
+                }
+            }
+            "hf_danke" => {
+                if let Some(tab) = thanks_page::Tab::showing(found) {
+                    self.thanks.tab = tab;
+                }
+            }
+            "hf_contested" => {
+                if let Some(tab) = contested_page::Tab::showing(found) {
+                    self.contested.tab = tab;
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Which pages show their second view.
     fn views(&self) -> Views {
         Views {
@@ -2855,6 +3270,8 @@ impl SamplePage {
             craft_farm: self.craft_farm,
             mining_refineries: self.mining_refineries,
             mining_signature: self.mining.shows_signature,
+            stats_tab: self.stats_tab,
+            trade_trips: self.trade_trips,
         }
     }
 
@@ -3258,6 +3675,8 @@ impl SamplePage {
         page.selling = selling_page::SellingState::with_files(&paths);
         page.routes = routes_page::RoutesState::with_files(&paths);
         page.shops = shops_page::ShopsState::with_files(&paths);
+        // The states of the pages are new: the tabs they were left in come back.
+        page.load_page_tabs(&paths);
         page.connect_system(&paths);
         page.connect_orgs(&paths);
         page.streamdeck = streamdeck_page_state(&paths);
@@ -3332,6 +3751,21 @@ impl SamplePage {
             return;
         }
         versekit_core::usage::spawn_ping(store.paths.working_copy(), std::sync::Arc::clone(usage));
+    }
+
+    /// Makes the counting of this window the one of its process (`usage::register`): what this process recognises
+    /// (a refinery screen read by the button, a translation placed) is counted into it. Only for the player's own
+    /// data, as the report.
+    pub fn count_usage_here(&self) {
+        if let Some(usage) = &self.usage {
+            versekit_core::usage::register(usage);
+        }
+    }
+
+    /// The window comes back after its closing only took it out of sight, or stays open after all: the next frame
+    /// counts a new opening (`page_usage.window_opened`), since the closing ended the counted one.
+    pub fn count_window_again(&mut self) {
+        self.usage_started = false;
     }
 
     /// The window counts its opening and the page it starts with (`page_usage.window_opened`).
@@ -3513,6 +3947,15 @@ impl SamplePage {
         }
     }
 
+    /// The tabs the statistics and the pages whose cards stand on tabs were left in.
+    fn load_page_tabs(&mut self, paths: &Paths) {
+        self.stats_tab = paths.setting(STATS_VIEW_SETTING).and_then(|word| stats_tab_of_word(&word)).unwrap_or(0);
+        self.game_texts.tab = kept_tab(paths, GAME_VIEW_SETTING, &game_texts_page::Tab::ALL);
+        self.patch_changes.tab = kept_tab(paths, PATCH_VIEW_SETTING, &crate::patch_changes_page::Tab::ALL);
+        self.thanks.tab = kept_tab(paths, THANKS_VIEW_SETTING, &thanks_page::Tab::ALL);
+        self.contested.tab = kept_tab(paths, CONTESTED_VIEW_SETTING, &contested_page::Tab::ALL);
+    }
+
     fn load_settings(&mut self, paths: &Paths) {
         self.module_hidden = versekit_core::modules::hidden_pages(paths);
         let data = paths.settings();
@@ -3685,7 +4128,13 @@ impl SamplePage {
         self.list_progress = paths.setting(LIST_VIEW_SETTING).as_deref() == Some(PROGRESS_VIEW);
         self.craft_farm = paths.setting(CRAFT_VIEW_SETTING).as_deref() == Some(FARM_VIEW);
         self.mining_refineries = paths.setting(MINING_VIEW_SETTING).as_deref() == Some(REFINERY_VIEW);
+        for (which, (_, setting, tabs)) in TABBED_PAGES.iter().enumerate() {
+            let stored = paths.setting(setting);
+            self.tab_of[which] = tabs.iter().position(|(word, ..)| stored.as_deref() == Some(*word)).unwrap_or(0);
+        }
+        self.trade_trips = paths.setting(TRADE_VIEW_SETTING).as_deref() == Some(TRIPS_VIEW);
         self.overview_customize = paths.setting(OVERVIEW_VIEW_SETTING).as_deref() == Some(CUSTOMIZE_VIEW);
+        self.load_page_tabs(paths);
         self.window =WindowPlace::from_settings(paths);
         // The game folder as set, or as found; a game folder given from outside wins over the
         // setting. The other channels follow below.
@@ -3770,7 +4219,17 @@ impl SamplePage {
             (LIST_VIEW_SETTING, Value::str(if self.list_progress { PROGRESS_VIEW } else { "liste" })),
             (CRAFT_VIEW_SETTING, Value::str(if self.craft_farm { FARM_VIEW } else { "herstellung" })),
             (MINING_VIEW_SETTING, Value::str(if self.mining_refineries { REFINERY_VIEW } else { "bergbau" })),
+            (TABBED_PAGES[0].1, Value::str(settings_tab_word(0, self.tab_of[0]))),
+            (TABBED_PAGES[1].1, Value::str(settings_tab_word(1, self.tab_of[1]))),
+            (TABBED_PAGES[2].1, Value::str(settings_tab_word(2, self.tab_of[2]))),
+            (TABBED_PAGES[3].1, Value::str(settings_tab_word(3, self.tab_of[3]))),
+            (TRADE_VIEW_SETTING, Value::str(if self.trade_trips { TRIPS_VIEW } else { GOODS_VIEW })),
             (OVERVIEW_VIEW_SETTING, Value::str(if self.overview_customize { CUSTOMIZE_VIEW } else { "uebersicht" })),
+            (STATS_VIEW_SETTING, Value::str(stats_word(self.stats_tab))),
+            (GAME_VIEW_SETTING, Value::str(tab_word(&game_texts_page::Tab::ALL, self.game_texts.tab))),
+            (PATCH_VIEW_SETTING, Value::str(tab_word(&crate::patch_changes_page::Tab::ALL, self.patch_changes.tab))),
+            (THANKS_VIEW_SETTING, Value::str(tab_word(&thanks_page::Tab::ALL, self.thanks.tab))),
+            (CONTESTED_VIEW_SETTING, Value::str(tab_word(&contested_page::Tab::ALL, self.contested.tab))),
             ("spiel_ordner", Value::str(&self.live_folder_saved)),
             (versekit_core::paths::SETTING_CHANNEL_FOLDERS, Value::Object(self.channels_saved.clone())),
         ]);
@@ -4829,6 +5288,8 @@ impl SamplePage {
                                 if let Some((_, setting)) = shown.split_once(" › ") {
                                     let now = nav.input(|i| i.time);
                                     self.highlight = Some((setting.to_string(), now));
+                                    // A hit on a page with tabs opens the tab that shows it.
+                                    self.show_tab_holding(page, setting);
                                     // The pairing settings lie in a fold of the hangar page: it opens.
                                     if page == "hf_hangar" && hangar_page::HangarState::is_pairing_setting(setting) {
                                         self.hangar.point_to_pairing();
@@ -4836,6 +5297,12 @@ impl SamplePage {
                                     // A section of a page found by the filter: the page scrolls to it.
                                     if page == "hf_hangar" && is_section_hit(page, setting) {
                                         self.hangar.show_planned();
+                                    }
+                                    // A hit on a page with tabs opens the tab of the part that has it.
+                                    if tabs_of(page).is_some()
+                                        && let Some(part) = part_of_hit(&filter, group, page, &shown, !real)
+                                    {
+                                        self.open_tab_of(part);
                                     }
                                 }
                                 self.mark_seen(page);
@@ -5062,6 +5529,7 @@ impl SamplePage {
                 && crate::streamdeck_page::missing_bar(&mut page, scheme, &mut self.streamdeck)
             {
                 self.page = versekit_core::streamdeck::PAGE_KEYS.to_string();
+                self.open_tab_of(STREAMDECK_PART);
                 self.usage_route = Some("sprung");
             }
             // The way back after a jump, above the head; gone once another page is open.
@@ -5237,7 +5705,7 @@ impl SamplePage {
                     && let Some(store) = &self.store
                 {
                     if detection_page::missing_row(page, scheme, &mut self.detection, &store.paths) {
-                        jump = Some(("hf_allgemein".to_string(), "hf_gruppe_einst"));
+                        jump = Some(("hf_erkennung".to_string(), "hf_gruppe_einst"));
                     }
                     // Blueprints with no known source come into the list or stay out of it: the list follows at once.
                     detection_page::list_switch(page, scheme, &mut self.detection, &store.paths);
@@ -5258,7 +5726,46 @@ impl SamplePage {
                     self.crafting.set_org_blueprints(blueprints.clone());
                     self.blueprints.set_org_blueprints(blueprints);
                 }
-                match shown_key.as_str() {
+                // A page of parts draws each part as its page did, under its heading (not the first, which is the
+                // page itself); a part the modules hide is left out.
+                let parts: Vec<String> = page_parts(&shown_key).iter().map(|part| part.to_string()).collect();
+                let mut drawn = false;
+                // On a page with tabs only the parts of the tab that is open; a tab of one part needs no heading, the
+                // tab names it.
+                let open = tabs_of(&shown_key).map(|(which, tabs)| tabs[self.current_tab(which)].2);
+                for part in &parts {
+                if open.is_some_and(|open| !open.contains(&part.as_str())) {
+                    continue;
+                }
+                if *part != shown_key && open.is_none_or(|open| open.len() > 1) {
+                    if self.page_hidden(part) {
+                        continue;
+                    }
+                    if drawn {
+                        page.add_space(2.0 * GAP);
+                    }
+                    let heading = t(part);
+                    let shown = widgets::card_title(page, scheme, &heading);
+                    // A jump to the part (its old page, a hit of the menu filter) brings its heading to the top in
+                    // the first frames after it, so the part stands under it, not below the window. (The first frame
+                    // of a page does not know how tall the page is: the scroll area keeps it at the top then.)
+                    if let Some((text, since)) = &self.highlight
+                        && *text == heading
+                    {
+                        let frames = egui::Id::unique(("teil-oben", part.as_str(), since.to_bits()));
+                        let done = page.ctx().data(|d| d.get_temp::<u8>(frames).unwrap_or(0));
+                        if done < 3 {
+                            page.ctx().data_mut(|d| d.insert_temp(frames, done + 1));
+                            // At once, not gliding: the page opens at the part.
+                            let none = egui::style::ScrollAnimation::none();
+                            page.scroll_to_rect_animation(shown.rect, Some(egui::Align::TOP), none);
+                            page.ctx().request_repaint();
+                        }
+                    }
+                    page.add_space(GAP / 2.0);
+                }
+                drawn = true;
+                match part.as_str() {
                     // No catalog on real data: say so, not that the page comes later.
                     "hf_liste" | "hf_fortschritt" if self.real() && self.blueprints_none => {
                         blueprint_list::no_catalog(page, scheme);
@@ -5279,20 +5786,6 @@ impl SamplePage {
                             });
                             page.add_space(GAP);
                             widgets::card(page, scheme, |card| import_page::show(card, scheme, import, &paths.host));
-                            page.add_space(GAP);
-                        }
-                        let mut setup = false;
-                        widgets::card(page, scheme, |card| {
-                            settings::setting_group(card, scheme, &t("s_si_protokolle"));
-                            setup = Self::repeat_setup_line(card, scheme);
-                            if let Some(paths) = paths {
-                                // Right above the reset: reading again adds what is missing, resetting throws away.
-                                crate::collection_tools::show_rescan(card, scheme, tools, paths);
-                                crate::collection_tools::show_reset(card, scheme, tools, paths);
-                            }
-                        });
-                        if setup {
-                            self.open_setup();
                         }
                         if let Some(said) = self.collection_tools.take_notice() {
                             self.pin_fault = said.fault.then(|| said.text.clone());
@@ -5421,7 +5914,7 @@ impl SamplePage {
                                 && real.is_some()
                                 && versekit_core::logsource::foreign_tally(&store.paths).blueprints > 0
                             {
-                                target = "hf_allgemein".to_string();
+                                target = "hf_erkennung".to_string();
                                 self.highlight = Some((t("s_er_acc"), page.input(|i| i.time)));
                             }
                             // Else the blueprint tile with something received this week opens the list at that
@@ -5459,40 +5952,16 @@ impl SamplePage {
                         }
                     }
                     "hf_allgemein" => {
-                        let rows = settings_of("hf_allgemein");
-                        let groups = group_sizes(rows);
                         // A setting that needs a restart: the bar at the top of the page.
-                        if self.gpu != self.gpu_started && !self.restart_later {
-                            let message = tf("s_ul_neustart_noetig", &[("name", Arg::from(label("s_ei_gpu")))]);
-                            let (restart_word, later_word) = (t("s_ub_neustart"), t("hf_update_spaeter"));
-                            let texts = settings::UpdateTexts {
-                                message: &message,
-                                update: &restart_word,
-                                news: &later_word,
-                                update_blocked: None,
-                                urgent: false,
-                            };
-                            match settings::restart_bar(page, scheme, &texts) {
-                                Some(settings::UpdateChoice::Update) => {
-                                    if self.real() {
-                                        // The window starts again and closes; a refused start is said and the bar stays.
-                                        if self.restart_now(page.ctx()) {
-                                            self.gpu_started = self.gpu;
-                                        }
-                                    } else {
-                                        self.gpu_started = self.gpu;
-                                        let now = page.input(|i| i.time);
-                                        self.pin_notice = Some((now, t("s_pf_startet_neu")));
-                                    }
-                                }
-                                Some(settings::UpdateChoice::News) => self.restart_later = true,
-                                None => {}
-                            }
-                            page.add_space(GAP);
-                        }
-                        let real = self.real();
+                        self.gpu_restart_bar(page, scheme);
+                        self.settings_cards(page, scheme, "hf_allgemein", settings_of("hf_allgemein"));
+                    }
+                    "hf_toene" | "hf_overlay" | SHOWING_PART | INFO_BAR_PART | "hf_spieldaten" => {
+                        self.settings_cards(page, scheme, part, settings_of(part));
+                    }
+                    "hf_erkennung" => {
                         // The own account comes first: which logs count decides what the collection holds.
-                        if real && let Some(store) = &self.store {
+                        if self.real() && let Some(store) = &self.store {
                             detection_page::show_account(page, scheme, &mut self.detection, &store.paths);
                             if self.detection.take_all_changed() {
                                 self.blueprints.follow_all_setting(&store.paths, &mut self.blueprint_view);
@@ -5503,256 +5972,23 @@ impl SamplePage {
                             }
                             page.add_space(GAP);
                         }
-                        // MangoHud is set up on this system? Looked up in a thread of its own.
-                        let mango_installed =
-                            self.store.as_ref().is_none_or(|s| self.start_look.poll(&s.paths, false).mangohud);
-                        let mut mango_said: Option<bool> = None;
-                        // The start with the system: does this system have one, and what the entry says now.
-                        let autostart_possible = self.autostart.possible();
-                        let autostart_writable = self.autostart.writable();
-                        let mut autostart_wanted: Option<bool> = None;
-                        let start_choices = self.start_choices();
-                        let autostart_on = &mut self.autostart_on;
-                        let (switches, sounds) = (&mut self.general_switches, &mut self.sounds);
-                        let (english, volume) = (&mut self.general_english, &mut self.volume);
-                        let language_auto = &mut self.language_auto;
-                        let (gpu, later, mangohud) = (&mut self.gpu, &mut self.restart_later, &mut self.mangohud);
-                        let clock_24 = &mut self.clock_24;
-                        let mut clock_changed = false;
-                        let streamer = &mut self.streamer;
-                        let usage_on = &mut self.usage_on;
-                        let main_at_start = &mut self.main_at_start;
-                        let start_page = &mut self.start_page;
-                        let mut streamer_changed = false;
-                        let play_head = &mut self.play_head;
-                        let mut play_head_changed = false;
-                        let check_interval = &mut self.check_interval;
-                        let mut interval_changed = false;
-                        let desktop = &mut self.desktop;
-                        let mut desktop_wish = None;
-                        let uex_row = &mut self.uex_token;
-                        let mut uex_wish = None;
-                        let on_copy =
-                            self.store.as_ref().is_some_and(|s| versekit_core::testmode::on_copy(&s.paths));
-                        settings::settings_page(page, scheme, "allgemein", &group_refs(&groups), &mut |ui, g, r| {
-                            let (name, hint, choices) = rows[g].1[r];
-                            // The same row for every system: its name says Windows or the login.
-                            let name =
-                                label(if name == "autostart_win" && !cfg!(windows) { "autostart_linux" } else { name });
-                            // Without an icon next to the clock (off Windows) closing ends the window: the hint says so.
-                            let hint = match hint {
-                                "s_tray_h" if !cfg!(windows) => "s_tray_h_ohne",
-                                // The message of the system is a Windows message on Windows, a desktop one elsewhere.
-                                "s_systemmeldung_h" if !cfg!(windows) => "s_systemmeldung_h_linux",
-                                other => other,
-                            };
-                            let hint = label(hint);
-                            let choices: Vec<String> = choices.iter().map(|c| label(c)).collect();
-                            settings::setting_row(ui, scheme, &name, &hint, false, |row| {
-                                match (g, r) {
-                                    // Icon next to the clock, message of the system, menu entry: by system.
-                                    (0, r) if r >= desktop_rows::FIRST_ROW => {
-                                        if let Some(wish) = desktop.control(row, scheme, r - desktop_rows::FIRST_ROW) {
-                                            desktop_wish = Some(wish);
-                                        }
-                                    }
-                                    // The bridge to scmdb.net, in the group of what leaves the computer.
-                                    (3, 2) => {
-                                        if let Some(wish) = desktop.control(row, scheme, desktop_rows::SCMDB_ROW) {
-                                            desktop_wish = Some(wish);
-                                        }
-                                    }
-                                    // The start with the system is the entry itself, written at once.
-                                    (0, 0) if real && !autostart_possible => {
-                                        row.label(RichText::new(language::t("s_nicht_moegl")).color(color(scheme.sub)));
-                                    }
-                                    // The test build shows the entry of the installed program and says why it
-                                    // leaves it alone.
-                                    (0, 0) if real && !autostart_writable => {
-                                        row.label(
-                                            RichText::new(autostart_shown(*autostart_on)).color(color(scheme.sub)),
-                                        );
-                                    }
-                                    (0, 0) if real => {
-                                        if row.add(widgets::Toggle::new(autostart_on, scheme)).changed() {
-                                            autostart_wanted = Some(*autostart_on);
-                                        }
-                                    }
-                                    // The clock of every time of day: at once, in the whole program.
-                                    (1, 1) => {
-                                        if row.add(widgets::Toggle::new(clock_24, scheme)).changed() {
-                                            clock_changed = true;
-                                        }
-                                    }
-                                    // MangoHud starts the game with an overlay: only where the game is started that way.
-                                    (4, 0) if real && !cfg!(target_os = "linux") => {
-                                        row.label(RichText::new(choices[0].as_str()).color(color(scheme.sub)));
-                                    }
-                                    // A start by hand opens this window: stored at the end of the frame.
-                                    (0, 1) => {
-                                        row.add(widgets::Toggle::new(main_at_start, scheme));
-                                    }
-                                    // The page the window starts with: the overview or any page of the menu.
-                                    (0, 2) => {
-                                        let shown = start_choices
-                                            .iter()
-                                            .find(|(key, _)| key == start_page)
-                                            .map_or_else(|| start_choices[0].1.clone(), |(_, word)| word.clone());
-                                        settings::choice_box(row, "startseite", &name, &shown, |list| {
-                                            for (key, word) in &start_choices {
-                                                if list.selectable_label(key == start_page, word).clicked() {
-                                                    key.clone_into(start_page);
-                                                }
-                                            }
-                                        });
-                                    }
-                                    (0, 3) => {
-                                        if row.add(widgets::Toggle::new(gpu, scheme)).changed() {
-                                            *later = false;
-                                        }
-                                    }
-                                    // Not on this system: the reason instead of the switch.
-                                    (4, 0) if cfg!(windows) => {
-                                        row.label(RichText::new(choices[0].as_str()).color(color(scheme.sub)));
-                                    }
-                                    // Linux, real data, MangoHud not set up: the reason, a stored switch would do nothing.
-                                    (4, 0) if real && !mango_installed => {
-                                        row.label(RichText::new(language::t("s_mango_fehlt")).color(color(scheme.sub)));
-                                    }
-                                    (4, 0) => {
-                                        if row.add(widgets::Toggle::new(mangohud, scheme)).changed() {
-                                            mango_said = Some(*mangohud);
-                                        }
-                                    }
-                                    // Seconds between two looks at Game.log; the watcher reads it before each look.
-                                    (4, 1) => {
-                                        let unit = choices[0].trim();
-                                        if widgets::number_field(row, scheme, "pruefintervall", check_interval, 1..=60, unit)
-                                        {
-                                            interval_changed = true;
-                                        }
-                                    }
-                                    // The play time in the head bar, at once.
-                                    (1, 2) => {
-                                        if row.add(widgets::Toggle::new(play_head, scheme)).changed() {
-                                            play_head_changed = true;
-                                        }
-                                    }
-                                    (1, 0) => {
-                                        // The choice takes effect at once (the hint says so): the texts switch.
-                                        let before = (*english, *language_auto);
-                                        // The two languages with their flags on one line, as in 4.12, the language of the
-                                        // system below them.
-                                        let chosen = !*language_auto;
-                                        let auto_word = language::t("e_sprache_auto");
-                                        row.vertical(|column| {
-                                            column.horizontal(|flags| {
-                                                if widgets::radio_flag(flags, scheme, chosen && !*english, &choices[1], "de")
-                                                    .clicked()
-                                                {
-                                                    *english = false;
-                                                    *language_auto = false;
-                                                }
-                                                if widgets::radio_flag(flags, scheme, chosen && *english, &choices[0], "gb")
-                                                    .clicked()
-                                                {
-                                                    *english = true;
-                                                    *language_auto = false;
-                                                }
-                                            });
-                                            if widgets::radio(column, scheme, !chosen, &auto_word).clicked() {
-                                                *language_auto = true;
-                                            }
-                                        });
-                                        if (*english, *language_auto) != before {
-                                            let choice = match (*language_auto, *english) {
-                                                (true, _) => language::Choice::Auto,
-                                                (false, true) => language::Choice::En,
-                                                (false, false) => language::Choice::De,
-                                            };
-                                            language::set_language(choice);
-                                            // Following the system, the texts are in its language.
-                                            if *language_auto {
-                                                *english = language::current() == language::Lang::En;
-                                            }
-                                            row.ctx().request_repaint();
-                                        }
-                                    }
-                                    (2, 2) => {
-                                        settings::slider_with_value(row, scheme, &name, volume, (0, 100), false, |n| {
-                                            format!("{n} %")
-                                        });
-                                    }
-                                    (2, k) => {
-                                        row.add(widgets::Toggle::new(&mut sounds[k], scheme));
-                                    }
-                                    // The player's own UEX token: field, buttons and how it stands.
-                                    (5, 0) => {
-                                        uex_wish = uex_row.control(row, scheme, on_copy);
-                                    }
-                                    // Errors are always written down: no switch, only the line that says so.
-                                    (3, 0) => {}
-                                    // The daily usage report: stored at the end of the frame with the other settings.
-                                    (3, 3) => {
-                                        row.add(widgets::Toggle::new(usage_on, scheme));
-                                    }
-                                    // Streamer mode: takes effect at once, in the whole program.
-                                    (3, 1) => {
-                                        if row.add(widgets::Toggle::new(streamer, scheme)).changed() {
-                                            streamer_changed = true;
-                                        }
-                                    }
-                                    (g, r) => {
-                                        // Start with the system: 0, the 24-hour clock: 2.
-                                        let k = match g {
-                                            0 => r,
-                                            1 => 2,
-                                            _ => 3 + r,
-                                        };
-                                        row.add(widgets::Toggle::new(&mut switches[k], scheme));
-                                    }
-                                }
+                        // How often the Game.log is looked at.
+                        self.settings_cards(page, scheme, "erkennung", settings_of("hf_erkennung"));
+                        // Reading the logs again adds what is missing, resetting throws away: right one above the other.
+                        let real = self.real();
+                        let tools = &mut self.collection_tools;
+                        if real && let Some(paths) = self.store.as_ref().map(|store| &store.paths)
+                        {
+                            page.add_space(GAP);
+                            widgets::card(page, scheme, |card| {
+                                settings::setting_group(card, scheme, &t("s_si_protokolle"));
+                                crate::collection_tools::show_rescan(card, scheme, tools, paths);
+                                crate::collection_tools::show_reset(card, scheme, tools, paths);
                             });
-                        });
-                        if clock_changed {
-                            versekit_core::formats::set_clock_24(self.clock_24);
-                            page.ctx().request_repaint();
                         }
-                        if play_head_changed && let Some(store) = &self.store {
-                            store.paths.set_setting(
-                                versekit_core::overview::PLAYTIME_HEAD_SETTING,
-                                Value::Bool(self.play_head),
-                            );
-                        }
-                        // Written with the other settings at the end of the frame.
-                        if interval_changed {
-                            let said = tf("s_takt_sagen", &[("0", Arg::from(self.check_interval))]);
-                            self.pin_notice = Some((page.input(|i| i.time), said));
-                        }
-                        if streamer_changed && let Some(store) = &self.store {
-                            self.apply_streamer(&store.paths);
-                        } else if streamer_changed {
-                            versekit_core::streamer::set_active(self.streamer);
-                        }
-                        if let Some(wanted) = autostart_wanted {
-                            let said = self.change_autostart(wanted);
-                            self.pin_notice = Some((page.input(|i| i.time), said));
-                        }
-                        if let Some(wish) = uex_wish {
-                            let real = self.store.as_ref().filter(|_| real).map(|s| &s.paths);
-                            self.uex_token.apply(wish, real, page.ctx());
-                        }
-                        if let Some(wish) = desktop_wish {
-                            let host = self.store.as_ref().map(|s| &s.paths.host);
-                            if let Some(said) = self.desktop.apply(wish, host) {
-                                self.pin_notice = Some((page.input(|i| i.time), said));
-                            }
-                        }
-                        // The switch of MangoHud says what it does at the next start (4.12).
-                        if let Some(on) = mango_said {
-                            let word = t(if on { "e_an" } else { "e_aus" });
-                            let said = tf("s_mango_sagen", &[("0", Arg::from(word.as_str()))]);
-                            self.pin_notice = Some((page.input(|i| i.time), said));
+                        if let Some(said) = self.collection_tools.take_notice() {
+                            self.pin_fault = said.fault.then(|| said.text.clone());
+                            self.pin_notice = Some((page.input(|i| i.time), said.text));
                         }
                     }
                     "hf_ueber" if self.real() => {
@@ -5862,72 +6098,6 @@ impl SamplePage {
                             });
                         });
                     }
-                    "hf_overlay" => {
-                        if self.overlay_settings(page, scheme, false) {
-                            jump = Some(("hf_streamdeck".to_string(), "hf_gruppe_einst"));
-                        }
-                    }
-                    "hf_darstellung" => {
-                        let rows = settings_of("hf_darstellung");
-                        let mut groups = group_sizes(rows);
-                        // The on-top choice only counts with two areas.
-                        if !self.overview_two {
-                            groups[2].1 = 1;
-                        }
-                        let basetool: Vec<usize> = (0..NAV.len()).collect();
-                        let same = t("s_ei_steht_schon");
-                        let already = (self.group_order == basetool).then_some(same.as_str());
-                        let (order, two, mine_first, size) =
-                            (&mut self.group_order, &mut self.overview_two, &mut self.mine_first, &mut self.size);
-                        settings::settings_page(page, scheme, "darstellung", &group_refs(&groups), &mut |ui, g, r| {
-                            let (name, hint, choices) = rows[g].1[r];
-                            let name = label(name);
-                            let choices: Vec<String> = choices.iter().map(|c| label(c)).collect();
-                            let hint = label(hint);
-                            if (g, r) == (0, 0) {
-                                // The scheme: its name as the small heading over its cards (a row without a control
-                                // is one).
-                                subheading(ui, scheme, &name, &hint);
-                                // A small picture of the window per scheme, in its colors (like 4.12).
-                                // The names in the order of `theme::schemes()` (a test keeps them alike).
-                                if let Some(id) = widgets::scheme_cards(ui, scheme, theme::schemes(), &choices) {
-                                    theme::set_current(id);
-                                }
-                                return;
-                            }
-                            settings::setting_row(ui, scheme, &name, &hint, false, |row| {
-                                match (g, r) {
-                                    // The size: slider in the column of controls, the quick choices below the row.
-                                    (0, _) => size_slider(row, scheme, size),
-                                    (1, _) => {
-                                        let button = widgets::Button::new(&choices[0], ButtonKind::Normal, scheme);
-                                        if row.add(button.blocked(already)).clicked() {
-                                            *order = basetool.clone();
-                                        }
-                                    }
-                                    (2, 0) => {
-                                        if widgets::radio(row, scheme, *two, &choices[0]).clicked() {
-                                            *two = true;
-                                        }
-                                        if widgets::radio(row, scheme, !*two, &choices[1]).clicked() {
-                                            *two = false;
-                                        }
-                                    }
-                                    _ => {
-                                        if widgets::radio(row, scheme, *mine_first, &choices[0]).clicked() {
-                                            *mine_first = true;
-                                        }
-                                        if widgets::radio(row, scheme, !*mine_first, &choices[1]).clicked() {
-                                            *mine_first = false;
-                                        }
-                                    }
-                                }
-                            });
-                            if (g, r) == (0, 1) {
-                                size_presets(ui, scheme, size);
-                            }
-                        });
-                    }
                     "hf_wasistneu" if self.real() => {
                         self.news.show(page, scheme, self.updates.releases());
                     }
@@ -6032,8 +6202,10 @@ impl SamplePage {
                             widgets::status_box(page, scheme, scheme.accent, "circle-check", &infos[0], &infos[1]);
                         }
                         page.add_space(GAP);
-                        // One folder per channel, below the data folder.
-                        let rows = settings_of("hf_ordner");
+                        // One folder per channel, below the data folder; after the states of the channels the start of
+                        // the game with MangoHud (Linux), drawn as a card of rows.
+                        let all = settings_of("hf_ordner");
+                        let (rows, in_game) = all.split_at(all.len().min(ORDNER_OWN_GROUPS));
                         let titles: Vec<String> = rows.iter().map(|(title, _)| label(title)).collect();
                         let mut groups: Vec<(&str, usize)> =
                             titles.iter().zip(rows).map(|(title, (_, group))| (title.as_str(), group.len())).collect();
@@ -6152,6 +6324,10 @@ impl SamplePage {
                         if start_commit {
                             self.commit_start_command(page.input(|i| i.time));
                         }
+                        if !in_game.is_empty() {
+                            page.add_space(GAP);
+                            self.settings_cards(page, scheme, "ordner-spiel", in_game);
+                        }
                     }
                     "hf_grafik" if !self.real() => {
                         let rows = settings_of("hf_grafik");
@@ -6188,11 +6364,6 @@ impl SamplePage {
                                 self.restore_open = true;
                             }
                         });
-                        page.add_space(GAP);
-                        widgets::card(page, scheme, |card| {
-                            settings::setting_group(card, scheme, &t("s_si_protokolle"));
-                            self.repeat_setup_row(card, scheme);
-                        });
                     }
                     "k_basetool_verbindung" if self.connection.wire().is_some() => {
                         basetool_page::show_page(page, scheme, &mut self.connection)
@@ -6207,22 +6378,17 @@ impl SamplePage {
                         widgets::status_box(page, scheme, scheme.yellow, "shield-alert", &infos[0], &infos[1]);
                     }
                     "s_os_seite" => crate::org_connect_page::show_page(page, scheme, &mut self.orgs),
-                    "hf_streamdeck" => {
-                        // The shortcuts on the left, the Stream Deck on the right, each half stacking its own cards;
-                        // a window too narrow for two columns of cards stacks them all, the shortcuts first.
-                        let halves = !self.streamdeck_only && settings::card_columns(page.available_width()) > 1;
-                        if halves {
-                            page.columns_const(|[left, right]: &mut [egui::Ui; 2]| {
-                                self.overlay_settings(left, scheme, true);
-                                crate::streamdeck_page::show_page(right, scheme, &mut self.streamdeck);
-                            });
-                        } else {
-                            if !self.streamdeck_only {
-                                self.overlay_settings(page, scheme, true);
-                            }
-                            crate::streamdeck_page::show_page(page, scheme, &mut self.streamdeck);
-                        }
+                    // The other services: the own token of UEX and the bridge to scmdb.net.
+                    "s_dienste" => self.settings_cards(page, scheme, "dienste", settings_of("s_dienste")),
+                    // The shortcuts, one line each, in one card no wider than their lines need; a window too narrow
+                    // puts the keys under the name.
+                    "hf_tastenkuerzel" => {
+                        page.scope(|column| {
+                            column.set_max_width(column.available_width().min(SHORTCUTS_WIDTH));
+                            self.settings_cards(column, scheme, "hf_tastenkuerzel", settings_of("hf_tastenkuerzel"));
+                        });
                     }
+                    STREAMDECK_PART => crate::streamdeck_page::show_page(page, scheme, &mut self.streamdeck),
                     ORG_STOCK_PAGE => {
                         let link = self.orgs.link();
                         crate::org_data_stock_page::show_page(page, scheme, &mut self.org_lots, &link)
@@ -6260,10 +6426,12 @@ impl SamplePage {
                         }
                     }
                     "hf_spiel" if self.real() => {
-                        if let Some(game_texts_page::Jump::Translation) =
-                            game_texts_page::show_game(page, scheme, &mut self.game_texts)
-                        {
-                            jump = Some(("hf_uebersetzung".to_string(), "hf_gruppe_spiel"));
+                        if let Some(to) = game_texts_page::show_game(page, scheme, &mut self.game_texts) {
+                            let (target, group, card) = game_page_jump(to);
+                            jump = Some((target.to_string(), group));
+                            if let Some(card) = card {
+                                self.highlight = Some((t(card), page.input(|i| i.time)));
+                            }
                         }
                     }
                     "hf_uebersetzung" if self.real() => {
@@ -6406,6 +6574,11 @@ impl SamplePage {
                             mining_page::show_page_with(page, scheme, &mut self.mining, Some(&mut equipment))
                         {
                             self.mining_refineries = true;
+                        }
+                        // Under the signature scanner: where and how its window shows the material.
+                        if self.mining.shows_signature {
+                            page.add_space(GAP);
+                            self.settings_cards(page, scheme, "signatur", SIGNATURE_CARD);
                         }
                     }
                     "hf_raffinerien" => refineries_page::show_page(page, scheme, &mut self.mining),
@@ -6559,6 +6732,7 @@ impl SamplePage {
                         page.label(RichText::new(t("s_mu_seite")).color(color(scheme.sub)));
                     }
                 }
+                }
             });
             if self.page == "hf_achsen"
                 && self.real()
@@ -6584,7 +6758,7 @@ impl SamplePage {
                 self.frame_overflow = self.frame_overflow.max(self.contract_view.row_overflow);
             }
             // The lists of the trade pages sit in scroll areas of their own.
-            match self.page.as_str() {
+            match view_key(&self.page, self.views()) {
                 "hf_verkauf" => self.frame_overflow = self.frame_overflow.max(self.selling.list_overflow()),
                 "hf_routen" if self.real() => {
                     self.frame_overflow = self.frame_overflow.max(self.routes.list_overflow())
@@ -6958,7 +7132,7 @@ const GROUP_SETTINGS: [(&str, &str); 10] = [
 const TOPIC_PAGES: [(&str, &[&str]); 5] = [
     ("texts", &["hf_uebersetzung"]),
     ("catalog", &["hf_liste", "hf_herstellung", CONTRACT_FINDER_PAGE]),
-    ("signatures", &["hf_bergbau", "hf_allgemein"]),
+    ("signatures", &["hf_bergbau", "hf_erkennung"]),
     ("values", &["hf_hangar"]),
     ("controls", &["hf_joysticks"]),
 ];
@@ -6971,7 +7145,7 @@ const ARCHIVE_PAGES: [&str; 8] = [
     "hf_bergbau",
     "hf_uebersetzung",
     "hf_joysticks",
-    "hf_allgemein",
+    "hf_erkennung",
     "hf_hangar",
 ];
 
@@ -6995,8 +7169,9 @@ const NAV: [(&str, &[(&str, &str)]); 10] = [
         "hf_gruppe_handel",
         &[
             ("hf_laeden", "store"),
+            // The trade page: its tabs are the goods (the key of the former "Kaufen & Verkaufen") and the trips (the
+            // former page "Routen", `hf_routen`, now a view of this one).
             ("hf_verkauf", "coins"),
-            ("hf_routen", "route"),
             ("hf_finanzen", "hand-coins"),
             ("hf_bank", "landmark"),
         ],
@@ -7012,28 +7187,18 @@ const NAV: [(&str, &[(&str, &str)]); 10] = [
     ),
     (
         "hf_gruppe_statistik",
-        &[
-            ("hf_st_uebersicht", "chart-no-axes-combined"),
-            ("hf_st_schiffe", "plane-takeoff"),
-            ("hf_st_auftraege", "crosshair"),
-            ("hf_st_quantum", "orbit"),
-            ("hf_st_stabil", "activity"),
-            ("hf_st_flugbuch", "plane-landing"),
-        ],
+        // One page with a tab for each of the former pages of the statistics (`STATS_TABS`).
+        &[(STATS_PAGE, "chart-no-axes-combined")],
     ),
     (
         "hf_gruppe_einst",
         &[
             ("hf_allgemein", "settings"),
+            ("hf_toene", "volume-2"),
             ("hf_overlay", "app-window"),
             ("hf_streamdeck", "keyboard"),
-            ("hf_darstellung", "palette"),
-            ("hf_ordner", "folder"),
-            ("hf_module", "puzzle"),
-            ("hf_startprogramme", "circle-play"),
-            ("k_basetool_verbindung", "arrow-left-right"),
-            ("s_os_seite", "share-2"),
-            ("hf_sichern", "archive-restore"),
+            ("hf_spieldaten", "folder"),
+            ("hf_verbindungen", "share-2"),
         ],
     ),
     (
@@ -7067,8 +7232,8 @@ type Row = (&'static str, &'static str, &'static [&'static str]);
 /// The setting groups of a page: (group title, rows).
 type Groups = &'static [(&'static str, &'static [Row])];
 
-/// The twelve shortcuts, one line each: switch, name, modifier keys, key. They stand on the page of keys and Stream Deck
-/// and are drawn by the overlay settings as their group [`SHORTCUT_GROUP`].
+/// The twelve shortcuts, one line each: switch, name, modifier keys, key. They stand on the page Tastenkürzel and are
+/// group 3 of [`OVERLAY_ALL`].
 const SHORTCUT_ROWS: (&str, &[Row]) = (
     "s_ov_gruppe_kuerzel",
     &[
@@ -7087,14 +7252,194 @@ const SHORTCUT_ROWS: (&str, &[Row]) = (
     ],
 );
 
-/// The number of the group of the shortcuts among the groups of the overlay page.
-const SHORTCUT_GROUP: usize = 3;
+/// The settings of the overlay, its shortcuts, sounds and signature window as one table: the numbers of its groups
+/// and rows are the ones [`SamplePage::settings_cards`] draws them by, whichever page shows a row. No page shows the
+/// table as it is.
+const OVERLAY_ALL: Groups = &[
+    // What the overlay shows and how: one line each, the hint on hover.
+    (
+        "s_ov_gruppe_anzeige",
+        &[
+            ("s_ei_ov_spiel", "s_ei_ov_spiel_h", &[]),
+            ("s_ov_ohne_spiel", "s_ov_ohne_spiel_h", &[]),
+            ("s_ei_ov_durch", "s_ei_ov_durch_h", &[]),
+            ("s_ov_durch_auto", "ov_s_durch_auto_h", &[]),
+            ("s_zeilen", "s_ei_ov_zeilen_h", &["s_ei_zeilen_einheit"]),
+            ("e_deckkraft", "ov_s_deck_h", &[]),
+            ("s_ov_groesse", "s_ov_groesse_h", &[]),
+        ],
+    ),
+    (
+        "s_ei_platz",
+        &[
+            (
+                "s_ov_ecke",
+                "s_ei_platz_h",
+                &[
+                    "s_ov_ecke_ol",
+                    "s_ov_ecke_or",
+                    "s_ov_ecke_ul",
+                    "s_ov_ecke_ur",
+                    "s_ov_ecke_frei",
+                    "s_ei_leiste_oben",
+                    "s_ei_leiste_unten",
+                ],
+            ),
+            ("ov_s_mitte", "ov_s_mitte_h_2", &["ov_s_mitte_knopf"]),
+        ],
+    ),
+    // Always or only on news, with the seconds.
+    (
+        "s_ov_gruppe_wann",
+        &[
+            ("s_ov_modus", "ov_s_modus_h", &["s_ov_immer", "s_ov_popup"]),
+            ("s_ov_dauer", "ov_s_dauer_h", &["s_ov_sek_sichtbar"]),
+        ],
+    ),
+    SHORTCUT_ROWS,
+    // The events that open the folded or waiting overlay, one switch each (the order of
+    // `versekit_core::overlay::Event::ALL`).
+    (
+        "s_ov_ereignisse",
+        &[
+            ("s_ov_bei_bauplan", "s_ov_bei_bauplan_h", &[]),
+            ("s_ov_bei_scanner", "s_ov_bei_scanner_h", &[]),
+            ("s_ov_bei_auftrag", "s_ov_bei_auftrag_h", &[]),
+            ("s_ov_bei_raffinerie", "s_ov_bei_raffinerie_h", &[]),
+            ("s_ov_bei_werkbank", "s_ov_bei_werkbank_h", &[]),
+            ("s_ov_bei_katalog", "s_ov_bei_katalog_h", &[]),
+            ("s_ov_bei_warnung", "s_ov_bei_warnung_h", &[]),
+        ],
+    ),
+    // What the open overlay shows besides its rows, one switch each (the order of
+    // `versekit_core::overlay::Section::ALL`).
+    (
+        "s_ov_anzeigen",
+        &[
+            ("s_ov_zeige_server", "s_ov_zeige_server_h", &[]),
+            ("s_ov_zeige_ort", "s_ov_zeige_ort_h", &[]),
+            ("s_ov_zeige_auftraege", "s_ov_zeige_auftraege_h", &[]),
+            ("s_ov_zeige_raffinerie", "s_ov_zeige_raffinerie_h", &[]),
+            ("s_ov_zeige_werkbank", "s_ov_zeige_werkbank_h", &[]),
+            ("s_ov_zeige_update", "s_ov_zeige_update_h", &[]),
+            ("s_ov_zeige_schutzzone", "s_ov_zeige_schutzzone_h", &[]),
+            ("s_ov_zeige_kartellbank", "s_ov_zeige_kartellbank_h", &[]),
+            ("s_ov_zeige_wartezeiten", "s_ov_zeige_wartezeiten_h", &[]),
+            ("s_ov_zeige_kontostand", "s_ov_zeige_kontostand_h", &[]),
+            ("s_ov_zeige_hunger_durst", "s_ov_zeige_hunger_durst_h", &[]),
+            ("s_ov_zeige_gesundheit", "s_ov_zeige_gesundheit_h", &[]),
+            // After the switches: the most contracts for the count in the head of the bar.
+            ("s_ov_auftraege_max", "s_ov_auftraege_max_h", &[]),
+            // Then the tabs of the overlay and the dashboard of the game telemetry.
+            ("s_ov_reiter", "s_ov_reiter_h", &[]),
+            ("s_ov_zeige_dashboard", "s_ov_zeige_dashboard_h", &[]),
+            ("s_ov_dashboard_namen", "s_ov_dashboard_namen_h", &[]),
+            ("s_ov_zeige_kompass", "s_ov_zeige_kompass_h", &[]),
+            // Last: the thresholds of the two warnings and the sound of the health warning.
+            ("s_ov_schwelle_hunger_durst", "s_ov_schwelle_hunger_durst_h", &[]),
+            ("s_ov_schwelle_gesundheit", "s_ov_schwelle_gesundheit_h", &[]),
+            ("s_ov_ton_gesundheit", "s_ov_ton_gesundheit_h", &["s_ton_anhoeren"]),
+            // The helmet reminder from the Game.log.
+            ("s_ov_helm", "s_ov_helm_h", &[]),
+            ("s_ov_helm_nach", "s_ov_helm_nach_h", &[]),
+            ("s_ov_helm_ton", "s_ov_helm_ton_h", &["s_ton_anhoeren"]),
+        ],
+    ),
+    // The info bar: a small window of its own over the game, with what it shows (the frame rates too).
+    (
+        "s_ov_infoleiste_titel",
+        &[
+            ("s_ov_infoleiste", "s_ov_infoleiste_h", &[]),
+            ("s_ov_infoleiste_ohne_spiel", "s_ov_infoleiste_ohne_spiel_h", &[]),
+            (
+                "s_ov_infoleiste_ecke",
+                "s_ov_infoleiste_ecke_h",
+                &["s_ov_infoleiste_links", "s_ov_infoleiste_mitte", "s_ov_infoleiste_rechts"],
+            ),
+            ("s_ov_infoleiste_groesse", "s_ov_infoleiste_groesse_h", &[]),
+            ("s_ov_fps", "s_ov_fps_h", &[]),
+            ("s_ov_server_fps", "s_ov_server_fps_h", &[]),
+            ("s_ov_spieler", "s_ov_spieler_h", &[]),
+        ],
+    ),
+    // The settings of the handle search stand on its page (`handle_page`): no row here.
+    ("s_hqs_einstellungen", &[]),
+    // The sounds of the scans by hotkey, one row each with a button that plays it (the order of
+    // `versekit_core::sound::Cue::SCAN`; the warning plays at the rows of the warnings).
+    (
+        "s_ton_scans",
+        &[
+            ("s_ton_taste", "s_ton_taste_h", &["s_ton_anhoeren"]),
+            ("s_ton_erfasst", "s_ton_erfasst_h", &["s_ton_anhoeren"]),
+            ("s_ton_schon", "s_ton_schon_h", &["s_ton_anhoeren"]),
+            ("s_ton_frage", "s_ton_frage_h", &["s_ton_anhoeren"]),
+            ("s_ton_nichts", "s_ton_nichts_h", &["s_ton_anhoeren"]),
+            ("s_ton_lager_eigen", "s_ton_lager_eigen_h", &["s_ton_anhoeren"]),
+            ("s_ton_lager_einheit", "s_ton_lager_einheit_h", &["s_ton_anhoeren"]),
+            ("s_ton_gezaehlt", "s_ton_gezaehlt_h", &["s_ton_anhoeren"]),
+        ],
+    ),
+    SIGNATURE_CARD[0],
+];
+
+/// The window of the signature scanner, a card on the mining page under the scanner (group 9 of [`OVERLAY_ALL`]).
+const SIGNATURE_CARD: Groups = &[(
+    "s_sg_titel",
+    &[
+        ("s_sg_lage", "s_sg_lage_h", &["s_sg_lage_mitte"]),
+        ("s_sg_groesse", "s_sg_groesse_h", &[]),
+        ("s_sg_zeile", "s_sg_zeile_h", &[]),
+        ("s_sg_rahmen", "s_sg_rahmen_h", &["s_sg_rahmen_weg"]),
+        // From here on rows of their own after the frame (row 3 is drawn inside the model).
+        ("s_sg_ort", "s_sg_ort_h", &["s_sg_ort_signatur", "s_sg_ort_leiste"]),
+        ("s_sg_nachlauf", "s_sg_nachlauf_h", &[]),
+    ],
+)];
+
+/// The rows of the page Darstellung as one table: the numbers of its groups and rows are the ones
+/// [`SamplePage::settings_cards`] draws them by.
+const LOOK_ALL: Groups = &[
+    (
+        "s_ei_aussehen",
+        &[
+            (
+                "s_da_schema",
+                "s_ei_sofort_h",
+                &["s_da_original", "s_da_krt", "s_da_eis", "s_da_nebel", "s_da_glut", "s_da_kontrast"],
+            ),
+            ("s_ei_groesse", "s_ei_groesse_h", &SIZE_LABELS),
+        ],
+    ),
+    ("s_ei_seitenleiste", &[("s_ei_reihenfolge", "s_ei_reihenfolge_h", &["s_ei_wie_basetool"])]),
+    (
+        "hf_uebersicht",
+        &[
+            ("s_ei_aufbau", "s_ei_aufbau_h", &["s_ei_zwei", "s_ei_ein"]),
+            ("s_ei_oben", "", &["k_bereich_deine", "k_bereich_blick"]),
+        ],
+    ),
+];
+
+/// The groups of the page Installation & Pfade it draws itself; the ones after them are cards of rows.
+const ORDNER_OWN_GROUPS: usize = 4;
 
 /// The settings of the pages: (page, groups). The pages draw their rows
 /// from here and the menu filter searches the same table, so whatever a
 /// page shows can be found.
-const PAGE_SETTINGS: [(&str, Groups); 8] = [
-    ("hf_streamdeck", &[SHORTCUT_ROWS]),
+const PAGE_SETTINGS: [(&str, Groups); 13] = [
+    ("hf_allgemein", GENERAL_PAGE),
+    ("hf_toene", SOUNDS_PAGE),
+    // The page Overlay in its three tabs.
+    ("hf_overlay", OVERLAY_PAGE),
+    (SHOWING_PART, OVERLAY_SHOWING),
+    (INFO_BAR_PART, OVERLAY_INFO_BAR),
+    ("hf_tastenkuerzel", &[SHORTCUT_ROWS]),
+    // The first part of the page Spiel & Daten: the game telemetry.
+    ("hf_spieldaten", &[("tm_titel", &[("s_sp_telemetrie", "s_sp_telemetrie_h", &[])])]),
+    // How often the Game.log is looked at; the accounts and the logs are drawn by their modules.
+    ("hf_erkennung", &[("s_er_gamelog", GENERAL_IN_GAME.split_at(1).1)]),
+    // The own token of UEX and the bridge to scmdb.net: the tab Dienste of the page Verbindungen.
+    ("s_dienste", &[("s_dienste", &[GENERAL_UEX[0], ("s_scmdb", "s_scmdb_h", &[])])]),
     (
         "k_basetool_verbindung",
         &[
@@ -7119,175 +7464,6 @@ const PAGE_SETTINGS: [(&str, Groups); 8] = [
                     ("s_btv_staffellager_buchen", "", &[]),
                     ("s_btv_raffinerie", "", &[]),
                     ("s_btv_bank", "", &[]),
-                ],
-            ),
-        ],
-    ),
-    ("hf_allgemein", GENERAL),
-    (
-        "hf_overlay",
-        &[
-            // What the overlay shows and how: one line each, the hint on hover.
-            (
-                "s_ov_gruppe_anzeige",
-                &[
-                    ("s_ei_ov_spiel", "s_ei_ov_spiel_h", &[]),
-                    ("s_ov_ohne_spiel", "s_ov_ohne_spiel_h", &[]),
-                    ("s_ei_ov_durch", "s_ei_ov_durch_h", &[]),
-                    ("s_ov_durch_auto", "ov_s_durch_auto_h", &[]),
-                    ("s_zeilen", "s_ei_ov_zeilen_h", &["s_ei_zeilen_einheit"]),
-                    ("e_deckkraft", "ov_s_deck_h", &[]),
-                    ("s_ov_groesse", "s_ov_groesse_h", &[]),
-                ],
-            ),
-            (
-                "s_ei_platz",
-                &[
-                    (
-                        "s_ov_ecke",
-                        "s_ei_platz_h",
-                        &[
-                            "s_ov_ecke_ol",
-                            "s_ov_ecke_or",
-                            "s_ov_ecke_ul",
-                            "s_ov_ecke_ur",
-                            "s_ov_ecke_frei",
-                            "s_ei_leiste_oben",
-                            "s_ei_leiste_unten",
-                        ],
-                    ),
-                    ("ov_s_mitte", "ov_s_mitte_h_2", &["ov_s_mitte_knopf"]),
-                ],
-            ),
-            // Always or only on news, with the seconds, in one line (the seconds row is drawn in it).
-            (
-                "s_ov_gruppe_wann",
-                &[
-                    ("s_ov_modus", "ov_s_modus_h", &["s_ov_immer", "s_ov_popup"]),
-                    ("s_ov_dauer", "ov_s_dauer_h", &["s_ov_sek_sichtbar"]),
-                ],
-            ),
-            // The shortcuts stand on the page of keys and Stream Deck: one row that leads there.
-            ("s_ov_gruppe_kuerzel", &[("s_ov_kuerzel_wo", "s_ov_kuerzel_wo_h", &[])]),
-            // The events that open the folded or waiting overlay, one switch each (the order of
-            // `versekit_core::overlay::Event::ALL`).
-            (
-                "s_ov_ereignisse",
-                &[
-                    ("s_ov_bei_bauplan", "s_ov_bei_bauplan_h", &[]),
-                    ("s_ov_bei_scanner", "s_ov_bei_scanner_h", &[]),
-                    ("s_ov_bei_auftrag", "s_ov_bei_auftrag_h", &[]),
-                    ("s_ov_bei_raffinerie", "s_ov_bei_raffinerie_h", &[]),
-                    ("s_ov_bei_werkbank", "s_ov_bei_werkbank_h", &[]),
-                    ("s_ov_bei_katalog", "s_ov_bei_katalog_h", &[]),
-                    ("s_ov_bei_warnung", "s_ov_bei_warnung_h", &[]),
-                ],
-            ),
-            // What the open overlay shows besides its rows, one switch each (the order of
-            // `versekit_core::overlay::Section::ALL`).
-            (
-                "s_ov_anzeigen",
-                &[
-                    ("s_ov_zeige_server", "s_ov_zeige_server_h", &[]),
-                    ("s_ov_zeige_ort", "s_ov_zeige_ort_h", &[]),
-                    ("s_ov_zeige_auftraege", "s_ov_zeige_auftraege_h", &[]),
-                    ("s_ov_zeige_raffinerie", "s_ov_zeige_raffinerie_h", &[]),
-                    ("s_ov_zeige_werkbank", "s_ov_zeige_werkbank_h", &[]),
-                    ("s_ov_zeige_update", "s_ov_zeige_update_h", &[]),
-                    ("s_ov_zeige_schutzzone", "s_ov_zeige_schutzzone_h", &[]),
-                    ("s_ov_zeige_kartellbank", "s_ov_zeige_kartellbank_h", &[]),
-                    ("s_ov_zeige_wartezeiten", "s_ov_zeige_wartezeiten_h", &[]),
-                    ("s_ov_zeige_kontostand", "s_ov_zeige_kontostand_h", &[]),
-                    ("s_ov_zeige_hunger_durst", "s_ov_zeige_hunger_durst_h", &[]),
-                    ("s_ov_zeige_gesundheit", "s_ov_zeige_gesundheit_h", &[]),
-                    // After the switches: the most contracts for the count in the head of the bar.
-                    ("s_ov_auftraege_max", "s_ov_auftraege_max_h", &[]),
-                    // Then the tabs of the overlay and the dashboard of the game telemetry.
-                    ("s_ov_reiter", "s_ov_reiter_h", &[]),
-                    ("s_ov_zeige_dashboard", "s_ov_zeige_dashboard_h", &[]),
-                    ("s_ov_dashboard_namen", "s_ov_dashboard_namen_h", &[]),
-                    ("s_ov_zeige_kompass", "s_ov_zeige_kompass_h", &[]),
-                    // Last: the thresholds of the two warnings and the sound of the health warning.
-                    ("s_ov_schwelle_hunger_durst", "s_ov_schwelle_hunger_durst_h", &[]),
-                    ("s_ov_schwelle_gesundheit", "s_ov_schwelle_gesundheit_h", &[]),
-                    ("s_ov_ton_gesundheit", "s_ov_ton_gesundheit_h", &[]),
-                    // The helmet reminder from the Game.log.
-                    ("s_ov_helm", "s_ov_helm_h", &[]),
-                    ("s_ov_helm_nach", "s_ov_helm_nach_h", &[]),
-                    ("s_ov_helm_ton", "s_ov_helm_ton_h", &[]),
-                ],
-            ),
-            // The info bar: a small window of its own over the game, with what it shows (the frame rates too).
-            (
-                "s_ov_infoleiste_titel",
-                &[
-                    ("s_ov_infoleiste", "s_ov_infoleiste_h", &[]),
-                    ("s_ov_infoleiste_ohne_spiel", "s_ov_infoleiste_ohne_spiel_h", &[]),
-                    (
-                        "s_ov_infoleiste_ecke",
-                        "s_ov_infoleiste_ecke_h",
-                        &["s_ov_infoleiste_links", "s_ov_infoleiste_mitte", "s_ov_infoleiste_rechts"],
-                    ),
-                    ("s_ov_infoleiste_groesse", "s_ov_infoleiste_groesse_h", &[]),
-                    ("s_ov_fps", "s_ov_fps_h", &[]),
-                    ("s_ov_server_fps", "s_ov_server_fps_h", &[]),
-                    ("s_ov_spieler", "s_ov_spieler_h", &[]),
-                ],
-            ),
-            // The settings of the handle search, which shows in the bar: a card of its own.
-            ("s_hqs_einstellungen", &[("s_hqs_einstellungen", "s_hqs_einstellungen_h", &[])]),
-            // The sounds of the scans by hotkey, one row each with a button that plays it (the order of
-            // `versekit_core::sound::Cue::SCAN`).
-            (
-                "s_ei_toene",
-                &[
-                    ("s_ton_taste", "s_ton_taste_h", &["s_ton_anhoeren"]),
-                    ("s_ton_erfasst", "s_ton_erfasst_h", &["s_ton_anhoeren"]),
-                    ("s_ton_schon", "s_ton_schon_h", &["s_ton_anhoeren"]),
-                    ("s_ton_frage", "s_ton_frage_h", &["s_ton_anhoeren"]),
-                    ("s_ton_nichts", "s_ton_nichts_h", &["s_ton_anhoeren"]),
-                    ("s_ton_lager_eigen", "s_ton_lager_eigen_h", &["s_ton_anhoeren"]),
-                    ("s_ton_lager_einheit", "s_ton_lager_einheit_h", &["s_ton_anhoeren"]),
-                    ("s_ton_gezaehlt", "s_ton_gezaehlt_h", &["s_ton_anhoeren"]),
-                    ("s_ton_warnung", "s_ton_warnung_h", &["s_ton_anhoeren"]),
-                ],
-            ),
-            // The window of the signature scanner, the part for mining, after the overlay itself.
-            (
-                "s_sg_titel",
-                &[
-                    ("s_sg_lage", "s_sg_lage_h", &["s_sg_lage_mitte"]),
-                    ("s_sg_groesse", "s_sg_groesse_h", &[]),
-                    ("s_sg_zeile", "s_sg_zeile_h", &[]),
-                    ("s_sg_rahmen", "s_sg_rahmen_h", &["s_sg_rahmen_weg"]),
-                    // From here on rows of their own after the frame (row 3 is drawn inside the model).
-                    ("s_sg_ort", "s_sg_ort_h", &["s_sg_ort_signatur", "s_sg_ort_leiste"]),
-                    ("s_sg_nachlauf", "s_sg_nachlauf_h", &[]),
-                    ("s_sg_bild_wartezeit", "s_sg_bild_wartezeit_h", &[]),
-                ],
-            ),
-        ],
-    ),
-    (
-        "hf_darstellung",
-        &[
-            (
-                "s_ei_aussehen",
-                &[
-                    (
-                        "s_da_schema",
-                        "s_ei_sofort_h",
-                        &["s_da_original", "s_da_krt", "s_da_eis", "s_da_nebel", "s_da_glut", "s_da_kontrast"],
-                    ),
-                    ("s_ei_groesse", "s_ei_groesse_h", &SIZE_LABELS),
-                ],
-            ),
-            ("s_ei_seitenleiste", &[("s_ei_reihenfolge", "s_ei_reihenfolge_h", &["s_ei_wie_basetool"])]),
-            (
-                "hf_uebersicht",
-                &[
-                    ("s_ei_aufbau", "s_ei_aufbau_h", &["s_ei_zwei", "s_ei_ein"]),
-                    ("s_ei_oben", "", &["k_bereich_deine", "k_bereich_blick"]),
                 ],
             ),
         ],
@@ -7323,6 +7499,9 @@ const PAGE_SETTINGS: [(&str, Groups); 8] = [
             ("s_pf_start_gruppe", &[("s_or_start", "s_or_start_h", &["s_or_uebernehmen"])]),
             // The state of each channel found, beside the start of the game.
             ("s_uc_kanaele", &[("s_uc_kanaele", "s_uc_kanaele_h", &[])]),
+            // The game started with MangoHud: only where it is started that way.
+            #[cfg(target_os = "linux")]
+            ("s_ei_im_spiel", GENERAL_IN_GAME.split_at(1).0),
         ],
     ),
     ("hf_grafik", &[("s_ei_bild", &[("s_ei_sichtweite", "s_ei_sichtweite_h", &[])])]),
@@ -7384,8 +7563,42 @@ const HOTKEY_PICKER_WIDTH: f32 = 340.0;
 
 use crate::settings::subheading;
 
-/// A shortcut in one line: its switch (`None`: a grey switch, on when the shortcut is `always` on, else off: it
-/// cannot be had here), its name with the hint on hover behind the symbol `info`, then `keys` while it is on. The
+/// Where the row called `key` stands in `table`: (group, row).
+fn row_place(table: Groups, key: &str) -> Option<(usize, usize)> {
+    table.iter().enumerate().find_map(|(g, (_, rows))| rows.iter().position(|(name, ..)| *name == key).map(|r| (g, r)))
+}
+
+/// The button that plays `cue` at `volume`, named for the sound `name`; while it plays, a word beside it says so.
+/// At a volume of 0 the button says why it does nothing.
+fn listen_button(
+    row: &mut egui::Ui,
+    scheme: &Scheme,
+    name: &str,
+    cue: Cue,
+    volume: i64,
+    play_sound: fn(Cue, i64),
+    sound_playing: &mut Option<(Cue, f64)>,
+) {
+    let now = row.input(|i| i.time);
+    let sounding = sound_playing.is_some_and(|(c, until)| c == cue && now < until);
+    let play = t("s_ton_anhoeren");
+    let spoken = tf("s_ton_anhoeren_n", &[("0", Arg::from(name))]);
+    let silent = (volume <= 0).then(|| t("s_ton_stumm"));
+    let button =
+        widgets::Button::new(&play, ButtonKind::Normal, scheme).icon("volume-2").spoken(&spoken).blocked(silent.as_deref());
+    if row.add(button).clicked() && volume > 0 {
+        play_sound(cue, volume);
+        *sound_playing = Some((cue, now + cue.duration().as_secs_f64() + 0.4));
+        row.ctx().request_repaint();
+    }
+    if sounding {
+        row.label(RichText::new(t("s_ton_spielt")).color(color(scheme.accent)));
+        row.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+}
+
+/// A shortcut in one line: its switch (`None`: no switch when the shortcut is `always` on, else a grey one that is off:
+/// it cannot be had here), its name with the hint on hover behind the symbol `info`, then `keys` while it is on. The
 /// names and the keys stand in line in every row. Framed after a jump from the menu filter to its name or hint.
 fn shortcut_line(
     ui: &mut egui::Ui,
@@ -7410,14 +7623,15 @@ fn shortcut_line(
                     line.add(widgets::Toggle::new(on, scheme));
                     (*on, false)
                 }
+                // Always on: no switch, its room stays empty so the names stand in line.
+                None if always => {
+                    line.add_space(widgets::TOGGLE_SIZE.x + spacing);
+                    (true, false)
+                }
                 None => {
-                    // Grey: an always-on shortcut says on hover why it cannot be switched off.
-                    let mut fixed = always;
-                    let switch = line.add_enabled(false, widgets::Toggle::new(&mut fixed, scheme));
-                    if always {
-                        switch.on_disabled_hover_text(versekit_core::language::t("s_hk_immer_an_h"));
-                    }
-                    (always, !always)
+                    let mut off = false;
+                    line.add_enabled(false, widgets::Toggle::new(&mut off, scheme));
+                    (false, true)
                 }
             };
             // Where it cannot be had, the keys say why.
@@ -7574,15 +7788,237 @@ fn corner_name(place: settings::OverlayPlace) -> &'static str {
 
 /// The settings of a page, empty for a page without any.
 fn settings_of(page: &str) -> Groups {
-    // Where the system has no application menu, the page General has no row for an entry in it; on Windows the row
-    // stays and says that the installer makes the entry.
-    if page == "hf_allgemein" && !versekit_core::desktop_entry::available() && !cfg!(windows) {
-        return GENERAL_WITHOUT_MENU;
+    // The entry in the application menu has a row only where the system has such a menu of its own files (not on
+    // Windows, whose installer makes the entry).
+    if page == "hf_allgemein" && !(versekit_core::desktop_entry::available() && !cfg!(windows)) {
+        return GENERAL_PAGE_WITHOUT_MENU;
     }
     PAGE_SETTINGS.iter().find(|(p, _)| *p == page).map_or(&[], |(_, groups)| *groups)
 }
 
-/// The group "Start" of the page General. From the fourth row on the rows of `desktop_rows`
+/// The page General: the start, the language and what leaves the computer.
+const GENERAL_PAGE: Groups = &[
+    (
+        "s_ei_start",
+        &[
+            ("autostart_win", "s_ei_autostart_h", &[]),
+            ("s_ei_hauptfenster", "s_ei_hauptfenster_h", &[]),
+            ("s_fg_startseite", "s_fg_startseite_h", &[]),
+            ("s_tray", "s_tray_h", &[]),
+            ("s_menue", "s_menue_h", &[]),
+        ],
+    ),
+    ("sprache", GENERAL_LANGUAGE.split_at(2).0),
+    // The look of the window: colors, size, graphics card, the play time in the head, the side bar, the overview.
+    (
+        "hf_darstellung",
+        &[
+            LOOK_ALL[0].1[0],
+            LOOK_ALL[0].1[1],
+            ("s_ei_gpu", "s_ei_gpu_h", &[]),
+            ("s_zeit", "s_zeit_h_2", &[]),
+            LOOK_ALL[1].1[0],
+            LOOK_ALL[2].1[0],
+            LOOK_ALL[2].1[1],
+        ],
+    ),
+    ("s_ei_datenschutz", &[("s_ei_streamer", "s_ei_streamer_h", &[]), ("s_nutzung", "s_nutzung_h", &[])]),
+];
+
+/// [`GENERAL_PAGE`] without the row of the entry in the application menu.
+const GENERAL_PAGE_WITHOUT_MENU: Groups = &[
+    ("s_ei_start", GENERAL_PAGE[0].1.split_at(4).0),
+    GENERAL_PAGE[1],
+    GENERAL_PAGE[2],
+    GENERAL_PAGE[3],
+];
+
+/// The page Töne & Warnungen: one volume, every sound with its switch and a button that plays it, the sounds of the
+/// scans, the warnings of the game values, the helmet reminder, the message of the system.
+const SOUNDS_PAGE: Groups = &[
+    (
+        "s_ei_toene",
+        &[
+            ("s_ei_lautstaerke", "s_ei_lautstaerke_h", &[]),
+            ("s_ei_ton_bp", "s_ei_ton_bp_h", &["s_ton_anhoeren"]),
+            ("s_ei_ton_raff", "s_ei_ton_raff_h", &["s_ton_anhoeren"]),
+            ("s_ov_ton_gesundheit", "s_ov_ton_gesundheit_h", &["s_ton_anhoeren"]),
+            ("s_ov_helm_ton", "s_ov_helm_ton_h", &["s_ton_anhoeren"]),
+        ],
+    ),
+    OVERLAY_ALL[8],
+    (
+        "s_sw_warnungen",
+        &[
+            ("s_ov_zeige_hunger_durst", "s_ov_zeige_hunger_durst_h", &[]),
+            ("s_ov_schwelle_hunger_durst", "s_ov_schwelle_hunger_durst_h", &[]),
+            ("s_ov_zeige_gesundheit", "s_ov_zeige_gesundheit_h", &[]),
+            ("s_ov_schwelle_gesundheit", "s_ov_schwelle_gesundheit_h", &[]),
+        ],
+    ),
+    // The helmet reminder comes from the Game.log, not from the telemetry: a card of its own.
+    ("s_sw_helm", &[("s_ov_helm", "s_ov_helm_h", &[]), ("s_ov_helm_nach", "s_ov_helm_nach_h", &[])]),
+    ("s_ei_meldungen", &[("s_systemmeldung", "s_systemmeldung_h", &[])]),
+];
+
+/// Where a button of the page Spiel leads: (page, group of the menu, text key of the title of the card framed there).
+/// The warnings of the game values are the card Warnungen of the page Töne & Warnungen.
+fn game_page_jump(to: game_texts_page::Jump) -> (&'static str, &'static str, Option<&'static str>) {
+    match to {
+        game_texts_page::Jump::Translation => ("hf_uebersetzung", "hf_gruppe_spiel", None),
+        game_texts_page::Jump::GameValues => ("hf_toene", "hf_gruppe_einst", Some("s_sw_warnungen")),
+    }
+}
+
+/// The card "Wann sichtbar" of the page Overlay: always or on news, then the events that open the folded overlay.
+const OVERLAY_WHEN: (&str, &[Row]) = (
+    "s_ov_gruppe_wann",
+    &[
+        OVERLAY_ALL[2].1[0],
+        OVERLAY_ALL[2].1[1],
+        // The events that open the folded overlay, under their small heading.
+        ("s_ov_ereignisse", "", &[]),
+        ("s_ov_bei_bauplan", "s_ov_bei_bauplan_h", &[]),
+        ("s_ov_bei_scanner", "s_ov_bei_scanner_h", &[]),
+        ("s_ov_bei_auftrag", "s_ov_bei_auftrag_h", &[]),
+        ("s_ov_bei_raffinerie", "s_ov_bei_raffinerie_h", &[]),
+        ("s_ov_bei_werkbank", "s_ov_bei_werkbank_h", &[]),
+        ("s_ov_bei_katalog", "s_ov_bei_katalog_h", &[]),
+        ("s_ov_bei_warnung", "s_ov_bei_warnung_h", &[]),
+    ],
+);
+
+/// The card "Verhalten" of the page Overlay: with the game or without, clicks, place, size, opacity and rows.
+const OVERLAY_BEHAVIOUR: (&str, &[Row]) = (
+    "s_ov_gruppe_verhalten",
+    &[
+        ("s_ov_ohne_spiel", "s_ov_ohne_spiel_h", &[]),
+        ("s_ei_ov_durch", "s_ei_ov_durch_h", &[]),
+        ("s_ov_durch_auto", "ov_s_durch_auto_h", &[]),
+        OVERLAY_ALL[1].1[0],
+        OVERLAY_ALL[1].1[1],
+        ("s_ov_groesse", "s_ov_groesse_h", &[]),
+        ("e_deckkraft", "ov_s_deck_h", &[]),
+        ("s_zeilen", "s_ei_ov_zeilen_h", &["s_ei_zeilen_einheit"]),
+    ],
+);
+
+/// The page Overlay has three tabs ([`TABBED_PAGES`]), in the order they are used: Inhalt (this table: what the open
+/// overlay shows, then the displays of the telemetry), Sichtbarkeit & Verhalten ([`OVERLAY_SHOWING`]) and Info-Leiste
+/// ([`OVERLAY_INFO_BAR`]).
+const OVERLAY_PAGE: Groups = &[
+    (
+        "s_ov_gruppe_inhalt",
+        &[
+            ("s_ov_zeige_server", "s_ov_zeige_server_h", &[]),
+            ("s_ov_zeige_ort", "s_ov_zeige_ort_h", &[]),
+            ("s_ov_zeige_auftraege", "s_ov_zeige_auftraege_h", &[]),
+            ("s_ov_auftraege_max", "s_ov_auftraege_max_h", &[]),
+            ("s_ov_zeige_wartezeiten", "s_ov_zeige_wartezeiten_h", &[]),
+            ("s_ov_zeige_raffinerie", "s_ov_zeige_raffinerie_h", &[]),
+            ("s_ov_zeige_werkbank", "s_ov_zeige_werkbank_h", &[]),
+            ("s_ov_zeige_update", "s_ov_zeige_update_h", &[]),
+            ("s_ov_zeige_schutzzone", "s_ov_zeige_schutzzone_h", &[]),
+            ("s_ov_zeige_kartellbank", "s_ov_zeige_kartellbank_h", &[]),
+            ("s_ov_reiter", "s_ov_reiter_h", &[]),
+        ],
+    ),
+    // The displays of the telemetry: a card of their own, named for where the values come from.
+    (
+        "s_sw_im_overlay",
+        &[
+            ("s_ov_zeige_dashboard", "s_ov_zeige_dashboard_h", &[]),
+            ("s_ov_dashboard_namen", "s_ov_dashboard_namen_h", &[]),
+            ("s_ov_zeige_kompass", "s_ov_zeige_kompass_h", &[]),
+            ("s_ov_zeige_kontostand", "s_ov_zeige_kontostand_h", &[]),
+        ],
+    ),
+];
+
+/// The tab Sichtbarkeit & Verhalten of the page Overlay: when it shows, then how it behaves (set once, seldom changed).
+const OVERLAY_SHOWING: Groups = &[OVERLAY_WHEN, OVERLAY_BEHAVIOUR];
+
+/// The tab Info-Leiste of the page Overlay: the small window of its own over the game.
+const OVERLAY_INFO_BAR: Groups = &[OVERLAY_ALL[6]];
+
+/// The part of the page Overlay with the card of the info bar, its tab.
+const INFO_BAR_PART: &str = "s_reiter_infoleiste";
+/// The part of the page Overlay with the cards of when it shows and how it behaves, its tab.
+const SHOWING_PART: &str = "s_reiter_ov_sichtbar";
+
+/// One tab of a page with tabs: (word stored for it, text key of its name, the parts it shows in this order, the part
+/// that is used most first). A part is a key [`SamplePage`] draws as before and the menu filter searches as before;
+/// its hits carry the name of the page. A tab of several parts gives each part after the first its heading.
+type Tab = (&'static str, &'static str, &'static [&'static str]);
+
+/// The pages of the settings with tabs: (page, setting that keeps the tab it was left in, its tabs). Old page keys of
+/// the parts open their page at their tab with the card or the heading of the part framed.
+const TABBED_PAGES: [(&str, &str, &[Tab]); 4] = [
+    (
+        "hf_streamdeck",
+        "tasten_ansicht",
+        &[("kuerzel", "hf_tastenkuerzel", &["hf_tastenkuerzel"]), ("streamdeck", "s_reiter_streamdeck", &["s_reiter_streamdeck"])],
+    ),
+    (
+        "hf_spieldaten",
+        "spieldaten_ansicht",
+        &[
+            ("spieldaten", "hf_spieldaten", &["hf_spieldaten", "hf_erkennung", "hf_ordner", "hf_module"]),
+            ("startprogramme", "hf_startprogramme", &["hf_startprogramme"]),
+            ("sichern", "hf_sichern", &["hf_sichern"]),
+        ],
+    ),
+    (
+        "hf_verbindungen",
+        "verbindungen_ansicht",
+        &[
+            ("basetool", "k_basetool_verbindung", &["k_basetool_verbindung"]),
+            ("orga", "s_os_seite", &["s_os_seite"]),
+            ("dienste", "s_dienste", &["s_dienste"]),
+        ],
+    ),
+    (
+        "hf_overlay",
+        "overlay_ansicht",
+        &[
+            ("inhalt", "s_ov_gruppe_inhalt", &["hf_overlay"]),
+            ("sichtbar", SHOWING_PART, &[SHOWING_PART]),
+            ("infoleiste", INFO_BAR_PART, &[INFO_BAR_PART]),
+        ],
+    ),
+];
+
+/// The page with tabs `page`: its number in [`TABBED_PAGES`] and its tabs.
+fn tabs_of(page: &str) -> Option<(usize, &'static [Tab])> {
+    TABBED_PAGES.iter().position(|(p, ..)| *p == page).map(|at| (at, TABBED_PAGES[at].2))
+}
+
+/// The parts of `page`: the page itself, or the parts of all its tabs in their order.
+fn page_parts(page: &str) -> Vec<&str> {
+    tabs_of(page).map_or_else(|| vec![page], |(_, tabs)| tabs.iter().flat_map(|(_, _, parts)| parts.iter().copied()).collect())
+}
+
+/// The widest the card of the shortcuts gets: one column of cards (narrower than two of
+/// [`settings::SETTINGS_COLUMN_MIN`]) in which switch, name and keys of a shortcut stand in one line.
+const SHORTCUTS_WIDTH: f32 = 840.0;
+
+/// The part of the page of keys and Stream Deck with the cards of the Stream Deck (plugin, missing keys).
+const STREAMDECK_PART: &str = "s_reiter_streamdeck";
+
+/// The word stored for tab `tab` of the page `which` of [`TABBED_PAGES`] (the first for a number that is none).
+fn settings_tab_word(which: usize, tab: usize) -> &'static str {
+    let tabs = TABBED_PAGES[which].2;
+    tabs[tab.min(tabs.len() - 1)].0
+}
+
+/// Where the part `part` stands: (number of its page in [`TABBED_PAGES`], number of its tab there).
+fn tab_of_part(part: &str) -> Option<(usize, usize)> {
+    TABBED_PAGES.iter().enumerate().find_map(|(which, (_, _, tabs))| {
+        tabs.iter().position(|(_, _, parts)| parts.contains(&part)).map(|tab| (which, tab))
+    })
+}
+
+/// The group "Start" of the rows of [`GENERAL`]. From the fifth row on the rows of `desktop_rows`
 /// (`desktop_rows::FIRST_ROW`); the entry in the application menu is the last one.
 const GENERAL_START: &[Row] = &[
     ("autostart_win", "s_ei_autostart_h", &[]),
@@ -7608,10 +8044,9 @@ const GENERAL_SOUNDS: &[Row] = &[
     ("s_ei_ton_raff", "s_ei_ton_raff_h", &[]),
     ("s_ei_lautstaerke", "s_ei_lautstaerke_h", &[]),
 ];
-// The errors, the streamer mode, what goes to scmdb.net (`desktop_rows::SCMDB_ROW`) and the switch of the daily
-// usage report (`usage::SETTING`, as in 4.12).
+// The streamer mode, what goes to scmdb.net (`desktop_rows::SCMDB_ROW`) and the switch of the daily usage report
+// (`usage::SETTING`, as in 4.12).
 const GENERAL_PRIVACY: &[Row] = &[
-    ("s_ei_fehler", "s_ei_fehler_h", &[]),
     ("s_ei_streamer", "s_ei_streamer_h", &[]),
     ("s_scmdb", "s_scmdb_h", &[]),
     ("s_nutzung", "s_nutzung_h", &[]),
@@ -7622,19 +8057,10 @@ const GENERAL_IN_GAME: &[Row] =
 const GENERAL_UEX: &[Row] =
     &[("s_uex_token", "s_uex_token_h", &["s_uex_speichern", "s_uex_testen", "s_uex_holen", "s_uex_entfernen"])];
 
-/// The page General.
+/// The rows of the program itself as one table: the numbers of its groups and rows are the ones
+/// [`SamplePage::settings_cards`] draws them by, whichever page shows a row. No page shows the table as it is.
 const GENERAL: Groups = &[
     ("s_ei_start", GENERAL_START),
-    ("sprache", GENERAL_LANGUAGE),
-    ("s_ei_toene", GENERAL_SOUNDS),
-    ("s_ei_datenschutz", GENERAL_PRIVACY),
-    ("s_ei_im_spiel", GENERAL_IN_GAME),
-    ("s_uex_titel", GENERAL_UEX),
-];
-
-/// [`GENERAL`] without the row of the entry in the application menu.
-const GENERAL_WITHOUT_MENU: Groups = &[
-    ("s_ei_start", GENERAL_START.split_at(GENERAL_START.len() - 1).0),
     ("sprache", GENERAL_LANGUAGE),
     ("s_ei_toene", GENERAL_SOUNDS),
     ("s_ei_datenschutz", GENERAL_PRIVACY),
@@ -7761,6 +8187,9 @@ fn search_infos(page: &str, sample: bool, shown: &dyn Fn(&str) -> bool) -> Vec<S
             "s_uc_speichern",
             "s_uc_neu",
             "s_uc_ganz",
+            // The row that leads to the switch of the game telemetry.
+            "s_sp_telemetrie_wo",
+            "s_sp_telemetrie_wo_h",
         ]
         .iter()
         .map(|key| t(key))
@@ -7912,13 +8341,57 @@ fn search_infos(page: &str, sample: bool, shown: &dyn Fn(&str) -> bool) -> Vec<S
             .collect(),
         _ => base_infos(page),
     };
-    found.into_iter().chain(language_infos(page, shown)).collect()
+    let mut all: Vec<String> = found.into_iter().chain(language_infos(page, shown)).collect();
+    // A name of a tab that is also the title of its card is found once.
+    for name in inner_tab_names(page, sample) {
+        if !all.contains(&name) {
+            all.push(name);
+        }
+    }
+    all
+}
+
+/// The names of the tabs of a page whose cards stand on tabs: the menu filter finds them, and a hit opens the tab.
+/// The page Spiel has its tabs on real data only.
+fn inner_tab_names(page: &str, sample: bool) -> Vec<String> {
+    let names = |all: &[&str]| all.iter().map(|name| t(name)).collect();
+    match page {
+        "hf_spiel" if !sample => names(&game_texts_page::Tab::ALL.map(|(_, _, name)| name)),
+        "hf_patchaenderungen" => names(&crate::patch_changes_page::Tab::ALL.map(|(_, _, name)| name)),
+        "hf_danke" => names(&thanks_page::Tab::ALL.map(|(_, _, name)| name)),
+        "hf_contested" => names(&contested_page::Tab::ALL.map(|(_, _, name)| name)),
+        _ => Vec::new(),
+    }
 }
 
 /// The buttons of a page whose texts come from the language file, in the language
 /// in force: the menu filter finds them like the fixed ones.
 fn language_infos(page: &str, shown: &dyn Fn(&str) -> bool) -> Vec<String> {
+    // The page "Statistik" holds every tab: the names of the tabs and what each tab shows.
+    let stats: Vec<&str> = if page == STATS_PAGE {
+        STATS_TABS.iter().flat_map(|(key, name)| std::iter::once(*name).chain(stats_tab_keys(key).iter().copied())).collect()
+    } else {
+        Vec::new()
+    };
     let keys: &[&str] = match page {
+        STATS_PAGE => &stats,
+        // The settings of the pairing lie in the fold "Kopplung verwalten" of the hangar page.
+        "hf_hangar" => &hangar_page::PAIRING_SETTINGS,
+        _ => &[],
+    };
+    // "Jetzt abgleichen" stands in the heads of the three pages with a Basetool area (while it is switched on).
+    let sync = crate::head_sync::setting_of(page).filter(|setting| shown(setting)).map(|_| "s_bt_jetzt");
+    keys.iter().copied().chain(sync).map(versekit_core::language::t).collect()
+}
+
+/// The tab of the statistics that shows the text `found`, as the menu filter found it.
+fn stats_tab_showing(found: &str) -> Option<usize> {
+    STATS_TABS.iter().position(|(key, name)| t(name) == found || stats_tab_keys(key).iter().any(|text| t(text) == found))
+}
+
+/// What a tab of the statistics shows, by the key it had as a page: the menu filter finds it, and a hit opens the tab.
+fn stats_tab_keys(key: &str) -> &'static [&'static str] {
+    match key {
         "hf_st_uebersicht" => &[
             "s_sx_lead",
             "s_sa_zuletzt",
@@ -7957,29 +8430,13 @@ fn language_infos(page: &str, shown: &dyn Fn(&str) -> bool) -> Vec<String> {
         "hf_st_flugbuch" => &[
             "s_flb_lead",
             "s_flb_sitzungen",
-            "s_flb_zusammenfassung",
-            "s_flb_zeitstrahl",
             "s_flb_suche",
             "s_flb_leer",
-            "s_flb_k_dauer",
-            "s_flb_k_spruenge",
-            "s_flb_k_auftraege",
-            "s_flb_k_funde",
-            "s_flb_k_tode",
-            "s_flb_k_server",
-            "s_flb_k_orte",
-            "s_flb_t_session",
-            "s_flb_t_place",
-            "s_flb_t_target",
-            "s_flb_t_jump",
-            "s_flb_t_contract",
-            "s_flb_t_find",
-            "s_flb_t_death",
-            "s_flb_t_injury",
-            "s_flb_t_connection",
-            "s_flb_t_shard",
-            "s_flb_t_ship",
-            "s_flb_t_loading",
+            "s_flb_l_alles",
+            "s_flb_l_reisen",
+            "s_flb_l_auftraege",
+            "s_flb_l_gefahr",
+            "s_flb_technik",
             "s_flb_export",
             "s_flb_export_hinweis",
             "s_flb_export_vorschau",
@@ -7987,13 +8444,8 @@ fn language_infos(page: &str, shown: &dyn Fn(&str) -> bool) -> Vec<String> {
             "s_flb_export_text",
             "s_flb_export_json",
         ],
-        // The settings of the pairing lie in the fold "Kopplung verwalten" of the hangar page.
-        "hf_hangar" => &hangar_page::PAIRING_SETTINGS,
         _ => &[],
-    };
-    // "Jetzt abgleichen" stands in the heads of the three pages with a Basetool area (while it is switched on).
-    let sync = crate::head_sync::setting_of(page).filter(|setting| shown(setting)).map(|_| "s_bt_jetzt");
-    keys.iter().copied().chain(sync).map(versekit_core::language::t).collect()
+    }
 }
 
 /// The buttons and labels of a page, and on the sample page its sample data.
@@ -8012,6 +8464,8 @@ fn base_infos(page: &str) -> Vec<String> {
         ]),
         // The mining and its view of the refineries: the name of the view and what its table says.
         "hf_bergbau" => texts(&["hf_raffinerien", "s_rf_lead", "s_rf_material", "s_bg_raff_alle"]),
+        // The trade page and its two tabs: the names of the tabs, the former name of each and what the trips ask for.
+        "hf_verkauf" => texts(&["s_ha_waren", "hf_routen", "s_ha_alt", "s_hd_lead_rt"]),
         // The list and its progress view: the names of the views, so the filter finds the progress here.
         "hf_liste" => texts(&[
             "s_bp_suche_platz",
@@ -8024,19 +8478,8 @@ fn base_infos(page: &str) -> Vec<String> {
         ]),
         "hf_meinlager" => STOCK.iter().map(|(name, ..)| name.to_string()).collect(),
         "hf_sichern" => {
-            let mut words: Vec<String> = texts(&[
-                "s_mu_sicherung_einspielen",
-                "s_si_einrichtung",
-                "s_si_einrichtung_h",
-                "hf_einrichtung",
-                "s_be_aus",
-                "s_be_art_basetool",
-                "s_be_voll",
-                "s_be_alle",
-                "s_be_ablage",
-                "s_be_neu",
-                "s_be_reset",
-            ]);
+            let mut words: Vec<String> =
+                texts(&["s_mu_sicherung_einspielen", "s_be_aus", "s_be_art_basetool", "s_be_voll", "s_be_alle", "s_be_ablage"]);
             // The format of scmdb is named by its site in every language.
             words.push("scmdb.net".to_string());
             words
@@ -8062,9 +8505,11 @@ fn base_infos(page: &str) -> Vec<String> {
             "s_fl_quelle_scmdb",
         ]),
         "hf_bedarf" => texts(&["s_bd_rohstoffe", "s_bd_gegenstaende", "s_bd_auftraege", "s_bt_jetzt"]),
+        // Reading the logs again and building the collection anew, below the accounts.
+        "hf_erkennung" => texts(&["s_si_protokolle", "s_be_neu", "s_be_reset"]),
         "hf_bank" => texts(&["s_bank_konten", "s_bank_antraege", "s_bank_warteschlange", "s_bank_neu"]),
         "hf_finanzen" => texts(&["s_fi_quellen", "s_fi_konto","s_fi_einnahmen", "s_fi_ausgaben", "s_fi_ergebnis"]),
-        "hf_streamdeck" => texts(&[
+        STREAMDECK_PART => texts(&[
             "sd_s_gruppe",
             "sd_s_an",
             "sd_s_status",
@@ -8075,6 +8520,8 @@ fn base_infos(page: &str) -> Vec<String> {
             "sd_s_seite_auto",
             "sd_s_tasten_anzeigen",
         ]),
+        // The seconds before the picture of the game, in the row of the shortcut that takes it.
+        "hf_tastenkuerzel" => texts(&["s_sg_bild_wartezeit", "s_sg_bild_wartezeit_h"]),
         "hf_einkaufsliste" => texts(&[
             "s_ek_lead",
             "s_wk_route",
@@ -8165,6 +8612,11 @@ fn search_words(page: &str) -> &'static [&'static str] {
         "k_basetool_verbindung" | "hf_staffellager" | "hf_bedarf" => &["basetool"],
         "s_os_seite" => &["orga", "org", "panel", "webpanel", "standard"],
         "hf_streamdeck" => &["stream deck", "streamdeck", "elgato", "taste", "tasten", "kuerzel", "hotkey", "plugin", "key"],
+        "hf_toene" => &["ton", "sound", "laut", "volume", "signalton", "meldung", "warnung", "warning", "helm", "helmet"],
+        "hf_overlay" => &["dashboard", "kompass", "compass"],
+        "hf_spieldaten" => &["telemetrie", "telemetry", "ordner", "folder", "pfad", "path", "sicherung", "backup"],
+        "hf_erkennung" => &["account", "protokoll", "log", "game.log", "einlesen", "rescan"],
+        "hf_verbindungen" => &["basetool", "orga", "org", "uex", "scmdb", "token"],
         ORG_STOCK_PAGE => &["orga", "org", "lager", "bestand", "staffel", "stock"],
         ORG_ORDERS_PAGE => &["orga", "org", "auftraege", "lieferung", "staffel", "orders", "delivery"],
         "hf_bank" => &["basetool", "kartellbank", "bank", "konto", "account"],
@@ -8200,30 +8652,30 @@ fn is_section_hit(page: &str, setting: &str) -> bool {
 
 /// Settings a page draws from a module of its own, not from [`PAGE_SETTINGS`], that the menu filter finds on real
 /// data (only there they stand): (page, text key of the name, of the hint, of more words that find it; empty: none).
-const MODULE_SETTINGS: [(&str, &str, &str, &str); 22] = [
-    // The settings of the handle search, on its page and in the card of the info bar of the overlay page.
-    ("hf_overlay", "s_hq_einst_tage", "s_hq_einst_tage_h", ""),
-    ("hf_overlay", "s_hq_einst_aff", "s_hq_einst_aff_h", ""),
-    ("hf_overlay", "s_hq_einst_verborgen", "s_hq_einst_verborgen_h", ""),
-    ("hf_overlay", "s_hq_einst_leeren", "s_hq_einst_leeren_h", ""),
-    ("hf_overlay", "s_hq_einst_log", "s_hq_einst_log_h", ""),
-    ("hf_overlay", "s_hq_einst_log_sek", "s_hq_einst_log_sek_h", ""),
+const MODULE_SETTINGS: [(&str, &str, &str, &str); 21] = [
+    // The settings of the handle search, in a card on its page.
     ("hf_handlesuche", "s_hq_einst_tage", "s_hq_einst_tage_h", ""),
     ("hf_handlesuche", "s_hq_einst_aff", "s_hq_einst_aff_h", ""),
     ("hf_handlesuche", "s_hq_einst_verborgen", "s_hq_einst_verborgen_h", ""),
     ("hf_handlesuche", "s_hq_einst_leeren", "s_hq_einst_leeren_h", ""),
     ("hf_handlesuche", "s_hq_einst_log", "s_hq_einst_log_h", ""),
     ("hf_handlesuche", "s_hq_einst_log_sek", "s_hq_einst_log_sek_h", ""),
-    ("hf_allgemein", "s_er_acc", "s_er_acc_h", "s_er_acc_suche"),
-    ("hf_allgemein", "s_er_fremd", "s_er_fremd_h", "s_er_acc_suche"),
-    ("hf_allgemein", "s_er_satz", "s_er_satz_h", ""),
+    ("hf_erkennung", "s_er_acc", "s_er_acc_h", "s_er_acc_suche"),
+    ("hf_erkennung", "s_er_fremd", "s_er_fremd_h", "s_er_acc_suche"),
+    ("hf_erkennung", "s_er_satz", "s_er_satz_h", ""),
+    // The window of the signature scanner, a card under the scanner on the mining page.
+    ("hf_bergbau", "s_sg_lage", "s_sg_lage_h", ""),
+    ("hf_bergbau", "s_sg_groesse", "s_sg_groesse_h", ""),
+    ("hf_bergbau", "s_sg_zeile", "s_sg_zeile_h", ""),
+    ("hf_bergbau", "s_sg_rahmen", "s_sg_rahmen_h", ""),
+    ("hf_bergbau", "s_sg_ort", "s_sg_ort_h", ""),
+    ("hf_bergbau", "s_sg_nachlauf", "s_sg_nachlauf_h", ""),
     ("hf_liste", "s_er_kat", "s_er_kat_h", ""),
     ("hf_liste", "s_er_alle", "s_er_alle_h", ""),
     ("hf_meinlager", "s_lj_schalter", "s_lj_schalter_h", ""),
     ("hf_spiel", "aafk_taste", "aafk_taste_eigene", ""),
     ("hf_spiel", "aafk_kuerzel", "aafk_kuerzel_h", ""),
     ("hf_spiel", "aafk_makro", "aafk_makro_h", ""),
-    ("hf_spiel", "s_sp_telemetrie", "s_sp_telemetrie_h", ""),
 ];
 
 /// Rows of [`PAGE_SETTINGS`] the real page shows only now and then, not as a setting: the menu filter does not
@@ -8253,6 +8705,25 @@ fn nav_hits_in(filter: &str, group: &str, page: &str, sample: bool) -> Vec<Strin
 
 /// The hits of the menu filter, where a part of the Basetool is found only while `shown` says its area shows.
 fn nav_hits_gated(filter: &str, group: &str, page: &str, sample: bool, shown: &dyn Fn(&str) -> bool) -> Vec<String> {
+    nav_hits_of_parts(filter, group, page, &page_parts(page), sample, shown)
+}
+
+/// The part of `page` whose own hits hold the hit `hit` of the menu filter: where the hit lies on a page of parts.
+fn part_of_hit<'a>(filter: &str, group: &str, page: &'a str, hit: &str, sample: bool) -> Option<&'a str> {
+    page_parts(page).into_iter().find(|part| {
+        nav_hits_of_parts(filter, group, page, std::slice::from_ref(part), sample, &|_| true).iter().any(|h| h == hit)
+    })
+}
+
+/// [`nav_hits_gated`] over the parts `parts` of `page` only.
+fn nav_hits_of_parts(
+    filter: &str,
+    group: &str,
+    page: &str,
+    parts: &[&str],
+    sample: bool,
+    shown: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
     use versekit_core::language::t;
     let filter = search_form(filter.trim());
     let name = t(page);
@@ -8261,8 +8732,17 @@ fn nav_hits_gated(filter: &str, group: &str, page: &str, sample: bool, shown: &d
     }
     let matches = |text: &str| search_form(text).contains(&filter);
     let mut hits = Vec::new();
+    let parts = parts.to_vec();
+    let named = |part: &str| matches(&t(part)) || search_words(part).iter().any(|word| matches(word));
     if matches(&name) || matches(&t(group)) || search_words(page).iter().any(|word| matches(word)) {
         hits.push(name.clone());
+    }
+    // A page of parts finds what each part has, under its own name, and each part by its heading.
+    let whole = page;
+    for page in parts {
+    let heading = format!("{name} › {}", t(page));
+    if page != whole && named(page) && !hits.contains(&heading) {
+        hits.push(heading);
     }
     for (title, rows) in searched_settings(page, sample) {
         for (row, hint, choices) in rows.iter() {
@@ -8303,6 +8783,7 @@ fn nav_hits_gated(filter: &str, group: &str, page: &str, sample: bool, shown: &d
         if std::iter::once(shown).chain(words.iter()).any(|key| matches(&t(key))) && !hits.contains(&hit) {
             hits.push(hit);
         }
+    }
     }
     hits
 }
@@ -8347,6 +8828,10 @@ fn usage_page_id(key: &str) -> Option<&'static str> {
         "hf_ueber" => Some("ueber"),
         "hf_diagnose" => Some("diagnose"),
         ASOP_PAGE => Some("asop"),
+        // Pages of the settings the receiver does not know yet count as the page their rows came from.
+        "hf_toene" => Some("allgemein"),
+        "hf_spieldaten" => Some("ordner"),
+        "hf_verbindungen" => Some("basetool"),
         // Any other page by its name in the overview, where the receiver knows that name; otherwise none.
         _ => versekit_core::overview::page_name(key).filter(|id| versekit_core::usage::PAGES.contains(id)),
     }
@@ -8363,9 +8848,16 @@ const CUSTOMIZE_VIEW: &str = "anpassen";
 const PROGRESS_VIEW: &str = "fortschritt";
 const FARM_VIEW: &str = "farmliste";
 const REFINERY_VIEW: &str = "raffinerien";
+/// The tab the trade page was left in: the goods (the former "Kaufen & Verkaufen") or the trips (the former "Routen").
+const TRADE_VIEW_SETTING: &str = "handel_ansicht";
+const GOODS_VIEW: &str = "waren";
+const TRIPS_VIEW: &str = "fahrten";
+/// The names of the two tabs of the trade page; the trips are named by the key of their former page, as the pinned
+/// card and the key of the Stream Deck of that view are.
+const TRADE_TABS: [&str; 2] = ["s_ha_waren", "hf_routen"];
 
 /// Which pages show their second view: the progress of the blueprint list, what to farm on the crafting page, the
-/// refineries on the mining page.
+/// refineries on the mining page, the trips on the trade page.
 #[derive(Clone, Copy, Debug, Default)]
 struct Views {
     list_progress: bool,
@@ -8373,17 +8865,84 @@ struct Views {
     mining_refineries: bool,
     /// The tab of the signature scanner of the mining page is open.
     mining_signature: bool,
+    trade_trips: bool,
+    /// The tab of the statistics: an index of [`STATS_TABS`].
+    stats_tab: usize,
 }
 
-/// The key the open page is drawn by: the progress, the farm list and the refineries are views of the blueprint
-/// list, the crafting page and the mining page, and keep the keys they had as pages (the menu filter, the usage
-/// counters and the tiles know them); the tab of the signature scanner has a key of its own for its pin.
+/// The page "Statistik": one entry in the menu, its tabs are the former pages of the statistics. It keeps the key of
+/// the former overview, so pinned cards, counters and the Stream Deck of it stay as they were.
+const STATS_PAGE: &str = "hf_st_uebersicht";
+/// The tabs of the statistics: the key each had as a page of its own (the menu filter, the usage counters, the pinned
+/// cards and the keys of the Stream Deck know them) and the name of the tab.
+const STATS_TABS: [(&str, &str); 6] = [
+    ("hf_st_uebersicht", "s_st_reiter_uebersicht"),
+    ("hf_st_schiffe", "hf_st_schiffe"),
+    ("hf_st_auftraege", "hf_st_auftraege"),
+    ("hf_st_quantum", "hf_st_quantum"),
+    ("hf_st_stabil", "hf_st_stabil"),
+    ("hf_st_flugbuch", "hf_st_flugbuch"),
+];
+/// The tab the statistics were left in, kept as the key of the tab without `hf_st_`.
+const STATS_VIEW_SETTING: &str = "statistik_ansicht";
+
+/// The settings that keep the tab of the pages whose cards stand on tabs of their own.
+const GAME_VIEW_SETTING: &str = "spiel_ansicht";
+const PATCH_VIEW_SETTING: &str = "spielwerte_ansicht";
+const THANKS_VIEW_SETTING: &str = "danke_ansicht";
+const CONTESTED_VIEW_SETTING: &str = "contested_ansicht";
+
+/// The row of tabs of a page whose cards stand on tabs: `all` holds each tab with the word of its setting and its
+/// name, `chosen` the tab that stands open.
+fn inner_tabs<T: Copy + PartialEq>(ui: &mut egui::Ui, scheme: &Scheme, all: &[(T, &str, &str)], chosen: &mut T) {
+    let names: Vec<String> = all.iter().map(|(_, _, name)| t(name)).collect();
+    let shown: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut index = all.iter().position(|(tab, ..)| tab == chosen).unwrap_or(0);
+    if widgets::tab_bar(ui, scheme, &shown, &mut index) {
+        *chosen = all[index].0;
+    }
+    ui.add_space(GAP);
+}
+
+/// The word the setting keeps for the tab `chosen` of `all`.
+fn tab_word<T: PartialEq>(all: &[(T, &'static str, &str)], chosen: T) -> &'static str {
+    all.iter().find(|(tab, ..)| *tab == chosen).map_or("", |(_, word, _)| *word)
+}
+
+/// The tab of `all` the setting `key` names; the first where it names none.
+fn kept_tab<T: Copy>(paths: &Paths, key: &str, all: &[(T, &str, &str)]) -> T {
+    let word = paths.setting(key);
+    all.iter().find(|(_, w, _)| Some(*w) == word.as_deref()).map_or(all[0].0, |(tab, ..)| *tab)
+}
+
+/// The word the setting keeps for the tab `index` of the statistics.
+fn stats_word(index: usize) -> &'static str {
+    let key = STATS_TABS.get(index).map_or(STATS_PAGE, |(key, _)| *key);
+    key.strip_prefix("hf_st_").unwrap_or(key)
+}
+
+/// The tab of the statistics a word of the setting names.
+fn stats_tab_of_word(word: &str) -> Option<usize> {
+    (0..STATS_TABS.len()).find(|index| stats_word(*index) == word)
+}
+
+/// The tab of the statistics that was the page `key`, when it was one.
+fn stats_tab_of(key: &str) -> Option<usize> {
+    STATS_TABS.iter().position(|(page, _)| *page == key)
+}
+
+/// The key the open page is drawn by: the progress, the farm list, the refineries and the trips are views of the
+/// blueprint list, the crafting page, the mining page and the trade page, and keep the keys they had as pages (the
+/// menu filter, the usage counters and the tiles know them); the tab of the signature scanner has a key of its own
+/// for its pin.
 fn view_key(page: &str, views: Views) -> &str {
     match page {
         "hf_herstellung" if views.craft_farm => "hf_farmliste",
         "hf_liste" if views.list_progress => "hf_fortschritt",
         "hf_bergbau" if views.mining_refineries => "hf_raffinerien",
         "hf_bergbau" if views.mining_signature => "hf_signatur",
+        STATS_PAGE => STATS_TABS.get(views.stats_tab).map_or(page, |(key, _)| key),
+        "hf_verkauf" if views.trade_trips => "hf_routen",
         _ => page,
     }
 }
@@ -8884,6 +9443,191 @@ mod tests {
         assert!(page.mining.want_signature, "the tab is asked for");
         assert!(!page.mining_refineries, "and not the refineries");
         assert_eq!(versekit_core::navigation::moved("hf_signatur"), "hf_bergbau", "a stored last page leads to the mining page");
+    }
+
+    /// The statistics are one page "Statistik" with a tab for each former page: one entry in the menu, the tabs keep
+    /// the keys of their former pages (cards, usage, Stream Deck), every way to an old page opens its tab, the menu
+    /// filter finds what a tab shows and opens it, and the tab chosen is kept.
+    #[test]
+    fn the_statistics_are_one_page_with_a_tab_for_each_former_page() {
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let in_menu = |key: &str| NAV.iter().any(|(_, pages)| pages.iter().any(|(p, _)| *p == key));
+        assert!(in_menu(STATS_PAGE));
+        for (key, _) in &STATS_TABS[1..] {
+            assert!(!in_menu(key), "{key}: no entry of its own");
+            assert!(!versekit_core::streamdeck::PAGES.contains(key), "{key}: no key of its own to choose");
+            assert!(versekit_core::streamdeck::page_allowed(key), "{key}: an old key still opens it");
+            assert_eq!(versekit_core::navigation::moved(key), STATS_PAGE, "{key}: a stored last page leads there");
+        }
+        // The tab decides the key the page is drawn and counted by.
+        for (index, (key, _)) in STATS_TABS.iter().enumerate() {
+            assert_eq!(view_key(STATS_PAGE, Views { stats_tab: index, ..Views::default() }), *key);
+        }
+        assert_eq!(view_key("hf_bergbau", Views { stats_tab: 3, ..Views::default() }), "hf_bergbau");
+        // A pinned card or a stored page of a former page opens its tab.
+        let mut page = SamplePage::preview();
+        for (index, (key, _)) in STATS_TABS.iter().enumerate().skip(1) {
+            page.stats_tab = 0;
+            page.go_to(key);
+            page.follow_removed_page(0.0);
+            assert_eq!((page.page_key(), page.stats_tab), (STATS_PAGE, index), "{key}");
+        }
+        // The key of the ships on the Stream Deck still opens the ships.
+        let ctx = egui::Context::default();
+        let signals = MainSignals::default();
+        page.stats_tab = 0;
+        page.go_to("hf_bergung");
+        signals.note_page(versekit_core::streamdeck::PAGE_SHIPS);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| signals.apply(ui.ctx(), &mut page));
+        output.textures_delta.clear();
+        assert_eq!((page.page_key(), page.stats_tab), (STATS_PAGE, 1), "the Stream Deck opens the ships");
+        // The tab is kept in a setting of its own, by the key of its former page.
+        let kept = |page: &SamplePage| {
+            page.setting_values().into_iter().find(|(key, _)| *key == STATS_VIEW_SETTING).map(|(_, value)| value)
+        };
+        assert_eq!(kept(&page), Some(Value::str("schiffe")));
+        assert_eq!(stats_tab_of_word("flugbuch"), Some(5));
+        assert_eq!(stats_tab_of_word("gibt-es-nicht"), None);
+        // The menu filter finds what every tab shows on the one page, and a hit opens that tab.
+        let infos = search_infos(STATS_PAGE, false, &|_| true);
+        for key in ["s_ss_meist", "s_sq_ziele", "s_flb_suche", "hf_st_stabil", "s_st_reiter_uebersicht"] {
+            assert!(infos.contains(&t(key)), "{key}: {infos:?}");
+        }
+        page.show_tab_holding(STATS_PAGE, &t("s_sq_ziele"));
+        assert_eq!(page.stats_tab, 3, "the quantum travel");
+        page.show_tab_holding(STATS_PAGE, &t("s_sa_jetzt"));
+        assert_eq!(page.stats_tab, 0, "the overview");
+        // Switching the module off hides the old keys too.
+        page.module_hidden = vec!["hf_st_uebersicht"];
+        assert!(page.page_hidden("hf_st_flugbuch"));
+    }
+
+    /// The pages Spiel, Geänderte Spielwerte, Danke & Lizenzen and Contested Zones show their cards on tabs: the
+    /// row of tabs stands under the heading, a click chooses the tab, the tab chosen is kept in a setting of each
+    /// page, and a hit of the menu filter opens the tab that shows it.
+    #[test]
+    fn four_pages_show_their_cards_on_tabs_and_keep_the_tab() {
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let dir = std::env::temp_dir().join(format!("vk-reiter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the folder");
+        let text = dir.to_string_lossy().to_string();
+        let paths = Paths::new(versekit_core::paths::Host::new(
+            versekit_core::pypath::Flavor::native(),
+            &[(versekit_core::envvars::ENV_HOME, &text)],
+            &text,
+        ));
+        let mut page = SamplePage::preview();
+        page.thanks.tab = thanks_page::Tab::People;
+        page.contested.tab = contested_page::Tab::Maps;
+        page.patch_changes.tab = crate::patch_changes_page::Tab::Overview;
+        page.game_texts.tab = game_texts_page::Tab::Tools;
+        for (key, value) in page.setting_values() {
+            if [GAME_VIEW_SETTING, PATCH_VIEW_SETTING, THANKS_VIEW_SETTING, CONTESTED_VIEW_SETTING].contains(&key) {
+                assert!(paths.set_setting(key, value), "{key}");
+            }
+        }
+        let mut again = SamplePage::preview();
+        again.load_page_tabs(&paths);
+        assert_eq!(again.thanks.tab, thanks_page::Tab::People);
+        assert_eq!(again.contested.tab, contested_page::Tab::Maps);
+        assert_eq!(again.patch_changes.tab, crate::patch_changes_page::Tab::Overview);
+        assert_eq!(again.game_texts.tab, game_texts_page::Tab::Tools);
+        // A word the setting does not know is the first tab.
+        assert!(paths.set_setting(THANKS_VIEW_SETTING, Value::str("gibt-es-nicht")));
+        again.load_page_tabs(&paths);
+        assert_eq!(again.thanks.tab, thanks_page::Tab::Program);
+        // A hit of the menu filter opens the tab that shows it; the name of a tab is found on its page.
+        again.show_tab_holding("hf_contested", &t("s_cz_timer_lead"));
+        assert_eq!(again.contested.tab, contested_page::Tab::Timers);
+        again.show_tab_holding("hf_spiel", &t("aafk_titel"));
+        assert_eq!(again.game_texts.tab, game_texts_page::Tab::Tools);
+        again.show_tab_holding("hf_danke", &t("s_dk_leute"));
+        assert_eq!(again.thanks.tab, thanks_page::Tab::People);
+        again.show_tab_holding("hf_patchaenderungen", &t("s_pag_kopf"));
+        assert_eq!(again.patch_changes.tab, crate::patch_changes_page::Tab::Overview);
+        assert!(search_infos("hf_contested", true, &|_| true).contains(&t("s_cz_reiter_hangar")));
+        assert!(search_infos("hf_danke", true, &|_| true).contains(&t("s_dk_reiter_danke")));
+        assert!(search_infos("hf_spiel", false, &|_| true).contains(&t("s_sp_reiter_werkzeuge")));
+        // The row of tabs stands on the page, and a click on a tab chooses it.
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        again.go_to("hf_danke");
+        again.thanks.tab = thanks_page::Tab::Program;
+        let draw = |page: &mut SamplePage, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                page.show(ui);
+            });
+            output.textures_delta.clear();
+            crate::highlight::probe::texts(&output.shapes)
+        };
+        draw(&mut again, Vec::new());
+        let texts = draw(&mut again, Vec::new());
+        let at = texts.iter().find(|(text, _)| *text == t("s_dk_reiter_danke")).map(|(_, rect)| rect.center());
+        let at = at.unwrap_or_else(|| panic!("the tab is drawn: {texts:?}"));
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        draw(&mut again, vec![egui::Event::PointerMoved(at)]);
+        draw(&mut again, vec![button(true)]);
+        draw(&mut again, vec![button(false)]);
+        assert_eq!(again.thanks.tab, thanks_page::Tab::People, "the click chose the tab");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// "Kaufen & Verkaufen" and "Routen" are one page "Handel" with the tabs goods and trips: one entry in the menu,
+    /// the trips keep the key of their former page (card, usage, Stream Deck), every way to the old page opens the
+    /// tab, and the tab chosen is kept.
+    #[test]
+    fn buying_selling_and_routes_are_one_trade_page_with_two_tabs() {
+        let in_menu = |key: &str| NAV.iter().any(|(_, pages)| pages.iter().any(|(p, _)| *p == key));
+        assert!(in_menu("hf_verkauf") && !in_menu("hf_routen"), "one entry in the menu");
+        assert!(!versekit_core::streamdeck::PAGES.contains(&"hf_routen"), "no own key to choose any more");
+        // The view decides the key the page is drawn and counted by.
+        let trips = Views { trade_trips: true, ..Views::default() };
+        assert_eq!(view_key("hf_verkauf", trips), "hf_routen");
+        assert_eq!(view_key("hf_verkauf", Views::default()), "hf_verkauf");
+        assert_eq!(view_key("hf_bergbau", trips), "hf_bergbau", "only the trade page has the tab");
+        // A pinned card, a stored start page or last page of the routes opens the trade page on the trips.
+        let mut page = SamplePage::preview();
+        page.go_to("hf_routen");
+        page.follow_removed_page(0.0);
+        assert_eq!(page.page_key(), "hf_verkauf");
+        assert!(page.trade_trips, "on the tab of the trips");
+        assert_eq!(versekit_core::navigation::moved("hf_routen"), "hf_verkauf");
+        // A key of the Stream Deck made for the routes still opens them.
+        assert!(versekit_core::streamdeck::page_allowed("hf_routen"));
+        let ctx = egui::Context::default();
+        let signals = MainSignals::default();
+        page.trade_trips = false;
+        page.go_to("hf_bergung");
+        signals.note_page("hf_routen");
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| signals.apply(ui.ctx(), &mut page));
+        output.textures_delta.clear();
+        assert_eq!(page.page_key(), "hf_verkauf");
+        assert!(page.trade_trips, "the Stream Deck opens the trips");
+        // The tab is kept in a setting of its own.
+        let kept = |page: &SamplePage| {
+            page.setting_values().into_iter().find(|(key, _)| *key == TRADE_VIEW_SETTING).map(|(_, value)| value)
+        };
+        assert_eq!(kept(&page), Some(Value::str(TRIPS_VIEW)));
+        page.trade_trips = false;
+        assert_eq!(kept(&page), Some(Value::str(GOODS_VIEW)));
+        // The menu filter finds the trips and the former names on the trade page.
+        let infos = base_infos("hf_verkauf");
+        for key in ["s_ha_waren", "hf_routen", "s_ha_alt"] {
+            assert!(infos.contains(&t(key)), "{key}: {infos:?}");
+        }
     }
 
     /// The hotkey of the main window shows a hidden window again and leaves it on the page it shows, once.
@@ -9903,7 +10647,7 @@ mod tests {
             }
         }
         assert!(checked > 100, "only {checked} texts checked");
-        assert_eq!(settings_of("hf_allgemein").len(), 6);
+        assert_eq!(settings_of("hf_allgemein").len(), 4);
         assert!(page_infos("hf_raffinerien").iter().any(|info| info.contains("Titanium")));
         // Counter-check: a word on no page finds nothing anywhere.
         for (group, pages) in NAV {
@@ -9913,12 +10657,15 @@ mod tests {
         }
         // Without a filter every page shows once, just by its name.
         assert_eq!(nav_hits("  ", "hf_gruppe_info", "hf_ueber"), vec![t("hf_ueber")]);
-        // Every page of a module has an entry in the menu, and no page of the core is one of them.
+        // Every page of a module has an entry in the menu (a part of a page of the settings has the one of its page),
+        // and no page of the core is one of them.
         for (module, pages) in
             versekit_core::modules::SWITCHABLE.iter().chain(versekit_core::modules::ALSO_HIDES.iter())
         {
             for page in *pages {
-                let group = group_of(page).unwrap_or_else(|| panic!("{page} of {module} is not in the menu"));
+                let holder = tab_of_part(page).map(|(which, _)| TABBED_PAGES[which].0);
+                let group = group_of(holder.unwrap_or(page))
+                    .unwrap_or_else(|| panic!("{page} of {module} is not in the menu"));
                 assert!(
                     !matches!(group, "hf_gruppe_bp" | "hf_gruppe_spiel" | "hf_gruppe_info")
                         && (group != "hf_gruppe_einst" || *page == "k_basetool_verbindung"),
@@ -9926,13 +10673,14 @@ mod tests {
                 );
             }
         }
-        // The start programs sit in the settings group and the filter finds them by their name.
-        assert_eq!(nav_hits("startprog", "hf_gruppe_einst", "hf_startprogramme"), vec![t("hf_startprogramme")]);
-        assert!(group_of("hf_startprogramme") == Some("hf_gruppe_einst"));
+        // The start programs are a part of the page Spiel & Daten and the filter finds them by their name.
+        let part = format!("{} › {}", t("hf_spieldaten"), t("hf_startprogramme"));
+        assert!(nav_hits("startprog", "hf_gruppe_einst", "hf_spieldaten").contains(&part));
+        assert!(group_of("hf_spieldaten") == Some("hf_gruppe_einst"));
         // `ß` and the umlauts may be typed either way.
-        let size = format!("{} › Größe der Darstellung", t("hf_darstellung"));
+        let size = format!("{} › Größe der Darstellung", t("hf_allgemein"));
         for typed in ["Größe", "GRÖSSE", "groesse", "grosse der"] {
-            let found = nav_hits(typed, "hf_gruppe_einst", "hf_darstellung").contains(&size);
+            let found = nav_hits(typed, "hf_gruppe_einst", "hf_allgemein").contains(&size);
             assert_eq!(found, typed != "grosse der", "„{typed}“");
         }
     }
@@ -9951,11 +10699,11 @@ mod tests {
                 }
             }
         }
-        assert!(found.contains(&"k_basetool_verbindung") && found.contains(&"hf_staffellager"), "{found:?}");
+        assert!(found.contains(&"hf_verbindungen") && found.contains(&"hf_staffellager"), "{found:?}");
         assert!(!found.contains(&"hf_liste") && !found.contains(&"hf_hangar"), "{found:?}");
-        // The areas of the connection page are found by their names.
-        let hits = nav_hits(&t("s_btv_hangar"), "hf_gruppe_einst", "k_basetool_verbindung");
-        assert!(hits.contains(&format!("{} › {}", t("k_basetool_verbindung"), t("s_btv_hangar"))), "{hits:?}");
+        // The areas of the part Basetool are found by their names, on the page Verbindungen.
+        let hits = nav_hits(&t("s_btv_hangar"), "hf_gruppe_einst", "hf_verbindungen");
+        assert!(hits.contains(&format!("{} › {}", t("hf_verbindungen"), t("s_btv_hangar"))), "{hits:?}");
     }
 
     /// The unit demand is there with its switch on, its right granted and
@@ -10119,7 +10867,7 @@ mod tests {
     /// schemes, in their order; the setting row and the menu filter use them.
     #[test]
     fn scheme_choices_follow_the_schemes() {
-        let row = settings_of("hf_darstellung")[0].1[0];
+        let row = LOOK_ALL[0].1[0];
         assert_eq!(row.0, "s_da_schema");
         let labels: Vec<&str> = theme::schemes().iter().map(|s| s.label).collect();
         assert_eq!(row.2, labels.as_slice());

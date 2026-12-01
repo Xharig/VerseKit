@@ -19,12 +19,13 @@ denselben Pfaden mehr stehen — Weiterleitungsregeln laufen vor Workern.
 | Prüfung | Grenze |
 |---|---|
 | Pfad und Methode | nur `POST /ping` |
-| Größe | höchstens 16 KB (`MAX_BYTES`) — die größte Meldung, die das Programm bauen kann, braucht rund 12 KB |
-| Felder | nur `v`, `os`, `ui`, `game`, `tr`, `rc`, `mods`, `overlay`, `autostart`, `update`, `pages`, `entry`, `clicks`, `misses`, `actions` — jedes andere Feld: abgelehnt, ebenso die ganze Meldung |
-| Werte | Version `1.2.3(-rcN)`, System `windows`/`linux`, Sprachen zwei Kleinbuchstaben, Ja/Nein als echte Wahrheitswerte (`rc`, `autostart`, `update`), Bereiche nur Kleinbuchstaben (höchstens 12) |
-| Seitenzähler | nur Seiten-Kennungen aus `pages.js`, Wege nur aus `ROUTES`, Klickstufen 0–10, Fehlgriff-Paare `a>b` mit zwei verschiedenen bekannten Seiten (höchstens 20), Handlungen nur aus `ACTIONS`, jede Zahl eine ganze Zahl von 1 bis 9999 |
+| Größe | höchstens 24 KB (`MAX_BYTES` = 24576) — die größte Meldung, die das Programm bauen kann (jede Seite mit jedem Weg und jeder Klickstufe, alle Fehlgriff-Paare, alle Felder ab 5.8.2), braucht rund 21,5 KB (Prüfung im Test) |
+| Felder | nur `v`, `os`, `ui`, `game`, `tr`, `rc`, `mods`, `overlay`, `autostart`, `update`, `view`, `tiles_off`, `alter`, `pages`, `entry`, `clicks`, `misses`, `actions`, ab 5.8.2 `pause`, `funktionen`, `einrichtung`, `fenster` — jedes andere Feld: abgelehnt, ebenso die ganze Meldung |
+| Werte | Version `1.2.3(-rcN)`, System `windows`/`linux`, Sprachen zwei Kleinbuchstaben, Ja/Nein als echte Wahrheitswerte (`rc`, `autostart`, `update`), Bereiche nur Kleinbuchstaben (höchstens 12), Ansicht `karten`/`reiter`, Kacheln nur aus `TILES`, Alter ganze Zahl 0–31 |
+| Seitenzähler | nur Seiten-Kennungen aus `pages.js`, Wege nur aus `ROUTES` und `ROUTES_V5`, Klickstufen 0–10, Fehlgriff-Paare `a>b` mit zwei verschiedenen bekannten Seiten (höchstens 20), Handlungen nur aus `ACTIONS` und `SEARCH`, jede Zahl eine ganze Zahl von 1 bis 9999 |
+| Felder ab 5.8.2 | `pause` ganze Zahl 0–92; `funktionen` nur Kennungen aus `EVENTS`, `fenster` nur Stufen aus `WINDOW_STEPS`, jede Zahl 1 bis 9999; `einrichtung` Liste nur aus `SETUP_STEPS`, ohne Doppelte |
 | Menge | 5 je Absender und Minute |
-| gespeichert | nur Zähler je Tag — keine IP, keine Stadt; das Land ist Cloudflares Kürzel. Die Seitenzähler stehen in eigenen Tabellen, **nicht** verknüpft mit Version, Land oder System |
+| gespeichert | nur Zähler je Tag — keine IP, keine Stadt; das Land ist Cloudflares Kürzel. Seitenzähler und die Tabellen ab 5.8.2 stehen für sich, **nicht** verknüpft mit Version, Land oder System. Einzige Verknüpfung: Funktion × grobe Altersgruppe (drei Gruppen, die Übersicht zeigt eine Gruppe erst ab 5 Meldungen; das sind Tagesmeldungen, nicht 5 verschiedene Installationen) |
 
 ### Die Felder der Meldung
 
@@ -35,12 +36,26 @@ denselben Pfaden mehr stehen — Weiterleitungsregeln laufen vor Workern.
 | `tr` | gewählte Übersetzung von LIVE als Kennung der Quelle (`dymerz_de`, `original`, `eigene`, `ungewaehlt` = nie gewählt, `nicht_anfassen`; vor 5.6 `keine` für beides), nie eine Adresse | `merkmale` |
 | `rc`, `autostart`, `update` | Testversionen, Autostart, Auto-Update (ja/nein) | `merkmale` |
 | `mods`, `overlay` | eingeschaltete Bereiche, Overlay-Betrieb | `merkmale` |
+| `view` | Ansicht des Hauptfensters (`karten`, `reiter`) | `merkmale` (als `ansicht`) |
+| `tiles_off` | ausgeblendete Kacheln der Startseite, nur Kennungen aus `TILES` | `merkmale` (als `kachel_aus`) |
 | `pages` | Aufrufe je Seite, `{"liste": 12}` | `seiten` |
 | `entry` | Weg je Seite, `{"laeden": {"seitenleiste": 3}}`; ab VerseKit 5 auch der Weg `suche` (Seite über das Suchfeld oder den Menüfilter geöffnet) | `seiten_wege` |
 | `clicks` | Klicks bis zur Zielseite als Verteilung, `{"laeden": {"2": 5}}` (10 = 10 oder mehr) | `seiten_klicks` |
 | `misses` | Fehlgriff → nächstes Ziel, `{"verkauf>laeden": 7}` | `seiten_fehlgriffe` |
 | `actions` | wie oft eine Handlung genutzt wurde, `{"lager_scan": 2}` — nur Kennungen aus `ACTIONS`; ab VerseKit 5 dazu `suche_benutzt` (wie oft gesucht wurde) und `suche_ohne_treffer` (wie oft die Suche nichts fand), nur die Anzahl, nie das Suchwort (`SEARCH` in `pages.js`) | `seiten_handlungen` |
-| `alter` | ab VerseKit 5.2: Alter der Installation in ganzen Tagen, 0–30, 31 = älter. Fehlt es, gilt die Meldung trotzdem | `installationen_alter` (nur Tag, Alter, Anzahl) |
+| `alter` | ab VerseKit 5.2: Alter der Installation in ganzen Tagen, 0–30, 31 = älter. Fehlt es, gilt die Meldung trotzdem | `installationen_alter` (nur Tag, Alter, Anzahl); dazu die Altersgruppe in `meldungen_gruppe` |
+| `pause` | ab 5.8.2: ganze Tage seit der letzten eigenen Meldung, 0–92 (92 = so lange oder länger). Fehlt bei der allerersten Meldung | `meldungen_pause` (-1 = Feld fehlt bei einer Fassung vor 5.8.2, -2 = fehlt bei 5.8.2 oder neuer, also erste Meldung) |
+| `funktionen` | ab 5.8.2: wie oft etwas außerhalb der Seitenaufrufe geschah, `{"overlay_gezeigt": 4}` (`EVENTS`) | `ereignisse` (Summen) |
+| `einrichtung` | ab 5.8.2: geschaffte Anfangsschritte als Liste, `["spielordner"]` (`SETUP_STEPS`) | `einrichtung`, nur bei `alter` ≤ 7; Zeile `_basis` = Anzahl solcher Meldungen mit dem Feld |
+| `fenster` | ab 5.8.2: wie lange das Hauptfenster je Öffnen offen war, als Stufen, `{"1_5": 2}` (`WINDOW_STEPS`) | `fenster` (Summen) |
+
+Aus jeder Meldung, auch älterer Fassungen, rechnet der Worker außerdem, welche
+Funktionen (`FEATURES` in `pages.js`) sie genutzt hat: eine ihrer Seiten auf
+einem anderen Weg als `start` geöffnet, oder eine ihrer Handlungen oder
+Ereignisse kommt vor. Je genutzter Funktion +1 in `funktionen_nutzer` (mit
+Altersgruppe `neu` 0–6, `dabei` 7–29, `treu` 30+, sonst `unbekannt`). Jede
+Meldung zählt einmal in `meldungen_gruppe` und `meldungen_pause`; das ist die
+Grundmenge für alle Anteile.
 
 Die Kurzlinks `xharig.com/windows` und `/linux` zählen außerdem ein
 Kanal-Kennzeichen `?ref=<kanal>` (nur `a`–`z`, höchstens 20 Zeichen, sonst
@@ -55,27 +70,60 @@ zählt je Tag und Kanal in `besuche` (gleiche Regel `REF_RE` wie bei den
 Downloads, Ungültiges gibt 400 und wird verworfen). Ohne `?ref=` sendet die
 Seite nichts. Roboter zählen nicht, dieselbe Adresse höchstens 5 Mal je Minute;
 keine IP, kein Land, keine Kennung, kein Cookie. Die Übersicht zeigt unter
-„Herkunft: Downloads und Besuche" alle Kanäle des gewählten Zeitraums mit
+„Woher kommen Neue?" alle Kanäle des gewählten Zeitraums mit
 Downloads und Besuchen, dazu „ohne Kennzeichen". Die Seite braucht in der
 Content-Security-Policy (Cloudflare-Regel `VerseKit-Schutz-Header`) im
 `connect-src` die Adresse `https://nutzung-versekit.xharig.com`.
 
-Die Übersicht beantwortet oben „Wie läuft VerseKit?" mit vier Zahlen gegen die
-Vorwoche (aktive je Tag, Neue, Bleiben, Downloads). Die Rechnungen stehen in
-`erfolg.js` und sind in `worker.test.mjs` geprüft; alles für die Entwicklung
-liegt darunter zugeklappt.
+## Aufbau der Übersicht
+
+Sechs Blöcke, jeder mit einer Frage als Überschrift, für EINEN Zeitraum oben
+(7, 30, 90 volle Tage bis gestern oder eigener von/bis) mit Vergleich zum gleich
+langen Vorzeitraum. Jede Kachel sagt in einem Satz „Was heißt das?".
+
+1. **Läuft VerseKit?** aktive je Tag, Neue, Bleiben nach 7 Tagen, Reichweite;
+   verschiedene Nutzer in 7/30 Tagen (aus `pause`, ehrlich mit dem Anteil der
+   Meldungen ab 5.8.2); Tageskurve mit gestricheltem Vorzeitraum, Wochenkurve auf Klick.
+2. **Welche Funktionen tragen?** Anteil der Meldungen je Funktion mit Trend,
+   Klick zeigt den Wochenverlauf; daneben Neue gegen Treue.
+3. **Bleiben sie?** je Startwoche die Neuen und wie viele an Tag 1, 7, 30 wieder da waren.
+4. **Wo stolpern sie?** die fünf größten Hürden in Klartext (Fehlgriffe, Suche
+   ohne Treffer, viele Klicks, Einrichtungsschritte der Neuen).
+5. **Kommen Updates an?** Update-Annahme als Kurve, „nach X Tagen 80 %“,
+   Downloads je Tag mit den Versionen.
+6. **Wer nutzt VerseKit, woher kommen Neue?** Linux-Anteil, Sprache,
+   Übersetzung; Rest, Herkunft und Länder auf Klick.
+
+Darunter eingeklappt die **Rohdaten** (Downloads je Version, Seiten, Wege,
+Klicks, Fehlgriffe, Suche, Handlungen, Ereignisse, Fensterdauer). Die Filter
+Plattform und Version greifen nur, wo die Daten sie tragen (`tage` kennt System
+und Version); in den anderen Blöcken sagt die Seite sichtbar, dass der Filter
+dort nicht greift. Sprache ist kein Filter, sie wird getrennt gezählt.
+
+Die Rechnungen stehen als reine Funktionen in `erfolg.js` und sind in
+`worker.test.mjs` geprüft. `/daten?tage=N` liefert die Tage ab heute minus N,
+Tage, Merkmale, Kurzlinks und die Tabellen ab 5.8.2 doppelt so weit zurück
+(Vorzeitraum), das Alter bis an den Anfang des Vorzeitraums und mindestens
+N + 31 Tage (Tag 30 der ältesten Startwoche), die Pausen mindestens 31 Tage,
+Funktionen und ihre Grundmenge mindestens 12 Wochen (Wochenverlauf).
 
 Was „Klick", „Ziel" und „Fehlgriff" heißen, steht in `crates/versekit-core/src/usage.rs`.
 Kommt eine neue Seite ins Programm, gehört sie in `pages.js` — der Selbsttest
 (Prüfung 315) meldet jede Abweichung. Dasselbe gilt für `ACTIONS` gegen
 `page_usage.ACTIONS` (Prüfung 349).
 
-## Seiten-Tabellen einspielen (einmalig, vor dem Hochladen)
+## Tabellen einspielen und hochladen (Reihenfolge!)
 
-Die fünf Seiten-Tabellen und die drei Erfolgs-Tabellen (`downloads_kanal`,
-`besuche`, `installationen_alter`) kommen über `schema.sql` dazu. Die Datei legt nur an,
-was fehlt (`CREATE TABLE IF NOT EXISTS`), vorhandene Tabellen und Zahlen bleiben
-unberührt. **Erst einspielen, dann den Worker hochladen:**
+Die Seiten-Tabellen, die Erfolgs-Tabellen (`downloads_kanal`, `besuche`,
+`installationen_alter`) und die sechs Tabellen ab 5.8.2 (`meldungen_pause`,
+`meldungen_gruppe`, `funktionen_nutzer`, `ereignisse`, `einrichtung`,
+`fenster`) kommen über `schema.sql` dazu. Die Datei legt nur an, was fehlt
+(`CREATE TABLE IF NOT EXISTS`), vorhandene Tabellen und Zahlen bleiben unberührt.
+
+**Reihenfolge:** 1. `schema.sql` einspielen, 2. Worker hochladen, und zwar
+beides, **bevor** ein VerseKit mit den Feldern ab 5.8.2 erscheint. Ein alter
+Worker lehnt Meldungen mit `pause`, `funktionen`, `einrichtung` oder `fenster`
+ab (unbekanntes Feld → 400), dann fehlen diese Installationen ganz.
 
 ```
 npx wrangler d1 execute versekit-nutzung --remote --file=schema.sql
@@ -83,8 +131,8 @@ npx wrangler deploy
 ```
 
 Fehlen die Tabellen doch, zählt der Worker die Installation trotzdem; nur die
-Seitenzähler dieser Meldung gehen verloren (Grund in `ablage`, Schlüssel
-`fehler_seiten`).
+Seitenzähler bzw. die Zahlen ab 5.8.2 dieser Meldung gehen verloren (Grund in
+`ablage`, Schlüssel `fehler_seiten` bzw. `fehler_59`).
 
 ## Übersicht absichern — zwei Schlösser
 
@@ -165,7 +213,7 @@ Alle Befehle in diesem Ordner (`tools/nutzung-worker`) in einem Terminal.
   weiteren Rechte. Dann `npx wrangler secret put GITHUB_TOKEN` und das Zeichen
   einfügen. Ohne das Geheimnis fragt der Worker wie bisher ohne Anmeldung.
 - **Sicherung außerhalb von Cloudflare:** `GET statistik-versekit.xharig.com/export`
-  liefert alle Tabellen, auch die vier Seiten-Tabellen. Erlaubt ist das dem Eigentümer **und** einem
+  liefert alle Tabellen, auch die Seiten-Tabellen und die Tabellen ab 5.8.2. Erlaubt ist das dem Eigentümer **und** einem
   Cloudflare-Access-Dienst-Zeichen, dessen Client-ID als Geheimnis
   `SERVICE_ID` hinterlegt ist — dieses Zeichen darf **nur** `/export`, nicht
   die Übersicht. Abgeholt wird es von einem Skript außerhalb dieses Repos.

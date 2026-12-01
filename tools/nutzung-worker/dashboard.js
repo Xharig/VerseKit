@@ -48,12 +48,12 @@ const SEITE_CSS = `
 .stand{margin:0 0 22px;color:var(--leise);font-size:15px}
 
 /* Sechs Spalten: breit = 6, klein = 2 (drei je Reihe), halb = 3 (ab 1000 px zwei
-   nebeneinander: Versionen und Länder immer, die zwei Diagramme nur kompakt) */
+   nebeneinander, etwa in den Rohdaten) */
 .raster{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));column-gap:48px;padding-bottom:64px}
 section.block{grid-column:span 6;min-width:0;padding:28px 0 32px;border-top:1px solid var(--linie)}
 section.block.klein{grid-column:span 2}
 @media (min-width:1000px){
-  section.block.halb,.kompakt section.block.paar{grid-column:span 3}
+  section.block.halb{grid-column:span 3}
 }
 .block h2{font-size:24px;line-height:1.25;letter-spacing:0;margin:0 0 18px;max-width:none}
 .block .hinweis{font-size:14px}
@@ -88,12 +88,10 @@ section.block.klein{grid-column:span 2}
 .kpis.sechs{grid-template-columns:repeat(6,minmax(0,1fr))}
 .kpis.neben .kpi{padding-top:14px;padding-bottom:12px}
 .kpis.neben .kpi .v{font-size:24px}
-/* „Für die Entwicklung": Klapp-Überschrift, darunter dasselbe Raster */
-.entwicklung{grid-column:1 / -1;min-width:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));column-gap:inherit}
-.entwicklung-kopf h2,.kompakt .entwicklung-kopf h2.mitfalt{margin:0}
-.entwicklung-kopf .faltet .t{flex:1 1 0;min-width:0}
-.entwicklung-kopf .faltet .chev{order:2;margin-left:0}
-.entwicklung-kopf .faltet .z{order:3;flex:1 0 100%}
+/* „Rohdaten": Klapp-Überschrift, darunter dasselbe Raster */
+.rohdaten-kopf .faltet .t{flex:1 1 0;min-width:0}
+.rohdaten-kopf .faltet .chev{order:2;margin-left:0}
+.rohdaten-kopf .faltet .z{order:3;flex:1 0 100%}
 
 /* Diagramme */
 .bild{padding:14px 16px 8px}
@@ -149,8 +147,7 @@ section.block.klein{grid-column:span 2}
 .hist.axis{height:auto;align-items:start}
 .hist.axis span{color:var(--leise);font-size:11px;font-weight:400;text-align:center}
 
-/* Kompakte Ansicht: engere Abstände, flache Diagramme (in client.js),
-   Abschnitte als Falt-Knopf mit der wichtigsten Zahl. Keine Animation. */
+/* Falt-Knopf der Rohdaten. Keine Animation. */
 .faltet{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 16px;width:100%;min-height:44px;padding:0;margin:0;
   background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .faltet .t{font-weight:700}
@@ -161,17 +158,55 @@ section.block.klein{grid-column:span 2}
 .klein .faltet .z{order:3;flex:1 0 100%}
 .faltet:hover .t{color:var(--neon)}
 .faltet[aria-expanded=true] .chev{transform:rotate(180deg)}
-.kompakt section.block{padding:12px 0 14px}
-.kompakt section.block.offen{padding-bottom:24px}
-.kompakt .block h2{margin-bottom:10px}
-.kompakt .block h2.mitfalt{margin:0}
-.kompakt .block.offen h2.mitfalt{margin-bottom:12px}
-.kompakt .bild{padding:8px 12px 4px}
-.kompakt .tipp{margin-bottom:2px;font-size:14px}
-.kompakt .legende{margin-top:8px}
-.kompakt .kpi{padding:12px 16px}
-.kompakt .kpi .v{font-size:30px}
-.kompakt .hinweis{margin-top:10px}
+
+/* ---------- Frage-Blöcke (Aufbau ab 5.9) ---------- */
+.steuerung{display:flex;flex-direction:column;gap:10px;margin:0 0 8px}
+.eigen,.filter{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;font-size:15px}
+.eigen input,.filter select{font:inherit;font-size:15px;color:var(--text);background:var(--feld);border:1px solid var(--linie-hell);
+  border-radius:var(--rund);padding:6px 10px;min-height:38px;color-scheme:dark}
+.filter label,.eigen label{display:inline-flex;align-items:center;gap:8px;color:var(--leise)}
+.leise{color:var(--leise);font-size:14px}
+.zeitraum-text{margin:0;color:var(--leise);font-size:14px}
+section.block.frage h2{font-size:28px}
+.block h3{font-size:18px;margin:0 0 12px}
+.kpis.drei{grid-template-columns:repeat(3,minmax(0,1fr))}
+.kpi .frage-l{margin:0 0 6px;font-weight:700;color:var(--text);font-size:15px}
+.was{margin:10px 0 0;font-size:14px;line-height:1.5;color:var(--leise)}
+.was strong{color:var(--text);font-weight:700}
+.was.gross{font-size:15px;margin:0 0 14px;max-width:72ch}
+.nutzer{margin:16px 0 12px;font-size:15px;color:var(--leise)}
+.nutzer strong{color:var(--text)}
+.nichtverknuepft{margin:12px 0 0;padding:8px 12px;border-left:3px solid var(--lin);background:var(--feld);font-size:14px;color:var(--text)}
+.mehr{margin:16px 0 0}
+.mehr summary{cursor:pointer;font-size:15px;color:var(--neon);min-height:32px;display:inline-flex;align-items:center}
+.mehr summary:hover{text-decoration:underline}
+.mehr-inhalt{padding-top:12px}
+.mehr-inhalt .teil,.inhalt > .teil{margin-top:20px}
+.zwei-spalten{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:32px}
+button.bar.zeile{width:100%;font:inherit;color:inherit;background:none;border:0;border-bottom:1px solid var(--linie);text-align:left;cursor:pointer}
+button.bar.zeile:hover .nm{color:var(--neon)}
+button.bar.zeile .n{min-width:150px;white-space:nowrap}
+.bar .trend{font-size:13px;margin-left:6px}
+.verlauf{padding:8px 0 12px}
+.bleiber h3{margin-top:0}
+.tab td.leise{color:var(--leise)}
+.tab.klein{font-size:14px}
+.stolper{margin:0;padding-left:1.4em;display:grid;gap:12px}
+.stolper li{font-size:15px;line-height:1.5}
+.stolper li strong{display:block}
+.stolper li span{color:var(--leise)}
+.diagramm text.marke-name{fill:var(--leise);font-size:11px}
+.rohdaten{grid-column:1 / -1;min-width:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));column-gap:inherit}
+.rohdaten-kopf h2,.rohdaten-kopf h2.mitfalt{margin:0}
+@media (max-width:999px){
+  .zwei-spalten{grid-template-columns:minmax(0,1fr)}
+  .kpis.drei{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:640px){
+  section.block.frage h2{font-size:23px}
+  .kpis.zwei{grid-template-columns:minmax(0,1fr)}
+  button.bar.zeile .n{min-width:0}
+}
 
 footer{padding:28px 0 36px}
 .fussnote{margin:0;color:var(--leise);font-size:14px}
@@ -193,19 +228,15 @@ footer{padding:28px 0 36px}
   .kopf nav{display:contents}
   .marke{order:1}
   #zeitraum{order:2}
-  #ansicht{order:3}
-  #neu{order:4;margin-left:auto}
+  #neu{order:3;margin-left:auto}
 }
 @media (max-width:640px){
-  /* Handy: Name und Aktualisieren oben, darunter Zeitraum und Kompakt */
+  /* Handy: Name und Aktualisieren oben, darunter der Zeitraum */
   #neu{order:2}
   #zeitraum{order:3}
-  #ansicht{order:4;margin-left:auto}
-  #zeitraum button{padding:0 10px}
-  .schalter{gap:8px}
+  #zeitraum button{padding:0 8px}
   .seitenkopf{padding-top:28px}
-  section.block,.kompakt section.block{padding:24px 0 26px}
-  .kompakt section.block{padding:10px 0 12px}
+  section.block{padding:24px 0 26px}
   section.block.klein{grid-column:span 6}
   .block h2{font-size:21px;margin-bottom:14px}
   .kpi{padding:14px 14px 12px}
@@ -253,14 +284,11 @@ ${SEITE_CSS}
     <a class="marke" href="/"><img src="${ICON}" alt="" width="36" height="36"><strong>VerseKit</strong> <em>Statistik</em></a>
     <nav aria-label="Zeitraum und Aktualisieren">
       <div class="sprache" id="zeitraum" role="group" aria-label="Zeitraum">
-        <button type="button" data-tage="30" aria-pressed="false">30 Tage</button>
-        <button type="button" data-tage="90" aria-pressed="true">90 Tage</button>
-        <button type="button" data-tage="365" aria-pressed="false">1 Jahr</button>
+        <button type="button" data-tage="7" aria-pressed="false">7 Tage</button>
+        <button type="button" data-tage="30" aria-pressed="true">30 Tage</button>
+        <button type="button" data-tage="90" aria-pressed="false">90 Tage</button>
+        <button type="button" data-tage="eigen" aria-pressed="false">eigener</button>
       </div>
-      <label class="schalter" id="ansicht" title="Kompakt: flachere Diagramme nebeneinander, Abschnitte eingeklappt">
-        <span>Kompakt</span>
-        <input type="checkbox" id="kompakt" role="switch">
-      </label>
       <button class="knopf klein" id="neu" type="button" title="Lädt die Seite neu. Die Zahlen kommen sonst alle 10 Minuten von selbst.">
         <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
         <span class="neu-text" id="neu-text">Aktualisieren</span>
@@ -274,6 +302,19 @@ ${SEITE_CSS}
     <h1>Wie erfolgreich ist VerseKit?</h1>
     <p class="einleitung">Nutzung und Downloads, private Übersicht, nur für dich sichtbar.</p>
     <p class="stand" id="stand" role="status">lädt …</p>
+    <div class="steuerung">
+      <div class="eigen" id="eigen" hidden>
+        <label>von <input type="date" id="von"></label>
+        <label>bis <input type="date" id="bis"></label>
+        <button class="knopf klein" id="eigen-los" type="button">Zeigen</button>
+      </div>
+      <div class="filter" role="group" aria-label="Filter">
+        <label>Plattform <select id="f-system"><option value="alle">alle</option><option value="windows">Windows</option><option value="linux">Linux</option></select></label>
+        <label>Version <select id="f-version"><option value="alle">alle Versionen</option></select></label>
+        <span class="leise">Sprache lässt sich nicht filtern, sie wird getrennt gezählt.</span>
+      </div>
+      <p class="zeitraum-text" id="zeitraum-text"></p>
+    </div>
   </div>
   <div class="raster" id="daten"></div>
 </main>

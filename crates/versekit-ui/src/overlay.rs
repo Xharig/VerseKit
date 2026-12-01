@@ -40,7 +40,7 @@ use versekit_core::overlay::{BarSide, Message, Row, Rows, Shown};
 pub use versekit_core::overlay_tabs::Pane;
 use versekit_core::theme::{Color, IconTint, Scheme};
 
-use crate::widgets::{corner_marks, rounded_corner_marks};
+use crate::widgets::{TabSize, corner_marks, rounded_corner_marks};
 use crate::{box_radius, color};
 
 /// Height of the bar in points.
@@ -1311,17 +1311,24 @@ fn corner_brackets(ui: &Ui, s: &Scheme, rect: Rect, radius: egui::CornerRadius) 
 fn tab_row(ui: &mut Ui, view: &View, tabs: &[Pane], window: Rect, out: &mut Output) {
     let s = view.scheme;
     let hint = t("ov_reiter_h");
-    // The tabs wrap in the width the window shows.
+    // Small tabs in one line in the width the window shows; when their names do not fit, each gets an equal share
+    // and a longer name ends with an ellipsis. They never wrap.
     let left = ui.cursor().left();
     let right = ui.max_rect().right().min(ui.clip_rect().right() - PAD);
     let room = (right - left).max(BAR_BUTTON);
-    let layout = Layout::left_to_right(Align::Center).with_main_wrap(true);
-    ui.allocate_ui_with_layout(vec2(room, 0.0), layout, |row| {
+    let most = tab_width_most(ui, tabs, room);
+    let layout = Layout::left_to_right(Align::Center);
+    let mut chosen = None;
+    let drawn = ui.allocate_ui_with_layout(vec2(room, 0.0), layout, |row| {
         row.set_max_width(room);
-        row.spacing_mut().item_spacing.x = 2.0;
+        row.spacing_mut().item_spacing.x = TAB_GAP;
         for &pane in tabs {
             let name = t(pane.text_key());
-            let tab = crate::widgets::tab(row, s, pane == view.tab, &name).interact(Sense::click_and_drag());
+            let tab = crate::widgets::tab_in(row, s, pane == view.tab, &name, TabSize::Small, most)
+                .interact(Sense::click_and_drag());
+            if pane == view.tab {
+                chosen = Some(tab.rect);
+            }
             out.tab_rects.push((pane, tab.rect));
             if tab.clicked() {
                 out.tab = Some(pane);
@@ -1335,10 +1342,25 @@ fn tab_row(ui: &mut Ui, view: &View, tabs: &[Pane], window: Rect, out: &mut Outp
             {
                 out.pull_out = Some(pane);
             }
-            hover_hint(row, tab, &hint, &mut out.hint);
+            // A shortened name stands whole in the hint.
+            let told = if most.is_finite() { format!("{name}\n{hint}") } else { hint.clone() };
+            hover_hint(row, tab, &told, &mut out.hint);
         }
     });
+    // The line in the accent under the tabs, open under the chosen one (as every row of folder tabs).
+    crate::widgets::tab_row_line(ui, s, drawn.response.rect, chosen);
     ui.add_space(4.0);
+}
+
+/// The gap between two tabs of the overlay.
+const TAB_GAP: f32 = 2.0;
+
+/// The widest a tab of the overlay may be in `room`: no limit when all of `tabs` fit side by side at the small size,
+/// else an equal share of the room.
+fn tab_width_most(ui: &Ui, tabs: &[Pane], room: f32) -> f32 {
+    let gaps = TAB_GAP * tabs.len().saturating_sub(1) as f32;
+    let wanted: f32 = tabs.iter().map(|pane| TabSize::Small.width(ui, &t(pane.text_key()))).sum::<f32>() + gaps;
+    if wanted <= room { f32::INFINITY } else { ((room - gaps) / tabs.len().max(1) as f32).floor() }
 }
 
 /// The compass band above the tabs: dragged out of the window and let go there, it stands in a window of its own.
@@ -1775,7 +1797,7 @@ mod tests {
     }
 
     /// With tabs the overlay draws the tab row and only the part of the chosen tab: the finds stand under
-    /// "Blaupausen", the hints under "Logs", the small tiles under "Dashboard"; without tabs everything stands at once.
+    /// "Baupläne", the hints under "Hinweise", the small tiles under "Dashboard"; without tabs everything stands at once.
     #[test]
     fn with_tabs_only_the_part_of_the_chosen_tab_is_drawn() {
         let _language = crate::language_lock();
@@ -1816,10 +1838,10 @@ mod tests {
         assert!(!out.drawn.iter().any(|d| d == "Ein Hinweis"));
     }
 
-    /// However wide the overlay and in both languages, the tabs wrap into lines inside the content, none on another,
-    /// and the button "Als eigenes Fenster" stays at the right end of the first line, clear of the tabs.
+    /// However wide the overlay and in both languages, the tabs stand in one line inside the content, none on another:
+    /// a narrow overlay shortens their names, it never wraps them.
     #[test]
-    fn the_tabs_wrap_inside_the_window() {
+    fn the_tabs_stand_in_one_line_inside_the_window() {
         let _language = crate::language_lock();
         let scheme = theme::by_id("original").expect("scheme");
         let (rows, status) = (rows(), Message::Plain("Status".into()));
@@ -1841,9 +1863,59 @@ mod tests {
                         assert!(rect.left() >= PAD - 0.5 && rect.right() <= right, "{what}: {pane:?} {rect:?} sticks out");
                     }
                     for (i, (_, a)) in out.tab_rects.iter().enumerate() {
+                        assert!((a.top() - out.tab_rects[0].1.top()).abs() < 0.5, "{what}: {a:?} in another line");
                         for (_, b) in &out.tab_rects[i + 1..] {
                             assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{what}: {a:?} lies on {b:?}");
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    /// In the width of a new overlay, at 100, 115 and 130 % and at every size of the writing, in both languages, the
+    /// five tabs stand whole in one line (as wide as in a very wide overlay), and none is taller than a line of the
+    /// small writing with a little room.
+    #[test]
+    fn at_the_first_width_the_tabs_stand_whole_in_one_line() {
+        let _language = crate::language_lock();
+        let scheme = theme::by_id("original").expect("scheme");
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        let tabs = &Pane::ALL[..5];
+        let shown_at = |zoom: f32, width: f32| {
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            crate::apply(&ctx, scheme);
+            ctx.set_zoom_factor(zoom);
+            let mut v = view(scheme, &rows, &status, Shown::Open);
+            v.tabs = Some(tabs);
+            v.tab = tabs[0];
+            v.parts = Parts::only(tabs[0]);
+            let (mut out, mut line) = (Output::default(), 0.0);
+            for _ in 0..2 {
+                let raw = vec2(width * zoom, 600.0 * zoom);
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, raw)), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| {
+                    line = ui.text_style_height(&TextStyle::Small);
+                    out = show(ui, &v);
+                });
+                output.textures_delta.clear();
+            }
+            (out.tab_rects, line)
+        };
+        for choice in [language::Choice::De, language::Choice::En] {
+            language::set_thread_language(choice);
+            for percent in [100, 115, 130] {
+                for points in versekit_core::font_size::POINTS_RANGE.0..=versekit_core::font_size::POINTS_RANGE.1 {
+                    let zoom = crate::window_zoom(points, percent);
+                    let what = format!("{choice:?} {percent} % Stufe {points}");
+                    let (first, line) = shown_at(zoom, versekit_core::overlay::DEFAULT_WIDTH as f32);
+                    let (wide, _) = shown_at(zoom, 2000.0);
+                    assert_eq!(first.len(), tabs.len(), "{what}");
+                    for ((pane, at), (_, whole)) in first.iter().zip(&wide) {
+                        assert!((at.top() - first[0].1.top()).abs() < 0.5, "{what}: {pane:?} in another line");
+                        assert!((at.width() - whole.width()).abs() < 0.5, "{what}: {pane:?} shortened {at:?}");
+                        assert!(at.height() <= line + 6.0, "{what}: {pane:?} {} high", at.height());
                     }
                 }
             }

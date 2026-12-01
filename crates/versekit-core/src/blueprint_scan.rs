@@ -1219,6 +1219,8 @@ pub fn record(paths: &crate::paths::Paths, outcome: &Outcome) -> Result<Action, 
             if !collection.save(&mut data) {
                 return Err("the collection could not be written".into());
             }
+            crate::usage::count_event("bauplan_erkannt");
+            crate::usage::count_setup("erste_erkennung");
         }
         Action::Confirm(names) => {
             ask(paths, Question::of(outcome, names, crate::export::now_unix())).map_err(|e| e.to_string())?;

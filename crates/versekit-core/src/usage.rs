@@ -27,8 +27,15 @@
 //! computer counts as a target, for the made-up receiver of the checks. A
 //! version the receiver would not take (`5.0.0-dev`) sends nothing and
 //! counts nothing, as the source start of 4.12.
+//!
+//! New with 5.9 (the section "ab VerseKit 5.9" of `pages.js`), four more fields, again only numbers and fixed ids:
+//! `pause` (whole UTC days since the last report that arrived, at most [`MAX_PAUSE`]; missing before the first one),
+//! `funktionen` (how often each of [`EVENTS`] happened since the last report), `einrichtung` (which of
+//! [`SETUP_STEPS`] this installation has reached, a state kept in the settings) and `fenster` (how long the main
+//! window stayed open, as counts per step of [`WINDOW_STEPS`]). A receiver of before 5.9 refuses unknown fields with
+//! 400: then the same report goes out once more without the four, and their counters wait for the next one.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::basetool::http::{Request, Transport};
@@ -81,6 +88,45 @@ pub const ROUTES_V5: [&str; 1] = ["suche"];
 /// New with VerseKit 5 (`SEARCH` in `pages.js`): how often the menu filter was used and how often it found
 /// nothing, once per search each, never the word searched for.
 pub const SEARCH: [&str; 2] = ["suche_benutzt", "suche_ohne_treffer"];
+
+/// New with 5.9 (`MAX_PAUSE` in `pages.js`): the most days the field `pause` names, meaning "this long or longer".
+pub const MAX_PAUSE: i64 = 92;
+/// New with 5.9 (`EVENTS` in `pages.js`): what happened outside the pages, only how often. No flights: the flight
+/// log names nothing that sends (`the_flight_log_sends_nothing`); no rocks: a rock read repeats each frame.
+pub const EVENTS: [&str; 7] = [
+    "overlay_gezeigt",
+    "streamdeck_taste",
+    "bauplan_erkannt",
+    "auftrag_erkannt",
+    "signatur_gelesen",
+    "raffinerie_gelesen",
+    "uebersetzung_installiert",
+];
+/// New with 5.9 (`SETUP_STEPS` in `pages.js`): the steps of the beginning an installation has reached, in this order.
+pub const SETUP_STEPS: [&str; 3] = ["spielordner", "spiel_gelesen", "erste_erkennung"];
+/// New with 5.9 (`WINDOW_STEPS` in `pages.js`): how long the main window was open, in minutes.
+pub const WINDOW_STEPS: [&str; 5] = ["unter_1", "1_5", "5_15", "15_60", "ueber_60"];
+/// The steps of [`SETUP_STEPS`] reached, kept once each in the settings as a list of ids.
+pub const SETUP_SETTING: &str = "nutzung_einrichtung";
+/// The fields of the counter file new with 5.9; written only once they hold something, so that the file of an
+/// installation without them stays as 4.12 writes it.
+const NEW_FIELDS: [&str; 2] = ["funktionen", "fenster"];
+
+/// The step of [`WINDOW_STEPS`] for a window open this many seconds.
+fn window_step(seconds: f64) -> &'static str {
+    let minutes = seconds / 60.0;
+    if minutes < 1.0 {
+        "unter_1"
+    } else if minutes < 5.0 {
+        "1_5"
+    } else if minutes < 15.0 {
+        "5_15"
+    } else if minutes < 60.0 {
+        "15_60"
+    } else {
+        "ueber_60"
+    }
+}
 
 /// Whether `route` is a way a page is opened by, of the old list or of the new one.
 fn known_route(route: &str) -> bool {
@@ -628,6 +674,13 @@ pub fn clean(raw: &Value) -> Map {
             jsonio::map_set(block_mut(&mut out, "actions"), key, Value::int(n));
         }
     }
+    for (field, known) in [("funktionen", &EVENTS[..]), ("fenster", &WINDOW_STEPS[..])] {
+        for (key, n) in block(raw, field) {
+            if let (true, Some(n)) = (known.contains(&key.as_str()), count(n)) {
+                jsonio::map_set(block_mut(&mut out, field), key, Value::int(n));
+            }
+        }
+    }
     merge_aliases(out)
 }
 
@@ -659,6 +712,12 @@ fn merge_aliases(state: Map) -> Map {
     }
     let actions = block(&state, "actions").clone();
     *block_mut(&mut out, "actions") = actions;
+    for field in NEW_FIELDS {
+        let kept = block(&state, field).clone();
+        if !kept.is_empty() {
+            *block_mut(&mut out, field) = kept;
+        }
+    }
     out
 }
 
@@ -701,9 +760,64 @@ pub fn outgoing(state: &Value) -> Map {
     ]
 }
 
+/// The four fields new with 5.9, in the order of `pages.js`: `pause` only where a report arrived before, the
+/// counters of `funktionen` and `fenster` at most [`MAX_COUNT`] and sorted, `einrichtung` in the order of
+/// [`SETUP_STEPS`].
+pub fn new_fields(pause: Option<i64>, setup: &[String], state: &Map) -> Map {
+    let state = clean(&Value::Object(state.clone()));
+    let counted = |field: &str, order: &[&str]| -> Value {
+        let kept = block(&state, field);
+        Value::Object(
+            order
+                .iter()
+                .filter_map(|key| {
+                    let n = number(kept, key);
+                    (n > 0).then(|| (key.to_string(), Value::int(n.min(MAX_COUNT))))
+                })
+                .collect(),
+        )
+    };
+    let mut out = Map::new();
+    if let Some(days) = pause {
+        out.push(("pause".into(), Value::int(days.clamp(0, MAX_PAUSE))));
+    }
+    let mut events: Vec<&str> = EVENTS.to_vec();
+    events.sort_unstable();
+    out.push(("funktionen".into(), counted("funktionen", &events)));
+    let steps = SETUP_STEPS.iter().filter(|step| setup.iter().any(|s| s == *step)).map(|s| Value::str(*s)).collect();
+    out.push(("einrichtung".into(), Value::Array(steps)));
+    out.push(("fenster".into(), counted("fenster", &WINDOW_STEPS)));
+    out
+}
+
+/// Whole UTC days from the last report that arrived to `day`, at most [`MAX_PAUSE`]; `None` before the first one or
+/// for a day that cannot be read. A clock that went back counts 0.
+pub fn pause(paths: &Paths, day: &str) -> Option<i64> {
+    let last = days_of(paths.setting(LAST_SETTING).as_deref()?)?;
+    Some((days_of(day)? - last).clamp(0, MAX_PAUSE))
+}
+
+/// The steps of the beginning reached ([`SETUP_SETTING`]), in the order of [`SETUP_STEPS`]; an installation that
+/// finds its game folder ([`Paths::game_folder`]) has reached `spielordner` also when it never noted it (those of
+/// before 5.9).
+pub fn setup_steps(paths: &Paths) -> Vec<String> {
+    let kept: Vec<String> = match paths.settings_value(SETUP_SETTING) {
+        Some(Value::Array(items)) => items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+        _ => Vec::new(),
+    };
+    let derived = |step: &str| step == "spielordner" && paths.game_folder().is_some();
+    SETUP_STEPS
+        .iter()
+        .filter(|step| kept.iter().any(|k| k == *step) || derived(step))
+        .map(|step| step.to_string())
+        .collect()
+}
+
 /// The way through the open main window (`page_usage._session`).
 #[derive(Clone, Debug, Default)]
 struct Session {
+    /// When the window opened, on the clock of [`PageUsage::now`].
+    opened: f64,
     page: Option<String>,
     since: f64,
     clicks: i64,
@@ -719,6 +833,8 @@ struct State {
     dropped: bool,
     /// The day of the last report taken in this run, should the settings file refuse it.
     sent_day: Option<String>,
+    /// The setup steps known to be kept in the settings, so that a step reached again asks nothing.
+    setup_noted: Vec<String>,
 }
 
 /// The counting of pages and actions (`page_usage`), for one data folder and
@@ -751,11 +867,23 @@ impl PageUsage {
         self.paths.app_file(FILE)
     }
 
-    fn load<'a>(&self, state: &'a mut State) -> &'a mut Map {
-        if state.data.is_none() {
-            let read = jsonio::read_json(&self.file()).map(|v| clean(&v)).unwrap_or_else(|_| empty());
-            state.data = Some(read);
+    /// Reads the counters as the file holds them now, once at the start of each step of counting: the main window
+    /// counts its pages in one process, the overlay counts what happens in the game and sends the report in another,
+    /// and each must build on what the other wrote. Each step runs under [`jsonio::lock_saves`], which both processes
+    /// share, taken before the lock of this counting. `false` for a file that is there but cannot be read (held by
+    /// the other process, a scanner, no access): the step then counts nothing, so that it never writes over what the
+    /// file holds. A file that is no JSON is broken for good and counting starts anew, as 4.12 does.
+    fn refresh(&self, state: &mut State) -> bool {
+        match jsonio::read_json(&self.file()) {
+            Ok(value) => state.data = Some(clean(&value)),
+            Err(jsonio::ReadError::Os(_)) => return false,
+            Err(_) => state.data = Some(empty()),
         }
+        true
+    }
+
+    /// The counters of this step ([`Self::refresh`] read them at its start).
+    fn load<'a>(&self, state: &'a mut State) -> &'a mut Map {
         state.data.get_or_insert_with(empty)
     }
 
@@ -784,12 +912,13 @@ impl PageUsage {
 
     /// A new main window: the way starts at no clicks (`page_usage.window_opened`).
     pub fn window_opened(&self) {
+        let _saves = jsonio::lock_saves();
         let mut state = self.lock();
         if !self.active() {
             self.drop_all(&mut state);
             return;
         }
-        state.session = Some(Session::default());
+        state.session = Some(Session { opened: self.now(None), ..Session::default() });
     }
 
     /// A group of the side bar was opened or closed by a click (`page_usage.group_toggled`).
@@ -834,6 +963,7 @@ impl PageUsage {
     /// which counts nothing (`page_usage.page_opened`).
     pub fn page_opened(&self, page: &str, route: Option<&str>, clock: Option<f64>) {
         let Some(route) = route else { return };
+        let _saves = jsonio::lock_saves();
         let mut state = self.lock();
         if !self.active() {
             self.drop_all(&mut state);
@@ -845,6 +975,9 @@ impl PageUsage {
             _ => return,
         }
         let now = self.now(clock);
+        if !self.refresh(&mut state) {
+            return;
+        }
         self.finish_page(&mut state, now);
         if let Some(session) = &mut state.session
             && route != "start"
@@ -864,36 +997,78 @@ impl PageUsage {
 
     /// An action of [`ACTIONS`] or [`SEARCH`] once, only how often (`page_usage.action`).
     pub fn action(&self, key: &str) {
+        let _saves = jsonio::lock_saves();
         let mut state = self.lock();
         if !self.active() {
             self.drop_all(&mut state);
             return;
         }
-        if !known_action(key) {
+        if !known_action(key) || !self.refresh(&mut state) {
             return;
         }
         add(block_mut(self.load(&mut state), "actions"), key, 1);
         self.save(&state);
     }
 
-    /// The main window closes: the last page counts; misses without a following
-    /// target fall away (`page_usage.window_closed`).
-    pub fn window_closed(&self, clock: Option<f64>) {
+    /// Something of [`EVENTS`] happened once, only how often (new with 5.9).
+    pub fn event(&self, key: &str) {
+        let _saves = jsonio::lock_saves();
         let mut state = self.lock();
-        if state.session.is_none() {
+        if !self.active() {
+            self.drop_all(&mut state);
             return;
         }
+        if !EVENTS.contains(&key) || !self.refresh(&mut state) {
+            return;
+        }
+        add(block_mut(self.load(&mut state), "funktionen"), key, 1);
+        self.save(&state);
+    }
+
+    /// The main window closes: the last page counts; misses without a following
+    /// target fall away (`page_usage.window_closed`). How long it was open counts in a step of [`WINDOW_STEPS`].
+    pub fn window_closed(&self, clock: Option<f64>) {
+        let _saves = jsonio::lock_saves();
+        let mut state = self.lock();
+        let Some(opened) = state.session.as_ref().map(|session| session.opened) else { return };
         let now = self.now(clock);
-        if self.active() && self.finish_page(&mut state, now) {
+        if self.active() && self.refresh(&mut state) {
+            self.finish_page(&mut state, now);
+            add(block_mut(self.load(&mut state), "fenster"), window_step(now - opened), 1);
             self.save(&state);
         }
         state.session = None;
     }
 
+    /// Notes once in the settings that this installation reached `step` of [`SETUP_STEPS`] (new with 5.9); nothing
+    /// while counting is off.
+    pub fn setup_reached(&self, step: &str) {
+        // The settings are written under the same lock: taken first, as in every step of counting.
+        let _saves = jsonio::lock_saves();
+        let mut state = self.lock();
+        if !SETUP_STEPS.contains(&step) || state.setup_noted.iter().any(|s| s == step) || !self.active() {
+            return;
+        }
+        let mut kept: Vec<Value> = match self.paths.settings_value(SETUP_SETTING) {
+            Some(Value::Array(items)) => {
+                items.into_iter().filter(|v| v.as_str().is_some_and(|s| SETUP_STEPS.contains(&s))).collect()
+            }
+            _ => Vec::new(),
+        };
+        if !kept.iter().any(|v| v.as_str() == Some(step)) {
+            kept.push(Value::str(step));
+            if !self.paths.set_setting(SETUP_SETTING, Value::Array(kept)) {
+                return;
+            }
+        }
+        state.setup_noted.push(step.to_string());
+    }
+
     /// A copy of the kept counters, not yet cut (`page_usage.stored`).
     pub fn stored(&self) -> Map {
+        let _saves = jsonio::lock_saves();
         let mut state = self.lock();
-        if !self.active() {
+        if !self.active() || !self.refresh(&mut state) {
             return empty();
         }
         self.load(&mut state).clone()
@@ -903,7 +1078,12 @@ impl PageUsage {
     /// stays for the next one (`page_usage.forget`).
     pub fn forget(&self, sent: &Map) {
         let sent = clean(&Value::Object(sent.clone()));
+        let _saves = jsonio::lock_saves();
         let mut state = self.lock();
+        // A file that cannot be read now keeps what it holds; sent twice is better than counted over.
+        if !self.refresh(&mut state) {
+            return;
+        }
         let data = self.load(&mut state);
         for (page, n) in block(&sent, "pages") {
             take(block_mut(data, "pages"), page, count(n).unwrap_or(0));
@@ -927,10 +1107,15 @@ impl PageUsage {
         for (pair, n) in block(&sent, "misses") {
             take(block_mut(data, "misses"), pair, count(n).unwrap_or(0));
         }
-        for (key, n) in block(&sent, "actions") {
-            take(block_mut(data, "actions"), key, count(n).unwrap_or(0));
+        for field in ["actions", "funktionen", "fenster"] {
+            for (key, n) in block(&sent, field) {
+                take(block_mut(data, field), key, count(n).unwrap_or(0));
+            }
         }
-        if FIELDS.iter().any(|field| !block(data, field).is_empty()) {
+        data.retain(|(field, value)| {
+            !NEW_FIELDS.contains(&field.as_str()) || matches!(value, Value::Object(kept) if !kept.is_empty())
+        });
+        if FIELDS.iter().chain(NEW_FIELDS.iter()).any(|field| !block(data, field).is_empty()) {
             self.save(&state);
         } else {
             let _ = jsonio::remove_file(&self.file());
@@ -974,6 +1159,7 @@ pub fn spawn_ping(paths: Paths, usage: std::sync::Arc<PageUsage>) {
     if !usage.active() {
         return;
     }
+    register(&usage);
     let _ = std::thread::Builder::new().name("nutzung".into()).spawn(move || {
         let Ok(transport) = crate::basetool::http::HttpTransport::new("", &paths.host) else { return };
         loop {
@@ -985,8 +1171,9 @@ pub fn spawn_ping(paths: Paths, usage: std::sync::Arc<PageUsage>) {
 }
 
 /// Sends the report when today's has not gone out yet; the day is noted and
-/// the sent counters are taken off only after the receiver took it. As in
-/// 4.12 the whole kept counters are taken off, also what the report cut
+/// the sent counters are taken off only after the receiver took it (after a
+/// receiver of before 5.9 took it without the new fields, all but `funktionen`
+/// and `fenster`). As in 4.12 the whole kept counters are taken off, also what the report cut
 /// (counters above [`MAX_COUNT`], pairs beyond [`MAX_MISS_PAIRS`]). Unlike
 /// 4.12 the day is also kept in memory: a settings file that refuses it
 /// sends no second report the same day.
@@ -1009,24 +1196,65 @@ pub fn send_if_due(transport: &dyn Transport, usage: &PageUsage, facts: &Facts, 
     }
     remember_install(paths, std::time::SystemTime::now());
     let state = usage.stored();
-    let body = payload_text(&payload(&usage.version, facts, &state)).into_bytes();
-    let request = Request {
-        method: "POST".into(),
-        url: address,
-        headers: vec![
-            ("Content-Type".into(), "application/json".into()),
-            ("User-Agent".into(), format!("VerseKit/{}", usage.version)),
-        ],
-        body: Some(body),
+    let base = payload(&usage.version, facts, &state);
+    let mut full = base.clone();
+    full.extend(new_fields(pause(paths, day), &setup_steps(paths), &state));
+    let post = |report: &Map| -> Option<u16> {
+        let request = Request {
+            method: "POST".into(),
+            url: address.clone(),
+            headers: vec![
+                ("Content-Type".into(), "application/json".into()),
+                ("User-Agent".into(), format!("VerseKit/{}", usage.version)),
+            ],
+            body: Some(payload_text(report).into_bytes()),
+        };
+        transport.send(&request).ok().map(|answer| answer.status)
     };
-    match transport.send(&request) {
-        Ok(answer) if matches!(answer.status, 200 | 204) => {
+    // A receiver of before 5.9 refuses the unknown fields with 400: the same report once more without them, and
+    // what they counted waits for the next report.
+    let (status, sent) = match post(&full) {
+        Some(400) => {
+            let mut old = state.clone();
+            old.retain(|(field, _)| !NEW_FIELDS.contains(&field.as_str()));
+            (post(&base), old)
+        }
+        status => (status, state),
+    };
+    match status {
+        Some(200 | 204) => {
             paths.set_setting(LAST_SETTING, Value::str(day));
             usage.lock().sent_day = Some(day.to_string());
-            usage.forget(&state);
+            usage.forget(&sent);
             Sent::Sent
         }
         _ => Sent::Failed,
+    }
+}
+
+// ------------------------------------------------------------ counting from anywhere in the process
+
+/// The counting of this process, once the report runs ([`spawn_ping`] or the main window): what happens in the game
+/// is counted where it is recognised, without each part holding the counting itself.
+static COUNTING: OnceLock<Arc<PageUsage>> = OnceLock::new();
+
+/// Makes `usage` the counting of this process; the first one stays.
+pub fn register(usage: &Arc<PageUsage>) {
+    let _ = COUNTING.set(Arc::clone(usage));
+}
+
+/// Something of [`EVENTS`] happened once ([`PageUsage::event`]); nothing in a process without a counting (checks,
+/// tools, a copy of the data) or while counting is off.
+pub fn count_event(key: &str) {
+    if let Some(usage) = COUNTING.get() {
+        usage.event(key);
+    }
+}
+
+/// This installation reached `step` of [`SETUP_STEPS`] ([`PageUsage::setup_reached`]); as [`count_event`].
+pub fn count_setup(step: &str) {
+    if let Some(usage) = COUNTING.get() {
+        usage.setup_reached(step);
     }
 }
 

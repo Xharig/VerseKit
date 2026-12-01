@@ -531,7 +531,14 @@ impl Host for DeckHost {
     }
 
     fn command(&self, command: &Command) -> Result<(), Refused> {
-        match command {
+        // A key of the deck pressed: an order or a game action going down. What the plugin tells about itself (the
+        // actions in use, a hint, its version), the release of a game action and a refused order are no press.
+        let press = match command {
+            Command::GameAction { phase, .. } => *phase == Phase::Down,
+            Command::GameActionsInUse(_) | Command::DeviceHint(_) | Command::PluginVersion(_) => false,
+            _ => true,
+        };
+        let done = match command {
             Command::Overlay => self.send(|s| &s.overlay),
             Command::RefineryScan => self.send(|s| &s.refinery),
             Command::Picture => self.send(|s| &s.picture),
@@ -565,7 +572,11 @@ impl Host for DeckHost {
                 Some(folder) => self.order(Order::Folder(folder)),
                 None => Err(Refused { status: 404, code: "kein_ordner" }),
             },
+        };
+        if press && done.is_ok() {
+            versekit_core::usage::count_event("streamdeck_taste");
         }
+        done
     }
 
     fn report(&self) -> Map<String, Value> {

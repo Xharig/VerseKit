@@ -1,5 +1,7 @@
 .DS_Store
 Thumbs.db
+# A folder named "~" is a home path a test did not resolve: never checked in.
+**/~/
 
 # Python (Hilfsskripte unter tools/ und .github/scripts/)
 __pycache__/

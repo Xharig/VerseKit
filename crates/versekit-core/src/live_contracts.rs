@@ -691,6 +691,8 @@ impl Live {
                 // The bare title is no promise; it may lead if the catalog does not know the mission.
                 self.put(plain, Live::bare_line(plain), false);
                 changed = true;
+                crate::usage::count_event("auftrag_erkannt");
+                crate::usage::count_setup("erste_erkennung");
             }
             // ⚠ A contract that arrives later has the line built again: the
             // shared message carries the null id and finds none, so the line

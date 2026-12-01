@@ -60,7 +60,15 @@ fn frame_with(
         ..Default::default()
     };
     let mut action = None;
-    let mut output = ctx.run_ui(input, |ui| action = show_page(ui, scheme, state, catalog));
+    // The whole page: its tabs one below the other, as if each stood open; the tab chosen stays.
+    let mut output = ctx.run_ui(input, |ui| {
+        let kept = state.tab;
+        for (tab, ..) in Tab::ALL {
+            state.tab = tab;
+            action = show_page(ui, scheme, state, catalog).or(action.take());
+        }
+        state.tab = kept;
+    });
     output.textures_delta.clear();
     let Some(update) = output.platform_output.accesskit_update else { return (Vec::new(), action) };
     let nodes = update

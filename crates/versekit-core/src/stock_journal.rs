@@ -65,7 +65,6 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 pub mod names;
-pub mod spending;
 pub mod suggestions;
 pub mod transfers;
 

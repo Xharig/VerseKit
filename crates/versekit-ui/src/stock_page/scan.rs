@@ -148,6 +148,8 @@ pub(super) fn poll(state: &mut StockState) {
             }
             Event::Read(jobs, kept) => {
                 state.counted.push("lager_scan");
+                // The hotkey of the overlay counts its own reading there; what it hands over here is not counted again.
+                versekit_core::usage::count_event("raffinerie_gelesen");
                 show_jobs(state, jobs, kept);
             }
             Event::Failed(reason) => {

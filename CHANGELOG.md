@@ -6,6 +6,74 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 
 Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.8.2 - 2026-12-01
+
+> Das Flugbuch ist neu gebaut, Kaufen und Verkaufen und Routen stehen auf
+> einer Seite „Handel“, und die Einstellungen sind in sechs Seiten sortiert.
+> Dazu mehrere Fehler behoben, darunter die Spielzeit je Account und das
+> Desktop-Symbol nach einem Update.
+
+### Neu
+
+- **Flugbuch:** Es zeigt Sitzungen mit Kopfzeile und Reiseabschnitte, dazu
+  vier Ansichten. Die vielen Zeilen „Unterwegs“ ohne Bezug sind weg. Tode
+  stehen ohne „vermutet“.
+- **Handel:** Kaufen & Verkaufen und Routen sind eine Seite mit den Reitern
+  „Waren“ und „Fahrten“.
+- **Statistik, Spielzeit:** Die Spielzeit steht gesamt („auf N Accounts“) und
+  je Account. Die Kopfzeile zählt weiter alle Accounts.
+- **Nutzungszählung:** Die anonyme Zählung erfasst jetzt mehr: welche
+  Funktionen genutzt werden, grob wie lange das Fenster offen ist und wie weit
+  die Einrichtung kam. Weiter ohne Personendaten. Die Datenschutzseite erklärt
+  es genau.
+
+### Verbessert
+
+- **Einstellungen:** Sechs Seiten mit Kästen, alle Kästen untereinander gleich
+  breit. Unnötiges ist raus. Overlay hat drei Reiter, der Helm eine eigene
+  Karte.
+- **Reiter:** Mehrere Seiten haben jetzt Karteireiter: Spiel, Geänderte
+  Spielwerte, Danke & Lizenzen, Contested Zones, Tasten & Stream Deck.
+- **Statistik:** Eine Seite statt mehrerer. aUEC steht nur noch einmal da: Ware
+  und Ort sind nach Finanzen umgezogen.
+- **Overlay-Reiter:** Klein und in einer Zeile, auch bei 115 % Skalierung. Die
+  Reiter heißen „Baupläne“ und „Hinweise“. Die Stick-Reiter sind angepasst.
+- **Wortwahl:** Überall „Bauplan-Katalog“ und „Shop-Katalog“. Beträge heißen
+  „laut Spieldaten“.
+- **Hinweise zum Katalog:** Je ein Satz statt zwei.
+- **Helm-Erinnerung:** Ab Werk nach 10 Sekunden statt nach 60.
+
+### Behoben
+
+- **Desktop-Symbol:** Ein Update legte ein gelöschtes Symbol neu an. Das
+  passiert nicht mehr. Gemeldet von Aeternitas26.
+- **Spielzeit:** Ein umbenannter Handle zählte in der Statistik als fremder
+  Account. VerseKit erkennt den Account jetzt an seiner Kennung. Gemeldet von
+  Morkhan.
+- **„Neu im Spiel“:** Es zeigte nach einem Hotfix immer 0. Jetzt zählt der
+  jüngste Patch mit Bauplänen.
+- **Schiffsname:** Der eigene Name von Varianten (Gladius Valiant, ATLS GEO)
+  landet beim richtigen Schiff.
+- **scmdb:** Baupläne konnten doppelt an scmdb.net gemeldet werden, wenn
+  mehrere Verbindungen gleichzeitig liefen.
+- **Staffellager-Scan:** Die Meldung „kein Schreibrecht“ kam zu Unrecht. Das
+  Recht wird jetzt vor dem Abruf geprüft, der Grund steht im Fehlerlog.
+- **Schwund-Warnung:** Die Meldung „Schwund 483 statt 485“ kam zu Unrecht, wenn
+  Bestände zusammengelegt wurden.
+- **Protokoll:** Eine stille Sitzung vor der Annahme beendete einen Auftrag zu
+  früh. „Läuft“ und „nicht mehr offen“ stimmen jetzt.
+- **Zweitstart:** Läuft schon eine Testfassung mit anderer Datenablage, öffnet
+  das Startmenü sie nicht. VerseKit sagt das jetzt in einer Meldung.
+- **Stream Deck:** Der Fehler „Eintrag gesperrt“ schrieb alle 2 Sekunden ins
+  Fehlerlog. Fehlt beim Lager-Kürzel das Spiel, steht ein Hinweis statt eines
+  Fehlers.
+- **Spiel-Seite:** Der Knopf „Spielwerte & Warnungen“ sprang auf die falsche
+  Karte. Jetzt öffnet er die Karte Warnungen.
+- **Hilfetexte:** Fürs Spielbild stand „Hauptfenster unter Overlay“. Richtig
+  ist „Bergbau › Signatur“.
+- **Testfassungen:** Auf einer Datenkopie fragen sie GitHub nicht mehr nach
+  Updates. Bisher stand im Protokoll der Fehler „the file is not there“.
+
 ## v5.8.1 - 2026-11-30
 
 > Das Dashboard im Overlay ist wieder klein: Ring und Wert, der Name beim
@@ -19,7 +87,7 @@ Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
   Darüberfahren. Die gezogene Größe bleibt, passt nicht alles hinein, rollt
   das Dashboard. Namen auf den Kacheln gibt es weiter als Schalter, ab Werk aus.
   Nach der Vorlage von Lord Cyberus [KRT]. Ohne laufendes Spiel stehen die
-  Kacheln gedimmt mit „–“ da statt nur einer Textzeile.
+  Kacheln gedimmt mit einem Platzhalter da statt nur einer Textzeile.
 - **Overlay-Reiter:** Die Reiter hängen jetzt direkt an der Leiste, unter ihr
   oder über ihr, je nachdem wo sie steht. Die Statuszeile steht beim Inhalt.
   Das Symbol zum Herauslösen fällt weg: Einen Reiter zieht man am Namen aus

@@ -24,7 +24,30 @@ const OUTSIDE_THE_SIDEBAR: [&str; 3] = ["hf_wasistneu", "hf_diagnose", super::AS
 
 /// The views that were pages of their own: the keys still name them (a pinned tile, an old link), and opening one
 /// shows the view on the page that took over.
-const VIEW_PAGES: [&str; 4] = ["hf_fortschritt", "hf_farmliste", "hf_raffinerien", "hf_signatur"];
+const VIEW_PAGES: [&str; 10] = [
+    "hf_fortschritt",
+    "hf_farmliste",
+    "hf_raffinerien",
+    "hf_signatur",
+    "hf_routen",
+    "hf_st_schiffe",
+    "hf_st_auftraege",
+    "hf_st_quantum",
+    "hf_st_stabil",
+    "hf_st_flugbuch",
+];
+
+/// The tabs of the pages of the settings after their first: each opens by the key of its part, so every tab is
+/// measured.
+const TAB_PAGES: [&str; 7] = [
+    super::SHOWING_PART,
+    super::INFO_BAR_PART,
+    "s_reiter_streamdeck",
+    "hf_startprogramme",
+    "hf_sichern",
+    "s_os_seite",
+    "s_dienste",
+];
 
 impl SamplePage {
     /// The key of every page of the main window: the overview (empty key) first, then the page at the top
@@ -34,6 +57,7 @@ impl SamplePage {
         keys.extend(NAV.iter().flat_map(|(_, pages)| pages.iter().map(|(key, _)| *key)));
         keys.extend(OUTSIDE_THE_SIDEBAR);
         keys.extend(VIEW_PAGES);
+        keys.extend(TAB_PAGES);
         keys
     }
 

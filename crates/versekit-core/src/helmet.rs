@@ -40,9 +40,9 @@ pub mod keys {
     pub const SOUND: &str = "overlay_warnung_helm_ton";
 }
 
-/// The reminder without a setting: on, after a minute, without a sound.
+/// The reminder without a setting: on, after ten seconds, without a sound.
 pub const ON_DEFAULT: bool = true;
-pub const AFTER_DEFAULT: i64 = 60;
+pub const AFTER_DEFAULT: i64 = 10;
 /// The seconds a setting may ask for.
 pub const AFTER_RANGE: (i64, i64) = (10, 600);
 pub const SOUND_DEFAULT: bool = false;

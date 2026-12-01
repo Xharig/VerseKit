@@ -54,7 +54,8 @@ fn the_sums_equal_the_numbers_of_the_python_version() {
     .expect("json");
     let host = Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, &data)], &data);
     let paths = Paths::new(host);
-    let own = Some("Xharig");
+    // By the handle alone, as the Python version counted.
+    let own = &versekit_core::logsource::OwnHandles::just(Some("Xharig"));
     let sessions = stats_report::load_sessions(&paths);
     let spans = playtime::spans(&paths);
 

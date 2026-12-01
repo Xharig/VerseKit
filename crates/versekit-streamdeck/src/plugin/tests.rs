@@ -920,6 +920,30 @@ fn the_status_dial_says_game_log_and_keys_and_opens_the_page_of_the_keys() {
 }
 
 #[test]
+fn the_log_tells_once_whether_the_balance_reaches_the_plugin() {
+    let (mut plugin, mut verse) = ready();
+    let told = |out: &[Value]| -> Vec<String> {
+        events(out, "logMessage")
+            .iter()
+            .filter_map(|m| m["payload"]["message"].as_str())
+            .filter(|l| l.starts_with("Telemetrie:"))
+            .map(String::from)
+            .collect()
+    };
+    verse.set(streamdeck::FIELD_SHIP, streamdeck::ship_value(Some("Aegis Sabre")));
+    assert_eq!(told(&plugin.poll(&mut verse)), Vec::<String>::new(), "said already when VerseKit first answered");
+    verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&[("tempo", "12 m/s", None)]));
+    assert_eq!(told(&plugin.poll(&mut verse)), ["Telemetrie: 1 Werte, Kontostand fehlt"]);
+    verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&[("tempo", "13 m/s", None), ("schilde", "90 %", None)]));
+    assert!(told(&plugin.poll(&mut verse)).is_empty(), "more values alone say nothing again");
+    verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&[("tempo", "13 m/s", None), ("konto", "27,4M", None)]));
+    let lines = told(&plugin.poll(&mut verse));
+    assert_eq!(lines, ["Telemetrie: 2 Werte, Kontostand da"], "never the amount");
+    verse.set(streamdeck::FIELD_TELEMETRY, Value::Null);
+    assert_eq!(told(&plugin.poll(&mut verse))[0], "Telemetrie: keine von VerseKit (Spiel ohne Telemetrie, oder in VerseKit aus)");
+}
+
+#[test]
 fn the_wallet_dial_makes_nothing_up_and_the_ship_dial_shows_the_last_ship() {
     let (mut plugin, mut verse) = ready();
     plugin.on_event(&info_dial("K1", Action::Wallet), &mut verse);

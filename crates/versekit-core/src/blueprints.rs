@@ -532,6 +532,31 @@ pub fn patches(catalog: &CatalogCache) -> Vec<(String, String, usize)> {
     list
 }
 
+/// The newest patch that brought blueprints, in short form („4.10.3“): what „new in the game“ means, whatever
+/// hotfixes without blueprints came after it. `None` while no blueprint knows the patch it came with.
+pub fn newest_patch(catalog: &CatalogCache) -> Option<String> {
+    catalog
+        .blueprints
+        .iter()
+        .filter_map(|b| b.since.as_deref())
+        .map(version_short)
+        .max_by_key(|short| version_rank(short))
+        .map(str::to_string)
+}
+
+/// Did `blueprint` come with patch `short`? Compared by the numbers of the version, every build of it counts.
+pub fn came_with(blueprint: &Blueprint, short: &str) -> bool {
+    blueprint.since.as_deref().is_some_and(|since| version_rank(version_short(since)) == version_rank(short))
+}
+
+/// The blueprints new in the game: the patch of [`newest_patch`] and the indices of the blueprints it brought;
+/// `None` without any patch.
+pub fn new_in_game(catalog: &CatalogCache) -> Option<(String, Vec<usize>)> {
+    let patch = newest_patch(catalog)?;
+    let rows = (0..catalog.blueprints.len()).filter(|&i| came_with(&catalog.blueprints[i], &patch)).collect();
+    Some((patch, rows))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,6 +718,34 @@ mod tests {
         let catalog = CatalogCache { blueprints: vec![a, b, c], ..CatalogCache::default() };
         let shorts: Vec<String> = patches(&catalog).into_iter().map(|(_, s, _)| s).collect();
         assert_eq!(shorts, ["4.10.2", "4.10.0", "4.9.0"]);
+    }
+
+    /// New in the game are the blueprints of the newest patch that brought any, also after a hotfix without
+    /// new ones; a build of its own does not hide them.
+    #[test]
+    fn new_in_game_outlasts_a_hotfix() {
+        let came = |n: usize, since: &str| -> Vec<Blueprint> {
+            (0..n)
+                .map(|i| Blueprint { since: Some(since.into()), ..blueprint(&format!("{since} {i}"), "Cooler", 1, 1) })
+                .collect()
+        };
+        let mut blueprints = came(6, "4.10.2-live.12881860");
+        blueprints.extend(came(16, "4.10.3-live.13165946"));
+        // Sorted as text 4.9 would come after 4.10; by its numbers it is older.
+        blueprints.extend(came(3, "4.9.0-live.1"));
+        let mut catalog =
+            CatalogCache { version: "4.10.3-live.13220821".into(), blueprints, ..CatalogCache::default() };
+        let (patch, rows) = new_in_game(&catalog).expect("a patch");
+        assert_eq!((patch.as_str(), rows.len()), ("4.10.3", 16), "the hotfix brought none, 4.10.3 stays new");
+        assert!(rows.iter().all(|&i| catalog.blueprints[i].since.as_deref() == Some("4.10.3-live.13165946")));
+        // A second build of the same patch with blueprints of its own counts to it.
+        catalog.blueprints.extend(came(2, "4.10.3-live.13220821"));
+        assert_eq!(new_in_game(&catalog).map(|(p, r)| (p, r.len())), Some(("4.10.3".into(), 18)));
+        // The next patch with blueprints takes over, again after its hotfix.
+        catalog.blueprints.extend(came(59, "5.0.0-live.14000000"));
+        catalog.version = "5.0.1-live.14100000".into();
+        assert_eq!(new_in_game(&catalog).map(|(p, r)| (p, r.len())), Some(("5.0.0".into(), 59)));
+        assert_eq!(newest_patch(&CatalogCache::default()), None, "without a patch nothing is new");
     }
 
     #[test]

@@ -55,21 +55,23 @@ fn session() -> Session {
     }
 }
 
-fn all_topics() -> HashSet<Topic> {
-    Topic::ALL.into_iter().collect()
-}
-
 fn book_of(session: &Session) -> Book {
     Book::of_sessions(vec![session.clone()])
 }
 
+fn whats(sections: &[Section]) -> Vec<What> {
+    sections.iter().flat_map(|s| s.lines.iter().map(|l| l.what)).collect()
+}
+
 #[test]
 fn the_export_has_only_the_whitelist() {
-    // The type holds nothing else: a new field makes this stop compiling and asks for a decision.
+    // The types hold nothing else: a new field makes this stop compiling and asks for a decision.
     let Line { at: _, what: _, place: _, ship: _, title: _, result: _ } = Line::of(0, What::Start);
+    let Section { from: _, to: _, part: _, place: _, origin: _, jumps: _, lines: _ } =
+        Section { from: 0, to: 0, part: Part::Opening, place: None, origin: None, jumps: 0, lines: Vec::new() };
     let session = session();
     let book = book_of(&session);
-    let found = lines(&book, &session, Lang::En, &all_topics());
+    let found = sections(&book, &session, Lang::En, Lens::All, true);
     let text = render_text(&found, &session, Lang::En);
     let json = render_json(&found, &session);
     for out in [&text, &json] {
@@ -78,50 +80,79 @@ fn the_export_has_only_the_whitelist() {
         }
     }
     let Ok(Value::Object(root)) = jsonio::loads(&json) else { panic!("an object") };
-    let Some(Value::Array(events)) = root.iter().find(|(k, _)| k == "events").map(|(_, v)| v) else { panic!("events") };
-    assert!(!events.is_empty());
-    for event in events {
-        let Value::Object(map) = event else { panic!("an object") };
-        for (key, _) in map {
-            assert!(["at", "type", "place", "ship", "title", "result"].contains(&key.as_str()), "{key}");
+    let Some(Value::Array(legs)) = root.iter().find(|(k, _)| k == "legs").map(|(_, v)| v) else { panic!("legs") };
+    assert!(!legs.is_empty());
+    let mut events_seen = 0;
+    for leg in legs {
+        let Value::Object(leg) = leg else { panic!("an object") };
+        for (key, value) in leg {
+            assert!(["start", "end", "type", "from", "place", "jumps", "events"].contains(&key.as_str()), "{key}");
+            let Value::Array(events) = value else { continue };
+            for event in events {
+                events_seen += 1;
+                let Value::Object(map) = event else { panic!("an object") };
+                for (key, _) in map {
+                    assert!(["at", "type", "place", "ship", "title", "result"].contains(&key.as_str()), "{key}");
+                }
+            }
         }
     }
+    assert!(events_seen > 0);
 }
 
 #[test]
-fn the_export_follows_the_topics_chosen_and_never_carries_a_ship_or_a_loading_screen() {
+fn the_export_follows_the_view_and_never_carries_a_ship_or_a_loading_screen() {
     let session = session();
     let book = book_of(&session);
-    let only_deaths: HashSet<Topic> = [Topic::Death].into_iter().collect();
-    let found = lines(&book, &session, Lang::En, &only_deaths);
-    assert_eq!(found.iter().map(|l| l.what).collect::<Vec<_>>(), [What::Death]);
-    let everything = lines(&book, &session, Lang::En, &all_topics());
-    assert_eq!(everything.len(), 8, "the ship and the loading screen are not among them");
+    let danger = sections(&book, &session, Lang::En, Lens::Danger, false);
+    assert_eq!(whats(&danger), [What::Injury, What::Death], "only the legs with a line of the view");
+    assert_eq!(danger.len(), 1);
+    let everything = sections(&book, &session, Lang::En, Lens::All, true);
+    assert_eq!(
+        whats(&everything),
+        [What::Start, What::ShardChanged, What::Target, What::Jump, What::Injury, What::Death],
+        "the changes of place make the legs; the ship and the loading screen are never in the export"
+    );
+    let plain = sections(&book, &session, Lang::En, Lens::All, false);
+    assert!(!whats(&plain).contains(&What::ShardChanged), "the shard only on request");
+    assert_eq!(
+        plain.iter().map(|s| s.part).collect::<Vec<_>>(),
+        [Part::Opening, Part::Stay, Part::Travel],
+        "before the first place, the stay and the way that ended on the way"
+    );
 }
 
 #[test]
 fn a_place_without_a_name_is_no_number_and_the_shard_is_only_said_to_have_changed() {
     let session = session();
     let book = book_of(&session);
-    let found = lines(&book, &session, Lang::De, &all_topics());
-    let shard = found.iter().find(|l| l.what == What::ShardChanged).expect("a shard line");
+    let found = sections(&book, &session, Lang::De, Lens::All, true);
+    let shard = found.iter().flat_map(|s| &s.lines).find(|l| l.what == What::ShardChanged).expect("a shard line");
     assert_eq!((shard.place.as_deref(), shard.title.as_deref()), (None, None));
-    let arrived = found.iter().find(|l| l.what == What::Arrived).expect("an arrival");
-    assert_eq!(arrived.place, None, "a number nobody learned is no name");
+    let stay = found.iter().find(|s| s.part == Part::Stay).expect("a stay");
+    assert_eq!(stay.place.as_deref(), Some(t_in(Lang::De, "s_uv_ort_unbekannt").as_str()), "a number nobody learned is no name");
     let text = render_text(&found, &session, Lang::De);
     assert!(text.contains(&t_in(Lang::De, "s_uv_ort_unbekannt")), "{text}");
     assert!(text.contains("Shard"), "{text}");
 }
 
 #[test]
-fn the_time_is_utc_and_the_json_names_each_line() {
+fn the_text_and_the_json_have_the_legs_of_the_session_with_their_events_below() {
     let session = session();
     let book = book_of(&session);
-    let found = lines(&book, &session, Lang::En, &all_topics());
+    let found = sections(&book, &session, Lang::En, Lens::All, false);
     let json = render_json(&found, &session);
     assert!(json.contains("\"at\": \"2026-10-01T10:00:00Z\""), "{json}");
     assert!(json.contains("\"type\": \"jump\""), "{json}");
     assert!(json.contains("\"result\": \"severe\""), "{json}");
-    let first = render_text(&found, &session, Lang::En);
-    assert!(first.contains("2026-10-01T10:00:30Z"), "{first}");
+    assert!(json.contains("\"type\": \"travel\"") && json.contains("\"jumps\": 1"), "{json}");
+    let text = render_text(&found, &session, Lang::En);
+    let lines: Vec<&str> = text.lines().collect();
+    // The head, then each leg with its span and its events indented below it.
+    assert!(lines[0].contains("2026-10-01T10:00:00Z"), "{text}");
+    let stay = lines.iter().position(|l| l.starts_with("2026-10-01T10:00:10Z")).expect("the stay");
+    assert!(lines[stay].contains(&t_in(Lang::En, "s_uv_ort_unbekannt")), "{text}");
+    assert!(lines[stay + 1].starts_with("    2026-10-01T10:00:20Z"), "the target below its leg: {text}");
+    assert!(lines[stay + 2].starts_with("    2026-10-01T10:00:30Z"), "the jump below its leg: {text}");
+    assert_eq!(line_count(&found), found.len() + whats(&found).len());
 }

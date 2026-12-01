@@ -348,9 +348,43 @@ fn the_unit_stock_takes_a_scan_and_the_own_stock_stays_as_it_is() {
     assert_eq!((scan.target, scan.before), (Target::Unit, None));
     assert_eq!(pool.held.borrow().as_slice(), [("Parallax".to_string(), "Orison".to_string(), 3.0)]);
     assert_eq!(trade_amount(&paths, "Parallax", "Orison", true), None, "the own stock is untouched");
-    let none = run(&context(&paths, Target::Unit, None, 2), Reading::Sure(pieces("Parallax", 3.0)));
+    let (none, caught) =
+        crate::errors::captured(|| run(&context(&paths, Target::Unit, None, 2), Reading::Sure(pieces("Parallax", 3.0))));
     assert_eq!(none, Outcome::NoRight);
     assert_eq!(Journal::load(&paths).scans.len(), 1, "a refused scan leaves no scan");
+    assert!(
+        caught.iter().any(|c| c.note && c.label == "stock_scan_book.kein_recht" && c.text.contains("no link")),
+        "the reason is in the error log: {caught:?}"
+    );
+}
+
+/// The overlay makes a new connection at every press of the key; it knows the rights the Basetool granted only
+/// after its first request. A scan over such a connection books where the player may write.
+#[test]
+fn a_scan_over_a_fresh_connection_books_in_the_unit_stock() {
+    use crate::basetool::connection::system_clock;
+    use crate::basetool::demo::DemoBasetool;
+    use std::sync::Arc;
+    let dir = Dir::new("lagerscan-frische-verbindung");
+    let paths = paths_in(&dir);
+    paths.set_setting(keys::LOGISTICIAN, Value::Bool(true));
+    let demo = Arc::new(DemoBasetool::new());
+    let conn = Arc::new(demo.connection(system_clock()));
+    assert!(conn.connected() && conn.granted().is_empty(), "linked, no token fetched yet");
+    let link = org::OrgLink::new(conn, Some("PlayerOne".into()), &paths);
+    let ctx = Run { paths: &paths, target: Target::Unit, place: Some("Lorville".into()), place_since: None, unit: Some(&link), now: 1 };
+    let (outcome, caught) = crate::errors::captured(|| run(&ctx, Reading::Sure(goods("Quantainium", 30.0, Some(880)))));
+    let Outcome::Booked(scan) = &outcome else { panic!("{outcome:?}, {caught:?}") };
+    assert_eq!((scan.before, scan.after), (Some(32.0), 30.0));
+    assert_eq!(demo.change_sets().len(), 1, "one change set went out");
+    // Switched off: refused before anything is asked, and the reason is in the error log.
+    paths.set_setting(crate::basetool::scopes::SETTING_ORGSTOCK_WRITE, Value::Bool(false));
+    let link = org::OrgLink::new(Arc::new(demo.connection(system_clock())), Some("PlayerOne".into()), &paths);
+    let seen = demo.seen().len();
+    let (refused, caught) = crate::errors::captured(|| link.set(&goods("Quantainium", 28.0, Some(880)), "Lorville", Some(28.0), false));
+    assert_eq!(refused, Err(UnitError::NoRight(NoRightWhy::SwitchedOff)));
+    assert_eq!(demo.seen().len(), seen, "nothing was asked");
+    assert!(caught.is_empty(), "the link itself logs nothing: {caught:?}");
 }
 
 /// A scan taken back restores the value before at the place: the old amount, or no entry where there was none.
@@ -931,13 +965,18 @@ fn the_pool_books_only_with_the_right_and_by_quality() {
     for (write, logistician) in [(false, true), (true, false), (false, false)] {
         assert_eq!(
             plan_for(&data(lots(), write, logistician), &item, Some(3.0), false),
-            Err(UnitError::NoRight),
+            Err(UnitError::NoRight(NoRightWhy::NotWritable("u1".into()))),
             "write {write}, logistician {logistician}"
         );
     }
     // A lot without its entries leaves a booking out unknown: no guess. Booking in needs no entry.
     let blind = data(vec![lot("Parallax", "Levski", 0, true, 5.0, None)], true, true);
-    assert_eq!(plan_for(&blind, &pieces("Parallax", 3.0), Some(3.0), false), Err(UnitError::NoRight));
+    assert_eq!(plan_for(&blind, &pieces("Parallax", 3.0), Some(3.0), false), Err(UnitError::NoRight(NoRightWhy::NoEntries)));
+    assert_eq!(
+        org::plan(&blind, "u1", "", &item, "Levski", Some(9.0), None, false),
+        Err(UnitError::NoRight(NoRightWhy::NotInRoster)),
+        "booking in needs the own entry"
+    );
     assert!(plan_for(&blind, &item, Some(9.0), false).is_ok());
     // The quality tells the stacks apart.
     let scu = |quality| ScannedItem::new("Agricium", 5.0, Measure::Scu, Some(quality));

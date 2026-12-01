@@ -1232,29 +1232,20 @@ pub const PAGES: &[&str] = &[
     "hf_bergung",
     "hf_laeden",
     "hf_verkauf",
-    "hf_routen",
     "hf_finanzen",
     "hf_bank",
     "hf_bedarf",
     "s_oa_seite",
     "hf_einkaufsliste",
     "hf_contested",
+    // The statistics are one page; a key made for one of its former pages still opens that tab (`page_allowed`).
     "hf_st_uebersicht",
-    "hf_st_schiffe",
-    "hf_st_auftraege",
-    "hf_st_quantum",
-    "hf_st_stabil",
-    "hf_st_flugbuch",
     "hf_allgemein",
+    "hf_toene",
     "hf_overlay",
     "hf_streamdeck",
-    "hf_darstellung",
-    "hf_ordner",
-    "hf_module",
-    "hf_startprogramme",
-    "k_basetool_verbindung",
-    "s_os_seite",
-    "hf_sichern",
+    "hf_spieldaten",
+    "hf_verbindungen",
     "hf_spiel",
     "hf_uebersetzung",
     "hf_grafik",
@@ -1278,7 +1269,8 @@ pub const PAGE_KEYS: &str = "hf_streamdeck";
 pub const PAGE_CONTROLS: &str = "hf_joysticks";
 
 pub fn page_allowed(page: &str) -> bool {
-    PAGES.contains(&page)
+    // A key made before a page became a view of another (`hf_routen`) still opens it: the window shows that view.
+    PAGES.contains(&page) || crate::navigation::moved(page) != page
 }
 
 // ------------------------------------------------------------ page of the device

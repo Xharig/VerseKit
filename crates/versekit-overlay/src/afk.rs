@@ -422,7 +422,9 @@ pub(crate) mod tests {
         );
         blocked.toggle();
         assert!(wait_for(|| !blocked.enabled()), "the beat switched it off");
-        assert!(woken.load(Ordering::SeqCst) >= 1, "the window is woken");
+        // The switch goes off first, the window is woken after the stop is written: in a busy run that comes a few
+        // moments later, so the check waits for it as well.
+        assert!(wait_for(|| woken.load(Ordering::SeqCst) >= 1), "the window is woken");
         assert_eq!(blocked.step(|| {}), [News::Stopped(anti_afk::ERR_ADMIN)]);
         assert!(blocked.step(|| {}).is_empty(), "told once");
         assert_eq!(blocked.extra().map(|e| e.icon), Some("timer-off"));

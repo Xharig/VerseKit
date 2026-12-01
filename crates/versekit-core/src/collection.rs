@@ -619,21 +619,38 @@ impl Collection<'_> {
             (0, Value::Null)
         };
         if now as i128 >= highest {
-            let flavor = self.paths.host.flavor;
-            let _ = (|| -> io::Result<()> {
-                jsonio::make_dirs(&flavor.dirname(&mark))?;
-                let temp = format!("{mark}.tmp");
-                let value = Value::Object(vec![
-                    ("bauplaene".into(), Value::Int(now.to_string())),
-                    ("ordner".into(), Value::Str(self.paths.app_folder())),
-                    ("stand".into(), Value::Str((self.clock)())),
-                ]);
-                jsonio::write_new(&temp, &jsonio::file_bytes(&value, 2))?;
-                jsonio::os_replace(&temp, &mark)
-            })();
+            let _ = self.write_high_water(now as i128, Value::Str(self.paths.app_folder()));
             return None;
         }
         Some(Shrinkage { now, highest, folder })
+    }
+
+    /// Writes the mark: `count` blueprints in `folder`, with the time of the clock.
+    fn write_high_water(&self, count: i128, folder: Value) -> io::Result<()> {
+        let flavor = self.paths.host.flavor;
+        let mark = self.high_water_file();
+        jsonio::make_dirs(&flavor.dirname(&mark))?;
+        let temp = format!("{mark}.tmp");
+        let value = Value::Object(vec![
+            ("bauplaene".into(), Value::Int(count.to_string())),
+            ("ordner".into(), folder),
+            ("stand".into(), Value::Str((self.clock)())),
+        ]);
+        jsonio::write_new(&temp, &jsonio::file_bytes(&value, 2))?;
+        jsonio::os_replace(&temp, &mark)
+    }
+
+    /// Lowers a stored mark by `merged` entries that became one with another: they were counted twice, not lost.
+    /// A blueprint missing besides them still shows against the lowered mark.
+    fn lower_high_water(&self, merged: usize) {
+        let mark = self.high_water_file();
+        if merged == 0 || !crate::paths::is_file(&mark) {
+            return;
+        }
+        let Ok((highest, folder)) = self.read_high_water(&mark) else { return };
+        if let Err(e) = self.write_high_water((highest - merged as i128).max(0), folder) {
+            errors::record("collection.high_water", &e);
+        }
     }
 
     /// Like `check_shrinkage`, but without changing the mark.
@@ -839,6 +856,7 @@ impl Collection<'_> {
                     let pairs: Vec<String> = merged.iter().map(|(from, to)| format!("{from} -> {to}")).collect();
                     let text = format!("merged into the catalog name: {}; before: {copy}", pairs.join(", "));
                     errors::note("collection.align", &text);
+                    self.lower_high_water(merged.len());
                 }
                 Err(e) => {
                     errors::record("collection.align", &e);
@@ -1425,6 +1443,30 @@ mod tests {
         assert_eq!(c.align(&mut data), 1);
         let merged = entry("Helix II Mining Laser", "nachlese", "2026-10-01 08:00:00");
         assert_eq!(blueprints(&data), [("helix ii mining laser".to_string(), merged)]);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    /// Two entries that became one were counted twice: the mark goes down by one, so no shrinkage is reported
+    /// for them; a blueprint lost besides them still is.
+    #[test]
+    fn a_merge_lowers_the_high_water_mark_by_the_entries_it_joined() {
+        let home = scratch("hochwasser-zusammen");
+        let paths = paths_in(&home);
+        let names = Names(vec![("helix ii bergbaulaser", vec!["Helix II Mining Laser"])]);
+        let catalog = Fixed(vec![("helix ii mining laser", Some("Helix II Mining Laser"))]);
+        let c = Collection { paths: &paths, catalog: &catalog, names: &names, exports: &NoExports, clock: fixed };
+        let mut data = data_with(vec![
+            ("helix ii mining laser", entry("Helix II Mining Laser", "log", "2026-11-09 12:00:00")),
+            ("helix ii bergbaulaser", entry("helix ii bergbaulaser", "nachlese", "2026-10-01 08:00:00")),
+            ("arclight pistol", entry("Arclight Pistol", "log", "2026-11-09 12:00:00")),
+        ]);
+        assert_eq!(c.check_shrinkage(&data), None, "three counted: the mark");
+        assert_eq!(c.align(&mut data), 1);
+        assert_eq!(c.check_shrinkage(&data), None, "two after the merge: nothing lost");
+        let mark = fs::read_to_string(c.high_water_file()).expect("the mark");
+        assert!(mark.contains("\"bauplaene\": 2"), "{mark}");
+        assert!(remove(&mut data, "Arclight Pistol"));
+        assert_eq!(c.check_shrinkage(&data).map(|s| (s.now, s.highest)), Some((1, 2)), "a real loss still shows");
         let _ = fs::remove_dir_all(&home);
     }
 

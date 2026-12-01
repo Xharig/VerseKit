@@ -53,6 +53,11 @@ fn write(paths: &Paths, name: &str, text: &str) {
 /// request (500 000), a sale in a shop (20 000), a purchase (5 000), a transfer received (40 000) and one sent
 /// (15 000), all within the last hours.
 fn journal(paths: &Paths, now: i64) {
+    journal_with(paths, now, &[]);
+}
+
+/// [`journal`] with more sales of goods: (seconds ago, price), proven by the boxes.
+fn journal_with(paths: &Paths, now: i64, more: &[(i64, i64)]) {
     let ago = |seconds: i64| now - seconds;
     let deal = |time: i64, price: i64, proof: &str| {
         let proof = if proof.is_empty() { String::new() } else { format!(r#", "nachweis": "{proof}""#) };
@@ -76,6 +81,9 @@ fn journal(paths: &Paths, now: i64) {
                 deal(ago(3900), 500_000, "angefragt"),
                 deal(ago(3800), 20_000, ""),
             ]
+            .into_iter()
+            .chain(more.iter().map(|(seconds, price)| deal(ago(*seconds), *price, "kiste_weg")))
+            .collect::<Vec<_>>()
             .join(", "),
             moved = [transfer(ago(2000), "erhalten", 40_000), transfer(ago(1900), "gesendet", 15_000)].join(", "),
         ),
@@ -197,7 +205,7 @@ fn a_contract_with_a_reward_is_income_a_source_and_a_line_of_the_statement_and_o
     assert!(has(&shown, &format!("ca. +{}", de(18_000.0))), "{shown:?}");
     // The sources row and the line under it: three contracts, two with an amount, one of them only "at least".
     assert!(has(&shown, &format!("ca. {}", de(43_000.0))), "{shown:?}");
-    assert!(has(&shown, "Mit Betrag aus dem Katalog: 2, zusammen"), "{shown:?}");
+    assert!(has(&shown, "Mit Betrag laut Spieldaten: 2, zusammen"), "{shown:?}");
     assert!(has(&shown, "Gebucht ist der niedrigste Betrag"), "{shown:?}");
     // The same page in English (the names of the sample were made in German).
     set_thread_language(Choice::En);
@@ -226,6 +234,38 @@ fn the_sums_count_the_sale_from_the_ship_in_full_and_name_it_and_transfers_are_n
     // No contract in the files: said once, with no amount.
     assert!(has(&shown, "Keine Aufträge abgeschlossen."), "{shown:?}");
     assert_eq!(overflow, 0.0);
+}
+
+/// The sales of the period by good and by place (formerly on the statistics) stand under the sources: grouped from
+/// the same sales the income adds up, so a table says the same sum as the sales of the tile; a sale outside the
+/// period is not in it, and a period without a sale has no table.
+#[test]
+fn the_sales_by_good_and_place_follow_the_period_and_add_up_to_the_sales_of_the_income() {
+    set_thread_language(Choice::De);
+    let (_dir, paths) = world("verkaeufe-nach");
+    // A sale forty days ago: outside the week.
+    journal_with(&paths, now_seconds(), &[(40 * 86_400, 70_000)]);
+    let mut state = FinanceState::of(&paths);
+    draw(&mut state, 1000.0);
+    state.wait();
+    state.period = Period::Week;
+    let (shown, overflow) = draw(&mut state, 1000.0);
+    for (title, unknown) in [("Verkäufe nach Ware", "unbekannte Ware"), ("Verkäufe nach Ort", "unbekannter Ort")] {
+        assert!(has(&shown, title), "{title}: {shown:?}");
+        // No name in the journal: one row of everything sold, with the sum of the income (no contract in the files).
+        let at = shown.iter().position(|text| text == title).expect(title);
+        let rest = &shown[at..];
+        assert_eq!(after(rest, unknown), de(1_520_000.0), "{title}: {rest:?}");
+        assert!(has(rest, "3 (1 angefragt)"), "{title}: {rest:?}");
+    }
+    assert_eq!(after(&shown, "Einnahmen"), de(1_520_000.0), "the same sum as the tile");
+    assert_eq!(overflow, 0.0);
+    // A period without a sale: no table.
+    state.period = Period::Custom;
+    state.from = "2001-01-01".into();
+    state.to = "2001-01-02".into();
+    let (shown, _) = draw(&mut state, 1000.0);
+    assert!(!has(&shown, "Verkäufe nach Ware") && !has(&shown, "Verkäufe nach Ort"), "{shown:?}");
 }
 
 #[test]

@@ -223,18 +223,45 @@ fn the_arrow_of_a_group_head_only_folds_and_the_name_opens_a_page_and_unfolds() 
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The six pages of the settings in their order, each with a row in the side bar; the parts of the two pages made of
+/// parts in theirs, the most used first.
 #[test]
-fn the_blueprint_detection_has_no_entry_in_the_menu() {
+fn the_settings_have_their_pages_in_the_order_of_the_menu() {
     let _language = crate::language_lock();
-    assert_eq!(super::group_of("hf_erkennung"), None, "in no group of the menu");
+    let settings: Vec<&str> =
+        super::NAV.iter().find(|(group, _)| *group == "hf_gruppe_einst").unwrap().1.iter().map(|(page, _)| *page).collect();
+    assert_eq!(
+        settings,
+        ["hf_allgemein", "hf_toene", "hf_overlay", "hf_streamdeck", "hf_spieldaten", "hf_verbindungen"]
+    );
+    assert_eq!(
+        super::page_parts("hf_spieldaten"),
+        ["hf_spieldaten", "hf_erkennung", "hf_ordner", "hf_module", "hf_startprogramme", "hf_sichern"]
+    );
+    assert_eq!(super::page_parts("hf_verbindungen"), ["k_basetool_verbindung", "s_os_seite", "s_dienste"]);
+    assert_eq!(super::page_parts("hf_streamdeck"), ["hf_tastenkuerzel", "s_reiter_streamdeck"]);
+    // The tabs, in this order.
+    let tabs = |page: &str| super::tabs_of(page).expect("tabs").1.iter().map(|(_, name, _)| *name).collect::<Vec<_>>();
+    assert_eq!(tabs("hf_spieldaten"), ["hf_spieldaten", "hf_startprogramme", "hf_sichern"]);
+    assert_eq!(tabs("hf_verbindungen"), ["k_basetool_verbindung", "s_os_seite", "s_dienste"]);
+    assert_eq!(tabs("hf_streamdeck"), ["hf_tastenkuerzel", "s_reiter_streamdeck"]);
+    // The overlay: what it shows is used most, then when and how it shows, then the info bar.
+    assert_eq!(super::page_parts("hf_overlay"), ["hf_overlay", "s_reiter_ov_sichtbar", "s_reiter_infoleiste"]);
+    assert_eq!(tabs("hf_overlay"), ["s_ov_gruppe_inhalt", "s_reiter_ov_sichtbar", "s_reiter_infoleiste"]);
+    assert_eq!(super::page_parts("hf_toene"), ["hf_toene"], "a page of its own is its one part");
     let blueprints = super::NAV.iter().find(|(group, _)| *group == "hf_gruppe_bp").unwrap().1;
-    assert!(!blueprints.iter().any(|(page, _)| *page == "hf_erkennung"), "no longer in the blueprint group");
-    assert_eq!(super::group_of("hf_allgemein"), Some("hf_gruppe_einst"), "the detection is part of the general settings");
+    assert!(!blueprints.iter().any(|(page, _)| *page == "hf_erkennung"), "not in the blueprint group");
+    // Each new page has its name in both languages, and the side bar shows it once a page of the group is open.
+    for key in ["hf_toene", "hf_spieldaten", "hf_verbindungen", "s_dienste", "s_reiter_ov_sichtbar", "s_reiter_infoleiste", "s_sw_helm"] {
+        for lang in [versekit_core::language::Lang::De, versekit_core::language::Lang::En] {
+            assert_ne!(versekit_core::language::t_in(lang, key), key, "{key} {lang:?}");
+        }
+    }
     let (mut page, dir) = real_page("erkennung-menue", "", &[]);
-    page.open_overview();
+    page.go_to("hf_toene");
     let ctx = egui::Context::default();
     crate::install(&ctx);
     let texts = settle(&ctx, &mut page);
-    assert!(!shows(&texts, &t("hf_erkennung")), "no row in the side bar: {texts:?}");
+    assert!(shows(&texts, &t("hf_toene")), "the page has its row in the side bar: {texts:?}");
     let _ = std::fs::remove_dir_all(dir);
 }

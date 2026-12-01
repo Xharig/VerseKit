@@ -98,10 +98,10 @@ impl Http {
         Http { paths, key: None, reachable: started.is_ok().then_some(reachable) }
     }
 
-    /// An [`Http`] whose watch says `reachable`, for a check.
+    /// An [`Http`] that holds `key` already and whose watch says `reachable`, for a check (no key file is read).
     #[cfg(test)]
-    pub fn with_reachable(paths: Paths, reachable: Arc<AtomicBool>) -> Http {
-        Http { paths, key: None, reachable: Some(reachable) }
+    pub fn with_reachable(paths: Paths, key: KeyFile, reachable: Arc<AtomicBool>) -> Http {
+        Http { paths, key: Some(key), reachable: Some(reachable) }
     }
 
     fn key(&mut self) -> Result<KeyFile, Missing> {
@@ -114,8 +114,8 @@ impl Http {
     /// One request; the key file is read anew after a failure (VerseKit may have started again on another port).
     fn request(&mut self, method: &str, path: &str, body: Option<&str>) -> Result<(u16, String), Missing> {
         let key = self.key()?;
+        // While the watch finds VerseKit gone, nothing is tried; the key stays (a failed real request reads it anew).
         if self.reachable.as_ref().is_some_and(|flag| !flag.load(Ordering::Relaxed)) {
-            self.key = None;
             return Err(Missing::Unreachable);
         }
         let result = exchange(&key, method, path, body);
@@ -291,9 +291,8 @@ mod tests {
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
         listener.set_nonblocking(true).expect("nonblocking");
         let port = listener.local_addr().expect("addr").port();
-        streamdeck::write_key_file(&paths, &KeyFile { port, key: KEY.into(), pid: 1 }).expect("key file");
         let flag = Arc::new(AtomicBool::new(false));
-        let mut verse = Http::with_reachable(paths, Arc::clone(&flag));
+        let mut verse = Http::with_reachable(paths, KeyFile { port, key: KEY.into(), pid: 1 }, Arc::clone(&flag));
         let started = std::time::Instant::now();
         assert_eq!(verse.state(None), Err(Missing::Unreachable));
         assert!(started.elapsed() < Duration::from_millis(200), "waited {:?}", started.elapsed());

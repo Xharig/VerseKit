@@ -217,6 +217,54 @@ fn all_findings() -> Vec<String> {
     findings
 }
 
+/// The pages of the settings and each of their tabs, by the keys that open them.
+const SETTINGS_PAGES: [&str; 13] = [
+    "hf_allgemein",
+    "hf_toene",
+    "hf_overlay",
+    super::SHOWING_PART,
+    super::INFO_BAR_PART,
+    "hf_streamdeck",
+    "s_reiter_streamdeck",
+    "hf_spieldaten",
+    "hf_startprogramme",
+    "hf_sichern",
+    "hf_verbindungen",
+    "s_os_seite",
+    "s_dienste",
+];
+
+/// The cards of every page and tab of the settings are the same width wherever they stand one below the other, on
+/// real data (where the page Spiel & Daten shows the cards of the accounts under its cards of rows), in a small and a
+/// wide window, in every run.
+#[test]
+fn the_cards_of_the_settings_are_the_same_width_one_below_the_other() {
+    let _language = crate::language_lock();
+    theme::set_current("original");
+    versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+    let dir = folder("kartenbreite-einstellungen");
+    let mut real = SamplePage::with_settings(apart(&dir));
+    let mut findings = Vec::new();
+    for key in SETTINGS_PAGES {
+        // A tab by the key of its part: its page, then the tab.
+        real.go_to(key);
+        real.open_tab_of(key);
+        for (width, height) in [(1280.0, 900.0), (1900.0, 1000.0), (880.0, 700.0)] {
+            let cards = draw_cards(&mut real, width, height);
+            for (card, full) in uneven_rects(&cards) {
+                findings.push(format!(
+                    "{key} at {width}: the card at x={:.0}, y={:.0} is {:.0} wide, the page {full:.0}",
+                    card.min.x,
+                    card.min.y,
+                    card.width()
+                ));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(findings.is_empty(), "cards of different widths:\n{}", findings.join("\n"));
+}
+
 /// The cards of one page are the same width wherever they stand one below the other.
 #[test]
 fn the_cards_of_a_page_are_all_the_same_width() {

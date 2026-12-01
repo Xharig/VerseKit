@@ -44,11 +44,12 @@ pub const SWITCHABLE: [(&str, &[&str]); 8] = [
     ("werkstatt", &["hf_herstellung"]),
     ("bergbau", &["hf_bergbau"]),
     ("bergung", &["hf_bergung"]),
-    ("handel", &["hf_laeden", "hf_verkauf", "hf_routen", "hf_finanzen"]),
+    ("handel", &["hf_laeden", "hf_verkauf", "hf_finanzen"]),
     ("beschaffung", &["hf_einkaufsliste", "hf_contested"]),
     (
         "statistiken",
-        &["hf_st_uebersicht", "hf_st_schiffe", "hf_st_auftraege", "hf_st_quantum", "hf_st_stabil", "hf_st_flugbuch"],
+        // One page; its tabs (the former pages of the statistics) are hidden with it (`navigation::MOVED_PAGES`).
+        &["hf_st_uebersicht"],
     ),
 ];
 
@@ -140,7 +141,7 @@ mod tests {
         assert!(hidden_pages(&paths).is_empty(), "rule 1: all on");
         assert!(set_enabled(&paths, "handel", false));
         assert!(!enabled(&paths, "handel") && enabled(&paths, "schiffe"));
-        assert_eq!(hidden_pages(&paths), ["hf_laeden", "hf_verkauf", "hf_routen", "hf_finanzen"]);
+        assert_eq!(hidden_pages(&paths), ["hf_laeden", "hf_verkauf", "hf_finanzen"]);
         assert!(set_enabled(&paths, "basetool", false));
         let hidden = hidden_pages(&paths);
         assert!(hidden.contains(&"hf_staffellager") && hidden.contains(&"k_basetool_verbindung"), "{hidden:?}");

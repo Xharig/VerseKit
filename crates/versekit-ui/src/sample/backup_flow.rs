@@ -1613,7 +1613,7 @@ mod tests {
         bench.settle();
         assert!(matches!(bench.page.backup.phase, Phase::Opening(_)), "the dialog of the file, without the choice first");
         assert_eq!(file_dialog::stand_in::stop(), ["open"]);
-        assert!(bench.page.page_key() == "hf_sichern", "the page stays");
+        assert!(bench.page.page_key() == "hf_spieldaten", "the page with the part of the backup stays");
         let _ = std::fs::remove_dir_all(folder);
     }
 
@@ -1648,7 +1648,7 @@ mod tests {
         file_dialog::stand_in::start();
         bench.click(&never);
         bench.settle();
-        assert_eq!(bench.page.page_key(), "hf_sichern", "the tile itself leads to the page");
+        assert_eq!(bench.page.page_key(), "hf_spieldaten", "the tile itself leads to the part of the backup");
         assert!(!bench.page.backup_open(), "and starts no backup");
         assert!(file_dialog::stand_in::stop().is_empty(), "no dialog was asked for");
         // After a backup that worked the tile says when: the counts are taken again.

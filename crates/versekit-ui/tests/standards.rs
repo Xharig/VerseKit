@@ -1164,6 +1164,7 @@ fn the_flight_log_sends_nothing() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = [
         "../versekit-core/src/flugbuch.rs",
+        "../versekit-core/src/flugbuch/legs.rs",
         "../versekit-core/src/flugbuch_export.rs",
         "src/flugbuch_page.rs",
     ];

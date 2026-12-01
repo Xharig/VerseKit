@@ -19,7 +19,7 @@
 //! draw, in every scheme (WCAG 2.x: text 4.5, borders and marks 3).
 
 use versekit_core::theme::{self, Color, KRT_ORANGE, Scheme};
-use versekit_ui::widgets::{ButtonKind, RankTone, button_colors, rank_bar, rank_edge, section_title_color};
+use versekit_ui::widgets::{ButtonKind, RankTone, button_colors, rank_bar, rank_edge, section_title_color, tab_colors};
 
 /// (what, foreground, background, needed ratio)
 fn pairs(s: &Scheme) -> Vec<(String, Color, Color, f64)> {
@@ -97,6 +97,14 @@ fn pairs(s: &Scheme) -> Vec<(String, Color, Color, f64)> {
             all.push((format!("Knopf {name}{state}"), c.text, c.fill, text));
         }
     }
+    for (state, on, hovered) in [("gewählt", true, false), ("überfahren", false, true), ("gedämpft", false, false)] {
+        let c = tab_colors(s, on, hovered);
+        all.push((format!("Reiter {state}"), c.text, c.fill, text));
+    }
+    // The line in the accent on top of the chosen tab and around the tab under the mouse; under the row on the ground.
+    all.push(("Akzentlinie auf gewähltem Reiter".into(), s.accent, tab_colors(s, true, false).fill, mark));
+    all.push(("Akzentrand überfahrener Reiter".into(), s.accent, tab_colors(s, false, true).fill, mark));
+    all.push(("Akzentlinie unter der Reiterreihe".into(), s.accent, s.bg, mark));
     all
 }
 

@@ -174,12 +174,18 @@ impl SamplePage {
 
 /// Draws until the text is there: the chains run beside the page.
 fn wait_for(page: &mut SamplePage, key: &str, part: &str) -> (f32, Vec<(String, Pos2)>) {
-    let mut last = look(page, key, 1280.0);
+    // A little taller than `look`: the trips are a tab of the trade page, and the row of tabs above them pushes the
+    // chain back below the window of 820 pixels.
+    let tall = |page: &mut SamplePage| {
+        page.go_to(key);
+        draw(page, 1280.0, 900.0)
+    };
+    let mut last = tall(page);
     crate::wait_for(|| {
         if shows(&last.1, part) {
             return true;
         }
-        last = look(page, key, 1280.0);
+        last = tall(page);
         false
     });
     last

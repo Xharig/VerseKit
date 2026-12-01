@@ -220,7 +220,7 @@ mod tests {
         // What a module holds stands on hover over its row, behind the symbol `info`.
         let contains = tf("s_mo_enthaelt", &[("0", Arg::from(pages_of("handel").as_str()))]);
         assert!(!texts.contains(&contains), "`{contains}` on hover, not as a line: {texts:?}");
-        assert!(contains.contains("Shops") && contains.contains("Routen"), "{contains}");
+        assert!(contains.contains("Shops") && contains.contains(&t("hf_verkauf")), "{contains}");
         let basetool = pages_of("basetool");
         assert!(basetool.contains(&t("hf_staffellager")), "the unit storage is named with the Basetool: {basetool}");
         assert!(texts.contains(&t("s_mo_hinweis")));

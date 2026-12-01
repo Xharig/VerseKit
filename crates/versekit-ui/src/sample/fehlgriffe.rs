@@ -70,15 +70,15 @@ fn a_chosen_page_that_is_hidden_is_not_started_on() {
 }
 
 #[test]
-fn a_card_pinned_before_the_move_keeps_its_place_and_carries_the_new_name() {
+fn a_card_of_the_detection_pinned_long_ago_is_the_card_of_its_page_again() {
     let _language = crate::language_lock();
     let settings = "{\"karten_angeheftet\": [\"erkennung\"], \"startseite_zuerst\": \"karten\"}";
     let (page, dir) = real_page("karte-erkennung", settings, &[]);
     assert!(
-        page.tiles.iter().any(|tile| tile.pinned && tile.key == "hf_allgemein"),
-        "the stored name of the page leads to the card of the general settings"
+        page.tiles.iter().any(|tile| tile.pinned && tile.key == "hf_erkennung"),
+        "the stored name of the page leads to the card of Erkennung & Protokolle"
     );
-    assert!(page.tiles.iter().all(|tile| tile.key != "hf_erkennung"), "and no card of the old page is left");
+    assert!(!page.tiles.iter().any(|tile| tile.pinned && tile.key == "hf_allgemein"), "not to the general settings");
     let (_, name, _) = super::tile_of("hf_allgemein");
     assert_eq!(name, t("hf_allgemein"), "no mark of the advanced pages on the card any more");
     let (_, advanced, _) = super::tile_of("hf_startprogramme");
@@ -92,7 +92,8 @@ fn the_choice_of_the_start_page_offers_the_overview_and_every_page_with_its_grou
     let (page, dir) = real_page("start-auswahl", "", &[]);
     let choices = page.start_choices();
     assert_eq!(choices[0], (String::new(), t("hf_uebersicht")), "the overview first");
-    assert!(choices.iter().all(|(key, _)| key != "hf_erkennung"), "the detection page is not offered any more");
+    assert!(choices.iter().any(|(key, _)| key == "hf_spieldaten"), "the page with the detection is offered");
+    assert!(choices.iter().all(|(key, _)| key != "hf_erkennung"), "its part is no page to start with");
     let general = choices.iter().find(|(key, _)| key == "hf_allgemein").expect("the general settings are offered");
     assert_eq!(general.1, format!("{} › {}", t("hf_gruppe_einst"), t("hf_allgemein")));
     let pages: usize = super::NAV.iter().map(|(_, pages)| pages.len()).sum();
@@ -135,8 +136,8 @@ fn the_blueprint_list_asks_whether_one_is_missing_and_leads_to_the_detection_in_
         assert!(shows(&texts, &t(key)), "{key}: {texts:?}");
     }
     bench.click(&t("s_fg_fehlt_knopf"));
-    assert_eq!(bench.page.page_key(), "hf_allgemein");
-    assert!(shows(&bench.settle(), &t("s_er_acc")), "the general settings are drawn with the detection at the top");
+    assert_eq!(bench.page.page_key(), "hf_spieldaten");
+    assert!(shows(&bench.settle(), &t("s_er_acc")), "the page of the detection with the own account at the top");
     // The hint belongs to the list only.
     bench.page.go_to("hf_fortschritt");
     assert!(!shows(&bench.settle(), &t("s_fg_fehlt")));
@@ -345,32 +346,40 @@ impl Seen {
 }
 
 #[test]
-fn the_page_of_the_detection_is_gone_and_its_old_name_leads_to_the_general_settings_with_the_phrase_card() {
+fn the_page_of_the_detection_has_the_accounts_the_interval_and_the_logs_under_its_old_key() {
     let _language = crate::language_lock();
-    // Not in the menu, not offered as a page to pin or to start with.
-    assert!(
-        !super::NAV.iter().any(|(_, pages)| pages.iter().any(|(page, _)| *page == "hf_erkennung")),
-        "no entry in the menu"
-    );
-    assert!(!super::SamplePage::page_keys().contains(&"hf_erkennung"), "no page to draw");
-    assert_eq!(versekit_core::overview::page_key("erkennung"), None, "no page name of its own");
-    assert_eq!(versekit_core::overview::resolve("erkennung").0, "allgemein", "the old name is the general settings");
+    // A part of the page Spiel & Daten; its old name still leads to its key.
+    assert_eq!(super::group_of("hf_spieldaten"), Some("hf_gruppe_einst"));
+    assert_eq!(versekit_core::overview::page_key("erkennung"), Some("hf_erkennung"));
 
-    // A page key still stored (a last page, a link) opens the general settings, where the phrase card stands.
-    let (mut page, dir) = real_page("erkennung-schlank", "", &[]);
+    // The old page key (a last page, a link) opens the page with the part, with the phrase card, the interval and
+    // the logs.
+    let (mut page, dir) = real_page("erkennung-seite", "", &[]);
     page.go_to("hf_erkennung");
     let mut seen = Seen::new(page);
     let texts = seen.settle();
-    assert_eq!(seen.page.page_key(), "hf_allgemein");
-    assert!(shows(&texts, &t("s_er_satz")) && shows(&texts, &t("s_er_satz_h")), "the card stands there: {texts:?}");
+    assert_eq!(seen.page.page_key(), "hf_spieldaten");
+    for key in ["s_er_acc", "s_er_satz", "s_takt", "s_be_neu", "s_be_reset"] {
+        assert!(shows(&texts, &t(key)), "{key}: {texts:?}");
+    }
     for key in ["s_er_alle", "s_lj_schalter", "s_er_kat"] {
         assert!(!shows(&texts, &t(key)), "{key} stands on its own page: {texts:?}");
     }
     let _ = std::fs::remove_dir_all(dir);
 
-    // The old page as the start page opens the general settings too.
+    // The general settings do not have them any more.
+    let (mut page, dir) = real_page("erkennung-allgemein", "", &[]);
+    page.go_to("hf_allgemein");
+    let mut seen = Seen::new(page);
+    let texts = seen.settle();
+    for key in ["s_er_acc", "s_takt", "s_be_neu"] {
+        assert!(!shows(&texts, &t(key)), "{key}: {texts:?}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+
+    // The old page as the start page opens it.
     let (page, dir) = real_page("erkennung-start", "{\"startseite\": \"hf_erkennung\"}", &[]);
-    assert_eq!(page.page_key(), "hf_allgemein");
+    assert_eq!(page.page_key(), "hf_spieldaten");
     let _ = std::fs::remove_dir_all(dir);
 }
 

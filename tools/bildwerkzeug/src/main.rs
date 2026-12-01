@@ -372,7 +372,7 @@ fn gallery_pictures(dir: &str, english: bool) {
 fn website_pictures(dir: &str, english: bool, only: Option<&str>) {
     // The pictures of the start page and of every stop of the tour (`assets/seite.js`). The hangar is drawn by
     // `echt`: its slots come from the game data of the made-up installation.
-    let pages: [(&str, Option<&str>); 50] = [
+    let pages: [(&str, Option<&str>); 51] = [
         ("uebersicht", None),
         ("notizen", Some("hf_notizen")),
         ("liste", Some("hf_liste")),
@@ -400,6 +400,7 @@ fn website_pictures(dir: &str, english: bool, only: Option<&str>) {
         ("statistik-stabil", Some("hf_st_stabil")),
         ("statistik-flugbuch", Some("hf_st_flugbuch")),
         ("allgemein", Some("hf_allgemein")),
+        ("toene", Some("hf_toene")),
         ("anzeige", Some("hf_overlay")),
         ("streamdeck", Some("hf_streamdeck")),
         ("darstellung", Some("hf_darstellung")),
@@ -1894,9 +1895,9 @@ fn main() {
         s.snap(&format!("1_uebersicht_{scheme}"), None);
     }
     if all || what == "kachel" {
-        // Hold the "Mein Lager" tile over the "Bauplan-Liste" tile.
+        // Hold the "Mein Lager" tile over the "Bauplan-Katalog" tile.
         let from = s.first_text("Mein Lager").center();
-        let to = s.first_text("Bauplan-Liste").center();
+        let to = s.first_text("Bauplan-Katalog").center();
         s.hold_and_move(from, to);
         s.snap(&format!("2_kachel_ziehen_{scheme}"), None);
         s.release(to);

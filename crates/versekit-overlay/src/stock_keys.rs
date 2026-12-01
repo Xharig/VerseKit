@@ -39,6 +39,8 @@ fn read_card(paths: &Paths, target: Target, pointer: (i32, i32)) -> Result<Readi
     let context = stock_scan::scan_context(paths);
     let (seen, read) = stock_scan::read_game_seen(pointer, &context.names, context.texts.as_ref());
     let log = |why: &str| versekit_core::errors::record("overlay.lager_hotkey", &format!("{why}: {seen}"));
+    // The game behind another window or the pointer beside it is a moment of the player, not a fault: a note.
+    let note = |why: &str| versekit_core::errors::note("overlay.lager_hotkey", &format!("{why}: {seen}"));
     match read {
         Ok(GameRead::Card(card)) => {
             let reading = card.reading();
@@ -48,11 +50,11 @@ fn read_card(paths: &Paths, target: Target, pointer: (i32, i32)) -> Result<Readi
             Ok(reading)
         }
         Ok(GameRead::NotInFront) => {
-            log("spiel nicht im vordergrund");
+            note("spiel nicht im vordergrund");
             Err(Box::new(Outcome::NoGame(target)))
         }
         Ok(GameRead::Outside) => {
-            log("zeiger ausserhalb des spiels");
+            note("zeiger ausserhalb des spiels");
             Err(Box::new(Outcome::Outside(target)))
         }
         Err(error) if error.reason == Reason::NoLanguage => {

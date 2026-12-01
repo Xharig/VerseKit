@@ -92,6 +92,11 @@ fn paths_in(home: &Path, settings: &str) -> Result<Paths, String> {
     Ok(Paths::new(host))
 }
 
+/// A field of the counter file new with 5.9.
+fn is_new(field: &str) -> bool {
+    matches!(field, "funktionen" | "fenster")
+}
+
 fn value(json: &Json) -> Result<Value, String> {
     jsonio::loads(&json.to_string()).map_err(|e| format!("{e:?}"))
 }
@@ -122,11 +127,20 @@ fn count(case: &Json, home: &Path, gegenprobe: bool) -> Result<Json, String> {
             other => return Err(format!("unbekannter Schritt {other}")),
         }
     }
-    let mut file_text = fs::read_to_string(&file).ok();
+    // The fields of 5.9 (`funktionen`, `fenster`) are not in the Python version: left out before comparing. A file
+    // that only they made (a window opened and closed, nothing else) is no file to the Python version.
+    let mut file_text = fs::read_to_string(&file).ok().and_then(|text| {
+        let Ok(Value::Object(mut map)) = jsonio::loads(&text) else { return Some(text) };
+        let had_new = map.iter().any(|(k, _)| is_new(k));
+        map.retain(|(k, _)| !is_new(k));
+        let only_new = had_new && map.iter().all(|(_, v)| matches!(v, Value::Object(inner) if inner.is_empty()));
+        (!only_new).then(|| usage::file_text(&map))
+    });
     if gegenprobe {
         file_text = file_text.map(|text| text.replace(',', ", "));
     }
-    let stored = counter.stored();
+    let mut stored = counter.stored();
+    stored.retain(|(k, _)| !is_new(k));
     Ok(json!({
         "file": file_text,
         "stored": usage::file_text(&stored),

@@ -155,3 +155,64 @@ CREATE TABLE IF NOT EXISTS seiten_handlungen (
   n        INTEGER NOT NULL,
   PRIMARY KEY (tag, handlung)
 );
+
+-- ------------------------------------------------------------ ab VerseKit 5.9
+-- Neue Felder der Meldung (pages.js ab „ab VerseKit 5.9“). Alle Tabellen ohne
+-- Kennung und bewusst NICHT mit `tage` verknüpft (keine Version, kein Land,
+-- kein System). Einzige Verknüpfung: Funktion mit grober Altersgruppe (drei
+-- Gruppen, die Übersicht zeigt eine Gruppe erst ab 5 Meldungen).
+
+-- Jede Meldung einmal, mit den ganzen Tagen seit der letzten eigenen Meldung
+-- (0 bis 92, 92 = so lange oder länger). -1 = Feld fehlt (Fassung vor 5.9),
+-- -2 = Feld fehlt bei einer Fassung ab 5.9, also die allererste Meldung.
+-- Daraus: verschiedene Nutzer in 7 und 30 Tagen.
+CREATE TABLE IF NOT EXISTS meldungen_pause (
+  tag   TEXT    NOT NULL,
+  pause INTEGER NOT NULL,
+  n     INTEGER NOT NULL,
+  PRIMARY KEY (tag, pause)
+);
+
+-- Jede Meldung einmal, je Altersgruppe aus `alter` (neu 0 bis 6, dabei 7 bis 29,
+-- treu 30 und mehr, sonst unbekannt). Grundmenge für den Anteil je Funktion.
+CREATE TABLE IF NOT EXISTS meldungen_gruppe (
+  tag    TEXT    NOT NULL,
+  gruppe TEXT    NOT NULL,
+  n      INTEGER NOT NULL,
+  PRIMARY KEY (tag, gruppe)
+);
+
+-- Je Meldung +1 für jede genutzte Funktion (FEATURES in pages.js), je Gruppe.
+CREATE TABLE IF NOT EXISTS funktionen_nutzer (
+  tag      TEXT    NOT NULL,
+  funktion TEXT    NOT NULL,
+  gruppe   TEXT    NOT NULL,
+  n        INTEGER NOT NULL,
+  PRIMARY KEY (tag, funktion, gruppe)
+);
+
+-- Summen aus `funktionen`: wie oft etwas außerhalb der Seitenaufrufe geschah
+-- (EVENTS in pages.js), nur die Anzahl.
+CREATE TABLE IF NOT EXISTS ereignisse (
+  tag      TEXT    NOT NULL,
+  ereignis TEXT    NOT NULL,
+  n        INTEGER NOT NULL,
+  PRIMARY KEY (tag, ereignis)
+);
+
+-- Einrichtungsschritte (SETUP_STEPS), nur aus Meldungen von Installationen bis
+-- 7 Tage alt. Die Zeile `_basis` zählt, wie viele solche Meldungen das Feld trugen.
+CREATE TABLE IF NOT EXISTS einrichtung (
+  tag     TEXT    NOT NULL,
+  schritt TEXT    NOT NULL,
+  n       INTEGER NOT NULL,
+  PRIMARY KEY (tag, schritt)
+);
+
+-- Wie lange das Hauptfenster je Öffnen offen war, als Stufe (WINDOW_STEPS), summiert.
+CREATE TABLE IF NOT EXISTS fenster (
+  tag   TEXT    NOT NULL,
+  stufe TEXT    NOT NULL,
+  n     INTEGER NOT NULL,
+  PRIMARY KEY (tag, stufe)
+);
