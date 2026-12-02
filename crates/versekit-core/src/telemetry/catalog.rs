@@ -158,6 +158,9 @@ pub enum Source {
     Gauge(&'static [u32], GaugePart),
     /// An `Availability` message at the path: missing on the ship, on or off.
     Availability(&'static [u32]),
+    /// The ten warning lamps of [`LAMPS`] as one text of ten digits, each the state of a lamp (its place in the list of
+    /// states, 0 where the game sends none); no value while it sends no lamp.
+    Lamps,
     /// How many times the repeated message at the path stands.
     Count(&'static [u32]),
     /// How many of the repeated messages at the path have the bool field set.
@@ -200,10 +203,49 @@ impl Entry {
         language::t_in(lang, &self.text_key())
     }
 
+    /// The text key of the sentence that tells what the value shows.
+    pub fn help_key(&self) -> String {
+        format!("tm_h_{}", self.key)
+    }
+
+    /// Whether LIVE sends the value: the shields, the health of the ship, its quantum fuel and the master mode come
+    /// with Star Citizen 5.0 only (the stream of LIVE has no field for them).
+    pub fn live(&self) -> Live {
+        if self.group == Group::Shields || matches!(self.key, "zustand" | "quantum" | "modus" | "modus_bereit") {
+            Live::From5_0
+        } else if self.checked {
+            Live::Sends
+        } else {
+            Live::Unchecked
+        }
+    }
+
     /// The short name for a key or a dial of the Stream Deck (`tm_k_<key>`), where the name is too long for one; the
     /// name otherwise.
     pub fn short_name_in(&self, lang: Lang) -> String {
         language::text_in(lang, &format!("tm_k_{}", self.key)).map_or_else(|| self.name_in(lang), String::from)
+    }
+}
+
+/// Whether the game sends a value on the version players have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Live {
+    /// LIVE sends it and its unit was compared with the game.
+    Sends,
+    /// LIVE sends it, but its unit or scale was not compared with the game yet.
+    Unchecked,
+    /// Star Citizen 5.0 sends it; LIVE does not.
+    From5_0,
+}
+
+impl Live {
+    /// The text key of the sentence that says it.
+    pub fn text_key(self) -> &'static str {
+        match self {
+            Live::Sends => "tm_live_ja",
+            Live::Unchecked => "tm_live_ungeprueft",
+            Live::From5_0 => "tm_live_50",
+        }
     }
 }
 
@@ -231,7 +273,8 @@ impl Reading {
 }
 
 const DEPLOY: &[&str] = &["", "tm_c_eingefahren", "tm_c_faehrt_aus", "tm_c_ausgefahren", "tm_c_faehrt_ein"];
-const ANNUNCIATOR: &[&str] = &[
+/// The names of the states of a lamp by number (0, the unspecified one, has none).
+pub const ANNUNCIATOR: &[&str] = &[
     "",
     "tm_c_normal",
     "tm_c_aus",
@@ -241,6 +284,34 @@ const ANNUNCIATOR: &[&str] = &[
     "tm_c_gross_an",
 ];
 
+/// The keys of the ten warning lamps, in the order of the board of the ship.
+pub const LAMPS: [&str; 10] = [
+    "warn_pwr",
+    "warn_wpn",
+    "warn_thr",
+    "warn_shld",
+    "warn_cool",
+    "warn_qdrv",
+    "warn_radr",
+    "warn_prox",
+    "warn_hit",
+    "warn_misl",
+];
+
+/// The state of every lamp of the text of a reading of the board of lamps: 0 none, 1 normal, 2 off, 3 small blinking,
+/// 4 small on, 5 large blinking, 6 large on.
+pub fn lamp_states(text: &str) -> [u8; 10] {
+    let mut states = [0u8; 10];
+    for (state, ch) in states.iter_mut().zip(text.chars()) {
+        *state = ch.to_digit(10).map_or(0, |d| d.min(6) as u8);
+    }
+    states
+}
+
+/// The state of a lamp that lights or blinks: small or large.
+pub fn lamp_is_lit(state: u8) -> bool {
+    state >= 3
+}
 const fn e(key: &'static str, group: Group, source: Source, unit: Unit, checked: bool) -> Entry {
     Entry { key, group, source, unit, checked }
 }
@@ -309,6 +380,7 @@ pub const CATALOG: &[Entry] = &[
     e("warn_prox", G::Ship, S::Choice(&[3, 2, 7, 8], ANNUNCIATOR), U::Word, true),
     e("warn_hit", G::Ship, S::Choice(&[3, 2, 7, 9], ANNUNCIATOR), U::Word, true),
     e("warn_misl", G::Ship, S::Choice(&[3, 2, 7, 10], ANNUNCIATOR), U::Word, true),
+    e("warn_tafel", G::Ship, S::Lamps, U::Word, true),
     // Flight: `VehicleState.flight` (3.2.8): state (1), settings (2), instruments (3).
     e("tempo", G::Flight, S::Float(&[3, 2, 8, 3, 1]), U::MetresPerSecond, true),
     e("wasserstoff", G::Flight, S::Float(&[3, 2, 8, 3, 2]), U::Share, false),
@@ -487,6 +559,16 @@ pub fn shown_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
     {
         return super::compass::shown_in(lang, *heading);
     }
+    if entry.key == "warn_tafel"
+        && let Reading::Text(codes) = reading
+    {
+        let lit = lamp_states(codes).into_iter().filter(|s| lamp_is_lit(*s)).count();
+        return if lit == 0 {
+            language::t_in(lang, "tm_warn_tafel_ruhig")
+        } else {
+            language::tf_in(lang, "tm_warn_tafel_an", &[("0", language::Arg::from(lit as i64))])
+        };
+    }
     match reading {
         Reading::Number(value) => {
             let (value, places) = match entry.unit {
@@ -527,6 +609,58 @@ pub fn short_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
         }
         (Unit::Auec, Reading::Whole(v)) if v.abs() >= 10_000 => format!("{}k", (*v as f64 / 1e3).round() as i64),
         _ => shown_in(lang, entry, reading),
+    }
+}
+
+/// A text the game sends for a value of text, as an example.
+fn example_text(key: &str) -> &'static str {
+    match key {
+        "sitz" => "Pilot",
+        "schiff_klasse" => "AEGS_Gladius",
+        "schiff_kennung" => "Gladius",
+        "hersteller" => "Aegis Dynamics",
+        "waffen_preset" => "Alle Waffen",
+        _ => "Text",
+    }
+}
+
+/// The reading of a value as the game sends it on a usual flight: the example of the Stream Deck sheets and of the
+/// values to add on the overview.
+pub fn usual(entry: &Entry) -> Reading {
+    let whole = matches!(
+        entry.source,
+        Source::Int(_)
+            | Source::Level(_)
+            | Source::Count(_)
+            | Source::CountWhere(..)
+            | Source::Countermeasure(_)
+            | Source::FloatCount(_)
+            | Source::EventCount(_)
+    );
+    match entry.source {
+        Source::Flag(_) => Reading::Flag(true),
+        Source::Text(_) => Reading::Text(example_text(entry.key).to_string()),
+        Source::Lamps => Reading::Text("1".repeat(LAMPS.len())),
+        Source::Choice(_, names) => Reading::Choice(names.iter().copied().find(|n| !n.is_empty()).unwrap_or("")),
+        Source::Availability(_) => Reading::Choice("tm_c_an"),
+        Source::LastEvent => Reading::Choice(EVENT_NAMES[2]),
+        _ if whole => Reading::Whole(match entry.unit {
+            Unit::Auec => 1_234_567,
+            Unit::Pieces => 4,
+            _ => 2,
+        }),
+        _ => Reading::Number(match (entry.key, entry.unit) {
+            ("g_kraft" | "g_hoechst", _) => 3.4,
+            (_, Unit::Share) => 0.78,
+            (_, Unit::Bpm) => 72.0,
+            (_, Unit::G | Unit::Atm) => 1.0,
+            (_, Unit::Celsius) => 21.5,
+            (_, Unit::MetresPerSecond) => 216.0,
+            (_, Unit::Metres) => 1234.0,
+            (_, Unit::Degrees) => 274.0,
+            (_, Unit::KgPerCubicMetre) => 1.2,
+            _ => 0.42,
+        }),
     }
 }
 

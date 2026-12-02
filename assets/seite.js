@@ -14,16 +14,16 @@ var WURZEL = document.currentScript.src.replace(/assets\/[^\/]*$/, "");
 var GRUPPEN = [
   {de:"Telemetrie", en:"Telemetry", eintraege:[
     {reiter:"telemetrie", bild:"telemetrie-biometrie.png", de:"Biometrie und Dashboard", en:"Biometrics and dashboard",
-     bde:"Die Übersicht zeigt die Spieltelemetrie: eine Körperfigur, deren Teile nach Verletzungsstufe aus der Game.log gefärbt sind, dazu Kacheln mit deinen Werten, Presets und Farben je Stand. Gelesen wird nur auf deinem PC, nichts wird hochgeladen.",
-     ben:"The overview shows the game telemetry: a body figure whose parts are coloured by injury level from the Game.log, plus tiles with your values, presets and colours per state. It reads on your PC only, nothing is uploaded."},
+     bde:"Die Übersicht zeigt die Spieltelemetrie: eine Körperfigur, deren Teile nach Verletzungsstufe aus der Game.log gefärbt sind, dazu Kacheln mit deinen Werten, Presets und Farben je Stand, auch ohne laufendes Spiel (gedimmt). Eine Tafel zeigt alle zehn Warnlampen in einem Feld, ausgeblendete Werte stehen als Mini-Kacheln da. Gelesen wird nur auf deinem PC, nichts wird hochgeladen.",
+     ben:"The overview shows the game telemetry: a body figure whose parts are coloured by injury level from the Game.log, plus tiles with your values, presets and colours per state, also without a running game (dimmed). A board shows all ten warning lamps in one field, hidden values stand as mini tiles. It reads on your PC only, nothing is uploaded."},
     {reiter:"telemetrie_overlay", bild:"telemetrie-overlay.png", de:"Overlay mit Kompass", en:"Overlay with compass",
      bde:"Im Overlay zeigt der Reiter „Dashboard“ Mini-Kacheln mit Namen, darüber das Kompass-Band. Bei Hunger, Durst oder Gesundheit unter der Schwelle klappt eine Warnung auf, auf Wunsch mit Warnton.",
      ben:"In the overlay the “Dashboard” tab shows mini tiles with names, with the compass band above them. A warning opens when hunger, thirst or health fall below the threshold, with a warning sound if you like."}
   ]},
   {de:"Overlay", en:"Overlay", eintraege:[
     {reiter:"overlay", bild:"screenshot-overlay.png", de:"Overlay", en:"Overlay",
-     bde:"Das kleine Fenster über dem Spiel: schmal, immer im Vordergrund, durchscheinend. Es zeigt deine laufenden Aufträge und Raffinerie-Aufträge mit Restzeit, auf Wunsch auch die Fabrikator-Aufträge, und lässt auf Wunsch Mausklicks durch.",
-     ben:"The small window over the game: narrow, always on top, see-through. It shows your running contracts and refinery jobs with the time left, your fabricator jobs too if you like, and it can let mouse clicks pass through."}
+     bde:"Das kleine Fenster über dem Spiel: schmal, immer im Vordergrund, durchscheinend. Es zeigt deine laufenden Aufträge und Raffinerie-Aufträge mit Restzeit, auf Wunsch auch die Fabrikator-Aufträge und unter dem Kontostand, was du heute verdient hast, und lässt auf Wunsch Mausklicks durch.",
+     ben:"The small window over the game: narrow, always on top, see-through. It shows your running contracts and refinery jobs with the time left, your fabricator jobs too if you like, and under the balance what you earned today, and it can let mouse clicks pass through."}
   ]},
   {de:"", en:"", eintraege:[
     {reiter:"uebersicht", bild:"screenshot-uebersicht.png", de:"Übersicht", en:"Overview",
@@ -46,8 +46,8 @@ var GRUPPEN = [
      bde:"Deine Flotte, in einem Zug aus dem Pledge-Store geholt. Jedes Schiff zeigt seine Steckplätze aus den Spieldaten, jeden Platz einzeln. Eine Ausstattung teilst du als Code oder Datei, Schiffe schiebst du zwischen Geplant und Mein Hangar.",
      ben:"Your fleet, pulled in from the pledge store in one go. Every ship shows its slots from the game data, each slot on its own. Share a loadout as a code or a file, and move ships between Planned and My hangar."},
     {reiter:"meinlager", bild:"screenshot-meinlager.png", de:"Mein Lager", en:"My Inventory",
-     bde:"Rohstoffe, Verkaufsware und Items an einer Stelle, mit Art, Ort, Güte und Menge. Käufe und Verkäufe im Laden schlägt VerseKit aus dem Log vor. Liest es das Raffinerie-Terminal, wird die Station dein Lagerort, wenn sie sicher in der Ortsliste steht. Nach einem Patch bringt „Umziehen“ alles an deinen neuen Heimatort.",
-     ben:"Materials, goods for sale and items in one place, with type, location, quality and amount. VerseKit suggests your purchases and sales in shops from the log. When it reads the refinery terminal, the station becomes your location if it is surely in the list of places. After a patch, “Move home” takes everything to your new home location."},
+     bde:"Rohstoffe, Verkaufsware und Items an einer Stelle, mit Art, Ort, Güte und Menge. Käufe und Verkäufe im Laden schlägt VerseKit aus dem Log vor. Liest es das Raffinerie-Terminal, wird die Station dein Lagerort, wenn sie sicher in der Ortsliste steht. Aus dem Game.log kennt die Seite den Füllstand je Ort („Stand hh:mm“). Nach einem Patch bringt „Umziehen“ alles an deinen neuen Heimatort und warnt, wenn ein Ort überfüllt wäre.",
+     ben:"Materials, goods for sale and items in one place, with type, location, quality and amount. VerseKit suggests your purchases and sales in shops from the log. When it reads the refinery terminal, the station becomes your location if it is surely in the list of places. From the Game.log the page knows the fill level per location (“as of hh:mm”). After a patch, “Move home” takes everything to your new home location and warns if a place would be overfilled."},
     {reiter:"staffellager", bild:"screenshot-staffellager.png", de:"Lager der Einheit", en:"Unit storage",
      bde:"Mit dem KRT Profit Basetool verbunden: was im gemeinsamen Lager deiner Einheit liegt. Logistiker sehen, wem was gehört, und buchen direkt.",
      ben:"Connected to the KRT Profit Basetool: what is in your unit's shared storage. Logisticians see who owns what and book directly."}
@@ -76,8 +76,8 @@ var GRUPPEN = [
      bde:"Sag, wo du stehst, wie viel reinpasst und was du ausgeben willst, auf Wunsch auch wohin es gehen soll. Dann rechnet VerseKit, welche Fahrt sich lohnt, mit Zwischenstopp ab zwei Fahrten. Jede Route steht als Karte da, mit einer Zeile je Station.",
      ben:"Say where you are, how much fits and what you want to spend, and if you like where you want to go. VerseKit works out which run pays, with a stop in between from two runs on. Every route is a card with one line per station."},
     {reiter:"finanzen", bild:"screenshot-finanzen.png", de:"Finanzen", en:"Finances",
-     bde:"Dein Konto in aUEC, wie es das Spiel-Log zeigt, und was heute, in der letzten Sitzung, in 7 Tagen oder im Monat hereingekommen und rausgegangen ist. Einnahmen und Ausgaben nach Quelle, nach Ware und nach Ort, dazu aUEC pro Spielstunde und der Vergleich mit dem Zeitraum davor.",
-     ben:"Your account in aUEC as the game log shows it, and what came in and went out today, in the last session, in 7 days or in the month. Income and spending by source, by commodity and by place, plus aUEC per hour played and a comparison with the period before."},
+     bde:"Dein Konto in aUEC, wie es das Spiel-Log zeigt, und was heute, in der letzten Sitzung, in 7 Tagen oder im Monat hereingekommen und rausgegangen ist. Einnahmen und Ausgaben nach Quelle, nach Ware und nach Ort, dazu aUEC pro Spielstunde und der Vergleich mit dem Zeitraum davor. Eine Abbuchung kurz vor dem Ausparken steht als „Wahrscheinlich: Schiff bereitgestellt“ im Kontoverlauf.",
+     ben:"Your account in aUEC as the game log shows it, and what came in and went out today, in the last session, in 7 days or in the month. Income and spending by source, by commodity and by place, plus aUEC per hour played and a comparison with the period before. A debit shortly before a ship leaves the hangar shows as “Probably: ship delivered” in the account history."},
     {reiter:"kartellbank", bild:"screenshot-kartellbank.png", de:"Kartellbank", en:"Cartel Bank",
      bde:"Mit dem KRT Profit Basetool verbunden: deine Konten mit Stand und dem Verlauf der letzten 30 Tage. Einzahlungen, Auszahlungen und Überweisungen beantragst du hier. Das Bild zeigt Beispieldaten.",
      ben:"Connected to the KRT Profit Basetool: your accounts with balance and the history of the last 30 days. Request deposits, withdrawals and transfers here. The picture shows sample data."}
@@ -104,8 +104,8 @@ var GRUPPEN = [
      bde:"Wie deine Aufträge ausgingen (abgeschlossen, fehlgeschlagen, abgebrochen) und welche du am häufigsten spielst.",
      ben:"How your contracts ended (completed, failed, abandoned) and which ones you play most."},
     {reiter:"statistik_quantum", bild:"screenshot-statistik-quantum.png", de:"Quantenreisen", en:"Quantum travel",
-     bde:"Deine Quantensprünge: wohin du am häufigsten springst und wo deine Reisen beginnen.",
-     ben:"Your quantum jumps: where you travel most and where your trips begin."},
+     bde:"Deine Quantensprünge: wohin du am häufigsten springst und wo deine Reisen beginnen, die Ziele mit Ortsnamen statt Nummer.",
+     ben:"Your quantum jumps: where you travel most and where your trips begin, with place names instead of numbers."},
     {reiter:"statistik_stabil", bild:"screenshot-statistik-stabil.png", de:"Stabilität", en:"Stability",
      bde:"Wie deine Sitzungen endeten: sauber beendet, abgestürzt oder die Verbindung verloren, und warum.",
      ben:"How your sessions ended: closed cleanly, crashed or disconnected, and why."},

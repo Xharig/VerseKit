@@ -546,7 +546,7 @@ fn the_switches_of_the_settings_switch_the_board() {
 }
 
 #[test]
-fn without_telemetry_nothing_is_drawn_and_the_presets_are_saved_from_real_data() {
+fn with_the_telemetry_off_nothing_is_drawn_and_the_presets_are_saved_from_real_data() {
     let _guard = crate::language_lock();
     set_thread_language(Choice::De);
     let folder = versekit_core::testdir::Dir::new("telemetrie-uebersicht");
@@ -556,15 +556,13 @@ fn without_telemetry_nothing_is_drawn_and_the_presets_are_saved_from_real_data()
     let mut board = TelemetryBoard::with_files(&paths);
     let ctx = context();
     let general = t("tm_preset_generell");
-    // The game serves nothing, or the player turned the telemetry off: the overview shows nothing of it.
-    for link in [Link::Waiting, Link::Off] {
-        board.reader = Some(Reader::quiet(link));
-        for _ in 0..2 {
-            let nodes = frame(&ctx, &mut board, Vec::new());
-            assert!(!has_text(&nodes, &general), "{link:?}: no tabs without telemetry: {nodes:?}");
-        }
-        assert!(!board.showing());
+    // The player turned the telemetry off: the overview shows nothing of it.
+    board.reader = Some(Reader::quiet(Link::Off));
+    for _ in 0..2 {
+        let nodes = frame(&ctx, &mut board, Vec::new());
+        assert!(!has_text(&nodes, &general), "no tabs with the telemetry off: {nodes:?}");
     }
+    assert!(!board.showing() && !board.visible());
     // Counter check in the same frames: with values coming, the tabs stand there.
     board.reader = Some(Reader::sample());
     let mut nodes = Vec::new();
@@ -579,4 +577,216 @@ fn without_telemetry_nothing_is_drawn_and_the_presets_are_saved_from_real_data()
     assert_eq!(values[0].0, board::SETTING);
     assert_eq!(values[2], (biometrics::SETTING, Card::default().to_value()), "the card is on from the start");
     assert!(TelemetryBoard::sample().setting_values().is_empty(), "the sample saves nothing");
+}
+
+/// The places and fills of the rectangles `add` draws in a window of `size`.
+fn rectangles(size: egui::Vec2, add: impl FnOnce(&mut Ui)) -> Vec<(egui::Rect, egui::Color32)> {
+    fn collect(shape: &egui::Shape, into: &mut Vec<(egui::Rect, egui::Color32)>) {
+        match shape {
+            egui::Shape::Rect(rect) => into.push((rect.rect, rect.fill)),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, into)),
+            _ => {}
+        }
+    }
+    let ctx = context();
+    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
+    let mut add = Some(add);
+    let mut output = ctx.run_ui(input, |ui| {
+        if let Some(add) = add.take() {
+            add(ui);
+        }
+    });
+    output.textures_delta.clear();
+    let mut drawn = Vec::new();
+    output.shapes.iter().for_each(|clipped| collect(&clipped.shape, &mut drawn));
+    drawn
+}
+
+/// The ten lamps stand in two columns of five on a tile as wide as it is tall, in five columns of two on a wide one;
+/// each takes the colour of its state from the scheme: normal the good colour, small the yellow, large the red,
+/// out the faint one; blinking ones change with the time, steady ones do not.
+#[test]
+fn the_warning_lamps_stand_in_one_grid_and_take_the_colours_of_their_states() {
+    let scheme = versekit_core::theme::current();
+    let states = [1, 2, 3, 4, 5, 6, 0, 1, 4, 6];
+    let draw = |size: egui::Vec2, time: f64| {
+        rectangles(size, |ui| {
+            let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), size - egui::vec2(20.0, 20.0));
+            lamp_board(ui, scheme, rect, states, time, true);
+        })
+    };
+    let lamps = |drawn: &[(egui::Rect, egui::Color32)]| -> Vec<(egui::Rect, egui::Color32)> {
+        drawn.iter().copied().filter(|(rect, _)| rect.width() < 120.0 && rect.height() < 40.0).collect()
+    };
+    let square = lamps(&draw(egui::vec2(150.0, 150.0), 0.0));
+    assert_eq!(square.len(), 10, "ten lamps");
+    let columns = |lamps: &[(egui::Rect, egui::Color32)]| {
+        let mut left: Vec<i32> = lamps.iter().map(|(rect, _)| rect.left().round() as i32).collect();
+        left.sort_unstable();
+        left.dedup();
+        left.len()
+    };
+    assert_eq!(columns(&square), 2, "two columns on a square tile");
+    let wide = lamps(&draw(egui::vec2(330.0, 150.0), 0.0));
+    assert_eq!(wide.len(), 10);
+    assert_eq!(columns(&wide), 5, "five columns on a wide tile");
+    // The colours: lit at the time 0, dark half a period later for the blinking ones only.
+    let lit = lamps(&draw(egui::vec2(330.0, 150.0), 0.0));
+    let dark = lamps(&draw(egui::vec2(330.0, 150.0), 0.6));
+    let fill = |lamps: &[(egui::Rect, egui::Color32)], i: usize| {
+        let mut sorted = lamps.to_vec();
+        sorted.sort_by(|a, b| (a.0.top().round(), a.0.left()).partial_cmp(&(b.0.top().round(), b.0.left())).unwrap());
+        sorted[i].1
+    };
+    let (red, yellow, good) = (crate::color(scheme.red), crate::color(scheme.yellow), crate::color(scheme.good));
+    assert_eq!(fill(&lit, 3), yellow, "small on");
+    assert_eq!(fill(&lit, 5), red, "large on");
+    assert_eq!(fill(&lit, 2), yellow, "small blinking, lit");
+    assert_eq!(fill(&lit, 4), red, "large blinking, lit");
+    assert_eq!(fill(&dark, 3), yellow, "steady stays");
+    assert_eq!(fill(&dark, 5), red, "steady stays");
+    assert_ne!(fill(&dark, 2), yellow, "small blinking, dark");
+    assert_ne!(fill(&dark, 4), red, "large blinking, dark");
+    assert_ne!(fill(&lit, 0), good, "a lamp that is well is dim, not the full colour");
+    assert_ne!(fill(&lit, 0), fill(&lit, 1), "normal and off differ");
+    assert_ne!(fill(&lit, 0), fill(&lit, 6), "normal and none differ");
+}
+
+/// The value tiles of the hidden values are small, all of one size, two lines high, and carry the symbol, the name and
+/// an example reading; the hover tells what the value shows, the example and whether LIVE sends it.
+#[test]
+fn the_hidden_values_stand_as_compact_tiles_with_an_example_and_a_hover_sentence() {
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let scheme = versekit_core::theme::current();
+    let mut preset = board::Preset::shipped(Kind::Own);
+    let mut buttons = Vec::new();
+    let drawn = rectangles(egui::vec2(1100.0, 4000.0), |ui| {
+        let before = ui.cursor().min;
+        hidden_values(ui, scheme, &mut preset);
+        buttons.push(ui.min_rect().max.y - before.y);
+    });
+    let tiles: Vec<egui::Rect> = drawn.iter().map(|(rect, _)| *rect).filter(|r| r.width() > 30.0 && r.height() > 30.0 && r.height() < 50.0).collect();
+    assert!(tiles.len() >= catalog::CATALOG.len(), "one tile for each of the {} values: {}", catalog::CATALOG.len(), tiles.len());
+    let first = tiles[0];
+    assert!(tiles.iter().all(|t| (t.height() - first.height()).abs() < 0.5), "one height");
+    assert!(tiles.iter().any(|t| (t.width() - first.width()).abs() > 8.0), "each as wide as its text asks");
+    let button = {
+        let mut height = 0.0;
+        rectangles(egui::vec2(300.0, 100.0), |ui| {
+            height = ui.add(widgets::Button::new(&t("tm_w_tempo"), ButtonKind::Normal, scheme)).rect.height();
+        });
+        height
+    };
+    assert!(first.height() <= button * 2.0 + 1.0, "about two buttons high: {} against {button}", first.height());
+    assert!(first.height() > button, "taller than a button: it holds two lines");
+    // Whole page: all values in a few rows.
+    assert!(buttons[0] < 1400.0, "compact: {}", buttons[0]);
+    // The hover.
+    let speed = catalog::entry("tempo").unwrap();
+    let said = mini_help(speed, "216 m/s");
+    assert!(said.contains(&t("tm_h_tempo")) && said.contains("216 m/s") && said.contains(&t("tm_live_ja")), "{said}");
+    let shield = mini_help(catalog::entry("schilde").unwrap(), "78 %");
+    assert!(shield.contains(&t("tm_live_50")), "{shield}");
+    assert!(mini_help(catalog::entry("hunger").unwrap(), "78 %").contains(&t("tm_live_ungeprueft")));
+}
+
+/// The opacity of the texts a frame of the board draws, by text.
+fn opacities(ctx: &egui::Context, board: &mut TelemetryBoard) -> Vec<(String, f32)> {
+    fn collect(shape: &egui::Shape, into: &mut Vec<(String, f32)>) {
+        match shape {
+            egui::Shape::Text(text) => into.push((text.galley.text().to_string(), f32::from(text.fallback_color.a()) / 255.0)),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, into)),
+            _ => {}
+        }
+    }
+    let scheme = versekit_core::theme::current();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 3000.0))),
+        ..Default::default()
+    };
+    let words = texts();
+    let large = t("s_ke_gross");
+    let tile_texts = TileTexts {
+        unpin: &words[0],
+        swap: &words[1],
+        size: &words[2],
+        hide: &words[3],
+        hidden: &words[4],
+        keys: &words[5],
+        sizes: [&words[6], &words[7], &words[8], &large],
+    };
+    let mut output = ctx.run_ui(input, |ui| board.show(ui, scheme, &tile_texts));
+    output.textures_delta.clear();
+    let mut drawn = Vec::new();
+    output.shapes.iter().for_each(|clipped| collect(&clipped.shape, &mut drawn));
+    drawn
+}
+
+/// A board of real data in a throwaway folder whose reader holds `link` and no value.
+fn quiet_board(name: &str, link: Link) -> (TelemetryBoard, versekit_core::testdir::Dir) {
+    let folder = versekit_core::testdir::Dir::new(name);
+    let home = folder.path().to_string_lossy().into_owned();
+    let host = Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, home.as_str())], &home);
+    let mut board = TelemetryBoard::with_files(&Paths::new(host));
+    board.reader = Some(Reader::quiet(link));
+    (board, folder)
+}
+
+/// While the game serves nothing the tiles of the preset stand dimmed with a dash (with "Hide empty tiles" off, so
+/// that only the dimming is looked at); with the game they stand at full strength.
+#[test]
+fn while_the_game_is_silent_the_tiles_stand_dimmed_with_a_dash() {
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let (mut board, _folder) = quiet_board("telemetrie-still-blass", Link::Waiting);
+    board.board.hide_empty = false;
+    let ctx = context();
+    for _ in 0..3 {
+        frame(&ctx, &mut board, Vec::new());
+    }
+    let dashes: Vec<f32> = opacities(&ctx, &mut board).into_iter().filter(|(text, _)| text == "–").map(|(_, o)| o).collect();
+    assert!(!dashes.is_empty() && dashes.iter().all(|o| *o < 0.6), "dimmed dashes: {dashes:?}");
+    // Counter check: with the game the texts stand at full strength.
+    board.reader = Some(Reader::sample());
+    board.reader.as_ref().expect("sample").refresh_sample(Instant::now());
+    let drawn = opacities(&ctx, &mut board);
+    let value = drawn.iter().find(|(text, _)| text.contains('%')).expect("a percentage of the sample");
+    assert!(value.1 > 0.99, "full strength with the game: {value:?}");
+}
+
+/// While the game serves nothing every tile stands, also with "Hide empty tiles" on (as shipped), under the line that
+/// says the board waits; one can be taken off the preset (Delete on the selected tile).
+#[test]
+fn while_the_game_is_silent_every_tile_stands_and_one_can_be_taken_off_the_preset() {
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let (mut board, _folder) = quiet_board("telemetrie-still-weg", Link::Waiting);
+    let ctx = context();
+    assert!(board.board.hide_empty, "on as shipped");
+    let mut nodes = Vec::new();
+    for _ in 0..3 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    assert!(has_text(&nodes, &t("tm_status_wartet")), "the board says it waits: {nodes:?}");
+    assert!(has_text(&nodes, &t("tm_w_konto")), "the tile of the balance stands without the game");
+    assert!(!has_text(&nodes, &t("tm_leer_wartet")), "no sentence in place of the tiles");
+    // Take a tile off: Tab selects one, Delete hides it (the keys of the tiles of the overview).
+    let before = board.board.presets[0].tiles.len();
+    let key = |key: egui::Key| egui::Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for _ in 0..40 {
+        frame(&ctx, &mut board, vec![key(egui::Key::Tab)]);
+        frame(&ctx, &mut board, vec![key(egui::Key::Delete)]);
+        frame(&ctx, &mut board, Vec::new());
+        if board.board.presets[0].tiles.len() < before {
+            break;
+        }
+    }
+    assert_eq!(board.board.presets[0].tiles.len(), before - 1, "one tile less on the preset");
 }

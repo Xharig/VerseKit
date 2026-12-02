@@ -46,6 +46,7 @@ pub mod contract_log;
 pub mod crafting_page;
 pub mod crafting_shop;
 pub mod data_folder;
+pub mod earned_today;
 pub mod bank_page;
 pub mod finance_page;
 pub mod demand_page;

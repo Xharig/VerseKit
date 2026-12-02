@@ -27,6 +27,7 @@ use versekit_core::language::{self, Arg, Lang, t, tf};
 use versekit_core::playtime;
 use versekit_core::telemetry_book::profit;
 use versekit_core::telemetry_book::causes::Killer;
+use versekit_core::telemetry_book::spawns::{self, Spawn};
 use versekit_core::telemetry_book::{Book, Death};
 use versekit_core::theme::Scheme;
 
@@ -51,12 +52,30 @@ pub struct Ledger {
     pub bookings: Vec<Entry>,
     /// For each change of the book the booking that explains it.
     pub reasons: Vec<Option<usize>>,
+    /// The names of the ships brought out at a fleet terminal ([`spawns`]), `None` where the log names no class.
+    pub spawned: Vec<Option<String>>,
+    /// For each change without a booking the ship brought out that probably explains it (an index of `spawned`).
+    pub probable: Vec<Option<usize>>,
 }
 
 impl Ledger {
     pub fn new(book: Book, bookings: Vec<Entry>) -> Ledger {
         let reasons = profit::explain(&book.changes, &bookings);
-        Ledger { book, bookings, reasons }
+        Ledger { book, bookings, reasons, spawned: Vec::new(), probable: Vec::new() }
+    }
+
+    /// The moments of the changes downwards without a booking at `now`: the logs written then are worth reading
+    /// for ships brought out.
+    pub fn open(&self, now: i64) -> Vec<i64> {
+        spawns::open(&self.book.changes, &self.reasons, now)
+    }
+
+    /// The ships brought out, as probable reasons of the changes without a booking; `name_of` turns a class into the
+    /// name shown.
+    pub fn with_spawns(mut self, found: &[Spawn], name_of: &dyn Fn(&str) -> String) -> Ledger {
+        self.probable = spawns::explain(&self.book.changes, &self.reasons, found);
+        self.spawned = found.iter().map(|s| s.class.as_deref().map(name_of)).collect();
+        self
     }
 
     /// Whether there is anything to show.
@@ -156,11 +175,7 @@ fn changes(
         .take(*shown)
         .map(|i| {
             let change = &ledger.book.changes[*i];
-            let reason = match ledger.reasons.get(*i).copied().flatten().and_then(|k| ledger.bookings.get(k)) {
-                Some(entry) => booking_text(entry),
-                None if change.gap => t("tb_g_luecke"),
-                None => t("tb_g_unbekannt"),
-            };
+            let reason = reason_text(ledger, *i, booking_text);
             vec![
                 plain(format!("{reason}\n{}", moment(lang, change.at))),
                 plain(signed(change.delta() as f64)),
@@ -178,6 +193,27 @@ fn changes(
             *shown += PAGE;
         }
     }
+}
+
+/// The reason of the change `i` as the account history says it: the booking that explains it, the word that it
+/// happened while nothing was read, the ship brought out as a guess, or the word that the log has none.
+pub fn reason_text(ledger: &Ledger, i: usize, booking_text: &dyn Fn(&Entry) -> String) -> String {
+    match ledger.reasons.get(i).copied().flatten().and_then(|k| ledger.bookings.get(k)) {
+        Some(entry) => booking_text(entry),
+        None if ledger.book.changes.get(i).is_some_and(|c| c.gap) => t("tb_g_luecke"),
+        None => probable_text(ledger, i).unwrap_or_else(|| t("tb_g_unbekannt")),
+    }
+}
+
+/// The probable reason of the change `i` without a booking: a ship brought out at a fleet terminal close in time,
+/// said as a guess (a claim or its expedite costs money, bringing a ship out alone does not, and the log tells
+/// neither the one nor the amount).
+pub fn probable_text(ledger: &Ledger, i: usize) -> Option<String> {
+    let k = ledger.probable.get(i).copied().flatten()?;
+    Some(match ledger.spawned.get(k).cloned().flatten() {
+        Some(ship) => tf("tb_g_schiff_vermutlich", &[("0", Arg::from(ship))]),
+        None => t("tb_g_schiff_vermutlich_ohne_name"),
+    })
 }
 
 /// The text of the cause of a death.

@@ -467,6 +467,10 @@ pub fn run(args: &[String]) -> eframe::Result {
     ) {
         page.use_autostart(Box::new(autostart::Memory::impossible()), String::new());
     }
+    if !wiring.own {
+        // A copy of the data or a test run reads the real list of releases and nothing else: no download, no install.
+        page.use_reading_updates(crate::updates::reading_env(env!("CARGO_PKG_VERSION")));
+    }
     page.use_report_target(wiring.report);
     // After a restored backup the program starts itself anew (see `restart`).
     page.offer_restart(true);

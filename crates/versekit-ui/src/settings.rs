@@ -329,9 +329,49 @@ pub fn settings_page(
     settings_page_wide(ui, scheme, id_salt, groups, &[], row)
 }
 
+/// The widest a column of cards of setting rows gets: the rows ask for [`SETTINGS_CARD_WIDTH`], and a card much wider
+/// would leave empty room right of its controls.
+pub const SETTINGS_COLUMN_MAX: f32 = SETTINGS_CARD_WIDTH * 1.5;
+
+/// How wide a page of `cards` cards of setting rows gets at most in a window `width` wide: its columns
+/// ([`card_columns`], never more than cards) of [`SETTINGS_COLUMN_MAX`] each, with the gaps between them.
+pub fn settings_page_most(width: f32, cards: usize) -> f32 {
+    let columns = card_columns(width).min(cards.max(1));
+    columns as f32 * SETTINGS_COLUMN_MAX + (columns - 1) as f32 * GAP
+}
+
 /// [`settings_page`] where the groups in `wide` (by number) get a line of their own and the whole width: only for a
 /// content that needs it (a table, an editor), never for a card of rows.
 pub fn settings_page_wide(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    id_salt: &str,
+    groups: &[(&str, usize)],
+    wide: &[usize],
+    row: &mut dyn FnMut(&mut Ui, usize, usize),
+) -> Vec<Rect> {
+    settings_page_in(ui, scheme, id_salt, groups, wide, row)
+}
+
+/// [`settings_page`] for a page made of nothing but these cards: it stands at the left, at most
+/// [`settings_page_most`] wide, instead of stretching over a very wide window. A page with other cards below or
+/// above keeps [`settings_page`], so that all its cards are of one width.
+pub fn settings_page_capped(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    id_salt: &str,
+    groups: &[(&str, usize)],
+    row: &mut dyn FnMut(&mut Ui, usize, usize),
+) -> Vec<Rect> {
+    let width = ui.available_width().min(settings_page_most(ui.available_width(), groups.len()));
+    ui.scope(|ui| {
+        ui.set_max_width(width);
+        settings_page_in(ui, scheme, id_salt, groups, &[], row)
+    })
+    .inner
+}
+
+fn settings_page_in(
     ui: &mut Ui,
     scheme: &Scheme,
     id_salt: &str,

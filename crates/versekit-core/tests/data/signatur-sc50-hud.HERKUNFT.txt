@@ -1,0 +1,25 @@
+
+Zwölf Ausschnitte des Signatur-Scanners aus Star Citizen 5.0 (PTU 13329268), die ein Spieler Anfang Dezember 2026 mit
+VerseKit im Spiel aufgenommen hat (nach seiner Angabe in einer Esperia Talon mit rotem HUD, Spieltexte Englisch). Jede Datei ist das letzte Bild des Scanners in dem
+Format, in dem VerseKit es ablegt (`signature_watch::frame_bytes`, Kennung `VKS2`): der Ausschnitt um den Kasten mit der
+Zahl in beiden Graustufen (Grünanteil und hellster Anteil), dazu die Angaben des Scanners zur Aufnahme. In keiner Datei
+war beim Aufnehmen ein Wert gelesen (value none).
+
+Dateiname: die Zahl, die der Kasten zeigt (von Hand an den Vergrößerungen abgelesen), und eine laufende Nummer.
+
+Sie zeigen die neue Form des Kastens: links die Ortsmarke (Stecknadel), dann die Zahl mit Tausenderkomma, heller Kasten.
+1782 = Gold (Ore), 1800 = Bexalite (Raw), 2098 = Tin (Ore), 2105 = Quartz (Raw): die zweiten, kleineren Signaturen der neuen
+Felsen von 5.0 (Klassen `MineableRock_Surface…_v5`) neben der älteren Signatur desselben Stoffs (Gold 3585, Bexalite 3600,
+Tin 4195, Quartz 4210).
+
+Die neuen Felsen sind kleiner als die älteren desselben Stoffs (Spieldaten des PTU 13329268, Vergleich aller 13 Paare:
+beide Felsen unterscheiden sich nur in den Bergbau-Parametern und der Scan-Signatur; Volumen beim Zerbersten 707 gegen
+5.122, Volumen ab dem aufgenommen wird 40 gegen 330, Ausbeute 7,61 gegen 0,7 cSCU je Volumen). Im Archiv verweist kein
+Datensatz auf die neuen Felsen (die alten werden von den Ort-Voreinstellungen von Stanton und Pyro gesetzt); wo sie im
+Spiel gesetzt werden, ist aus dem Archiv nicht ablesbar.
+
+Alle zwölf zeigen den Wert EINES Felsens (1×). Ob die neuen Felsen zu mehreren gleichzeitig erscheinen und dann Vielfache
+anzeigen (2×, 3× …), ist im Spiel NICHT belegt; VerseKit nimmt dafür die Brockenzahl der Seltenheit aus dem Namen der
+Klasse (common 6, uncommon 5, rare 4, epic 3, legendary 2), wie bei den älteren Felsen. Das ist offen.
+
+Keine Namen, keine Kennungen: nur die kleinen Ausschnitte um die Zahl.

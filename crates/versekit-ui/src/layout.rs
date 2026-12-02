@@ -37,6 +37,17 @@ pub fn columns_that_fit(width: f32, min_width: f32, most: usize) -> usize {
     (((width + GAP) / (min_width + GAP)).floor() as usize).clamp(1, most.max(1))
 }
 
+/// Runs `add` in a column that stands at the left of the page and is at most `most` wide: for a page of cards that
+/// ask for no more than their columns need, so that a very wide window does not leave them empty to the right. All
+/// the cards of the page go into one such column, so they stay of one width.
+pub fn capped<R>(ui: &mut Ui, most: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.set_max_width(ui.available_width().min(most));
+        add(ui)
+    })
+    .inner
+}
+
 /// Cards one below the other in one column that differ in width (the cards `cards` of a page, measured within
 /// `tolerance` points). A card inside another one is left out. A card with another one beside it stands in a row of
 /// several columns, and so does a card as wide as such a card and under it (the last card of a grid with an odd

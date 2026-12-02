@@ -256,6 +256,16 @@ fn only_waiting(error: &FetchError) -> bool {
 /// anyway); in between, and without the net, what is remembered counts. ⚠ `VERSEKIT_NO_NET` forbids asking, not
 /// showing what is already known.
 pub fn check(net: &dyn Net, paths: &Paths, own: &str, force: bool, at: f64) -> Checked {
+    check_with(net, paths, own, force, at, false)
+}
+
+/// [`check`] for a window that only reads the list of releases (a copy of the data, a test run): a list that cannot
+/// be had (no net, no answer) is a note, not an error the player is asked to report.
+pub fn check_reading(net: &dyn Net, paths: &Paths, own: &str, force: bool, at: f64) -> Checked {
+    check_with(net, paths, own, force, at, true)
+}
+
+fn check_with(net: &dyn Net, paths: &Paths, own: &str, force: bool, at: f64, quiet: bool) -> Checked {
     let mut cache = cache_read(paths);
     let mut checked = Checked::default();
     let old_enough = at - cache.checked > MIN_INTERVAL;
@@ -283,7 +293,7 @@ pub fn check(net: &dyn Net, paths: &Paths, own: &str, force: bool, at: f64) -> C
                 Ok(releases) => found.get_or_insert_with(Vec::new).extend(releases),
                 Err((waiting, error)) => {
                     // Waiting for the limit or a busy server is a note, not an error the player is asked to report.
-                    if waiting {
+                    if waiting || quiet {
                         errors::note("updater.check", &error);
                     } else {
                         errors::record("updater.check", &error);

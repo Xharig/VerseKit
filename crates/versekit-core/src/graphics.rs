@@ -143,9 +143,32 @@ pub const EDIT_ROWS: [(&str, &str); 18] = [
 /// The overall quality: in the file only a number to remember by; what counts stands in the rows.
 pub const OVERALL: &str = "SysSpec";
 
+/// The sharpening of the picture: it is gone with Star Citizen 5.0 (`r_UserSharpening` is no setting of the game
+/// any more), so a 5.0 installation neither shows nor writes it.
+pub const SHARPENING: &str = "Sharpening";
+
+/// The quality row that is new with 5.0 (`sys_spec_PlanetScatter`, the scattering of the surface of planets): default
+/// `-1` like the other rows, levels 1 to 5 as the preset template of the game has them. A LIVE installation has no
+/// such row.
+pub const PLANET_SCATTER: (&str, &str) = ("SysSpec_PlanetScatter", "s_gr_q_planetenstreuung");
+
+/// The nine settings of the page for the version of the game: from 5.0 without [`SHARPENING`].
+pub fn settings(five: bool) -> Vec<Setting> {
+    SETTINGS.iter().copied().filter(|setting| !(five && setting.name == SHARPENING)).collect()
+}
+
+/// The quality rows of the file for the version of the game: from 5.0 with [`PLANET_SCATTER`] at the end.
+pub fn edit_rows(five: bool) -> Vec<(&'static str, &'static str)> {
+    let mut rows = EDIT_ROWS.to_vec();
+    if five {
+        rows.push(PLANET_SCATTER);
+    }
+    rows
+}
+
 /// The highest level of a row (5 for some, else 4), `None` for a name that is no quality row.
 pub fn top_level(name: &str) -> Option<i64> {
-    const FIVE: [&str; 8] = [
+    const FIVE: [&str; 9] = [
         "SysSpec_ObjectDetail",
         "SysSpec_ObjectViewDistance",
         "SysSpec_TextureQuality",
@@ -153,6 +176,7 @@ pub fn top_level(name: &str) -> Option<i64> {
         "SysSpec_PlanetVolumetricClouds",
         "SysSpec_Fog",
         "SysSpec_PlanetTerrainVirtualTextures",
+        PLANET_SCATTER.0,
         OVERALL,
     ];
     if FIVE.contains(&name) {
@@ -162,6 +186,27 @@ pub fn top_level(name: &str) -> Option<i64> {
     } else {
         None
     }
+}
+
+/// Whether the game in `folder` (the main installation when `None`) is Star Citizen 5.0 or later, by the branch in
+/// its `build_manifest.id` (`sc-alpha-5.0.0`). A folder whose branch is no numbered version (`sc-patch-inc` of the
+/// tech preview) or cannot be read counts as the version before: nothing is hidden or refused for it.
+pub fn is_five(paths: &Paths, folder: Option<&str>) -> bool {
+    let Some(folder) = folder.filter(|f| !f.is_empty()).map(str::to_string).or_else(|| paths.game_folder()) else {
+        return false;
+    };
+    let file = paths.host.flavor.join(&folder, "build_manifest.id");
+    crate::shader_cache::branch_in_manifest(std::path::Path::new(&file))
+        .and_then(|branch| crate::shader_cache::rank(&branch))
+        .and_then(|numbers| numbers.first().copied())
+        .is_some_and(|major| major >= 5)
+}
+
+/// The changes that belong to the version of the game: from 5.0 no [`SHARPENING`] (it is not written, and it is no
+/// error that it was asked for), before it no [`PLANET_SCATTER`] (a line the game does not know).
+pub fn for_version(five: bool, changes: &[(String, Option<f64>)]) -> Vec<(String, Option<f64>)> {
+    let foreign = if five { SHARPENING } else { PLANET_SCATTER.0 };
+    changes.iter().filter(|(name, _)| name != foreign).cloned().collect()
 }
 
 /// What each preset sets in a row, from the template of the game (`sys_spec_Full.cfg`, sections 1 to 5). A row
@@ -197,6 +242,11 @@ pub fn preset_level(machine_class: i64, row: &str) -> i64 {
 /// All rows of [`EDIT_ROWS`] with the level the preset sets.
 pub fn preset_rows(level: i64) -> Vec<(&'static str, i64)> {
     EDIT_ROWS.iter().map(|(row, _)| (*row, preset_level(level, row))).collect()
+}
+
+/// [`preset_rows`] for the rows of the version of the game ([`edit_rows`]).
+pub fn preset_rows_for(five: bool, level: i64) -> Vec<(&'static str, i64)> {
+    edit_rows(five).iter().map(|(row, _)| (*row, preset_level(level, row))).collect()
 }
 
 /// A line `<Attr name="…" value="…"/>` as the game writes it, with the line end that goes with it.
@@ -244,13 +294,13 @@ pub fn read_text(text: &str) -> Vec<(&'static str, f64)> {
         .collect()
 }
 
-/// The levels (1 to 5) of the rows of [`EDIT_ROWS`] and of [`OVERALL`] that stand in the text.
+/// The levels (1 to 5) of the rows of [`EDIT_ROWS`], of [`PLANET_SCATTER`] and of [`OVERALL`] that stand in the text.
 pub fn levels_text(text: &str) -> Vec<(&'static str, i64)> {
     let found = found(text);
     EDIT_ROWS
         .iter()
         .map(|(row, _)| *row)
-        .chain(std::iter::once(OVERALL))
+        .chain([PLANET_SCATTER.0, OVERALL])
         .filter_map(|row| as_level(found.get(row).and_then(|v| number(v))).map(|level| (row, level)))
         .collect()
 }
@@ -440,7 +490,7 @@ pub fn read(paths: &Paths, path: Option<&str>) -> Option<Vec<(&'static str, f64)
     }
 }
 
-/// The levels of the rows of the file (all of [`EDIT_ROWS`] and [`OVERALL`] that stand in it).
+/// The levels of the rows of the file (all of [`EDIT_ROWS`], [`PLANET_SCATTER`] and [`OVERALL`] that stand in it).
 pub fn read_levels(paths: &Paths, path: Option<&str>) -> Vec<(&'static str, i64)> {
     let Some(path) = path.map(str::to_string).or_else(|| attribute_file(paths, None)) else { return Vec::new() };
     match std::fs::read(&path) {
@@ -612,6 +662,43 @@ mod tests {
         let (above, below) = compare(&levels, 3);
         assert_eq!(above, [("SysSpec_ObjectViewDistance", 5, 3)]);
         assert_eq!(below, [("SysSpec_WaterSim", 2, 3)]);
+    }
+
+    #[test]
+    fn the_rows_and_switches_follow_the_version_of_the_game() {
+        assert!(settings(false).iter().any(|s| s.name == SHARPENING) && settings(false).len() == 9);
+        assert!(settings(true).iter().all(|s| s.name != SHARPENING) && settings(true).len() == 8);
+        assert_eq!(edit_rows(false).len(), 18);
+        assert_eq!(edit_rows(true).last(), Some(&PLANET_SCATTER));
+        assert_eq!(edit_rows(true).len(), 19);
+        assert_eq!(top_level("SysSpec_PlanetScatter"), Some(5));
+
+        // The template of the game (sys_spec_Full.cfg): the preset 5 stands on level 5, preset 2 on 2.
+        assert_eq!(preset_rows_for(true, 5).last(), Some(&("SysSpec_PlanetScatter", 5)));
+        assert_eq!(preset_rows_for(true, 2).last(), Some(&("SysSpec_PlanetScatter", 2)));
+        assert_eq!(preset_rows_for(false, 2), preset_rows(2), "before 5.0 as it was");
+
+        let changes = [change("Sharpening", Some(0.5)), change("SysSpec_PlanetScatter", Some(3.0)), change("VSync", None)];
+        let names = |five: bool| -> Vec<String> { for_version(five, &changes).into_iter().map(|(n, _)| n).collect() };
+        assert_eq!(names(true), ["SysSpec_PlanetScatter", "VSync"]);
+        assert_eq!(names(false), ["Sharpening", "VSync"]);
+    }
+
+    #[test]
+    fn the_row_of_5_0_is_read_with_its_level_and_a_wrong_level_is_refused() {
+        let text = "<Attr name=\"SysSpec_PlanetScatter\" value=\"4\"/>\n<Attr name=\"SysSpec_Fog\" value=\"2\"/>\n";
+        assert!(levels_text(text).contains(&("SysSpec_PlanetScatter", 4)));
+        assert!(!quality_text(text).iter().any(|(row, _)| *row == "SysSpec_PlanetScatter"), "not in the menu");
+        assert_eq!(validate(&[change("SysSpec_PlanetScatter", Some(5.0))]), Ok(()));
+        assert_eq!(
+            validate(&[change("SysSpec_PlanetScatter", Some(6.0))]),
+            Err(ChangeError::Level(vec!["SysSpec_PlanetScatter".into()]))
+        );
+        let written = change_text("<Attributes>\n</Attributes>\n", &[change("SysSpec_PlanetScatter", Some(4.0))])
+            .unwrap()
+            .unwrap();
+        assert!(written.contains(" <Attr name=\"SysSpec_PlanetScatter\" value=\"4\"/>"), "{written}");
+        assert_eq!(change_text(&written, &[change("SysSpec_PlanetScatter", None)]).unwrap().unwrap(), "<Attributes>\n</Attributes>\n");
     }
 
     #[test]

@@ -132,6 +132,10 @@ impl Window {
     }
 }
 
+/// Whether the overlay shows its parts as tabs for a player who never chose (new installations): on. A player whose
+/// settings hold the choice keeps it, on or off.
+pub const TABS_FROM_THE_START: bool = true;
+
 /// The smallest window of a part, in pixels.
 pub const MIN_SIZE: (i32, i32) = (180, 90);
 
@@ -148,7 +152,7 @@ pub struct Panes {
 
 impl Default for Panes {
     fn default() -> Panes {
-        Panes { tabs: false, dashboard: false, compass: false, chosen: Pane::Blueprints, windows: Vec::new() }
+        Panes { tabs: TABS_FROM_THE_START, dashboard: false, compass: false, chosen: Pane::Blueprints, windows: Vec::new() }
     }
 }
 
@@ -166,7 +170,12 @@ impl Panes {
             .into_iter()
             .filter_map(|pane| Some((pane, Window::of(get(pane.window_key())?)?)))
             .collect();
-        Panes { tabs: on(keys::TABS), dashboard: on(keys::DASHBOARD), compass: on(keys::COMPASS), chosen, windows }
+        // A stored choice stays whatever it is; without one the tabs are on ([`TABS_FROM_THE_START`]).
+        let tabs = match get(keys::TABS) {
+            Some(Value::Bool(stored)) => *stored,
+            _ => TABS_FROM_THE_START,
+        };
+        Panes { tabs, dashboard: on(keys::DASHBOARD), compass: on(keys::COMPASS), chosen, windows }
     }
 
     /// Whether the part is there at all: the dashboard and the compass only with their switches.
@@ -256,11 +265,35 @@ mod tests {
     }
 
     #[test]
-    fn without_settings_the_overlay_has_no_tabs_and_no_dashboard() {
+    fn without_settings_the_overlay_has_tabs_and_no_dashboard() {
         let panes = Panes::default();
-        assert!(!panes.tabs && !panes.dashboard);
+        assert!(panes.tabs && !panes.dashboard);
         assert_eq!(panes.inside(), vec![Pane::Blueprints, Pane::Contracts, Pane::Logs, Pane::Other]);
         assert!(panes.outside().is_empty());
+    }
+
+    /// New settings: the tabs are on from the start; a player whose settings hold the choice keeps it, off or on.
+    #[test]
+    fn the_tabs_are_on_for_new_settings_and_a_stored_choice_stays() {
+        use crate::paths::Host;
+        use crate::pypath::Flavor;
+        let paths = |name: &str| {
+            let dir = crate::testdir::fresh(name);
+            let home = dir.to_string_lossy().into_owned();
+            Paths::new(Host::new(Flavor::Posix, &[("HOME", &home)], &home))
+        };
+        let fresh = paths("reiter-neu");
+        assert!(Panes::read(&fresh).tabs, "no stored value: on");
+        let off = paths("reiter-aus");
+        assert!(off.set_setting(keys::TABS, Value::Bool(false)));
+        assert!(!Panes::read(&off).tabs, "a stored off stays off");
+        let on = paths("reiter-an");
+        assert!(on.set_setting(keys::TABS, Value::Bool(true)));
+        assert!(Panes::read(&on).tabs);
+        // Something that is no switch counts as no choice.
+        let odd = paths("reiter-seltsam");
+        assert!(odd.set_setting(keys::TABS, Value::str("nein")));
+        assert!(Panes::read(&odd).tabs);
     }
 
     #[test]

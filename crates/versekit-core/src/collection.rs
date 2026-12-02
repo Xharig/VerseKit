@@ -91,9 +91,13 @@ pub const MERGE_BACKUP: &str = "bestand.vor-zusammenfuehrung-";
 /// The mark holding the highest blueprint count ever seen.
 pub const HIGH_WATER_FILE: &str = "hochwasser.json";
 
-/// Where the mark of the highest blueprint count lies: next to the second pointer, outside the data folder.
+/// Where the mark of the highest blueprint count lies: next to the second pointer, outside the data folder; with a
+/// test channel followed in its own data area, so its blueprints are never held against those of LIVE.
 pub fn high_water_path(paths: &Paths) -> String {
     let flavor = paths.host.flavor;
+    if let Some(channel) = paths.test_channel() {
+        return flavor.join(&paths.test_data_folder(channel), HIGH_WATER_FILE);
+    }
     flavor.join(&flavor.dirname(&paths.second_pointer()), HIGH_WATER_FILE)
 }
 

@@ -878,3 +878,79 @@ fn the_overview_says_how_the_update_stands_and_leads_to_the_update_page() {
     assert_eq!(bench.page.page_key(), "hf_ueber");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A net that answers the list of releases and writes down every address it was asked for.
+struct Recording {
+    list: Vec<u8>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Recording {
+    fn new(list: &str) -> Arc<Recording> {
+        Arc::new(Recording { list: list.as_bytes().to_vec(), asked: Mutex::default() })
+    }
+
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl Net for Recording {
+    fn get(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+        self.asked.lock().unwrap().push(url.to_string());
+        if url == updater::API { Ok(self.list.clone()) } else { Err(FetchError::Missing) }
+    }
+
+    fn head(&self, url: &str) -> Result<versekit_core::net::Headers, FetchError> {
+        self.asked.lock().unwrap().push(url.to_string());
+        Err(FetchError::Missing)
+    }
+}
+
+/// The window of a copy of the data reads the list of releases and shows the newer version, but no way leads to a
+/// download or an installation: the click in the head, the fetch of the page, the question. Only the list is asked
+/// of the net, the net for the files is never asked, the start is never called, the program file stays as it is.
+#[test]
+fn a_window_that_only_reads_shows_the_list_and_reaches_no_download_or_install() {
+    let _language = crate::language_lock();
+    let list = format!(
+        r#"[{{"tag_name":"v5.9.0","published_at":"2026-12-01T09:00:00Z","prerelease":false,"assets":[
+            {{"name":"{IMAGE}","browser_download_url":"{BASE}/v5.9.0/{IMAGE}"}},
+            {{"name":"{sums}","browser_download_url":"{BASE}/v5.9.0/{sums}"}}]}}]"#,
+        sums = updater::CHECKSUM_FILE
+    );
+    let (net, files) = (Recording::new(&list), Recording::new(""));
+    let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (mut page, dir) = real_page("nur-lesen", "", &[(versekit_core::envvars::ENV_NO_NET, "0")]);
+    let (mut env, image) = env_in(&dir, net.clone(), false);
+    env.download_net = files.clone();
+    let counter = started.clone();
+    env.start = Arc::new(move |_| {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Box::new(Lives) as Box<dyn Started>)
+    });
+    page.use_reading_updates(env);
+    let mut bench = Bench::new(page);
+    bench.page.go_to("hf_ueber");
+    bench.time = Some(1.0);
+    // The list is read and the newer version is known.
+    pump(&mut bench, |bench, _| bench.page.updates.newer().is_some());
+    assert_eq!(bench.page.updates.newer(), Some("5.9.0"), "the real list shows in the copy");
+    // Every way: the button in the head, the fetch of the page, the question and its dialog.
+    bench.page.ask_update(1.0);
+    assert!(!bench.page.updates.asking(), "no question is asked");
+    let paths = Paths::new(bench.page.store.as_ref().expect("real data").paths.host.clone());
+    let fetch = versekit_core::update_flow::Fetch { with_prerelease: true, beta: false, without_backup: false };
+    assert!(bench.page.updates.start(&paths, fetch).is_err(), "the fetch says why it does not start");
+    // Time for anything that would have started in a thread of its own.
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(100));
+        bench.settle();
+    }
+    assert!(!bench.page.updates.is_busy(), "nothing runs");
+    assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 0, "no program was started");
+    assert!(files.asked().is_empty(), "no file was asked for: {:?}", files.asked());
+    assert!(net.asked().iter().all(|url| url == updater::API), "only the list is asked: {:?}", net.asked());
+    assert_eq!(std::fs::read(&image).unwrap(), b"alt", "the program file stays as it is");
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -386,6 +386,71 @@ pub fn check(
     out
 }
 
+// ------------------------------------------------------------ the limit of the place
+
+/// Whether what a move brings fits into the stock of the home place, in SCU.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fit {
+    /// The capacity of the place as the log gives it.
+    pub capacity: f64,
+    /// What the place holds before the move: the fill the log last named for it, or (`from_log` false) the SCU
+    /// the stock lists there.
+    pub before: f64,
+    /// The place has a fill of the log; otherwise only the capacity is known (the game gives every place the same).
+    pub from_log: bool,
+    /// The SCU that come from other places.
+    pub incoming: f64,
+    /// Entries that stay and have no volume (counted in pieces).
+    pub without_volume: usize,
+}
+
+impl Fit {
+    pub fn after(&self) -> f64 {
+        self.before + self.incoming
+    }
+
+    /// The SCU above the capacity; 0 when it fits.
+    pub fn over(&self) -> f64 {
+        (self.after() - self.capacity).max(0.0)
+    }
+
+    /// Does it fill the place from the share [`crate::stock_journal::fill::NEARLY_FULL`] on without exceeding it?
+    pub fn nearly(&self) -> bool {
+        self.over() == 0.0
+            && self.capacity > 0.0
+            && self.after() / self.capacity >= crate::stock_journal::fill::NEARLY_FULL
+    }
+}
+
+/// Checks a move to `home` against the capacity and the fill the log named: `rows` are the entries before the move,
+/// `struck` says which of them leave. `None` while no capacity is known (no place of the log yet).
+///
+/// ⚠ An estimate: the entries of the stock at the home place are already in the fill of the game, so only those
+/// from other places are added. Entries in pieces have no volume and are only counted.
+pub fn fit(
+    rows: &[Row],
+    struck: impl Fn(&Row) -> bool,
+    home: &str,
+    fills: &[crate::stock_journal::fill::PlaceFill],
+) -> Option<Fit> {
+    use crate::stock_journal::fill;
+    let at_home = |row: &Row| lower(py_strip(&row.place)) == lower(py_strip(home));
+    let (mut incoming, mut listed, mut without_volume) = (0.0, 0.0, 0);
+    for row in rows.iter().filter(|row| !struck(row)) {
+        match (at_home(row), row.piece) {
+            (false, false) => incoming += row.amount,
+            (false, true) => without_volume += 1,
+            (true, false) => listed += row.amount,
+            (true, true) => {}
+        }
+    }
+    let (capacity, before, from_log) = match fill::find(fills, home) {
+        Some(place) => (place.capacity, place.used, true),
+        None => (fill::newest_capacity(fills)?, listed, false),
+    };
+    Some(Fit { capacity, before, from_log, incoming, without_volume })
+}
+
 // ------------------------------------------------------------ backup and report
 
 /// The copy of a stock file made before a move.
@@ -737,5 +802,72 @@ mod tests {
         );
         assert_eq!(Category::of_row(&row("Hadanite", false), &data, &found), Category::Material(Kind::Mineral));
         assert_eq!(Category::of_row(&row("Unbekannt", true), &data, &found), Category::Item(Kind::Other));
+    }
+
+    mod limit {
+        use super::*;
+        use crate::stock_journal::fill::PlaceFill;
+
+        fn row(name: &str, amount: f64, piece: bool, place: &str) -> Row {
+            Row {
+                store: Store::Trade,
+                index: 0,
+                name: name.into(),
+                amount,
+                piece,
+                quality: None,
+                place: place.into(),
+                stolen: false,
+                cost: None,
+                item: piece,
+                leftover: false,
+            }
+        }
+
+        fn place(name: &str, time: i64, capacity: f64, used: f64) -> PlaceFill {
+            PlaceFill { place: name.len().to_string(), name: Some(name.into()), time, capacity, used }
+        }
+
+        #[test]
+        fn what_comes_from_elsewhere_is_added_to_the_fill_the_log_named_for_the_home_place() {
+            let rows = [
+                row("Laranite", 2_000.0, false, "Levski"),
+                row("Gold", 500.0, false, "Orison"),
+                row("Iron", 40.0, false, "Orison"),
+                row("Pistol", 3.0, true, "Levski"),
+            ];
+            let fills = [place("Orison", 5, 10_000.0, 7_420.0), place("Levski", 4, 10_000.0, 3_000.0)];
+            let fit = fit(&rows, |_| false, "orison", &fills).expect("a limit");
+            assert_eq!((fit.capacity, fit.before, fit.from_log), (10_000.0, 7_420.0, true));
+            assert_eq!((fit.incoming, fit.without_volume), (2_000.0, 1));
+            assert_eq!((fit.after(), fit.over(), fit.nearly()), (9_420.0, 0.0, true));
+        }
+
+        #[test]
+        fn a_move_over_the_capacity_says_by_how_much_and_what_is_struck_does_not_count() {
+            let rows = [row("Laranite", 3_000.0, false, "Levski"), row("Gold", 100.0, false, "Levski")];
+            let fills = [place("Orison", 5, 10_000.0, 7_420.0)];
+            let all = fit(&rows, |_| false, "Orison", &fills).expect("a limit");
+            assert_eq!((all.after(), all.over(), all.nearly()), (10_520.0, 520.0, false));
+            let without_gold = fit(&rows, |r| r.name == "Gold", "Orison", &fills).expect("a limit");
+            assert_eq!((without_gold.after(), without_gold.over()), (10_420.0, 420.0));
+            let only_small = fit(&rows, |r| r.name == "Laranite", "Orison", &fills).expect("a limit");
+            assert_eq!(only_small.over(), 0.0);
+        }
+
+        #[test]
+        fn a_place_the_log_has_not_named_takes_the_capacity_of_the_newest_line_and_the_listed_stock() {
+            let rows = [row("Laranite", 600.0, false, "Levski"), row("Gold", 900.0, false, "Area18")];
+            let fills = [place("Orison", 5, 10_000.0, 100.0), place("Port Olisar", 9, 5_000.0, 1.0)];
+            let fit = fit(&rows, |_| false, "Area18", &fills).expect("a limit");
+            assert_eq!((fit.capacity, fit.before, fit.from_log, fit.incoming), (5_000.0, 900.0, false, 600.0));
+            assert_eq!(fit.over(), 0.0);
+        }
+
+        #[test]
+        fn without_any_line_of_the_log_there_is_no_limit() {
+            let rows = [row("Laranite", 600.0, false, "Levski")];
+            assert_eq!(fit(&rows, |_| false, "Orison", &[]), None);
+        }
     }
 }

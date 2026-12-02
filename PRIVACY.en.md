@@ -41,7 +41,8 @@ under Settings › Game & data › Installation & paths. If your documents are i
 iCloud or another cloud, the folder is there too. It holds everything VerseKit
 knows about you: blueprint collection, watchlist, settings, contract log,
 statistics, play time, inventory, hangar, relations, error log and the scanner
-pictures. The backup zip (*Settings › Game & data › Backup & reset*) takes all of that along.
+pictures. Data of a test channel (PTU and others) gets an area of its own, your
+LIVE data stays untouched. The backup zip (*Settings › Game & data › Backup & reset*) takes all of that along.
 
 Outside the data folder VerseKit only keeps: a small pointer to the data
 folder's place and lock files in your user profile, the update files, the
@@ -233,7 +234,9 @@ The report is **only sent when you tick "I want to send the report to the
 developer" and press "Send"**, after you have seen its full text. Exactly the
 text shown is sent; if the view is out of date, nothing is sent. After a crash
 VerseKit says so once at the next start and opens *Report a problem* if you
-want; nothing goes out by itself.
+want; nothing goes out by itself. If the window freezes for 10 seconds, VerseKit
+writes a report only into the error log on your PC; that too goes along only if
+you send it yourself.
 
 It goes to `bericht.xharig.com`, a relay into the project's report channel on
 Discord that keeps nothing itself. Replaced beforehand are: your user name,

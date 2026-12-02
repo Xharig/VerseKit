@@ -52,6 +52,7 @@ sd_info_status
 s_p9_menge
 s_p9_menge_n
 s_he_mix_einheit
+s_mlf_zeile
 
 # The shader cache place of a game version: the game name and the version, the same in both languages.
 s_sc_ort_sc

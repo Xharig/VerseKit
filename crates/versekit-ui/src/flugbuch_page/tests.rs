@@ -554,6 +554,38 @@ fn the_last_session_of_the_game_log_shows_although_the_game_is_closed() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// After a new format every log is read anew: the page shows the saved sessions at once and says that it reads.
+#[test]
+fn the_saved_sessions_show_at_once_while_the_logs_are_read() {
+    set_thread_language(Choice::De);
+    theme::set_thread_current("krt");
+    let (root, paths) = world("erstmal");
+    fill(&paths, &root);
+    let game = root.join("LIVE");
+    std::fs::write(game.join("Game.log"), session_log(3, "123")).unwrap();
+    let reading = t("s_sa_laeuft");
+    let mut harness = {
+        // Held here, the save of the reading waits: the page stands between the saved sessions and the new ones.
+        let _held = versekit_core::jsonio::lock_saves();
+        let mut harness = harness(FlightState::of(&paths), 1100.0);
+        let shown = crate::wait_for(|| {
+            harness.run_steps(1);
+            harness.state().view.is_some()
+        });
+        assert!(shown, "the saved sessions show before the logs are read");
+        harness.run_steps(2);
+        assert_eq!(harness.state().view.clone().expect("saved").briefs.len(), 2);
+        assert!(harness.state().running(), "the reading waits for the save");
+        assert!(harness.query_all_by_label_contains(&reading).count() > 0, "the page says that it reads");
+        harness
+    };
+    harness.state_mut().wait();
+    harness.run_steps(3);
+    assert_eq!(harness.state().view.clone().expect("loaded").briefs.len(), 3, "and then the session of the log");
+    assert_eq!(harness.query_all_by_label_contains(&reading).count(), 0, "nothing to say when it is done");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 // ---------------------------------------------------------------------------
 // The finishing touches: long lines wrap, the words, the own jumps
 // ---------------------------------------------------------------------------

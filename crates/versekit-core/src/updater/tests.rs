@@ -218,6 +218,24 @@ fn a_repository_of_test_versions_that_is_not_there_is_no_error_of_a_beta() {
 }
 
 #[test]
+fn a_window_that_only_reads_writes_no_error_down_when_the_list_cannot_be_had() {
+    let (_dir, paths) = paths_in("updater-nur-lesen", &[]);
+    // No answer at all: the look of a normal window is an error, the look of a window that only reads a note.
+    let (checked, caught) = errors::captured(|| check_reading(&Fake::default(), &paths, "5.8.1", true, 1000.0));
+    assert_eq!(checked.fetched, Some(false));
+    assert!(caught.iter().any(|c| c.label == "updater.check" && c.note), "told as a note: {caught:?}");
+    assert!(caught.iter().all(|c| c.label != "updater.check" || c.note), "no error: {caught:?}");
+    let (_, caught) = errors::captured(|| check(&Fake::default(), &paths, "5.8.1", true, 2000.0));
+    assert!(caught.iter().any(|c| c.label == "updater.check" && !c.note), "the normal look: {caught:?}");
+    // With the list it reads, remembers and asks nothing else.
+    let net = Fake::default().with(API, br#"[{"tag_name":"v5.8.1","prerelease":false,"assets":[]}]"#.to_vec());
+    let checked = check_reading(&net, &paths, "5.0.0", true, 3000.0);
+    assert_eq!(checked.fetched, Some(true));
+    assert_eq!(cache_read(&paths).releases.len(), 1);
+    assert_eq!(net.asked(), [API.to_string()], "nothing but the list is asked");
+}
+
+#[test]
 fn a_test_build_asks_the_test_versions_too_and_a_finished_one_does_not() {
     let test_base = "https://github.com/Xharig/VerseKit-Testfassungen/releases/download";
     let (_dir, paths) = paths_in("updater-test-repo", &[]);

@@ -75,6 +75,30 @@ fn the_sample_changes_find_the_bookings_of_the_log_and_the_unexplained_one_says_
     assert_eq!(open, 1, "only the last change has no booking: {:?}", ledger.reasons);
 }
 
+/// A claim takes money without a line in the log: the change close to a ship brought out says that ship, as a guess.
+#[test]
+fn a_change_without_a_booking_close_to_a_ship_brought_out_says_that_ship_as_a_guess() {
+    set_thread_language(Choice::De);
+    let mut book = Book::default();
+    let at = 1_800_000_000;
+    book.changes = vec![
+        versekit_core::telemetry_book::Change { at, from: 500_000, to: 409_340, session: 0, gap: false },
+        versekit_core::telemetry_book::Change { at: at + 7200, from: 409_340, to: 400_000, session: 0, gap: false },
+    ];
+    let found = [Spawn { at: at + 8, class: Some("RSI_Perseus".into()) }, Spawn { at: at + 7190, class: None }];
+    let ledger = Ledger::new(book, Vec::new()).with_spawns(&found, &|class| format!("name of {class}"));
+    assert_eq!(ledger.open(at + 7300), vec![at, at + 7200]);
+    let named = || tf("tb_g_schiff_vermutlich", &[("0", Arg::from("name of RSI_Perseus".to_string()))]);
+    assert_eq!(probable_text(&ledger, 0), Some(named()));
+    assert!(named().starts_with("Wahrscheinlich") && named().contains("name of RSI_Perseus"), "a guess, with the ship");
+    assert_eq!(probable_text(&ledger, 1), Some(t("tb_g_schiff_vermutlich_ohne_name")), "no class in the log");
+    // Without a ship brought out the change keeps the word that the log has no reason.
+    assert_eq!(probable_text(&Ledger::new(ledger.book.clone(), Vec::new()), 0), None);
+    set_thread_language(Choice::En);
+    assert!(probable_text(&ledger, 0).is_some_and(|text| text.starts_with("Probably") && text.contains("RSI_Perseus")));
+    set_thread_language(Choice::Auto);
+}
+
 #[test]
 fn the_ledger_section_draws_the_figures_the_tables_and_the_reasons_in_both_languages_and_widths() {
     let _language = crate::language_lock();

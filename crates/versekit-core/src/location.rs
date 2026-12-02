@@ -381,10 +381,13 @@ pub fn display_name(key: &str, names: &HashMap<String, String>) -> String {
     if let Some(name) = names.get(&key.to_lowercase()) {
         return name.clone();
     }
-    match IN_GAME_NAME.captures(key) {
-        Some(c) => c[1].trim().to_string(),
-        None => key.replace('_', " "),
-    }
+    in_game_name(key).map_or_else(|| key.replace('_', " "), str::to_string)
+}
+
+/// The name Star Citizen 5.0 writes behind the key of a generated place: `Fiddler's Fields` of
+/// `cluster_ht_a_habitation_l_008_remote_farming_low (Fiddler's Fields)`; `None` for any other key.
+pub fn in_game_name(key: &str) -> Option<&str> {
+    IN_GAME_NAME.captures(key).and_then(|c| c.get(1)).map(|m| m.as_str().trim()).filter(|name| !name.is_empty())
 }
 
 /// The row for the overlay, or `None` when there is nothing to show.
@@ -443,6 +446,32 @@ mod tests {
             "<RequestInventory> Request[5] Inventory[1:Location:815]",
         ];
         assert_eq!(pairs_in(old_form), vec![pair("815", "Stanton1_Lorville")]);
+    }
+
+    /// The log of the PTU 13329268 (December 2026) has no `ATC Location` line at all: every place comes from the
+    /// request of its inventory alone, with the team marks the 5.0 lines carry behind them. Lines as the game wrote
+    /// them, the player and the handle of the inventory made up.
+    #[test]
+    fn the_places_of_5_0_come_from_the_inventory_requests_alone() {
+        let lines = [
+            "<2026-12-02T01:47:30.535Z> [Notice] <RequestLocationInventory> Player[Xy] requested inventory for Location[AsteroidClusterBase_Nyx_Social_Keeger_002] [Team_CoreGameplayFeatures][Inventory]",
+            "<2026-12-02T01:47:30.535Z> [Notice] <Query Inventory> Request[0] Inventory[1:Location:1123010922] [Team_CoreGameplayFeatures][Inventory]",
+            "<2026-12-02T01:47:30.535Z> [Notice] <Request Personal Inventory Data> Inventory data Request[0] sent for Player[Xy] [Team_CoreGameplayFeatures][Inventory]",
+            "<2026-12-02T02:59:38.223Z> [Notice] <RequestLocationInventory> Player[Xy] requested inventory for Location[sector_ht_a_beach_001 (Fenwick Territories)] [Team_CoreGameplayFeatures][Inventory]",
+            "<2026-12-02T02:59:38.223Z> [Notice] <Query Inventory> Request[51] Inventory[1:Location:768607463] [Team_CoreGameplayFeatures][Inventory]",
+        ];
+        assert!(lines.iter().all(|l| !l.contains("ATC Location")));
+        let pairs = pairs_in(lines);
+        assert_eq!(
+            pairs,
+            vec![
+                pair("1123010922", "AsteroidClusterBase_Nyx_Social_Keeger_002"),
+                pair("768607463", "sector_ht_a_beach_001 (Fenwick Territories)"),
+            ]
+        );
+        let names = HashMap::new();
+        assert_eq!(display_name(&pairs[1].1, &names), "Fenwick Territories");
+        assert_eq!(display_name(&pairs[0].1, &names), "AsteroidClusterBase Nyx Social Keeger 002");
     }
 
     /// Star Citizen 5.0 writes the name of the game behind the key of a sector, a cluster or a location: the player

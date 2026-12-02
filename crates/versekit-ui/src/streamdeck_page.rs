@@ -950,7 +950,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
     let copy = state.copy;
     let mut compact_switched = None;
     let mut keys_switched = None;
-    settings::settings_page(ui, scheme, "streamdeck", &[(plugin.as_str(), 7), (fill.as_str(), fill_rows)], &mut |ui, g, r| {
+    settings::settings_page_capped(ui, scheme, "streamdeck", &[(plugin.as_str(), 7), (fill.as_str(), fill_rows)], &mut |ui, g, r| {
         match (g, r) {
             (0, 0) => {
                 let name = t("sd_s_an");

@@ -25,6 +25,7 @@ pub mod biometrics;
 pub mod board;
 pub mod catalog;
 pub mod compass;
+pub mod game_switch;
 pub mod http2;
 pub mod look;
 pub mod sample;
@@ -224,6 +225,20 @@ impl State {
                     (true, true) => "tm_c_an",
                     (true, false) => "tm_c_aus",
                 }))
+            }
+            Source::Lamps => {
+                let states: Vec<Option<usize>> = catalog::LAMPS
+                    .iter()
+                    .map(|key| match self.read_key(key, now) {
+                        Some(Reading::Choice(name)) => catalog::ANNUNCIATOR.iter().position(|state| *state == name),
+                        _ => None,
+                    })
+                    .collect();
+                states.iter().any(Option::is_some).then(|| {
+                    Reading::Text(
+                        states.iter().map(|state| char::from_digit(state.unwrap_or(0) as u32, 10).unwrap_or('0')).collect(),
+                    )
+                })
             }
             Source::Count(path) => {
                 let (fields, leaf) = self.parent(path, now)?;

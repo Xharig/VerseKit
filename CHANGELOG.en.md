@@ -6,6 +6,64 @@ All notable changes to this project are documented here.
 
 The project follows SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.9.0 - 2026-12-02
+
+> The first update on Patch Day Wednesday: from now on updates come once a
+> week, with only urgent hotfixes in between. 5.9.0 brings the overview
+> without the game, “Earned today” in the overlay, the fill level in the
+> inventory and data of their own for test channels. VerseKit is also ready
+> for Star Citizen 5.0; on LIVE 4.10 everything stays as you know it.
+
+### New
+
+- **Overlay, earned today:** Below the balance you see what you earned today.
+  Hovering shows the single entries. The line can be hidden.
+- **My inventory, fill level:** Every place shows how full it is, read from
+  the Game.log, with “as of hh:mm”. The value only comes when you drag
+  something. A move warns when the target would be too full.
+- **Test channels with their own data:** What sessions on the PTU write
+  (blueprints, stock, finances, statistics, flight log, contracts) is kept
+  apart from your LIVE data. The top then says “PTU data”. Under
+  Installation & paths the test data can be moved to the recycle bin.
+- **Warning lamp board:** All ten warning lamps in one field, on the overview
+  and in the overlay.
+- **Hang guard:** If the window does not answer for ten seconds, VerseKit
+  writes a report into the error log. A second start while the window hangs
+  asks: wait, or end and start again.
+
+### Improved
+
+- **Overview without the game:** The telemetry tiles stand there dimmed and
+  can be removed with X, even while the game is not running.
+- **Customize:** Hidden values show as small tiles with icon and sample value
+  instead of a bare name. Values that only come with Star Citizen 5.0 are
+  marked.
+- **Finances, account history:** A charge shortly before a ship is brought
+  out reads “Probably: ship delivered”.
+- **Flight log and statistics:** Quantum targets carry the place name instead
+  of a number.
+- **Overlay:** The tabs are now on by default, also for everyone who never
+  touched the switch. If you turned them off, your choice stays.
+- **Memory:** Readings of the game data at the same time share the Data.p4k,
+  the peak drops from about 630 to 316 MB. The ship slots need about 330 MB
+  less.
+- **Very wide windows:** Single cards no longer grow endlessly wide.
+- **Ready for Star Citizen 5.0:** graphics page (sharpening goes, planet
+  scatter is new), Stream Deck keys for mode and doors tap instead of hold,
+  new items, place names and crafting kinds, signature scanner with the small
+  rocks, a hint on the game's telemetry switch. This takes effect with 5.0
+  only; on LIVE 4.10 everything stays as before.
+
+### Fixed
+
+- **Golem:** The mining slot took no laser.
+- **Contracts:** A cooldown the game states as a list is read and shown as a
+  span.
+- **Telemetry:** If the game starts no service, the page and the overlay say
+  so instead of only waiting.
+- **Test build on a copy of the data:** It reads the real version list and
+  never installs anything.
+
 ## v5.8.2 - 2026-12-01
 
 > The flight log is rebuilt, buying, selling and routes share one page

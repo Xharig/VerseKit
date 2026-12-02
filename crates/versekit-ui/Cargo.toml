@@ -33,6 +33,12 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_
 egui_kittest.workspace = true
 versekit-orgserver.workspace = true
 
-# A hidden window of a test that stands in for another run of the program, and the desktop it is on.
+# A hidden window of a test that stands in for another run of the program, and the desktop it is on; the memory of
+# the process for the measuring example (`speicher_mess`).
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_StationsAndDesktops", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }
+windows-sys = { workspace = true, features = [
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+] }

@@ -669,11 +669,26 @@ pub fn first_instance() -> bool {
     static FIRST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FIRST.get_or_init(|| {
         let name = wide(&instance_name(&desktop_name(), &versekit_core::window_signal::key()));
-        // SAFETY: the name lives for the call; the handle is kept until the process ends.
+        // SAFETY: the name lives for the call; the handle is kept until the process ends or lets it go.
         let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
         // SAFETY: reads the error of the call just made.
-        !handle.is_null() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
+        let first = !handle.is_null() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS;
+        INSTANCE.store(handle as isize, Ordering::SeqCst);
+        first
     })
+}
+
+/// The handle of the mutex of [`first_instance`], 0 before it was asked or after [`let_go_of_instance`].
+static INSTANCE: AtomicIsize = AtomicIsize::new(0);
+
+/// Lets go of the mutex of [`first_instance`] before this start ends: a start it starts anew (after the old
+/// VerseKit was ended) must find it free, not held by this one, which is about to end.
+pub fn let_go_of_instance() {
+    let handle = INSTANCE.swap(0, Ordering::SeqCst);
+    if handle != 0 {
+        // SAFETY: the handle made by `first_instance`, closed once (the swap takes it).
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(handle as windows_sys::Win32::Foundation::HANDLE) };
+    }
 }
 
 /// The window a click at the screen point `(x, y)` goes to.
@@ -744,6 +759,16 @@ pub fn message_box(title: &str, text: &str) {
     unsafe {
         MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONEXCLAMATION | MB_SETFOREGROUND)
     };
+}
+
+/// Asks the player a question in a message box of the system without an owner window: true for Yes. No is the
+/// default button, so a quick Enter answers No.
+pub fn ask_yes_no(title: &str, text: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_YESNO};
+    let (title, text) = (wide(title), wide(text));
+    let style = MB_YESNO | MB_DEFBUTTON2 | MB_ICONEXCLAMATION | MB_SETFOREGROUND;
+    // SAFETY: both texts are NUL-terminated and live for the call; no owner window.
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), style) == IDYES }
 }
 
 /// The window as Windows draws it: width, height and the pixels (BGRA as

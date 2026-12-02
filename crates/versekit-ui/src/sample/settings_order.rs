@@ -240,7 +240,7 @@ fn the_telemetry_the_warnings_and_the_helmet_have_cards_of_their_own() {
     let overlay = super::settings_of("hf_overlay");
     assert_eq!(
         card(overlay, "s_sw_im_overlay"),
-        ["s_ov_zeige_dashboard", "s_ov_dashboard_namen", "s_ov_zeige_kompass", "s_ov_zeige_kontostand"]
+        ["s_ov_zeige_dashboard", "s_ov_dashboard_namen", "s_ov_zeige_kompass", "s_ov_zeige_kontostand", "s_ov_zeige_heute_verdient"]
     );
     // Every card title stands once on the three tabs of the overlay, and the tabs show every card of the page.
     let titles: Vec<&str> =

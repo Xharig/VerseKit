@@ -76,6 +76,17 @@ jobs:
       - name: Build the program
         run: cargo build --release --locked -p versekit-app
 
+      # The full symbol file of this very build (function names and lines) for the archive of the releases: only the
+      # file of the same build fits a hang report of this version (its GUID). Not part of the release; kept 90 days
+      # and fetched onto the archive after the release (gh run download <run> -n symbole). The setup carries the
+      # small file with the function names (versekit-public.pdb, written beside it by crates/versekit-app/build.rs).
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
+        with:
+          name: symbole
+          path: target/release/versekit.pdb
+          if-no-files-found: error
+          retention-days: 90
+
       # The Stream Deck plugin with its profiles; the installer puts it beside the program.
       - name: Build the Stream Deck plugin
         shell: pwsh
@@ -223,8 +234,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
         # With the whole history and the tags: the release text links the changes since the test version before.
         with: { fetch-depth: 0 }
+      # By name: the symbol file of the Windows job (artifact `symbole`) is no file of the release.
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
-        with: { path: dateien }
+        with: { name: windows, path: dateien/windows }
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
+        with: { name: linux, path: dateien/linux }
 
       - name: Exactly the two files
         run: |

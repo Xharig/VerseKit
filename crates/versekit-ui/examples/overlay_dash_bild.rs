@@ -159,7 +159,20 @@ fn main() -> eframe::Result {
         ("atemluft", "wind", "Nein"),
     ]
     .into_iter()
-    .map(|(key, icon, value)| DashTile { icon, name: t(&format!("tm_w_{key}")), value: value.into(), gauge: None })
+    .map(|(key, icon, value)| DashTile { icon, name: t(&format!("tm_w_{key}")), value: value.into(), gauge: None, lamps: None })
+    .chain([
+        // The board of lamps: quiet, and with a small one on and every kind of warning.
+        ("warn_tafel", [1u8; 10], t("tm_warn_tafel_ruhig")),
+        ("warn_tafel", [1, 4, 1, 1, 2, 2, 3, 5, 6, 1], versekit_core::language::tf("tm_warn_tafel_an", &[("0", 4i64.into())])),
+    ]
+    .into_iter()
+    .map(|(key, lamps, value)| DashTile {
+        icon: "triangle-alert",
+        name: t(&format!("tm_w_{key}")),
+        value,
+        gauge: None,
+        lamps: Some(lamps),
+    }))
     .collect();
     let board = Dashboard {
         presets: vec![(0, t("tm_preset_generell")), (1, t("tm_preset_flug")), (2, "FPS".into())],

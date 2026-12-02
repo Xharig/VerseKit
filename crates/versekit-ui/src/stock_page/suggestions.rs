@@ -30,6 +30,7 @@
 
 use versekit_core::places;
 use versekit_core::stats_report as report;
+use versekit_core::stock_journal::fill::{self, PlaceFill};
 use versekit_core::stock_journal::names::{Items, PlaceName, Places};
 use versekit_core::stock_journal::suggestions::{self, Decision, Decisions, OwnPlace, Proposal, Proposals};
 use versekit_core::stock_journal::{self, Proof, Session};
@@ -41,11 +42,13 @@ const ROWS_SHOWN: usize = 5;
 
 /// What the block keeps.
 pub(super) struct Suggestions {
-    paths: Option<Paths>,
+    pub(super) paths: Option<Paths>,
     decisions: Decisions,
     sessions: Vec<Session>,
     items: Items,
     places: Places,
+    /// The fill of the stock at the places the log named, fullest first.
+    pub(super) fills: Vec<PlaceFill>,
     found: Proposals,
     seen: [Option<SystemTime>; 2],
     looked_at: f64,
@@ -62,6 +65,7 @@ impl Default for Suggestions {
             sessions: Vec::new(),
             items: Items::default(),
             places: Places::default(),
+            fills: Vec::new(),
             found: Proposals::default(),
             seen: [None, None],
             looked_at: f64::NEG_INFINITY,
@@ -288,9 +292,11 @@ impl StockState {
         self.sugg.seen = seen;
         self.sugg.decisions = Decisions::load(paths);
         if journal_changed {
-            self.sugg.sessions = stock_journal::sessions(&stock_journal::load(paths));
+            let journal = stock_journal::load(paths);
+            self.sugg.sessions = stock_journal::sessions(&journal);
             self.sugg.items = Items::load(paths);
             self.sugg.places = Places::load(paths);
+            self.sugg.fills = fill::places_named(&self.sugg.places, &journal);
         }
         self.recompute_suggestions();
     }

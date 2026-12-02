@@ -187,9 +187,15 @@ fn number(value: &Value) -> Option<i128> {
 /// `45` or `30–45`, with the digit groups of the language.
 fn amount(value: &Value, words: &Words) -> Option<String> {
     match value {
-        Value::Array(pair) if pair.len() == 2 => {
-            let (low, high) = (number(&pair[0])?, number(&pair[1])?);
-            Some(format!("{}–{}", group_digits(low, words.separator), group_digits(high, words.separator)))
+        Value::Array(list) if !list.is_empty() => {
+            let all: Option<Vec<i128>> = list.iter().map(number).collect();
+            let all = all?;
+            let (low, high) = (all.iter().copied().min()?, all.iter().copied().max()?);
+            Some(if low == high {
+                group_digits(low, words.separator)
+            } else {
+                format!("{}–{}", group_digits(low, words.separator), group_digits(high, words.separator))
+            })
         }
         other => number(other).map(|n| group_digits(n, words.separator)),
     }
@@ -357,6 +363,19 @@ mod tests {
             jsonio::dumps(&Value::Object(entry_for(&table, "t").unwrap().clone()), None, false),
             r#"{"warte": 45, "buyin": [500, 900]}"#
         );
+    }
+
+    /// The cooldown as a list (`[15, 30]`, one entry, several) reads as a span of least to most in the block.
+    #[test]
+    fn a_cooldown_stated_as_a_list_is_told_as_a_span() {
+        let de = words_for("german_(germany)", true);
+        let cooldown_line = |text: &str| {
+            let value = jsonio::loads(text).expect("json");
+            lines(value.as_object().expect("object"), &de, false).into_iter().find(|l| l.contains("Minut"))
+        };
+        assert!(cooldown_line(r#"{"warte": [15, 30]}"#).is_some_and(|l| l.contains("15–30")), "pair");
+        assert!(cooldown_line(r#"{"warte": [20]}"#).is_some_and(|l| l.contains("20") && !l.contains('–')), "one entry");
+        assert!(cooldown_line(r#"{"warte": [30, 15, 45]}"#).is_some_and(|l| l.contains("15–45")), "three entries");
     }
 
     /// The block of a contract without blueprints names the payout: a fixed one plain, a base value of scmdb or a span

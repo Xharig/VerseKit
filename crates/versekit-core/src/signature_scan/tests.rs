@@ -45,6 +45,7 @@ mod golem3440;
 mod gray;
 mod own_files;
 mod own_quality;
+mod sc50_hud;
 
 /// The crops of a test file by their keys.
 fn images_of(text: &str) -> Vec<(String, Gray)> {

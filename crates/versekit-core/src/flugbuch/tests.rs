@@ -145,6 +145,32 @@ fn a_target_number_is_a_planet_when_the_log_says_so() {
 }
 
 #[test]
+fn a_target_number_takes_the_name_another_line_gives_it_before_or_after_and_stays_unknown_without() {
+    // Shortened from the PTU 5.0 log: a contract beacon paired before the choice, a place named after the arrival.
+    let beacon = "<CObjectiveMarkerComponent::PairWithMissionNavpoint> MissionObjectiveMarker_1[1] - Paired with \
+                  NavPoint: MISSION_QT_Bounty_Beacon_879560529052[879560529052] [Team_MissionFeatures][Missions]";
+    let place = "<InitializeSlotMetadata_Success> Harvestable Slot Host [location_ht_a_logistics_m_hubremote_001 \
+                 (Covalex Central K3LW79)][883735975128] has sucessfully found metadata for [112] slots.";
+    let to_beacon = target(OWN, "879560529052");
+    let to_place = target(OWN, "883735975128");
+    let to_nowhere = target(OWN, "877242061330");
+    let arrived = arrival(OWN);
+    let session = session_of(&[
+        (5, beacon),
+        (10, &to_beacon),
+        (20, &to_place),
+        (30, &arrived),
+        (40, place),
+        (50, &to_nowhere),
+        (60, &arrived),
+    ]);
+    let targets: Vec<Option<&str>> = of(&session, Kind::Target).iter().map(|e| e.data.target.as_deref()).collect();
+    assert_eq!(targets, [Some("MISSION_QT"), Some("Covalex Central K3LW79"), None]);
+    let jumps: Vec<Option<&str>> = of(&session, Kind::Jump).iter().map(|e| e.data.target.as_deref()).collect();
+    assert_eq!(jumps, [Some("Covalex Central K3LW79"), None], "the jump takes the name the place got later");
+}
+
+#[test]
 fn the_target_key_loses_prefix_and_serial() {
     let a = target(OWN, "LOC_rs_ext_pyro6_leo_12345678");
     let b = target(OWN, "MISSION_QT_Quantum_Beacon_TSG_1");
@@ -507,6 +533,18 @@ fn book_with_places(sessions: Vec<Session>) -> Book {
         book.learned.insert(number.to_string(), key.to_string());
     }
     book
+}
+
+#[test]
+fn a_generated_place_of_5_0_is_named_from_the_saved_name_parts_and_not_shown_raw() {
+    let mut book = Book::of_sessions(Vec::new());
+    book.learned.insert("5".into(), "Starchitect_Cluster_Prefix_0012".into());
+    book.learned.insert("6".into(), "Starchitect_Cluster_Prefix_0099".into());
+    book.places.insert("starchitect_cluster_prefix_0012".into(), "Echo".into());
+    assert_eq!(book.place_name("5").as_deref(), Some("Echo"));
+    assert_eq!(book.place_name("6").as_deref(), Some("Starchitect Cluster Prefix 0099"), "a missing part: the key, readable");
+    book.names.insert("starchitect_cluster_prefix_0012".into(), "Echo Dale".into());
+    assert_eq!(book.place_name("5").as_deref(), Some("Echo Dale"), "the name of the star map comes first");
 }
 
 #[test]

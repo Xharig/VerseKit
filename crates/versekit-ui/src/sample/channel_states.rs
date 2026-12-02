@@ -21,25 +21,48 @@
 use std::time::Duration;
 
 use egui::{RichText, Ui};
-use versekit_core::language::t;
+use versekit_core::language::{Arg, t, tf};
 use versekit_core::paths::Paths;
 use versekit_core::theme::Scheme;
 use versekit_core::usercfg::{self, Status};
 
 use crate::color;
-#[cfg(test)]
-use crate::widgets;
+use crate::widgets::{self, ButtonKind};
 
 /// How long a look at the files holds (the page is only drawn now and then, the files change rarely).
 const LOOK_SECONDS: f64 = 2.0;
 
+/// Where the data of a test channel go when they are discarded: the recycle bin of the system.
+type ToTrash = fn(&str) -> std::io::Result<()>;
+
 /// The channels with the state of their `user.cfg`, looked at now and then.
-#[derive(Default)]
 pub(super) struct ChannelStates {
     /// The time of the last look; `None` before the first.
     looked_at: Option<f64>,
     /// (channel, state), in the order of the channels.
     list: Vec<(String, Status)>,
+    /// The test channels with data of their own, and the one the game folder follows now.
+    test_data: Vec<&'static str>,
+    following: Option<&'static str>,
+    /// The test channel whose data the question asks to discard.
+    asked: Option<&'static str>,
+    /// What the last discarding said (text, is it a fault).
+    said: Option<(String, bool)>,
+    to_trash: ToTrash,
+}
+
+impl Default for ChannelStates {
+    fn default() -> Self {
+        ChannelStates {
+            looked_at: None,
+            list: Vec::new(),
+            test_data: Vec::new(),
+            following: None,
+            asked: None,
+            said: None,
+            to_trash: versekit_core::trash::to_trash,
+        }
+    }
 }
 
 impl ChannelStates {
@@ -48,6 +71,8 @@ impl ChannelStates {
             return;
         }
         self.looked_at = Some(now);
+        self.test_data = paths.test_channels_with_data();
+        self.following = paths.test_channel();
         self.list = paths
             .installed_channels()
             .into_iter()
@@ -89,6 +114,68 @@ impl ChannelStates {
             ui.add(egui::Label::new(RichText::new(format!("{name}: {word}")).color(color(tone))).wrap());
             ui.add_space(4.0);
         }
+        if let Some(paths) = paths {
+            self.test_data_rows(ui, scheme, paths);
+        }
+    }
+
+    /// The data of the test channels apart from those of LIVE: a line for each channel that has some, a button that
+    /// puts them into the recycle bin after a question, and what came of it.
+    fn test_data_rows(&mut self, ui: &mut Ui, scheme: &Scheme, paths: &Paths) {
+        for channel in self.test_data.clone() {
+            let key = if self.following == Some(channel) { "s_uc_testdaten_aktiv" } else { "s_uc_testdaten" };
+            let line = tf(key, &[("0", Arg::from(channel))]);
+            ui.add(egui::Label::new(RichText::new(line).color(color(scheme.gold))).wrap());
+            let label = tf("s_uc_testdaten_verwerfen", &[("0", Arg::from(channel))]);
+            let button = widgets::Button::new(&label, ButtonKind::Normal, scheme).icon("trash-2");
+            if ui.add(button).on_hover_text(tf("s_uc_testdaten_verwerfen_h", &[("0", Arg::from(channel))])).clicked() {
+                self.asked = Some(channel);
+            }
+            ui.add_space(4.0);
+        }
+        if let Some((text, fault)) = &self.said {
+            let shade = if *fault { scheme.red_text() } else { scheme.accent };
+            ui.add(egui::Label::new(RichText::new(text.as_str()).color(color(shade))).wrap());
+        }
+        self.question(ui, scheme, paths);
+    }
+
+    /// The question before the data of a test channel go to the recycle bin.
+    fn question(&mut self, ui: &mut Ui, scheme: &Scheme, paths: &Paths) {
+        let Some(channel) = self.asked else { return };
+        let arg = || [("0", Arg::from(channel))];
+        let ((yes, no), close) = widgets::dialog(ui.ctx(), scheme, "testdaten-verwerfen", |d| {
+            widgets::heading(d, scheme, &tf("s_uc_verwerfen_frage", &arg()));
+            d.add(egui::Label::new(tf("s_uc_verwerfen_text", &arg())).wrap());
+            d.add_space(8.0);
+            d.horizontal(|row| {
+                let no = row.add(widgets::Button::new(&t("e_nein"), ButtonKind::Normal, scheme)).clicked();
+                let yes = row.add(widgets::Button::new(&t("e_ja"), ButtonKind::Strong, scheme)).clicked();
+                (yes, no)
+            })
+            .inner
+        });
+        if no || close {
+            self.asked = None;
+            return;
+        }
+        if !yes {
+            return;
+        }
+        self.asked = None;
+        self.said = Some(match paths.discard_test_data(channel, &self.to_trash) {
+            Ok(_) => (tf("s_uc_verworfen", &arg()), false),
+            Err(error) => {
+                (tf("s_uc_verwerfen_fehler", &[("0", Arg::from(channel)), ("1", Arg::from(error.to_string()))]), true)
+            }
+        });
+        self.looked_at = None;
+    }
+
+    /// With another way to the recycle bin (tests).
+    #[cfg(test)]
+    fn with_trash(to_trash: ToTrash) -> ChannelStates {
+        ChannelStates { to_trash, ..ChannelStates::default() }
     }
 
     /// The block alone in a card of its own, with its group title.
@@ -140,6 +227,11 @@ mod tests {
 
     /// The texts a frame draws.
     fn drawn(states: &mut ChannelStates, paths: &Paths, time: f64) -> Vec<String> {
+        drawn_frames(states, paths, time, 1)
+    }
+
+    /// The texts the last of `frames` frames draws (a dialog shows from its second frame on).
+    fn drawn_frames(states: &mut ChannelStates, paths: &Paths, time: f64, frames: usize) -> Vec<String> {
         fn collect(shape: &egui::Shape, into: &mut Vec<String>) {
             match shape {
                 egui::Shape::Text(text) => into.push(text.galley.text().to_string()),
@@ -149,9 +241,14 @@ mod tests {
         }
         let ctx = egui::Context::default();
         crate::install(&ctx);
-        let input = egui::RawInput { time: Some(time), ..Default::default() };
         let scheme = theme::by_id("original").expect("original");
+        let input = egui::RawInput { time: Some(time), ..Default::default() };
         let mut output = ctx.run_ui(input, |ui| states.show(ui, scheme, paths));
+        for _ in 1..frames {
+            output.textures_delta.clear();
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            output = ctx.run_ui(input, |ui| states.show(ui, scheme, paths));
+        }
         output.textures_delta.clear();
         let mut texts = Vec::new();
         output.shapes.iter().for_each(|clipped| collect(&clipped.shape, &mut texts));
@@ -195,6 +292,34 @@ mod tests {
         assert!(texts.contains(&format!("HOTFIX: {}", t("s_uc_ohne_sprache"))), "{texts:?}");
         let texts = drawn(&mut states, &paths, 13.0);
         assert!(texts.contains(&format!("HOTFIX: {}", t("s_uc_ok"))), "{texts:?}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// The recycle bin of the tests: a folder beside the one handed to it.
+    fn bin(folder: &str) -> std::io::Result<()> {
+        fs::rename(folder, format!("{folder}.papierkorb"))
+    }
+
+    #[test]
+    fn the_own_data_of_a_test_channel_are_named_and_offered_to_discard_after_a_question() {
+        let _language = crate::language_lock();
+        language::set_thread_language(language::Choice::De);
+        let (root, paths) = world("testdaten", &[("PTU", true, None), ("LIVE", true, None)]);
+        fs::write(format!("{root}/StarCitizen/PTU/Game.log"), "start\n").unwrap();
+        assert_eq!(paths.test_channel(), Some("PTU"));
+        let mut states = ChannelStates::with_trash(bin);
+        let texts = drawn(&mut states, &paths, 1.0);
+        assert!(!texts.iter().any(|text| text.contains("PTU-Daten")), "nothing written yet: {texts:?}");
+        // A session of PTU wrote something: the line and the button come.
+        fs::write(paths.app_file("lagerjournal.json"), "[]").unwrap();
+        let texts = drawn(&mut states, &paths, 5.0);
+        assert!(texts.contains(&"PTU: eigene Daten, gerade in Gebrauch".to_string()), "{texts:?}");
+        assert!(texts.contains(&"PTU-Daten verwerfen".to_string()), "{texts:?}");
+        // The question before anything moves.
+        states.asked = Some("PTU");
+        let texts = drawn_frames(&mut states, &paths, 5.5, 2);
+        assert!(texts.contains(&"PTU-Daten verwerfen?".to_string()), "{texts:?}");
+        assert!(fs::exists(paths.app_file("lagerjournal.json")).unwrap(), "a question alone moves nothing");
         let _ = fs::remove_dir_all(root);
     }
 

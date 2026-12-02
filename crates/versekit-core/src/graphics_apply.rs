@@ -240,8 +240,10 @@ pub fn apply_all(paths: &Paths, game_folder: Option<&str>, changes: &Changes) ->
         renderer::check(paths, None, value).map_err(ApplyError::Renderer)?;
     }
     let attribute_path = game_folder.filter(|f| !f.is_empty()).and_then(|f| graphics::attribute_file(paths, Some(f)));
-    if !changes.attributes.is_empty() {
-        graphics::check(paths, attribute_path.as_deref(), &changes.attributes).map_err(ApplyError::Attributes)?;
+    // What the game of this version does not know is neither written nor an error (5.0 has no sharpening).
+    let attributes = graphics::for_version(graphics::is_five(paths, game_folder), &changes.attributes);
+    if !attributes.is_empty() {
+        graphics::check(paths, attribute_path.as_deref(), &attributes).map_err(ApplyError::Attributes)?;
     }
 
     let mut backups = Vec::new();
@@ -255,9 +257,9 @@ pub fn apply_all(paths: &Paths, game_folder: Option<&str>, changes: &Changes) ->
     {
         backups.push(base_name(&backup));
     }
-    if !changes.attributes.is_empty()
+    if !attributes.is_empty()
         && let Some(backup) =
-            graphics::write(paths, attribute_path.as_deref(), &changes.attributes).map_err(ApplyError::Attributes)?
+            graphics::write(paths, attribute_path.as_deref(), &attributes).map_err(ApplyError::Attributes)?
     {
         backups.push(base_name(&backup));
     }
@@ -392,6 +394,52 @@ mod tests {
         assert_eq!(Changes::from_value(&jsonio::loads(&text).unwrap()), changes);
         assert_eq!(changes.len(), 5);
         assert!(Changes::from_value(&Value::Null).is_empty(), "a note that is no object is nothing");
+    }
+
+    fn manifest(game: &str, version: &str, branch: &str) {
+        let text = format!("{{\"Data\": {{\"Branch\": \"{branch}\", \"Version\": \"{version}\"}}}}");
+        std::fs::write(format!("{game}/build_manifest.id"), text).expect("manifest");
+    }
+
+    /// 5.0 has no sharpening and a new row: the sharpening is not written and is no error, the new row is written;
+    /// the version before has the sharpening and knows nothing of the new row.
+    #[test]
+    fn a_five_installation_writes_no_sharpening_and_the_row_of_5_0_and_live_the_other_way_round() {
+        let changes = Changes {
+            attributes: vec![
+                ("Sharpening".into(), Some(0.25)),
+                ("SysSpec_PlanetScatter".into(), Some(4.0)),
+                ("VSync".into(), Some(1.0)),
+            ],
+            ..Changes::default()
+        };
+        let read = |paths: &Paths, game: &str| {
+            let file = graphics::attribute_file(paths, Some(game)).unwrap();
+            std::fs::read_to_string(file).unwrap().replace("\r\n", "\n")
+        };
+
+        let (home, paths, game) = world("fuenf", 7200);
+        manifest(&game, "5.0.203.16767", "sc-alpha-5.0.0");
+        apply_all(&paths, Some(&game), &changes).expect("written without an error");
+        let text = read(&paths, &game);
+        assert!(!text.contains("Sharpening"), "{text}");
+        assert!(text.contains("name=\"SysSpec_PlanetScatter\" value=\"4\""), "{text}");
+        let _ = std::fs::remove_dir_all(home);
+
+        let (home, paths, game) = world("live", 7200);
+        manifest(&game, "4.10.197.2878", "sc-alpha-4.10.2");
+        apply_all(&paths, Some(&game), &changes).expect("written");
+        let text = read(&paths, &game);
+        assert!(text.contains("name=\"Sharpening\" value=\"0.25\""), "{text}");
+        assert!(!text.contains("PlanetScatter"), "{text}");
+        let _ = std::fs::remove_dir_all(home);
+
+        let (home, paths, game) = world("nur-sharpening", 7200);
+        manifest(&game, "5.0.1.1", "sc-alpha-5.0.1");
+        let only = Changes { attributes: vec![("Sharpening".into(), Some(0.5))], ..Changes::default() };
+        assert_eq!(apply_all(&paths, Some(&game), &only).expect("no error"), Vec::<String>::new(), "nothing to write");
+        assert_eq!(read(&paths, &game), ATTRIBUTES);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

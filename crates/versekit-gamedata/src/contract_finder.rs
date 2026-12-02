@@ -182,12 +182,13 @@ fn number(value: &Value) -> Option<i64> {
     }
 }
 
-/// A number or a `[low, high]` pair as `(low, high)`.
+/// A number or a list (`[low, high]`, or any other length) as `(least, most)`.
 fn span(value: Option<&Value>) -> Option<(i64, i64)> {
     match value? {
-        Value::Array(pair) if pair.len() == 2 => {
-            let (a, b) = (number(&pair[0])?, number(&pair[1])?);
-            Some((a.min(b), a.max(b)))
+        Value::Array(list) if !list.is_empty() => {
+            let all: Option<Vec<i64>> = list.iter().map(number).collect();
+            let all = all?;
+            Some((all.iter().copied().min()?, all.iter().copied().max()?))
         }
         other => number(other).map(|n| (n, n)),
     }

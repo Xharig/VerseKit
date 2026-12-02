@@ -110,6 +110,10 @@ fn every_key_of_the_deck_is_safe_and_its_own_after_the_plan() {
 /// Writes the factory keys of the game actions of the deck the plugin brings (`streamdeck-plugin/werkstasten.json`):
 /// each action with a safe key or mouse button of the factory setting, and how the game takes it. Needs
 /// `VERSEKIT_DECK_ACTIONS`, `VERSEKIT_DECK_P4K` and `VERSEKIT_DECK_FACTORY` (the file written).
+///
+/// The plugin presses these keys without knowing the channel of the game: with `VERSEKIT_DECK_P4K_ALSO` (the
+/// `Data.p4k` of the other channel) each timing is one both channels take ([`controls::Timing::for_both`]), so that a
+/// mode key 5.0 taps and LIVE presses is tapped. The keys come from `VERSEKIT_DECK_P4K` alone.
 #[test]
 #[ignore = "reads the real game"]
 fn the_factory_keys_of_the_deck_are_written_for_the_plugin() {
@@ -117,6 +121,9 @@ fn the_factory_keys_of_the_deck_are_written_for_the_plugin() {
         std::fs::read_to_string(var("VERSEKIT_DECK_ACTIONS")).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
     let game = GameData::open_file(var("VERSEKIT_DECK_P4K")).unwrap();
     let profile = Profile::from_xml(&profile_xml(&game).unwrap()).unwrap();
+    let also = std::env::var("VERSEKIT_DECK_P4K_ALSO")
+        .ok()
+        .map(|file| Profile::from_xml(&profile_xml(&GameData::open_file(file).unwrap()).unwrap()).unwrap());
     let all = controls::view(View::All, &[], &profile);
     let mut entries = serde_json::Map::new();
     for name in &names {
@@ -125,11 +132,12 @@ fn the_factory_keys_of_the_deck_are_written_for_the_plugin() {
         if streamdeck_fill::unsafe_input(&all, input) {
             continue;
         }
-        let timing = profile.timing_of(name).word();
+        let own = profile.timing_of(name);
+        let timing = also.as_ref().map_or(own, |other| own.for_both(other.timing_of(name))).word();
         entries.insert(name.clone(), serde_json::json!({"eingabe": input, "halten": timing}));
     }
     let value = serde_json::json!({
-        "hinweis": "Werksbelegung der Spielaktionen der VerseKit-Profile, aus der defaultProfile.xml des Spiels (tests/deck_keys_real.rs). Das Plugin drückt sie, solange es von VerseKit noch keine Tabelle bekam.",
+        "hinweis": "Werksbelegung der Spielaktionen der VerseKit-Profile, aus der defaultProfile.xml des Spiels (tests/deck_keys_real.rs); „halten“ gilt für beide Kanäle (LIVE und PTU). Das Plugin drückt sie, solange es von VerseKit noch keine Tabelle bekam.",
         "fassung": 1,
         "sprache": "de",
         "von_versekit": false,

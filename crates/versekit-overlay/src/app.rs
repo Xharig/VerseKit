@@ -169,6 +169,19 @@ const LOCATION_EVERY: Duration = Duration::from_secs(10);
 const AWAY_ASK: Duration = Duration::from_millis(250);
 /// How often the open overlay reads the refinery jobs again (the time left counts on in between).
 const REFINERY_READ_EVERY: Duration = Duration::from_secs(15);
+/// How often the line "earned today" is worked out again, in a thread of its own: it reads the files the finance
+/// page reads.
+const EARNED_EVERY: Duration = Duration::from_secs(60);
+/// How often the switch "Game Telemetry" of the game is read again while the overlay waits for the telemetry.
+const GAME_SWITCH_EVERY: Duration = Duration::from_secs(10);
+
+/// The line "earned today": what was worked out last and the working out under way.
+#[derive(Default)]
+pub struct EarnedToday {
+    pub shown: Option<versekit_ui::earned_today::Earned>,
+    asked: Option<Instant>,
+    pending: Option<Receiver<Option<versekit_ui::earned_today::Earned>>>,
+}
 /// A frame at least this often: pointer, click-through and the timers.
 const TICK: Duration = Duration::from_millis(120);
 /// The place is written once the window stood still this long.
@@ -446,6 +459,10 @@ pub struct OverlayApp {
     /// The contract hidden last, kept for a few seconds so the player can take it back: its line
     /// (to put back when there is no watcher) and when it was hidden.
     pub hidden_note: Option<HiddenNote>,
+    /// The line "earned today" under the balance.
+    pub earned: EarnedToday,
+    /// The switch "Game Telemetry" of the game as read last, and when.
+    pub game_switch_read: Option<(Instant, versekit_core::telemetry::game_switch::GameSwitch)>,
     /// The refinery jobs kept in the data, read every [`REFINERY_READ_EVERY`], and when.
     pub refinery_jobs: Vec<versekit_core::jsonio::Map>,
     refinery_read: Option<Instant>,
@@ -2299,21 +2316,34 @@ impl OverlayApp {
 /// Whether a thread asks a main window whether it answers right now ([`tell_if_main_hangs`]).
 static MAIN_ASKED: AtomicBool = AtomicBool::new(false);
 
-/// Tells the player that the main window does not answer, in a message box of the system.
-fn tell_main_hangs() {
-    crate::tell_with_title(&language::t("hauptfenster_haengt_titel"), &language::t("hauptfenster_haengt_text"));
+/// The main window `hwnd` does not answer: the player chooses between waiting and ending it and opening it anew
+/// (`hang_choice`; the overlay asks itself for the main window again, as a click on the icon does); either way one
+/// entry in the error log.
+fn tell_main_hangs(hwnd: isize) {
+    use crate::hang_choice;
+    let title = language::t("hauptfenster_haengt_titel");
+    let outcome = hang_choice::decide(
+        || hang_choice::ask(&title, &language::t("hauptfenster_haengt_text")),
+        || versekit_core::hung_end::end_process_of_window(hwnd),
+        || {
+            window_signal::send_to(Role::Overlay, Signal::Overview);
+        },
+        || crate::tell_with_title(&title, &language::t("haengt_nicht_beendet_text")),
+    );
+    let line = hang_choice::log_line("Overlay: das Hauptfenster antwortet nicht", outcome);
+    versekit_core::diagnostics::record(hang_choice::LABEL_MAIN, versekit_core::hang_guard::KIND, &line, None);
 }
 
 /// A main window that hangs neither comes to the front nor takes a signal: asks the window `hwnd` in a thread of its
 /// own whether it answers (the asking may take some seconds, the frame does not wait) and, when it does not, tells
 /// the player (`tell`). One asking at a time (`asking`): clicks while it runs tell nothing twice.
-fn tell_if_main_hangs(hwnd: isize, answers: fn(isize) -> bool, tell: fn(), asking: &'static AtomicBool) {
+fn tell_if_main_hangs(hwnd: isize, answers: fn(isize) -> bool, tell: fn(isize), asking: &'static AtomicBool) {
     if asking.swap(true, Ordering::SeqCst) {
         return;
     }
     versekit_core::language::spawn_with_language(move || {
         if !answers(hwnd) {
-            tell();
+            tell(hwnd);
         }
         asking.store(false, Ordering::SeqCst);
     });
@@ -2796,6 +2826,9 @@ impl OverlayApp {
         if out.unhide {
             self.unhide_contract();
         }
+        if out.hide_earned {
+            self.hide_earned();
+        }
         // The overlay only shows the bank; a click on its line opens the bank page of the main window.
         if out.open_bank {
             self.open_main(Signal::OpenBank);
@@ -2950,6 +2983,40 @@ impl OverlayApp {
         Some(view::Alarm { icon: versekit_core::helmet::ICON, text, severe: false })
     }
 
+    /// The money of today as last worked out; starts a new working out in a thread of its own once
+    /// [`EARNED_EVERY`] has passed and none is under way. Nothing without a data folder.
+    fn earned_today(&mut self, now: Instant) -> Option<versekit_ui::earned_today::Earned> {
+        let paths = self.paths.as_ref()?;
+        if let Some(pending) = &self.earned.pending {
+            match pending.try_recv() {
+                Ok(found) => {
+                    self.earned.shown = found;
+                    self.earned.pending = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.earned.pending = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        let due = self.earned.asked.is_none_or(|at| now.saturating_duration_since(at) >= EARNED_EVERY);
+        if self.earned.pending.is_none() && due {
+            self.earned.asked = Some(now);
+            let (tx, rx) = mpsc::channel();
+            let paths = paths.working_copy();
+            versekit_core::language::spawn_with_language(move || {
+                let _ = tx.send(versekit_ui::earned_today::load(&paths, versekit_core::export::now_unix()));
+            });
+            self.earned.pending = Some(rx);
+        }
+        self.earned.shown.clone()
+    }
+
+    /// The player hid the line "earned today": it stays away, also at the next start, until the switch turns it on.
+    pub fn hide_earned(&mut self) {
+        self.settings.earned_today = false;
+        self.earned = EarnedToday::default();
+        self.store(keys::SHOW_EARNED_TODAY, Value::Bool(false));
+    }
+
     /// Whether a line of the telemetry (balance, warnings) is switched on and the game runs: only then the lines read
     /// the telemetry without the dashboard.
     fn telemetry_lines_wanted(&self) -> bool {
@@ -2976,6 +3043,9 @@ impl OverlayApp {
         let mut lines = view::TelemetryLines::default();
         if sections.contains(Section::Balance) {
             lines.balance = warnings::balance_text_in(lang, state, now, versekit_core::streamer::active());
+        }
+        if self.settings.earned_today {
+            lines.earned = self.earned_today(now);
         }
         // A warning that falls below its threshold opens the overlay once; the sound comes with the same fall.
         let mut opens = false;
@@ -3066,7 +3136,7 @@ impl OverlayApp {
         if !self.settings.panes.dashboard {
             return (None, lines, heading);
         }
-        let dashboard = versekit_ui::telemetry_board::dashboard_of(
+        let mut dashboard = versekit_ui::telemetry_board::dashboard_of(
             &self.settings.telemetry_board,
             self.settings.telemetry_tab,
             &state,
@@ -3075,7 +3145,31 @@ impl OverlayApp {
             &self.settings.warnings,
             self.settings.tile_names,
         );
+        // From 5.0: while the switch of the game is off, the waiting board says where to turn it on.
+        if link == versekit_core::telemetry::Link::Waiting {
+            let switch = self.game_switch(Instant::now());
+            if switch.blocks() {
+                dashboard.waiting = Some(language::t("tm_status_spiel_aus"));
+            } else if switch.no_service() {
+                // The Game.log says the game started no service: not "no connection", the game does not serve.
+                dashboard.waiting = Some(language::t("tm_status_dienst_aus"));
+            }
+        }
         (Some(dashboard), lines, heading)
+    }
+
+    /// The switch "Game Telemetry" of the game (5.0), read at most every [`GAME_SWITCH_EVERY`]; no switch without a
+    /// data folder.
+    fn game_switch(&mut self, now: Instant) -> versekit_core::telemetry::game_switch::GameSwitch {
+        use versekit_core::telemetry::game_switch::{self, GameSwitch};
+        if let Some((at, switch)) = self.game_switch_read
+            && now.saturating_duration_since(at) < GAME_SWITCH_EVERY
+        {
+            return switch;
+        }
+        let switch = self.paths.as_ref().map_or(GameSwitch::NoSwitch, |paths| game_switch::read(paths, None));
+        self.game_switch_read = Some((now, switch));
+        switch
     }
 
     fn info_bar_on(&self) -> bool {
@@ -3593,6 +3687,8 @@ impl OverlayApp {
             contract_texts: Vec::new(),
             hide_buttons: Vec::new(),
             hidden_note: None,
+            earned: EarnedToday::default(),
+            game_switch_read: None,
             refinery_jobs: Vec::new(),
             refinery_read: None,
             workbench_jobs: Vec::new(),
@@ -4280,7 +4376,8 @@ mod tests {
     /// player now, once per asking, and the frame never waits for the answer.
     #[test]
     fn a_main_window_that_does_not_answer_is_told_and_the_frame_does_not_wait() {
-        fn told() {
+        fn told(hwnd: isize) {
+            assert_eq!(hwnd, 7, "the window that hangs is the one told of");
             HANG_TOLD.fetch_add(1, Ordering::SeqCst);
         }
         fn hangs(_: isize) -> bool {
@@ -5426,6 +5523,8 @@ mod tests {
             app.points = versekit_core::font_size::POINTS_RANGE.1;
             app.apply_zoom(&ctx);
             (app.settings.layout, app.file_settings.layout) = (layout, layout);
+            // The tabs are on from the start: the tab of the contracts is the one that grows with them.
+            app.settings.panes.chosen = versekit_core::overlay_tabs::Pane::Contracts;
             (app.current, app.last_open, app.canvas) = (chosen, chosen, chosen);
             app.placed_for = None;
             for _ in 0..3 {
@@ -6089,6 +6188,26 @@ mod tests {
         assert_eq!(open.app.vis.shown(now), Shown::Open, "with the game, as without a remembered state");
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&fresh);
+    }
+
+    /// The button of the line "earned today" hides it for good: the switch goes off, also in the settings for the
+    /// next start, and the line of the telemetry carries it no more.
+    #[test]
+    fn the_line_earned_today_is_hidden_for_good_by_its_button() {
+        let root = scratch("heute-verdient");
+        std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
+        let reading = Paths::new(paths.host.clone());
+        // Written in the frame thread, as the test of the folded overlay does.
+        let args = Args { counter: Some("im_bildfaden".into()), ..Args::default() };
+        let mut bench = bench(args, true, Some(paths));
+        assert!(bench.app.settings.earned_today, "on from the start");
+        bench.app.earned.shown = Some(versekit_ui::earned_today::Earned { net: 1_000, posts: Vec::new() });
+        bench.app.hide_earned();
+        assert!(!bench.app.settings.earned_today && bench.app.earned.shown.is_none());
+        assert!(!versekit_core::overlay::Settings::read(&reading).earned_today, "kept for the next start");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

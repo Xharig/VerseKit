@@ -32,6 +32,7 @@ pub mod record;
 pub mod sample;
 pub mod service;
 pub mod ships;
+pub mod spawns;
 
 use crate::jsonio::{self, Map, Value};
 use crate::mission_log::get;

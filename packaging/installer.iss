@@ -3,7 +3,8 @@
 ; SPDX-License-Identifier: GPL-3.0-only
 ;
 ; Build:  ISCC /DAppVersion=<version> packaging\installer.iss
-; Input:  target\release\versekit.exe and dist\erweiterung\ (packaging\hangar-exporter.ps1 fills it).
+; Input:  target\release\versekit.exe with its versekit.pdb, and dist\erweiterung\ (packaging\hangar-exporter.ps1
+;         fills it).
 ; Output: dist\VerseKit-Setup.exe
 ;
 ; The installer puts the program into the user's own program folder (no administrator, also not for the
@@ -50,6 +51,15 @@
 #endif
 #ifndef SourceExe
   #define SourceExe "..\target\release\versekit.exe"
+#endif
+; The small symbol file of exactly that build: the function names only (about 12 MB, packed about 3 MB), written
+; beside the full one by the release build (crates/versekit-app/build.rs, the linker's /PDBSTRIPPED). It lies beside
+; the program file under the name the program file asks for, so that the hang guard (`hang_guard`) names the
+; functions in the error log. The full file with the lines (about 120 MB) is not in the setup: it goes to the archive
+; of the releases (tools/symbole_holen.ps1) and resolves the places of a report later (tools/haenger_zeilen.ps1).
+; Only the file of the same build fits (its GUID): every setup carries its own, and every update replaces it.
+#ifndef SourcePdb
+  #define SourcePdb "..\target\release\versekit-public.pdb"
 #endif
 #ifndef ExtensionDir
   #define ExtensionDir "..\dist\erweiterung"
@@ -156,6 +166,12 @@ Name: "autostart"; Description: "{cm:AutostartTask}"; GroupDescription: "{cm:Aft
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "{#ProgramFile}"; Flags: ignoreversion
+; A real setup cannot be built without the symbol file of its build; a check setup (another small program) may lack it.
+#ifdef TestRun
+Source: "{#SourcePdb}"; DestDir: "{app}"; DestName: "versekit.pdb"; Flags: ignoreversion skipifsourcedoesntexist
+#else
+Source: "{#SourcePdb}"; DestDir: "{app}"; DestName: "versekit.pdb"; Flags: ignoreversion
+#endif
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 ; The Hangar-Exporter for Firefox (signed by Mozilla) with its licence and the address of its source. The
 ; installer only puts the file there; it installs nothing into a browser.

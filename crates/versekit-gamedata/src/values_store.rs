@@ -531,12 +531,12 @@ impl Rebuild {
         let archive: Result<GameValues, Error> = match game {
             Some(game) => game.and_then(|game| {
                 let texts = game.localization(Language::English)?;
-                let values = game.values(&texts)?;
-                // Read once for the signatures and the processing methods.
-                let forge = game.dataforge_bytes();
-                self.keep_signatures(&game, forge.as_deref(), &texts, build.as_deref());
-                self.keep_slots(&game, forge.as_deref());
-                self.keep_refining(&game, forge.as_deref(), &texts, build.as_deref());
+                // The DataForge is read once for the values, the signatures, the processing methods and the slots;
+                // the slots come last and let the bytes go before the catalogs of the archive are built.
+                let (values, forge) = game.values_and_dataforge(&texts)?;
+                self.keep_signatures(&game, Ok(forge.as_slice()), &texts, build.as_deref());
+                self.keep_refining(&game, Ok(forge.as_slice()), &texts, build.as_deref());
+                self.keep_slots(&game, Ok(forge));
                 Ok(values)
             }),
             None => Err(Error::NoGameFolder),
@@ -668,7 +668,7 @@ impl Rebuild {
     /// Keeps the slots of the ships and the parts with slots of the archive beside the cache, where the hangar
     /// finds them before erkul's ([`crate::ship_slots`]). A reading or a write that fails leaves the files as they
     /// were: the hangar then reads erkul's, and a parts file of an older format stays in use (and due again).
-    fn keep_slots(&self, game: &GameData, forge: Result<&[u8], &Error>) {
+    fn keep_slots(&self, game: &GameData, forge: Result<Vec<u8>, Error>) {
         let Some(folder) = Path::new(&self.cache_file).parent() else { return };
         // While the game runs the slots wait for the next start with the game closed: the files stay missing
         // or as they were, and the hangar reads what it has.
@@ -677,9 +677,9 @@ impl Rebuild {
         }
         let bytes = match forge {
             Ok(bytes) => bytes,
-            Err(error) => return versekit_core::errors::record("values.slots", error),
+            Err(error) => return versekit_core::errors::record("values.slots", &error),
         };
-        match game.slots_and_mining_with(bytes) {
+        match game.slots_and_mining_from(bytes) {
             Ok((ships, parts, mining)) => {
                 for (name, value) in [
                     (crate::ship_slots::SHIPS_FILE, ships),

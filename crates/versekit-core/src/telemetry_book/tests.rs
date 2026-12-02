@@ -379,6 +379,107 @@ fn a_change_gets_the_booking_with_the_same_amount_close_in_time_once() {
     assert_eq!(reasons, vec![Some(0), None, Some(1), None], "one booking explains one change; a check and a gap explain none");
 }
 
+/// A ship brought out at the fleet terminal, as LIVE 4.10 and PTU 5.0 write it (ids made up, no handle).
+const SPAWNING: &str = "<2026-11-29T02:45:40.076Z> [Notice] <CEntityComponentShipListProvider::SetVehicleSpawningInformations> SetVehicleSpawningInformations - VehicleEntityId: [900000000001], LandingArea: Pilot's";
+const SPAWNED: &str = "<2026-11-29T02:45:41.500Z> [Notice] <CEntityComponentShipListProvider::SetVehicleSpawnedInformations> SetVehicleSpawnedInformations - VehicleEntityId: [900000000001], LandingATCId: [900000000777], LandingArea: Pilot's";
+/// A later line that names the entity: the class stands before its id.
+const NAMED: &str = "<2026-11-29T02:46:10.000Z> [Notice] <Vehicle Control Flow> CVehicleMovementBase::ClearDriver: Local client node [100000000002] releasing control token for 'RSI_Perseus_900000000001' [900000000001] [Team_CGP4][Vehicle]";
+/// Another entity whose id begins like the one of the ship.
+const OTHER: &str = "<2026-11-29T02:45:50.000Z> [Notice] <CEntity::OnOwnerRemoved - entity attachment> Force detaching ENTITY ATTACHMENT name = UnattendedVehicleMarker_9000000000012 [Team_EntitySystemTech]";
+
+#[test]
+fn a_ship_brought_out_is_read_with_the_class_a_later_piece_of_the_log_names() {
+    let mut reader = spawns::Reader::default();
+    reader.feed(&format!("{SPAWNING}\n{SPAWNED}\n{OTHER}"));
+    reader.feed(NAMED);
+    let at = crate::logtime::seconds(crate::logtime::time_of(SPAWNING)).expect("time");
+    assert_eq!(reader.done(), vec![spawns::Spawn { at, class: Some("RSI_Perseus".into()) }], "one ship, the second line is the same");
+    // A ship no line names keeps no class; a log without the line brings nothing out.
+    assert_eq!(spawns::spawns_in(SPAWNING), vec![spawns::Spawn { at, class: None }]);
+    assert!(spawns::spawns_in(&format!("{SPAWNED}\n{NAMED}")).is_empty());
+}
+
+#[test]
+fn a_change_downwards_without_a_booking_close_to_a_ship_brought_out_is_probably_that_ship_once() {
+    let spawn = 10_000;
+    let change = |at: i64, delta: i64, gap: bool| Change { at, from: 200_000, to: 200_000 + delta, session: 0, gap };
+    let changes = vec![
+        change(spawn - 20, -90_660, false),
+        change(spawn - 10, -43_352, false),
+        change(spawn - 5, 5_000, false),
+        change(spawn + 10, -1_000, true),
+        change(spawn - spawns::BEFORE - 1, -2_000, false),
+        change(spawn + spawns::AFTER + 1, -3_000, false),
+    ];
+    let spawns = vec![spawns::Spawn { at: spawn, class: Some("RSI_Perseus".into()) }];
+    let none: Vec<Option<usize>> = vec![None; changes.len()];
+    assert_eq!(
+        spawns::explain(&changes, &none, &spawns),
+        vec![None, Some(0), None, None, None, None],
+        "the closest change downwards, once; nothing upwards, in a gap or outside the window"
+    );
+    // A change a booking explains keeps its booking: the ship explains the next one.
+    let mut booked = none.clone();
+    booked[1] = Some(0);
+    assert_eq!(spawns::explain(&changes, &booked, &spawns), vec![Some(0), None, None, None, None, None]);
+    let now = spawn + 100;
+    assert_eq!(spawns::open(&changes, &booked, now), vec![spawn - 20, spawn - spawns::BEFORE - 1, spawn + spawns::AFTER + 1]);
+    assert!(spawns::open(&changes[2..4], &none[2..4], now).is_empty(), "upwards and in a gap nothing is open");
+    assert!(spawns::open(&changes, &none, spawn + spawns::LOOK_BACK + spawns::BEFORE + 10).is_empty(), "too old");
+    // A log is read only where it was written while an open change happened.
+    assert!(spawns::worth_reading(spawn - 3600, spawn, &[spawn - 20]));
+    assert!(spawns::worth_reading(spawn, spawn + 3600, &[spawn - spawns::AFTER]), "just before the log began");
+    assert!(spawns::worth_reading(spawn - 3600, spawn, &[spawn + spawns::BEFORE]), "the ship came in the next log");
+    assert!(!spawns::worth_reading(spawn, spawn + 3600, &[spawn - spawns::AFTER - 1]));
+    assert!(!spawns::worth_reading(spawn - 3600, spawn, &[spawn + spawns::BEFORE + 1]));
+}
+
+/// The day the window is measured on (LIVE 4.10, 29.11.2026), in seconds from the first change at 12:20:12 UTC:
+/// every change of the balance of the telemetry and every ship brought out in the log, the amounts as they were.
+#[test]
+fn on_the_measured_day_the_money_that_went_seconds_before_a_ship_came_is_that_ship_and_the_rest_stays_open() {
+    let change = |at: i64, delta: i64| Change { at, from: 1_000_000, to: 1_000_000 + delta, session: 0, gap: false };
+    let changes = vec![
+        change(0, -43_352),     // 12:20:12, the Andromeda the player names
+        change(1417, -27_232),  // 12:43:49
+        change(4519, -52_520),  // 13:35:31
+        change(9653, -14_526),  // 15:01:05
+        change(11_715, -665),   // 15:35:27
+        change(12_863, -14_526), // 15:54:35
+        change(17_848, -14_526), // 17:17:40
+    ];
+    let ship = |at: i64, class: &str| spawns::Spawn { at, class: Some(class.to_string()) };
+    let found = vec![
+        ship(-521, "ANVL_Lightning_F8C"),
+        ship(5, "RSI_Constellation_Andromeda_GS"),
+        ship(1936, "ORIG_m80"),
+        ship(3748, "MRAI_Pulse"),
+        ship(4726, "RSI_Apollo_Medivac"),
+        ship(7753, "RSI_Ursa_Medivac"),
+        ship(9656, "ESPR_Talon"),
+        ship(11_513, "RSI_Ursa_Medivac"),
+        ship(11_716, "MRAI_Pulse"),
+        ship(12_870, "ESPR_Talon"),
+        ship(17_860, "ESPR_Talon"),
+        ship(23_199, "ARGO_MOLE"),
+    ];
+    let reasons = spawns::explain(&changes, &vec![None; changes.len()], &found);
+    let named: Vec<Option<&str>> =
+        reasons.iter().map(|r| r.and_then(|k| found[k].class.as_deref())).collect();
+    assert_eq!(
+        named,
+        vec![
+            Some("RSI_Constellation_Andromeda_GS"),
+            None, // 8.7 minutes before the M80
+            None, // 3.5 minutes before the Apollo
+            Some("ESPR_Talon"),
+            Some("MRAI_Pulse"),
+            Some("ESPR_Talon"),
+            Some("ESPR_Talon"),
+        ]
+    );
+}
+
 #[test]
 fn the_profit_counts_per_stretch_and_session_and_the_hour_needs_enough_play_time() {
     let mut book = Book::default();

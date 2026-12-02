@@ -181,6 +181,10 @@ pub struct MiningData {
     build: String,
     /// The asteroid types the game scans (`Asteroid (C-Type)` …) with the signature of one, from the game data.
     asteroids: Vec<(String, f64)>,
+    /// The further signatures the game data state for a raw material that has one (5.0: the new rocks of the ground
+    /// state a second, smaller one): name (with [`SMALL_MARK`] for a rock of 5.0), the signature of one, the rarity
+    /// (which gives how many the scanner shows at once, [`max_chunks`]).
+    further: Vec<(String, f64, String)>,
     /// Whether the places come from the game data ([`PLACES_FILE`]) and not from the mining data of the file.
     game_places: bool,
 }
@@ -192,6 +196,24 @@ const ASTEROID_PREFIX: &str = "Asteroid (";
 /// The rarity an asteroid type counts as for how many rocks the scanner shows at once ([`max_chunks`]): the
 /// game data state no rarity for it, so it counts like a common ore.
 pub const ASTEROID_RARITY: &str = "common";
+/// The class of a rock of the ground of a planet starts so (`MineableRock_SurfaceCommon_Quartz`); the word after it
+/// is its rarity. The rocks new in 5.0 end in `_v5` (`MineableRock_SurfaceCommon_Quartz_v5`).
+const SURFACE_CLASS: &str = "MineableRock_Surface";
+/// The mark behind the name of a signature of the small rock of 5.0 in [`MiningData::deposits`]: the same raw
+/// material has a second, smaller signature there than in its older rock (Tin: 2,098 and 4,195), and the two must
+/// stay apart where a number fits both (Quartz: two of 2,105 and one of 4,210). Measured in the game data of the PTU
+/// 13329268 (every pair of an older and a `_v5` rock of the ground differs in two things only, the mining parameters
+/// and the signature): the `_v5` rock is smaller (the volume at which it bursts 707 against 5,122, the volume from
+/// which it is taken up 40 against 330) and yields more of the material for its volume (7.61 against 0.7 cSCU).
+pub const SMALL_MARK: &str = " [small]";
+
+/// The rarity (lower case) in the class of a rock of the ground of a planet and whether it is one new in 5.0; `None`
+/// for any other rock.
+fn surface_rarity(class: &str) -> Option<(String, bool)> {
+    let rarity = class.strip_prefix(SURFACE_CLASS)?.split('_').next()?;
+    matches!(rarity, "Common" | "Uncommon" | "Rare" | "Epic" | "Legendary")
+        .then(|| (rarity.to_lowercase(), class.ends_with("_v5")))
+}
 
 fn items(value: Option<&Value>) -> &[Value] {
     match value {
@@ -332,8 +354,11 @@ impl MiningData {
 
     /// Takes the signatures of the rocks from the game data (`{"format": 1, "steine": [{"name", "signatur"}]}`):
     /// a raw material of that name that has a signature gets the one the game data states, unless the rocks of
-    /// that name state several; an asteroid type is added. Anything else is left out: a deposit of the ground or
-    /// of hand mining is no raw material of its own, its signature is one of the [`base_signatures`].
+    /// that name state several; an asteroid type is added; a rock new in 5.0 (`MineableRock_Surface<Rarity>_…_v5`)
+    /// states a further, smaller signature for a raw material that has its older one, and that is added as a deposit
+    /// of its own with its rarity ([`SMALL_MARK`]), whatever the raw material is called in the mining data
+    /// (`Hephaestanite (R)` here, `(Raw)` there). Anything else is left out: a deposit of the ground or of hand
+    /// mining is no raw material of its own, its signature is one of the [`base_signatures`].
     pub fn apply_rocks(&mut self, rocks: &Value) {
         if !crate::stock_data::format_is(rocks, 1) {
             return;
@@ -342,6 +367,15 @@ impl MiningData {
         for rock in items(rocks.get("steine")) {
             let (name, Some(signature)) = (text_of(rock.get("name")), number(rock.get("signatur"))) else { continue };
             if name.is_empty() || signature <= 0.0 {
+                continue;
+            }
+            // A rock new in 5.0 states a signature besides the one of the older rock of the same raw material: kept
+            // apart, so that neither makes the other "several" (which would leave both out).
+            if let Some((rarity, true)) = surface_rarity(text_of(rock.get("klasse"))) {
+                let marked = format!("{name}{SMALL_MARK}");
+                if !self.further.iter().any(|(n, s, _)| *n == marked && *s == signature) {
+                    self.further.push((marked, signature, rarity));
+                }
                 continue;
             }
             match by_name.iter_mut().find(|(n, _)| n == name) {
@@ -359,10 +393,12 @@ impl MiningData {
             }
         }
         self.asteroids.sort_by(|a, b| a.0.cmp(&b.0));
+        self.further.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
     }
 
     /// The deposits without a raw material of their own that carry a scan signature: name, signature of one, most
-    /// at once ([`base_signatures`] and the asteroid types of the game data).
+    /// at once ([`base_signatures`], the asteroid types of the game data and the further signatures of the rocks new
+    /// in 5.0, named with [`SMALL_MARK`]).
     pub fn deposits(&self) -> Vec<(String, f64, u32)> {
         base_signatures()
             .iter()
@@ -372,6 +408,7 @@ impl MiningData {
                     .iter()
                     .map(|(name, signature)| (name.clone(), *signature, max_chunks(ASTEROID_RARITY))),
             )
+            .chain(self.further.iter().map(|(name, signature, rarity)| (name.clone(), *signature, max_chunks(rarity))))
             .collect()
     }
 
@@ -488,6 +525,7 @@ impl MiningData {
             profiles,
             build,
             asteroids: Vec::new(),
+            further: Vec::new(),
             game_places: false,
         }
     }
@@ -927,6 +965,45 @@ mod tests {
         assert!(values.contains(&4700) && values.contains(&4900) && values.contains(&3175));
         assert!(values.contains(&9400) && values.contains(&28_200) && !values.contains(&32_900), "{values:?}");
         assert!(!values.contains(&3170), "the old signature of Quantanium is gone: {values:?}");
+    }
+
+    /// 5.0: the new rocks (`…_v5`) state a second, smaller signature for a raw material that has its older one. Each
+    /// is a deposit of its own with the chunks of its rarity (the rarity of the class: not stated by the game, taken
+    /// from the name of the class), whatever the raw material is called in the mining data; the raw material keeps
+    /// the signature of its older rock, and the second number does not make it "several".
+    #[test]
+    fn the_new_rocks_of_5_0_are_deposits_of_their_own_with_the_chunks_of_their_rarity() {
+        let mut mining = scanned();
+        let before = mining.deposits().len();
+        mining.apply_rocks(&rocks(
+            r#"{"klasse": "MineableRock_SurfaceLegendary_Quantanium_v5", "name": "Quantanium", "signatur": 1585.0},
+               {"klasse": "MineableRock_SurfaceLegendary_Quantanium", "name": "Quantanium", "signatur": 3175.0},
+               {"klasse": "MineableRock_SurfaceCommon_Iron_v5", "name": "Iron", "signatur": 2100.0},
+               {"klasse": "MineableRock_SurfaceCommon_Iron_v5", "name": "Iron", "signatur": 2100.0},
+               {"klasse": "MineableRock_SurfaceBogus_Gold_v5", "name": "Gold", "signatur": 2200.0},
+               {"klasse": "MineableRock_SurfaceCommon_Nothing_v5", "name": "Nothing", "signatur": 0.0},
+               {"klasse": "MineableRock_SurfaceCommon_Ghost_v5", "name": "Ghost", "signatur": 2000.0}"#,
+        ));
+        let deposits = mining.deposits();
+        let new = |name: &str| {
+            let marked = format!("{name}{SMALL_MARK}");
+            deposits.iter().find(|(n, _, _)| *n == marked).map(|(_, signature, most)| (*signature, *most))
+        };
+        assert_eq!(deposits.len(), before + 3, "the same rock twice, a rarity that is none and no signature add none");
+        assert_eq!(new("Quantanium"), Some((1585.0, 2)), "legendary: two at most");
+        assert_eq!(new("Iron"), Some((2100.0, 6)), "common: six at most");
+        assert_eq!(new("Ghost"), Some((2000.0, 6)), "a name the mining data do not know counts as well");
+        let signature = |name: &str| mining.elements().iter().find(|e| e.name == name).map(|e| e.signature);
+        assert_eq!(signature("Quantanium"), Some(3175.0), "the older rock sets the signature of the raw material");
+        let values = crate::signature_scan::possible_values(&mining);
+        for wanted in [1585, 3170, 3175, 6350, 2100, 12_600] {
+            assert!(values.contains(&wanted), "{wanted} is a possible value");
+        }
+        // A class of a rarity that is none is no rock new in 5.0: with a name no raw material has, it adds nothing.
+        assert!(!values.contains(&2200) && !values.contains(&4_755), "{values:?}");
+        let hits: Vec<(String, u32)> =
+            mining.find_signature("2,100").into_iter().map(|h| (h.name, h.chunks)).collect();
+        assert_eq!(hits, [(format!("Iron{SMALL_MARK}"), 1)]);
     }
 
     #[test]

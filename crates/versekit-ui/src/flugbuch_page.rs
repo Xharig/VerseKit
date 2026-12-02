@@ -159,6 +159,8 @@ pub struct FlightState {
     view: Option<Arc<View>>,
     shared: Arc<Mutex<Shared>>,
     started: Option<f64>,
+    /// The load under way is the first one: the page shows the saved sessions and says that it reads the logs.
+    first_load: bool,
     last_frame: Option<u64>,
     lens: Lens,
     /// The technical lines too: connection, server, shard, loading screens, ships.
@@ -195,6 +197,7 @@ impl FlightState {
             )),
             shared: Arc::default(),
             started: None,
+            first_load: false,
             last_frame: None,
             lens: Lens::All,
             technical: false,
@@ -288,22 +291,34 @@ impl FlightState {
             shared.running = true;
         }
         self.started = Some(now);
+        let first = self.view.is_none();
+        self.first_load = first;
         let (shared, ctx, lock) = (Arc::clone(&self.shared), ctx.clone(), writeguard::state());
         language::spawn_with_language(move || {
             writeguard::adopt(&lock);
             let paths = Paths::new(host);
-            // The logs first: the last session still lies in the `Game.log` after the game is closed, and nothing
+            let view_of = |paths: &Paths| {
+                let book = Book::load(paths);
+                // The number of a shard is private in streamer mode: it is learned before anything is drawn.
+                for event in book.sessions.iter().flat_map(|s| &s.events) {
+                    if let Some(id) = &event.data.shard {
+                        shard::keep_private(&shard::Shard { id: id.clone() });
+                    }
+                }
+                Arc::new(View::of(book).with_telemetry(telemetry_book::load(paths)))
+            };
+            // A page opened the first time shows the saved sessions at once: reading the logs can take a while (all
+            // of them after a new format).
+            if first {
+                let view = view_of(&paths);
+                shared.lock().unwrap_or_else(|e| e.into_inner()).view = Some(view);
+                ctx.request_repaint();
+            }
+            // Then the logs: the last session still lies in the `Game.log` after the game is closed, and nothing
             // else fills the file while only this page is open.
             let source = LogSource::new(&paths, LogSource::sources_of(&paths));
             flugbuch::catch_up(&source, &play_stats::log_files(&paths));
-            let book = Book::load(&paths);
-            // The number of a shard is private in streamer mode: it is learned before anything is drawn.
-            for event in book.sessions.iter().flat_map(|s| &s.events) {
-                if let Some(id) = &event.data.shard {
-                    shard::keep_private(&shard::Shard { id: id.clone() });
-                }
-            }
-            let view = Arc::new(View::of(book).with_telemetry(telemetry_book::load(&paths)));
+            let view = view_of(&paths);
             let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
             shared.view = Some(view);
             shared.running = false;
@@ -566,6 +581,10 @@ fn draw(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState) -> Option<String>
         widgets::loading(ui, scheme, &t("s_sa_laedt"));
         return state.take_notice();
     };
+    if state.first_load && state.running() {
+        widgets::loading(ui, scheme, &t("s_sa_laeuft"));
+        ui.add_space(GAP);
+    }
     let lang = language::current();
     // The newest session stands open the first time the page shows it.
     if !state.opened_first

@@ -28,7 +28,7 @@
 use super::*;
 use crate::paint::{self, KeyColours, Scheme};
 use resvg::tiny_skia::{self, Pixmap};
-use versekit_core::telemetry::catalog::{CATALOG, EVENT_NAMES, Entry, Group, Reading, Source, Unit};
+use versekit_core::telemetry::catalog::{CATALOG, Entry, Group, Reading, Source, Unit};
 use versekit_core::telemetry::look;
 use versekit_core::telemetry::warnings::Limits;
 use versekit_core::theme::Color;
@@ -39,55 +39,7 @@ struct Example {
     reading: Option<Reading>,
 }
 
-/// A text the game sends for a value of text.
-fn text_of(key: &str) -> &'static str {
-    match key {
-        "sitz" => "Pilot",
-        "schiff_klasse" => "AEGS_Gladius",
-        "schiff_kennung" => "Gladius",
-        "hersteller" => "Aegis Dynamics",
-        "waffen_preset" => "Alle Waffen",
-        _ => "Text",
-    }
-}
-
-/// The reading of a value as the game sends it on a usual flight.
-pub(super) fn usual(entry: &Entry) -> Reading {
-    let whole = matches!(
-        entry.source,
-        Source::Int(_)
-            | Source::Level(_)
-            | Source::Count(_)
-            | Source::CountWhere(..)
-            | Source::Countermeasure(_)
-            | Source::FloatCount(_)
-            | Source::EventCount(_)
-    );
-    match entry.source {
-        Source::Flag(_) => Reading::Flag(true),
-        Source::Text(_) => Reading::Text(text_of(entry.key).to_string()),
-        Source::Choice(_, names) => Reading::Choice(names.iter().copied().find(|n| !n.is_empty()).unwrap_or("")),
-        Source::Availability(_) => Reading::Choice("tm_c_an"),
-        Source::LastEvent => Reading::Choice(EVENT_NAMES[2]),
-        _ if whole => Reading::Whole(match entry.unit {
-            Unit::Auec => 1_234_567,
-            Unit::Pieces => 4,
-            _ => 2,
-        }),
-        _ => Reading::Number(match (entry.key, entry.unit) {
-            ("g_kraft" | "g_hoechst", _) => 3.4,
-            (_, Unit::Share) => 0.78,
-            (_, Unit::Bpm) => 72.0,
-            (_, Unit::G | Unit::Atm) => 1.0,
-            (_, Unit::Celsius) => 21.5,
-            (_, Unit::MetresPerSecond) => 216.0,
-            (_, Unit::Metres) => 1234.0,
-            (_, Unit::Degrees) => 274.0,
-            (_, Unit::KgPerCubicMetre) => 1.2,
-            _ => 0.42,
-        }),
-    }
-}
+pub(super) use versekit_core::telemetry::catalog::usual;
 
 /// The readings worth a picture each: the levels of a supply, the ends and the middle of a scale, both sides of a
 /// switch, the first and the last state of a choice, a small and a large balance; one reading for the rest.

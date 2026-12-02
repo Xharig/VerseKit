@@ -49,11 +49,14 @@ use crate::paths::Paths;
 use crate::play_stats::{self, Deaths};
 use crate::playtime::{number, write_beside};
 use crate::pypath::Flavor;
+use crate::quantum_point;
 use crate::stats_report;
 use crate::text::decode_replace;
 
 pub const FILE: &str = "flugbuch.json";
-pub const FORMAT: i64 = 1;
+/// 2: a target the log names by a number is named where another line names that number; every log still there is
+/// read once more.
+pub const FORMAT: i64 = 2;
 /// The most events one session keeps; the ones that come often go first (see [`Kind::rank`]).
 pub const MAX_EVENTS: usize = 5000;
 /// A lost connection is told by two lines in the same moment; two within this many seconds are one event.
@@ -111,6 +114,8 @@ static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
         CORPSE_MARK,
         crate::shard::JOIN_MARK,
         injuries::NOTIFICATION,
+        quantum_point::MARKS[0],
+        quantum_point::MARKS[1],
     ];
     let escaped: Vec<String> = literals.iter().map(|l| regex::escape(l)).collect();
     Regex::new(&escaped.join("|")).expect("aus maskierten Teilen gebaut")
@@ -319,6 +324,12 @@ pub struct Scan<'a> {
     own_ships: HashSet<String>,
     /// Planet name by the number of its entity, of this session.
     planets: HashMap<String, String>,
+    /// The names other lines give the numbers of quantum targets, of this session.
+    points: quantum_point::Names,
+    /// The targets and jumps whose target the log named by a number not named yet: moment, whether a jump, number.
+    unnamed: Vec<(i64, bool, String)>,
+    /// The number of the last target while it has no name.
+    last_number: Option<String>,
     last_target: Option<String>,
     start_pending: bool,
     deaths: Deaths,
@@ -337,6 +348,9 @@ impl<'a> Scan<'a> {
             events: Vec::new(),
             own_ships: HashSet::new(),
             planets: HashMap::new(),
+            points: quantum_point::Names::default(),
+            unnamed: Vec::new(),
+            last_number: None,
             last_target: None,
             start_pending: false,
             deaths: Deaths::default(),
@@ -362,13 +376,30 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// The target of a choice: a key, or the name of a planet where the log names it by the number of its entity;
-    /// `None` for a number nothing is known about.
+    /// The target of a choice: a key, or the name of a planet or of a point (`quantum_point`) where the log names it
+    /// by its number; `None` for a number nothing is known about yet.
     fn target_of(&self, raw: &str) -> Option<String> {
         if raw.bytes().all(|b| b.is_ascii_digit()) {
-            return self.planets.get(raw).cloned();
+            return self.named_number(raw);
         }
         Some(play_stats::place_key(raw))
+    }
+
+    fn named_number(&self, number: &str) -> Option<String> {
+        self.planets.get(number).cloned().or_else(|| self.points.get(number).map(play_stats::place_key))
+    }
+
+    /// Gives the targets and jumps named by a number the name a later line of the log gave that number.
+    fn name_late_targets(&mut self) {
+        for (at, jump, number) in std::mem::take(&mut self.unnamed) {
+            let Some(name) = self.named_number(&number) else { continue };
+            let kind = if jump { Kind::Jump } else { Kind::Target };
+            if let Some(event) =
+                self.events.iter_mut().find(|e| e.at == at && e.kind == kind && e.data.target.is_none())
+            {
+                event.data.target = Some(name);
+            }
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -388,6 +419,11 @@ impl<'a> Scan<'a> {
                 let mut event = Event::new(at, Kind::Jump);
                 event.data.ship = Some(play_stats::ship_class(&c[1]));
                 event.data.target.clone_from(&self.last_target);
+                if event.data.target.is_none()
+                    && let Some(number) = &self.last_number
+                {
+                    self.unnamed.push((at, true, number.clone()));
+                }
                 self.push(event);
             }
         } else if line.contains(ATTACHMENT_MARK) {
@@ -415,6 +451,10 @@ impl<'a> Scan<'a> {
                 let target = self.target_of(&c[1]);
                 self.start_pending = true;
                 self.last_target.clone_from(&target);
+                self.last_number = target.is_none().then(|| c[1].to_string()).filter(|n| quantum_point::is_number(n));
+                if let Some(number) = &self.last_number {
+                    self.unnamed.push((at, false, number.clone()));
+                }
                 let mut event = Event::new(at, Kind::Target);
                 event.data.target = target;
                 self.push(event);
@@ -453,6 +493,8 @@ impl<'a> Scan<'a> {
             if let Some(c) = PLANET.captures(line) {
                 self.planets.insert(c[2].to_string(), c[1].to_string());
             }
+        } else if quantum_point::MARKS.iter().any(|mark| line.contains(mark)) {
+            self.points.learn(line);
         } else if line.contains(LOADING_MARK) {
             if let Some(c) = LOADING.captures(line) {
                 let mut event = Event::new(at, Kind::Loading);
@@ -487,6 +529,7 @@ impl<'a> Scan<'a> {
         if end < start {
             return None;
         }
+        self.name_late_targets();
         if let Some(spawned) = seconds(facts.spawned.as_deref().unwrap_or("")).filter(|s| *s != 0) {
             self.events.insert(0, Event::new(spawned, Kind::Start));
         }
@@ -829,7 +872,13 @@ impl Book {
 
     /// The readable name of a place number; `None` for a number that was never learned.
     pub fn place_name(&self, number: &str) -> Option<String> {
-        self.learned.get(number).map(|key| location::display_name(key, &self.names))
+        self.learned.get(number).map(|key| {
+            let low = key.to_lowercase();
+            match self.places.get(&low) {
+                Some(name) if low.starts_with("starchitect_") && !self.names.contains_key(&low) => name.clone(),
+                _ => location::display_name(key, &self.names),
+            }
+        })
     }
 
     /// The readable name of a target the player chose, in `lang`; `None` for a target the log named by an unknown

@@ -176,6 +176,8 @@ fn every_craftable_item_lands_in_exactly_one_category_of_the_terminal() {
     assert!(book.items.len() > 1500, "{} items", book.items.len());
     let mut wrong = Vec::new();
     let mut per_place = std::collections::BTreeMap::<String, usize>::new();
+    // The places the 5.0 build fills first, with the names in them, to look at.
+    let mut named = std::collections::BTreeMap::<String, Vec<String>>::new();
     for item in &book.items {
         let found = versekit_core::fabricator::places(&item.catalog_kind, &item.kind, &item.subtype);
         if found.len() != 1 {
@@ -191,10 +193,19 @@ fn every_craftable_item_lands_in_exactly_one_category_of_the_terminal() {
         }
         let place = found[0];
         let key = versekit_core::fabricator::CATEGORIES[place.category].key;
-        *per_place.entry(format!("{key}/{}", place.sub.unwrap_or("-"))).or_default() += 1;
+        let at = format!("{key}/{}", place.sub.unwrap_or("-"));
+        if ["waffen/spezial", "waffen/nahkampf", "waffen/aufsaetze"].contains(&at.as_str()) {
+            named.entry(at.clone()).or_default().push(item.name.clone());
+        }
+        *per_place.entry(at).or_default() += 1;
     }
     println!("{} items: {per_place:?}", book.items.len());
+    println!("{named:#?}");
     assert!(wrong.is_empty(), "{} items without exactly one place:\n{}", wrong.len(), wrong.join("\n"));
+    // The grenade launcher of 5.0 stands with the heavy weapons, where the build has it.
+    let launchers: Vec<&String> = book.items.iter().map(|i| &i.name).filter(|n| n.contains("GP-33")).collect();
+    let special = named.get("waffen/spezial").cloned().unwrap_or_default();
+    assert!(launchers.iter().all(|n| special.contains(n)), "GP-33 not under Weapons · Special: {launchers:?}");
 }
 
 #[test]

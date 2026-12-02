@@ -190,6 +190,14 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut StockState) {
         );
         ui.add(egui::Label::new(text).wrap());
     }
+    let fit = home.as_deref().and_then(|home| {
+        let plain: Vec<Row> = rows.iter().map(|(row, _)| row.clone()).collect();
+        let leaving: HashSet<(Store, usize)> = struck.iter().map(|row| (row.store, row.index)).collect();
+        core::fit(&plain, |row| leaving.contains(&(row.store, row.index)), home, &state.sugg.fills)
+    });
+    if let Some(home) = &home {
+        fit_note(ui, scheme, state, home, fit.as_ref());
+    }
     if !struck.is_empty() {
         let title = tf("s_mlu_liste", &[("n", Arg::from(struck.len()))]);
         let mut open = state.reloc.preview_open;
@@ -222,7 +230,11 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut StockState) {
             && blocked.is_none()
             && let Some(home) = &home
         {
-            let question = tf("s_mlu_frage", &[("ort", Arg::from(home.as_str())), ("m", Arg::from(struck.len()))]);
+            let mut question = tf("s_mlu_frage", &[("ort", Arg::from(home.as_str())), ("m", Arg::from(struck.len()))]);
+            if fit.as_ref().is_some_and(|fit| fit.over() > 0.0) {
+                question.push(' ');
+                question.push_str(&tf("s_mlf_frage_zuviel", &[("ort", Arg::from(home.as_str()))]));
+            }
             row.add(egui::Label::new(RichText::new(question).color(color(scheme.red_text()))).wrap());
             if row.add(widgets::Button::new(&t("s_mlg_bestaetigen"), ButtonKind::Danger, scheme)).clicked() {
                 run = Some(Ask::Move);
@@ -248,6 +260,56 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut StockState) {
         Some(Ask::Move) => move_home(state),
         Some(Ask::Back) => take_back(state),
         None => {}
+    }
+}
+
+/// A number of SCU as a whole number with the thousands marks of the language.
+pub(super) fn scu_text(lang: language::Lang, value: f64) -> String {
+    formats::count(lang, value.round() as i64)
+}
+
+/// What the move does to the fill of the home place: the estimate, the warning when it goes over the limit, and
+/// that the limit is not known yet.
+fn fit_note(ui: &mut Ui, scheme: &Scheme, state: &StockState, home: &str, fit: Option<&core::Fit>) {
+    let lang = language::current();
+    let Some(fit) = fit else {
+        // The hint asks for a drag in the game: only worth it while VerseKit reads the stock lines of the log.
+        if state.sugg.fills.is_empty() && state.sugg.paths.as_ref().is_some_and(versekit_core::stock_journal::enabled) {
+            widgets::hint(ui, scheme, &t("s_mlf_umzug_unbekannt"));
+        }
+        return;
+    };
+    let text = if fit.from_log {
+        tf(
+            "s_mlf_umzug_log",
+            &[
+                ("ort", Arg::from(home)),
+                ("jetzt", Arg::from(scu_text(lang, fit.before))),
+                ("neu", Arg::from(scu_text(lang, fit.incoming))),
+                ("nachher", Arg::from(scu_text(lang, fit.after()))),
+                ("grenze", Arg::from(scu_text(lang, fit.capacity))),
+            ],
+        )
+    } else {
+        tf(
+            "s_mlf_umzug_lager",
+            &[
+                ("ort", Arg::from(home)),
+                ("nachher", Arg::from(scu_text(lang, fit.after()))),
+                ("grenze", Arg::from(scu_text(lang, fit.capacity))),
+            ],
+        )
+    };
+    ui.add(egui::Label::new(RichText::new(text).small().color(color(scheme.sub))).wrap());
+    if fit.over() > 0.0 {
+        let warning = tf("s_mlf_umzug_zuviel", &[("ueber", Arg::from(scu_text(lang, fit.over())))]);
+        ui.add(egui::Label::new(RichText::new(warning).strong().color(color(scheme.red_text()))).wrap());
+    } else if fit.nearly() {
+        ui.add(egui::Label::new(RichText::new(t("s_mlf_umzug_fast")).strong().color(color(scheme.yellow))).wrap());
+    }
+    if fit.without_volume > 0 {
+        let note = tf("s_mlf_umzug_ohne_volumen", &[("n", Arg::from(fit.without_volume))]);
+        ui.add(egui::Label::new(RichText::new(note).small().color(color(scheme.sub))).wrap());
     }
 }
 
@@ -681,6 +743,121 @@ mod tests {
         assert_eq!(on_disk(&paths, stock::TRADE_FILE).len(), 2, "moved after the answer");
         let (texts, _) = frames(&ctx, &mut state, 1000.0, None);
         assert!(texts.contains(&tf("s_mlu_abgleich", &[("n", Arg::from(3))])), "the list to compare: {texts:?}");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    fn full_place(name: &str, capacity: f64, used: f64) -> versekit_core::stock_journal::fill::PlaceFill {
+        versekit_core::stock_journal::fill::PlaceFill {
+            place: "4711".into(),
+            name: Some(name.into()),
+            time: 1_793_000_000,
+            capacity,
+            used,
+        }
+    }
+
+    #[test]
+    fn a_move_over_the_limit_of_the_home_place_warns_and_the_question_names_it() {
+        let _language = setup();
+        let (home, paths) = world("grenze");
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        ctx.enable_accesskit();
+        let mut state = page(&paths);
+        state.sugg.fills = vec![full_place("Orison", 10_000.0, 9_990.0)];
+        state.reloc.home = "Orison".into();
+        let warning = tf("s_mlf_umzug_zuviel", &[("ueber", Arg::from("22"))]);
+        let estimate = tf(
+            "s_mlf_umzug_log",
+            &[
+                ("ort", Arg::from("Orison")),
+                ("jetzt", Arg::from("9.990")),
+                ("neu", Arg::from("32")),
+                ("nachher", Arg::from("10.022")),
+                ("grenze", Arg::from("10.000")),
+            ],
+        );
+        let button = tf("s_mlu_umziehen", &[("ort", Arg::from("Orison"))]);
+        let (texts, _) = frames(&ctx, &mut state, 1000.0, Some(&button));
+        assert!(texts.contains(&estimate), "{texts:?}");
+        assert!(texts.contains(&warning), "{texts:?}");
+        let asked = format!(
+            "{} {}",
+            tf("s_mlu_frage", &[("ort", Arg::from("Orison")), ("m", Arg::from(3))]),
+            tf("s_mlf_frage_zuviel", &[("ort", Arg::from("Orison"))])
+        );
+        assert!(texts.contains(&asked), "{texts:?}");
+        state.sugg.fills = vec![full_place("Orison", 10_000.0, 5_000.0)];
+        let (texts, _) = frames(&ctx, &mut state, 1000.0, None);
+        assert!(!texts.contains(&warning), "room enough, no warning: {texts:?}");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_move_without_any_limit_of_the_log_says_where_it_comes_from() {
+        let _language = setup();
+        let (home, paths) = world("ohnegrenze");
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let mut state = page(&paths);
+        state.reloc.home = "Orison".into();
+        let (texts, _) = frames(&ctx, &mut state, 1000.0, None);
+        assert!(texts.contains(&t("s_mlf_umzug_unbekannt")), "{texts:?}");
+        assert!(versekit_core::stock_journal::set_enabled(&paths, false));
+        let (texts, _) = frames(&ctx, &mut state, 1000.0, None);
+        assert!(!texts.contains(&t("s_mlf_umzug_unbekannt")), "no drag helps while the log is not read: {texts:?}");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_block_of_the_places_shows_the_fill_and_the_limit_of_the_log() {
+        let _language = setup();
+        let (home, paths) = world("fuellstand");
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let mut state = page(&paths);
+        state.sugg.fills = vec![full_place("Levski", 10_000.0, 9_500.0), full_place("Orison", 10_000.0, 7_420.0)];
+        state.fill_open = true;
+        let (texts, _) = frames(&ctx, &mut state, 1000.0, None);
+        let title = tf("s_mlf_titel_warn", &[("n", Arg::from(2)), ("m", Arg::from(1))]);
+        assert!(texts.contains(&title), "{texts:?}");
+        let line = |used: &str| tf("s_mlf_zeile", &[("belegt", Arg::from(used)), ("grenze", Arg::from("10.000"))]);
+        assert!(texts.contains(&line("7.420")), "{texts:?}");
+        assert!(texts.contains(&line("9.500")) && texts.contains(&t("s_mlf_fast_voll")), "{texts:?}");
+        state.sugg.fills.clear();
+        let (texts, _) = frames(&ctx, &mut state, 1000.0, None);
+        assert!(!texts.contains(&title), "no block without a fill");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_block_of_the_places_fits_every_size_and_both_languages() {
+        let _language = setup();
+        let (home, paths) = world("fuellbreit");
+        let mut findings = Vec::new();
+        for choice in [Choice::De, Choice::En] {
+            language::set_thread_language(choice);
+            for points in crate::test_sizes() {
+                for width in [380.0, 520.0, 900.0] {
+                    let ctx = egui::Context::default();
+                    crate::install(&ctx);
+                    crate::apply_size(&ctx, points);
+                    let mut state = page(&paths);
+                    state.sugg.fills = vec![
+                        full_place("Seraphim Station Stanton Crusader", 10_000.0, 10_400.0),
+                        full_place("Orison", 10_000.0, 9_100.0),
+                    ];
+                    state.fill_open = true;
+                    state.reloc.home = "Orison".into();
+                    let (_, over) = frames(&ctx, &mut state, width, None);
+                    if over > 0.5 {
+                        findings.push(format!("{choice:?} size {points} width {width}: {over:.0} too wide"));
+                    }
+                }
+            }
+        }
+        language::set_thread_language(Choice::De);
+        assert!(findings.is_empty(), "{}", findings.join("\n"));
         let _ = std::fs::remove_dir_all(home);
     }
 

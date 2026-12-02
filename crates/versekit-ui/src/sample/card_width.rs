@@ -29,11 +29,11 @@ use versekit_core::theme;
 
 use super::docking::tests::draw_cards;
 use super::real_data::{folder, host_apart, host_in};
-use super::{NAV, SamplePage};
+use super::{NAV, STREAMDECK_PART, SamplePage};
 
 /// The windows the pages are drawn in: wide, the smallest window of the program (880 wide) and one narrower than
 /// the program allows (a harder case).
-const SIZES: [(f32, f32); 4] = [(1280.0, 900.0), (900.0, 700.0), (880.0, 700.0), (700.0, 700.0)];
+const SIZES: [(f32, f32); 5] = [(1280.0, 900.0), (900.0, 700.0), (880.0, 700.0), (700.0, 700.0), (2560.0, 1000.0)];
 /// Two widths are the same when they differ by less than this (points).
 const SAME: f32 = 0.6;
 
@@ -249,7 +249,7 @@ fn the_cards_of_the_settings_are_the_same_width_one_below_the_other() {
         // A tab by the key of its part: its page, then the tab.
         real.go_to(key);
         real.open_tab_of(key);
-        for (width, height) in [(1280.0, 900.0), (1900.0, 1000.0), (880.0, 700.0)] {
+        for (width, height) in [(1280.0, 900.0), (1900.0, 1000.0), (2560.0, 1000.0), (880.0, 700.0)] {
             let cards = draw_cards(&mut real, width, height);
             for (card, full) in uneven_rects(&cards) {
                 findings.push(format!(
@@ -286,6 +286,45 @@ fn the_pages_of_the_check_do_not_see_the_game_of_this_computer() {
     let inside = std::path::Path::new(&found).starts_with(&dir);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(inside, "the game folder of the check is {found}, outside its own folder");
+}
+
+/// A page of cards of setting rows (the services, the keys of the Stream Deck, the backup, the Basetool) does not
+/// stretch over a very wide window: each column of cards stays at most 1,000 points wide, the cards of a page stay of
+/// one width, and in a window that is not wider than the columns ask nothing changes.
+#[test]
+fn a_page_of_cards_stands_at_most_as_wide_as_its_columns_in_a_very_wide_window() {
+    let _language = crate::language_lock();
+    theme::set_current("original");
+    versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+    let dir = folder("kartenbreite-breit");
+    // The program on real data, and the one with sample contents.
+    let mut windows = [SamplePage::with_settings(apart(&dir)), SamplePage::preview()];
+    // A column of cards stands at most this wide (points), whatever the constant of the program says.
+    let column = 1000.0;
+    // The window, the page, and how many columns of cards it has at most.
+    let pages: [(usize, &str, f32); 5] = [
+        (0, "s_dienste", 1.0),
+        (0, STREAMDECK_PART, 2.0),
+        (0, "hf_sichern", 1.0),
+        (1, "hf_sichern", 1.0),
+        (1, "k_basetool_verbindung", 2.0),
+    ];
+    for (window, key, columns) in pages {
+        let page = &mut windows[window];
+        let most = columns * column + (columns - 1.0) * crate::layout::GAP + 1.0;
+        page.go_to(key);
+        page.open_tab_of(key);
+        let narrow = draw_cards(page, 1100.0, 900.0);
+        let wide = draw_cards(page, 2560.0, 1000.0);
+        assert!(!wide.is_empty(), "{key}: cards in the very wide window");
+        for card in &wide {
+            assert!(card.width() <= most, "{key}: a card {:.0} wide in the very wide window, at most {most:.0}", card.width());
+        }
+        let widest = |cards: &[Rect]| cards.iter().map(Rect::width).fold(0.0, f32::max);
+        assert!(widest(&narrow) <= widest(&wide) + 1.0, "{key}: the narrow window is not changed by the cap");
+        assert!(uneven_rects(&wide).is_empty(), "{key}: cards of different widths in the very wide window");
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

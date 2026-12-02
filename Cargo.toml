@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "5.8.2"
+version = "5.9.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-only"
@@ -86,6 +86,16 @@ windows-sys = { version = "0.61", features = [
 [profile.release]
 lto = "thin"
 codegen-units = 1
+# File and line of each place of the crates of this workspace in the full symbol file (versekit.pdb). The setup does
+# not carry that file (about 120 MB) but the small one with the function names (versekit-public.pdb, written beside it
+# by crates/versekit-app/build.rs); the full one goes to the archive of the releases (tools/symbole_holen.ps1) and
+# resolves the places of a hang report later (tools/haenger_zeilen.ps1). The program file stays about as it was.
+debug = "line-tables-only"
+
+# No lines for the dependencies: they made the full file about 1.5 times as large (187 MB against 120 MB), for places
+# a hang hardly stands in. Their functions stay named in the small file.
+[profile.release.package."*"]
+debug = false
 
 # Debug builds keep line numbers for the workspace crates and no debug info for dependencies,
 # which keeps target/debug small; backtraces still name file and line.

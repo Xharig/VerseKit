@@ -74,6 +74,8 @@ fn stamp_of(path: &str) -> Stamp {
 struct Files {
     /// The nine switches; `None` where there is no `attributes.xml`.
     switches: Option<Vec<(&'static str, f64)>>,
+    /// The installation is Star Citizen 5.0 or later: no sharpening, one quality row more.
+    five: bool,
     levels: Vec<(&'static str, i64)>,
     quality: Vec<(&'static str, i64)>,
     renderer: Option<i64>,
@@ -116,6 +118,7 @@ fn read_files(paths: &Paths, install: Option<&str>) -> Files {
     let value = |key: &str| folder.as_deref().and_then(|f| usercfg::value(f, key)).unwrap_or_default();
     Files {
         switches: text.as_deref().map(graphics::read_text),
+        five: graphics::is_five(paths, install),
         levels: text.as_deref().map(graphics::levels_text).unwrap_or_default(),
         quality: text.as_deref().map(graphics::quality_text).unwrap_or_default(),
         renderer: if install.is_some() { None } else { renderer::read(paths, None) },
@@ -649,7 +652,10 @@ pub fn show_page(
     let has_renderer = state.renderer_value().is_some();
     let has_cfg = files.folder.is_some();
     let mut titles = vec![t("hf_grafik"), t("s_gr_q_titel")];
-    let mut sizes = vec![usize::from(has_renderer) + graphics::SETTINGS.len(), 2 + graphics::EDIT_ROWS.len()];
+    let mut sizes = vec![
+        usize::from(has_renderer) + graphics::settings(files.five).len(),
+        2 + graphics::edit_rows(files.five).len(),
+    ];
     if has_cfg {
         titles.push(t("s_gr_cfg_titel"));
         sizes.push(1 + 3);
@@ -692,7 +698,8 @@ fn switch_row(ui: &mut Ui, scheme: &Scheme, state: &mut GrafikState, has_rendere
         }
         return picked.is_some();
     }
-    let setting = graphics::SETTINGS[r - usize::from(has_renderer)];
+    let five = state.files.as_ref().is_some_and(|f| f.five);
+    let setting = graphics::settings(five)[r - usize::from(has_renderer)];
     let (caption, help) = captions(setting.name);
     let (name, hint) = (t(caption), if help.is_empty() { String::new() } else { t(help) });
     let value = state.switch_value(setting.name, setting.default);
@@ -764,7 +771,8 @@ fn quality_row(ui: &mut Ui, scheme: &Scheme, state: &mut GrafikState, r: usize) 
             None => state.pending.set_attribute(graphics::OVERALL, None),
             Some(level) => {
                 // As the game does it when a preset is chosen: every row gets the level of the preset.
-                for (row, wanted) in graphics::preset_rows(level) {
+                let five = state.files.as_ref().is_some_and(|f| f.five);
+                for (row, wanted) in graphics::preset_rows_for(five, level) {
                     state.pending.set_attribute(row, Some(wanted as f64));
                 }
                 state.pending.set_attribute(graphics::OVERALL, Some(level as f64));
@@ -772,7 +780,8 @@ fn quality_row(ui: &mut Ui, scheme: &Scheme, state: &mut GrafikState, r: usize) 
         }
         return true;
     }
-    let (row_name, key) = graphics::EDIT_ROWS[r - 2];
+    let five = state.files.as_ref().is_some_and(|f| f.five);
+    let (row_name, key) = graphics::edit_rows(five)[r - 2];
     let name = t(key);
     let options = level_options(graphics::top_level(row_name).unwrap_or(4));
     let current = state.level(row_name);
@@ -1263,6 +1272,44 @@ mod tests {
         let fps = bench.state.fps.clone();
         assert_eq!(fps[0], "60", "the frame rate of the user.cfg stands in its field");
         let _ = std::fs::remove_dir_all(&bench.home);
+    }
+
+    /// Star Citizen 5.0 has no sharpening and a quality row more; the version before has the sharpening and not
+    /// the row. The page follows the `build_manifest.id` of the installation it shows.
+    #[test]
+    fn the_page_follows_the_version_of_the_game_for_the_sharpening_and_the_row_of_5_0() {
+        let _guard = setup();
+        for (five, name) in [(false, "v4"), (true, "v5")] {
+            let mut bench = Bench::new(name, Some(7200));
+            let version = if five { ("5.0.203.16767", "sc-alpha-5.0.0") } else { ("4.10.197.2878", "sc-alpha-4.10.2") };
+            std::fs::write(
+                format!("{}/build_manifest.id", bench.game),
+                format!("{{\"Data\": {{\"Branch\": \"{}\", \"Version\": \"{}\"}}}}", version.1, version.0),
+            )
+            .unwrap();
+            let mut texts = bench.until(|t| shows(t, "AMD Ryzen"));
+            let files = bench.state.files.as_ref().expect("read");
+            assert_eq!(files.five, five);
+            assert_eq!(shows(&texts, &t("s_gr_schaerfen")), !five, "the sharpening: {texts:?}");
+            // The page is long: scroll until the end of the rows is drawn.
+            for _ in 0..40 {
+                bench.frame(vec![Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, -12.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                    source: egui::MouseWheelSource::Wheel,
+                }]);
+                texts = bench.settle().0;
+                if shows(&texts, &t("s_gr_q_planetentexturen")) {
+                    break;
+                }
+            }
+            assert!(shows(&texts, &t("s_gr_q_planetentexturen")), "the last old row is drawn: {texts:?}");
+            assert_eq!(shows(&texts, &t("s_gr_q_planetenstreuung")), five, "the row of 5.0: {texts:?}");
+            assert_eq!(graphics::settings(five).len(), if five { 8 } else { 9 });
+            let _ = std::fs::remove_dir_all(&bench.home);
+        }
     }
 
     #[test]

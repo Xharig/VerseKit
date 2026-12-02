@@ -105,6 +105,12 @@ fn pairs(s: &Scheme) -> Vec<(String, Color, Color, f64)> {
     all.push(("Akzentlinie auf gewähltem Reiter".into(), s.accent, tab_colors(s, true, false).fill, mark));
     all.push(("Akzentrand überfahrener Reiter".into(), s.accent, tab_colors(s, false, true).fill, mark));
     all.push(("Akzentlinie unter der Reiterreihe".into(), s.accent, s.bg, mark));
+    // The rings of the telemetry tiles on their tile: every tone of a fill and of a scale.
+    use versekit_core::telemetry::look::Tone;
+    for tone in [Tone::Accent, Tone::Green, Tone::Yellow, Tone::Orange, Tone::Red, Tone::Blue] {
+        let ring = versekit_ui::telemetry_board::tone_colour(s, tone);
+        all.push((format!("Kachelring {} auf Kachel", tone.saved()), ring, s.surface, mark));
+    }
     all
 }
 

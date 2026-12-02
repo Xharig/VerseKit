@@ -45,6 +45,7 @@ use crate::layout::GAP;
 use crate::widgets::{self, ButtonKind};
 
 mod book_tab;
+mod fill_block;
 mod relocation;
 mod scan;
 mod suggestions;
@@ -335,6 +336,8 @@ pub struct StockState {
     moved_unneeded: bool,
     /// The panel that moves both stores to one home place.
     reloc: relocation::Relocation,
+    /// The block with the fill of the places is folded open.
+    fill_open: bool,
     /// The tab "Lager-Scans" is the one shown: the questions and the last scans of the stock scan.
     scans: bool,
     book: book_tab::BookTab,
@@ -404,6 +407,7 @@ impl Default for StockState {
             moved_seen: false,
             moved_unneeded: false,
             reloc: relocation::Relocation::default(),
+            fill_open: false,
             scans: false,
             book: book_tab::BookTab::default(),
         }
@@ -1842,6 +1846,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StockState) {
     let now = ui.input(|i| i.time);
     state.look_at_suggestions(now, false);
     suggestions::show_block(ui, scheme, state);
+    fill_block::show(ui, scheme, state);
     state.split.show_form(ui, scheme);
     // Filters and search stand right above the table they narrow.
     filters(ui, scheme, state, &rows);

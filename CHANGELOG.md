@@ -6,6 +6,65 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 
 Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.9.0 - 2026-12-02
+
+> Das erste Update am Patchday Mittwoch: Ab jetzt kommen Updates einmal die
+> Woche, dazwischen nur dringende Hotfixes. 5.9.0 bringt die Übersicht ohne
+> Spiel, „Heute verdient“ im Overlay, den Füllstand im Lager und eigene Daten
+> für Testkanäle. Dazu ist VerseKit schon für Star Citizen 5.0 vorbereitet;
+> auf LIVE 4.10 bleibt alles wie gewohnt.
+
+### Neu
+
+- **Overlay, Heute verdient:** Unter dem Kontostand steht, was du am heutigen
+  Tag verdient hast. Beim Überfahren erscheinen die einzelnen Posten. Die Zeile
+  lässt sich ausblenden.
+- **Mein Lager, Füllstand:** Jeder Ort zeigt, wie voll er ist, gelesen aus dem
+  Game.log, mit „Stand hh:mm“. Der Wert kommt nur, wenn du etwas ziehst. Ein
+  Umzug warnt, wenn das Ziel zu voll würde.
+- **Testkanäle mit eigenen Daten:** Was Sitzungen im PTU schreiben (Baupläne,
+  Lager, Finanzen, Statistik, Flugbuch, Aufträge), liegt getrennt von deinen
+  LIVE-Daten. Oben steht dann „PTU-Daten“. Unter Installation & Pfade lassen
+  sich die Testdaten in den Papierkorb legen.
+- **Warnlampen-Tafel:** Alle zehn Warnlampen in einem Feld, auf der Übersicht
+  und im Overlay.
+- **Hänger-Wächter:** Antwortet das Fenster zehn Sekunden nicht, schreibt
+  VerseKit einen Bericht ins Fehlerprotokoll. Ein zweiter Start bei hängendem
+  Fenster fragt: warten oder beenden und neu starten.
+
+### Verbessert
+
+- **Übersicht ohne Spiel:** Die Telemetrie-Kacheln stehen gedimmt da und lassen
+  sich mit X entfernen, auch wenn das Spiel nicht läuft.
+- **Anpassen:** Ausgeblendete Werte erscheinen als kleine Kacheln mit Symbol
+  und Beispielwert, statt nur als Name. Werte, die erst mit Star Citizen 5.0
+  kommen, sind markiert.
+- **Finanzen, Kontoverlauf:** Eine Abbuchung kurz vor dem Ausparken steht als
+  „Wahrscheinlich: Schiff bereitgestellt“.
+- **Flugbuch und Statistik:** Quantum-Ziele tragen den Ortsnamen statt einer
+  Nummer.
+- **Overlay:** Die Reiter sind jetzt ab Werk an, auch für alle, die den
+  Schalter nie angefasst haben. Wer sie ausgeschaltet hat, behält seine Wahl.
+- **Speicher:** Gleichzeitige Lesungen der Spieldaten teilen sich die Data.p4k,
+  die Spitze sinkt von etwa 630 auf 316 MB. Die Schiffsplätze brauchen rund
+  330 MB weniger.
+- **Sehr breite Fenster:** Einzelne Karten werden nicht mehr endlos breit.
+- **Vorbereitet für Star Citizen 5.0:** Grafikseite (Schärfen entfällt,
+  Planetenstreuung neu), Stream-Deck-Tasten für Modus und Türen tippen statt
+  halten, neue Gegenstände, Ortsnamen und Herstellungsarten, Signatur-Scanner
+  mit den kleinen Felsen, Hinweis auf den Telemetrie-Schalter des Spiels.
+  Das greift erst mit 5.0; auf LIVE 4.10 bleibt alles wie bisher.
+
+### Behoben
+
+- **Golem:** Der Bergbau-Platz nahm keinen Laser an.
+- **Aufträge:** Eine Wartezeit, die das Spiel als Liste angibt, wird gelesen
+  und als Spanne gezeigt.
+- **Telemetrie:** Startet das Spiel keinen Dienst, sagen Seite und Overlay das,
+  statt nur zu warten.
+- **Testfassung auf einer Datenkopie:** Sie liest die echte Versionsliste und
+  installiert nie etwas.
+
 ## v5.8.2 - 2026-12-01
 
 > Das Flugbuch ist neu gebaut, Kaufen und Verkaufen und Routen stehen auf

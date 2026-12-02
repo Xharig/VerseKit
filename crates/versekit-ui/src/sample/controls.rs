@@ -2999,6 +2999,7 @@ pub(in crate::sample) mod tests {
                         "s_ov_zeige_schutzzone",
                         "s_ov_auftraege_max",
                         "s_ov_zeige_kontostand",
+                        "s_ov_zeige_heute_verdient",
                     ],
                 ),
                 (
@@ -3039,6 +3040,8 @@ pub(in crate::sample) mod tests {
         };
         assert_eq!(bench.page.overlay_helmet, versekit_core::helmet::Reminder::default(), "on, 60 s, silent");
         bench.page.overlay_helmet = versekit_core::helmet::Reminder { on: false, after: 120, sound: true };
+        assert!(bench.page.overlay_earned_today, "the line earned today is on from the start");
+        bench.page.overlay_earned_today = false;
         bench.settle();
         let file = std::fs::read_to_string(dir.join("einstellungen.json")).unwrap();
         assert!(file.contains("\"overlay_zeige_kontostand\": true"), "{file}");
@@ -3062,6 +3065,9 @@ pub(in crate::sample) mod tests {
         assert_eq!(again.overlay_helmet, bench.page.overlay_helmet);
         assert_eq!(read.helmet, bench.page.overlay_helmet, "the overlay reads the helmet reminder the page wrote");
         assert!(read.sections.contains(Section::Balance) && !read.sections.contains(Section::Health));
+        // The line earned today, off on the page: written, and the overlay takes it.
+        assert!(file.contains("\"overlay_zeige_heute_verdient\": false"), "{file}");
+        assert!(!again.overlay_earned_today && !read.earned_today);
         let _ = std::fs::remove_dir_all(dir);
     }
 

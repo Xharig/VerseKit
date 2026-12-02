@@ -105,6 +105,48 @@ fn the_ground_the_hand_mining_and_the_salvage_have_a_scan_signature_of_their_own
     assert_eq!(display_name("Quantainium"), "Quantainium");
 }
 
+/// 5.0: a raw material has a second, smaller signature in the small rock of 5.0 (Tin: 2,098 besides 4,195; Quartz:
+/// 2,105 besides 4,210). Where a number fits both (4,210 is one older rock of Quartz and two small ones) both are
+/// said, the older first, and told apart by the word for small behind the name of the small one; the older rock
+/// keeps its signature and its name.
+#[test]
+fn the_small_rock_of_5_0_is_told_from_the_same_raw_material_in_its_older_rock() {
+    use crate::language::{Lang, with_language};
+    let mut m = MiningData::of(
+        &jsonio::loads(
+            r#"{"format": 1, "elemente": {
+                "t": {"name": "Tin (Ore)", "scanSignature": 4195, "rarity": "common"},
+                "q": {"name": "Quartz (Raw)", "scanSignature": 4210, "rarity": "common"}}}"#,
+        )
+        .unwrap(),
+    );
+    m.apply_rocks(
+        &jsonio::loads(
+            r#"{"format": 1, "steine": [
+                {"klasse": "MineableRock_SurfaceCommon_Tin_v5", "name": "Tin (Ore)", "signatur": 2098.0},
+                {"klasse": "MineableRock_SurfaceCommon_Tin", "name": "Tin (Ore)", "signatur": 4195.0},
+                {"klasse": "MineableRock_SurfaceCommon_Quartz_v5", "name": "Quartz (Raw)", "signatur": 2105.0},
+                {"klasse": "MineableRock_SurfaceCommon_Quartz", "name": "Quartz (Raw)", "signatur": 4210.0}]}"#,
+        )
+        .unwrap(),
+    );
+    for (lang, small) in [(Lang::De, "klein"), (Lang::En, "small")] {
+        with_language(lang, || {
+            assert_eq!(describe(2_098, &m).material, format!("1× Tin (Ore) ({small})"));
+            assert_eq!(describe(4_195, &m).material, "1× Tin (Ore)", "no small rock makes 4,195");
+            assert_eq!(describe(4_196, &m).material, format!("2× Tin (Ore) ({small})"), "only the small one makes 4,196");
+            assert_eq!(describe(2_105, &m).material, format!("1× Quartz (Raw) ({small})"));
+            // Both fit exactly: the older rock and two small ones.
+            let both = describe(4_210, &m);
+            assert_eq!(both.material, format!("1× Quartz (Raw) · 2× Quartz (Raw) ({small})"), "{both:?}");
+            let marked = format!("Quartz (Raw){}", crate::mining_data::SMALL_MARK);
+            assert_eq!(display_name(&marked), format!("Quartz (Raw) ({small})"));
+        });
+    }
+    // The raw material keeps the signature of its older rock, and the new one adds its own.
+    assert_eq!(m.elements().iter().find(|e| e.name == "Quartz (Raw)").map(|e| e.signature), Some(4210.0));
+}
+
 #[test]
 fn ores_come_before_the_salvage_and_a_real_scan_of_a_game_is_named_as_seen() {
     use crate::language::{Lang, with_language};

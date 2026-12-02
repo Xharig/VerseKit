@@ -70,6 +70,7 @@ pub mod values_store;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use p4kx_archive::{Archive, Entry};
 use p4kx_dataforge::DataForge;
@@ -93,7 +94,43 @@ const MAX_ENTRY_LEN: u64 = 2 << 30;
 /// The opened `Data.p4k` of one game channel.
 #[derive(Debug)]
 pub struct GameData {
-    archive: Archive,
+    archive: Arc<Archive>,
+}
+
+/// The archive open right now, by its file, size and time of change: readings that run at the same time (the
+/// catalog, the values, the texts) share it instead of holding the directory of the archive (some hundred MB) once
+/// each.
+///
+/// ⚠ Only a weak reference: the archive closes when the last reading lets it go, as before. Kept open longer it would
+/// hold the file of the game open (p4kx shares it for reading and writing, not for deleting) and might stand in the
+/// way of the launcher.
+static OPEN_ARCHIVES: Mutex<Vec<(OpenedFile, Weak<Archive>)>> = Mutex::new(Vec::new());
+
+/// The file of an open archive in the state it was opened in: path, size and time of change.
+type OpenedFile = (PathBuf, u64, Option<std::time::SystemTime>);
+
+/// The archive `path`: the one open right now when it is the same file in the same state, else a new one. A patch
+/// changes size or time: the file is then opened anew, and the readings of the old state keep theirs.
+fn shared_archive(path: &Path) -> Result<Arc<Archive>, Error> {
+    let key = std::fs::metadata(path).ok().map(|meta| {
+        let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        (file, meta.len(), meta.modified().ok())
+    });
+    // Held while opening: a reading that asks meanwhile waits a moment and takes the same archive.
+    let mut open = OPEN_ARCHIVES.lock().unwrap_or_else(PoisonError::into_inner);
+    open.retain(|(_, archive)| archive.strong_count() > 0);
+    if let Some(key) = &key
+        && let Some(archive) = open.iter().filter(|(held, _)| held == key).find_map(|(_, archive)| archive.upgrade())
+    {
+        return Ok(archive);
+    }
+    let archive = Arc::new(
+        Archive::open(path).map_err(|source| Error::Archive { path: path.to_path_buf(), source: Box::new(source) })?,
+    );
+    if let Some(key) = key {
+        open.push((key, Arc::downgrade(&archive)));
+    }
+    Ok(archive)
 }
 
 impl GameData {
@@ -137,8 +174,7 @@ impl GameData {
         if path.is_file() {
             versekit_core::archive_lock::wait_with(closed, poll);
         }
-        let archive = Archive::open(&path).map_err(|source| Error::Archive { path, source: Box::new(source) })?;
-        Ok(Self { archive })
+        Ok(Self { archive: shared_archive(&path)? })
     }
 
     /// Opens the `Data.p4k` `versekit_core::paths` finds: the file given from
@@ -422,8 +458,9 @@ impl GameData {
     /// [`Error::Encrypted`] for an encrypted DataForge, [`Error::Slots`] when p4kx cannot build a catalog or its
     /// JSON cannot be read.
     pub fn ship_slots(&self) -> Result<(versekit_core::jsonio::Value, versekit_core::jsonio::Value), Error> {
-        let forge = self.dataforge_bytes()?;
-        self.ship_slots_with(&forge)
+        let mut catalogs = self.slot_facts(&self.dataforge_bytes()?)?;
+        self.add_slot_catalogs(&mut catalogs)?;
+        Ok((ship_slots::ships_file(&catalogs), ship_slots::parts_file(&catalogs)))
     }
 
     /// [`GameData::ship_slots`] with the DataForge bytes read already (`dataforge`): the paints come from there
@@ -454,7 +491,31 @@ impl GameData {
         Ok((ship_slots::ships_file(&catalogs), ship_slots::parts_file(&catalogs), ship_slots::mining_file(&catalogs)))
     }
 
+    /// [`GameData::slots_and_mining_with`] that takes the DataForge bytes and lets them go before the catalogs of the
+    /// archive are built: the bytes are only needed for the paints and the values, and the catalogs take the most
+    /// memory of the whole reading.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`GameData::ship_slots_with`].
+    pub fn slots_and_mining_from(
+        &self,
+        dataforge: Vec<u8>,
+    ) -> Result<(versekit_core::jsonio::Value, versekit_core::jsonio::Value, versekit_core::jsonio::Value), Error> {
+        let mut catalogs = self.slot_facts(&dataforge)?;
+        drop(dataforge);
+        self.add_slot_catalogs(&mut catalogs)?;
+        Ok((ship_slots::ships_file(&catalogs), ship_slots::parts_file(&catalogs), ship_slots::mining_file(&catalogs)))
+    }
+
     fn slot_catalogs(&self, dataforge: &[u8]) -> Result<ship_slots::Catalogs, Error> {
+        let mut catalogs = self.slot_facts(dataforge)?;
+        self.add_slot_catalogs(&mut catalogs)?;
+        Ok(catalogs)
+    }
+
+    /// The paints and the values of the ships, the part of the slots the DataForge `dataforge` gives.
+    fn slot_facts(&self, dataforge: &[u8]) -> Result<ship_slots::Catalogs, Error> {
         if let Some(entry) = DATAFORGE_ENTRIES.iter().find_map(|path| self.find_entry(path))
             && entry.is_encrypted()
         {
@@ -465,7 +526,11 @@ impl GameData {
         let mut catalogs = ship_slots::Catalogs::default();
         catalogs.paints = ship_slots::PaintFacts::read(&forge);
         catalogs.values = ship_values::ShipValues::read(&forge);
-        drop(forge);
+        Ok(catalogs)
+    }
+
+    /// Adds the catalogs p4kx builds of the archive for each of [`ship_slots::FILTERS`].
+    fn add_slot_catalogs(&self, catalogs: &mut ship_slots::Catalogs) -> Result<(), Error> {
         for text in ship_slots::FILTERS {
             let filter = p4kx_export::Filter::new(text);
             let options = p4kx_export::CatalogOptions {
@@ -478,7 +543,7 @@ impl GameData {
                 serde_json::from_slice(&built.into_parts().0).map_err(|source| Error::Slots { source: Box::new(source) })?;
             catalogs.add(&catalog);
         }
-        Ok(catalogs)
+        Ok(())
     }
 
     /// The game values of the archive: every recipe with the quality
@@ -491,11 +556,22 @@ impl GameData {
     ///
     /// The errors of [`GameData::blueprints`].
     pub fn values(&self, texts: &Localization) -> Result<values::GameValues, Error> {
+        self.values_and_dataforge(texts).map(|(values, _)| values)
+    }
+
+    /// [`GameData::values`] and the DataForge bytes they were read from, for the readings that need them after: the
+    /// DataForge is read once.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`GameData::values`].
+    pub fn values_and_dataforge(&self, texts: &Localization) -> Result<(values::GameValues, Vec<u8>), Error> {
         let (entry, bytes) = self.read_dataforge()?;
-        values_from_dataforge(&bytes, texts, self.scmdb_build()).map_err(|source| match source {
+        let values = values_from_dataforge(&bytes, texts, self.scmdb_build()).map_err(|source| match source {
             Error::DataForge { source, .. } => Error::DataForge { entry, source },
             other => other,
-        })
+        })?;
+        Ok((values, bytes))
     }
 
     /// The stock values of every weapon and component the game text shows
@@ -800,6 +876,39 @@ mod tests {
         assert!(!game.learn_languages());
         drop(game);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn readings_at_the_same_time_share_the_archive_and_a_closed_or_changed_one_is_opened_anew() {
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        use p4kx_testkit::{ArchiveBuilder, TestEntry};
+        let dir = versekit_core::testdir::Dir::new("geteilt-p4k");
+        let file = dir.path().join("Data.p4k");
+        let write = |text: &[u8]| {
+            ArchiveBuilder::new()
+                .entry(TestEntry::stored("Data\\Localization\\english\\global.ini", text.to_vec()))
+                .write_to(&file)
+                .unwrap();
+        };
+        let open = || super::GameData::open_file_after(&file, &|| true, Duration::from_millis(5)).unwrap();
+        write(b"a_name=Text\n");
+        let (first, second) = (open(), open());
+        assert!(Arc::ptr_eq(&first.archive, &second.archive), "two readings at once share one archive");
+        drop((first, second));
+        let alone = open();
+        assert_eq!(Arc::strong_count(&alone.archive), 1, "nothing keeps an archive no reading holds");
+        let weak = Arc::downgrade(&alone.archive);
+        drop(alone);
+        assert!(weak.upgrade().is_none(), "the archive closes with the last reading");
+        // A patch while a reading holds the old state: the new reading opens the new one.
+        let old = open();
+        write(b"a_name=A longer text after the patch\n");
+        let new = open();
+        assert!(!Arc::ptr_eq(&old.archive, &new.archive), "a changed file is opened anew");
+        assert_eq!(new.english_ini_bytes().unwrap(), b"a_name=A longer text after the patch\n");
+        drop((old, new));
     }
 
     #[test]

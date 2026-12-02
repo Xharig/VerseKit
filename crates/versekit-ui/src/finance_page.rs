@@ -103,7 +103,20 @@ impl Data {
         let book = telemetry_book::load(paths);
         let lines = bookings_of(&sessions, &contracts, &items, &places);
         let sales = sold(&lines);
-        let ledger = if book.is_empty() { Ledger::default() } else { Ledger::new(book, lines) };
+        let ledger = if book.is_empty() {
+            Ledger::default()
+        } else {
+            let ledger = Ledger::new(book, lines);
+            // The changes downwards without a booking: the logs written then are read for a ship brought out.
+            let open = ledger.open(now_seconds());
+            if open.is_empty() {
+                ledger
+            } else {
+                let found = telemetry_book::spawns::read_logs(paths, &open);
+                let names = versekit_core::stats_report::saved_names(paths, versekit_core::stats_report::NAME_FILE);
+                ledger.with_spawns(&found, &|class| versekit_core::stats_report::display_name(class, true, &names))
+            }
+        };
         Data { now: now_seconds(), sessions, contracts, spans, counts, account, journal_off, ledger, sales }
     }
 
@@ -921,7 +934,7 @@ fn stamp(lang: language::Lang, seconds: i64) -> String {
 }
 
 /// What a line of the statement says it is.
-fn booking_text(entry: &Entry) -> String {
+pub fn booking_text(entry: &Entry) -> String {
     let named = |fallback: &str| entry.what.clone().unwrap_or_else(|| t(fallback));
     let with_count = |name: String| {
         if entry.quantity > 1 { tf("s_fi_b_stueck", &[("0", Arg::from(entry.quantity)), ("1", Arg::from(name))]) } else { name }

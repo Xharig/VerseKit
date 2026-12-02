@@ -325,7 +325,7 @@ pub struct Branches {
 const BRANCH_PREFIX: &str = "sc-alpha-";
 
 /// The branch in a `build_manifest.id`, or `None` when the file is not there or says none.
-fn branch_in_manifest(file: &Path) -> Option<String> {
+pub(crate) fn branch_in_manifest(file: &Path) -> Option<String> {
     let text = fs::read_to_string(file).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     let branch = value.get("Data")?.get("Branch")?.as_str()?.trim();
@@ -334,7 +334,7 @@ fn branch_in_manifest(file: &Path) -> Option<String> {
 
 /// A branch such as `sc-alpha-4.10.2` as numbers without the zeros at the end, so that `4.10` and `4.10.0` are
 /// one version. `None` for a branch that is not numbered (`sc-patch-inc`).
-fn rank(branch: &str) -> Option<Vec<u64>> {
+pub(crate) fn rank(branch: &str) -> Option<Vec<u64>> {
     let numbers = branch.strip_prefix(BRANCH_PREFIX)?;
     let mut parts: Vec<u64> = numbers.split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
     if parts.len() < 2 {

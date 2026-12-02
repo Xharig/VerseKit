@@ -138,6 +138,9 @@ pub struct View<'a> {
 pub struct TelemetryLines {
     /// The balance line, in the tab "Sonstiges".
     pub balance: Option<String>,
+    /// The money of today under the balance, with its biggest changes for the hint; `None` while switched off or the
+    /// day has no change.
+    pub earned: Option<crate::earned_today::Earned>,
     /// The warnings, one framed line each, above the tabs on every tab.
     pub alarms: Vec<Alarm>,
 }
@@ -187,6 +190,9 @@ pub struct DashTile {
     pub value: String,
     /// What the ring around the symbol shows: a share in the colour of its level, or a scale with a mark.
     pub gauge: Option<versekit_core::telemetry::look::Gauge>,
+    /// The state of each warning lamp where the tile is the board of lamps (all dark without a reading): the lamps
+    /// stand in place of the ring and the symbol.
+    pub lamps: Option<[u8; 10]>,
 }
 
 /// The dashboard of the overlay: the presets that show there, the chosen one and its tiles.
@@ -354,6 +360,10 @@ pub struct Output {
     pub hide_buttons: Vec<Rect>,
     /// The player took the hiding back (the button of the line that says a contract was hidden).
     pub unhide: bool,
+    /// The player hid the line "earned today" with its button.
+    pub hide_earned: bool,
+    /// That button in window points; `None` while the line is not drawn.
+    pub earned_button: Option<Rect>,
     /// That button in window points; `None` while the line is not drawn.
     pub unhide_button: Option<Rect>,
     /// The lines of the contract bar drawn this frame (header, lines, objectives).
@@ -824,6 +834,24 @@ fn row(ui: &mut Ui, scheme: &Scheme, entry: &Row, out: &mut Output) {
     }
 }
 
+/// The line "earned today": the sum in green (nought or more) or red, its biggest changes on hover, and at its right
+/// end the button that hides it.
+fn earned_line(ui: &mut Ui, s: &Scheme, earned: &crate::earned_today::Earned, out: &mut Output) {
+    let text = earned.line();
+    let tint = if earned.net >= 0 { s.good } else { s.red };
+    let hint = earned.hint();
+    let rect = line_with_button(ui, |ui| {
+        let label = ui.add(egui::Label::new(RichText::new(&text).small().color(color(tint))).sense(Sense::hover()).wrap());
+        hover_hint(ui, label, &hint, &mut out.hint);
+    });
+    out.drawn.push(text);
+    out.earned_button = Some(rect);
+    let meaning = t("ov_heute_verdient_aus");
+    if bar_button_named(ui, rect, "eye-off", s.sub, s.fg, &meaning, &meaning, "heute-verdient-aus", &mut out.hint).clicked() {
+        out.hide_earned = true;
+    }
+}
+
 /// A line of text with one button at the right edge: the text column has a fixed width, so the
 /// buttons of several lines stand in one column. Gives the rect of the button; `text` draws the text.
 fn line_with_button(ui: &mut Ui, text: impl FnOnce(&mut Ui)) -> Rect {
@@ -1205,6 +1233,9 @@ fn parts_body(content: &mut Ui, view: &View, out: &mut Output) {
             content.add(egui::Label::new(RichText::new(balance).small().color(color(s.fg))).wrap());
             out.drawn.push(balance.to_string());
         }
+        if let Some(earned) = view.telemetry.and_then(|lines| lines.earned.as_ref()).filter(|_| other) {
+            earned_line(content, s, earned, out);
+        }
         content.add_space(4.0);
         if contracts && (!view.contracts.is_empty() || view.hidden.is_some() || !view.cooldowns.is_empty()) {
             // The bar takes what it needs; below it stay the lines of the refinery and the bank and
@@ -1537,25 +1568,37 @@ fn mini_tile(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize,
     // The ring with its mark stays clear of the edge of the tile at every value.
     let reach = crate::telemetry_board::RING_REACH;
     let center = pos2(rect.center().x, rect.top() + 4.0 + reach + MINI_RING);
-    crate::telemetry_board::ring(ui, s, center, MINI_RING, tile.gauge);
-    if let Some(symbol) = crate::icons::image(tile.icon, if dim { s.sub } else { s.accent }, MINI_SYMBOL) {
-        symbol.paint_at(ui, Rect::from_center_size(center, Vec2::splat(MINI_SYMBOL)));
-    }
     let line = ui.text_style_height(&TextStyle::Small);
     let value_rect = Rect::from_min_max(
         pos2(rect.left() + NAME_INSET, rect.bottom() - line - 4.0),
         pos2(rect.right() - NAME_INSET, rect.bottom() - 2.0),
     );
-    // Placed without moving the cursor of the row: the row itself says where the next one starts.
-    let value = egui::Label::new(RichText::new(&tile.value).small().color(color(if dim { s.sub } else { s.fg }))).truncate();
-    ui.place(value_rect, value);
+    let name_rows = if named { name_lines(ui, &tile.name, rect.width()) as f32 } else { 0.0 };
+    // The board of lamps has no line for the value: its lamps stand down to the name (or the edge) and say the count
+    // on hover.
+    let name_top = if tile.lamps.is_some() { rect.bottom() - 3.0 } else { value_rect.top() } - 1.0 - name_rows * line;
+    if let Some(lamps) = tile.lamps {
+        let board = Rect::from_min_max(
+            pos2(rect.left() + NAME_INSET, rect.top() + 4.0),
+            pos2(rect.right() - NAME_INSET, if named { name_top - 1.0 } else { rect.bottom() - 4.0 }),
+        );
+        let time = ui.input(|i| i.time);
+        crate::telemetry_board::lamp_board(ui, s, board, lamps, time, false);
+    } else {
+        crate::telemetry_board::ring(ui, s, center, MINI_RING, tile.gauge);
+        if let Some(symbol) = crate::icons::image(tile.icon, if dim { s.sub } else { s.accent }, MINI_SYMBOL) {
+            symbol.paint_at(ui, Rect::from_center_size(center, Vec2::splat(MINI_SYMBOL)));
+        }
+        // Placed without moving the cursor of the row: the row itself says where the next one starts.
+        let value = egui::Label::new(RichText::new(&tile.value).small().color(color(if dim { s.sub } else { s.fg }))).truncate();
+        ui.place(value_rect, value);
+    }
     if named {
         // Whole, wrapped into as many lines as it takes: the tile is wide and tall enough for it ([`TileGrid::of`]).
         let font = name_font(ui, &tile.name, rect.width());
-        let lines = name_lines(ui, &tile.name, rect.width()) as f32;
         let name_rect = Rect::from_min_max(
-            pos2(value_rect.left(), value_rect.top() - 1.0 - lines * line),
-            pos2(value_rect.right(), value_rect.top() - 1.0),
+            pos2(value_rect.left(), name_top),
+            pos2(value_rect.right(), name_top + name_rows * line),
         );
         // Centred, not justified: a justified layout spreads the letters of a wrapped first line over the width.
         let name = egui::Label::new(RichText::new(&tile.name).font(font).color(color(s.sub))).wrap();
@@ -1788,8 +1831,9 @@ mod tests {
                     name: "Gesundheit".into(),
                     value: "97 %".into(),
                     gauge: Some(Gauge::Fill { share: 0.97, tone: GaugeTone::Accent }),
+                    lamps: None,
                 },
-                DashTile { icon: "wallet", name: "Kontostand".into(), value: "1,3M".into(), gauge: None },
+                DashTile { icon: "wallet", name: "Kontostand".into(), value: "1,3M".into(), gauge: None, lamps: None },
             ],
             waiting: None,
             names: false,
@@ -1947,6 +1991,7 @@ mod tests {
                     name: t(&format!("tm_w_{}", keys[i % keys.len()])),
                     value: (*value).into(),
                     gauge: None,
+                    lamps: None,
                 })
                 .collect();
             for names in [false, true] {
@@ -2033,7 +2078,7 @@ mod tests {
             language::set_thread_language(choice);
             let tiles: Vec<DashTile> = keys
                 .iter()
-                .map(|key| DashTile { icon: "gauge", name: t(&format!("tm_w_{key}")), value: "36,5 °C".into(), gauge: None })
+                .map(|key| DashTile { icon: "gauge", name: t(&format!("tm_w_{key}")), value: "36,5 °C".into(), gauge: None, lamps: None })
                 .collect();
             let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: true };
             let mut shown = view(scheme, &rows, &status, Shown::Open);
@@ -2058,7 +2103,7 @@ mod tests {
         let (rows, status) = (rows(), Message::Plain("Status".into()));
         let tiles: Vec<DashTile> = ["36,5 °C", "100 %", "60 bpm", "27,3M", "-0,0 °C"]
             .iter()
-            .map(|value| DashTile { icon: "gauge", name: "x".into(), value: (*value).into(), gauge: None })
+            .map(|value| DashTile { icon: "gauge", name: "x".into(), value: (*value).into(), gauge: None, lamps: None })
             .collect();
         let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: false };
         let mut shown = view(scheme, &rows, &status, Shown::Open);
@@ -2080,7 +2125,7 @@ mod tests {
         let (rows, status) = (rows(), Message::Plain("Status".into()));
         let tiles: Vec<DashTile> = ["gesundheit", "puls", "durst"]
             .iter()
-            .map(|key| DashTile { icon: "gauge", name: t(&format!("tm_w_{key}")), value: "–".into(), gauge: None })
+            .map(|key| DashTile { icon: "gauge", name: t(&format!("tm_w_{key}")), value: "–".into(), gauge: None, lamps: None })
             .collect();
         let waiting = t("tm_status_wartet");
         let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: Some(waiting.clone()), names: false };
@@ -2111,7 +2156,7 @@ mod tests {
             for preset in catalog.chunks(6) {
                 let tiles: Vec<DashTile> = preset
                     .iter()
-                    .map(|entry| DashTile { icon: "gauge", name: entry.name(), value: "36,5 °C".into(), gauge: None })
+                    .map(|entry| DashTile { icon: "gauge", name: entry.name(), value: "36,5 °C".into(), gauge: None, lamps: None })
                     .collect();
                 let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: true };
                 for width in [220.0, 260.0, 300.0, 360.0, 440.0, 700.0] {
@@ -2163,7 +2208,7 @@ mod tests {
             language::set_thread_language(choice);
             let tiles: Vec<DashTile> = versekit_core::telemetry::catalog::CATALOG[..12]
                 .iter()
-                .map(|entry| DashTile { icon: "gauge", name: entry.name(), value: "86 %".into(), gauge: None })
+                .map(|entry| DashTile { icon: "gauge", name: entry.name(), value: "86 %".into(), gauge: None, lamps: None })
                 .collect();
             let board = Dashboard { presets: vec![(0, t("tm_preset_generell")), (1, t("tm_preset_flug"))], chosen: 0, tiles, waiting: None, names: true };
             for (width, height) in [(260.0, 260.0), (440.0, 220.0)] {
@@ -2235,7 +2280,7 @@ mod tests {
         let scale = versekit_core::telemetry::look::GRAVITY;
         let tiles: Vec<DashTile> = [0.0, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 1.0]
             .into_iter()
-            .map(|at| DashTile { icon: "weight", name: t("tm_w_schwerkraft"), value: "1,00".into(), gauge: Some(Gauge::Range { at, scale }) })
+            .map(|at| DashTile { icon: "weight", name: t("tm_w_schwerkraft"), value: "1,00".into(), gauge: Some(Gauge::Range { at, scale }), lamps: None })
             .collect();
         let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: true };
         let mut shown = view(scheme, &rows, &status, Shown::Open);
@@ -2409,6 +2454,7 @@ mod tests {
                 Alarm { icon: "utensils", text: "Hunger niedrig: 12 %".into(), severe: false },
                 Alarm { icon: "heart-pulse", text: "Gesundheit niedrig: 24 %".into(), severe: true },
             ],
+            earned: None,
         };
         let mut shown = view(scheme, &rows, &status, Shown::Open);
         let (_, painted) = frame(&shown, vec2(440.0, 400.0), None);
@@ -2432,6 +2478,49 @@ mod tests {
         shown.tab = Pane::Other;
         let (_, painted) = frame(&shown, vec2(440.0, 400.0), None);
         assert!(painted.contains(&"Kontostand: 1.250.000 aUEC".to_string()), "{painted:?}");
+    }
+
+    /// The line "earned today" stands under the balance in the tab "Sonstiges", in green or red by its sign, and its
+    /// button reports that the player hides it.
+    #[test]
+    fn the_line_earned_today_stands_in_other_and_its_button_hides_it() {
+        let scheme = theme::by_id("original").expect("scheme");
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        let earned = crate::earned_today::Earned { net: 245_000, posts: vec![("Verkauf".into(), 260_000)] };
+        let lines = TelemetryLines { earned: Some(earned.clone()), ..TelemetryLines::default() };
+        let mut v = view(scheme, &rows, &status, Shown::Open);
+        let size = vec2(440.0, 400.0);
+        let (none, _) = frame(&v, size, None);
+        assert!(none.earned_button.is_none(), "no telemetry: no line");
+        v.telemetry = Some(&lines);
+        let (out, painted) = frame(&v, size, None);
+        assert!(painted.contains(&earned.line()) && out.drawn.contains(&earned.line()), "{painted:?}");
+        let button = out.earned_button.expect("the button of the line");
+        // On another tab the line goes with the balance.
+        let tabs = [Pane::Blueprints, Pane::Other];
+        v.tabs = Some(&tabs);
+        v.parts = Parts::only(Pane::Blueprints);
+        assert!(frame(&v, size, None).0.earned_button.is_none());
+        v.tabs = None;
+        v.parts = Parts::CLASSIC;
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let mut hidden = false;
+        let target = button.center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: target,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let steps = [vec![], vec![egui::Event::PointerMoved(target)], vec![press(true)], vec![press(false)], vec![]];
+        for events in steps {
+            let input =
+                egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| hidden |= show(ui, &v).hide_earned);
+            output.textures_delta.clear();
+        }
+        assert!(hidden, "the click on the button hides the line");
     }
 
     #[test]

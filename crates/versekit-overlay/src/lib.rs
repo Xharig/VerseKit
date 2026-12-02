@@ -71,6 +71,7 @@ mod stock_keys;
 mod streamdeck_host;
 mod files;
 mod fps;
+mod hang_choice;
 mod notice;
 mod picture;
 #[cfg(windows)]
@@ -292,7 +293,7 @@ fn first_instance() -> bool {
 /// ⚠ Before anything else a start does (the assistant of a first start too): two quick starts would both get
 /// through otherwise. `by_main_window`: the overlay was started by the main window of this run (the end of the
 /// assistant, a restart); that main window holds the single instance and is no other run to hand over to.
-pub fn already_running(by_main_window: bool) -> bool {
+pub fn already_running(by_main_window: bool, log_to: LogTo<'_>) -> bool {
     let found = look_for_first(
         first_instance(),
         by_main_window,
@@ -310,11 +311,12 @@ pub fn already_running(by_main_window: bool) -> bool {
         return true;
     }
     let send = |overlay| window_signal::send(overlay, Signal::Overview);
-    settle(found, window_signal::answers, send, window_signal::bring_to_front, tell_no_answer)
+    settle(found, window_signal::answers, send, window_signal::bring_to_front, |window| no_answer(window, log_to))
 }
 
 /// What a start does with what it found of a running start ([`look_for_first`]); true when it has nothing left to
-/// do. A window that does not take its messages (`answers`) is told to the player (`tell`). An overlay that
+/// do. A window that does not take its messages (`answers`) is told to the player (`tell`, with that window). An
+/// overlay that
 /// answers is asked for the main window (`hand_over`); when it cannot be reached (it runs with more rights) this
 /// start goes on by itself, as the overlay does for a start after the first. Any other window that answers is
 /// brought to the front (`raise`).
@@ -323,11 +325,11 @@ fn settle(
     answers: impl Fn(isize) -> bool,
     hand_over: impl FnOnce(isize) -> bool,
     raise: impl FnOnce(isize),
-    tell: impl FnOnce(),
+    tell: impl FnOnce(isize),
 ) -> bool {
     match found {
         Found::Overlay(window) | Found::Window(window) if !answers(window) => {
-            tell();
+            tell(window);
             true
         }
         Found::Overlay(overlay) => hand_over(overlay),
@@ -347,10 +349,70 @@ fn other_data_runs(found: &Found, by_main_window: bool, own_data: bool, other: i
     *found == Found::Nothing && !by_main_window && own_data && other()
 }
 
-/// Tells the player that VerseKit runs already but its window does not answer, in a message box of the system
-/// (Windows) or a message of the desktop.
-fn tell_no_answer() {
-    tell_with_title(&language::t("zweitstart_haengt_titel"), &language::t("zweitstart_haengt_text"));
+/// Where a start writes into the error log before its own diagnostics stand.
+#[derive(Clone, Copy, Debug)]
+pub enum LogTo<'a> {
+    /// The data of the run: the copy named after `--daten`, else the player's own data.
+    Data(Option<&'a str>),
+    /// Nowhere: a run on the samples, whose data are no one's.
+    Nowhere,
+}
+
+/// VerseKit runs already but its `window` does not answer: the player chooses between waiting and ending the old
+/// VerseKit and starting it anew ([`hang_choice`]); either way one entry in the error log of the run (`log_to`).
+fn no_answer(window: isize, log_to: LogTo<'_>) {
+    let title = language::t("zweitstart_haengt_titel");
+    let outcome = hang_choice::decide(
+        || hang_choice::ask(&title, &language::t("zweitstart_haengt_text")),
+        || end_run(window),
+        start_anew,
+        || tell_with_title(&title, &language::t("haengt_nicht_beendet_text")),
+    );
+    let line = hang_choice::log_line("Zweiter Start: das laufende VerseKit antwortet nicht", outcome);
+    note_in(log_to, hang_choice::LABEL_START, &line);
+}
+
+/// Ends the process of the `window` that does not answer, then every other window of the run (its overlay, its
+/// main windows, the window of the backup), each first asked to close. The first that cannot be ended stops it.
+fn end_run(window: isize) -> versekit_core::hung_end::Ending {
+    use versekit_core::hung_end::end_process_of_window;
+    let first = end_process_of_window(window);
+    if !first.gone() {
+        return first;
+    }
+    for role in [Role::Overlay, Role::Main, Role::FirstBackup] {
+        for other in window_signal::find_all(role) {
+            let ending = end_process_of_window(other);
+            if !ending.gone() {
+                return ending;
+            }
+        }
+    }
+    first
+}
+
+/// Starts this program anew with the arguments of this start, which then ends: it lets go of the single instance
+/// first, which the new start takes.
+fn start_anew() {
+    #[cfg(windows)]
+    win::let_go_of_instance();
+    if let Ok(program) = std::env::current_exe() {
+        let _ = std::process::Command::new(program).args(std::env::args().skip(1)).spawn();
+    }
+}
+
+/// Writes an entry of the kind of a hang (`hang_guard::KIND`) into the error log of the run `log_to`, before the
+/// diagnostics of this start stand. Nothing on the samples.
+fn note_in(log_to: LogTo<'_>, label: &str, message: &str) {
+    let LogTo::Data(data) = log_to else { return };
+    let paths = match data {
+        Some(root) => Paths::for_copy(Host::current(), root),
+        None => Some(Paths::new(Host::current())),
+    };
+    let Some(paths) = paths else { return };
+    let log = versekit_core::error_log::ErrorLog::new(&paths, env!("CARGO_PKG_VERSION"));
+    let problem = versekit_core::error_log::Problem { kind: versekit_core::hang_guard::KIND, message, trace: None };
+    log.record(label, Some(problem), "");
 }
 
 /// Tells the player something before any window of the program stands: a message box of the system (Windows) or a
@@ -448,10 +510,11 @@ pub fn run(args: Args) -> eframe::Result {
     // later start waits for it a little.
     if args.probe.is_none() {
         let tries = if first_instance() { 1 } else { 10 };
+        let log_to = if args.real || args.data.is_some() { LogTo::Data(args.data.as_deref()) } else { LogTo::Nowhere };
         for n in 0..tries {
             let found = window_signal::find(Role::Overlay).map_or(Found::Nothing, Found::Overlay);
             let send = |overlay| window_signal::send(overlay, Signal::Overview);
-            if settle(found, window_signal::answers, send, |_| {}, tell_no_answer) {
+            if settle(found, window_signal::answers, send, |_| {}, |window| no_answer(window, log_to)) {
                 return Ok(());
             }
             if n + 1 < tries {
@@ -583,7 +646,7 @@ mod tests {
                 reached
             },
             |window| done.borrow_mut().raised.push(window),
-            || done.borrow_mut().told = true,
+            |_| done.borrow_mut().told = true,
         );
         (ended, done.into_inner())
     }
@@ -613,5 +676,27 @@ mod tests {
         for found in [Found::Silent, Found::Nothing] {
             assert_eq!(settled(found, &[], true), (false, Done::default()));
         }
+    }
+
+    /// A second start that met a window that does not answer writes one entry of the kind of a hang into the error
+    /// log of the data of its run, before its own diagnostics stand; on the samples nothing.
+    #[test]
+    fn a_second_start_that_met_a_hang_writes_one_entry_into_the_error_log_of_its_data() {
+        let dir = versekit_core::testdir::Dir::new("zweitstart-haenger");
+        let root = dir.path().to_string_lossy().into_owned();
+        let line = "Zweiter Start: das laufende VerseKit antwortet nicht; gewählt: warten";
+        note_in(LogTo::Nowhere, hang_choice::LABEL_START, line);
+        let paths = Paths::for_copy(Host::current(), &root).expect("copy");
+        let log = versekit_core::error_log::ErrorLog::new(&paths, env!("CARGO_PKG_VERSION"));
+        assert_eq!(log.count(), 0, "nothing on the samples");
+        note_in(LogTo::Data(Some(&root)), hang_choice::LABEL_START, line);
+        let entries = log.latest(5);
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        let text = |key: &str| entries[0].get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        assert_eq!(text("stelle"), "haenger:zweitstart");
+        assert_eq!(text("art"), versekit_core::hang_guard::KIND);
+        assert_eq!(text("meldung"), line);
+        assert_eq!(text("fassung"), env!("CARGO_PKG_VERSION"));
+        assert!(!text("zeit").is_empty());
     }
 }

@@ -530,3 +530,50 @@ fn the_stream_deck_gets_every_value_sent_short_and_nothing_without_telemetry() {
     assert_eq!(crate::streamdeck::turned(1, 7, 3), 2);
     assert_eq!(crate::streamdeck::turned(5, 1, 0), 0);
 }
+
+#[test]
+fn every_value_says_what_it_shows_whether_live_sends_it_and_has_an_example() {
+    for entry in CATALOG {
+        for lang in [Lang::De, Lang::En] {
+            let help = crate::language::text_in(lang, &entry.help_key());
+            assert!(help.is_some_and(|text| text.trim().len() > 8), "{} has no sentence in {lang:?}", entry.key);
+            assert!(crate::language::text_in(lang, entry.live().text_key()).is_some(), "{}", entry.key);
+            let example = catalog::short_in(lang, entry, &catalog::usual(entry));
+            assert!(!example.trim().is_empty(), "{} has no example in {lang:?}", entry.key);
+        }
+    }
+    // What 5.0 brings is what the stream of LIVE does not carry: the sentence follows the data, not a list.
+    let now = Instant::now();
+    let live = state_of(&sample::flying_live(), now);
+    let ptu = state_of(&sample::flying(), now);
+    for entry in CATALOG {
+        if entry.live() == catalog::Live::From5_0 {
+            assert_eq!(live.read(entry, now), None, "{} is in LIVE", entry.key);
+            assert!(ptu.read(entry, now).is_some(), "{} is not in the PTU", entry.key);
+        }
+    }
+    for key in ["schilde", "schild_schwaechste", "schild_seiten", "zustand", "modus", "modus_bereit", "quantum"] {
+        assert_eq!(catalog::entry(key).unwrap().live(), catalog::Live::From5_0, "{key}");
+    }
+    assert_eq!(catalog::entry("konto").unwrap().live(), catalog::Live::Sends);
+    assert_eq!(catalog::entry("hunger").unwrap().live(), catalog::Live::Unchecked);
+}
+
+#[test]
+fn the_ten_warning_lamps_are_one_value_with_the_state_of_each() {
+    let now = Instant::now();
+    let flying = state_of(&sample::flying(), now);
+    let reading = flying.read_key("warn_tafel", now).expect("the board of lamps");
+    // The sample lights the weapons small and puts the coolers and the quantum drive out.
+    assert_eq!(reading, Reading::Text("1411221111".into()));
+    let Reading::Text(codes) = &reading else { unreachable!() };
+    assert_eq!(catalog::lamp_states(codes), [1, 4, 1, 1, 2, 2, 1, 1, 1, 1]);
+    let entry = catalog::entry("warn_tafel").unwrap();
+    assert_eq!(shown_in(Lang::De, entry, &reading), "1 von 10 an");
+    assert_eq!(shown_in(Lang::En, entry, &Reading::Text("1111111111".into())), "All quiet");
+    // Each lamp stays a value of its own, as the Stream Deck reads them.
+    assert_eq!(flying.read_key("warn_wpn", now), Some(Reading::Choice("tm_c_klein_an")));
+    // Without a ship no lamp is sent, and then the board is no value.
+    let on_foot = state_of(&sample::on_foot(), now);
+    assert_eq!(on_foot.read_key("warn_tafel", now), None);
+}

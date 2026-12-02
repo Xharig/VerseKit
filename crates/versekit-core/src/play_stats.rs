@@ -45,11 +45,13 @@ use crate::ordered::{OrderedMap, parallel_map};
 use crate::paths::Paths;
 use crate::playtime::{number, write_beside};
 use crate::pypath::Flavor;
+use crate::quantum_point;
 use crate::text::{PY_NONSPACE, decode_replace, py_strip};
 
 pub const FILE: &str = "statistik.json";
-/// 5: the injuries of a session (`verletzungen`); every log still there is read once more.
-pub const FORMAT: i64 = 5;
+/// 5: the injuries of a session (`verletzungen`), 6: a target the log names by a number is named where another line
+/// names that number ([`quantum_point`]); every log still there is read once more.
+pub const FORMAT: i64 = 6;
 
 const QUIT: &str = "<SystemQuit>";
 const QUANTUM: &str = "<Quantum Drive Arrived - Arrived at Final Destination>";
@@ -116,6 +118,8 @@ static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
         CRASH[0],
         CRASH[1],
         injuries::NOTIFICATION,
+        quantum_point::MARKS[0],
+        quantum_point::MARKS[1],
     ];
     let escaped: Vec<String> = literals.iter().map(|l| regex::escape(l)).collect();
     Regex::new(&escaped.join("|")).expect("aus maskierten Teilen gebaut")
@@ -234,6 +238,7 @@ fn session_of(lines: &str, log: &Log<'_>, phrases: &Phrases) -> Option<Map> {
     let mut deaths = Deaths::default();
     let mut shards: Vec<crate::shard::Join> = Vec::new();
     let mut hurt = injuries::Count::default();
+    let mut points = quantum_point::Names::default();
 
     for line in candidate_lines(lines, &MARKERS) {
         let stamp = Some(time_of(line)).filter(|s| !s.is_empty());
@@ -296,10 +301,13 @@ fn session_of(lines: &str, log: &Log<'_>, phrases: &Phrases) -> Option<Map> {
             if let Some((severity, text)) = phrases.notice(line) {
                 hurt.add(severity, text, seconds(stamp.unwrap_or("")).filter(|m| *m != 0));
             }
+        } else if quantum_point::MARKS.iter().any(|mark| line.contains(mark)) {
+            points.learn(line);
         } else if !crashed && CRASH.iter().any(|mark| line.contains(mark)) {
             crashed = true;
         }
     }
+    let targets = named_targets(targets, &points);
     if !spawn {
         return None;
     }
@@ -342,6 +350,22 @@ fn session_of(lines: &str, log: &Log<'_>, phrases: &Phrases) -> Option<Map> {
         ("shards".into(), shard_list(shards)),
         ("verletzungen".into(), injury_counts(hurt.counts())),
     ])
+}
+
+/// The targets with a name for every number another line of the log names, and [`quantum_point::UNKNOWN`] for the
+/// numbers no line names; a name already counted takes the number's choices. The order stays that of the first
+/// choice.
+fn named_targets(targets: OrderedMap<i64>, points: &quantum_point::Names) -> OrderedMap<i64> {
+    let mut named: OrderedMap<i64> = OrderedMap::new();
+    for (key, count) in targets.iter() {
+        let key = if quantum_point::is_number(key) {
+            points.get(key).map_or_else(|| quantum_point::UNKNOWN.to_string(), place_key)
+        } else {
+            key.to_string()
+        };
+        *named.entry_or_default(&key) += count;
+    }
+    named
 }
 
 /// The injuries of a session as `{"leicht": n, "mittel": n, "schwer": n}`.
@@ -733,6 +757,28 @@ mod tests {
         assert_eq!(jsonio::dumps(get(&e, "abbrueche").expect("abbrueche"), None, false), r#"{"Timeout": 2}"#);
         assert_eq!(get(&e, "absturz"), Some(&Value::Bool(true)));
         assert_eq!(get(&e, "sauber"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn a_target_named_by_a_number_takes_the_name_of_another_line_or_counts_as_unknown() {
+        // Shortened from the PTU 5.0 log (build 13284307): the beacon is paired before, the place named after.
+        let lines = [
+            "<CObjectiveMarkerComponent::PairWithMissionNavpoint> MissionObjectiveMarker_1[1] - Paired with NavPoint: \
+             MISSION_QT_Bounty_Beacon_879560529052[879560529052] [Team_MissionFeatures][Missions]",
+            "<Player Selected Quantum Target - Local> x selected point 879560529052 as their destination",
+            "<Player Selected Quantum Target - Local> x selected point 883735975128 as their destination",
+            "<Player Selected Quantum Target - Local> x selected point 877242061330 as their destination",
+            "<Player Selected Quantum Target - Local> x selected point 874242331897 as their destination",
+            "<Player Selected Quantum Target - Local> x selected point MISSION_QT_Kaboos_928002819102 as their dest",
+            "<InitializeSlotMetadata_Success> Harvestable Slot Host [location_ht_a_logistics_m_hubremote_001 \
+             (Covalex Central K3LW79)][883735975128] has sucessfully found metadata for [112] slots.",
+        ];
+        let e = entry(&lines, None);
+        assert_eq!(
+            jsonio::dumps(get(&e, "ziele").expect("ziele"), None, false),
+            r#"{"MISSION_QT": 2, "Covalex Central K3LW79": 1, "?": 2}"#
+        );
+        assert_eq!(int(&e, "zielwahlen"), 5);
     }
 
     #[test]

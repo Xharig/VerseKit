@@ -110,6 +110,11 @@ impl TelemetryBoard {
         }
     }
 
+    /// The sample of the preview while the game serves no telemetry: the tiles of the presets stand empty and dimmed.
+    pub fn sample_waiting() -> Self {
+        TelemetryBoard { reader: Some(Reader::quiet(Link::Waiting)), ..Self::sample() }
+    }
+
     /// On real data: the saved presets, and a reader that waits for the game.
     pub fn with_files(paths: &Paths) -> Self {
         let board = Board::read(paths);
@@ -195,14 +200,27 @@ impl TelemetryBoard {
         self.reader.as_ref().is_some_and(|r| r.link() == Link::Reading)
     }
 
-    /// Draws the biometrics card and the tiles of the chosen preset; nothing while no telemetry comes.
+    /// Whether the board stands on the page: once the reader runs (the first drawing starts it), unless the player
+    /// turned the telemetry off. While the game serves nothing its tiles stand dimmed with a dash.
+    pub fn visible(&self) -> bool {
+        self.reader.as_ref().is_some_and(|r| r.link() != Link::Off)
+    }
+
+    /// Draws the biometrics card and the tiles of the chosen preset; the tiles dimmed and empty while the game serves
+    /// no telemetry, nothing while the telemetry is off.
     pub fn show(&mut self, ui: &mut Ui, scheme: &Scheme, texts: &TileTexts) {
-        let (state, link) = self.snapshot();
-        if link != Link::Reading {
+        if !self.visible() {
             return;
         }
+        let (state, link) = self.snapshot();
+        let live = link == Link::Reading;
+        // Values left over from a game that ended do not show: the tiles stand empty until it sends again.
+        let state = if live { state } else { State::default() };
         let now = Instant::now();
         crate::settings::setting_group(ui, scheme, &t("tm_titel"));
+        if !live {
+            widgets::hint(ui, scheme, &t(link.text_key()));
+        }
         // The injuries follow the telemetry: a death, a spawn or a full health again clears them.
         let body = {
             let mut body = self.body.lock().unwrap_or_else(PoisonError::into_inner);
@@ -211,7 +229,7 @@ impl TelemetryBoard {
                 _ => None,
             };
             let health = state.read_key("gesundheit", now).and_then(|r| r.number());
-            if self.saves {
+            if self.saves && live {
                 body.step(health, count("ereignis_tode"), count("ereignis_erscheinen"));
             }
             body.clone()
@@ -219,20 +237,24 @@ impl TelemetryBoard {
         // One card for the whole board: its tiles stand apart from the tiles of the overview below.
         widgets::card(ui, scheme, |ui| {
             ui.set_width(ui.available_width());
-            self.body(ui, scheme, texts, &state, &body, now);
+            self.body(ui, scheme, texts, &state, &body, now, live);
         });
         ui.add_space(GAP);
         // The values change about twenty times a second; the page shows them five times a second.
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        if live {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        }
     }
 
     /// The tiles of the chosen preset, and the biometrics card at their top left while it is shown.
-    fn body(&mut self, ui: &mut Ui, scheme: &Scheme, texts: &TileTexts, state: &State, body: &Body, now: Instant) {
+    #[allow(clippy::too_many_arguments)]
+    fn body(&mut self, ui: &mut Ui, scheme: &Scheme, texts: &TileTexts, state: &State, body: &Body, now: Instant, live: bool) {
         let chosen = self.chosen.min(self.board.presets.len().saturating_sub(1));
         // The card stands at the top left of the board; the board keeps that corner free.
         let origin = ui.cursor().min;
-        let card_size = self.card.on.then(|| card_size(&self.card, ui.available_width()));
-        let hide_empty = self.board.hide_empty;
+        let card_size = (self.card.on && live).then(|| card_size(&self.card, ui.available_width()));
+        // Without the game every tile stands, so each can be taken off the preset.
+        let hide_empty = self.board.hide_empty && live;
         let Some(preset) = self.board.presets.get_mut(chosen) else { return };
         // A value the game does not send shows no tile while the switch leaves those out; it stays on the preset.
         let shown: Vec<bool> = preset
@@ -258,6 +280,9 @@ impl TelemetryBoard {
             let limits = self.limits;
             let mut add = |tile: &mut Ui, key: &str| {
                 if let Some(entry) = catalog::entry(key) {
+                    if !live {
+                        tile.set_opacity(DIMMED);
+                    }
                     value_tile(tile, scheme, entry, state, now, &limits);
                 }
             };
@@ -346,10 +371,10 @@ impl TelemetryBoard {
     /// real data and looks again while it waits for the game.
     pub fn hides_values(&mut self, ctx: &egui::Context) -> bool {
         self.start(ctx);
-        if !self.showing() {
-            if self.reader.as_ref().is_some_and(|r| r.link() == Link::Waiting) {
-                ctx.request_repaint_after(LOOK_EVERY);
-            }
+        if self.reader.as_ref().is_some_and(|r| r.link() == Link::Waiting) {
+            ctx.request_repaint_after(LOOK_EVERY);
+        }
+        if !self.visible() {
             return false;
         }
         let chosen = self.chosen.min(self.board.presets.len().saturating_sub(1));
@@ -375,10 +400,10 @@ impl TelemetryBoard {
     /// The tabs of the presets and the "+" for an own one, at the top of the overview; nothing without telemetry.
     pub fn show_tabs(&mut self, ui: &mut Ui, scheme: &Scheme) {
         self.start(ui.ctx());
-        if !self.showing() {
-            if self.reader.as_ref().is_some_and(|r| r.link() == Link::Waiting) {
-                ui.ctx().request_repaint_after(LOOK_EVERY);
-            }
+        if self.reader.as_ref().is_some_and(|r| r.link() == Link::Waiting) {
+            ui.ctx().request_repaint_after(LOOK_EVERY);
+        }
+        if !self.visible() {
             return;
         }
         let (state, _) = self.snapshot();
@@ -405,7 +430,7 @@ impl TelemetryBoard {
     /// and the switches of the whole board. Whether the telemetry comes; nothing is drawn without it.
     pub fn show_settings(&mut self, ui: &mut Ui, scheme: &Scheme) -> bool {
         self.show_tabs(ui, scheme);
-        if !self.showing() {
+        if !self.visible() {
             return false;
         }
         let chosen = self.chosen.min(self.board.presets.len().saturating_sub(1));
@@ -543,6 +568,9 @@ fn read_injuries(paths: Paths, body: std::sync::Weak<Mutex<Body>>) {
 /// eight of them in a row of a usual window.
 pub const CELL: f32 = 130.0;
 
+/// How strongly the tiles show while the game serves no telemetry.
+const DIMMED: f32 = 0.45;
+
 /// A value of a preset as a tile of the board of square cells.
 fn board_tile(tile: &board::Tile) -> tiles::Tile {
     tiles::Tile::in_cells(&tile.key, (usize::from(tile.cells.0), usize::from(tile.cells.1)))
@@ -645,6 +673,122 @@ pub(crate) fn ring(ui: &Ui, scheme: &Scheme, center: egui::Pos2, radius: f32, ga
     }
 }
 
+/// What the lamps of the board of warnings carry on them, in the order of [`catalog::LAMPS`]: the names of the
+/// board of the ship, the same in every language.
+const LAMP_LABELS: [&str; 10] = ["PWR", "WPN", "THR", "SHLD", "COOL", "QDRV", "RADR", "PROX", "HIT", "MISL"];
+/// Room between the lamps of the board.
+const LAMP_GAP: f32 = 3.0;
+/// The most a lamp is tall.
+const LAMP_TALL: f32 = 30.0;
+/// How long a blinking lamp stays lit and dark, in seconds.
+const LAMP_BLINK: f64 = 0.5;
+
+/// The fill and the writing of a lamp in `state` (see [`catalog::lamp_states`]); a blinking lamp has two looks,
+/// `lit` says which. The colours are those of the scheme: the yellow of a small warning, the red of a large one, the
+/// good colour of one that is well.
+fn lamp_look(scheme: &Scheme, state: u8, lit: bool) -> (Color, Color) {
+    let faint = |tone: Color| tone.mix(scheme.surface, 0.8);
+    match state {
+        1 => (faint(scheme.good), scheme.good),
+        3..=6 => {
+            let tone = if state >= 5 { scheme.red } else { scheme.yellow };
+            if state == 4 || state == 6 || lit { (tone, scheme.bg) } else { (faint(tone), tone) }
+        }
+        _ => (faint(scheme.sub), scheme.sub.mix(scheme.surface, 0.4)),
+    }
+}
+
+/// The grid of lamps in `rect` that makes the lamps largest: two columns of five or five columns of two.
+fn lamp_grid(rect: egui::Rect) -> (usize, usize) {
+    let size = |columns: usize, rows: usize| {
+        let across = (rect.width() - LAMP_GAP * (columns - 1) as f32) / columns as f32;
+        let down = ((rect.height() - LAMP_GAP * (rows - 1) as f32) / rows as f32).min(LAMP_TALL);
+        across.min(down)
+    };
+    if size(5, 2) > size(2, 5) { (5, 2) } else { (2, 5) }
+}
+
+/// The board of the ten warning lamps in `rect`, each in the look of its state; `labels` writes the name of the
+/// lamp on it where it fits whole. Blinking lamps change with `time` and ask for a new frame.
+pub(crate) fn lamp_board(ui: &Ui, scheme: &Scheme, rect: egui::Rect, states: [u8; 10], time: f64, labels: bool) {
+    let (columns, rows) = lamp_grid(rect);
+    let across = ((rect.width() - LAMP_GAP * (columns - 1) as f32) / columns as f32).max(1.0);
+    let down = ((rect.height() - LAMP_GAP * (rows - 1) as f32) / rows as f32).clamp(1.0, LAMP_TALL);
+    let used = vec2(
+        across * columns as f32 + LAMP_GAP * (columns - 1) as f32,
+        down * rows as f32 + LAMP_GAP * (rows - 1) as f32,
+    );
+    let origin = rect.center() - used / 2.0;
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let fits = labels
+        && LAMP_LABELS.iter().all(|label| {
+            let size = ui.painter().layout_no_wrap((*label).to_string(), font.clone(), egui::Color32::WHITE).size();
+            size.x + 6.0 <= across && size.y + 2.0 <= down
+        });
+    let lit = (time / LAMP_BLINK) as i64 % 2 == 0;
+    let radius = crate::control_radius(scheme);
+    for (i, state) in states.into_iter().enumerate() {
+        let (column, row) = (i % columns, i / columns);
+        let at = origin + vec2(column as f32 * (across + LAMP_GAP), row as f32 * (down + LAMP_GAP));
+        let lamp = egui::Rect::from_min_size(at, vec2(across, down));
+        let (fill, ink) = lamp_look(scheme, state, lit);
+        let edge = if state == 2 { Stroke::new(1.0, color(scheme.line)) } else { Stroke::NONE };
+        ui.painter().rect(lamp, radius, color(fill), edge, egui::StrokeKind::Inside);
+        if fits {
+            ui.painter().text(lamp.center(), egui::Align2::CENTER_CENTER, LAMP_LABELS[i], font.clone(), color(ink));
+        }
+    }
+    if states.iter().any(|state| matches!(state, 3 | 5)) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+    }
+}
+
+/// The lamps of the text of a reading of the board (all dark without one).
+pub(crate) fn lamp_states_of(reading: Option<&Reading>) -> [u8; 10] {
+    match reading {
+        Some(Reading::Text(codes)) => catalog::lamp_states(codes),
+        _ => [0; 10],
+    }
+}
+
+/// What the board of lamps says on hover: every lamp with its state.
+pub(crate) fn lamp_help(name: &str, whole: &str, states: &[u8; 10]) -> String {
+    let mut said = format!("{name}: {whole}");
+    for (key, state) in catalog::LAMPS.iter().zip(states) {
+        let lamp = catalog::entry(key).map(Entry::name).unwrap_or_default();
+        let word = catalog::ANNUNCIATOR.get(usize::from(*state)).filter(|k| !k.is_empty()).map_or_else(|| "–".to_string(), |k| t(k));
+        said.push_str(&format!("\n{lamp}: {word}"));
+    }
+    said
+}
+
+/// The tile of the board of warning lamps: its name small above where it fits, the lamps, the number that light
+/// below.
+fn lamp_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, reading: Option<Reading>) {
+    let name = entry.name();
+    let whole = reading.as_ref().map_or_else(|| "–".to_string(), |r| catalog::shown(entry, r));
+    let states = lamp_states_of(reading.as_ref());
+    let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+    let mut room = rect.shrink(TILE_GAP * 2.0);
+    let line = ui.text_style_height(&egui::TextStyle::Small);
+    if room.height() >= 60.0 {
+        let named = ui.painter().layout_no_wrap(name.clone(), egui::TextStyle::Small.resolve(ui.style()), color(scheme.sub));
+        if named.size().x <= room.width() {
+            ui.painter().galley(pos2(room.center().x - named.size().x / 2.0, room.top()), named, color(scheme.sub));
+            room.min.y += line + TILE_GAP;
+        }
+    }
+    let valued = ui.painter().layout_no_wrap(whole.clone(), egui::TextStyle::Small.resolve(ui.style()), color(scheme.fg));
+    if room.height() >= 60.0 && valued.size().x <= room.width() {
+        room.max.y -= line + TILE_GAP;
+        ui.painter().galley(pos2(room.center().x - valued.size().x / 2.0, room.max.y + TILE_GAP), valued, color(scheme.fg));
+    }
+    let time = ui.input(|i| i.time);
+    lamp_board(ui, scheme, room, states, time, true);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{name}: {whole}")));
+    response.on_hover_text(lamp_help(&name, &whole, &states));
+}
+
 /// The ring of a tile at most, across, and at least; below that the ring stands left of the value.
 const RING_MOST: f32 = 76.0;
 const RING_LEAST: f32 = 26.0;
@@ -661,6 +805,10 @@ pub(crate) fn value_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, state: &St
 
 /// A tile of [`value_tile`] for `reading` itself, `None` while the game sends nothing.
 pub fn reading_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, reading: Option<Reading>, limits: &Limits) {
+    if entry.source == catalog::Source::Lamps {
+        lamp_tile(ui, scheme, entry, reading);
+        return;
+    }
     let name = entry.name();
     let whole = reading.as_ref().map_or_else(|| "–".to_string(), |r| catalog::shown(entry, r));
     let short = reading.as_ref().map_or_else(|| "–".to_string(), |r| short_value(entry, r));
@@ -776,18 +924,19 @@ fn card_size_name(card: &Card) -> String {
     format!("{} × {}", shown(tiles), shown(rows))
 }
 
-/// Every value the preset does not show, by group, each a button that adds it.
+/// Every value the preset does not show, by group, each a small tile that adds it.
 fn hidden_values(ui: &mut Ui, scheme: &Scheme, preset: &mut board::Preset) {
     let mut add: Option<&'static str> = None;
+    let height = mini_height(ui);
     for group in Group::ALL {
         let entries: Vec<&Entry> = catalog::of_group(group).filter(|e| !preset.contains(e.key)).collect();
         if entries.is_empty() {
             continue;
         }
+        ui.label(RichText::new(t(group.text_key())).small().color(color(scheme.sub)));
         ui.horizontal_wrapped(|row| {
-            row.label(RichText::new(t(group.text_key())).small().color(color(scheme.sub)));
             for entry in entries {
-                if row.add(widgets::Button::new(&entry.name(), ButtonKind::Normal, scheme)).clicked() {
+                if mini_tile(row, scheme, entry, height).clicked() {
                     add = Some(entry.key);
                 }
             }
@@ -796,6 +945,58 @@ fn hidden_values(ui: &mut Ui, scheme: &Scheme, preset: &mut board::Preset) {
     if let Some(key) = add {
         preset.show(key);
     }
+}
+
+/// Room between the symbol, the name and the edge of a small tile.
+const MINI_PAD: f32 = 6.0;
+/// The symbol of a small tile.
+const MINI_ICON: f32 = 16.0;
+
+/// The height of a small tile: two lines, the name above the example.
+fn mini_height(ui: &Ui) -> f32 {
+    let lines = ui.text_style_height(&egui::TextStyle::Small) + ui.text_style_height(&egui::TextStyle::Body);
+    lines + MINI_PAD * 2.0 + 2.0
+}
+
+/// What a small tile says on hover: the name, what the value shows, an example and whether LIVE sends it.
+fn mini_help(entry: &Entry, example: &str) -> String {
+    format!(
+        "{}\n{}\n{}\n{}",
+        entry.name(),
+        t(&entry.help_key()),
+        tf("tm_beispiel", &[("0", Arg::from(example.to_string()))]),
+        t(entry.live().text_key())
+    )
+}
+
+/// A value of the catalogue the preset does not show, as a small tile: its symbol, its name and an example reading;
+/// a click is the answer. A value LIVE does not send (yet) stands dimmer.
+fn mini_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, height: f32) -> egui::Response {
+    let name = entry.name();
+    let example = short_value(entry, &catalog::usual(entry));
+    let waits = entry.live() != catalog::Live::Sends;
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let named = ui.painter().layout_no_wrap(name.clone(), small, egui::Color32::PLACEHOLDER);
+    let valued = ui.painter().layout_no_wrap(example.clone(), body, egui::Color32::PLACEHOLDER);
+    // As wide as the longer of the two lines asks.
+    let width = MINI_PAD * 3.0 + MINI_ICON + named.size().x.max(valued.size().x);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    let radius = crate::box_radius(scheme);
+    let lit = response.hovered() || response.has_focus();
+    let (fill, edge) = if lit { (scheme.hover, scheme.accent) } else { (scheme.surface, scheme.line) };
+    ui.painter().rect(rect, radius, color(fill), Stroke::new(1.0, color(edge)), egui::StrokeKind::Inside);
+    let tint = |own: Color| if waits { own.mix(fill, 0.45) } else { own };
+    let inner = rect.shrink(MINI_PAD);
+    if let Some(icon) = icons::image(catalog::icon(entry), tint(scheme.accent), MINI_ICON) {
+        icon.paint_at(ui, egui::Rect::from_min_size(inner.min, vec2(MINI_ICON, MINI_ICON)));
+    }
+    let left = inner.min.x + MINI_ICON + MINI_PAD;
+    ui.painter().galley(pos2(left, inner.min.y), named, color(tint(scheme.sub)));
+    let value_at = pos2(left, inner.max.y - valued.size().y);
+    ui.painter().galley(value_at, valued, color(tint(scheme.fg)));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(mini_help(entry, &example))
 }
 
 /// The dashboard of the overlay: the presets that show there, the chosen one (`tab`, the first one shown where it
@@ -830,6 +1031,7 @@ pub fn dashboard_of(
                     name: entry.name(),
                     value: reading.as_ref().map_or_else(|| "–".to_string(), |r| short_value(entry, r)),
                     gauge: gauge_of(entry, reading.as_ref(), limits),
+                    lamps: (entry.source == catalog::Source::Lamps).then(|| lamp_states_of(reading.as_ref())),
                 })
             })
             .collect(),

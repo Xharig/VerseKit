@@ -723,6 +723,8 @@ pub struct SamplePage {
     overlay_tabs: bool,
     overlay_dashboard: bool,
     overlay_compass: bool,
+    /// The line "earned today" under the balance (on until hidden).
+    overlay_earned_today: bool,
     /// The small tiles of the dashboard name their value.
     overlay_tile_names: bool,
     /// The most contracts the game allows at a time, for the head of the bar in the overlay (`3/10`).
@@ -1750,9 +1752,10 @@ impl SamplePage {
             overlay_seconds: 6,
             overlay_events: versekit_core::overlay::Events::default(),
             overlay_sections: versekit_core::overlay::Sections::default(),
-            overlay_tabs: false,
+            overlay_tabs: versekit_core::overlay_tabs::TABS_FROM_THE_START,
             overlay_dashboard: false,
             overlay_compass: false,
+            overlay_earned_today: true,
             overlay_tile_names: false,
             overlay_contracts_max: versekit_core::overlay::CONTRACTS_MAX_DEFAULT,
             overlay_warnings: versekit_core::telemetry::warnings::Limits::default(),
@@ -1848,6 +1851,33 @@ impl SamplePage {
         page.update_version = String::new();
         page.loading_shown = true;
         page
+    }
+
+    /// The overview of [`Self::preview_still`] on the tab of the tiles or of "Anpassen", with the game serving the
+    /// telemetry or not: for the pictures of the dashboard.
+    pub fn show_overview(&mut self, customize: bool, game_runs: bool, preset: usize) {
+        self.go_to("");
+        self.overview_customize = customize;
+        self.telemetry = if game_runs {
+            crate::telemetry_board::TelemetryBoard::sample()
+        } else {
+            crate::telemetry_board::TelemetryBoard::sample_waiting()
+        };
+        // The flight preset of the picture carries the board of warning lamps, two cells wide.
+        if let Some(flight) = self.telemetry.board.presets.get_mut(1) {
+            flight.show("warn_tafel");
+            if let Some(tile) = flight.tiles.last_mut() {
+                tile.cells = (2, 1);
+            }
+        }
+        self.telemetry.chosen = preset;
+    }
+
+    /// The page `key` of [`Self::preview_still`], on its tab when `key` names a part of a page: for the pictures of
+    /// the pages in a very wide window.
+    pub fn show_part(&mut self, key: &str) {
+        self.go_to(key);
+        self.open_tab_of(key);
     }
 
     /// [`Self::preview_still`] with the page of the Cartel Bank in the menu, standing on the made-up bank of the
@@ -2145,6 +2175,7 @@ impl SamplePage {
         let sections = &mut self.overlay_sections;
         let (overlay_tabs, overlay_dashboard) = (&mut self.overlay_tabs, &mut self.overlay_dashboard);
         let overlay_compass = &mut self.overlay_compass;
+        let overlay_earned_today = &mut self.overlay_earned_today;
         let overlay_tile_names = &mut self.overlay_tile_names;
         let contracts_max = &mut self.overlay_contracts_max;
         let warnings = &mut self.overlay_warnings;
@@ -2790,9 +2821,13 @@ impl SamplePage {
                                 let value = &mut helmet.after;
                                 settings::slider_with_value(row, scheme, &name, value, range, false, |n| format!("{n} s"));
                             }
-                            _ => {
+                            5 => {
                                 row.add(widgets::Toggle::new(&mut helmet.sound, scheme));
                                 listen_button(row, scheme, &name, Cue::Warning, *volume, play_sound, sound_playing);
+                            }
+                            // The line "earned today" under the balance.
+                            _ => {
+                                row.add(widgets::Toggle::new(&mut *overlay_earned_today, scheme));
                             }
                         }
                     });
@@ -4006,9 +4041,11 @@ impl SamplePage {
         self.overlay_seconds = paths.setting_int("popup_sekunden", 6, Some(2), Some(60));
         self.overlay_events = versekit_core::overlay::Events::read(paths);
         self.overlay_sections = versekit_core::overlay::Sections::read(paths);
-        self.overlay_tabs = paths.setting_bool(versekit_core::overlay_tabs::keys::TABS, false);
+        self.overlay_tabs = paths
+            .setting_bool(versekit_core::overlay_tabs::keys::TABS, versekit_core::overlay_tabs::TABS_FROM_THE_START);
         self.overlay_dashboard = paths.setting_bool(versekit_core::overlay_tabs::keys::DASHBOARD, false);
         self.overlay_compass = paths.setting_bool(versekit_core::overlay_tabs::keys::COMPASS, false);
+        self.overlay_earned_today = paths.setting_bool(versekit_core::overlay::keys::SHOW_EARNED_TODAY, true);
         self.overlay_tile_names = paths.setting_bool(versekit_core::overlay_tabs::keys::TILE_NAMES, false);
         self.overlay_contracts_max = versekit_core::overlay::Settings::read(paths).contracts_max;
         self.overlay_warnings = versekit_core::telemetry::warnings::Limits::read(paths);
@@ -4253,6 +4290,7 @@ impl SamplePage {
         values.push((versekit_core::overlay_tabs::keys::TABS, Value::Bool(self.overlay_tabs)));
         values.push((versekit_core::overlay_tabs::keys::DASHBOARD, Value::Bool(self.overlay_dashboard)));
         values.push((versekit_core::overlay_tabs::keys::COMPASS, Value::Bool(self.overlay_compass)));
+        values.push((versekit_core::overlay::keys::SHOW_EARNED_TODAY, Value::Bool(self.overlay_earned_today)));
         values.push((versekit_core::overlay_tabs::keys::TILE_NAMES, Value::Bool(self.overlay_tile_names)));
         values.push((versekit_core::overlay::keys::FPS_LINE, Value::Bool(self.overlay_fps)));
         values.push((versekit_core::overlay::keys::SERVER_FPS, Value::Bool(self.overlay_server_fps)));
@@ -4831,6 +4869,20 @@ impl SamplePage {
                 self.usage_route = Some("sprung");
             }
         }
+        // The game of a test channel is followed: its sessions write into data of their own, and the head bar says
+        // so as long as it lasts; a click leads to the channels, where those data can be discarded.
+        let test_channel = if self.real() { self.store.as_ref().and_then(|store| store.paths.test_channel()) } else { None };
+        if let Some(channel) = test_channel
+            && left.available_width() > 120.0
+        {
+            left.add_space(8.0);
+            let word = tf("kopf_kanaldaten", &[("0", Arg::from(channel))]);
+            let hint = tf("kopf_kanaldaten_h", &[("0", Arg::from(channel))]);
+            if widgets::bar_action(&mut left, scheme, "flask-conical", &word, &hint, widgets::Alarm::News).clicked() {
+                self.page = "hf_ordner".to_string();
+                self.usage_route = Some("sprung");
+            }
+        }
         // An embedding program may mark the head bar; a click on its mark can open a page.
         if let Some(slot) = &mut self.extension {
             left.add_space(8.0);
@@ -4992,6 +5044,12 @@ impl SamplePage {
         self.updates = update_page::UpdateUi::with_env(env);
     }
 
+    /// The window of a copy of the data or a test run: it reads the list of releases with `env.net` and nothing else,
+    /// and never fetches or installs a version (the page says so where the buttons stand).
+    pub fn use_reading_updates(&mut self, env: versekit_core::update_flow::Env) {
+        self.updates = update_page::UpdateUi::reading(env);
+    }
+
     /// An update was handed over: the program has to end now. Asked once; the main program closes the window and
     /// the overlay.
     pub fn take_update_quit(&mut self) -> bool {
@@ -5004,6 +5062,12 @@ impl SamplePage {
         match self.updates.begin(self.update_stage()) {
             update_page::Begin::Source => {
                 self.pin_notice = Some((now, t("update_quellcode")));
+                self.page = "hf_ueber".to_string();
+                self.usage_route = Some("sprung");
+            }
+            // A copy of the data only reads the list of releases: the sentence says so and the page shows the list.
+            update_page::Begin::ReadOnly => {
+                self.pin_notice = Some((now, t("up_nur_lesen")));
                 self.page = "hf_ueber".to_string();
                 self.usage_route = Some("sprung");
             }
@@ -5776,17 +5840,19 @@ impl SamplePage {
                     }
                     // The backup and reading in a stand are real; the rest of the page comes later.
                     "hf_sichern" if self.real() => {
-                        widgets::card(page, scheme, |card| self.backup_section(card, scheme));
-                        page.add_space(GAP);
-                        let (tools, import) = (&mut self.collection_tools, &mut self.import);
-                        let paths = self.store.as_ref().map(|store| &store.paths);
-                        if let Some(paths) = paths {
-                            widgets::card(page, scheme, |card| {
-                                crate::collection_tools::show_export(card, scheme, tools, paths);
-                            });
+                        layout::capped(page, settings::SETTINGS_COLUMN_MAX, |page| {
+                            widgets::card(page, scheme, |card| self.backup_section(card, scheme));
                             page.add_space(GAP);
-                            widgets::card(page, scheme, |card| import_page::show(card, scheme, import, &paths.host));
-                        }
+                            let (tools, import) = (&mut self.collection_tools, &mut self.import);
+                            let paths = self.store.as_ref().map(|store| &store.paths);
+                            if let Some(paths) = paths {
+                                widgets::card(page, scheme, |card| {
+                                    crate::collection_tools::show_export(card, scheme, tools, paths);
+                                });
+                                page.add_space(GAP);
+                                widgets::card(page, scheme, |card| import_page::show(card, scheme, import, &paths.host));
+                            }
+                        });
                         if let Some(said) = self.collection_tools.take_notice() {
                             self.pin_fault = said.fault.then(|| said.text.clone());
                             self.pin_notice = Some((page.input(|i| i.time), said.text));
@@ -6357,16 +6423,20 @@ impl SamplePage {
                     }
                     "hf_sichern" => {
                         let infos = page_infos("hf_sichern");
-                        widgets::card(page, scheme, |card| {
-                            settings::setting_group(card, scheme, &t("s_si_sicherung"));
-                            let restore = widgets::Button::new(&infos[0], ButtonKind::Normal, scheme);
-                            if card.add(restore.icon("archive-restore")).clicked() {
-                                self.restore_open = true;
-                            }
+                        layout::capped(page, settings::SETTINGS_COLUMN_MAX, |page| {
+                            widgets::card(page, scheme, |card| {
+                                settings::setting_group(card, scheme, &t("s_si_sicherung"));
+                                let restore = widgets::Button::new(&infos[0], ButtonKind::Normal, scheme);
+                                if card.add(restore.icon("archive-restore")).clicked() {
+                                    self.restore_open = true;
+                                }
+                            });
                         });
                     }
                     "k_basetool_verbindung" if self.connection.wire().is_some() => {
-                        basetool_page::show_page(page, scheme, &mut self.connection)
+                        // The areas stand in two columns of at most the width of a column of cards each.
+                        let most = 2.0 * settings::SETTINGS_COLUMN_MAX + GAP;
+                        layout::capped(page, most, |page| basetool_page::show_page(page, scheme, &mut self.connection));
                     }
                     "k_basetool_verbindung" if self.real() => {
                         // The connection could not be made: say so instead of a made-up state.
@@ -6379,7 +6449,14 @@ impl SamplePage {
                     }
                     "s_os_seite" => crate::org_connect_page::show_page(page, scheme, &mut self.orgs),
                     // The other services: the own token of UEX and the bridge to scmdb.net.
-                    "s_dienste" => self.settings_cards(page, scheme, "dienste", settings_of("s_dienste")),
+                    "s_dienste" => {
+                        let table = settings_of("s_dienste");
+                        page.scope(|column| {
+                            let room = column.available_width();
+                            column.set_max_width(room.min(settings::settings_page_most(room, table.len())));
+                            self.settings_cards(column, scheme, "dienste", table);
+                        });
+                    }
                     // The shortcuts, one line each, in one card no wider than their lines need; a window too narrow
                     // puts the keys under the name.
                     "hf_tastenkuerzel" => {
@@ -7343,6 +7420,8 @@ const OVERLAY_ALL: Groups = &[
             ("s_ov_helm", "s_ov_helm_h", &[]),
             ("s_ov_helm_nach", "s_ov_helm_nach_h", &[]),
             ("s_ov_helm_ton", "s_ov_helm_ton_h", &["s_ton_anhoeren"]),
+            // The line "earned today" under the balance: last, so that no row before it moves.
+            ("s_ov_zeige_heute_verdient", "s_ov_zeige_heute_verdient_h", &[]),
         ],
     ),
     // The info bar: a small window of its own over the game, with what it shows (the frame rates too).
@@ -7931,6 +8010,7 @@ const OVERLAY_PAGE: Groups = &[
             ("s_ov_dashboard_namen", "s_ov_dashboard_namen_h", &[]),
             ("s_ov_zeige_kompass", "s_ov_zeige_kompass_h", &[]),
             ("s_ov_zeige_kontostand", "s_ov_zeige_kontostand_h", &[]),
+            ("s_ov_zeige_heute_verdient", "s_ov_zeige_heute_verdient_h", &[]),
         ],
     ),
 ];
@@ -8112,6 +8192,7 @@ const GRAFIK_REAL: Groups = &[
             ("s_gr_q_video", "", &[]),
             ("s_gr_q_partikel", "", &[]),
             ("s_gr_q_planetentexturen", "", &[]),
+            ("s_gr_q_planetenstreuung", "", &[]),
         ],
     ),
     (

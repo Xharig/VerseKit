@@ -322,13 +322,17 @@ pub fn with_thousands(value: u64) -> String {
 }
 
 /// The name of a hit as the player reads it: the ground deposits, the hand mining and the salvage by their words,
-/// the raw materials as they are.
+/// the raw materials as they are, the signature of the small rock of 5.0 with the word for it behind the raw material
+/// (`Tin (Ore) (small)`, `Tin (Ore) (klein)`), so that it is told from the same raw material in its older rock.
 pub fn display_name(name: &str) -> String {
     match name {
         "roc" => crate::language::t("s_sg_basis_roc"),
         "fps" => crate::language::t("s_sg_basis_hand"),
         "salvage" => crate::language::t("s_sg_basis_salvage"),
-        other => other.to_string(),
+        other => match other.strip_suffix(crate::mining_data::SMALL_MARK) {
+            Some(material) => format!("{material} ({})", crate::language::t("s_sg_klein")),
+            None => other.to_string(),
+        },
     }
 }
 

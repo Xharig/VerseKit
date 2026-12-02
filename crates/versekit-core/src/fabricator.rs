@@ -281,7 +281,7 @@ const fn rule(kinds: &'static [&'static str], category: &'static str, sub: Optio
 }
 
 /// The rules from the facts of an item to its place.
-pub const RULES: [Rule; 29] = [
+pub const RULES: [Rule; 32] = [
     rule(&["char_armor_undersuit"], "panzerung", Some("undersuits")),
     rule(&["char_armor_helmet"], "panzerung", Some("helme")),
     rule(&["char_armor_torso"], "panzerung", Some("brust")),
@@ -303,7 +303,12 @@ pub const RULES: [Rule; 29] = [
     },
     // Heavy machine guns and crossbows: the folder names no subkind.
     Rule { subtypes: Some(&[""]), ..rule(&["weaponpersonal"], "waffen", Some("spezial")) },
+    // Grenade launchers are carried on the shoulder like the heavy weapons.
+    Rule { subtypes: Some(&["launcher"]), ..rule(&["weaponpersonal"], "waffen", Some("spezial")) },
+    Rule { subtypes: Some(&["melee"]), ..rule(&["weaponpersonal"], "waffen", Some("nahkampf")) },
     Rule { recipe: Some(&["ammo"]), ..rule(&["weaponattachment"], "munition", None) },
+    // Optics, barrel and underbarrel attachments: their recipes stand in no kind folder.
+    Rule { recipe: Some(&[""]), ..rule(&["weaponattachment"], "waffen", Some("aufsaetze")) },
     rule(&["ammo"], "munition", None),
     rule(&["cooler"], "vehikel", Some("kuehler")),
     rule(&["powerplant"], "vehikel", Some("kraftwerke")),
@@ -414,6 +419,15 @@ mod tests {
         ("WeaponPersonal", "weapons", "sniper", "A03 Sniper Rifle"),
     ];
 
+    /// The kinds of recipe the 5.0 build adds, with a name each, as its recipe data holds them.
+    const BUILD_5_0: &[(&str, &str, &str, &str)] = &[
+        ("WeaponAttachment", "", "", "EE08 (8x Telescopic)"),
+        ("WeaponAttachment", "", "", "Sion Compensator1"),
+        ("WeaponAttachment", "", "", "Lux Flashlight"),
+        ("WeaponPersonal", "weapons", "melee", "FSK-8 Combat Knife"),
+        ("WeaponPersonal", "weapons", "launcher", "GP-33 MOD Grenade Launcher"),
+    ];
+
     /// The items that do not land in exactly one place, named.
     fn misplaced(facts: &[(&str, &str, &str, &str)]) -> Vec<String> {
         facts
@@ -429,6 +443,20 @@ mod tests {
     fn every_kind_of_the_build_lands_in_exactly_one_place() {
         let wrong = misplaced(BUILD_4_12);
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn every_kind_the_5_0_build_adds_lands_in_exactly_one_place() {
+        let wrong = misplaced(BUILD_5_0);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        let names = Names::default();
+        let at =
+            |kind: &str, recipe: &str, sub: &str| names.path_in(Lang::De, place(kind, recipe, sub).expect("a place"));
+        assert_eq!(at("WeaponAttachment", "", ""), "Waffen  ·  Aufsätze");
+        assert_eq!(at("WeaponPersonal", "weapons", "melee"), "Waffen  ·  Nahkampf");
+        assert_eq!(at("WeaponPersonal", "weapons", "launcher"), "Waffen  ·  Spezial");
+        // A magazine stays ammunition, though it is a weapon attachment too.
+        assert_eq!(at("WeaponAttachment", "ammo", "laser"), "Munition");
     }
 
     /// Counter-probe: an item no rule knows and one two rules know are both named.

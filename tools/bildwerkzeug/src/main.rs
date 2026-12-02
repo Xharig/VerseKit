@@ -1307,9 +1307,11 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
             name: entry.name(),
             value: catalog::short_in(versekit_core::language::current(), entry, &reading),
             gauge: look::gauge(entry, &reading, &Limits::default()),
+            lamps: None,
         }
     };
-    let balance = overlay::DashTile { icon: "wallet", name: t("tm_w_konto"), value: "1,28M".into(), gauge: None };
+    let balance =
+        overlay::DashTile { icon: "wallet", name: t("tm_w_konto"), value: "1,28M".into(), gauge: None, lamps: None };
     let mut tiles = vec![tile("gesundheit", 0.86), tile("durst", 0.18), tile("hunger", 0.58), tile("sauerstoff", 0.94)];
     if compass {
         tiles.extend([tile("gesundheit", 0.25), tile("durst", 0.07), tile("druck", 1.0), tile("schwerkraft", 0.3)]);
@@ -1330,7 +1332,7 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
         let text = versekit_core::helmet::text_in(versekit_core::language::current());
         alarms.push(overlay::Alarm { icon: versekit_core::helmet::ICON, text, severe: false });
     }
-    let lines = overlay::TelemetryLines { balance: None, alarms };
+    let lines = overlay::TelemetryLines { balance: None, earned: None, alarms };
     let mut installed = false;
     let mut harness = Harness::builder()
         .with_size(size)

@@ -193,6 +193,8 @@ pub struct GameTextsState {
     telemetry_env: Arc<dyn variable::Environment>,
     /// The last look at the variable, the launcher and the game, taken on a thread of its own.
     telemetry_look: Arc<Mutex<TelemetryLook>>,
+    /// The switch "Game Telemetry" of the game (5.0) as read last, and when.
+    telemetry_game: Option<(std::time::Instant, versekit_core::telemetry::game_switch::GameSwitch)>,
 }
 
 /// The last look at the system for the switch of the game telemetry.
@@ -232,6 +234,7 @@ impl Default for GameTextsState {
             channel_copy: channel_copy::CopyBlock::default(),
             telemetry_env: Arc::new(variable::Absent),
             telemetry_look: Arc::default(),
+            telemetry_game: None,
         }
     }
 }
@@ -1566,6 +1569,34 @@ fn telemetry_switch(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState, pa
     };
     if let Some(text) = text {
         hint(ui, scheme, &text);
+    }
+    // From 5.0 the game has a switch of its own: where it stands, and how to turn it on.
+    if on && let Some(text) = game_switch_text(game_switch(state, paths)) {
+        hint(ui, scheme, &text);
+    }
+}
+
+/// The switch of the game as read at most every [`TELEMETRY_LOOK_EVERY`].
+fn game_switch(state: &mut GameTextsState, paths: &Paths) -> versekit_core::telemetry::game_switch::GameSwitch {
+    if let Some((at, switch)) = state.telemetry_game
+        && at.elapsed() < TELEMETRY_LOOK_EVERY
+    {
+        return switch;
+    }
+    let switch = versekit_core::telemetry::game_switch::read(paths, None);
+    state.telemetry_game = Some((std::time::Instant::now(), switch));
+    switch
+}
+
+/// What the page says of the switch of the game; nothing before 5.0, where the game has none.
+pub fn game_switch_text(switch: versekit_core::telemetry::game_switch::GameSwitch) -> Option<String> {
+    use versekit_core::telemetry::game_switch::GameSwitch;
+    match switch {
+        GameSwitch::NoSwitch => None,
+        GameSwitch::On => Some(t("s_sp_telemetrie_spiel_an")),
+        GameSwitch::Off | GameSwitch::NotSet => Some(t("s_sp_telemetrie_spiel_aus")),
+        GameSwitch::NoService => Some(t("s_sp_telemetrie_dienst_aus")),
+        GameSwitch::Unknown => Some(t("s_sp_telemetrie_spiel_unbekannt")),
     }
 }
 
@@ -3445,5 +3476,35 @@ mod tests {
         let (stacked, side) = (seen(&game.paths, NARROW), seen(&game.paths, WIDE));
         assert!(side.own.height() > stacked.own.height(), "{} against {}", side.own.height(), stacked.own.height());
         assert!((side.own.height() - side.whole.height()).abs() < 1.0);
+    }
+
+    /// From 5.0 the page says where the switch of the game stands and how to turn it on; before 5.0 nothing.
+    #[test]
+    fn the_page_tells_the_switch_of_the_game_from_five_on() {
+        use versekit_core::telemetry::game_switch::GameSwitch;
+        assert_eq!(game_switch_text(GameSwitch::NoSwitch), None, "LIVE 4.10 has no switch in the game");
+        assert_eq!(game_switch_text(GameSwitch::On), Some(t("s_sp_telemetrie_spiel_an")));
+        for off in [GameSwitch::Off, GameSwitch::NotSet] {
+            assert_eq!(game_switch_text(off), Some(t("s_sp_telemetrie_spiel_aus")), "{off:?}");
+        }
+        assert_eq!(game_switch_text(GameSwitch::Unknown), Some(t("s_sp_telemetrie_spiel_unbekannt")));
+    }
+
+    /// The Game.log says the game started no service: the page says the service does not run (and quotes the line of
+    /// the log), in both languages, and not only "no connection".
+    #[test]
+    fn the_page_says_that_the_service_of_the_game_does_not_run() {
+        use versekit_core::language::{Lang, with_language};
+        use versekit_core::telemetry::game_switch::GameSwitch;
+        let said = |lang| with_language(lang, || game_switch_text(GameSwitch::NoService).expect("a text"));
+        let (de, en) = (said(Lang::De), said(Lang::En));
+        assert!(de.contains("läuft nicht") && de.contains("No Star Engine services started"), "{de}");
+        assert!(en.contains("not running") && en.contains("No Star Engine services started"), "{en}");
+        assert_ne!(de, en);
+        for lang in [Lang::De, Lang::En] {
+            let status = with_language(lang, || t("tm_status_dienst_aus"));
+            assert_ne!(status, "tm_status_dienst_aus", "{lang:?}: the key has a text");
+            assert_ne!(status, with_language(lang, || t("tm_status_wartet")));
+        }
     }
 }

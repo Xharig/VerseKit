@@ -295,6 +295,32 @@ fn without_any_kept_keys_a_game_action_presses_its_factory_key_with_its_short_na
     assert_eq!(plugin.look(&plugin.keys["N"].clone()).badge.expect("badge").word, "Kein VerseKit");
 }
 
+/// 5.0 takes the mode keys only tapped (LIVE pressed): the plugin, not knowing the channel, taps the factory key of
+/// the industrial mode by itself, however long the key of the deck is held.
+#[test]
+fn without_verse_kit_a_mode_key_is_let_go_before_the_tap_limit_while_the_deck_key_is_held() {
+    let keys = std::sync::Arc::new(FakeKeys::default());
+    let mut plugin = Plugin::new("PLUGIN", Vec::new());
+    plugin.local = Some(keys.clone());
+    let start = Instant::now();
+    plugin.fixed_now = Some(start);
+    let mut verse = FakeVerse::new();
+    verse.away = true;
+    plugin.poll(&mut verse);
+    let timing = plugin.table.get("v_cycle_industrial_mode").map(|e| e.timing);
+    assert_eq!(timing, Some(versekit_core::controls::Timing::Within(250)), "the factory key taps");
+    plugin.on_event(&appear("M", Action::GameAction, json!({"aktion": "v_cycle_industrial_mode"})), &mut verse);
+    let ups = || keys.sent.lock().unwrap().iter().filter(|e| e.up).count();
+    plugin.on_event(&json!({"event": "keyDown", "context": "M"}), &mut verse);
+    assert_eq!((keys.downs(), ups()), (vec!["m".to_string()], 0));
+    plugin.fixed_now = Some(start + Duration::from_millis(220));
+    plugin.tick(&mut verse);
+    assert_eq!(ups(), 1, "let go before 250 ms, the finger still on the key");
+    plugin.fixed_now = Some(start + Duration::from_millis(1000));
+    plugin.on_event(&json!({"event": "keyUp", "context": "M"}), &mut verse);
+    assert_eq!(ups(), 1, "the late up of the deck sends nothing more");
+}
+
 #[test]
 fn a_page_key_opens_its_page_and_an_unknown_page_warns_without_sending() {
     let (mut plugin, mut verse) = ready();

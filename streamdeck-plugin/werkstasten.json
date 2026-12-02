@@ -166,7 +166,7 @@
     },
     "v_cycle_industrial_mode": {
       "eingabe": "m",
-      "halten": "folgen"
+      "halten": "hoechstens:250"
     },
     "v_dec_scan_focus_level": {
       "eingabe": "mwheel_down",
@@ -410,7 +410,7 @@
     }
   },
   "fassung": 1,
-  "hinweis": "Werksbelegung der Spielaktionen der VerseKit-Profile, aus der defaultProfile.xml des Spiels (tests/deck_keys_real.rs). Das Plugin drückt sie, solange es von VerseKit noch keine Tabelle bekam.",
+  "hinweis": "Werksbelegung der Spielaktionen der VerseKit-Profile, aus der defaultProfile.xml des Spiels (tests/deck_keys_real.rs); „halten“ gilt für beide Kanäle (LIVE und PTU). Das Plugin drückt sie, solange es von VerseKit noch keine Tabelle bekam.",
   "sprache": "de",
   "von_versekit": false
 }

@@ -838,6 +838,8 @@ struct State {
     auto_scan: Option<(Instant, Option<String>)>,
     /// The game folder of the side channel these paths belong to ([`Paths::for_channel`]).
     channel_root: Option<String>,
+    /// The test channel the game folder stood on at the last look ([`Paths::test_channel`]), and when.
+    test_channel_memo: Option<(Instant, Option<&'static str>)>,
 }
 
 /// A game channel with a Game.log: name, folder, modification time of the Game.log.
@@ -862,6 +864,75 @@ pub const COPY_DATA_FOLDER: &str = "VerseKit-Daten";
 /// The folder in the data folder that holds the own data of the side channels, one subfolder per channel
 /// ([`Paths::for_channel`]).
 pub const CHANNEL_DATA_FOLDER: &str = "Kanaele";
+
+/// The folder in `Kanaele/<channel>` that holds what the game sessions of a test channel write
+/// ([`Paths::test_data_folder`]).
+pub const TEST_DATA_FOLDER: &str = "Spieldaten";
+
+/// How long a look at the channel of the game folder holds ([`Paths::test_channel`]).
+const TEST_CHANNEL_MEMO: Duration = Duration::from_secs(2);
+
+thread_local! {
+    /// Set while [`Paths::test_channel`] looks for the game folder on this thread.
+    static LOOKING_FOR_CHANNEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The test channel of [`TEST_CHANNELS`] a game folder stands for, by its name (`…/StarCitizen/PTU`); `None` for
+/// every other folder. HOTFIX is a build of LIVE, no test channel.
+pub fn test_channel_of(flavor: Flavor, folder: &str) -> Option<&'static str> {
+    let name = flavor.basename(folder.trim_end_matches(['/', '\\'])).to_uppercase();
+    TEST_CHANNELS.into_iter().find(|channel| *channel == name)
+}
+
+/// The own files that hold what a game session writes or what the player owns in the game: read from the
+/// `Game.log`, from the telemetry, from scans of the screen of the game, or the stock that the journal fills. With a
+/// test channel followed they lie in its own data area ([`Paths::app_file`]); the data of LIVE stay as they are.
+///
+/// Shared on purpose, because they belong to the player and not to a game session: the settings, the layout of the
+/// overlay, the keys and the Stream Deck, the hangar and the notes entered by hand, the wish list, the shopping
+/// basket, the own fixes of blueprint data, and every cache built from `Data.p4k` or the internet (the caches of a
+/// side channel lie in `Kanaele/<channel>` already, [`Paths::for_channel`]).
+pub const SESSION_FILES: [&str; 25] = [
+    // The log itself: where reading stands, the accounts of the logs, what other accounts found.
+    "logstand.json",
+    "konten-je-log.json",
+    "fremde-funde.json",
+    // Blueprints owned, and their copy.
+    "bestand.json",
+    "bestand.bak.json",
+    // Contracts, statistics, play time, flight log, telemetry.
+    "auftragslog.json",
+    "auftragslog.bak.json",
+    "statistik.json",
+    "spielzeit.json",
+    "flugbuch.json",
+    "telemetriebuch.json",
+    "orte-gelernt.json",
+    // Money and stock.
+    "kassensturz.json",
+    "lagerjournal.json",
+    "lagervorschlaege.json",
+    "rohstoffe.json",
+    "handelslager.json",
+    "lagerscans.json",
+    // Scans of the screen of the game, jobs in the game.
+    "bauplan-scans.json",
+    "bauplan-rueckfrage.json",
+    "raffinerie-auftraege.json",
+    "raffinerie-lesung.json",
+    "werkbank-auftraege.json",
+    // What was reported to scmdb (LIVE only there).
+    "scmdb-gemeldet.json",
+    "signatur-graubilder.json",
+];
+
+/// The start of the name of a copy of the blueprints made before entries are merged (`collection::MERGE_BACKUP`).
+const SESSION_FILE_PREFIXES: [&str; 1] = ["bestand.vor-zusammenfuehrung-"];
+
+/// Whether the own file `name` holds what the game sessions write ([`SESSION_FILES`]).
+pub fn is_session_file(name: &str) -> bool {
+    SESSION_FILES.contains(&name) || SESSION_FILE_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
 
 impl Paths {
     /// The paths of a copy of the user's data in `root`: `root` stands in for
@@ -955,6 +1026,60 @@ impl Paths {
         own.set_given_archive(&self.join(root, ARCHIVE_NAME), GivenBy::CommandLine);
         own.state().channel_root = Some(root.to_string());
         own
+    }
+
+    /// The test channel of [`TEST_CHANNELS`] whose game folder these paths follow now (by the name of the folder);
+    /// `None` for LIVE, HOTFIX, no game, and for the paths of a side channel ([`Paths::for_channel`]). Looked at
+    /// again after [`TEST_CHANNEL_MEMO`].
+    pub fn test_channel(&self) -> Option<&'static str> {
+        if self.state().channel_root.is_some() {
+            return None;
+        }
+        if let Some((at, channel)) = self.state().test_channel_memo
+            && at.elapsed() < TEST_CHANNEL_MEMO
+        {
+            return channel;
+        }
+        // Finding the game folder reads the settings and more: a file asked for on the way is no file of a session.
+        if LOOKING_FOR_CHANNEL.with(|looking| looking.replace(true)) {
+            return None;
+        }
+        let channel = self.game_folder().and_then(|folder| test_channel_of(self.host.flavor, &folder));
+        LOOKING_FOR_CHANNEL.with(|looking| looking.set(false));
+        self.state().test_channel_memo = Some((Instant::now(), channel));
+        channel
+    }
+
+    /// The own data area of the test channel `channel`: `Kanaele/<channel>/Spieldaten` in the data folder.
+    pub fn test_data_folder(&self, channel: &str) -> String {
+        self.host.flavor.join_all(&self.app_folder(), &[CHANNEL_DATA_FOLDER, channel, TEST_DATA_FOLDER])
+    }
+
+    /// The test channels that have a data area of their own with something in it, in the order of
+    /// [`TEST_CHANNELS`].
+    pub fn test_channels_with_data(&self) -> Vec<&'static str> {
+        TEST_CHANNELS
+            .into_iter()
+            .filter(|channel| fs::read_dir(self.test_data_folder(channel)).is_ok_and(|mut entries| entries.next().is_some()))
+            .collect()
+    }
+
+    /// Hands the data area of the test channel `channel` to `to_trash` (the recycle bin of the system,
+    /// [`crate::trash::to_trash`]); the data of LIVE are never touched. `Ok(false)` where there is none.
+    ///
+    /// # Errors
+    ///
+    /// A channel that is no test channel, and what `to_trash` reports.
+    pub fn discard_test_data(&self, channel: &str, to_trash: &dyn Fn(&str) -> std::io::Result<()>) -> std::io::Result<bool> {
+        if !TEST_CHANNELS.contains(&channel) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a test channel"));
+        }
+        let folder = self.test_data_folder(channel);
+        if !is_dir(&folder) {
+            return Ok(false);
+        }
+        to_trash(&folder)?;
+        Ok(true)
     }
 
     /// The game folder of the side channel these paths belong to; `None` for the paths of the main installation.
@@ -1405,7 +1530,17 @@ impl Paths {
 
     /// Full path to an own file, sorted by `SUBFOLDERS`. With a custom data
     /// folder via environment variable everything is flat.
+    ///
+    /// A file of [`SESSION_FILES`] lies in the data area of the test channel while the game folder is one
+    /// ([`Paths::test_channel`]): what a PTU session writes never reaches the data of LIVE.
     pub fn app_file(&self, name: &str) -> String {
+        if is_session_file(name)
+            && let Some(channel) = self.test_channel()
+        {
+            let folder = self.test_data_folder(channel);
+            self.ensure_folder(&folder);
+            return self.join(&folder, name);
+        }
         let base = self.app_folder();
         if self.host.var_set(crate::envvars::ENV_HOME).is_some() {
             return self.join(&base, name);
@@ -2574,6 +2709,9 @@ fn parse_saturating(text: &str) -> i128 {
     }
     if negative { -n } else { n }
 }
+
+#[cfg(test)]
+mod session_tests;
 
 #[cfg(test)]
 mod tests {

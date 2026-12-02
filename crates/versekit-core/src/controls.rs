@@ -199,6 +199,21 @@ impl Timing {
             _ => None,
         }
     }
+
+    /// One timing that two channels of the game both take, for keys pressed without knowing the channel (the factory
+    /// keys of the Stream Deck plugin). A key that follows the finger fires on the way down (`press`), so a short tap
+    /// serves an action one channel taps and the other presses (5.0 moved the mode keys from `press` to `tap`); two
+    /// taps take the shorter limit, two holds the longer threshold. Where no timing serves both (a tap against a hold
+    /// or a double tap) `self` stays: the channel the key was worked out from.
+    pub fn for_both(self, other: Timing) -> Timing {
+        match (self, other) {
+            (Timing::Within(a), Timing::Within(b)) => Timing::Within(a.min(b)),
+            (Timing::Within(ms), Timing::Follow) | (Timing::Follow, Timing::Within(ms)) => Timing::Within(ms),
+            (Timing::AtLeast(a), Timing::AtLeast(b)) => Timing::AtLeast(a.max(b)),
+            (Timing::AtLeast(ms), Timing::Follow) | (Timing::Follow, Timing::AtLeast(ms)) => Timing::AtLeast(ms),
+            _ => self,
+        }
+    }
 }
 
 fn attribute<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
@@ -1008,6 +1023,23 @@ mod tests {
             assert_eq!(Timing::parse(&timing.word()), Some(timing));
         }
         assert_eq!(Timing::parse("mindestens:x"), None);
+    }
+
+    /// 5.0 taps the mode keys that 4.10 presses: a key pressed without knowing the channel taps, which both take.
+    #[test]
+    fn a_tap_of_one_channel_and_a_press_of_the_other_give_a_tap_both_take() {
+        let (tap, press) = (Timing::Within(250), Timing::Follow);
+        assert_eq!(press.for_both(tap), tap, "LIVE presses, 5.0 taps");
+        assert_eq!(tap.for_both(press), tap);
+        assert_eq!(press.for_both(press), press, "an action both press stays as it is");
+        assert_eq!(Timing::Within(250).for_both(Timing::Within(150)), Timing::Within(150), "the shorter limit");
+        assert_eq!(Timing::AtLeast(250).for_both(Timing::AtLeast(500)), Timing::AtLeast(500), "the longer threshold");
+        assert_eq!(press.for_both(Timing::AtLeast(250)), Timing::AtLeast(250));
+        // No timing serves a tap and a hold, or a double tap: the channel the key came from decides.
+        assert_eq!(tap.for_both(Timing::AtLeast(250)), tap);
+        assert_eq!(Timing::AtLeast(250).for_both(tap), Timing::AtLeast(250));
+        assert_eq!(Timing::Twice.for_both(press), Timing::Twice);
+        assert_eq!(press.for_both(Timing::Twice), press);
     }
 
     const PROFILE: &str = r#"<profile>

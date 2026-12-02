@@ -389,16 +389,22 @@ pub fn fits_slot(fit: &Fit, part: &Part) -> bool {
         return false;
     }
     if part.kind == "Paints" {
-        let lowered = |tags: &[String]| tags.iter().map(|t| t.to_lowercase()).collect::<BTreeSet<String>>();
+        let lowered = |tags: &[String]| tags.iter().map(|t| bare_tag(t).to_lowercase()).collect::<BTreeSet<String>>();
         let (offered, carried) = (lowered(&fit.port_tags), lowered(&part.tags));
         return lowered(&part.required).is_subset(&offered) && lowered(&fit.required).is_subset(&carried);
     }
-    let offered: BTreeSet<&String> = fit.port_tags.iter().collect();
-    if !part.required.iter().all(|r| offered.contains(r)) {
+    let offered: BTreeSet<&str> = fit.port_tags.iter().map(|t| bare_tag(t)).collect();
+    if !part.required.iter().all(|r| offered.contains(bare_tag(r))) {
         return false;
     }
-    let carried: BTreeSet<&String> = part.tags.iter().collect();
-    fit.required.iter().all(|r| carried.contains(r))
+    let carried: BTreeSet<&str> = part.tags.iter().map(|t| bare_tag(t)).collect();
+    fit.required.iter().all(|r| carried.contains(bare_tag(r)))
+}
+
+/// A tag without the `$` the game data put before some of them (`$miningMount` on the slot of a Golem, where the
+/// part carries `miningMount`; `$RSI_Polaris` on both sides elsewhere): the mark is no part of the name.
+fn bare_tag(tag: &str) -> &str {
+    tag.trim_start_matches('$')
 }
 
 /// How deep the slots a chosen part brings are followed (turret → gimbal mount → gun is three).
@@ -984,6 +990,33 @@ mod tests {
         let mut paint = part("f", "MissileLauncher", 0, &["Eclipse_Rack"], &[]);
         paint.size = None;
         assert!(fits_slot(&slot_fit, &paint));
+    }
+
+    /// The mining slot of a Drake Golem (PTU 13329268): the game data write the rule `$miningMount` and `DRAK_Golem`,
+    /// the lasers carry `miningMount`; only the Pitman Mining Laser carries `DRAK_Golem` too. No ship of its own in
+    /// the code: the `$` is no part of a tag, and the rule of the data does the rest.
+    #[test]
+    fn the_golem_slot_takes_only_the_laser_that_carries_its_tag_whatever_the_dollar_sign() {
+        let golem = Fit {
+            types: vec![("WeaponMining".to_string(), vec!["Gun".to_string()])],
+            min: Some(1),
+            max: Some(1),
+            port_tags: vec!["miningMount".into(), "DRAK_Golem".into()],
+            required: vec!["$miningMount".into(), "DRAK_Golem".into()],
+        };
+        let laser = |name: &str, tags: &[&str]| Part { subkind: "Gun".into(), ..part(name, "WeaponMining", 1, tags, &[]) };
+        let pitman = laser("pitman", &["flightReady", "weaponMountUsable", "miningMount", "DRAK_Golem"]);
+        let other = laser("other", &["flightReady", "weaponMountUsable", "miningMount"]);
+        let marked = laser("marked", &["$miningMount", "DRAK_Golem"]);
+        assert!(fits_slot(&golem, &pitman), "the Pitman carries both tags");
+        assert!(!fits_slot(&golem, &other), "another mining laser lacks DRAK_Golem");
+        assert!(fits_slot(&golem, &marked), "a part that spells the tag with the mark fits as well");
+        // A slot without the mark behaves as before (Mole).
+        let mole = Fit { required: vec!["miningMount".into()], port_tags: vec!["miningMount".into()], ..golem.clone() };
+        assert!(fits_slot(&mole, &other) && fits_slot(&mole, &pitman));
+        // The offered side: a part that requires `$x` is served by a slot that offers `x`.
+        let needy = Part { required: vec!["$miningMount".into()], ..other.clone() };
+        assert!(fits_slot(&mole, &needy));
     }
 
     /// Flight blades as the game data hold them: per ship a factory blade and blades to buy, each with the tag of

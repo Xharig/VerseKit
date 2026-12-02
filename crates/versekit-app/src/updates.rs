@@ -29,7 +29,7 @@
 
 use std::cell::RefCell;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -429,6 +429,38 @@ pub(crate) fn window_env(version: &str) -> update_flow::Env {
             )
         }),
         alive_wait: update_swap::ALIVE_WAIT,
+    }
+}
+
+/// A net that fetches nothing: for the files of a version in a window that only reads the list.
+struct Refuses;
+
+impl Net for Refuses {
+    fn get(&self, _url: &str) -> Result<Vec<u8>, versekit_core::net::FetchError> {
+        Err(versekit_core::net::FetchError::Failed("a copy of the data fetches no files".to_string()))
+    }
+
+    fn head(&self, _url: &str) -> Result<versekit_core::net::Headers, versekit_core::net::FetchError> {
+        Err(versekit_core::net::FetchError::Failed("a copy of the data fetches no files".to_string()))
+    }
+}
+
+/// What the main window of a copy of the data or a test run has for updates: the real net for the list of releases,
+/// a net that refuses for the files, and a start that cannot start anything. Whatever else is wrong, no file is
+/// fetched and none replaced (and the window itself refuses before: `UpdateUi::reading`).
+pub(crate) fn reading_env(version: &str) -> update_flow::Env {
+    let net: std::sync::Arc<dyn Net> =
+        std::sync::Arc::new(Web::new(updater::USER_AGENT, Duration::from_secs(30), 16 << 20));
+    update_flow::Env {
+        net,
+        download_net: std::sync::Arc::new(Refuses),
+        own_version: version.to_string(),
+        appimage: None,
+        program: PathBuf::new(),
+        temp: std::env::temp_dir(),
+        start: std::sync::Arc::new(|_| Err(io::Error::other("a copy of the data starts no program"))),
+        game_running: std::sync::Arc::new(|| false),
+        alive_wait: Duration::ZERO,
     }
 }
 

@@ -64,10 +64,12 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+pub mod fill;
 pub mod names;
 pub mod suggestions;
 pub mod transfers;
 
+pub use fill::Fill;
 pub use transfers::Transfer;
 
 use crate::jsonio::{self, Map, Value, map_set};
@@ -84,9 +86,9 @@ use crate::text::decode_replace;
 
 pub const FILE: &str = "lagerjournal.json";
 /// 2 holds the sales (`verkaeufe`), 3 also the sales at a commodity terminal (`nachweis`), 4 also those without
-/// usable boxes, 5 also the transfers between players (`ueberweisungen`); an older journal reads every log once
-/// more.
-pub const FORMAT: i64 = 5;
+/// usable boxes, 5 also the transfers between players (`ueberweisungen`), 6 also the fill of the stock at a place
+/// (`fuellstaende`); an older journal reads every log once more.
+pub const FORMAT: i64 = 6;
 /// A request at a commodity terminal that equals one this many seconds before it, still unproven, is the same sale.
 pub const REPEAT_SECONDS: i64 = 120;
 /// The list of the boxes before a request counts when it is at most this old.
@@ -258,6 +260,7 @@ pub enum Event {
     Sale(Sale),
     Movement(Movement),
     Transfer(Transfer),
+    Fill(Fill),
 }
 
 static QUEUED: LazyLock<Regex> = LazyLock::new(|| {
@@ -326,6 +329,7 @@ static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
         "AddPlayerCommodityItem",
         "RmShopFlowResponse",
         "<Update Inventory Location>",
+        fill::MARK,
         "Added notification \"",
         " aUEC",
     ];
@@ -438,6 +442,8 @@ struct Reading {
     transfer_head: Option<(String, bool)>,
     /// The index into `events` of the last transfer.
     last_transfer: Option<usize>,
+    /// Place number → index into `events` of the fill of that place.
+    fill_at: HashMap<String, usize>,
 }
 
 /// The sell requests at a commodity terminal of a log that do not have the usual form.
@@ -492,6 +498,8 @@ impl Reading {
             && let Some((_, now)) = location::change_in(line)
         {
             self.landing = Some(now).filter(|n| n != location::NOWHERE);
+        } else if line.contains(fill::MARK) {
+            self.fill(line);
         } else if line.contains("Added notification \"") {
             self.transfer_head = transfers::head(line).map(|incoming| (time_of(line).to_string(), incoming));
         } else if let Some((stamp, incoming)) = self.transfer_head.take_if(|(stamp, _)| time_of(line) == stamp.as_str())
@@ -499,6 +507,20 @@ impl Reading {
             && let Some(time) = seconds(&stamp)
         {
             self.transfer(Transfer { time, incoming, amount });
+        }
+    }
+
+    /// Keeps the fill of the places a drag line names; a later line of a place replaces the one before it.
+    fn fill(&mut self, line: &str) {
+        let Some(time) = seconds(time_of(line)) else { return };
+        for fill in fill::fills_in(line, time) {
+            match self.fill_at.get(&fill.place) {
+                Some(&index) => self.events[index].0 = Event::Fill(fill),
+                None => {
+                    self.fill_at.insert(fill.place.clone(), self.events.len());
+                    self.events.push((Event::Fill(fill), None));
+                }
+            }
         }
     }
 
@@ -945,7 +967,7 @@ impl Movement {
 }
 
 /// The session entry of one log's text and its events: `von`, `bis` (seconds, UTC), `kaeufe`, `verkaeufe`,
-/// `bewegungen`, `ueberweisungen`.
+/// `bewegungen`, `ueberweisungen`, `fuellstaende`.
 /// `None` without an event, or when the stamps make no session.
 pub fn session_entry(text: &str, events: &[Event]) -> Option<Map> {
     if events.is_empty() {
@@ -969,12 +991,14 @@ fn entry_between(first: Option<&str>, last: Option<&str>, events: &[Event]) -> O
     let mut sold = Vec::new();
     let mut moved = Vec::new();
     let mut transferred = Vec::new();
+    let mut filled = Vec::new();
     for event in events {
         match event {
             Event::Purchase(purchase) => bought.push(purchase.to_value()),
             Event::Sale(sale) => sold.push(sale.to_value()),
             Event::Movement(movement) => moved.push(movement.to_value()),
             Event::Transfer(transfer) => transferred.push(transfer.to_value()),
+            Event::Fill(fill) => filled.push(fill.to_value()),
         }
     }
     Some(vec![
@@ -984,6 +1008,7 @@ fn entry_between(first: Option<&str>, last: Option<&str>, events: &[Event]) -> O
         ("verkaeufe".into(), Value::Array(sold)),
         ("bewegungen".into(), Value::Array(moved)),
         ("ueberweisungen".into(), Value::Array(transferred)),
+        ("fuellstaende".into(), Value::Array(filled)),
     ])
 }
 
@@ -2195,7 +2220,7 @@ mod tests {
             let sold: Vec<(&str, Proof)> = after[0].sales.iter().map(|s| (s.class.as_str(), s.proof)).collect();
             assert_eq!(sold, [("mag", Proof::Answer), ("", Proof::Requested)]);
             assert_eq!(number(get(&load(&setup.paths), "format")), Some(FORMAT as f64));
-            assert_eq!(FORMAT, 5);
+            assert_eq!(FORMAT, 6);
             assert_eq!(catch_up(&src, std::slice::from_ref(&file)), 0);
         }
 

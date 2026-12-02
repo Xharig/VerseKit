@@ -42,7 +42,9 @@ Einstellungen › Spiel & Daten › Installation & Pfade. Liegen deine Dokumente
 iCloud oder einer anderen Cloud, liegt der Ordner dort mit. Darin liegt alles,
 was VerseKit über dich weiß: Bauplan-Bestand, Merkliste, Einstellungen,
 Auftragsprotokoll, Statistik, Spielzeit, Lager, Hangar, Beziehungen,
-Fehlerprotokoll und die Bilder der Scanner. Die Sicherungs-ZIP
+Fehlerprotokoll und die Bilder der Scanner. Spieldaten eines Testkanals (PTU
+und andere) bekommen einen eigenen Bereich, dein LIVE-Bestand bleibt unberührt.
+Die Sicherungs-ZIP
 (*Einstellungen › Spiel & Daten › Sichern & Zurücksetzen*) nimmt all das mit.
 
 Außerhalb des Datenordners legt VerseKit nur ab: einen kleinen Verweis auf den
@@ -244,7 +246,9 @@ an den Entwickler senden“ setzt und auf „Senden" drückst**, nachdem du
 seinen vollen Wortlaut gesehen hast. Gesendet wird genau der angezeigte Text;
 ist die Anzeige nicht mehr aktuell, wird nicht gesendet. Nach einem Absturz
 sagt VerseKit das beim nächsten Start einmal und öffnet auf deinen Wunsch die
-Seite *Fehler melden*; von selbst geht nichts hinaus.
+Seite *Fehler melden*; von selbst geht nichts hinaus. Friert das Fenster 10 Sekunden
+ein, schreibt VerseKit einen Bericht nur in das Fehlerprotokoll auf deinem PC;
+auch der geht nur mit, wenn du ihn selbst absendest.
 
 Er geht an `bericht.xharig.com`, eine Weiterleitung in den Meldekanal des
 Projekts auf Discord, die selbst nichts speichert. Vorher sind ersetzt: dein

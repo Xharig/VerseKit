@@ -237,6 +237,8 @@ pub enum Begin {
     Source,
     /// The question stands.
     Asked,
+    /// A copy of the data or a test run only reads the list of releases: nothing is asked, nothing is installed.
+    ReadOnly,
 }
 
 /// What the page asks the window to do.
@@ -296,6 +298,9 @@ pub struct UpdateUi {
     /// test run) has an environment that answers nothing, and asking it would only write an error down every five
     /// minutes.
     asks: bool,
+    /// Whether this window may fetch and install a version. A copy of the data or a test run only reads the list of
+    /// releases: every way to a download or an installation says so and does nothing.
+    installs: bool,
 }
 
 /// An environment that fetches nothing: the pages of a window without an updater (and every check of this
@@ -318,7 +323,13 @@ fn offline_env(version: &str) -> Env {
 impl UpdateUi {
     /// A window that updates nothing, running `version`.
     pub fn offline(version: &str) -> UpdateUi {
-        UpdateUi { asks: false, ..UpdateUi::with_env(offline_env(version)) }
+        UpdateUi { asks: false, installs: false, ..UpdateUi::with_env(offline_env(version)) }
+    }
+
+    /// A window of a copy of the data or a test run: it reads the list of releases from `env.net` (nothing but the
+    /// list is asked) and never fetches or installs a version, whatever `env` could do.
+    pub fn reading(env: Env) -> UpdateUi {
+        UpdateUi { installs: false, ..UpdateUi::with_env(env) }
     }
 
     pub fn with_env(env: Env) -> UpdateUi {
@@ -341,6 +352,7 @@ impl UpdateUi {
             code_note: None,
             code_slot: Arc::default(),
             asks: true,
+            installs: true,
         }
     }
 
@@ -375,10 +387,15 @@ impl UpdateUi {
         }
         let (net, own, host) = (self.env.net.clone(), self.env.own_version.clone(), paths.host.clone());
         let (slot, ctx2) = (self.code_slot.clone(), ctx.clone());
+        let reading = !self.installs;
         let spawned = std::thread::Builder::new().name("beta-code".into()).spawn_with_language(move || {
             let paths = Paths::new(host);
             // The list is asked anew (the betas are kept only while the stage is on), then the key ring is tried.
-            updater::check(&*net, &paths, &own, true, updater::now());
+            if reading {
+                updater::check_reading(&*net, &paths, &own, true, updater::now());
+            } else {
+                updater::check(&*net, &paths, &own, true, updater::now());
+            }
             let result = beta::refresh(&*net, &paths, false).map(|_| ());
             let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
             slot.running = false;
@@ -408,6 +425,9 @@ impl UpdateUi {
     /// Why a click cannot fetch right now: a fetch is under way, or a download failed a moment ago (in any process
     /// of the program). `None` when it can.
     fn held(&self) -> Option<String> {
+        if !self.installs {
+            return Some(t("up_nur_lesen"));
+        }
         if self.is_busy() {
             return Some(t("up_laeuft_schon"));
         }
@@ -509,6 +529,9 @@ impl UpdateUi {
     /// The click on „update“ in the bar: the question before the version is installed. A build of the source
     /// asks nothing (`git pull` is its way).
     pub fn begin(&mut self, stage: Stage) -> Begin {
+        if !self.installs {
+            return Begin::ReadOnly;
+        }
         let Some(version) = self.view.newer.as_deref().map(updater::shown_version).map(str::to_string) else {
             return Begin::Nothing;
         };
@@ -639,9 +662,15 @@ impl UpdateUi {
         self.next_look = now + LOOK_SECONDS;
         let (net, own, host) = (self.env.net.clone(), self.env.own_version.clone(), paths.host.clone());
         let (slot, ctx) = (self.slot.clone(), ctx.clone());
+        let reading = !self.installs;
         let spawned = std::thread::Builder::new().name("update-look".into()).spawn_with_language(move || {
             let paths = Paths::new(host);
-            let checked = updater::check(&*net, &paths, &own, true, updater::now());
+            // A window that only reads writes no error down when the list cannot be had.
+            let checked = if reading {
+                updater::check_reading(&*net, &paths, &own, true, updater::now())
+            } else {
+                updater::check(&*net, &paths, &own, true, updater::now())
+            };
             let look = Look { fetched: checked.fetched, rate_limited: checked.rate_limited };
             let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
             slot.running = false;

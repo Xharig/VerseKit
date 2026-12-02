@@ -746,6 +746,8 @@ pub fn place_label_key(key: &str) -> Option<&'static str> {
         "PartyMemberMarker" => "s_sq_p_party",
         "MISSION_QT" => "s_sq_p_auftrag",
         "ObjectContainer_RestStop" => "s_sq_p_rast",
+        // A target only a number names: no line of its log named it (older sessions kept the number itself).
+        _ if key == crate::quantum_point::UNKNOWN || crate::quantum_point::is_number(key) => "s_uv_ort_unbekannt",
         _ => return None,
     })
 }
@@ -824,6 +826,7 @@ pub type Names = HashMap<String, String>;
 /// rs_ext_stan-magnus_jp1  rest stop at the jump point Stanton – Magnus
 /// RR_S1_L2                rest stop at               stanton1_l2 = HUR L2
 /// OOC_Stanton_2b_Daymar   the last part is the name: Daymar
+/// cluster_ht_a_… (Name)   5.0: the game writes the name behind the key
 /// ```
 ///
 /// What follows no pattern (bunkers, hideouts) stays as the game writes it.
@@ -866,6 +869,9 @@ pub fn place_parts(key: &str, names: &Names) -> Place {
     }
     if let Some(name) = names.get(&low).filter(|n| !n.is_empty()) {
         return Place { text_key: None, name: name.clone() };
+    }
+    if let Some(name) = crate::location::in_game_name(key) {
+        return Place { text_key: None, name: name.to_string() };
     }
     if let Some(found) = OOC.captures(key) {
         return Place { text_key: None, name: found[1].to_string() };
@@ -1429,6 +1435,29 @@ mod tests {
         assert_eq!(read("MISSION_QT"), (Some("s_sq_p_auftrag"), String::new()));
         assert_eq!(read("rs_ext_nyx6_leo"), (Some("s_sq_o_orbit"), "Nyx6".to_string()), "no name: capitalised");
         assert_eq!(read("bunker_x"), (None, "bunker_x".to_string()));
+        // A target no line named and a number kept by an older session are an unknown place, never the number.
+        assert_eq!(read("?"), (Some("s_uv_ort_unbekannt"), String::new()));
+        assert_eq!(read("879560529052"), (Some("s_uv_ort_unbekannt"), String::new()));
+        assert_eq!(read("Covalex Central K3LW79"), (None, "Covalex Central K3LW79".to_string()));
+    }
+
+    /// The name parts of generated places of 5.0 stand in the saved place names by their lower case key and are
+    /// found there like any other key; a part the file does not hold stays as the game wrote it.
+    #[test]
+    fn a_generated_place_of_5_0_is_named_by_its_name_part_or_by_the_name_behind_its_key() {
+        let names: Names = [("starchitect_cluster_prefix_0012", "Echo"), ("starchitect_sector_nyx1_0001", "Unified Autonomous Region")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let read = |key: &str| place_parts(key, &names).name;
+        assert_eq!(read("Starchitect_Cluster_Prefix_0012"), "Echo");
+        assert_eq!(read("Starchitect_Sector_Nyx1_0001"), "Unified Autonomous Region");
+        assert_eq!(read("Starchitect_Cluster_Prefix_0099"), "Starchitect_Cluster_Prefix_0099");
+        assert_eq!(place_name_keys("Starchitect_Cluster_Prefix_0012"), ["starchitect_cluster_prefix_0012"]);
+        // As the log of 5.0 names a generated place: the composed name of the game stands behind the key.
+        assert_eq!(read("cluster_ht_a_habitation_l_008_remote_farming_low (Fiddler's Fields)"), "Fiddler's Fields");
+        assert_eq!(read("location_ht_a_agriculture_m_002 (Forsyth's Farm)"), "Forsyth's Farm");
+        assert_eq!(read("cluster_ht_a_extraction_l_001"), "cluster_ht_a_extraction_l_001", "no name: the key");
     }
 
     #[test]

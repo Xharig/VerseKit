@@ -269,7 +269,9 @@ fn main() -> eframe::Result {
     // One run on this desktop only: a start while the program runs hands over (the overlay brings up the main
     // window) and ends, also while the setup assistant or the window of the backup of a first start is open and the
     // overlay not there yet (that window comes to the front); a window that does not answer is told to the player.
-    if overlay.probe.is_none() && versekit_overlay::already_running(by_main_window) {
+    // A start of the program is always on data: the copy after `--daten`, else the player's own.
+    let log_to = versekit_overlay::LogTo::Data(overlay.data.as_deref());
+    if overlay.probe.is_none() && versekit_overlay::already_running(by_main_window, log_to) {
         return Ok(());
     }
     // ⚠⚠ Before anything of this program writes into the data (the diagnostics, the assistant's look whether the
@@ -497,7 +499,12 @@ fn start_diagnostics(role: versekit_core::diagnostics::Role, data: Option<&str>)
     let Some(paths) = paths else { return false };
     // The player's own UEX token for the requests of this process; a copy of the data loads none.
     versekit_core::uex_token::start(&paths);
-    versekit_core::diagnostics::init_for(Box::leak(Box::new(paths)), role, env!("CARGO_PKG_VERSION"))
+    let ready = versekit_core::diagnostics::init_for(Box::leak(Box::new(paths)), role, env!("CARGO_PKG_VERSION"));
+    if ready {
+        // The windows of this process are drawn on this thread: a hang of theirs goes into the error log.
+        versekit_core::hang_guard::watch_windows_of_this_thread(role.name());
+    }
+    ready
 }
 
 /// The key of the run (`window_signal::key_for`): the copy of the data after `--daten`, else the data folder of

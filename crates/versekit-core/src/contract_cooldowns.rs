@@ -167,6 +167,7 @@ pub struct Cooldowns {
 fn minutes_of(value: Option<&Value>) -> Option<i64> {
     match value {
         Some(Value::Int(text)) => text.parse::<i64>().ok().filter(|m| *m > 0),
+        Some(Value::Float(x)) if x.is_finite() => Some(x.round() as i64).filter(|m| *m > 0),
         _ => None,
     }
 }
@@ -174,9 +175,11 @@ fn minutes_of(value: Option<&Value>) -> Option<i64> {
 /// The wait under `name` with its spread under `spread_name`, where it states one.
 fn wait_of(entry: &Value, name: &str, spread_name: &str) -> Option<Wait> {
     let (least, most) = match entry.get(name) {
-        Some(Value::Array(pair)) if pair.len() == 2 => {
-            let (a, b) = (minutes_of(pair.first())?, minutes_of(pair.get(1))?);
-            (a.min(b), a.max(b))
+        // A list of any length (`[15, 30]`, one entry, several): from its least to its most.
+        Some(Value::Array(list)) if !list.is_empty() => {
+            let all: Option<Vec<i64>> = list.iter().map(|m| minutes_of(Some(m))).collect();
+            let all = all?;
+            (all.iter().copied().min()?, all.iter().copied().max()?)
         }
         other => {
             let one = minutes_of(other)?;
@@ -490,6 +493,27 @@ mod tests {
         let bare = Cooldowns::of(&table(r#"{"angaben": {"flagless_title": {"warte": 20}}}"#), &files);
         assert!(bare.available_at(&mission("Flagless", "abgeschlossen", until)).is_some());
         assert_eq!(bare.available_at(&mission("Flagless", "fehlgeschlagen", until)), None);
+    }
+
+    /// PTU 5.0 states the wait of a title as a list (`[15, 30]`): the reader keeps reading, the countdown runs to the
+    /// least, the display says "about"; a list of one entry, of three and numbers with a fraction do the same.
+    #[test]
+    fn a_wait_stated_as_a_list_is_read_and_shown_as_a_span() {
+        let (_dir, files) = ini("cooldowns-list", &["Pair_Title=Pair Job", "Solo_Title=Solo Job", "Trio_Title=Trio Job", "Float_Title=Float Job"]);
+        let cooldowns = Cooldowns::of(
+            &table(
+                r#"{"angaben_quelle": "spieldaten", "angaben": {"pair_title": {"warte": [15, 30]},
+                "solo_title": {"warte": [20]}, "trio_title": {"warte": [30, 15, 45]}, "float_title": {"warte": [15.0, 30.0]}}}"#,
+            ),
+            &files,
+        );
+        let wait = |title: &str| cooldowns.after(title, false).map(|c| (c.least, c.most, c.approx));
+        assert_eq!(wait("Pair Job"), Some((15, 30, true)));
+        assert_eq!(wait("Solo Job"), Some((20, 20, false)));
+        assert_eq!(wait("Trio Job"), Some((15, 45, true)));
+        assert_eq!(wait("Float Job"), Some((15, 30, true)));
+        assert_eq!(cooldowns.after("Pair Job", false).map(|c| c.seconds()), Some(15 * 60));
+        assert_eq!(cooldowns.longest_seconds(), 45 * 60);
     }
 
     fn ended(title: &str, until: &str, state: &'static str) -> Ended {

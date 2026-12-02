@@ -257,6 +257,10 @@ pub mod keys {
     pub const SHOW_COOLDOWNS: &str = "overlay_zeige_wartezeiten";
     /// The balance line from the game telemetry (off without the key).
     pub const SHOW_BALANCE: &str = "overlay_zeige_kontostand";
+    /// The line "earned today" (income less spending of the calendar day, as the finance page counts it) under the
+    /// balance; on without the key. Not one of the [`super::Section`]s: the overlay hides it with its own button, and
+    /// the row of the settings page that turns it on again is still to come.
+    pub const SHOW_EARNED_TODAY: &str = "overlay_zeige_heute_verdient";
     /// The warning line for hunger and thirst from the game telemetry.
     pub const SHOW_NEEDS: &str = "overlay_zeige_hunger_durst";
     /// The warning line for low health from the game telemetry.
@@ -1620,6 +1624,8 @@ pub struct Settings {
     pub events: Events,
     /// What the open overlay shows besides its rows.
     pub sections: Sections,
+    /// The line "earned today" under the balance ([`keys::SHOW_EARNED_TODAY`]); on until the player hides it.
+    pub earned_today: bool,
     /// The tabs of the overlay and the parts standing in windows of their own.
     pub panes: crate::overlay_tabs::Panes,
     /// The game telemetry is read (the setting of the game page), its presets and the one the overlay shows.
@@ -1682,6 +1688,7 @@ impl Default for Settings {
             scanner_hint: crate::signature_window::Hint::default(),
             events: Events::default(),
             sections: Sections::default(),
+            earned_today: true,
             panes: crate::overlay_tabs::Panes::default(),
             telemetry_on: true,
             telemetry_board: crate::telemetry::board::Board::shipped(),
@@ -1768,6 +1775,7 @@ impl Settings {
             scanner_hint: crate::signature_window::Hint::read(paths),
             events: Events::read(paths),
             sections: Sections::read(paths),
+            earned_today: paths.setting_bool(keys::SHOW_EARNED_TODAY, true),
             panes: crate::overlay_tabs::Panes::read(paths),
             telemetry_on: crate::telemetry::enabled(paths),
             telemetry_board: crate::telemetry::board::Board::read(paths),
@@ -2770,6 +2778,12 @@ mod tests {
         let read = Settings::read(&paths).sections;
         assert!(!read.contains(Section::Health) && read.contains(Section::Balance) && read.contains(Section::Cooldowns));
         assert!(Section::ALL.len() <= 16, "the set holds sixteen bits");
+        // The line "earned today" is on until hidden, apart from the switches of the settings page.
+        assert_eq!(keys::SHOW_EARNED_TODAY, "overlay_zeige_heute_verdient");
+        assert!(Settings::read(&paths).earned_today && Settings::default().earned_today);
+        paths.set_setting(keys::SHOW_EARNED_TODAY, Value::Bool(false));
+        assert!(!Settings::read(&paths).earned_today, "hidden stays hidden");
+        assert!(!Section::ALL.iter().any(|s| s.key() == keys::SHOW_EARNED_TODAY), "no row of the settings page moves");
         let _ = std::fs::remove_dir_all(dir);
     }
 

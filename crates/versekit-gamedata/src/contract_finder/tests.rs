@@ -111,6 +111,21 @@ fn the_contracts_join_the_terms_the_reputation_the_regions_and_the_blueprints() 
     assert!(!without.iter().any(|c| c.key == "catalog_only_title"));
 }
 
+/// The cooldown of the terms as a list of any length (PTU 5.0 states `[15, 30]`): read from its least to its most, a
+/// list with something that is no number says nothing.
+#[test]
+fn a_cooldown_stated_as_a_list_is_a_span_of_its_least_and_its_most() {
+    let entry = |json: &str| object(json);
+    let of = |json: &str| span(field(&entry(json), "warte"));
+    assert_eq!(of(r#"{"warte": 45}"#), Some((45, 45)));
+    assert_eq!(of(r#"{"warte": [15, 30]}"#), Some((15, 30)));
+    assert_eq!(of(r#"{"warte": [30, 15]}"#), Some((15, 30)));
+    assert_eq!(of(r#"{"warte": [20]}"#), Some((20, 20)));
+    assert_eq!(of(r#"{"warte": [30, 15, 45]}"#), Some((15, 45)));
+    assert_eq!(of(r#"{"warte": []}"#), None);
+    assert_eq!(of(r#"{"warte": [15, "x"]}"#), None);
+}
+
 /// A gain whose amount the table does not know stays in the contract, marked unknown; it is no gain of zero and does
 /// not count for the largest one.
 #[test]

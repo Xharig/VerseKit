@@ -320,6 +320,43 @@ fn at_the_end_of_the_program_the_installer_runs_without_a_window_and_starts_noth
     );
 }
 
+/// The small symbol file of the build (the function names) lies beside the program file, put there by every setup, so
+/// that every update replaces it with the one of the new build (only that one fits) and the uninstaller removes it
+/// with the program. A real setup cannot be built without it; only a check setup may lack it. The full file with the
+/// lines stays out of the setup and goes to the archive of the releases.
+#[test]
+fn every_setup_carries_the_symbol_file_of_its_build_beside_the_program() {
+    let setup = repository_file("packaging/installer.iss");
+    // The file the release build writes (build.rs) is the file the setup takes.
+    let build = repository_file("crates/versekit-app/build.rs");
+    assert!(build.contains("const STRIPPED: &str = \"versekit-public.pdb\";"), "the small file of the build");
+    assert!(
+        setup.contains("\n  #define SourcePdb \"..\\target\\release\\versekit-public.pdb\"\n"),
+        "the small file of the build, not the full one"
+    );
+    // The full file has lines for the crates of the workspace and goes to the archive as a file of the run.
+    let manifest = repository_file("Cargo.toml");
+    let release_profile = &manifest[manifest.find("\n[profile.release]\n").expect("the release profile") + 1..];
+    let release_profile = &release_profile[..release_profile[1..].find("\n[").expect("its end") + 1];
+    assert!(release_profile.contains("\ndebug = \"line-tables-only\"\n"), "lines in the full file");
+    let release = repository_file(".github/workflows/release.yml");
+    assert!(release.contains("name: symbole\n          path: target/release/versekit.pdb\n"), "the full file");
+    for artifact in ["windows", "linux"] {
+        assert!(release.contains(&format!("with: {{ name: {artifact}, path: dateien/{artifact} }}")), "{artifact}");
+    }
+    let files = &setup[setup.find("\n[Files]\n").expect("[Files]")..];
+    let files = &files[..files[1..].find("\n[").expect("the end of [Files]")];
+    let line = |flags: &str| {
+        format!("Source: \"{{#SourcePdb}}\"; DestDir: \"{{app}}\"; DestName: \"versekit.pdb\"; Flags: {flags}\n")
+    };
+    let check = format!("#ifdef TestRun\n{}#else\n{}#endif\n", line("ignoreversion skipifsourcedoesntexist"), line("ignoreversion"));
+    assert!(files.contains(&check), "the real setup needs it, a check setup may lack it:\n{files}");
+    // The program file asks for this name; the hang guard looks for it in the folder of the program.
+    assert!(files.contains("Source: \"{#SourceExe}\"; DestDir: \"{app}\";"), "beside the program file");
+    // [Files] are removed by the uninstaller themselves: nothing has to be named under [UninstallDelete].
+    assert!(!setup.contains("Name: \"{app}\\versekit.pdb\""), "no second way that removes it");
+}
+
 /// A file of the repository, from the folder of this crate.
 fn repository_file(path: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)).unwrap().replace("\r\n", "\n")

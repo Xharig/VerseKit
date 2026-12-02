@@ -506,6 +506,9 @@ const PLACE_SYSTEMS: [&str; 5] = ["stanton", "pyro", "nyx", "magnus", "castra"];
 /// digits, at most one letter, at most one Lagrange point `_l` with a digit, e.g. `stanton2b`, `pyro2_l4`.
 pub fn is_place_key(key: &str) -> bool {
     let low = key.to_lowercase();
+    if is_starchitect_key(&low) {
+        return true;
+    }
     let Some(rest) = PLACE_SYSTEMS.iter().find_map(|system| low.strip_prefix(system)) else { return false };
     let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
     let mut chars = rest.chars().peekable();
@@ -517,6 +520,17 @@ pub fn is_place_key(key: &str) -> bool {
         Some(digit) => digit.len() == 1 && digit.chars().all(|c| c.is_ascii_digit()),
         None => tail.is_empty(),
     }
+}
+
+/// The families of text keys from which the game of 5.0 composes the names of generated places (Nyx I): a part of a
+/// cluster name, of a sector name, of a kind of place, of a faction's naming or a filler word. The terminal texts
+/// (`starchitect_TER_…`) are no place names and stay out.
+const STARCHITECT_FAMILIES: [&str; 3] = ["starchitect_cluster_", "starchitect_location_", "starchitect_sector_"];
+
+/// Whether the lower case key `low` is a name part of a generated place of 5.0, e.g.
+/// `starchitect_location_faction_moraine_suffix_0007`.
+fn is_starchitect_key(low: &str) -> bool {
+    STARCHITECT_FAMILIES.iter().any(|family| low.starts_with(family))
 }
 
 /// The place names of a `global.ini` (`play_stats.place_names`): `{key in lower case: name}`, the first line of a
@@ -537,18 +551,32 @@ pub fn places_from_ini(data: &[u8]) -> Vec<(String, String)> {
     out
 }
 
+/// The mark inside [`PLACES_FILE`] of the layout that holds the name parts of generated places (5.0). A file
+/// without it was written before and is read from the archive once more.
+const PLACES_MARK: &str = "@format";
+/// The layout the file is written in now.
+const PLACES_LAYOUT: &str = "2";
+
 /// The saved place names, empty when there are none yet.
 pub fn saved_places(paths: &Paths) -> Names {
-    match jsonio::read_json(&paths.app_file(PLACES_FILE)) {
-        Ok(Value::Object(map)) => map
-            .into_iter()
-            .filter_map(|(key, value)| match value {
-                Value::Str(text) => Some((key, text)),
-                _ => None,
-            })
-            .collect(),
-        _ => Names::new(),
+    saved_places_and_layout(paths).0
+}
+
+/// The saved place names and whether they are written in the current layout ([`PLACES_LAYOUT`]).
+fn saved_places_and_layout(paths: &Paths) -> (Names, bool) {
+    let Ok(Value::Object(map)) = jsonio::read_json(&paths.app_file(PLACES_FILE)) else { return (Names::new(), false) };
+    let mut current = false;
+    let mut names = Names::new();
+    for (key, value) in map {
+        match value {
+            Value::Str(text) if key == PLACES_MARK => current = text == PLACES_LAYOUT,
+            Value::Str(text) => {
+                names.insert(key, text);
+            }
+            _ => {}
+        }
     }
+    (names, current)
 }
 
 /// One try per run of the program to read the place names from the archive.
@@ -561,8 +589,8 @@ pub fn places_or_fetch(paths: &Paths, game_folder: Option<&str>) -> Names {
 }
 
 fn places_or_fetch_with(paths: &Paths, game_folder: Option<&str>, tried: &AtomicBool, read: ArchiveRead<'_>) -> Names {
-    let places = saved_places(paths);
-    if !places.is_empty() || tried.swap(true, Ordering::SeqCst) {
+    let (places, current) = saved_places_and_layout(paths);
+    if (!places.is_empty() && current) || tried.swap(true, Ordering::SeqCst) {
         return places;
     }
     let Some(folder) = resolve_folder(paths, game_folder) else { return places };
@@ -571,7 +599,11 @@ fn places_or_fetch_with(paths: &Paths, game_folder: Option<&str>, tried: &Atomic
         return places;
     }
     let found = places_from_ini(&data);
-    let value = Value::Object(found.iter().map(|(key, text)| (key.clone(), Value::str(text.as_str()))).collect());
+    let value = Value::Object(
+        std::iter::once((PLACES_MARK.to_string(), Value::str(PLACES_LAYOUT)))
+            .chain(found.iter().map(|(key, text)| (key.clone(), Value::str(text.as_str()))))
+            .collect(),
+    );
     if let Err(error) =
         jsonio::write_text_atomic(&paths.app_file(PLACES_FILE), &jsonio::dumps(&value, None, false), Newline::Keep)
     {
@@ -1375,8 +1407,59 @@ mod tests {
         assert_eq!(places.len(), 2);
         assert_eq!(places["pyro6"], "Terminus");
         let written = fs::read_to_string(fx.paths.app_file(PLACES_FILE)).unwrap();
-        assert_eq!(written, "{\"stanton1\": \"Hurston\", \"pyro6\": \"Terminus\"}");
+        assert_eq!(written, "{\"@format\": \"2\", \"stanton1\": \"Hurston\", \"pyro6\": \"Terminus\"}");
         // Saved: no archive is asked again, also not in a new run.
+        let count = Cell::new(0);
+        let counting = |language: &str, folder: &str| {
+            count.set(count.get() + 1);
+            read_from_archive(language, folder)
+        };
+        let again = places_or_fetch_with(&fx.paths, Some(&fx.game), &AtomicBool::new(false), &counting);
+        assert_eq!((again, count.get()), (places, 0));
+    }
+
+    /// 5.0 composes the names of generated places on Nyx I from 1.4 thousand name parts; they are read by their
+    /// pattern, the terminal texts of the same prefix are no place names.
+    #[test]
+    fn the_name_parts_of_generated_places_are_place_names_by_their_pattern() {
+        let table = [
+            ("Starchitect_Cluster_Prefix_0012", true),
+            ("Starchitect_Cluster_Suffix_0040", true),
+            ("Starchitect_Sector_Nyx1_0003", true),
+            ("Starchitect_Location_Archtype_Hub_Criminal_0002", true),
+            ("Starchitect_Location_Archtype_Headquarters_001", true),
+            ("Starchitect_Location_Faction_Moraine_Suffix_0143", true),
+            ("Starchitect_Location_Faction_Criminal_Prefix", true),
+            ("Starchitect_Location_Faction_Criminal_Prefix_17", true),
+            ("Starchitect_Location_Filler_0006", true),
+            ("starchitect_TER_M_AccessComplete", false),
+            ("starchitect_TER_M_Scanning,P", false),
+            ("Starchitect", false),
+            ("Starchitectural_Cluster_1", false),
+        ];
+        let wrong: Vec<&str> =
+            table.iter().filter(|(key, want)| is_place_key(key) != *want).map(|(key, _)| *key).collect();
+        assert!(wrong.is_empty(), "judged otherwise: {wrong:?}");
+        let raw = b"Starchitect_Cluster_Prefix_0012=Echo\r\nStarchitect_Cluster_Suffix_0008=Dale\r\nstarchitect_TER_M_Scanning,P=Scanning...\r\n";
+        assert_eq!(
+            places_from_ini(raw),
+            [
+                ("starchitect_cluster_prefix_0012".to_string(), "Echo".to_string()),
+                ("starchitect_cluster_suffix_0008".to_string(), "Dale".to_string()),
+            ]
+        );
+    }
+
+    /// Place names saved before 5.0 hold no name part of a generated place: the file is read from the archive once
+    /// more, then it carries its layout mark and is left alone again.
+    #[test]
+    fn place_names_saved_before_the_name_parts_are_read_again_once() {
+        let fx = Fixture::new("places-layout");
+        fx.archive(b"stanton1=Hurston\nStarchitect_Cluster_Prefix_0012=Echo\n");
+        fs::write(fx.paths.app_file(PLACES_FILE), "{\"stanton1\": \"Hurston\"}").unwrap();
+        let places = places_or_fetch_with(&fx.paths, Some(&fx.game), &AtomicBool::new(false), &read_from_archive);
+        assert_eq!(places["starchitect_cluster_prefix_0012"], "Echo");
+        assert!(!places.contains_key(PLACES_MARK), "the mark is no name");
         let count = Cell::new(0);
         let counting = |language: &str, folder: &str| {
             count.set(count.get() + 1);
