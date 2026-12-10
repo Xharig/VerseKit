@@ -597,6 +597,11 @@ impl SamplePage {
             out.insert("hf_verkauf", selling_page(paths, lang, now));
         }
         lap.lap("hf_verkauf");
+        if pinned("hf_wikelo") {
+            let (line, details) = crate::wikelo_page::glance(paths, lang);
+            out.insert("hf_wikelo", glance(line, details));
+        }
+        lap.lap("hf_wikelo");
         if pinned("hf_routen") {
             out.insert("hf_routen", routes_page(paths, lang));
         }
@@ -725,11 +730,11 @@ mod tests {
         let notes =
             [note("Frostline", 2, "", false), note("Arc Shield", 1, "kaufen", false), note("Helm", 1, "bauen", true)];
         let tile = plan_glance(&notes, Lang::De);
-        assert_eq!(tile.line, "Geplante Gegenstände: 3");
+        assert_eq!(tile.line, "Vorgemerkte Gegenstände: 3");
         assert_eq!(tile.details, ["Frostline ×2 · bauen", "Arc Shield ×1 · kaufen", "Helm ×1 · fertig"]);
         assert_eq!(tile.tone_of(2), Tone::Good, "what is done stands in the accent");
         assert_eq!(tile.tone_of(0), Tone::Plain);
-        assert_eq!(plan_glance(&[], Lang::En).line, "Nothing planned yet. Note items in Crafting.");
+        assert_eq!(plan_glance(&[], Lang::En).line, "Nothing planned yet. Plan items in Crafting.");
     }
 
     #[test]

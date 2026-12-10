@@ -779,7 +779,7 @@ fn device_pattern() -> &'static Regex {
     PATTERN.get_or_init(|| Regex::new(r"^([a-z]+)([0-9]+)$").expect("pattern"))
 }
 
-fn prefix_pattern() -> &'static Regex {
+pub(crate) fn prefix_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| Regex::new(r"^(js|kb|mo|gp)([0-9]+)_").expect("pattern"))
 }
@@ -937,6 +937,115 @@ pub fn bind_many(
     let new = bind_many_text(&read.text, items)?;
     keyboard_only(&read.text, &new)?;
     commit(paths, &read, &new, items.len())
+}
+
+/// One action whose lines moved to the `actionmap` the game has it in now ([`move_home_text`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub action: String,
+    /// The `actionmap` the lines stood in, and the one they stand in now.
+    pub from: String,
+    pub to: String,
+    /// The lines carried over, each with its device (`kb1_lalt+o`, `js2_button10`, `kb1_` for an emptied one).
+    pub lines: Vec<String>,
+    /// The lines left behind because the new `actionmap` already holds a line of the same kind of device for the
+    /// action: that one is newer and stays.
+    pub kept_there: Vec<String>,
+}
+
+/// The text with the lines of every action that stands in an `actionmap` where the factory setting `profile` no
+/// longer has it moved to the one it names ([`crate::controls::Profile::home_for`]): the old action element goes, the
+/// lines come into the new `actionmap` with the same device and input. Only actions whose `actionmap` changed are
+/// touched; where the new one holds a line of the same kind of device already, that one stays. Gives the new text and
+/// what moved.
+///
+/// # Errors
+///
+/// [`Failure::Unreadable`] where the text is not well formed; the failures of [`bind_action_text`].
+pub fn move_home_text(text: &str, profile: &crate::controls::Profile) -> Result<(String, Vec<Moved>), Failure> {
+    let document = parse(text).ok_or(Failure::Unreadable)?;
+    let parent = profiles_of(&document);
+    let mut edits = Vec::new();
+    let mut moved: Vec<Moved> = Vec::new();
+    for group in parent.descendants().filter(|n| is_element(*n, "actionmap")) {
+        let from = group.attribute("name").unwrap_or("");
+        let actions: Vec<Node> = group.children().filter(|n| is_element(*n, "action")).collect();
+        let mut leaving = 0;
+        for action in &actions {
+            let name = action.attribute("name").unwrap_or("");
+            let to = profile.home_for(name, from);
+            if name.is_empty() || from.is_empty() || to == from {
+                continue;
+            }
+            let lines: Vec<String> = action
+                .children()
+                .filter(|n| is_element(*n, "rebind"))
+                .filter_map(|n| n.attribute("input").map(|v| v.trim().to_string()))
+                .collect();
+            leaving += 1;
+            edits.push(Edit { range: whole_line(text, action.range()), with: String::new() });
+            moved.push(Moved { action: name.to_string(), from: from.to_string(), to, lines, kept_there: Vec::new() });
+        }
+        // An `actionmap` all of whose actions left goes as well.
+        if leaving > 0 && leaving == actions.len() {
+            edits.retain(|e| !(group.range().start <= e.range.start && e.range.end <= group.range().end));
+            edits.push(Edit { range: whole_line(text, group.range()), with: String::new() });
+        }
+    }
+    let mut out = apply(text, edits);
+    for item in &mut moved {
+        let mut carried = Vec::new();
+        for line in std::mem::take(&mut item.lines) {
+            let Some(hit) = prefix_pattern().captures(&line) else { continue };
+            let device = format!("{}{}", &hit[1], &hit[2]);
+            let kind = hit[1].to_string();
+            let input = line[hit.get(0).map_or(0, |m| m.end())..].to_string();
+            if holds_kind(&out, &item.action, &item.to, &kind) && !carried.iter().any(|c: &String| c.starts_with(&kind)) {
+                item.kept_there.push(line);
+                continue;
+            }
+            out = bind_action_text(&out, &item.action, &item.to, &device, &input)?;
+            carried.push(line);
+        }
+        item.lines = carried;
+    }
+    Ok((out, moved))
+}
+
+/// Does the `actionmap` `section` of `text` hold a line of `action` on a device of the kind `kind` (`kb`, `js`)?
+pub(crate) fn holds_kind(text: &str, action: &str, section: &str, kind: &str) -> bool {
+    let Some(document) = parse(text) else { return false };
+    let parent = profiles_of(&document);
+    parent
+        .descendants()
+        .filter(|n| is_element(*n, "actionmap") && n.attribute("name").unwrap_or("") == section)
+        .flat_map(|group| group.children().filter(|n| is_element(*n, "action") && n.attribute("name").unwrap_or("") == action))
+        .flat_map(|node| node.children().filter(|n| is_element(*n, "rebind")))
+        .filter_map(|rebind| rebind.attribute("input"))
+        .any(|input| prefix_pattern().captures(input.trim()).is_some_and(|hit| &hit[1] == kind))
+}
+
+/// [`move_home_text`] written to the file, with a copy first.
+///
+/// # Errors
+///
+/// [`Failure::Same`] where nothing moved; the failures of reading and writing.
+pub fn move_home(
+    paths: &Paths,
+    profile: &crate::controls::Profile,
+    file: Option<&str>,
+    folder: Option<&str>,
+) -> Result<(Done, Vec<Moved>), Failure> {
+    if profile.is_empty() {
+        return Err(Failure::Nothing);
+    }
+    let read = open(paths, file, folder)?;
+    let (new, moved) = move_home_text(&read.text, profile)?;
+    if moved.is_empty() {
+        return Err(Failure::Same);
+    }
+    let done = commit(paths, &read, &new, moved.len())?;
+    Ok((done, moved))
 }
 
 /// The text with the keyboard lines `kb1_<input>` of the actions `(action, input)` taken out again, each only where

@@ -104,13 +104,15 @@ nichts davon verschickt.
 
 Das Spiel bietet auf deinem PC eine lokale Telemetrie an (zum Beispiel
 Kontostand, Gesundheit, Tempo). VerseKit liest sie über 127.0.0.1, solange
-„Spieltelemetrie lesen“ an ist (Spiel › Spiel, ab Werk an). Es liest nur.
+„Spieltelemetrie lesen“ an ist (Einstellungen › Spiel & Daten, ab Werk an). Es liest nur.
 Nichts davon wird hochgeladen oder an uns oder Dritte gesendet. Was VerseKit
 daraus behält (Kontoverlauf, Flugbuch, Sitzungen), steht auf deinem PC in der
 Datei `telemetriebuch.json`. Zum Einschalten setzt VerseKit unter Windows die
 Benutzer-Umgebungsvariable `GRPC_CLIENT_SERVER_ENABLED`. Schaltest du die
 Telemetrie aus, entfernt VerseKit sie wieder. Löschst du `telemetriebuch.json`,
-ist das Buch leer.
+ist das Buch leer. Verlangt das Spiel ein Kennwort, schickt VerseKit es nur an
+127.0.0.1 mit. Ein von dir eingefügtes Kennwort liegt im Speicher für Geheimnisse
+deines Systems; Sicherungen und Fehlerberichte enthalten es nicht.
 
 ## Was aus dem Netz geholt wird
 
@@ -163,7 +165,6 @@ Einmal am Tag schickt VerseKit an `nutzung-versekit.xharig.com` genau diese Anga
 | wie das Overlay läuft | immer sichtbar / nur bei neuen Bauplänen |
 | ob VerseKit mit dem Rechner startet | ja / nein |
 | der Update-Schalter aus Einstellungen älterer Versionen (in VerseKit 5 ohne Wirkung) | ja / nein |
-| welche Ansicht das Hauptfenster hat (in VerseKit 5 immer dieselbe) | Reiter |
 | welche Kacheln der Startseite du ausgeblendet hast | Spielzeit, Rechner … |
 | welche Seiten im Hauptfenster du geöffnet hast, wie oft | Bauplan-Katalog 12×, Shops 3× |
 | auf welchem Weg eine Seite geöffnet wurde | Seitenleiste, Sprung, Overlay, Programmstart, Menüfilter |
@@ -172,7 +173,7 @@ Einmal am Tag schickt VerseKit an `nutzung-versekit.xharig.com` genau diese Anga
 | wie oft du in Mein Lager von Hand, aus einer Raffinerie-Ausbeute oder mit dem Raffinerie-Scanner eingetragen hast | von Hand eingetragen: 2× |
 | wie oft du die Galerie „Was ist neu" geöffnet und daraus eine Seite geöffnet hast | Galerie geöffnet: 1× |
 | wie oft du den Menüfilter benutzt hast und wie oft er nichts fand, nie das Suchwort | benutzt: 4×, ohne Treffer: 1× |
-| das Alter der Installation in ganzen Tagen, ohne Kennung (ab 31 Tagen immer 31) | 3 Tage |
+| das Alter der Installation in ganzen Tagen, ohne Kennung (ab 60 Tagen immer 60) | 3 Tage |
 | wie viele ganze Tage seit deiner letzten Meldung vergangen sind, ohne Datum (ab 92 Tagen immer 92; fehlt bei der allerersten Meldung) | 3 Tage |
 | wie oft etwas außerhalb der Seiten geschah: Overlay eingeblendet, Stream-Deck-Taste gedrückt, Bauplan oder Auftrag im Spiel erkannt, Signatur oder Raffinerie-Bildschirm gelesen, Übersetzung installiert, nur die Anzahl | Bauplan erkannt: 4× |
 | welche Schritte des Anfangs geschafft sind: Spielordner gefunden, Spiel einmal mitgelesen, erstes Ereignis erkannt | Spielordner, Spiel mitgelesen |
@@ -221,6 +222,9 @@ Die Meldung ist ab Werk an. Unter Einstellungen › Allgemein › Datenschutz
 schaltest du „Nutzung zählen lassen“ aus (Schlüssel `nutzung_melden`); dann
 wird nichts gesendet und nichts mehr gezählt, und die bisherigen Zähler löscht
 VerseKit beim nächsten Zählversuch. Ebenso entfällt sie mit `VERSEKIT_NO_NET=1`.
+
+Im selben Abschnitt der Einstellungen steht der Schalter „Hinweis auf einen
+Stern bei GitHub“. Der Hinweis erscheint ein einziges Mal und sendet nichts.
 
 ## Downloads über die Webseite
 
@@ -351,6 +355,15 @@ allem, was das Basetool dazu liefert (Ort, Methode, Zeiten, Status, Güter
 und, falls dort eingetragen, Kosten und Erlös). Im Basetool angelegte
 Aufträge übernimmt VerseKit, damit das Overlay sie meldet.
 
+**Leihschiffe und Aufträge:** Mit dem Schalter *Aufträge lesen* (ab Werk an,
+braucht eine zusätzliche Erlaubnis im Basetool) liest VerseKit auf der Seite
+*Aufträge (Basetool)* deine Aufträge aus dem Basetool. Sie bleiben nur im
+Speicher, nie in einer Datei, einer Sicherung, einem Protokoll oder der
+Diagnose. Die Leihschiffe, die dir das Basetool gibt, kommen mit dem
+Hangar-Abgleich und stehen in der Stand-Datei; der Schalter *Leihschiffe
+anzeigen* (ab Werk an) zeigt sie in Mein Hangar. Beides wird nur gelesen,
+nichts geschrieben.
+
 **Kartellbank:** Nur mit dem eigenen Schalter *Kartellbank anzeigen*. VerseKit liest
 die Konten, die du im Basetool sehen darfst (Name, Nummer, Art, Einheit,
 Stand, Zielstand, Veränderung und Verlauf der letzten 30 Tage, ob und bis zu
@@ -429,6 +442,13 @@ Hangar (`hangar.json`) im Datenordner, sie bleibt auf deinem Rechner. Trägt ein
 Lieferung ein Schiff aus, legt VerseKit vorher `hangar.bak.json` an. Was die
 Erweiterung selbst tut, regelt ihre eigene Datenschutzerklärung im
 [Repository des Hangar-Exporters](https://github.com/Drachennarr/Hangar-Exporter-Releases).
+
+## Touch Portal
+
+Das Plugin für Touch Portal (nur Windows) spricht nur auf deinem eigenen
+Rechner (`127.0.0.1`), mit Touch Portal und mit VerseKit, und sendet nichts
+nach außen. Wie Touch Portal selbst mit deinem Tablet oder Handy verbunden
+ist, regelt Touch Portal.
 
 ## scmdb.net
 

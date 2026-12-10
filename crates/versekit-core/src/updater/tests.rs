@@ -531,3 +531,24 @@ fn the_library_paths_of_the_user_stay_without_the_folders_of_the_mount() {
     let clean = clean_environment(pairs(&[("LD_LIBRARY_PATH", "/opt/x"), ("LD_LIBRARY_PATH_ORIG", "")]));
     assert!(clean.is_empty(), "{clean:?}");
 }
+
+/// The test build calls itself the coming version: releases up to the version that is out lie still, the coming
+/// release and later ones are taken by the way of the program file as the build players get takes them, finished
+/// versions only.
+#[cfg(feature = "test-build")]
+#[test]
+fn the_test_build_takes_only_finished_releases_above_its_own_version() {
+    let own = crate::edition::VERSION;
+    let out = env!("CARGO_PKG_VERSION");
+    assert!(is_newer(own, out) && own.ends_with(".0-dev"), "{own} above {out}");
+    let coming = own.trim_end_matches("-dev");
+    let release = |version: &str| Release { version: version.to_string(), prerelease: false, ..Release::default() };
+    let old = [release(out), release(&format!("{out}.1")), release("5.0.0")];
+    assert!(best_newer(&old, own, with_prereleases(own, true)).is_none());
+    let candidate = [release(&format!("{coming}-rc1"))];
+    assert!(best_newer(&candidate, own, with_prereleases(own, true)).is_none(), "no pre-release");
+    let new = [release(coming)];
+    assert_eq!(best_newer(&new, own, with_prereleases(own, false)).map(|r| r.version.as_str()), Some(coming));
+    assert_eq!(sources(own), &[API]);
+    assert_eq!(packaging(None, own) == Packaging::Exe, cfg!(windows), "it installs like the build players get");
+}

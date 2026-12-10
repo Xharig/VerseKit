@@ -239,12 +239,12 @@ fn the_settings_have_their_pages_in_the_order_of_the_menu() {
         ["hf_spieldaten", "hf_erkennung", "hf_ordner", "hf_module", "hf_startprogramme", "hf_sichern"]
     );
     assert_eq!(super::page_parts("hf_verbindungen"), ["k_basetool_verbindung", "s_os_seite", "s_dienste"]);
-    assert_eq!(super::page_parts("hf_streamdeck"), ["hf_tastenkuerzel", "s_reiter_streamdeck"]);
+    assert_eq!(super::page_parts("hf_streamdeck"), ["hf_tastenkuerzel", "s_reiter_streamdeck", "s_reiter_touchportal"]);
     // The tabs, in this order.
     let tabs = |page: &str| super::tabs_of(page).expect("tabs").1.iter().map(|(_, name, _)| *name).collect::<Vec<_>>();
     assert_eq!(tabs("hf_spieldaten"), ["hf_spieldaten", "hf_startprogramme", "hf_sichern"]);
     assert_eq!(tabs("hf_verbindungen"), ["k_basetool_verbindung", "s_os_seite", "s_dienste"]);
-    assert_eq!(tabs("hf_streamdeck"), ["hf_tastenkuerzel", "s_reiter_streamdeck"]);
+    assert_eq!(tabs("hf_streamdeck"), ["hf_tastenkuerzel", "s_reiter_streamdeck", "s_reiter_touchportal"]);
     // The overlay: what it shows is used most, then when and how it shows, then the info bar.
     assert_eq!(super::page_parts("hf_overlay"), ["hf_overlay", "s_reiter_ov_sichtbar", "s_reiter_infoleiste"]);
     assert_eq!(tabs("hf_overlay"), ["s_ov_gruppe_inhalt", "s_reiter_ov_sichtbar", "s_reiter_infoleiste"]);

@@ -46,8 +46,8 @@ pub struct Process {
 }
 
 /// The levels of a line of the terminal: yield and costs high, moderate or low (low costs are the largest
-/// advantage), the speed in nine words onto four levels: the slowest 0, slow and very slow 1, slightly slow and
-/// moderate 2, slightly fast and faster 3. The parts are found by their last word, in any order; `None` for a
+/// advantage), the speed onto four levels. The game holds two wordings: the slowest or very low 0, slow, very slow
+/// or low 1, slightly slow or moderate 2, slightly fast, faster or high 3. The parts are found by their last word, in any order; `None` for a
 /// line that does not have exactly these three.
 pub fn levels_of(details: &str) -> Option<[u8; 3]> {
     let parts: Vec<String> = details.split("//").map(|part| part.trim().to_ascii_lowercase()).collect();
@@ -71,10 +71,10 @@ pub fn levels_of(details: &str) -> Option<[u8; 3]> {
     let cost = 4 - size("cost")?;
     let mut rest = parts.iter().filter(|part| !part.ends_with("yield") && !part.ends_with("cost"));
     let speed = match rest.next()?.trim_end_matches(" speed") {
-        "slowest" => 0,
-        "very slow" | "slow" => 1,
+        "slowest" | "very low" => 0,
+        "very slow" | "slow" | "low" => 1,
         "slightly slow" | "moderate" => 2,
-        "slightly fast" | "fast" | "very fast" | "fastest" => 3,
+        "slightly fast" | "fast" | "very fast" | "fastest" | "high" => 3,
         _ => return None,
     };
     rest.next().is_none().then_some([gain, speed, cost])

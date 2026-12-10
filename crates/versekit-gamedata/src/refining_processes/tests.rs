@@ -37,6 +37,25 @@ fn a_line_of_the_terminal_reads_as_yield_speed_and_cost_advantage() {
     assert_eq!(levels_of("High Yield // Low Yield // Fast"), None, "no costs");
 }
 
+/// The second wording of the lines, with the speed named by its size, as a game of a player held them (error
+/// report of 5.9.0). Each method has the speed level the older wording gave it, except Pyrometric Chromalysis,
+/// whose line says low speed there.
+#[test]
+fn a_line_that_names_the_speed_by_its_size_reads_too() {
+    for (line, levels) in [
+        ("High Speed // Moderate Cost // Low Yield", [1, 3, 2]),
+        ("Very Low Speed // Low Cost // High Yield", [3, 0, 3]),
+        ("Low Speed // Low Cost // Moderate Yield", [2, 1, 3]),
+        ("High Speed // High Cost // Low Yield", [1, 3, 1]),
+        ("High Speed // High Cost // Moderate Yield\n", [2, 3, 1]),
+        ("Low Speed // High Cost // High Yield", [3, 1, 1]),
+        ("Low Speed // Moderate Cost // High Yield", [3, 1, 2]),
+        ("Moderate Speed // Moderate Cost // Moderate Yield", [2, 2, 2]),
+    ] {
+        assert_eq!(levels_of(line), Some(levels), "{line}");
+    }
+}
+
 #[test]
 fn the_text_of_the_file_is_read_back_by_the_mining_page_with_the_build_and_the_channel() {
     // The nine methods of the table, by their names and levels: the file the reading writes for them.

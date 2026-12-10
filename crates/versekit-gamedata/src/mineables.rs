@@ -352,6 +352,18 @@ pub fn write_signatures(
     build: Option<&str>,
     archive: Option<ArchiveStamp>,
 ) -> std::io::Result<()> {
+    // A reading that found nothing or far fewer rocks than the file holds leaves it as it is.
+    let before = versekit_core::jsonio::read_json(file)
+        .ok()
+        .and_then(|root| match root.get("steine") {
+            Some(versekit_core::jsonio::Value::Array(rocks)) => Some(rocks.len()),
+            _ => None,
+        })
+        .unwrap_or(0);
+    let found = rocks.iter().filter(|rock| rock.scan_signature.is_some()).count();
+    if before > 0 && versekit_core::list_guard::refuses("signatures.fewer", "signatures", found, before) {
+        return Ok(());
+    }
     versekit_core::jsonio::write_text_atomic(file, &signatures_text(rocks, build, archive), Newline::Native)
 }
 

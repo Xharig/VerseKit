@@ -45,7 +45,7 @@ pub fn explain(changes: &[Change], bookings: &[Entry]) -> Vec<Option<usize>> {
                 .enumerate()
                 .filter(|(i, b)| {
                     !used[*i]
-                        && !matches!(b.kind, Booking::Opening | Booking::Check)
+                        && !matches!(b.kind, Booking::Opening | Booking::Check | Booking::TelemetryOpening | Booking::TelemetryCheck)
                         && (b.amount - delta).abs() < 1.5
                         && (b.time - change.at).abs() <= TOLERANCE
                 })
@@ -89,6 +89,70 @@ fn sum<'a>(changes: impl Iterator<Item = &'a Change>) -> (i64, i64) {
 pub fn profit(book: &Book, from: i64, to: i64) -> Profit {
     let (income, spent) = sum(book.changes.iter().filter(|c| !c.gap && c.at >= from && c.at < to));
     Profit { active: book.active_seconds(from, to), income, spent }
+}
+
+/// A session of the game as the log sees it, with the money the telemetry shows in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogSession {
+    /// The first stamp of the log.
+    pub start: i64,
+    /// The time in the game of the session (`spans` within it) and the money of the changes of the balance in it.
+    pub profit: Profit,
+    /// When the first balance of the session was read; `None` where none was.
+    pub balance_from: Option<i64>,
+}
+
+impl LogSession {
+    /// Whether the balance was read only some time after the start (the money before is not in the figures).
+    pub fn late(&self) -> Option<i64> {
+        self.balance_from.filter(|from| *from - self.start > LATE)
+    }
+}
+
+/// How long after the start of a session the first balance may be read without a word of it, in seconds.
+pub const LATE: i64 = 120;
+
+/// The sessions of the game, the newest first, each from the start of its log to the start of the next one: the
+/// money of the changes of the balance in it, the time in the game from `spans`, and when the first balance was
+/// read. A session with no balance read is left out. Without `starts`
+/// the connections of the telemetry are the sessions and the time with a balance read is the time in the game.
+pub fn per_log_session(book: &Book, starts: &[i64], spans: &[(i64, i64)]) -> Vec<LogSession> {
+    if starts.is_empty() {
+        return per_session(book)
+            .into_iter()
+            .map(|(start, _, profit)| LogSession { start, balance_from: first_read(book, start, i64::MAX), profit })
+            .collect();
+    }
+    let mut starts = starts.to_vec();
+    starts.sort_unstable();
+    starts.dedup();
+    let mut out: Vec<LogSession> = starts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, start)| {
+            let end = starts.get(i + 1).copied().unwrap_or(i64::MAX);
+            let balance_from = first_read(book, *start, end)?;
+            let (income, spent) = sum(book.changes.iter().filter(|c| !c.gap && c.at >= *start && c.at < end));
+            let window = finance::Window { from: *start, to: end };
+            Some(LogSession {
+                start: *start,
+                profit: Profit { active: finance::play_seconds(spans, window), income, spent },
+                balance_from: Some(balance_from),
+            })
+        })
+        .collect();
+    out.reverse();
+    out
+}
+
+/// The first moment a balance was read in a connection of the telemetry that touches `from` (included) to `to`
+/// (excluded).
+fn first_read(book: &Book, from: i64, to: i64) -> Option<i64> {
+    book.sessions
+        .iter()
+        .filter(|s| s.balance_start.is_some() && s.start < to && s.end > from)
+        .map(|s| s.active.first().map_or(s.start, |(a, _)| *a).max(from))
+        .min()
 }
 
 /// The money of each session as (start, end, profit), the newest first. Sessions in which no balance was read are

@@ -44,6 +44,9 @@ const CATALOG_FORMAT: i64 = 1;
 /// One bid this many times above the second highest is dropped.
 const OUTLIER_FACTOR: f64 = 3.0;
 
+/// The material number of a good of the game the goods list does not have: it has no UEX number.
+pub const NO_NUMBER: Value = Value::Null;
+
 const BUNDLED_CATALOG: &str = include_str!("../../../daten/lager-katalog.json");
 
 /// Kinds of a material and of an item (`stock_kinds`).
@@ -437,6 +440,12 @@ impl StockData {
         if let Some(places) = read(&file(PLACES_FILE)).filter(|d| format_is(d, PLACES_FORMAT)) {
             data.places = items(places.get("orte")).iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
         }
+        // The places of the game data join the fetched list; each of the two alone is a list as well.
+        let game = crate::places::game_in(&file(crate::places::GAME_FILE));
+        if !game.is_empty() {
+            data.places = crate::places::joined(std::mem::take(&mut data.places), game);
+            data.places.sort_by(|a, b| lower(a).cmp(&lower(b)).then_with(|| a.cmp(b)));
+        }
         for own in crate::places::own_in(&file(crate::places::OWN_FILE)) {
             data.add_place(&own.name);
         }
@@ -449,7 +458,41 @@ impl StockData {
         if let Some(catalog) = catalog {
             data.read_catalog(&catalog);
         }
+        if let Some(goods) = read(&file(crate::stock_journal::names::COMMODITY_NAMES_FILE)) {
+            data.read_game_goods(&goods);
+        }
         data
+    }
+
+    /// Adds the goods of the game data the goods list does not have, as goods without a UEX number. What the list
+    /// has, as a good or as an item, stays as it is, under its own spelling; a raw and a refined form of one
+    /// material are two goods.
+    fn read_game_goods(&mut self, goods: &Value) {
+        let form = |name: &str| {
+            let low = lower(name);
+            let raw = low.contains("(ore)") || low.contains("(raw)") || low.contains("(r)") || low.starts_with("raw ");
+            (norm_material(name), raw)
+        };
+        let mut known: HashSet<(String, bool)> = self
+            .choices
+            .values()
+            .filter(|c| c.material.is_some())
+            .map(|c| form(&c.name))
+            .chain(self.goods.keys().map(|name| form(name)))
+            .collect();
+        for name in items(goods.get("lagerbar")).iter().filter_map(Value::as_str) {
+            let name = py_strip(name);
+            // Placeholders and texts with markup are no names.
+            if name.is_empty() || name.contains(['<', '@']) || name.ends_with(':') {
+                continue;
+            }
+            if self.choices.contains_key(&lower(name)) || !known.insert(form(name)) {
+                continue;
+            }
+            let choice =
+                Choice { name: name.to_string(), item: None, material: Some(NO_NUMBER), section: String::new() };
+            self.choices.insert(lower(name), choice);
+        }
     }
 
     fn read_recipes(&mut self, recipes: &Value) {
@@ -957,6 +1000,37 @@ mod tests {
         check("Laranite", r#"{"type": "ANDERS"}"#, Kind::Refined);
         check("Gold (Ore)", r#""kein Objekt""#, Kind::Ore);
         assert_eq!(data.material_kind_with("Hadanite", None), Kind::Mineral);
+    }
+
+    #[test]
+    fn a_good_of_the_game_joins_the_list_only_where_the_list_has_none() {
+        let dir = crate::testdir::Dir::new("waren-spieldaten");
+        let file = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+        std::fs::write(
+            file(CATALOG_FILE),
+            r#"{"format": 1, "teile": [["Oza", 7, "Miscellaneous"]],
+                "waren": [["Gold", 1], ["Ice (Raw)", 2], ["Iron (Ore)", 3]]}"#,
+        )
+        .unwrap();
+        let without = StockData::load(file);
+        std::fs::write(
+            file(crate::stock_journal::names::COMMODITY_NAMES_FILE),
+            r#"{"format": 2, "waren": {}, "lagerbar":
+                ["MedGel", "gold", "Raw Ice", "Iron", "Oza", "<= PLACEHOLDER =>", "@LOC_PLACEHOLDER", "Power:"]}"#,
+        )
+        .unwrap();
+        let data = StockData::load(file);
+        // "Iron" is the refined form of a good the list has as ore only.
+        assert_eq!(data.trade_goods(), ["Gold", "Ice (Raw)", "Iron", "Iron (Ore)", "MedGel"]);
+        assert!(data.knows_trade_goods("MedGel"));
+        assert_eq!(data.material_kind("MedGel", false), Kind::Commodity);
+        assert_eq!(data.choices()["medgel"].material, Some(NO_NUMBER));
+        // What the list had stays as it was, number and spelling.
+        for (low, choice) in without.choices() {
+            assert_eq!(data.choices().get(low), Some(choice), "{low}");
+        }
+        assert_eq!(data.choices()["oza"].material, None);
+        assert_eq!(data.item_names(), without.item_names());
     }
 
     #[test]

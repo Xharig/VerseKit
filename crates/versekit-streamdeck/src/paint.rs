@@ -845,6 +845,13 @@ const NAME_Y: f32 = 16.0;
 const FIELD_MIN: f32 = 18.0;
 const FIELD_HARD_MIN: f32 = 16.0;
 
+/// Whether the name of a game action stands whole on a key, with a state line below it or not: cut with „…“ in
+/// neither layout.
+pub fn stands_whole(label: &str) -> bool {
+    let cut = |(lines, _): (Vec<String>, f32)| lines.iter().any(|l| l.contains('…'));
+    !cut(state_name(label, style().font_game)) && !cut(plain_name(label, style().font_game))
+}
+
 /// Whether a name stands whole on a key with a state below it and at the top of the field of a dial, without „…“.
 #[cfg(test)]
 pub(crate) fn name_fits(label: &str) -> bool {

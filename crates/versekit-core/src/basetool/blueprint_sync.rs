@@ -283,6 +283,102 @@ impl BlueprintState {
     }
 }
 
+/// Moves the keys of the sync state onto the keys the collection gives them now: a key the collection no longer
+/// has whose comparison form (`name_key`) it has is the same blueprint under its new key (version 4 of the
+/// collection joins `[civ-s3-a] kragen` into `kragen`). `local`: the keys of the collection.
+///
+/// The link of the new key stays where it has one that is not in conflict, else the old key's link comes over; a
+/// conflict stays only on the link kept, a release to bring back only with its conflict. Removals noted or asked
+/// for the old key go: the blueprint is here. True if anything changed.
+pub fn rekey_state(state: &mut Map, local: &BTreeSet<String>) -> bool {
+    let strings = |state: &Map, name: &str| -> Map {
+        match state.iter().find(|(k, _)| k == name).map(|(_, v)| v) {
+            Some(Value::Object(items)) => items.clone(),
+            _ => Map::new(),
+        }
+    };
+    let get_of = |map: &Map, key: &str| map.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+    let mut keys: BTreeSet<String> = BTreeSet::new();
+    for name in ["links", "resolved", "conflicts", "local_removed", "rechecked"] {
+        keys.extend(strings(state, name).into_iter().map(|(k, _)| k));
+    }
+    for name in ["pending_removals", "overrides"] {
+        if let Some((_, Value::Array(items))) = state.iter().find(|(k, _)| k == name) {
+            keys.extend(items.iter().filter_map(|v| v.as_str().map(str::to_string)));
+        }
+    }
+    let moves: Vec<(String, String)> = keys
+        .into_iter()
+        .filter(|key| !local.contains(key))
+        .filter_map(|key| {
+            let fresh = name_key(&key);
+            (fresh != key && local.contains(&fresh)).then_some((key, fresh))
+        })
+        .collect();
+    if moves.is_empty() {
+        return false;
+    }
+    let (mut links, mut resolved, mut conflicts) =
+        (strings(state, "links"), strings(state, "resolved"), strings(state, "conflicts"));
+    let (mut local_removed, mut rechecked) = (strings(state, "local_removed"), strings(state, "rechecked"));
+    let list = |state: &Map, name: &str| -> BTreeSet<String> {
+        match state.iter().find(|(k, _)| k == name).map(|(_, v)| v) {
+            Some(Value::Array(items)) => items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+            _ => BTreeSet::new(),
+        }
+    };
+    let (mut pending, mut overrides) = (list(state, "pending_removals"), list(state, "overrides"));
+    let take = |map: &mut Map, key: &str| -> Option<Value> {
+        let at = map.iter().position(|(k, _)| k == key)?;
+        Some(map.remove(at).1)
+    };
+    for (old, fresh) in &moves {
+        let old_link = take(&mut links, old);
+        let old_conflict = take(&mut conflicts, old);
+        let new_link = get_of(&links, fresh);
+        let new_in_conflict = get_of(&conflicts, fresh).is_some_and(|c| Some(&c) == new_link.as_ref());
+        if let Some(link) = old_link
+            && (new_link.is_none() || (new_in_conflict && old_conflict.as_ref() != Some(&link)))
+        {
+            map_set(&mut links, fresh, link);
+        }
+        let kept = get_of(&links, fresh);
+        for candidate in [get_of(&conflicts, fresh), old_conflict] {
+            take(&mut conflicts, fresh);
+            if let Some(conflict) = candidate.filter(|c| Some(c) == kept.as_ref()) {
+                map_set(&mut conflicts, fresh, conflict);
+                break;
+            }
+        }
+        // What the catalogue said is the link kept, or else the old key's answer where the new key has none.
+        let old_resolved = take(&mut resolved, old);
+        match (&kept, old_resolved) {
+            (Some(link), _) => map_set(&mut resolved, fresh, link.clone()),
+            (None, Some(value)) if get_of(&resolved, fresh).is_none() => map_set(&mut resolved, fresh, value),
+            _ => {}
+        }
+        let old_stamp = take(&mut rechecked, old);
+        let wanted = get_of(&conflicts, fresh).is_some() && get_of(&rechecked, fresh).is_none();
+        if let Some(stamp) = old_stamp.filter(|_| wanted) {
+            map_set(&mut rechecked, fresh, stamp);
+        }
+        take(&mut local_removed, old);
+        pending.remove(old);
+        if overrides.remove(old) && get_of(&conflicts, fresh).is_some() {
+            overrides.insert(fresh.clone());
+        }
+    }
+    let array = |items: &BTreeSet<String>| Value::Array(items.iter().map(Value::str).collect());
+    map_set(state, "links", Value::Object(links));
+    map_set(state, "resolved", Value::Object(resolved));
+    map_set(state, "conflicts", Value::Object(conflicts));
+    map_set(state, "local_removed", Value::Object(local_removed));
+    map_set(state, "rechecked", Value::Object(rechecked));
+    map_set(state, "pending_removals", array(&pending));
+    map_set(state, "overrides", array(&overrides));
+    true
+}
+
 /// Did this installation remove the entry itself?
 fn own_stone(stone: &Value, own_keys: &BTreeSet<String>, installation_id: Option<&str>) -> bool {
     if stone.get("key").and_then(Value::as_str).is_some_and(|k| own_keys.contains(k)) {
@@ -306,6 +402,38 @@ pub struct Plan {
     pub local_removed: BTreeMap<String, String>,
     pub links: BTreeMap<String, String>,
     pub unresolved: Vec<String>,
+    /// The links that are a `guid`: they go out as `ref.guid`, every other as `ref.bt`.
+    pub guids: BTreeSet<String>,
+}
+
+/// The keys of the collection to ask `catalog/resolve` again before a pass: a key whose link (`cached`) a foreign
+/// deletion mark of this pass names (the Basetool may have moved it onto another key, a GUID), and a key in
+/// conflict whose link is not over there, at most once in `again` seconds (`checked`: key → when it was last asked).
+pub fn to_resolve_again(
+    cached: &BTreeMap<String, String>,
+    stones: &[Value],
+    state: &BlueprintState,
+    server: &BTreeMap<String, Value>,
+    checked: &BTreeMap<String, f64>,
+    now: f64,
+    again: f64,
+) -> BTreeSet<String> {
+    let marked: BTreeSet<&str> = stones
+        .iter()
+        .filter(|stone| !own_stone(stone, &state.own_removed_keys, state.installation_id.as_deref()))
+        .filter_map(|stone| stone.get("key").and_then(Value::as_str))
+        .collect();
+    let mut out: BTreeSet<String> =
+        cached.iter().filter(|(_, link)| marked.contains(link.as_str())).map(|(k, _)| k.clone()).collect();
+    out.extend(
+        state
+            .conflicts
+            .iter()
+            .filter(|(_, link)| !server.contains_key(*link))
+            .filter(|(key, _)| now - checked.get(*key).copied().unwrap_or(0.0) >= again)
+            .map(|(key, _)| key.clone()),
+    );
+    out
 }
 
 /// One pass after the sync guide, without the net. It works on the **`bt`
@@ -354,14 +482,14 @@ pub fn plan_sync(
     let mut conflicts = BTreeMap::new();
     let mut local_remove = Vec::new();
     for (key, bt) in &links {
-        if state.pending_removals.contains(key) {
+        if state.pending_removals.contains(key) || server.contains_key(bt) {
             continue;
         }
-        let was_conflict = state.conflicts.get(key) == Some(bt);
-        if server.contains_key(bt) && !was_conflict {
-            continue;
-        }
-        if elsewhere.contains(bt) || (was_conflict && !server.contains_key(bt)) {
+        // A conflict stays while its link is not over there, also under a link resolved anew; so does an entry
+        // whose former link was removed elsewhere when its new link is not over there either.
+        let was_conflict = state.conflicts.contains_key(key);
+        let former_gone = state.links.get(key).is_some_and(|former| elsewhere.contains(former));
+        if elsewhere.contains(bt) || former_gone || was_conflict {
             if local[key].source == "basetool" {
                 // Came only from the Basetool, no proof in the game: its
                 // removal counts here as well.
@@ -418,11 +546,22 @@ pub fn plan_sync(
     let taken: BTreeSet<&String> = links.values().chain(local_removed.values()).collect();
     let local_add: Vec<String> = server.keys().filter(|bt| !taken.contains(bt)).cloned().collect();
 
-    Plan { add, r#override, remove, conflicts, local_add, local_remove, local_removed, links, unresolved }
+    Plan {
+        add,
+        r#override,
+        remove,
+        conflicts,
+        local_add,
+        local_remove,
+        local_removed,
+        links,
+        unresolved,
+        guids: BTreeSet::new(),
+    }
 }
 
-/// The add operation of one blueprint, `bt` and name in the reference.
-fn add_op(entry: &LocalBlueprint, bt: &str, op_id: &str, override_it: bool) -> Value {
+/// The add operation of one blueprint: the link as `guid` where it is one, else as `bt`, and the name.
+fn add_op(entry: &LocalBlueprint, bt: &str, guid: bool, op_id: &str, override_it: bool) -> Value {
     let mut op = Map::new();
     map_set(&mut op, "opId", Value::str(op_id));
     map_set(&mut op, "op", Value::str("add"));
@@ -441,7 +580,7 @@ fn add_op(entry: &LocalBlueprint, bt: &str, op_id: &str, override_it: bool) -> V
         map_set(&mut op, "override", Value::Bool(true));
     }
     let mut reference = Map::new();
-    map_set(&mut reference, "bt", Value::str(bt));
+    map_set(&mut reference, if guid { "guid" } else { "bt" }, Value::str(bt));
     map_set(&mut reference, "name", Value::str(head(&entry.name, 200)));
     map_set(&mut op, "ref", Value::Object(reference));
     Value::Object(op)
@@ -452,12 +591,16 @@ fn add_op(entry: &LocalBlueprint, bt: &str, op_id: &str, override_it: bool) -> V
 pub fn sync_change_sets(plan: &Plan, local: &BTreeMap<String, LocalBlueprint>) -> Vec<(Value, Vec<String>)> {
     let mut ops: Vec<Value> = Vec::new();
     let mut targets: Vec<String> = Vec::new();
+    let op = |key: &String, id: String, override_it: bool| {
+        let link = &plan.links[key];
+        add_op(&local[key], link, plan.guids.contains(link), &id, override_it)
+    };
     for (n, key) in plan.add.iter().enumerate() {
-        ops.push(add_op(&local[key], &plan.links[key], &format!("a{}", n + 1), false));
+        ops.push(op(key, format!("a{}", n + 1), false));
         targets.push(key.clone());
     }
     for (n, key) in plan.r#override.iter().enumerate() {
-        ops.push(add_op(&local[key], &plan.links[key], &format!("o{}", n + 1), true));
+        ops.push(op(key, format!("o{}", n + 1), true));
         targets.push(key.clone());
     }
     for (n, (key, bt)) in plan.remove.iter().enumerate() {
@@ -539,6 +682,106 @@ mod tests {
         let plan = plan_sync(&local, &resolved, &BTreeMap::new(), std::slice::from_ref(&mine), &state, false);
         assert!(plan.conflicts.is_empty());
         assert_eq!(plan.add, ["a"]);
+    }
+
+    fn stone(key: &str) -> Value {
+        Value::Object(vec![("key".into(), Value::str(key))])
+    }
+
+    #[test]
+    fn a_link_named_by_a_foreign_mark_and_an_old_conflict_are_resolved_again() {
+        let cached: BTreeMap<String, String> = [("a", "old-a"), ("b", "old-b"), ("c", "old-c")]
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let mut state = BlueprintState { installation_id: Some("inst".into()), ..BlueprintState::default() };
+        state.conflicts.insert("c".into(), "old-c".into());
+        state.conflicts.insert("d".into(), "there".into());
+        let server: BTreeMap<_, _> = [item("there")].into_iter().collect();
+        let mine = Value::Object(vec![
+            ("key".into(), Value::str("old-b")),
+            ("removedBy".into(), Value::Object(vec![("installationId".into(), Value::str("inst"))])),
+        ]);
+        let stones = [stone("old-a"), mine];
+        let again = to_resolve_again(&cached, &stones, &state, &server, &BTreeMap::new(), 7200.0, 3600.0);
+        assert_eq!(again.into_iter().collect::<Vec<_>>(), ["a", "c"], "not our own mark, not a link over there");
+        let checked: BTreeMap<String, f64> = [("c".to_string(), 5000.0)].into_iter().collect();
+        let again = to_resolve_again(&cached, &[], &state, &server, &checked, 7200.0, 3600.0);
+        assert!(again.is_empty(), "a conflict is asked again at most once an hour: {again:?}");
+    }
+
+    #[test]
+    fn a_new_link_that_is_not_over_there_keeps_a_removal_elsewhere_a_conflict() {
+        let local: BTreeMap<_, _> = [("a".to_string(), bp("log")), ("b".to_string(), bp("log"))].into_iter().collect();
+        let resolved: BTreeMap<_, _> =
+            [("a".to_string(), "guid-a".to_string()), ("b".to_string(), "guid-b".to_string())].into_iter().collect();
+        let mut state = BlueprintState::default();
+        state.links.insert("a".into(), "old-a".into());
+        state.links.insert("b".into(), "old-b".into());
+        state.conflicts.insert("b".into(), "old-b".into());
+        // The mark of the old key of a, and b in conflict since an earlier pass: neither comes back silently.
+        let plan = plan_sync(&local, &resolved, &BTreeMap::new(), &[stone("old-a")], &state, false);
+        assert!(plan.add.is_empty(), "{:?}", plan.add);
+        assert_eq!(plan.conflicts.get("a").map(String::as_str), Some("guid-a"));
+        assert_eq!(plan.conflicts.get("b").map(String::as_str), Some("guid-b"));
+        // Over there under the new link: no conflict, nothing to send, nothing to take in twice.
+        let server: BTreeMap<_, _> = [item("guid-a"), item("guid-b")].into_iter().collect();
+        let plan = plan_sync(&local, &resolved, &server, &[stone("old-a")], &state, false);
+        assert!(plan.conflicts.is_empty() && plan.add.is_empty() && plan.local_add.is_empty(), "{plan:?}");
+    }
+
+    #[test]
+    fn the_state_follows_the_keys_the_collection_joined() {
+        let mut state = match crate::jsonio::loads(
+            r#"{"links": {"[civ-s3-a] kragen": "old-k", "kragen": "guid-k", "[e-s1] cannon": "bt-c", "gone": "bt-g"},
+                "resolved": {"[civ-s3-a] kragen": "old-k", "kragen": {"status": "unmatched", "at": 1},
+                             "[e-s1] cannon": "bt-c"},
+                "conflicts": {"[civ-s3-a] kragen": "old-k", "[e-s1] cannon": "bt-c"},
+                "rechecked": {"[civ-s3-a] kragen": 5, "[e-s1] cannon": 6},
+                "local_removed": {"[mil-s0-a] v60-26": "bt-v", "gone": "bt-g"},
+                "pending_removals": ["[mil-s0-a] v60-26"], "overrides": ["[civ-s3-a] kragen", "[e-s1] cannon"]}"#,
+        ) {
+            Ok(Value::Object(map)) => map,
+            other => panic!("{other:?}"),
+        };
+        let local: BTreeSet<String> = ["kragen", "cannon", "v60-26"].iter().map(|k| k.to_string()).collect();
+        assert!(rekey_state(&mut state, &local));
+        let view = BlueprintState::from_map(&state);
+        let pairs = |m: &BTreeMap<String, String>| m.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>();
+        // The link not in conflict stays; the one only the old key had comes over with its conflict.
+        assert_eq!(pairs(&view.links), ["cannon=bt-c", "gone=bt-g", "kragen=guid-k"]);
+        assert_eq!(pairs(&view.conflicts), ["cannon=bt-c"]);
+        assert_eq!(view.overrides.into_iter().collect::<Vec<_>>(), ["cannon"]);
+        // Nothing to remove over there or to ask about: the blueprint is here. A key gone for good stays.
+        assert!(view.pending_removals.is_empty());
+        let removed: Vec<String> = match state.iter().find(|(k, _)| k == "local_removed") {
+            Some((_, Value::Object(m))) => m.iter().map(|(k, _)| k.clone()).collect(),
+            _ => Vec::new(),
+        };
+        assert_eq!(removed, ["gone"]);
+        let resolved = match state.iter().find(|(k, _)| k == "resolved") {
+            Some((_, Value::Object(m))) => m.clone(),
+            _ => Map::new(),
+        };
+        let found = |key: &str| resolved.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        assert_eq!(found("kragen"), Some(Value::str("guid-k")), "the catalogue answer is the link kept");
+        assert_eq!(found("cannon"), Some(Value::str("bt-c")));
+        assert!(!rekey_state(&mut state, &local), "a second time changes nothing");
+    }
+
+    #[test]
+    fn a_guid_goes_out_as_guid_and_a_name_key_as_bt() {
+        let local: BTreeMap<_, _> = [("a".to_string(), bp("log")), ("b".to_string(), bp("log"))].into_iter().collect();
+        let links: BTreeMap<_, _> =
+            [("a".to_string(), "guid-a".to_string()), ("b".to_string(), "bt-b".to_string())].into_iter().collect();
+        let guids: BTreeSet<String> = ["guid-a".to_string()].into_iter().collect();
+        let plan = Plan { add: vec!["a".into(), "b".into()], links, guids, ..Plan::default() };
+        let sets = sync_change_sets(&plan, &local);
+        let Some(Value::Array(ops)) = sets[0].0.get("ops").cloned() else { panic!("ops") };
+        let field =
+            |n: usize, f: &str| ops[n].get("ref").and_then(|r| r.get(f)).and_then(Value::as_str).map(String::from);
+        assert_eq!((field(0, "guid"), field(0, "bt")), (Some("guid-a".into()), None));
+        assert_eq!((field(1, "guid"), field(1, "bt")), (None, Some("bt-b".into())));
     }
 
     #[test]

@@ -2060,9 +2060,25 @@ pub enum CardKind {
     Item,
 }
 
+/// Why a reading found no card, and the part of the screen around the pointer that was searched, for a miss that is to
+/// be understood afterwards.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Miss {
+    /// A short word for the way it ended: no frame and no writing of a card, a tile of the inventory framed bright, a
+    /// card found only by its writing without a count box.
+    pub why: &'static str,
+    /// That part of the screen as PNG (at most [`MISS_PICTURE_WIDTH`] wide); `None` where it could not be made.
+    pub picture: Option<Vec<u8>>,
+}
+
+/// The widest picture kept of a miss, in pixels.
+pub const MISS_PICTURE_WIDTH: i64 = 1280;
+
 /// What a reading of the card at the pointer gives.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardOutcome {
+    /// Set where nothing was read: why, and what the screen showed around the pointer.
+    pub miss: Option<Miss>,
     /// The name of the stock (English), for [`Certainty::Sure`] and [`Certainty::Likely`].
     pub name: Option<String>,
     /// The text key of the name, where the texts of the game have it.
@@ -2094,6 +2110,7 @@ impl CardOutcome {
     /// Nothing read.
     pub fn nothing() -> CardOutcome {
         CardOutcome {
+            miss: None,
             name: None,
             key: None,
             quantity: 0.0,
@@ -2211,6 +2228,7 @@ pub fn combine(
     }
     let key = readings.iter().find_map(|r| r.key.clone());
     CardOutcome {
+        miss: None,
         name: outcome.name,
         key,
         quantity: quantity.unwrap_or(0.0),
@@ -2226,6 +2244,121 @@ pub fn combine(
         tile_rect: None,
         tile_print: None,
     }
+}
+
+// ------------------------------------------------------------ Siblings of a name with a number
+
+/// Pairs of digits the recognition mistakes for one another.
+const DIGIT_PAIRS: [(char, char); 9] =
+    [('6', '8'), ('6', '3'), ('3', '8'), ('5', '6'), ('0', '8'), ('0', '6'), ('1', '7'), ('8', '9'), ('4', '9')];
+
+/// Whether two digits are a pair the recognition mistakes for one another.
+fn digits_alike(a: char, b: char) -> bool {
+    DIGIT_PAIRS.iter().any(|&(x, y)| (a == x && b == y) || (a == y && b == x))
+}
+
+/// What a stroke of a roman numeral (`I`) costs where the recognition drops or adds it (`III` read as `I`).
+fn stroke_cost(c: char) -> f64 {
+    if c == 'i' { 0.4 } else { 1.0 }
+}
+
+/// The edit distance of a line read and a name, a digit for one it is mistaken for costing half, and a stroke of a
+/// roman numeral left out or added less than half: two strokes lie nearer than another letter.
+fn read_distance(read: &str, name: &str) -> f64 {
+    let (a, b): (Vec<char>, Vec<char>) = (read.chars().collect(), name.chars().collect());
+    let mut previous: Vec<f64> = Vec::with_capacity(b.len() + 1);
+    previous.push(0.0);
+    for cb in &b {
+        previous.push(previous.last().copied().unwrap_or(0.0) + stroke_cost(*cb));
+    }
+    let mut current = vec![0.0; b.len() + 1];
+    for ca in &a {
+        current[0] = previous[0] + stroke_cost(*ca);
+        for (j, cb) in b.iter().enumerate() {
+            let swap = if ca == cb {
+                0.0
+            } else if digits_alike(*ca, *cb) {
+                0.5
+            } else {
+                1.0
+            };
+            current[j + 1] =
+                (previous[j] + swap).min(previous[j + 1] + stroke_cost(*ca)).min(current[j] + stroke_cost(*cb));
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    previous[b.len()]
+}
+
+/// A name in comparison form with every run of digits and every roman numeral (a word of [`NUMERALS`]) as one `#`;
+/// `None` for a name without a number.
+fn number_pattern(name: &str) -> Option<String> {
+    let form = plain(name);
+    let mut found = false;
+    let words: Vec<String> = form
+        .split(' ')
+        .map(|word| {
+            if NUMERALS.contains(&word) {
+                found = true;
+                return "#".to_string();
+            }
+            let mut out = String::with_capacity(word.len());
+            for c in word.chars() {
+                if c.is_ascii_digit() {
+                    found = true;
+                    if !out.ends_with('#') {
+                        out.push('#');
+                    }
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        })
+        .collect();
+    found.then(|| words.join(" "))
+}
+
+/// The most names a question lists after the siblings were added.
+pub const SIBLINGS_LISTED: usize = 12;
+
+/// For a card not read sure whose name holds a number (`M6A Cannon`): every name of the set that differs from a name
+/// in question only in that number (`M3A Cannon`, `M4A Cannon`, …) is a candidate too, the recognition reading `6` as
+/// `8` or `3`. The candidates are ordered by how near they lie to the lines read, a digit it mistakes costing half.
+pub fn widen_candidates(outcome: &mut CardOutcome, names: &Names) {
+    if outcome.certainty == Certainty::Sure || outcome.certainty == Certainty::None {
+        return;
+    }
+    let patterns: Vec<String> =
+        outcome.name.iter().chain(outcome.candidates.iter()).filter_map(|name| number_pattern(name)).collect();
+    if patterns.is_empty() {
+        return;
+    }
+    let mut siblings: Vec<String> = names
+        .all()
+        .filter(|name| number_pattern(name).is_some_and(|pattern| patterns.contains(&pattern)))
+        .map(|name| name.to_string())
+        .collect();
+    siblings.sort();
+    for name in siblings {
+        if !outcome.candidates.contains(&name) {
+            outcome.candidates.push(name);
+        }
+    }
+    if let Some(name) = &outcome.name
+        && !outcome.candidates.contains(name)
+    {
+        outcome.candidates.insert(0, name.clone());
+    }
+    let read: Vec<String> = outcome.lines.iter().map(|line| plain(&split_tag(line).0)).collect();
+    if !read.is_empty() {
+        let near = |name: &String| {
+            let form = plain(name);
+            read.iter().map(|line| read_distance(line, &form)).fold(f64::MAX, f64::min)
+        };
+        outcome.candidates.sort_by(|a, b| near(a).total_cmp(&near(b)));
+    }
+    outcome.candidates.truncate(SIBLINGS_LISTED);
 }
 
 // ------------------------------------------------------------ Reading at the pointer
@@ -2369,14 +2502,18 @@ pub fn read_card_where(
             count = ocr.read(&count_jobs)?;
         }
     }
-    let Some((frame, readings)) = found.or(named_only).or(first_read) else { return Ok(CardOutcome::nothing()) };
+    let missed = |why: &'static str| {
+        let picture = png_of_miss(bitmap, pointer);
+        Ok(CardOutcome { miss: Some(Miss { why, picture }), ..CardOutcome::nothing() })
+    };
+    let Some((frame, readings)) = found.or(named_only).or(first_read) else { return missed("keine_karte") };
     let hovered = hovered_tile(bitmap, pointer);
     let at = (pointer.0 as f64, pointer.1 as f64);
     let boxed = count_box_at(&count_boxes(bitmap, counter), at, size.1 as f64);
     // The freight elevator writes the count of every tile in a box: a card found by its writing beside one is its
     // card cut off at the edge of the screen.
     if !inventory && (hovered.is_some() || (by_writing && boxed.is_none())) {
-        return Ok(CardOutcome::nothing());
+        return missed(if hovered.is_some() { "kachel_hell_umrahmt" } else { "text_ohne_zaehlkasten" });
     }
     // The box of the count of the tile under the pointer: a plain `x1` is read from its marks, any count from its
     // writing drawn anew for the recognition.
@@ -2497,6 +2634,7 @@ pub fn read_card_where(
         })
         .unwrap_or_default();
     let mut outcome = combine(&all, &counts, single, &more_goods, &more_qualities);
+    widen_candidates(&mut outcome, names);
     // Where the best patterns of the digits give another amount or quality than the one agreed on: a question.
     let (best_amount, best_quality) = best_goods(bitmap, fields.0, fields.1);
     against_shapes(&mut outcome, best_amount, best_quality);
@@ -2521,7 +2659,20 @@ pub fn read_card_where(
         (left, top, (right - left).max(1), (bottom - top).max(1))
     });
     outcome.picture = crate::win_ocr::png_of(bitmap, shown.unwrap_or(frame), Some(QUESTION_PICTURE_WIDTH)).ok();
+    // A frame was read but no name came out of it: a miss like the others, with its reason and picture.
+    if outcome.certainty == Certainty::None {
+        outcome.miss = Some(Miss { why: "name_nicht_erkannt", picture: png_of_miss(bitmap, pointer) });
+    }
     Ok(outcome)
+}
+
+/// The part of the screen around the pointer that the search looked at ([`search_area`]), as PNG.
+fn png_of_miss(bitmap: &Bitmap, pointer: (i64, i64)) -> Option<Vec<u8>> {
+    let area = search_area(pointer, (bitmap.width, bitmap.height));
+    if area.2 <= 0 || area.3 <= 0 {
+        return None;
+    }
+    crate::win_ocr::png_of(bitmap, area, Some(MISS_PICTURE_WIDTH)).ok()
 }
 
 /// The readings of the line of goods alone: enlargement (for a screen 1440 pixels high) and preparation.

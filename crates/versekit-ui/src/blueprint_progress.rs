@@ -60,7 +60,7 @@ const SHRINK_LOOK_SECONDS: f64 = 5.0;
 
 /// Fewer blueprints than ever before, without moving the high-water mark (looking must not make the warning go).
 fn shrinkage_of(paths: &Paths) -> Option<Shrinkage> {
-    let exports = FileExports { paths, version: env!("CARGO_PKG_VERSION"), clock: export::now_unix };
+    let exports = FileExports { paths, version: versekit_core::edition::VERSION, clock: export::now_unix };
     let collection = Collection {
         paths,
         catalog: &NoCatalog,

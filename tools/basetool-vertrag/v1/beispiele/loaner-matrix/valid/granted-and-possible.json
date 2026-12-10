@@ -1,0 +1,50 @@
+{
+  "items": [
+    {
+      "shipType": {
+        "bt": "8a9b0c1d-2e3f-4a5b-8c6d-7e8f9a0b1c2d",
+        "name": "Kraken"
+      },
+      "loaners": [
+        {
+          "bt": "6e7f8a9b-0c1d-4e2f-8a3b-4c5d6e7f8a9b",
+          "name": "Carrack"
+        },
+        {
+          "bt": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+          "name": "Polaris"
+        }
+      ]
+    }
+  ],
+  "possibleLoaners": [
+    {
+      "shipType": {
+        "bt": "8a9b0c1d-2e3f-4a5b-8c6d-7e8f9a0b1c2d",
+        "name": "Kraken"
+      },
+      "loaners": [
+        {
+          "bt": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+          "name": "Mole"
+        },
+        {
+          "bt": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+          "name": "Polaris"
+        }
+      ]
+    },
+    {
+      "shipType": {
+        "bt": "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f",
+        "name": "Mantis"
+      },
+      "loaners": [
+        {
+          "bt": "6d7e8f9a-0b1c-4d2e-9f3a-4b5c6d7e8f9a",
+          "name": "Guardian QI"
+        }
+      ]
+    }
+  ]
+}

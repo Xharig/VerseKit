@@ -35,6 +35,7 @@ use crate::basetool::area_support::{
 use crate::basetool::connection::get;
 use crate::basetool::error::{ApiError, truthy};
 use crate::basetool::feed;
+use crate::basetool::hold;
 use crate::basetool::scopes::{ROUTE_STOCK, SETTING_STOCK};
 use crate::basetool::stock_sync::{self, Places, ServerLot, num_value};
 use crate::basetool::sync::{Area, Pass};
@@ -332,7 +333,7 @@ fn learn_merge(sub: &mut Map, old: &str, merge: &stock_sync::Merge, names: &BTre
 }
 
 /// `bt`s the Basetool answered with `unmatched` and the catalog did not lead anywhere yet: old `bt` in lower case →
-/// `{bt, item, names, at}`. Asked again once a day ([`feed::RESOLVE_AGAIN`]), as an old id may resolve to the entry
+/// `{bt, item, names, at}`. Asked again once an hour ([`feed::RESOLVE_AGAIN`]), as an old id may resolve to the entry
 /// it was folded into from a later release of the Basetool on, while its name never does.
 const ORPHANS: &str = "unmatched_ids";
 
@@ -374,7 +375,7 @@ fn orphan_bt(sub: &mut Map, bt: &str, item: bool, now: f64) {
     put_orphans(sub, orphans);
 }
 
-/// Asks the catalog again for the `bt`s kept by [`orphan_bt`] whose day is over.
+/// Asks the catalog again for the `bt`s kept by [`orphan_bt`] whose hour is over.
 fn ask_orphans(pass: &Pass<'_>, sub: &mut Map) -> Result<(), ApiError> {
     let kept = match get(sub, ORPHANS) {
         Some(Value::Object(orphans)) => orphans.clone(),
@@ -638,9 +639,7 @@ impl StockArea {
                 .iter()
                 .map(|n| {
                     let mut reference = Map::new();
-                    if with_class.contains(&n.to_lowercase())
-                        && let Some(class) = classes.get(&n.to_lowercase())
-                    {
+                    if let Some(class) = classes.get(&n.to_lowercase()) {
                         map_set(&mut reference, "scRecord", Value::str(class.chars().take(200).collect::<String>()));
                     }
                     map_set(&mut reference, "name", Value::str(n.chars().take(200).collect::<String>()));
@@ -690,21 +689,35 @@ impl StockArea {
             }
         }
         // The stand, the decisions and the open conflicts of a folded material count for the new one.
-        let decisions = stock_sync::rekey_keys(&text_map(sub, "decisions"), &to_new);
-        let baseline: Option<BTreeMap<String, f64>> = match get(sub, "baseline") {
+        let mut decisions = stock_sync::rekey_keys(&text_map(sub, "decisions"), &to_new);
+        let mut baseline: Option<BTreeMap<String, f64>> = match get(sub, "baseline") {
             Some(Value::Object(inner)) => Some(stock_sync::rekey_amounts(
                 &inner.iter().map(|(k, v)| (k.clone(), number(Some(v)))).collect(),
                 &to_new,
             )),
             _ => None,
         };
-        let open: BTreeSet<String> = match get(sub, "conflicts") {
+        let mut open: BTreeSet<String> = match get(sub, "conflicts") {
             Some(Value::Object(inner)) => {
                 let keys: BTreeMap<String, ()> = inner.iter().map(|(k, _)| (k.clone(), ())).collect();
                 stock_sync::rekey_keys(&keys, &to_new).into_keys().collect()
             }
             _ => BTreeSet::new(),
         };
+        // A held change set the member has confirmed stands over there now: its amounts are the last stand, so what
+        // changed here since goes out as an own change and is no difference to decide about.
+        let there = |key: &str| server.get(key).map_or(0.0, |lot| lot.amount);
+        for (key, amount) in hold::confirmed(pass.state, pass.confirmations, ROUTE_STOCK, there) {
+            if let Some(stand) = baseline.as_mut() {
+                if amount > 0.0 {
+                    stand.insert(key.clone(), amount);
+                } else {
+                    stand.remove(&key);
+                }
+            }
+            decisions.remove(&key);
+            open.remove(&key);
+        }
         let result = stock_sync::plan(&local, &server, baseline.as_ref(), &decisions, &open);
         let (result, guarded) = stock_sync::keep_unmapped(&result, &local, &server, &skipped);
         // A material the Basetool no longer takes in: no addition goes out again (the sync button tries once more).

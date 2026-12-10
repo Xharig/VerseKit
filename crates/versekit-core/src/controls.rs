@@ -140,6 +140,9 @@ pub struct Profile {
     pub defaults: OrderedMap<Vec<(String, String)>>,
     /// Action to the `actionmap` it lives in.
     pub groups: OrderedMap<String>,
+    /// Action to every `actionmap` it stands in, in the order of the file (an action can stand in several, as the
+    /// zoom of the view in the ship and in the vehicle).
+    pub homes: std::collections::BTreeMap<String, Vec<String>>,
     /// The `actionmap`s in the order of the file, each to `(UILabel, UICategory)`: the keys of the texts, with the `@`.
     pub maps: OrderedMap<(String, String)>,
     /// Action to how the game takes its key ([`Timing`]); only those that do not simply follow the key.
@@ -252,6 +255,10 @@ impl Profile {
                 let name = attribute(node, "name").unwrap_or("");
                 if !name.is_empty() && !section.is_empty() {
                     profile.groups.set(name, section.to_string());
+                    let homes = profile.homes.entry(name.to_string()).or_default();
+                    if !homes.iter().any(|home| home == section) {
+                        homes.push(section.to_string());
+                    }
                 }
             }
         }
@@ -300,6 +307,39 @@ impl Profile {
     pub fn is_empty(&self) -> bool {
         self.labels.is_empty()
     }
+
+    /// Whether a line of `action` in the `actionmap` `section` is one the game takes: the factory setting has the
+    /// action there. True where the profile cannot tell: an empty profile, an action it does not place in any
+    /// `actionmap`, a line without a section. ⚠ Patches move actions between `actionmap`s (5.0 moved the doors from
+    /// `spaceship_general` to `seat_general`), and the game does not take a line from the old place.
+    pub fn stands_in(&self, action: &str, section: &str) -> bool {
+        if section.is_empty() {
+            return true;
+        }
+        match self.homes.get(action) {
+            Some(homes) if !homes.is_empty() => homes.iter().any(|home| home == section),
+            _ => true,
+        }
+    }
+
+    /// The `actionmap` a line of `action` belongs in: `section` where the action stands there ([`Profile::stands_in`]),
+    /// else the one the factory setting names for it, else `section` as it is.
+    pub fn home_for(&self, action: &str, section: &str) -> String {
+        if !section.is_empty() && self.stands_in(action, section) {
+            return section.to_string();
+        }
+        self.groups.get(action).cloned().unwrap_or_else(|| section.to_string())
+    }
+}
+
+/// The own bindings that count with `profile`: a line in an `actionmap` where the factory setting does not have its
+/// action (any more) is left out, the game does not take it ([`Profile::stands_in`]).
+pub fn counting(own: &[(String, Vec<Binding>)], profile: &Profile) -> Vec<(String, Vec<Binding>)> {
+    own.iter()
+        .map(|(id, list)| {
+            (id.clone(), list.iter().filter(|b| profile.stands_in(&b.action, &b.section)).cloned().collect())
+        })
+        .collect()
 }
 
 // --------------------------------------------------------------------- Views
@@ -388,7 +428,8 @@ pub fn view(which: View, own: &[(String, Vec<Binding>)], profile: &Profile) -> D
             .collect(),
         View::Default => default_bindings(profile),
         View::All => {
-            let own = device_entries(own);
+            // A line the game does not take (an action moved to another `actionmap`) does not count here.
+            let own = device_entries(&counting(own, profile));
             // First remember which action the player touched on which **kind** of device.
             let mut touched: Vec<(String, Option<Kind>)> = Vec::new();
             for (id, entries) in &own {
@@ -537,11 +578,12 @@ impl Row {
     }
 }
 
-/// The group of an action: the one the line brings, else the one the game says, else the one of an own
-/// binding of the same action. ⚠ The group must go with it: Star Citizen sorts actions into groups, and a
-/// binding in the wrong group is not found by the game. The factory setting does not name it.
+/// The group of an action: the one the line brings where the game has the action there, else the one the game says,
+/// else the one of an own binding of the same action the game takes. ⚠ The group must go with it: Star Citizen sorts
+/// actions into groups, and a binding in the wrong group is not found by the game. The factory setting does not name
+/// it.
 pub fn group_of(entry: &Entry, profile: &Profile, own: &[(String, Vec<Binding>)]) -> String {
-    if !entry.section.is_empty() {
+    if !entry.section.is_empty() && profile.stands_in(&entry.action, &entry.section) {
         return entry.section.clone();
     }
     if let Some(group) = profile.groups.get(&entry.action) {
@@ -549,9 +591,9 @@ pub fn group_of(entry: &Entry, profile: &Profile, own: &[(String, Vec<Binding>)]
     }
     own.iter()
         .flat_map(|(_, list)| list.iter())
-        .find(|b| b.action == entry.action && !b.section.is_empty())
+        .find(|b| b.action == entry.action && !b.section.is_empty() && profile.stands_in(&b.action, &b.section))
         .map(|b| b.section.clone())
-        .unwrap_or_default()
+        .unwrap_or_else(|| entry.section.clone())
 }
 
 /// The table of the bindings: one row per action, with what lies on it in the three columns, the sticks in the

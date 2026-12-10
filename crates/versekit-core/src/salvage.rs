@@ -147,6 +147,57 @@ pub fn loadout(raw: &Value) -> Vec<Part> {
     }
     let mut found = Vec::new();
     collect(raw.get("slots"), &mut found);
+    counted_parts(found)
+}
+
+/// The parts of the factory loadout of a ship as the game data give it (the slots of `spiel-schiffe.json`, size and
+/// grade of a part from `spiel-teile.json`), in the order and form of [`loadout`]; empty where the data do not know
+/// the ship or give it nothing that can be taken out.
+pub fn game_loadout(
+    ships: &crate::ships::ErkulShips,
+    parts: &crate::erkul_slots::ErkulParts,
+    name: &str,
+    maker: &str,
+) -> Vec<Part> {
+    let id = crate::ships::ShipId { name, maker, short: "", maker_short: "" };
+    let Some(entry) = ships.entry(id) else { return Vec::new() };
+    let Some(crate::jsonio::Value::Array(slots)) = crate::hangar::get(entry, "slots") else { return Vec::new() };
+    let found = slots
+        .iter()
+        .filter_map(crate::jsonio::Value::as_object)
+        .filter_map(|slot| {
+            let kind = crate::hangar::text(slot, "art");
+            let stock = crate::hangar::get(slot, "werk").and_then(crate::jsonio::Value::as_object)?;
+            let reference = crate::hangar::text(stock, "ref");
+            if !REMOVABLE.contains(&kind) || reference.is_empty() {
+                return None;
+            }
+            let part = parts.get(reference);
+            let size = part.and_then(|p| p.size).or_else(|| crate::hangar::py_int(crate::hangar::get(slot, "groesse")));
+            let grade = part.map(|p| p.grade.as_str()).filter(|g| !g.is_empty()).map_or(Value::Null, Value::str);
+            Some(Part {
+                reference: reference.to_string(),
+                name: crate::erkul_slots::readable_part_name(crate::hangar::text(stock, "name")),
+                kind: kind.to_string(),
+                size,
+                grade,
+                count: 0,
+            })
+        })
+        .collect::<Vec<Part>>();
+    // The game has parts of one name and size under two identifiers (the left and the right rack): one line.
+    let mut lines: Vec<Part> = Vec::new();
+    for part in counted_parts(found) {
+        match lines.iter_mut().find(|l| l.name == part.name && l.kind == part.kind && l.size == part.size) {
+            Some(line) => line.count += part.count,
+            None => lines.push(part),
+        }
+    }
+    lines
+}
+
+/// Equal parts on one line with their count, by kind, the biggest first, then by name.
+fn counted_parts(found: Vec<Part>) -> Vec<Part> {
     let mut counted: Vec<Part> = Vec::new();
     for part in found {
         match counted.iter_mut().find(|p| p.reference == part.reference) {
@@ -354,6 +405,35 @@ pub fn forget(paths: &Paths) -> std::io::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_factory_parts_come_from_the_slots_of_the_game_data() {
+        let dir = crate::testdir::Dir::new("wrack-spieldaten");
+        let file = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).expect("file");
+            path.to_string_lossy().into_owned()
+        };
+        let ships = file(
+            "spiel-schiffe.json",
+            r#"{"format": 4, "schiffe": {"gamahyun": {"id": "GAMA_Hyun", "name": "Gatac Manufacture Gatac Hyun", "slots": [
+              {"pfad": "c1", "art": "Cooler", "groesse": 2, "werk": {"ref": "cool", "name": "CoolCore"}},
+              {"pfad": "c2", "art": "Cooler", "groesse": 2, "werk": {"ref": "cool", "name": "CoolCore"}},
+              {"pfad": "s1", "art": "SalvageHead", "groesse": 2, "werk": {"ref": "baler", "name": "Baler Salvage Head"}},
+              {"pfad": "p1", "art": "Container", "groesse": 1, "werk": {"ref": "pod", "name": "Pod"}},
+              {"pfad": "c3", "art": "Cooler", "groesse": 2, "werk": {"ref": "cool-right", "name": "CoolCore"}},
+              {"pfad": "e1", "art": "Shield", "groesse": 2}]}}}"#,
+        );
+        let parts = file("spiel-teile.json", r#"{"format": 3, "teile": {"cool": {"name": "CoolCore", "typ": "Cooler", "groesse": 2, "guete": "A"}}}"#);
+        let ships = crate::ships::ErkulShips::load(&ships);
+        let parts = crate::erkul_slots::ErkulParts::load(&parts);
+        let found = game_loadout(&ships, &parts, "Gatac Hyun", "");
+        let seen: Vec<(&str, i64, &str)> = found.iter().map(|p| (p.name.as_str(), p.count, p.kind.as_str())).collect();
+        assert_eq!(seen, [("CoolCore", 3, "Cooler"), ("Baler Salvage Head", 1, "SalvageHead")], "no pod, no empty slot, one line for one name");
+        assert_eq!((found[0].size, found[0].grade_text().as_str()), (Some(2), "A"));
+        assert_eq!(found[1].size, Some(2), "the size of the slot where the part has none stored");
+        assert!(game_loadout(&ships, &parts, "Gibt es nicht", "").is_empty(), "unknown: erkul stands in");
+    }
 
     fn ship() -> Value {
         jsonio::loads(

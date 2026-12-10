@@ -19,10 +19,12 @@
 //! `TelemetryStream` with an empty request, then reading its messages. Nothing else can be called with it: the
 //! path of the only method is fixed here.
 //!
-//! The headers are sent as literals without Huffman coding, so no HPACK table is needed; the headers of the
-//! answer are not decoded, only their end of stream is noticed.
+//! The headers are sent as literals without Huffman coding, so no HPACK table is needed. Of the headers of the
+//! answer only the end of the stream is noticed, and whether it ends with the status `UNAUTHENTICATED`.
 
 use std::io::{self, Read, Write};
+
+use super::passphrase::Passphrase;
 
 /// The path of the only method this client calls.
 pub const STREAM_PATH: &str = "/sc.game.telemetry.v1.GameTelemetryService/TelemetryStream";
@@ -39,6 +41,7 @@ const END_STREAM: u8 = 0x1;
 const ACK: u8 = 0x1;
 const END_HEADERS: u8 = 0x4;
 const PADDED: u8 = 0x8;
+const PRIORITY: u8 = 0x20;
 const STREAM: u32 = 1;
 /// The largest frame accepted: more than a server sends to a client that announces no size, and a bound for the
 /// buffer.
@@ -60,17 +63,32 @@ pub fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+/// A string of HPACK without Huffman coding: its length with a prefix of seven bits, then its bytes.
+fn string(out: &mut Vec<u8>, text: &str) {
+    let mut length = text.len();
+    if length < 127 {
+        out.push(length as u8);
+    } else {
+        out.push(127);
+        length -= 127;
+        while length >= 128 {
+            out.push((length % 128) as u8 | 0x80);
+            length /= 128;
+        }
+        out.push(length as u8);
+    }
+    out.extend_from_slice(text.as_bytes());
+}
+
 fn literal(out: &mut Vec<u8>, name: &str, value: &str) {
     out.push(0x00);
-    out.push(name.len() as u8);
-    out.extend_from_slice(name.as_bytes());
-    out.push(value.len() as u8);
-    out.extend_from_slice(value.as_bytes());
+    string(out, name);
+    string(out, value);
 }
 
 /// Everything the client sends first: preface, settings, the call of the stream with its empty request, and the
-/// open windows.
-pub fn opening(authority: &str) -> Vec<u8> {
+/// open windows. The `authorization` header goes only where there is a passphrase.
+pub fn opening(authority: &str, passphrase: Option<&Passphrase>) -> Vec<u8> {
     let mut headers = Vec::new();
     literal(&mut headers, ":method", "POST");
     literal(&mut headers, ":scheme", "http");
@@ -78,6 +96,12 @@ pub fn opening(authority: &str) -> Vec<u8> {
     literal(&mut headers, ":authority", authority);
     literal(&mut headers, "content-type", "application/grpc");
     literal(&mut headers, "te", "trailers");
+    if let Some(passphrase) = passphrase {
+        // "Never indexed": no table on the way keeps it.
+        headers.push(0x10);
+        string(&mut headers, "authorization");
+        string(&mut headers, &passphrase.bearer());
+    }
     let mut out = PREFACE.to_vec();
     out.extend(frame(SETTINGS, 0, 0, &[]));
     out.extend(frame(HEADERS, END_HEADERS, STREAM, &headers));
@@ -94,6 +118,97 @@ pub enum End {
     Closed,
     /// The caller asked to stop.
     Stopped,
+    /// The server refused the call: the passphrase is missing or not the one it holds.
+    Unauthenticated,
+}
+
+/// The gRPC status of a call without the right credentials.
+const UNAUTHENTICATED: &str = "16";
+/// `grpc-status` and [`UNAUTHENTICATED`] in the Huffman code of HPACK, as a server may write them.
+const STATUS_NAME_CODED: &[u8] = &[0x9a, 0xca, 0xc8, 0xb2, 0x12, 0x34, 0xda, 0x8f];
+const UNAUTHENTICATED_CODED: &[u8] = &[0x0b, 0x9f];
+
+/// An integer of HPACK with a prefix of `bits` bits; moves `at` behind it.
+fn integer(block: &[u8], at: &mut usize, bits: u32) -> Option<usize> {
+    let most = (1usize << bits) - 1;
+    let mut value = usize::from(*block.get(*at)?) & most;
+    *at += 1;
+    if value == most {
+        let mut shift = 0;
+        loop {
+            let byte = *block.get(*at)?;
+            *at += 1;
+            value = value.checked_add(usize::from(byte & 0x7F) << shift)?;
+            shift += 7;
+            if byte & 0x80 == 0 {
+                break;
+            }
+            if shift > 21 {
+                return None;
+            }
+        }
+    }
+    Some(value)
+}
+
+/// A string of HPACK: whether it is Huffman coded, and its bytes.
+fn read_string<'a>(block: &'a [u8], at: &mut usize) -> Option<(bool, &'a [u8])> {
+    let coded = block.get(*at)? & 0x80 != 0;
+    let length = integer(block, at, 7)?;
+    let bytes = block.get(*at..at.checked_add(length)?)?;
+    *at += length;
+    Some((coded, bytes))
+}
+
+/// `401` and `403` as values of `:status`, plain and in the Huffman code of HPACK; the name stands in the fixed table
+/// at 8 to 14.
+const REFUSING_STATUS: [&[u8]; 2] = [b"401", b"403"];
+const REFUSING_STATUS_CODED: [&[u8]; 2] = [&[0x68, 0x01], &[0x68, 0x0C, 0xFF]];
+
+/// Whether a header block carries `grpc-status: 16` or `:status` 401 or 403. For the first only literal fields with a literal name are looked at: the
+/// status has no entry in the fixed table, and a refusal is the first answer of a connection.
+fn unauthenticated(block: &[u8]) -> bool {
+    let is = |(coded, bytes): (bool, &[u8]), plain: &str, huffman: &[u8]| {
+        if coded { bytes == huffman } else { bytes == plain.as_bytes() }
+    };
+    let mut at = 0;
+    while let Some(&first) = block.get(at) {
+        let bits = match first {
+            0x80.. => 7,
+            0x40.. => 6,
+            0x20.. => 5,
+            _ => 4,
+        };
+        let Some(index) = integer(block, &mut at, bits) else { return false };
+        // An indexed field, or a change of the size of the table.
+        if bits == 7 || bits == 5 {
+            continue;
+        }
+        let name = if index == 0 { read_string(block, &mut at).map(Some) } else { Some(None) };
+        let (Some(name), Some(value)) = (name, read_string(block, &mut at)) else { return false };
+        let statuses = if value.0 { REFUSING_STATUS_CODED } else { REFUSING_STATUS };
+        let refused_http = (8..=14).contains(&index) && statuses.contains(&value.1);
+        if refused_http
+            || name.is_some_and(|name| is(name, "grpc-status", STATUS_NAME_CODED))
+                && is(value, UNAUTHENTICATED, UNAUTHENTICATED_CODED)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// The header block of a HEADERS frame without its padding and priority.
+fn header_block(flags: u8, payload: &[u8]) -> &[u8] {
+    let mut block = payload;
+    if flags & PADDED != 0 {
+        let pad = usize::from(*block.first().unwrap_or(&0));
+        block = block.get(1..block.len().saturating_sub(pad)).unwrap_or(&[]);
+    }
+    if flags & PRIORITY != 0 {
+        block = block.get(5..).unwrap_or(&[]);
+    }
+    block
 }
 
 /// The gRPC messages in the DATA bytes; keeps an unfinished rest.
@@ -131,10 +246,11 @@ impl Messages {
 pub fn call<L: Read + Write>(
     link: &mut L,
     authority: &str,
+    passphrase: Option<&Passphrase>,
     take: &mut dyn FnMut(&[u8]) -> bool,
     go_on: &dyn Fn() -> bool,
 ) -> io::Result<End> {
-    link.write_all(&opening(authority))?;
+    link.write_all(&opening(authority, passphrase))?;
     link.flush()?;
     let mut buffer: Vec<u8> = Vec::new();
     let mut messages = Messages::default();
@@ -176,7 +292,15 @@ pub fn call<L: Read + Write>(
                         return Ok(End::Closed);
                     }
                 }
-                HEADERS if stream == STREAM && flags & END_STREAM != 0 => return Ok(End::Closed),
+                HEADERS if stream == STREAM => {
+                    // An HTTP refusal may leave the stream open for a body; the head of an answer does not end it.
+                    if unauthenticated(header_block(flags, &payload)) {
+                        return Ok(End::Unauthenticated);
+                    }
+                    if flags & END_STREAM != 0 {
+                        return Ok(End::Closed);
+                    }
+                }
                 RST_STREAM if stream == STREAM => return Ok(End::Closed),
                 GOAWAY => return Ok(End::Closed),
                 _ => {}

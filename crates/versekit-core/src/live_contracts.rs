@@ -35,6 +35,9 @@ use crate::contracts::{
     contracts_from_text, end_missions, events_from_text, objective_events_from_text, server_change_silence,
     state_from_text, which_ended,
 };
+use crate::export::now_unix;
+use crate::flugbuch;
+use crate::helmet::Helmet;
 use crate::jsonio::{self, Newline, Value};
 use crate::language::tf;
 use crate::logread;
@@ -277,28 +280,45 @@ static START_LINES: LazyLock<Regex> = LazyLock::new(|| {
 
 /// The running Game.log for the start of the overlay, read a piece at a time (see [`crate::logread`]): only the
 /// lines worth a look stay in memory, whatever the size of the log. The ids of the missions are looked up in the
-/// whole file by a second reading ([`server_change_silence`]), and only when something is open.
+/// whole file by a second reading ([`server_change_silence`]), and only when something is open. Whether the helmet
+/// is worn and the last ship are read along, their lines are not kept.
 pub struct StartLog {
     path: String,
     lines: String,
     empty: bool,
     handle: HandleScan,
+    helmet: Helmet,
+    ship: Option<String>,
 }
 
 impl StartLog {
     /// Reads the log. An error is the one of opening or reading the file.
     pub fn read(path: &str) -> io::Result<StartLog> {
         let (mut lines, mut empty, mut handle) = (String::new(), true, HandleScan::default());
+        let (mut helmet, now) = (Helmet::default(), now_unix());
+        let mut ship = None;
         logread::read_all(path, |bytes| {
             let piece = decode_ignore(bytes);
             empty &= piece.is_empty();
             handle.piece(&piece);
+            helmet.take(&piece, handle.handle().as_deref(), now);
+            ship = flugbuch::last_ship_in(&piece).or(ship.take());
             for line in candidate_lines(&piece, &START_LINES) {
                 lines.push_str(line);
                 lines.push('\n');
             }
         })?;
-        Ok(StartLog { path: path.to_string(), lines, empty, handle })
+        Ok(StartLog { path: path.to_string(), lines, empty, handle, helmet, ship })
+    }
+
+    /// The class of the last ship of the log.
+    pub fn ship(&self) -> Option<&str> {
+        self.ship.as_deref()
+    }
+
+    /// Whether the helmet is worn at the end of the log, from the lines of the logged-in player.
+    pub fn helmet(&self) -> &Helmet {
+        &self.helmet
     }
 
     /// The lines worth a look, each ended by `\n`; the joins of the shard stand among them.

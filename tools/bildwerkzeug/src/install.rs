@@ -205,11 +205,17 @@ fn with_fetch_time(text: &str, time: f64) -> String {
     out
 }
 
-/// The throwaway folder: `C:\Games` where that is free (the pictures show paths, and a path in the home folder
-/// would show the name of the user), else a folder of its own in the root of the system drive, else one in the
-/// temporary folder. The folder is new; an existing one is never used.
+/// The root of the drive the tool runs from (`E:\` for a tool built on `E:`), never the system drive by itself.
+pub fn own_drive_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.ancestors().last().map(Path::to_path_buf).filter(|root| root.has_root())
+}
+
+/// The throwaway folder: `Games` in the root of the drive the tool runs from where that is free (the pictures
+/// show paths, and a path in the home folder would show the name of the user), else a folder of its own in that
+/// root, else one in the temporary folder. The folder is new; an existing one is never used.
 fn make_folder() -> PathBuf {
-    let root = std::env::var("SystemDrive").map(|d| PathBuf::from(format!("{d}\\"))).ok();
+    let root = own_drive_root();
     if let Some(root) = &root {
         let games = root.join("Games");
         if !games.exists() && std::fs::create_dir(&games).is_ok() {
@@ -303,4 +309,15 @@ pub fn build(settings: &str, market: Option<&Path>) -> (PathBuf, Host) {
         &home,
     );
     (dir, host)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_throwaway_folders_lie_on_the_drive_of_the_tool() {
+        let exe = std::env::current_exe().expect("exe");
+        let root = super::own_drive_root().expect("root");
+        assert!(exe.starts_with(&root), "{} not under {}", exe.display(), root.display());
+        assert!(root.has_root() && root.parent().is_none(), "not a drive root: {}", root.display());
+    }
 }

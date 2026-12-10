@@ -8,6 +8,19 @@
 s_pv_art_text
 s_pv_quelle_erkul
 
+# The keyboard map: the short names on the caps (Esc, Tab, Alt, Alt Gr, Win, Pause, Num) are printed the same on
+# German and English keyboards.
+s_tk_k_escape
+s_tk_k_tab
+s_tk_k_lalt
+s_tk_k_ralt
+s_tk_k_win
+s_tk_k_pause
+s_tk_k_numlock
+
+# My hangar: the switch "CCU" (Cross-Chassis Upgrade, the game's own term) reads the same in both languages.
+s_hgl_ccu
+
 # Who destroyed the ship of a death: the names of the groups of the game (Nine Tails, Vanduul, Headhunters,
 # Shattered Blade, UEE) and the mark "(NPC)" after a group read the same in both languages.
 tb_v_npc
@@ -16,6 +29,9 @@ tb_v_g_vanduul
 tb_v_g_headhunters
 tb_v_g_shatteredblade
 tb_v_g_uee
+
+# The blueprint list: the switch "Account:" uses the game's own word, the same in both languages.
+s_bp_konto
 
 # The sell page: the view "Route" is written the same in both languages.
 s_vk_ro_ansicht_route
@@ -26,6 +42,7 @@ sd_a_emote
 # The parts of the settings named by their products: the KRT Profit Basetool and the Stream Deck of Elgato.
 k_basetool_verbindung
 s_reiter_streamdeck
+s_reiter_touchportal
 
 # The colours of the Stream Deck keys: "Orange" and "Pink" are written the same in both languages, and the kind
 # "VerseKit" is the name of the program.
@@ -162,6 +179,7 @@ aafk_sagen
 s_al_autostart
 s_dk_fankit_kopf
 hf_discord
+hf_github
 b_system
 b_v_exe
 b_v_appimage
@@ -203,6 +221,7 @@ s_lg_cscu
 s_rf_material
 s_he_menge_n
 s_bg_art_fps
+s_bg_tab_klasse_asteroid
 b_aafk
 k_basetool_titel
 k_bereich_versekit
@@ -219,6 +238,10 @@ s_uc_titel
 s_pg_name
 hf_s_normal
 bf_h_system
+
+# The name of the trader Wikelo and the unit SCU, the same in both languages.
+hf_wikelo
+s_wik_scu
 
 # Names from the game and the word Start, which the page Contested Zones writes the same in both languages.
 hf_contested

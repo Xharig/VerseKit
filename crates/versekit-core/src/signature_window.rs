@@ -336,10 +336,10 @@ pub fn display_name(name: &str) -> String {
     }
 }
 
-/// The deposits that fit a signature exactly (deviation under 0.05 percent), at most three, in the order of the
+/// The deposits that fit a signature exactly (deviation under [`crate::mining_data::SIGNATURE_TOLERANCE`]), at most three, in the order of the
 /// data.
 fn exact_hits_in_data_order(value: u64, mining: &MiningData) -> Vec<crate::mining_data::SignatureHit> {
-    mining.find_signature(&value.to_string()).into_iter().filter(|h| h.deviation.abs() < 0.05).take(3).collect()
+    mining.find_signature(&value.to_string()).into_iter().filter(|h| h.deviation.abs() < crate::mining_data::SIGNATURE_TOLERANCE * 100.0).take(3).collect()
 }
 
 /// The deposits the window names for a signature: those that fit exactly, at most three, ores before the ground

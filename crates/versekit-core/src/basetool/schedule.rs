@@ -30,6 +30,10 @@ use crate::basetool::error::{Action, backoff};
 pub const CADENCE: f64 = 300.0;
 /// Own changes are collected this long, then synced once.
 pub const AFTER_CHANGE: f64 = 20.0;
+/// While the player confirms a held change set in the browser, a pass this often ...
+pub const WATCH_EVERY: f64 = 60.0;
+/// ... for this long after the confirmation page was opened.
+pub const WATCH_FOR: f64 = 5.0 * 60.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Schedule {
@@ -43,11 +47,21 @@ pub struct Schedule {
     /// Asked for during a running pass: the next one follows directly.
     pub again: bool,
     pub running: bool,
+    /// Until this time a pass comes every [`WATCH_EVERY`] seconds.
+    pub watch_until: f64,
 }
 
 impl Default for Schedule {
     fn default() -> Schedule {
-        Schedule { next: 0.0, attempt: 0, changed_at: None, halted: false, again: false, running: false }
+        Schedule {
+            next: 0.0,
+            attempt: 0,
+            changed_at: None,
+            halted: false,
+            again: false,
+            running: false,
+            watch_until: 0.0,
+        }
     }
 }
 
@@ -63,6 +77,14 @@ impl Schedule {
         self.attempt = 0;
         self.halted = false;
         self.again = true;
+    }
+
+    /// The confirmation page was opened: look every minute for a while. A halt or the pause after an error stays.
+    pub fn watch(&mut self, now: f64) {
+        self.watch_until = now + WATCH_FOR;
+        if self.attempt == 0 && !self.halted {
+            self.next = self.next.min(now + WATCH_EVERY);
+        }
     }
 
     pub fn due(&self, now: f64) -> bool {
@@ -91,7 +113,8 @@ impl Schedule {
     /// A pass went through. `pending`: changes were queued during it.
     pub fn succeeded(&mut self, now: f64, pending: bool) {
         self.attempt = 0;
-        self.next = if self.again || pending { 0.0 } else { now + CADENCE };
+        let pause = if now < self.watch_until { WATCH_EVERY } else { CADENCE };
+        self.next = if self.again || pending { 0.0 } else { now + pause };
         self.changed_at = None;
         self.running = false;
     }
@@ -173,6 +196,21 @@ mod tests {
         let halted = Schedule { next: f64::INFINITY, halted: true, changed_at: Some(1.0), ..Schedule::default() };
         assert_eq!(halted.wait(1000.0, 60.0), 60.0);
         assert_eq!(Schedule::default().wait(1000.0, 60.0), MIN_WAIT);
+    }
+
+    #[test]
+    fn after_opening_the_confirmation_a_pass_comes_every_minute_for_a_while() {
+        let mut s = Schedule::default();
+        s.start();
+        s.succeeded(1000.0, false);
+        s.watch(1010.0);
+        assert!(!s.due(1069.0) && s.due(1070.0), "a minute after opening");
+        s.start();
+        s.succeeded(1070.0, false);
+        assert!(!s.due(1129.0) && s.due(1130.0), "and every minute from then on");
+        s.start();
+        s.succeeded(1010.0 + WATCH_FOR, false);
+        assert!(!s.due(1010.0 + WATCH_FOR + CADENCE - 1.0), "afterwards as before");
     }
 
     #[test]

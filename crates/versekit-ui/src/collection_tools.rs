@@ -83,7 +83,7 @@ impl CollectionTools {
 }
 
 fn exports(paths: &Paths) -> FileExports<'_> {
-    FileExports { paths, version: env!("CARGO_PKG_VERSION"), clock: export::now_unix }
+    FileExports { paths, version: versekit_core::edition::VERSION, clock: export::now_unix }
 }
 
 /// The collection as stored.
@@ -198,11 +198,15 @@ fn take_saved(state: &mut CollectionTools, paths: &Paths) {
 /// "Protokolle erneut einlesen": the overlay reads every log again, also the known ones, and judges the mission log
 /// anew (4.12 `neu_einlesen`). Not red: it only adds, nothing goes. Without a running overlay it says that VerseKit
 /// has to run for it.
-pub fn show_rescan(ui: &mut Ui, scheme: &Scheme, state: &mut CollectionTools, paths: &Paths) {
-    let (name, word) = (t("s_be_neu"), t("s_be_neu_knopf"));
+/// While `awaited` (a reading asked for from here runs) the button is blocked, with the reason.
+pub fn show_rescan(ui: &mut Ui, scheme: &Scheme, state: &mut CollectionTools, paths: &Paths, awaited: bool) {
+    let (name, word, busy) = (t("s_be_neu"), t("s_be_neu_knopf"), t("s_be_neu_los"));
     let mut clicked = false;
     settings::setting_row(ui, scheme, &name, &t("s_be_neu_h"), false, |row| {
-        let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("rotate-cw").spoken(&name);
+        let button = widgets::Button::new(&word, ButtonKind::Normal, scheme)
+            .icon("rotate-cw")
+            .spoken(&name)
+            .blocked(awaited.then_some(busy.as_str()));
         clicked = row.add(button).clicked();
     });
     if !clicked {
@@ -253,21 +257,36 @@ impl RescanNotice {
     pub fn follow(&mut self, paths: &Paths, now: f64, unix: f64) -> bool {
         let waiting = self.waiting_until.is_some_and(|until| now < until);
         if self.looked.is_some_and(|at| (0.0..RESCAN_LOOK).contains(&(now - at))) {
-            return waiting;
+            return waiting || self.given_up(now);
         }
         self.looked = Some(now);
         let result = RescanResult::load(paths);
         let at = result.map(|r| r.at);
         let first = self.seen.is_none();
         if self.seen.replace(at) == Some(at) || first {
-            return waiting;
+            return waiting || self.given_up(now);
         }
         if let Some(result) = result.filter(|r| unix - r.at < RESCAN_FRESH_SECONDS) {
             self.open = Some(result.phrase().to_string());
             self.waiting_until = None;
             return false;
         }
-        waiting
+        waiting || self.given_up(now)
+    }
+
+    /// A reading asked for from here whose result did not come while it would count as fresh: the notice says so,
+    /// once. Always false, so the window stops looking for it.
+    fn given_up(&mut self, now: f64) -> bool {
+        if self.waiting_until.is_some_and(|until| now >= until) {
+            self.waiting_until = None;
+            self.open = Some(t("s_be_neu_ohne"));
+        }
+        false
+    }
+
+    /// Whether a reading asked for from here is still awaited.
+    pub fn awaited(&self) -> bool {
+        self.waiting_until.is_some()
     }
 
     pub fn text(&self) -> Option<&str> {
@@ -403,7 +422,7 @@ mod tests {
             let (state, paths) = (&mut self.state, &self.paths);
             let mut output = self.ctx.run_ui(input, |ui| {
                 show_export(ui, scheme, state, paths);
-                show_rescan(ui, scheme, state, paths);
+                show_rescan(ui, scheme, state, paths, false);
                 show_reset(ui, scheme, state, paths);
             });
             output.textures_delta.clear();
@@ -504,6 +523,25 @@ mod tests {
         assert_eq!(asked(&bench), 2, "read again after the reset");
         assert_eq!(bench.state.take_notice(), Some(Said::note(t("s_be_reset_neu"))));
         assert!(bench.state.take_asked());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A reading asked for whose result never comes is not waited for in silence: once its time is over the notice
+    /// says no result came, and the button is free again.
+    #[test]
+    fn a_reading_without_a_result_is_said_when_its_time_is_over() {
+        let _language = setup();
+        let (home, paths) = world("einlesen-ohne");
+        let mut notice = RescanNotice::default();
+        assert!(!notice.follow(&paths, 0.0, 1000.0));
+        notice.expect(0.5);
+        assert!(notice.awaited());
+        assert!(notice.follow(&paths, 3.0, 1003.0), "still waiting");
+        assert_eq!(notice.text(), None);
+        let over = 0.5 + RESCAN_FRESH_SECONDS + 1.0;
+        assert!(!notice.follow(&paths, over, 1000.0 + over), "no more looking");
+        assert_eq!(notice.text(), Some(t("s_be_neu_ohne").as_str()));
+        assert!(!notice.awaited(), "the button is free again");
         let _ = std::fs::remove_dir_all(&home);
     }
 

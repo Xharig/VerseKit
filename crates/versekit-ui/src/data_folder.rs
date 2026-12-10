@@ -36,7 +36,7 @@ use versekit_core::given::{Fixed, GivenBy};
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::paths::Paths;
 use versekit_core::redact;
-use versekit_core::storage_move::{Choice, Outcome, Plan};
+use versekit_core::storage_move::{Choice, Outcome, Plan, Progress, Stage};
 use versekit_core::theme::{IconTint, Scheme};
 use versekit_core::writeguard;
 
@@ -74,12 +74,16 @@ pub enum Restart {
 }
 
 type Slot = Arc<Mutex<Option<Outcome>>>;
+/// How far the running move is, written by its thread.
+type Steps = Arc<Mutex<Option<Progress>>>;
 
 /// What the page keeps between frames.
 pub struct DataFolderState {
     dialog: Option<Pending>,
     question: Option<Question>,
     work: Option<Slot>,
+    /// How far the running move is.
+    steps: Steps,
     report: Option<Report>,
     restart: Restart,
     /// When the folder was last opened, and whether it worked.
@@ -103,6 +107,7 @@ impl DataFolderState {
             dialog: None,
             question: None,
             work: None,
+            steps: Arc::new(Mutex::new(None)),
             report: None,
             restart: Restart::None,
             opened: None,
@@ -184,14 +189,21 @@ impl DataFolderState {
     /// Runs the switch on a thread of its own: the window keeps drawing.
     fn start(&mut self, ctx: &egui::Context, paths: &Paths, target: &str, choice: Choice) {
         let slot: Slot = Arc::new(Mutex::new(None));
+        self.steps = Arc::new(Mutex::new(None));
         let (copy, guard, target, ctx, out) =
             (paths.working_copy(), writeguard::state(), target.to_string(), ctx.clone(), Arc::clone(&slot));
+        let steps = Arc::clone(&self.steps);
         let started = std::thread::Builder::new().name("data-folder".into()).spawn_with_language(move || {
             writeguard::adopt(&guard);
+            let watch = |step: Progress| {
+                *steps.lock().unwrap_or_else(PoisonError::into_inner) = Some(step);
+                ctx.request_repaint();
+            };
             // A crash in the move must not leave the page waiting for ever.
-            let outcome =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| copy.apply_storage_move(&target, choice)))
-                    .unwrap_or(Outcome::NotSaved);
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                copy.apply_storage_move_watched(&target, choice, &watch)
+            }))
+            .unwrap_or(Outcome::NotSaved);
             *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
             ctx.request_repaint();
         });
@@ -284,7 +296,8 @@ impl DataFolderState {
             self.rename_hint(ui, scheme, paths);
         }
         if self.working() {
-            widgets::loading(ui, scheme, &t("s_pf_zieht_um"));
+            let step = *self.steps.lock().unwrap_or_else(PoisonError::into_inner);
+            move_progress(ui, scheme, step);
         }
         if let Some(report) = &self.report {
             ui.add_space(4.0);
@@ -337,6 +350,29 @@ impl DataFolderState {
             self.start(ctx, paths, &target, choice);
         }
     }
+}
+
+/// What a running move says of itself: the stage with "n von m Dateien".
+fn step_text(step: Progress) -> String {
+    let key = match step.stage {
+        Stage::Copy => "s_pf_umzug_kopiert",
+        Stage::Clear => "s_pf_umzug_raeumt",
+    };
+    tf(key, &[("0", Arg::from(step.done.min(step.total))), ("1", Arg::from(step.total))])
+}
+
+/// A running move: before the first file the spinner with "Zieht um …", then the stage with "n von m Dateien" and a
+/// bar of the share that is through.
+fn move_progress(ui: &mut Ui, scheme: &Scheme, step: Option<Progress>) {
+    let Some(step) = step else {
+        widgets::loading(ui, scheme, &t("s_pf_zieht_um"));
+        return;
+    };
+    let text = step_text(step);
+    ui.add_space(4.0);
+    ui.add(egui::Label::new(&text).wrap());
+    let width = ui.available_width().min(widgets::FIELD_MAX_WIDTH);
+    widgets::progress(ui, scheme, step.fraction(), width, &text);
 }
 
 /// The text key of why "Durchsuchen …" is blocked, `None` while it can be used: a folder given at start
@@ -392,7 +428,8 @@ fn report_box(ui: &mut Ui, scheme: &Scheme, report: &Report) {
                 if let Some(image) = icons::image(icon, tone, 18.0) {
                     ui.add(image);
                 }
-                ui.add(egui::Label::new(&report.text).wrap());
+                let said = ui.add(egui::Label::new(&report.text).wrap());
+                widgets::copy_menu(&said, &report.text);
             });
         });
     let rect = inner.response.rect;
@@ -835,6 +872,104 @@ mod tests {
         writeguard::deny(false);
         assert!(writeguard::take_denied().is_empty());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// While the move runs, the row says how many of all files are through and shows a bar of the share; before the
+    /// first file it shows the spinner with "Zieht um …".
+    #[test]
+    fn a_running_move_shows_n_of_m_files_and_a_bar() {
+        let _german = german();
+        let root = scratch("balken");
+        let paths = machine(&root);
+        filled(&paths);
+        let (ctx, mut state) = (context(), DataFolderState::new());
+        // A move that never ends by itself: its slot stays empty.
+        state.work = Some(Arc::new(Mutex::new(None)));
+        frame(&ctx, &mut state, Some(&paths), Vec::new());
+        let nodes = frame(&ctx, &mut state, Some(&paths), Vec::new());
+        assert!(has(&nodes, "Zieht um …"), "{:?}", nodes.iter().map(|n| &n.1).collect::<Vec<_>>());
+        assert!(!nodes.iter().any(|(role, ..)| *role == Role::ProgressIndicator), "no bar before the first file");
+        *state.steps.lock().unwrap() = Some(Progress { stage: Stage::Copy, done: 3, total: 8 });
+        let nodes = frame(&ctx, &mut state, Some(&paths), Vec::new());
+        assert!(has(&nodes, "Kopiert und geprüft: 3 von 8 Dateien"), "{:?}", nodes.iter().map(|n| &n.1).collect::<Vec<_>>());
+        let bar = nodes.iter().find(|(role, ..)| *role == Role::ProgressIndicator);
+        assert!(bar.is_some_and(|(_, name, _)| name.contains("3 von 8")), "the bar names what it counts: {bar:?}");
+        assert!(!has(&nodes, "Zieht um …"), "the spinner gives way to the bar");
+        *state.steps.lock().unwrap() = Some(Progress { stage: Stage::Clear, done: 8, total: 8 });
+        let nodes = frame(&ctx, &mut state, Some(&paths), Vec::new());
+        assert!(has(&nodes, "Räumt den alten Ordner: 8 von 8 Dateien"), "{nodes:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The row during a move, in the original and the contrast scheme, plain and with stronger contrast, German and
+    /// English: kept where `VERSEKIT_PICTURES` names a folder.
+    #[test]
+    fn a_running_move_in_pictures() {
+        use crate::test_picture::{frame, keep};
+        let _german = german();
+        let root = scratch("bild");
+        let paths = machine(&root);
+        filled(&paths);
+        for (lang, word) in [(LangChoice::De, "de"), (LangChoice::En, "en")] {
+            set_thread_language(lang);
+            for id in ["original", "kontrast"] {
+                for strong in [false, true] {
+                    versekit_core::theme::set_thread_current(id);
+                    versekit_core::theme::set_thread_high_contrast(strong);
+                    let scheme = versekit_core::theme::current();
+                    let ctx = context();
+                    crate::apply(&ctx, scheme);
+                    let mut state = DataFolderState::new();
+                    state.work = Some(Arc::new(Mutex::new(None)));
+                    *state.steps.lock().unwrap() = Some(Progress { stage: Stage::Copy, done: 1234, total: 5678 });
+                    state.report = Some(Report { good: false, text: t("s_pf_verschachtelt") });
+                    let image = frame(&ctx, scheme, egui::vec2(520.0, 260.0), 2.0, |ui| state.show(ui, scheme, Some(&paths)));
+                    let differ = image.pixels().filter(|p| p.0[..3] != image.get_pixel(0, 0).0[..3]).count();
+                    assert!(differ > 2_000, "the row is drawn ({differ} pixels)");
+                    let name = format!("umzug-{word}-{id}-{}.png", if strong { "kontrast" } else { "normal" });
+                    if let Some(path) = keep(&image, &name) {
+                        eprintln!("picture: {}", path.display());
+                    }
+                }
+            }
+        }
+        versekit_core::theme::set_thread_current("original");
+        versekit_core::theme::set_thread_high_contrast(false);
+        set_thread_language(LangChoice::De);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_steps_of_a_move_have_their_words_in_both_languages() {
+        let _german = german();
+        for lang in [LangChoice::De, LangChoice::En] {
+            set_thread_language(lang);
+            for stage in [Stage::Copy, Stage::Clear] {
+                let text = step_text(Progress { stage, done: 2, total: 5 });
+                assert!(text.contains('2') && text.contains('5'), "{lang:?}: {text}");
+                assert!(!text.contains('{') && !text.contains("s_pf_"), "{lang:?}: {text}");
+            }
+        }
+        set_thread_language(LangChoice::De);
+        assert_eq!(step_text(Progress { stage: Stage::Copy, done: 9, total: 5 }), "Kopiert und geprüft: 5 von 5 Dateien");
+    }
+
+    /// The move started by the page tells its steps to the row: after the end the last one is the clearing.
+    #[test]
+    fn the_move_of_the_page_reports_its_steps() {
+        let _german = german();
+        let root = scratch("schritte");
+        let paths = machine(&root);
+        filled(&paths);
+        let target = join(&root, "Neu");
+        let (ctx, mut state) = (context(), DataFolderState::new());
+        state.chosen(&ctx, &paths, &target);
+        let nodes = question_nodes(&ctx, &mut state, &paths);
+        frame(&ctx, &mut state, Some(&paths), click(button(&nodes, "Mitnehmen")));
+        settle(&ctx, &mut state, &paths);
+        let last = (*state.steps.lock().unwrap()).expect("steps were told");
+        assert_eq!(last.stage, Stage::Clear, "{last:?}");
+        assert!(last.total >= 3 && last.done == last.total, "{last:?}");
     }
 
     #[test]

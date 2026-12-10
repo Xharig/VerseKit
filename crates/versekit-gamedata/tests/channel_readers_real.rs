@@ -178,8 +178,8 @@ fn every_reader_of_a_channel_is_written_for_a_comparison() {
         Ok((place_names::file_text("x", &names), format!("{} names", names.len())))
     });
     run(&out, &mut log, "commodity-names.txt", || {
-        let names = commodity_names::names_from_dataforge(&forge, &ini).map_err(err)?;
-        Ok((commodity_names::file_text("x", &names), format!("{} names", names.len())))
+        let names = commodity_names::goods_from_dataforge(&forge, &ini).map_err(err)?;
+        Ok((commodity_names::file_text("x", &names), format!("{} names", names.names.len())))
     });
     run(&out, &mut log, "quality-goods.txt", || {
         let goods = quality_goods::goods_from_dataforge(&forge, &ini).map_err(err)?;

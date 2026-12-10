@@ -126,6 +126,60 @@ fn the_ledger_section_draws_the_figures_the_tables_and_the_reasons_in_both_langu
     }
 }
 
+/// One session of the game whose balance is read only after its start: the tab "Sitzung", the table of the sessions
+/// and the profit per hour of the account history say the same start and the same time in the game.
+#[test]
+fn the_tab_the_table_and_the_account_history_begin_a_session_at_the_start_of_the_log_with_the_same_play_time() {
+    use versekit_core::finance::{Ask, Period};
+    use versekit_core::telemetry_book::{Change, Session};
+    let _language = crate::language_lock();
+    set_thread_language(Choice::De);
+    let start = 1_800_000_000;
+    let (late, end, now) = (start + 1800, start + 7000, start + 7200);
+    let book = Book {
+        sessions: vec![Session {
+            start: late,
+            end,
+            balance_start: Some(1_000_000),
+            balance_end: Some(1_142_000),
+            active: vec![(late, end)],
+        }],
+        changes: vec![
+            Change { at: start + 2000, from: 1_000_000, to: 1_100_000, session: late, gap: false },
+            Change { at: start + 4000, from: 1_100_000, to: 1_142_000, session: late, gap: false },
+        ],
+        ..Book::default()
+    };
+    let spans = vec![(start - 90_000, start - 80_000), (start, end)];
+    let starts: Vec<i64> = spans.iter().map(|(from, _)| *from).collect();
+    let ledger = Ledger::new(book, Vec::new()).with_log(starts.clone(), spans.clone());
+    // The tab: the window of the newest session and its time in the game.
+    let ask = Ask { period: Period::Session, now, sessions: &starts, custom: None };
+    let (window, _, _) = versekit_core::finance::windows(&ask, &|_| 0).expect("a session");
+    let tab = (window.from, versekit_core::finance::play_seconds(&spans, window));
+    assert_eq!(tab, (start, 7000));
+    // The table: the same start and time in the game.
+    let newest = ledger.sessions().into_iter().next().expect("a session");
+    assert_eq!((newest.start, newest.profit.active), tab);
+    assert_eq!(newest.late(), Some(late), "the balance was read later and says so");
+    // The account history: the profit per hour counts the same time, and the page says all three in words.
+    assert_eq!(ledger.play(window), tab.1);
+    let (shown, over) = draw(900.0, |ui, scheme| {
+        let mut count = PAGE;
+        ledger_section(ui, scheme, &ledger, window, &mut count, &label);
+    });
+    assert_eq!(over, 0.0);
+    let play = playtime::as_text(tab.1);
+    let lang = language::current();
+    let row = format!("{}\n{}: {}", moment(lang, start), t("tb_k_spielzeit"), play);
+    assert!(shown.iter().any(|s| s.starts_with(&row)), "{row:?} in {shown:?}");
+    let hint = tf("tb_k_ab_gelesen", &[("0", Arg::from(clock(late)))]);
+    assert!(shown.iter().any(|s| s.contains(&hint)), "{hint:?} in {shown:?}");
+    let per_hour = tf("tb_f_stunde_h", &[("0", Arg::from(play.clone()))]);
+    assert!(shown.iter().any(|s| s.contains(&per_hour)), "{per_hour:?} in {shown:?}");
+    set_thread_language(Choice::Auto);
+}
+
 #[test]
 fn without_a_book_the_ledger_section_draws_nothing() {
     let _language = crate::language_lock();
@@ -137,9 +191,27 @@ fn without_a_book_the_ledger_section_draws_nothing() {
     assert!(!shown.iter().any(|s| s.contains(&t("tb_f_titel"))), "{shown:?}");
     let book = Book::default();
     let (shown, _) = draw(600.0, |ui, scheme| {
-        flight_section(ui, scheme, &book, &|c| c.to_string(), &mut false);
+        flight_section(ui, scheme, &book, &|c| c.to_string(), &mut false, None);
     });
     assert!(shown.is_empty(), "{shown:?}");
+}
+
+/// In a period the sums of a ship say that they count everything, and only the deaths of the period stand.
+#[test]
+fn a_period_marks_the_sums_of_a_ship_and_leaves_out_the_deaths_outside_it() {
+    let book = versekit_core::telemetry_book::sample::book(1_800_000_000);
+    let long_ago = versekit_core::finance::Window { from: 0, to: 1 };
+    let shown = |window| {
+        draw(900.0, |ui, scheme| {
+            flight_section(ui, scheme, &book, &|c| c.to_string(), &mut false, window);
+        })
+        .0
+    };
+    let (all, period) = (shown(None), shown(Some(long_ago)));
+    let word = t("s_zr_nur_gesamt");
+    assert!(!all.iter().any(|s| s.contains(&word)), "{all:?}");
+    assert!(period.iter().any(|s| s.contains(&word)), "{period:?}");
+    assert!(period.contains(&t("s_zr_nichts")) && !all.contains(&t("s_zr_nichts")), "{period:?}");
 }
 
 #[test]
@@ -163,7 +235,7 @@ fn the_flight_section_lists_ships_and_deaths_with_their_causes_in_both_languages
         for width in [360.0, 900.0] {
             let book = versekit_core::telemetry_book::sample::book(1_800_000_000);
             let (shown, over) = draw(width, |ui, scheme| {
-                flight_section(ui, scheme, &book, &|c| format!("name of {c}"), &mut false);
+                flight_section(ui, scheme, &book, &|c| format!("name of {c}"), &mut false, None);
             });
             assert_eq!(over, 0.0, "{width}");
             for text in [
@@ -230,7 +302,7 @@ fn a_long_unknown_cause_word_does_not_push_the_deaths_out_of_a_narrow_page() {
     let mut book = versekit_core::telemetry_book::sample::book(1_800_000_000);
     book.deaths[0].cause = Some("averyveryverylongunknownwordofthelogthatnobodyknows".to_string());
     let (shown, over) = draw(360.0, |ui, scheme| {
-        flight_section(ui, scheme, &book, &|c| c.to_string(), &mut false);
+        flight_section(ui, scheme, &book, &|c| c.to_string(), &mut false, None);
     });
     assert_eq!(over, 0.0, "{shown:?}");
 }
@@ -247,7 +319,7 @@ fn a_long_handle_and_a_group_wrap_in_the_deaths_of_a_narrow_page_in_both_languag
         for only in [false, true] {
             let mut only_destroyed = only;
             let (shown, over) = draw(360.0, |ui, scheme| {
-                flight_section(ui, scheme, &book, &|c| c.to_string(), &mut only_destroyed);
+                flight_section(ui, scheme, &book, &|c| c.to_string(), &mut only_destroyed, None);
             });
             assert_eq!(over, 0.0, "{language:?} only {only}: {shown:?}");
             assert!(shown.iter().any(|s| s.contains("A_Very_Long_Handle_Without_Spaces_30")), "{language:?}: {shown:?}");

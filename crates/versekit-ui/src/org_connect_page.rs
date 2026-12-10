@@ -123,7 +123,7 @@ impl OrgConnectState {
 
     /// The preview: one made-up org in memory, no network.
     pub fn sample() -> OrgConnectState {
-        let client = OrgClient::new(Arc::new(Offline), env!("CARGO_PKG_VERSION"));
+        let client = OrgClient::new(Arc::new(Offline), versekit_core::edition::VERSION);
         let hub = Hub::new(client, Store::memory(vec![sample_connection()]), system_clock());
         let state = OrgConnectState::with_hub(hub, true);
         for kind in Kind::ALL {
@@ -151,7 +151,7 @@ impl OrgConnectState {
             Ok(transport) => Arc::new(transport),
             Err(_) => Arc::new(Offline),
         };
-        let client = OrgClient::new(transport, env!("CARGO_PKG_VERSION"));
+        let client = OrgClient::new(transport, versekit_core::edition::VERSION);
         OrgConnectState::with_hub(Hub::new(client, Store::in_folder(folder), system_clock()), false)
     }
 

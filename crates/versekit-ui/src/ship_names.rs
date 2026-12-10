@@ -480,6 +480,12 @@ impl ShipNames {
                     return;
                 }
                 self.field_line(b, scheme, &found.key, salt, label.id);
+                // The name as typed stays in the program; the game gets it in English characters.
+                let typed = self.edits.get(&found.key).cloned().unwrap_or_else(|| asop::entry(&self.data, &found.key).0);
+                if !typed.is_ascii() {
+                    let shown = asop::game_chars(&typed);
+                    small(b, &tf("s_hgn_nur_englisch", &[("name", Arg::from(shown.trim()))]), scheme.gold);
+                }
                 let count = self.per_key.get(&found.key).copied().unwrap_or(1);
                 if count > 1 {
                     let ship = if found.factory.is_empty() { hangar_name } else { found.factory.as_str() };

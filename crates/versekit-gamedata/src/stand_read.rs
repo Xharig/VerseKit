@@ -39,13 +39,13 @@ use versekit_core::jsonio::{self, Map, Value};
 use versekit_core::paths::{Host, Paths};
 use versekit_core::stand_diff::{self, Comparison};
 use versekit_core::stands::{self, CACHES, CacheFile, Leaf, Stand};
-use versekit_core::{patch_changes, patch_history};
+use versekit_core::{list_guard, patch_changes, patch_history};
 
-use crate::{GameData, Language, corrections, list};
+use crate::{GameData, Language, corrections, list, tech_values};
 
 /// The version of what [`read_stand`] reads; a new one when a list is added or read another way, so that the
 /// comparison of two stands knows the readers differ.
-pub const READER: &str = "archiv-3";
+pub const READER: &str = "archiv-7";
 
 /// Whether the builds of the catalog make stands. Not in the checks of this crate, which build catalogs of invented
 /// archives all the time.
@@ -212,6 +212,34 @@ fn add_forms(game: &GameData, stand: &mut Stand, failed: &mut i64) {
     stand.areas.insert(stands::AREA_FORMS.to_string(), stands::Area { entries });
 }
 
+/// The areas of the technical values (`tech_values`): flight, fuel, ammunition, drives, blades.
+fn add_technical(game: &GameData, ships: &[tech_values::Ship], stand: &mut Stand, failed: &mut i64) {
+    let texts = match game.localization(Language::English) {
+        Ok(texts) => texts,
+        Err(error) => return lost(failed, "technical", &error),
+    };
+    let bytes = match game.dataforge_bytes() {
+        Ok(bytes) => bytes,
+        Err(error) => return lost(failed, "technical", &error),
+    };
+    match p4kx_dataforge::DataForge::open(&bytes) {
+        Err(error) => lost(failed, "technical", &error),
+        Ok(forge) => stand.areas.extend(tech_values::read(&forge, &texts, ships)),
+    }
+}
+
+/// An area of the technical values with nothing, or with less than two thirds of the entries of the stand before,
+/// is a reading gone wrong: the entries before stay, so that nothing looks gone and the next patch compares with
+/// them.
+fn keep_thin_areas(previous: &Stand, new: &mut Stand) {
+    for (name, before) in previous.areas.iter().filter(|(name, _)| name.starts_with(tech_values::PREFIX)) {
+        let now = new.areas.get(name).map_or(0, |area| area.entries.len());
+        if list_guard::refuses("stand_read.technical", name, now, before.entries.len()) {
+            new.areas.insert(name.clone(), before.clone());
+        }
+    }
+}
+
 /// A value of serde as a value of `jsonio`: a whole number stays whole, a number with a fraction keeps it.
 fn from_serde(value: &serde_json::Value) -> Value {
     match value {
@@ -293,11 +321,14 @@ pub fn read_stand(game: &GameData, date: &str) -> Option<Stand> {
             }
         }
     }
-    match game.ship_slots() {
+    // The catalogs of the slots also say which parts each ship has at the factory, for the technical values.
+    let mut fitted = Vec::new();
+    match game.dataforge_bytes().and_then(|bytes| game.slot_catalogs(&bytes)) {
         Err(error) => lost(&mut failed, "slots", &error),
-        Ok((ships, parts)) => {
-            add("schiffe", &ships);
-            add("teile", &parts);
+        Ok(catalogs) => {
+            add("schiffe", &crate::ship_slots::ships_file(&catalogs));
+            add("teile", &crate::ship_slots::parts_file(&catalogs));
+            fitted = catalogs.fitted();
         }
     }
     match game.rank_thresholds() {
@@ -307,6 +338,11 @@ pub fn read_stand(game: &GameData, date: &str) -> Option<Stand> {
             add("rufstufen", &Value::Object(vec![("stufen".into(), Value::Object(steps))]));
         }
     }
+    match game.wikelo(&build) {
+        Err(error) => lost(&mut failed, "wikelo", &error),
+        Ok(read) => add("wikelo", &crate::wikelo::file_value(&read)),
+    }
+    add_technical(game, &fitted, &mut stand, &mut failed);
     let text_counters = add_texts(game, &mut stand, &mut failed);
     add_forms(game, &mut stand, &mut failed);
     if stand.areas.is_empty() {
@@ -351,6 +387,12 @@ pub fn keep_base(host: &Host, archive: &Path, cache_file: &str) -> bool {
 /// Keeps `new` and, when the channel has an older stand, compares the two and writes the comparison (`Patches`).
 /// The comparison, or `None` for the first stand of a channel (it only lays the base) and when nothing could be kept.
 pub fn finish(paths: &Paths, new: Stand) -> Option<Comparison> {
+    finish_with(paths, new, &list_guard::take_triggered())
+}
+
+/// [`finish`] with the guards that refused a list: the stand is tested against the one before (`selftest`) before it
+/// is kept.
+fn finish_with(paths: &Paths, mut new: Stand, guards: &[list_guard::Triggered]) -> Option<Comparison> {
     let build = patch_changes::safe_name(&new.build);
     let newest = patch_history::rank(&new.build);
     let previous = stands::list(paths)
@@ -361,6 +403,15 @@ pub fn finish(paths: &Paths, new: Stand) -> Option<Comparison> {
                 && patch_history::rank(&i.build) <= newest
         })
         .and_then(|i| stands::load(paths, &i.channel, &i.build));
+    if stands::built_in(&new.channel) {
+        // Before the thin areas are filled from the stand before: the test sees what was read.
+        versekit_core::selftest::run(paths, previous.as_ref(), &new, guards);
+    }
+    if let Some(previous) = &previous {
+        keep_thin_areas(previous, &mut new);
+        // What the guard of the thin areas refuses is part of the test already.
+        let _ = list_guard::take_triggered();
+    }
     match stands::save(paths, &new) {
         Ok(()) => {}
         Err(stands::SaveError::ChannelNotBuiltIn) => return None,

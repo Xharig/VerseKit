@@ -87,6 +87,11 @@ impl Config {
 
     /// The hosts of issuer and API, the only ones the server may send the
     /// player to.
+    /// The website of the Basetool, where the player signs in: the address of the issuer before its `/auth/`.
+    pub fn website(&self) -> String {
+        self.issuer.split("/auth/").next().unwrap_or(&self.issuer).to_string()
+    }
+
     pub fn trusted_hosts(&self) -> Vec<String> {
         [&self.issuer, &self.api].iter().filter_map(|base| UrlParts::split(base).ok()?.hostname()).collect()
     }

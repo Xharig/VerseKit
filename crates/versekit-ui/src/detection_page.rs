@@ -201,6 +201,35 @@ pub fn list_switch(ui: &mut Ui, scheme: &Scheme, state: &mut DetectionState, pat
     });
 }
 
+/// The row that builds the catalog anew, in the card of the logs and the reset of the page "Erkennung & Protokolle":
+/// the button while none is built, else the step and the share the build is at. Moves the catalog job on; the end is
+/// told by [`DetectionState::take_notice`].
+pub fn catalog_row(ui: &mut Ui, scheme: &Scheme, state: &mut DetectionState, paths: &Paths) {
+    poll_catalog(ui, state);
+    let busy = state.catalog.is_some() || versekit_core::build_progress::snapshot().is_some_and(|seen| !seen.waiting);
+    let mut refresh = false;
+    settings::setting_row(ui, scheme, &t("s_er_kat"), &t("s_er_kat_h"), false, |row| {
+        let word = t("s_er_kat_jetzt");
+        let reason = busy.then(|| t("s_er_kat_laeuft"));
+        let button =
+            widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("rotate-cw").blocked(reason.as_deref());
+        let response = row.add(button);
+        refresh = if busy { response.clicked() } else { response.on_hover_text(t("s_er_kat_h")).clicked() };
+        if busy {
+            widgets::spinner(row, scheme, None);
+            row.label(t("s_er_kat_holt"));
+            if let Some(seen) = versekit_core::build_progress::snapshot().filter(|seen| !seen.waiting) {
+                let line = format!("{} · {} %", crate::catalog_progress::step_line(&seen), seen.percent());
+                row.label(RichText::new(line).small().color(color(scheme.sub)));
+                row.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+            }
+        }
+    });
+    if refresh && !busy {
+        start_catalog(state, paths);
+    }
+}
+
 /// The own account, the blueprints of other accounts and the phrase found, at the top of the page "Allgemein": the
 /// choice, the blueprints of another account that did not count, those that ended up in the collection and the
 /// phrase the game writes. Moves the jobs on.
@@ -314,7 +343,7 @@ pub fn missing_row(ui: &mut Ui, scheme: &Scheme, state: &mut DetectionState, pat
         // A blocked button already says why.
         refresh = if busy { response.clicked() } else { response.on_hover_text(t("s_er_kat_h")).clicked() };
         if busy {
-            row.add(egui::Spinner::new().color(color(scheme.accent)));
+            widgets::spinner(row, scheme, None);
             row.label(t("s_er_kat_holt"));
             // The build of this process is the one the button started: how far it is.
             if let Some(seen) = versekit_core::build_progress::snapshot().filter(|seen| !seen.waiting) {
@@ -396,8 +425,11 @@ fn poll_foreign(ui: &mut Ui, state: &mut DetectionState, paths: &Paths) {
 fn foreign_block(ui: &mut Ui, scheme: &Scheme, state: &mut DetectionState, paths: &Paths) {
     let (mut ask, mut cancel, mut confirm) = (false, false, false);
     block(ui, scheme, &t("s_er_fremd"), &t("s_er_fremd_h"), |ui| match &state.foreign {
-        Foreign::Searching(_) | Foreign::Removing(_) => {
+        Foreign::Searching(_) => {
             widgets::loading(ui, scheme, &t("s_er_fremd_sucht"));
+        }
+        Foreign::Removing(_) => {
+            widgets::loading(ui, scheme, &t("s_er_fremd_entfernt"));
         }
         Foreign::Clean => {
             ui.label(t("s_er_fremd_keine"));
@@ -547,6 +579,7 @@ mod tests {
                 show_account(ui, scheme, state, paths);
                 missing_row(ui, scheme, state, paths);
                 list_switch(ui, scheme, state, paths);
+                catalog_row(ui, scheme, state, paths);
             });
             output.textures_delta.clear();
             let mut texts = Vec::new();
@@ -789,6 +822,33 @@ mod tests {
             said.is_some()
         });
         assert_eq!(said, Some(Said::fault(t("s_er_kat_weg"))));
+        let _ = std::fs::remove_dir_all(&bench.home);
+    }
+
+    /// The row of the page "Erkennung & Protokolle" builds the catalog like the button of the list and tells how it went.
+    #[test]
+    fn the_catalog_row_of_the_logs_page_builds_the_catalog_and_tells_how_it_went() {
+        let _language = setup();
+        let home = scratch("katalog-zeile");
+        let paths =
+            Paths::new(Host::new(Flavor::Posix, &[("VERSEKIT_HOME", home.as_str()), ("HOME", home.as_str())], &home));
+        let mut bench = Bench::new(home, paths);
+        let texts = bench.settle();
+        assert!(texts.iter().any(|(text, _)| text.contains(&t("s_er_kat_jetzt"))), "the button stands in the row");
+        for (build, expected) in [
+            (built as BuildCatalog, Said::note(tf("s_er_kat_da", &[("0", Arg::from(2i64))]))),
+            (not_built, Said::fault(t("s_er_kat_weg"))),
+        ] {
+            bench.state.build = build;
+            bench.click(&t("s_er_kat_jetzt"));
+            let mut said = None;
+            crate::wait_for(|| {
+                bench.settle();
+                said = bench.state.take_notice().or(said.take());
+                said.is_some()
+            });
+            assert_eq!(said, Some(expected));
+        }
         let _ = std::fs::remove_dir_all(&bench.home);
     }
 }

@@ -1207,7 +1207,7 @@ pub const SOURCE: &str = "scan";
 pub fn record(paths: &crate::paths::Paths, outcome: &Outcome) -> Result<Action, String> {
     use crate::collection::{self, Collection, NoCatalog};
     let exports =
-        crate::export::FileExports { paths, version: env!("CARGO_PKG_VERSION"), clock: crate::export::now_unix };
+        crate::export::FileExports { paths, version: crate::edition::VERSION, clock: crate::export::now_unix };
     let collection =
         Collection { paths, catalog: &NoCatalog, names: &Untranslated, exports: &exports, clock: collection::now_text };
     let _lock = crate::jsonio::lock_saves();
@@ -1478,7 +1478,7 @@ pub fn answer_at(paths: &crate::paths::Paths, index: usize, chosen: Option<&str>
     use crate::collection::{self, Collection, NoCatalog};
     if let Some(name) = chosen {
         let exports =
-            crate::export::FileExports { paths, version: env!("CARGO_PKG_VERSION"), clock: crate::export::now_unix };
+            crate::export::FileExports { paths, version: crate::edition::VERSION, clock: crate::export::now_unix };
         let collection = Collection {
             paths,
             catalog: &NoCatalog,

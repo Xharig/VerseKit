@@ -822,10 +822,17 @@ pub struct SuggestField<'a> {
     attention: bool,
     searching: bool,
     focus: bool,
+    without_marks: bool,
     more_label: &'a dyn Fn(usize) -> String,
 }
 
 impl<'a> SuggestField<'a> {
+    /// Suggests with the marks of the letters left off (`Hyün` finds `Hyūn`), for names of ships.
+    pub fn without_marks(mut self) -> Self {
+        self.without_marks = true;
+        self
+    }
+
     /// `more_label` writes the line below the suggestions for the number of
     /// further matches.
     pub fn new(id_salt: &'a str, hint: &'a str, scheme: &'a Scheme, more_label: &'a dyn Fn(usize) -> String) -> Self {
@@ -837,6 +844,7 @@ impl<'a> SuggestField<'a> {
             attention: false,
             searching: false,
             focus: false,
+            without_marks: false,
             more_label,
         }
     }
@@ -923,6 +931,8 @@ impl<'a> SuggestField<'a> {
         }
         let found = if state.closed_for.as_deref() == Some(text.as_str()) {
             crate::suggest::Suggestions::default()
+        } else if self.without_marks {
+            crate::suggest::suggest_without_marks(text, entries)
         } else {
             crate::suggest::suggest(text, entries)
         };
@@ -1894,7 +1904,8 @@ pub fn checked_field(
         })
         .inner;
     if let Some(error) = error {
-        ui.label(RichText::new(error).color(color(scheme.red_text())));
+        let said = ui.label(RichText::new(error).color(color(scheme.red_text())));
+        copy_menu(&said, error);
     }
     response
 }
@@ -1931,11 +1942,12 @@ pub fn one_line_width(ui: &Ui, text: impl Into<egui::WidgetText>, style: TextSty
 
 /// A table cell; numbers stand right-aligned.
 pub fn cell(ui: &mut Ui, text: &str, numbers: bool) {
-    if numbers {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(text));
+    let said = if numbers {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(text)).inner
     } else {
-        ui.label(text);
-    }
+        ui.label(text)
+    };
+    copy_menu(&said, text);
 }
 
 /// How long a notice stays at the top right.
@@ -2010,7 +2022,8 @@ pub fn load_failed(ui: &mut Ui, scheme: &Scheme, reason: &str, status: &str) -> 
             if let Some(image) = crate::icons::image("shield-alert", scheme.yellow, 24.0) {
                 ui.add(image);
             }
-            ui.label(reason);
+            let said = ui.label(reason);
+            copy_menu(&said, reason);
             ui.label(RichText::new(status).color(color(scheme.sub)));
             ui.add_space(6.0);
         });
@@ -2165,10 +2178,42 @@ pub fn action_row(ui: &mut Ui, scheme: &Scheme, text: &str, actions: &[(&str, &s
 /// what loads.
 pub fn loading(ui: &mut Ui, scheme: &Scheme, text: &str) -> Response {
     ui.horizontal(|ui| {
-        ui.add(egui::Spinner::new().color(color(scheme.accent)));
+        spinner(ui, scheme, None);
         ui.label(text);
     })
     .response
+}
+
+/// The Lucide icon that stands still in place of a spinner while motion is reduced.
+pub const STILL_SPINNER_ICON: &str = "hourglass";
+
+/// A spinner in the accent, `size` points tall (the height of a line without one). While motion is reduced
+/// ([`versekit_core::motion::reduced`]) an hourglass that stands still takes its place, as large.
+pub fn spinner(ui: &mut Ui, scheme: &Scheme, size: Option<f32>) -> Response {
+    if !versekit_core::motion::reduced() {
+        let spinner = egui::Spinner::new().color(color(scheme.accent));
+        return ui.add(match size {
+            Some(size) => spinner.size(size),
+            None => spinner,
+        });
+    }
+    let side = size.unwrap_or_else(|| ui.style().spacing.interact_size.y);
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+    if let Some(image) = crate::icons::image(STILL_SPINNER_ICON, scheme.accent, side * 0.8) {
+        image.paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(side * 0.8)));
+    }
+    response
+}
+
+/// A menu on the right click of `response` with "Kopieren", which puts `text` on the clipboard: for messages, errors
+/// and values someone wants to pass on.
+pub fn copy_menu(response: &Response, text: &str) {
+    response.context_menu(|menu| {
+        if menu.button(versekit_core::language::t("e_text_kopieren")).clicked() {
+            menu.ctx().copy_text(text.to_string());
+            menu.close();
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -2836,6 +2881,8 @@ pub fn reveal_for<R>(
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
     let id = ui.make_persistent_id(id_salt);
+    // With motion reduced it shows and hides at once.
+    let seconds = if versekit_core::motion::reduced() { 0.0 } else { seconds };
     let shown = ui.ctx().animate_bool_with_time(id, open, seconds);
     if shown <= 0.0 {
         return None;
@@ -3043,9 +3090,11 @@ pub fn rounded_corner_marks(rect: Rect, radius: f32) -> [Vec<Pos2>; 2] {
 pub mod drawn_cards {
     use std::cell::{Cell, RefCell};
 
+    /// A card noted: place, clipping area, whether it floats above the page, and the frame and the pass that drew it.
+    type Noted = (egui::Rect, egui::Rect, bool, (u64, u64));
+
     thread_local! {
-        /// Place, clipping area and whether the card floats above the page.
-        static CARDS: RefCell<Vec<(egui::Rect, egui::Rect, bool)>> = const { RefCell::new(Vec::new()) };
+        static CARDS: RefCell<Vec<Noted>> = const { RefCell::new(Vec::new()) };
         /// The places of the search lines drawn.
         static SEARCHES: RefCell<Vec<egui::Rect>> = const { RefCell::new(Vec::new()) };
         /// The places of the list frames drawn.
@@ -3058,6 +3107,8 @@ pub mod drawn_cards {
         static ROWS: RefCell<Vec<egui::Rect>> = const { RefCell::new(Vec::new()) };
         /// The picture areas drawn.
         static PICTURES: RefCell<Vec<egui::Rect>> = const { RefCell::new(Vec::new()) };
+        /// The boards of tiles drawn that the user fills by dragging and resizing tiles.
+        static BOARDS: RefCell<Vec<egui::Rect>> = const { RefCell::new(Vec::new()) };
         /// The settings rows without a control drawn.
         static BARE_ROWS: RefCell<Vec<egui::Rect>> = const { RefCell::new(Vec::new()) };
         /// The pieces of choices drawn: the choice they belong to, and whether the piece stands out as chosen.
@@ -3102,6 +3153,19 @@ pub mod drawn_cards {
         PICTURES.with(|pictures| std::mem::take(&mut *pictures.borrow_mut()))
     }
 
+    /// A board of tiles the user fills by dragging tiles into it and resizing them: its free room is room for more
+    /// tiles, so the card around it may stand partly empty.
+    pub(crate) fn note_board(rect: egui::Rect) {
+        if ON.with(Cell::get) {
+            BOARDS.with(|boards| boards.borrow_mut().push(rect));
+        }
+    }
+
+    /// The boards of tiles drawn since the last call.
+    pub fn take_boards() -> Vec<egui::Rect> {
+        BOARDS.with(|boards| std::mem::take(&mut *boards.borrow_mut()))
+    }
+
     pub(crate) fn note_hint(rect: egui::Rect) {
         if ON.with(Cell::get) {
             HINTS.with(|hints| hints.borrow_mut().push(rect));
@@ -3126,9 +3190,10 @@ pub mod drawn_cards {
         CHOICES.with(|choices| std::mem::take(&mut *choices.borrow_mut()))
     }
 
-    pub(super) fn note(rect: egui::Rect, clip: egui::Rect, floating: bool) {
+    /// A card drawn at `rect` into `clip`; `pass` is the number of the frame and of the pass of egui that drew it.
+    pub(super) fn note(rect: egui::Rect, clip: egui::Rect, floating: bool, pass: (u64, u64)) {
         if ON.with(Cell::get) {
-            CARDS.with(|cards| cards.borrow_mut().push((rect, clip, floating)));
+            CARDS.with(|cards| cards.borrow_mut().push((rect, clip, floating, pass)));
         }
     }
 
@@ -3177,6 +3242,7 @@ pub mod drawn_cards {
             take_choices();
             take_rows();
             take_pictures();
+            take_boards();
             take_bare_rows();
         }
     }
@@ -3193,14 +3259,15 @@ pub mod drawn_cards {
     }
 
     /// The cards drawn since the last call: those of the page as [`take_clipped`] gives them, and the places of
-    /// the cards that float above it.
+    /// the cards that float above it. Of each frame only the cards of its last pass: a frame that egui draws again
+    /// throws the passes before away, and what they drew is never seen.
     pub fn take_split() -> (Vec<(egui::Rect, egui::Rect)>, Vec<egui::Rect>) {
-        let (floating, page): (Vec<_>, Vec<_>) = CARDS
-            .with(|cards| std::mem::take(&mut *cards.borrow_mut()))
-            .into_iter()
-            .partition(|(.., floating)| *floating);
+        let cards = CARDS.with(|cards| std::mem::take(&mut *cards.borrow_mut()));
+        let last_of = |frame: u64| cards.iter().filter(|(.., (f, _))| *f == frame).map(|(.., (_, p))| *p).max();
+        let shown: Vec<_> = cards.iter().filter(|(.., (frame, pass))| last_of(*frame) == Some(*pass)).copied().collect();
+        let (floating, page): (Vec<_>, Vec<_>) = shown.into_iter().partition(|(_, _, floating, _)| *floating);
         (
-            page.into_iter().map(|(rect, clip, _)| (rect, clip)).collect(),
+            page.into_iter().map(|(rect, clip, ..)| (rect, clip)).collect(),
             floating.into_iter().map(|(rect, ..)| rect).collect(),
         )
     }
@@ -3288,7 +3355,7 @@ pub fn card<R>(ui: &mut Ui, scheme: &Scheme, add_contents: impl FnOnce(&mut Ui) 
         row_cards::end_card(added);
     }
     let rect = shown.response.rect;
-    drawn_cards::note(rect, ui.clip_rect(), ui.layer_id().order != egui::Order::Background);
+    drawn_cards::note(rect, ui.clip_rect(), ui.layer_id().order != egui::Order::Background, (ui.ctx().cumulative_frame_nr(), ui.ctx().cumulative_pass_nr()));
     paint_corner_marks(ui, scheme, rect, radius);
     shown
 }
@@ -3395,9 +3462,13 @@ pub fn status_box(ui: &mut Ui, scheme: &Scheme, tone: Color, icon: &str, head: &
                     ui.add(image);
                 }
                 ui.vertical(|ui| {
-                    ui.add(fit(egui::Label::new(RichText::new(head).strong())));
+                    // Both lines go on the clipboard together, from either of them.
+                    let whole = if line.is_empty() { head.to_string() } else { format!("{head}\n{line}") };
+                    let said = ui.add(fit(egui::Label::new(RichText::new(head).strong())));
+                    copy_menu(&said, &whole);
                     if !line.is_empty() {
-                        ui.add(fit(egui::Label::new(RichText::new(line).small().color(color(scheme.sub)))));
+                        let said = ui.add(fit(egui::Label::new(RichText::new(line).small().color(color(scheme.sub)))));
+                        copy_menu(&said, &whole);
                     }
                 });
             });

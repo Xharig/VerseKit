@@ -8,7 +8,7 @@ Geprüft wird, ohne YAML-Bibliothek (nur die Schreibweise dieser Datei), im Job 
 1. ein Schritt baut das ZIP mit `tools/streamdeck_profile_zip.py` an seinen festen Ort, vor den Prüfsummen;
 2. `SHA256SUMS.txt` bekommt eine Zeile für das ZIP (bloßer Dateiname) und die Zeilenzahl-Probe zählt alle Anhänge;
 3. das ZIP steht in der Herkunft (`subject-path`), in den Anhängen (`files:`) und in der Liste beim Nachprüfen
-   (`files="…"`), jeweils neben Setup, AppImage und `SHA256SUMS.txt`.
+   (`files="…"`), jeweils neben Setup, `VerseKit.tpp` (mit eigener Prüfsumme), AppImage und `SHA256SUMS.txt`.
 """
 import re
 import sys
@@ -19,7 +19,8 @@ RELEASE = WURZEL / '.github' / 'workflows' / 'release.yml'
 ZIP = 'VerseKit-StreamDeck-Profile.zip'
 ORT = 'profile-zip/' + ZIP
 SKRIPT = 'tools/streamdeck_profile_zip.py'
-ANHAENGE = ('dateien/windows/VerseKit-Setup.exe', 'dateien/linux/VerseKit-x86_64.AppImage', ORT, 'SHA256SUMS.txt')
+TPP = 'dateien/windows/VerseKit.tpp'
+ANHAENGE = ('dateien/windows/VerseKit-Setup.exe', TPP, 'dateien/linux/VerseKit-x86_64.AppImage', ORT, 'SHA256SUMS.txt')
 
 
 def job_release(text):
@@ -50,6 +51,8 @@ def pruefe(text):
         s = summen.group(1)
         if not re.search(r'\(\s*cd profile-zip && sha256sum ' + re.escape(ZIP) + r'\s*\)\s*>>\s*SHA256SUMS\.txt', s):
             funde.append(f'SHA256SUMS.txt bekommt keine Zeile für {ZIP}')
+        if not re.search(r'\(\s*cd dateien/windows && sha256sum VerseKit\.tpp\s*\)\s*>>\s*SHA256SUMS\.txt', s):
+            funde.append('SHA256SUMS.txt bekommt keine Zeile für VerseKit.tpp')
         zahl = re.search(r'wc -l < SHA256SUMS\.txt\)"\s*=\s*"(\d+)"', s)
         zeilen = len(re.findall(r'sha256sum [^)]+\)\s*>>?\s*SHA256SUMS\.txt', s))
         if not zahl or int(zahl.group(1)) != zeilen:
@@ -77,7 +80,9 @@ def selbsttest(text):
         'ZIP-Schritt fehlt': (f'        run: python3 {SKRIPT} {ORT}\n', ''),
         'ZIP an anderem Ort': (f'run: python3 {SKRIPT} {ORT}', f'run: python3 {SKRIPT} dist/{ZIP}'),
         'keine Prüfsumme des ZIPs': (f'          ( cd profile-zip && sha256sum {ZIP} ) >> SHA256SUMS.txt\n', ''),
-        'Zeilenzahl alt': ('test "$(wc -l < SHA256SUMS.txt)" = "3"', 'test "$(wc -l < SHA256SUMS.txt)" = "2"'),
+        'Zeilenzahl alt': ('test "$(wc -l < SHA256SUMS.txt)" = "4"', 'test "$(wc -l < SHA256SUMS.txt)" = "3"'),
+        'keine Prüfsumme der .tpp': ('          ( cd dateien/windows && sha256sum VerseKit.tpp ) >> SHA256SUMS.txt\n', ''),
+        '.tpp nicht nachgeprüft': (f' {TPP} dateien/linux', ' dateien/linux'),
         'ZIP nicht in der Herkunft': (f'            {ORT}\n            SHA256SUMS.txt\n\n      - name: Build provenance failed',
                                       '            SHA256SUMS.txt\n\n      - name: Build provenance failed'),
         'ZIP nicht angehängt': (f'            {ORT}\n            SHA256SUMS.txt\n\n      # Every attachment',

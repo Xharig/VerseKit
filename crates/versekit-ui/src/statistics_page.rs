@@ -40,12 +40,16 @@ use versekit_core::stats_report::{
     self as report, AccountTimes, End, Evaluation, Missions, Names, Quantum, ReportNames, Session, Ships, Stability, Summary,
     WeaponSlot,
 };
+use versekit_core::finance::Window;
+use versekit_core::stats_period::{self, Span};
 use versekit_core::theme::{Color, Scheme};
 use versekit_core::{play_stats, playtime, shard, writeguard};
 
 use crate::layout::{self, GAP};
 use crate::widgets::{self, ButtonKind, RankTone};
 use crate::{color, file_dialog};
+
+mod period;
 
 /// Narrowest a tile gets before the tiles stack.
 pub(crate) const TILE_MIN: f32 = 170.0;
@@ -55,6 +59,14 @@ const REFRESH_SECONDS: f64 = 300.0;
 const NONE: &str = "-";
 /// Every how many hours the heat map has a number.
 const HOUR_STEP: usize = 3;
+
+/// The three figures of [`report::Summary::hazards`], in its order: (title, line below, name of the switch, key of
+/// the setting).
+const HAZARDS: [(&str, &str, &str, &str); 3] = [
+    ("s_sx_erstickt", "s_sx_erstickt_u", "s_sx_erstickt_zeigen", "statistik_erstickt"),
+    ("s_sx_druckverlust", "s_sx_druckverlust_u", "s_sx_druckverlust_zeigen", "statistik_druckverlust"),
+    ("s_sx_kollisionen", "s_sx_kollisionen_u", "s_sx_kollisionen_zeigen", "statistik_kollisionen"),
+];
 
 /// The five pages, in the order of the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +127,12 @@ pub struct Report {
     spans: Vec<(i64, i64)>,
     running: Option<(i64, i64)>,
     own: OwnHandles,
+    /// The contract log and the remembered logs, to count a period.
+    log: Vec<versekit_core::jsonio::Map>,
+    remembered: Vec<versekit_core::logsource::Identity>,
+    /// Counted for a period, not for everything; the entries of the contract log without a date are left out then.
+    scoped: bool,
+    undated: usize,
 }
 
 impl Report {
@@ -140,7 +158,8 @@ impl Report {
         Report {
             accounts,
             evaluation: report::evaluation(paths, last_run),
-            names: report::report_names(paths, &ships, &summary, &quantum),
+            // The names of every ship, item and place, so that a period finds its own.
+            names: all_names(paths, &sessions),
             missions: report::missions(&sessions, &log, own),
             stability,
             summary,
@@ -150,7 +169,56 @@ impl Report {
             spans,
             running,
             own: own.clone(),
+            log,
+            remembered,
+            scoped: false,
+            undated: 0,
         }
+    }
+
+    /// The report counted for what lies in `window`.
+    fn within(&self, window: Window, own_handle: Option<&str>) -> Report {
+        let sessions = stats_period::sessions_in(&self.sessions, window);
+        let (spans, running) = stats_period::own_spans_in(&self.sessions, &self.spans, self.running, &self.own, window);
+        // The play time per account counts every account: each cut period keeps the account of its session.
+        let cut = |(from, to): (i64, i64)| (from.max(window.from), to.min(window.to));
+        let (mut kept, mut named) = (Vec::new(), Vec::new());
+        for &span in &self.spans {
+            let (from, to) = cut(span);
+            if to > from {
+                kept.push((from, to));
+                named.extend(self.sessions.iter().find(|s| s.from == span.0).map(|s| Session { from, ..s.clone() }));
+            }
+        }
+        let still = self.running.map(cut).filter(|(from, to)| to > from);
+        let (log, undated) = stats_period::log_in(&self.log, window);
+        Report {
+            accounts: report::account_times(&named, &kept, still, &self.remembered, own_handle),
+            summary: report::summary(&sessions, &spans, running, &self.own),
+            ships: report::ships(&sessions, &self.own),
+            missions: report::missions(&sessions, &log, &self.own),
+            quantum: report::quantum(&sessions, &self.own),
+            stability: report::stability(&sessions, &self.own),
+            evaluation: self.evaluation.clone(),
+            names: self.names.clone(),
+            running: self.running,
+            scoped: true,
+            undated,
+            ..Report::default()
+        }
+    }
+
+    /// The made-up figures of a period of the sample page: a part of the whole.
+    fn part(&self, divisor: i64) -> Report {
+        let mut part = self.clone();
+        let s = &mut part.summary;
+        for n in [&mut s.playtime, &mut s.sessions, &mut s.contracts, &mut s.failed, &mut s.jumps, &mut s.deaths, &mut s.lost] {
+            *n /= divisor;
+        }
+        s.injuries = s.injuries.map(|n| n / divisor);
+        s.hazards = s.hazards.map(|n| n / divisor);
+        part.scoped = true;
+        part
     }
 
     /// Made-up numbers for the sample page: nothing of the user's.
@@ -182,6 +250,7 @@ impl Report {
                 deaths: 17,
                 last_death: Some(1_792_300_000),
                 injuries: [23, 8, 2],
+                hazards: [5, 3, 2],
                 lost: 6,
                 most_lost: Some("AEGS_Gladius".to_string()),
                 recorded: 40,
@@ -268,6 +337,7 @@ pub(crate) fn completed_contracts(
                 reward,
                 taken: report::log_seconds(&m.when).unwrap_or(0),
                 cost: rewards.cost_of_title(&m.name),
+                shared: m.shared,
             })
         })
         .collect()
@@ -357,6 +427,19 @@ pub struct StatsState {
     notice: Option<String>,
     /// The button of the balance asked for the page "Finanzen"; taken by the window.
     finance_jump: bool,
+    /// Which of the [`HAZARDS`] the overview shows.
+    hazards_shown: [bool; 3],
+    /// The period the pages show.
+    choice: period::Choice,
+    /// The reports of the period and of the one before, with what they were counted from.
+    counted: Option<Counted>,
+}
+
+/// What a period was counted from (the report and the window) and what came out: the period and the one before.
+struct Counted {
+    from: (Arc<Report>, Window),
+    now: Arc<Report>,
+    before: Arc<Report>,
 }
 
 impl StatsState {
@@ -378,6 +461,9 @@ impl StatsState {
             dialog_html: false,
             notice: None,
             finance_jump: false,
+            hazards_shown: [true; 3],
+            choice: period::Choice::default(),
+            counted: None,
         }
     }
 
@@ -388,6 +474,8 @@ impl StatsState {
             host: Some(paths.host.clone()),
             report: None,
             flight: crate::flugbuch_page::FlightState::of(paths),
+            hazards_shown: HAZARDS.map(|(_, _, _, key)| paths.setting_bool(key, true)),
+            choice: period::Choice::of(paths),
             ..StatsState::sample()
         }
     }
@@ -395,6 +483,27 @@ impl StatsState {
     /// Is this made-up?
     pub fn is_sample(&self) -> bool {
         self.host.is_none()
+    }
+
+    /// The report of the period chosen and the figures of the one before; `None` while the own period lacks a day.
+    fn shown(&mut self, report: &Arc<Report>, now: i64) -> Option<(Arc<Report>, Option<Arc<Report>>)> {
+        if self.choice.span == Span::All {
+            return Some((Arc::clone(report), None));
+        }
+        let (window, before) = self.choice.windows(now)?;
+        if self.is_sample() {
+            return Some((Arc::new(report.part(4)), Some(Arc::new(report.part(5)))));
+        }
+        let fresh = self.counted.as_ref().is_some_and(|c| Arc::ptr_eq(&c.from.0, report) && c.from.1 == window);
+        if !fresh {
+            let own = self.own.as_deref();
+            self.counted = Some(Counted {
+                from: (Arc::clone(report), window),
+                now: Arc::new(report.within(window, own)),
+                before: Arc::new(report.within(before, own)),
+            });
+        }
+        self.counted.as_ref().map(|c| (Arc::clone(&c.now), Some(Arc::clone(&c.before))))
     }
 
     /// Takes the report of a finished run, if there is one.
@@ -481,7 +590,7 @@ impl StatsState {
         let paths = Paths::new(host.clone());
         let start = versekit_core::export::FileExports {
             paths: &paths,
-            version: env!("CARGO_PKG_VERSION"),
+            version: versekit_core::edition::VERSION,
             clock: versekit_core::export::now_unix,
         }
         .folder();
@@ -540,7 +649,7 @@ impl StatsState {
             &report.spans,
             report.running,
             &report.own,
-            env!("CARGO_PKG_VERSION"),
+            versekit_core::edition::VERSION,
             versekit_core::export::now_unix(),
         ))
     }
@@ -636,6 +745,11 @@ fn run(request: &Request, shared: &Mutex<Shared>, ctx: &egui::Context) {
     } else {
         play_stats::catch_up(&source, &files, &clock)
     };
+    // The contracts of the report come from the saved mission log, which only the page of the mission log brought up
+    // to date until now.
+    if let Err(e) = versekit_core::mission_scan::MissionScan::new(&source).catch_up_log() {
+        versekit_core::errors::record("statistik.auftragslog_nachlese", &e);
+    }
     let ran = now_seconds();
     publish(Report::build(&paths, own.as_deref(), Some(ran)), &own, Some(added), Some(ran), true);
 }
@@ -686,16 +800,23 @@ pub(crate) struct Tile {
     below: String,
     /// Further small lines under `below`, each with its hover (empty: none).
     lines: Vec<(String, String)>,
+    /// The change against the period before, between the number and the line below.
+    change: Option<period::Change>,
 }
 
 pub(crate) fn tile(title: impl Into<String>, value: impl Into<String>, below: impl Into<String>) -> Tile {
-    Tile { title: title.into(), value: value.into(), below: below.into(), lines: Vec::new() }
+    Tile { title: title.into(), value: value.into(), below: below.into(), lines: Vec::new(), change: None }
 }
 
 impl Tile {
     /// The tile with these lines under it: (text, hover).
     fn with_lines(mut self, lines: Vec<(String, String)>) -> Tile {
         self.lines = lines;
+        self
+    }
+
+    fn with_change(mut self, change: Option<period::Change>) -> Tile {
+        self.change = change;
         self
     }
 }
@@ -719,6 +840,9 @@ pub(crate) fn tiles(ui: &mut Ui, scheme: &Scheme, items: &[Tile], columns: usize
                     )
                     .wrap(),
                 );
+                if let Some(change) = &item.change {
+                    period::change_line(ui, scheme, change);
+                }
                 if !item.below.is_empty() {
                     small(ui, scheme, &item.below);
                 }
@@ -758,9 +882,16 @@ pub(crate) fn section(ui: &mut Ui, scheme: &Scheme, title: &str, right: &str) {
 
 /// A ranking: the bar behind each line, measured at the largest entry, not
 /// at the sum, or ten similar entries would all have tiny bars.
-fn ranking(ui: &mut Ui, scheme: &Scheme, rows: &[(String, i64)], tone: RankTone, unit: &dyn Fn(i64) -> String) {
+fn ranking(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    rows: &[(String, i64)],
+    tone: RankTone,
+    unit: &dyn Fn(i64) -> String,
+    scoped: bool,
+) {
     if rows.is_empty() {
-        small(ui, scheme, &t("s_sx_nichts"));
+        small(ui, scheme, &t(nothing_key(scoped)));
         return;
     }
     let largest = rows.iter().map(|(_, n)| *n).max().unwrap_or(0).max(1);
@@ -915,9 +1046,31 @@ pub(crate) fn notes(ui: &mut Ui, scheme: &Scheme, key: &str) {
     ui.add_space(GAP);
 }
 
+/// What says that there is nothing: in a period there is nothing to evaluate.
+fn nothing_key(scoped: bool) -> &'static str {
+    if scoped { "s_zr_nichts" } else { "s_sx_nichts" }
+}
+
 /// A page with nothing recorded says so once, with the way to get something.
-fn nothing_yet(ui: &mut Ui, scheme: &Scheme, icon: &str) {
-    widgets::empty_state(ui, scheme, icon, &t("s_sx_nichts"));
+fn nothing_yet(ui: &mut Ui, scheme: &Scheme, icon: &str, scoped: bool) {
+    widgets::empty_state(ui, scheme, icon, &t(nothing_key(scoped)));
+}
+
+/// The names of every ship, item and place of the sessions.
+fn all_names(paths: &Paths, sessions: &[Session]) -> ReportNames {
+    let pairs = |names: Vec<&String>| names.into_iter().map(|n| (n.clone(), 1)).collect::<Vec<_>>();
+    let ships = Ships {
+        used: pairs(sessions.iter().flat_map(|s| &s.ships).collect()),
+        lost: pairs(sessions.iter().flat_map(|s| &s.lost).collect()),
+        weapons: vec![WeaponSlot {
+            slot: "hand",
+            top: pairs(sessions.iter().flat_map(|s| s.weapons.iter().flat_map(|(_, w)| w.iter().map(|(n, _)| n))).collect()),
+            total: 0,
+        }],
+        ..Ships::default()
+    };
+    let quantum = Quantum { targets: pairs(sessions.iter().flat_map(|s| s.targets.iter().map(|(n, _)| n)).collect()), ..Quantum::default() };
+    report::report_names(paths, &ships, &Summary::default(), &quantum)
 }
 
 fn day(lang: Lang, seconds: i64) -> String {
@@ -935,7 +1088,12 @@ pub(crate) fn moment(lang: Lang, seconds: i64) -> String {
 /// Draws a page. Returns what it wants said in the corner of the window.
 pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState, page: Page) -> Option<String> {
     // The flight log reads no log of the evaluation: its own state loads its own files.
+    let clock = now_seconds() as i64;
+    // The windows move by the minute, so that a period is not counted anew with every frame.
+    let clock = clock - clock.rem_euclid(60) + 59;
     if page == Page::Flight {
+        period::bar(ui, scheme, &mut state.choice, state.host.as_ref(), clock, None);
+        state.flight.window = state.choice.windows(clock).map(|(window, _)| window);
         return crate::flugbuch_page::show(ui, scheme, &mut state.flight);
     }
     state.poll();
@@ -962,8 +1120,12 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState, page: Page) ->
         widgets::loading(ui, scheme, &t("s_sa_laedt"));
         return state.take_notice();
     };
+    period::bar(ui, scheme, &mut state.choice, state.host.as_ref(), clock, report.summary.since);
+    let Some((shown, before)) = state.shown(&report, clock) else { return state.take_notice() };
+    let recorded = report.summary.playtime > 0;
+    let report = shown;
     match page {
-        Page::Overview => overview(ui, scheme, state, &report, lang),
+        Page::Overview => overview(ui, scheme, state, &report, before.as_deref().map(|r| &r.summary), recorded, lang),
         Page::Ships => ships(ui, scheme, &report),
         Page::Missions => missions(ui, scheme, &report, lang),
         Page::Quantum => quantum(ui, scheme, &report),
@@ -1066,7 +1228,15 @@ fn play_tile(accounts: &AccountTimes, own: i64, since: String) -> Tile {
 /// The overview: the state of the evaluation and the figures of the play time as figures of one width, the
 /// heat map, then the buttons that read the logs. With no session recorded yet the figures give way to a line
 /// that says so; the state of the evaluation and the buttons stay.
-fn overview(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState, report: &Report, lang: Lang) {
+fn overview(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &mut StatsState,
+    report: &Report,
+    before: Option<&Summary>,
+    recorded: bool,
+    lang: Lang,
+) {
     let data = &report.summary;
     let info = &report.evaluation;
     let size = if info.size > 0 {
@@ -1081,7 +1251,8 @@ fn overview(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState, report: &Repor
         tile(t("s_sa_dateien"), count(info.files as i64), ""),
         tile(t("s_sa_groesse"), size, ""),
     ];
-    let recorded = data.playtime > 0;
+    // The change of a figure, none for "all".
+    let against = |now: i64, then: fn(&Summary) -> i64| before.map(|b| period::change(now, then(b), count));
     if recorded {
         let names = &report.names.things;
         let since = data.since.map_or_else(String::new, |at| tf("s_sx_seit", &[("0", Arg::from(day(lang, at)))]));
@@ -1093,7 +1264,8 @@ fn overview(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState, report: &Repor
             tf("s_sx_meist_verloren", &[("0", Arg::from(report::display_name(class, true, names)))])
         });
         cards.extend([
-            play_tile(&report.accounts, data.playtime, since),
+            play_tile(&report.accounts, data.playtime, since)
+                .with_change(before.map(|b| period::change(data.playtime, b.playtime, playtime::as_text))),
             tile(
                 t("s_sx_sitzungen"),
                 count(data.sessions),
@@ -1104,26 +1276,34 @@ fn overview(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState, report: &Repor
                         ("1", Arg::from(playtime::as_text(data.longest))),
                     ],
                 ),
-            ),
-            tile(t("s_sx_auftraege"), count(data.contracts), tf("s_sx_fehl", &[("0", Arg::from(count(data.failed)))])),
-            tile(t("s_sx_spruenge"), count(data.jumps), tf("s_sx_je", &[("0", Arg::from(count(per_session)))])),
-            tile(t("s_sx_tode"), count(data.deaths), last_death),
-            tile(t("s_sx_verloren"), count(data.lost), most_lost),
+            )
+            .with_change(against(data.sessions, |b| b.sessions)),
+            tile(t("s_sx_auftraege"), count(data.contracts), tf("s_sx_fehl", &[("0", Arg::from(count(data.failed)))]))
+                .with_change(against(data.contracts, |b| b.contracts)),
+            tile(t("s_sx_spruenge"), count(data.jumps), tf("s_sx_je", &[("0", Arg::from(count(per_session)))]))
+                .with_change(against(data.jumps, |b| b.jumps)),
+            tile(t("s_sx_tode"), count(data.deaths), last_death).with_change(against(data.deaths, |b| b.deaths)),
+            tile(t("s_sx_verloren"), count(data.lost), most_lost).with_change(against(data.lost, |b| b.lost)),
         ]);
     }
     // Ten figures stand five and five or two and two; never a row that is half empty.
     let wide = cards.len() > 4 && ui.available_width() >= 5.0 * TILE_MIN + 4.0 * GAP;
     tiles(ui, scheme, &cards, if wide { 5 } else { 2 });
     // The injuries under the figures, once the log told of one: light, moderate, severe.
-    if recorded && data.injuries.iter().any(|n| *n > 0) {
+    if recorded && (before.is_some() || data.injuries.iter().any(|n| *n > 0)) {
         let [light, moderate, severe] = data.injuries.map(count);
         let line = tf(
             "s_sx_verletzungen",
             &[("0", Arg::from(light)), ("1", Arg::from(moderate)), ("2", Arg::from(severe))],
         );
         small(ui, scheme, &line);
+        if let Some(b) = before {
+            let change = period::change(data.injuries.iter().sum(), b.injuries.iter().sum(), count);
+            period::change_line(ui, scheme, &change);
+        }
     }
     if recorded {
+        hazards(ui, scheme, state, data.hazards, before.map(|b| b.hazards));
         let title = t("s_sx_wann");
         section(ui, scheme, &title, "");
         let days = t("s_sx_tage");
@@ -1155,6 +1335,33 @@ fn overview(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState, report: &Repor
     notes(ui, scheme, "s_sx_hinweis");
 }
 
+/// Suffocation, pressure loss and fatal collisions: the figures switched on side by side, then the folded switches,
+/// one per figure.
+fn hazards(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState, counts: [i64; 3], before: Option<[i64; 3]>) {
+    section(ui, scheme, &t("s_sx_gefahren"), "");
+    let shown: Vec<Tile> = HAZARDS
+        .iter()
+        .zip(counts)
+        .enumerate()
+        .filter(|(i, _)| state.hazards_shown[*i])
+        .map(|(i, ((title, below, _, _), n))| {
+            tile(t(title), count(n), t(below)).with_change(before.map(|b| period::change(n, b[i], count)))
+        })
+        .collect();
+    if !shown.is_empty() {
+        tiles(ui, scheme, &shown, shown.len());
+    }
+    widgets::collapsing(&t("s_sx_angezeigt")).default_open(false).show(ui, |ui| {
+        for ((_, _, name, key), on) in HAZARDS.iter().zip(&mut state.hazards_shown) {
+            if widgets::switch_row(ui, scheme, &t(name), on).changed()
+                && let Some(host) = &state.host
+            {
+                Paths::new(host.clone()).set_setting(key, versekit_core::jsonio::Value::Bool(*on));
+            }
+        }
+    });
+}
+
 /// A sum of money with its sign: a plus before a gain.
 pub(crate) fn signed_money(lang: Lang, value: f64) -> String {
     let text = formats::money(lang, value);
@@ -1176,7 +1383,7 @@ fn money_moved(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState) {
 fn ships(ui: &mut Ui, scheme: &Scheme, report: &Report) {
     let data = &report.ships;
     if data.used.is_empty() && data.lost.is_empty() && data.weapons.iter().all(|w| w.top.is_empty()) {
-        return nothing_yet(ui, scheme, "plane-takeoff");
+        return nothing_yet(ui, scheme, "plane-takeoff", report.scoped);
     }
     let names = &report.names.things;
     let vehicle = |class: &str| report::display_name(class, true, names);
@@ -1195,16 +1402,17 @@ fn ships(ui: &mut Ui, scheme: &Scheme, report: &Report) {
     }
     let named = |list: &[(String, i64)]| -> Vec<(String, i64)> { list.iter().map(|(c, n)| (vehicle(c), *n)).collect() };
     section(ui, scheme, &t("s_ss_genutzt"), "");
-    ranking(ui, scheme, &named(&data.used), RankTone::Accent, &times);
+    ranking(ui, scheme, &named(&data.used), RankTone::Accent, &times, report.scoped);
     section(ui, scheme, &t("s_ss_verloren"), &count(data.lost_total));
-    ranking(ui, scheme, &named(&data.lost), RankTone::Red, &times);
+    ranking(ui, scheme, &named(&data.lost), RankTone::Red, &times, report.scoped);
     for (slot, key) in [("ruecken", "s_ss_ruecken"), ("seite", "s_ss_seite"), ("hand", "s_ss_hand")] {
         let found = data.weapons.iter().find(|w| w.slot == slot);
         let (top, total) = found.map_or((&[][..], 0), |w| (w.top.as_slice(), w.total));
         section(ui, scheme, &t(key), "");
         let rows: Vec<(String, i64)> =
             top.iter().map(|(class, n)| (report::display_name(class, false, names), *n)).collect();
-        ranking(ui, scheme, &rows, RankTone::Gold, &|n| format!("{} %", count(report::percent(n, total))));
+        let share = |n| format!("{} %", count(report::percent(n, total)));
+        ranking(ui, scheme, &rows, RankTone::Gold, &share, report.scoped);
     }
     notes(ui, scheme, "s_ss_hinweis");
 }
@@ -1212,8 +1420,8 @@ fn ships(ui: &mut Ui, scheme: &Scheme, report: &Report) {
 fn missions(ui: &mut Ui, scheme: &Scheme, report: &Report, lang: Lang) {
     let data = &report.missions;
     let ended = data.completed + data.failed + data.abandoned;
-    if ended == 0 && data.frequent.is_empty() && data.latest.is_empty() {
-        return nothing_yet(ui, scheme, "crosshair");
+    if ended == 0 && data.frequent.is_empty() && data.latest.is_empty() && report.undated == 0 {
+        return nothing_yet(ui, scheme, "crosshair", report.scoped);
     }
     let quote = |n: i64| tf("s_sm_quote", &[("0", Arg::from(count(report::percent(n, ended))))]);
     tiles(
@@ -1227,10 +1435,10 @@ fn missions(ui: &mut Ui, scheme: &Scheme, report: &Report, lang: Lang) {
         3,
     );
     section(ui, scheme, &t("s_sm_haeufig"), "");
-    ranking(ui, scheme, &data.frequent, RankTone::Accent, &times);
+    ranking(ui, scheme, &data.frequent, RankTone::Accent, &times, report.scoped);
     section(ui, scheme, &t("s_sm_letzte"), "");
     if data.latest.is_empty() {
-        small(ui, scheme, &t("s_sx_nichts"));
+        small(ui, scheme, &t(nothing_key(report.scoped)));
     } else {
         let rows: Vec<Vec<Cell>> = data
             .latest
@@ -1247,6 +1455,14 @@ fn missions(ui: &mut Ui, scheme: &Scheme, report: &Report, lang: Lang) {
             })
             .collect();
         table(ui, "auftraege-letzte", &[t("s_sm_name"), t("s_sx_datum"), t("s_sm_ausgang")], &rows, &[false; 3]);
+    }
+    if report.undated > 0 {
+        let line = if report.undated == 1 {
+            t("s_zr_ohne_datum_1")
+        } else {
+            tf("s_zr_ohne_datum", &[("0", Arg::from(count(report.undated as i64)))])
+        };
+        small(ui, scheme, &line);
     }
     notes(ui, scheme, "s_sm_hinweis");
 }
@@ -1265,7 +1481,7 @@ fn place_label(key: &str, names: &Names) -> String {
 fn quantum(ui: &mut Ui, scheme: &Scheme, report: &Report) {
     let data = &report.quantum;
     if data.jumps == 0 && data.selections == 0 && data.targets.is_empty() && data.starts.is_empty() {
-        return nothing_yet(ui, scheme, "orbit");
+        return nothing_yet(ui, scheme, "orbit", report.scoped);
     }
     tiles(
         ui,
@@ -1284,17 +1500,17 @@ fn quantum(ui: &mut Ui, scheme: &Scheme, report: &Report) {
     section(ui, scheme, &t("s_sq_ziele"), "");
     let targets: Vec<(String, i64)> =
         data.targets.iter().map(|(key, n)| (place_label(key, &report.names.places), *n)).collect();
-    ranking(ui, scheme, &targets, RankTone::Accent, &times);
+    ranking(ui, scheme, &targets, RankTone::Accent, &times, report.scoped);
     // The starting points stand in the log in the game's language: no translation.
     section(ui, scheme, &t("s_sq_starts"), "");
-    ranking(ui, scheme, &data.starts, RankTone::Gold, &times);
+    ranking(ui, scheme, &data.starts, RankTone::Gold, &times, report.scoped);
     notes(ui, scheme, "s_sq_hinweis");
 }
 
 fn stability(ui: &mut Ui, scheme: &Scheme, report: &Report, lang: Lang) {
     let data = &report.stability;
     if data.sessions == 0 {
-        return nothing_yet(ui, scheme, "activity");
+        return nothing_yet(ui, scheme, "activity", report.scoped);
     }
     let share = |n: i64| tf("s_sx_anteil", &[("0", Arg::from(count(report::percent(n, data.sessions))))]);
     tiles(
@@ -1314,10 +1530,10 @@ fn stability(ui: &mut Ui, scheme: &Scheme, report: &Report, lang: Lang) {
         .iter()
         .map(|(reason, n)| (report::reason_key(reason).map_or_else(|| reason.clone(), t), *n))
         .collect();
-    ranking(ui, scheme, &reasons, RankTone::Accent, &count);
+    ranking(ui, scheme, &reasons, RankTone::Accent, &count, report.scoped);
     section(ui, scheme, &t("s_sb_letzte"), "");
     if data.latest.is_empty() {
-        small(ui, scheme, &t("s_sx_nichts"));
+        small(ui, scheme, &t(nothing_key(report.scoped)));
     } else {
         let rows: Vec<Vec<Cell>> = data
             .latest
@@ -2029,6 +2245,263 @@ mod tests {
             assert!(!shown.iter().any(|text| text.starts_with(head)), "{choice:?}: no line without injuries");
         }
         set_thread_language(Choice::De);
+    }
+
+    /// Where the three figures of breath and collisions stand, their keys in the settings and their counts in
+    /// [`with_hazards`].
+    const HAZARDS: [(&str, &str, &str, &str); 3] = [
+        ("Ersticken", "Suffocation", "statistik_erstickt", "5"),
+        ("Druckverlust", "Pressure loss", "statistik_druckverlust", "3"),
+        ("Tödliche Kollisionen", "Fatal collisions", "statistik_kollisionen", "2"),
+    ];
+
+    /// [`fill`] with counts of breath and collisions: two own sessions add up, the stranger's do not count.
+    fn with_hazards(tag: &str) -> (PathBuf, Paths) {
+        let (root, paths) = world(tag);
+        fill(&paths);
+        let file = paths.app_file("statistik.json");
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        for (account, counts) in [
+            ("\"auftraege\": 4,", "\"erstickt\": 4, \"druckverlust\": 3, \"kollisionen\": 1,"),
+            ("\"auftraege\": 3,", "\"erstickt\": 1, \"kollisionen\": 1,"),
+            ("\"auftraege\": 50,", "\"erstickt\": 70, \"druckverlust\": 80, \"kollisionen\": 90,"),
+        ] {
+            assert!(text.contains(account), "{account}");
+            text = text.replacen(account, &format!("{counts} {account}"), 1);
+        }
+        std::fs::write(&file, text).unwrap();
+        (root, paths)
+    }
+
+    fn read_state(paths: &Paths) -> StatsState {
+        let mut state = StatsState::of(paths);
+        draw(&mut state, Page::Overview, 900.0);
+        state.wait();
+        state
+    }
+
+    fn overview_harness(state: StatsState) -> egui_kittest::Harness<'static, StatsState> {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 2400.0))
+            .with_context_setup(crate::install)
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .build_ui_state(
+                |ui, state: &mut StatsState| {
+                    show(ui, theme::by_id("original").unwrap(), state, Page::Overview);
+                },
+                state,
+            );
+        harness.run_steps(3);
+        harness.state_mut().wait();
+        harness.run_steps(3);
+        harness
+    }
+
+    #[test]
+    fn the_overview_shows_suffocation_pressure_loss_and_fatal_collisions_of_the_own_account() {
+        use egui_kittest::kittest::Queryable;
+        for (n, choice) in [Choice::De, Choice::En].into_iter().enumerate() {
+            set_thread_language(choice);
+            let (root, paths) = with_hazards(&format!("gefahren-{n}"));
+            let mut state = read_state(&paths);
+            let (shown, _) = draw(&mut state, Page::Overview, 900.0);
+            for (de, en, _, value) in HAZARDS {
+                let title = if n == 0 { de } else { en };
+                let at = shown.iter().position(|text| text == title).unwrap_or_else(|| panic!("{title}: {shown:?}"));
+                assert_eq!(shown[at + 1], value, "{title}");
+            }
+            let harness = overview_harness(state);
+            for (de, en, _, _) in HAZARDS {
+                assert!(harness.query_by_label(if n == 0 { de } else { en }).is_some(), "{de}");
+            }
+            let _ = std::fs::remove_dir_all(root);
+        }
+        set_thread_language(Choice::Auto);
+    }
+
+    #[test]
+    fn without_any_of_them_the_three_figures_stand_as_zero() {
+        set_thread_language(Choice::De);
+        let (root, _, mut state) = real("gefahren-null");
+        let (shown, _) = draw(&mut state, Page::Overview, 900.0);
+        for (title, _, _, _) in HAZARDS {
+            let at = shown.iter().position(|text| text == title).unwrap_or_else(|| panic!("{title}: {shown:?}"));
+            assert_eq!(shown[at + 1], "0", "{title}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn each_of_the_three_figures_can_be_switched_off_and_stays_off() {
+        use egui_kittest::kittest::Queryable;
+        set_thread_language(Choice::De);
+        for (n, (title, _, key, _)) in HAZARDS.into_iter().enumerate() {
+            let (root, paths) = with_hazards(&format!("gefahren-aus-{n}"));
+            let mut harness = overview_harness(read_state(&paths));
+            harness.get_by_label("Angezeigte Zahlen").click();
+            harness.run_steps(20);
+            // The name stands as a text and names the switch: the switch is meant.
+            harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, &format!("{title} zeigen")).click();
+            harness.run_steps(3);
+            assert!(!paths.setting_bool(key, true), "{key} is saved");
+            let (shown, _) = draw(&mut read_state(&paths), Page::Overview, 900.0);
+            for (other, _, _, _) in HAZARDS {
+                assert_eq!(shown.iter().any(|text| text == other), other != title, "{title} off, {other}: {shown:?}");
+            }
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// Three own sessions 2, 40 and 400 days ago with 2, 5 and 7 contracts, and a contract log with one entry
+    /// without a date.
+    fn aged(tag: &str) -> (PathBuf, Paths) {
+        let (root, paths) = world(tag);
+        write(&paths, "einstellungen.json", r#"{"eigener_account": "Xharig"}"#);
+        let now = now_seconds() as i64;
+        let (mut sessions, mut spans) = (Vec::new(), Vec::new());
+        for (days, contracts) in [(2, 2), (40, 5), (400, 7)] {
+            let from = now - days * 86_400;
+            sessions.push(format!(
+                r#""{from}": {{"von": {from}, "bis": {}, "sauber": true, "account": "Xharig", "auftraege": {contracts}, "spruenge": 1}}"#,
+                from + 3600
+            ));
+            spans.push(format!(r#"{{"von": {from}, "bis": {}}}"#, from + 3600));
+        }
+        write(
+            &paths,
+            "statistik.json",
+            &format!(
+                r#"{{"format": {}, "gelesen": {{}}, "sitzungen": {{{}}}}}"#,
+                versekit_core::play_stats::FORMAT,
+                sessions.join(",")
+            ),
+        );
+        write(&paths, "spielzeit.json", &format!(r#"{{"format": 1, "sitzungen": [{}], "gelesen": {{}}}}"#, spans.join(",")));
+        write(
+            &paths,
+            "auftragslog.json",
+            r#"{"format": 2, "auftraege": [
+{"name": "Old Outpost", "wann": "2020-10-01T10:00:00", "zustand": "abgeschlossen"},
+{"name": "Nameless Day", "wann": "", "zustand": "abgeschlossen"}]}"#,
+        );
+        (root, paths)
+    }
+
+    /// The value of a tile and the line of its change, if it has one.
+    fn figure(shown: &[String], title: &str) -> (String, Vec<String>) {
+        let at = shown.iter().position(|t| t == title).unwrap_or_else(|| panic!("{title}: {shown:?}"));
+        (shown[at + 1].clone(), shown[at + 2..(at + 5).min(shown.len())].to_vec())
+    }
+
+    #[test]
+    fn the_overview_shows_everything_by_default_and_a_period_with_its_change() {
+        use egui_kittest::kittest::Queryable;
+        set_thread_language(Choice::De);
+        let (root, paths) = aged("zeitraum");
+        let mut state = read_state(&paths);
+        let (shown, _) = draw(&mut state, Page::Overview, 900.0);
+        assert_eq!(figure(&shown, "Aufträge abgeschlossen").0, "14");
+        assert!(!has(&shown, "verglichen mit"), "everything has no comparison: {shown:?}");
+        for name in ["7 Tage", "30 Tage", "Jahr", "Alles", "Eigener"] {
+            assert!(shown.iter().any(|t| t == name), "{name}: {shown:?}");
+        }
+        let mut harness = overview_harness(state);
+        for (button, days, contracts, change) in
+            [("30 Tage", "30", "2", "−3"), ("7 Tage", "7", "2", "+2"), ("Jahr", "365", "7", "±0")]
+        {
+            harness.get_by_label(button).click();
+            harness.run_steps(3);
+            let (shown, overflow) = draw(harness.state_mut(), Page::Overview, 900.0);
+            let (value, below) = figure(&shown, "Aufträge abgeschlossen");
+            assert_eq!(value, contracts, "{button}");
+            assert!(below.iter().any(|t| t == change), "{button}: {change} in {below:?}");
+            assert!(has(&shown, &format!("verglichen mit den {days} Tagen davor")), "{button}: {shown:?}");
+            assert_eq!(overflow, 0.0);
+        }
+        // The choice stays after a restart.
+        let (shown, _) = draw(&mut read_state(&paths), Page::Overview, 900.0);
+        assert_eq!(figure(&shown, "Aufträge abgeschlossen").0, "7", "{shown:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_own_period_takes_its_two_days_and_an_empty_one_shows_zeros() {
+        set_thread_language(Choice::De);
+        let (root, paths) = aged("eigener");
+        let day = |ago: i64| report::local_day(Lang::De, now_seconds() as i64 - ago * 86_400);
+        paths.set_setting("statistik_zeitraum", Value::str("eigener"));
+        paths.set_setting("statistik_von", Value::str(day(41)));
+        paths.set_setting("statistik_bis", Value::str(day(39)));
+        let mut state = read_state(&paths);
+        let (shown, _) = draw(&mut state, Page::Overview, 900.0);
+        assert_eq!(figure(&shown, "Aufträge abgeschlossen").0, "5", "{shown:?}");
+        assert!(has(&shown, "verglichen mit den 3 Tagen davor"), "{shown:?}");
+        paths.set_setting("statistik_von", Value::str(day(20)));
+        paths.set_setting("statistik_bis", Value::str(day(19)));
+        let mut state = read_state(&paths);
+        let (shown, _) = draw(&mut state, Page::Overview, 900.0);
+        assert_eq!(figure(&shown, "Aufträge abgeschlossen").0, "0", "{shown:?}");
+        assert!(!has(&shown, &t("s_sx_leer")), "an empty period is not an empty statistics: {shown:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_contract_lists_follow_the_period_and_name_the_entries_without_a_date() {
+        set_thread_language(Choice::De);
+        let (root, paths) = aged("ohne-datum");
+        let mut state = read_state(&paths);
+        let (shown, _) = draw(&mut state, Page::Missions, 900.0);
+        assert!(has(&shown, "Old Outpost") && has(&shown, "Nameless Day") && !has(&shown, "ohne Datum"), "{shown:?}");
+        paths.set_setting("statistik_zeitraum", Value::str("monat"));
+        let mut state = read_state(&paths);
+        let (shown, _) = draw(&mut state, Page::Missions, 900.0);
+        assert_eq!(figure(&shown, "Abgeschlossen").0, "2", "{shown:?}");
+        assert!(!has(&shown, "Old Outpost") && !has(&shown, "Nameless Day"), "{shown:?}");
+        assert!(has(&shown, "1 Eintrag ohne Datum nur bei Alles"), "{shown:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_day_picked_in_the_calendar_fills_the_field_and_is_kept() {
+        use egui_kittest::kittest::Queryable;
+        set_thread_language(Choice::De);
+        let (root, paths) = aged("kalender");
+        paths.set_setting("statistik_zeitraum", Value::str("eigener"));
+        let mut harness = overview_harness(read_state(&paths));
+        harness.get_all_by_label("Kalender").next().expect("the calendar of the first day").click();
+        harness.run_steps(3);
+        harness.get_by_label("Monat zurück").click();
+        harness.run_steps(3);
+        harness.get_by_label("15").click();
+        harness.run_steps(3);
+        let kept = paths.setting("statistik_von").expect("the first day is kept");
+        assert!(kept.starts_with("15.") && kept.len() == 10, "{kept}");
+        assert_eq!(harness.state_mut().choice.from, kept);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The change under the injuries is one line: what follows stays right below it.
+    #[test]
+    fn the_changes_of_a_period_leave_no_gap_on_the_page() {
+        set_thread_language(Choice::De);
+        let mut state = StatsState::sample();
+        state.choice.span = Span::Month;
+        let (shown, _) = draw_placed(&mut state, Page::Overview, 1100.0, "original");
+        let injuries = shown.iter().find(|(text, _)| text.starts_with("Verletzungen")).expect("injuries").1;
+        let next = place_of(&shown, &t("s_sx_gefahren"));
+        assert!(next.y - injuries.y < 100.0, "{} below the injuries", next.y - injuries.y);
+    }
+
+    #[test]
+    fn the_flight_log_lists_only_the_sessions_of_the_period() {
+        set_thread_language(Choice::De);
+        let mut state = StatsState::sample();
+        let (all, _) = draw(&mut state, Page::Flight, 900.0);
+        state.choice.span = Span::Week;
+        let (week, _) = draw(&mut state, Page::Flight, 900.0);
+        assert!(has(&all, "7 Tage") && has(&week, "verglichen mit"), "the same bar: {week:?}");
+        assert!(week.len() < all.len() && has(&week, &t("s_zr_nichts")), "the made-up session is long ago: {week:?}");
     }
 
     #[test]

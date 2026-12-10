@@ -32,7 +32,7 @@ use super::real_data::real_page;
 use crate::highlight::{HIGHLIGHT_SECONDS, probe};
 
 /// The window of the tests: wide, and low enough that the end of a long page lies below the fold.
-const SIZE: (f32, f32) = (1300.0, 640.0);
+const SIZE: (f32, f32) = (1300.0, 680.0);
 
 /// Where the page begins: right of the menu.
 const PAGE_LEFT: f32 = 230.0;

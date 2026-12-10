@@ -1,0 +1,8 @@
+{
+  "ops": [
+    {
+      "op": "remove",
+      "loanerId": "l-1"
+    }
+  ]
+}

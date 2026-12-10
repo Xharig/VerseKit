@@ -129,6 +129,9 @@ pub struct Session {
     pub shards: Vec<crate::shard::Join>,
     /// The injuries: light, moderate, severe (none in an entry of an older version).
     pub injuries: [i64; 3],
+    /// How often suffocating and pressure loss began, and the fatal collisions as pilot (none in an entry of an
+    /// older version).
+    pub hazards: [i64; 3],
     /// Which of the exported counts the entry holds at all (an older format
     /// lacks some; the export tells none from zero).
     pub present: Present,
@@ -183,6 +186,7 @@ impl Session {
                 Some(Value::Object(counts)) => crate::injuries::Severity::ALL.map(|s| int(counts, s.stored())),
                 _ => [0; 3],
             },
+            hazards: ["erstickt", "druckverlust", "kollisionen"].map(|key| int(entry, key)),
             present: Present {
                 contracts: get(entry, "auftraege").is_some(),
                 failed: get(entry, "fehlgeschlagen").is_some(),
@@ -399,6 +403,11 @@ pub fn heat_map(spans: &[(i64, i64)]) -> Heat {
     grid
 }
 
+/// The weekday of the local day of `seconds`, Monday 0.
+pub fn local_weekday(seconds: i64) -> usize {
+    formats::local_time(seconds).map_or(0, |t| weekday(&t))
+}
+
 /// `2026-10-21` of the local day of `seconds`, as the language writes a date:
 /// `21.10.2026` in German, unchanged in English.
 pub fn local_day(lang: Lang, seconds: i64) -> String {
@@ -448,6 +457,8 @@ pub struct Summary {
     pub last_death: Option<i64>,
     /// The injuries of the own sessions: light, moderate, severe.
     pub injuries: [i64; 3],
+    /// [`Session::hazards`] of the own sessions.
+    pub hazards: [i64; 3],
     pub lost: i64,
     pub most_lost: Option<String>,
     /// How many sessions are evaluated: the base of "per session". Not
@@ -487,6 +498,7 @@ pub fn summary(stats: &[Session], spans: &[(i64, i64)], running: Option<(i64, i6
         deaths: deaths.len() as i64,
         last_death: deaths.iter().copied().max(),
         injuries: mine.iter().fold([0; 3], |sum, s| [0, 1, 2].map(|i| sum[i] + s.injuries[i])),
+        hazards: mine.iter().fold([0; 3], |sum, s| [0, 1, 2].map(|i| sum[i] + s.hazards[i])),
         lost: lost.values().sum(),
         most_lost: top(&lost, 1).into_iter().next().map(|(name, _)| name),
         recorded: mine.len() as i64,

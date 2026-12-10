@@ -153,14 +153,16 @@ function chevron() {
 // Eine Kachel: Frage, große Zahl, Pfeil zum Vorzeitraum (Zeichen UND Farbe),
 // darunter „Was heißt das?“ in einem Satz. Wartet sie auf eine Fassung, steht
 // das an der Stelle der Zahl.
-function tile(frage, value, tr, was, waits) {
+function tile(frage, value, tr, was, waits, small) {
   const line = $('div', { class: 'trend ' + (waits || !tr ? 'keiner' : tr.art) });
   if (!waits && tr && tr.pfeil) line.appendChild($('span', { class: 'pfeil', 'aria-hidden': 'true', text: tr.pfeil }));
   line.appendChild(document.createTextNode(waits ? 'noch keine Daten' : tr ? tr.text : ''));
-  return $('div', { class: 'kpi' }, [
+  const parts = [
     $('div', { class: 'l frage-l', text: frage }),
     $('div', { class: 'v' + (waits ? ' wartet' : ''), text: waits || value }), line,
-    $('p', { class: 'was' }, [$('strong', { text: 'Was heißt das? ' }), document.createTextNode(was)])]);
+    $('p', { class: 'was' }, [$('strong', { text: 'Was heißt das? ' }), document.createTextNode(was)])];
+  if (small) parts.push($('p', { class: 'leise', text: small }));
+  return $('div', { class: 'kpi' }, parts);
 }
 function tiles(parent, list, cls) {
   parent.appendChild($('div', { class: 'winkel datenblatt' }, [$('div', { class: 'zellen' }, [
@@ -324,7 +326,8 @@ let range = { tage: 30, von: '', bis: '' };
 let filter = { system: 'alle', version: 'alle' };
 const filterOn = () => filter.system !== 'alle' || filter.version !== 'alle';
 const currentDays = () => (range.tage ? lastDays(today, range.tage) : spanDays(range.von, range.bis));
-const spanText = (days) => short(days[0]) + ' bis ' + short(days[days.length - 1]) + ' (' + days.length + (days.length === 1 ? ' Tag)' : ' Tage)');
+const dayWord = (n) => n + (n === 1 ? ' Tag' : ' Tage');
+const spanText = (days) => short(days[0]) + ' bis ' + short(days[days.length - 1]) + ' (' + dayWord(days.length) + ')';
 const keep = (r) => (filter.system === 'alle' || r.system === filter.system) && (filter.version === 'alle' || r.version === filter.version);
 
 // ------------------------------------------------------------ Die Seite
@@ -363,6 +366,62 @@ function render(d) {
   redraw();
 }
 
+// Verschiedene Nutzer: nur ab dem ersten Tag, an dem Meldungen die Pause trugen, und nur
+// mit Zahl, wenn das Fenster voll ist und fast alle Meldungen das Feld tragen. Sonst
+// steht keine Zahl da: Wer mitten im Fenster auf eine Fassung mit dem Feld wechselt,
+// würde fehlen, und die Zahl läge unter den Tagesmeldungen.
+function userLine(b, d) {
+  const { w7, w30 } = distinctBoth(d.meldungen_pause || [], today);
+  const p = $('p', { class: 'nutzer' });
+  b.appendChild(p);
+  if (w30.ab === null) {
+    p.appendChild($('strong', { text: 'Verschiedene Nutzer: ' }));
+    p.appendChild(document.createTextNode('noch nicht berechenbar. Es gibt sie ab VerseKit 5.8.2; bis dahin zählt die Seite Tage mit VerseKit, nicht Personen.'));
+    return;
+  }
+  // Der Tagesschnitt hier gilt nur für die Tage mit Pause-Daten, nicht für den Zeitraum oben.
+  const avg = int(w7.schnitt) + ' Meldungen (gerechnet über die ' + dayWord(w7.tage) + ' seit ' + short(w7.ab) + ', nicht über den ganzen Zeitraum)';
+  if (!w7.bereit) {
+    const why = w7.voll ? 'weil noch nicht alle eine Fassung ab 5.8.2 haben' : 'weil das Feld erst seit ' + short(w7.ab) + ' mitgeschickt wird';
+    p.appendChild($('strong', { text: 'Verschiedene Nutzer: noch nicht berechenbar (frühestens ab ' + short(w7.vollAb) + '), ' }));
+    p.appendChild(document.createTextNode(why + '. Pro Tag sind es im Schnitt ' + avg + '.'));
+    return;
+  }
+  const head = w30.bereit
+    ? 'mindestens ' + int(w7.nutzer) + ' in 7 Tagen, mindestens ' + int(w30.nutzer) + ' in 30 Tagen. '
+    : 'mindestens ' + int(w7.nutzer) + ' in 7 Tagen. ';
+  const rest = w30.bereit ? 'Nur Fassungen ab 5.8.2 liefern das; wer älter meldet, fehlt, die echte Zahl kann höher sein.'
+    : 'Für 30 Tage ist es noch nicht berechenbar (frühestens ab ' + short(w30.vollAb) + '). Pro Tag sind es im Schnitt ' + avg + '.';
+  p.appendChild($('strong', { text: 'Verschiedene Nutzer: ' + head }));
+  p.appendChild(document.createTextNode(rest));
+}
+
+// Die Kachel „Bleiben sie?“: Hauptzahl = wer in Woche 2 (Tag 7 bis 13 nach dem Start)
+// mindestens einmal wieder gemeldet hat, von den Neuen der letzten Starttage, deren
+// Woche 2 schon vorbei ist. Klein daneben die alte Zahl: genau am Tag 7. Bis es genug
+// Zähler gibt, steht dort, ab wann die Zahl möglich ist.
+function comebackTile(d, days, ages, st, noAges) {
+  const cb = comebackSpan(d.rueckkehr || [], ages, d.rueckkehr_ab || null, today, days, 'w2');
+  const small = st.jetzt === null ? '' : 'Genau am Tag 7: ' + pct0(st.jetzt) + ' ('
+    + int(Math.round(st.jetzt * st.neu)) + ' von ' + int(st.neu) + ' Neuen meldeten genau 7 Tage nach dem Start). Das ist die strengere Zahl: wer am Tag 6 und 9 spielt, fehlt hier.';
+  if (noAges) return tile('Bleiben sie?', NONE, null, 'Noch keine Zahl.', 'ab VerseKit 5.2');
+  const now = cb.jetzt;
+  if (now.anteil === null) {
+    const date = cb.ab === null ? null : cb.ab;
+    const why = now.grund === 'ohne'
+      ? 'weil bei zu vielen Meldungen die Angabe fehlt, wann die letzte war (Fassungen vor 5.8.2)'
+      : 'weil die Zähler dafür erst seit ' + (d.rueckkehr_ab ? short(d.rueckkehr_ab) : 'dem Hochladen der neuen Fassung') + ' mitlaufen';
+    return tile('Bleiben sie?', NONE, null,
+      'Kam in Woche 2 wieder: noch nicht berechenbar' + (date && now.grund !== 'ohne' ? ' (ab ' + short(date) + ')' : '') + ', ' + why + '.',
+      date && now.grund !== 'ohne' ? 'ab ' + short(date) : 'noch offen', small);
+  }
+  const tr = trend(now.anteil, cb.vorher.anteil, 'punkte');
+  const of = now.teil ? ' (von diesen ' + dayWord(now.von) + ' zählen erst ' + dayWord(now.tage) + ', der Rest liegt vor dem Beginn der Zähler)' : '';
+  return tile('Bleiben sie?', pct0(now.anteil), tr,
+    int(now.n) + ' von ' + int(now.neu) + ' Neuen, die vom ' + short(cb.von) + ' bis ' + short(cb.bis)
+      + ' starteten, kamen in Woche 2 (Tag 7 bis 13 nach dem Start) mindestens einmal wieder' + of + '.', '', small);
+}
+
 // 1. Läuft VerseKit?
 function running(d, days, prev, perDay, sums, marksIn) {
   const b = block('Läuft VerseKit?', 'laeuft');
@@ -376,34 +435,22 @@ function running(d, days, prev, perDay, sums, marksIn) {
   if (a.vorher !== null && ta.art !== 'keiner') ta.text += ' (' + num1(a.vorher) + ')';
   const tb = since ? { art: 'keiner', pfeil: '', text: 'seit ' + short(since.seit) } : trend(nw.jetzt, nw.vorher, 'prozent');
   if (!since && nw.vorher !== null && tb.art !== 'keiner') tb.text += ' (' + int(nw.vorher) + ')';
-  const ts = trend(st.jetzt, st.vorher, 'punkte');
   const tr = trend(reach.jetzt, reach.vorher, 'prozent');
   if (tr.art !== 'keiner') tr.text += ' (' + int(reach.vorher) + ')';
   const newN = since ? since.n : nw.jetzt;
   tiles(b, [
     tile('Nutzen es Leute?', a.jetzt === null ? NONE : num1(a.jetzt), ta,
       a.jetzt === null ? 'Im Zeitraum hat sich noch keine Installation gemeldet.'
-        : 'An einem Tag im Zeitraum war VerseKit im Schnitt auf ' + num1(a.jetzt) + ' Rechnern an.'),
+        : 'Im Schnitt war VerseKit an einem Tag auf ' + num1(a.jetzt) + ' Rechnern an, gerechnet über den ganzen Zeitraum, ' + spanText(days) + '.'),
     tile('Kommen neue dazu?', newN === null ? NONE : int(newN), tb,
       newN === null ? 'Noch keine Zahl.' : int(newN) + (newN === 1 ? ' Installation hat ' : ' Installationen haben ')
         + 'VerseKit ' + (since ? 'seit ' + short(since.seit) : 'im Zeitraum') + ' zum ersten Mal gestartet.', noAges ? 'ab VerseKit 5.2' : ''),
-    tile('Bleiben sie?', st.jetzt === null ? NONE : pct0(st.jetzt), ts,
-      st.jetzt === null ? 'Noch keine Neuen, deren erste Woche schon vorbei ist.'
-        : int(Math.round(st.jetzt * st.neu)) + ' von ' + int(st.neu) + ' Neuen haben VerseKit 7 Tage später wieder gestartet.',
-      noAges ? 'ab VerseKit 5.2' : ''),
+    comebackTile(d, days, ages, st, noAges),
     tile('Reichweite', int(reach.jetzt), tr,
       int(reach.jetzt) + ' Downloads über die Webseite im Zeitraum. Das sind neue Leute, Auto-Updates zählen hier nicht.'),
   ]);
 
-  // Verschiedene Nutzer aus der Pause (ab 5.8.2): ehrlich, wie viel der Meldungen das tragen.
-  const pause = d.meldungen_pause || [];
-  const u7 = distinctUsers(pause, lastDays(today, 7)), u30 = distinctUsers(pause, lastDays(today, 30));
-  const share = u30.alle ? u30.mit / u30.alle : 0;
-  b.appendChild($('p', { class: 'nutzer' }, u30.mit
-    ? [$('strong', { text: 'Verschiedene Nutzer: ' + int(u7.nutzer) + ' in 7 Tagen, ' + int(u30.nutzer) + ' in 30 Tagen. ' }),
-       document.createTextNode('Nur Fassungen ab 5.8.2 liefern das; sie tragen ' + pct0(share) + ' der Meldungen der letzten 30 Tage. '
-         + (share < 0.95 ? 'Die echte Zahl ist also höher.' : ''))]
-    : [$('strong', { text: 'Verschiedene Nutzer: ' }), document.createTextNode('ab VerseKit 5.8.2. Bis dahin zählt die Seite Tage mit VerseKit, nicht Personen.')]));
+  userLine(b, d);
 
   // Tageskurve des Zeitraums, darunter gestrichelt der Vorzeitraum.
   const cur = days.map((t) => perDay[t] || 0), before = prev.map((t) => perDay[t] || 0);
@@ -421,7 +468,7 @@ function running(d, days, prev, perDay, sums, marksIn) {
     lineChart(m, weeks.map((w) => w.ab), [
       { name: 'Schnitt je Tag', color: C_ALL, values: weeks.map((w) => w.schnitt), fill: true, width: 2.5, fmt: num1 }],
       'Aktive Nutzer je Woche, mit Markierungen der Versionen',
-      { marks: wm, when: (i) => 'Woche ab ' + short(weeks[i].ab) + (weeks[i].tage < 7 ? ' (' + weeks[i].tage + ' Tage)' : '') });
+      { marks: wm, when: (i) => 'Woche ab ' + short(weeks[i].ab) + (weeks[i].tage < 7 ? ' (' + dayWord(weeks[i].tage) + ')' : '') });
   }
   const full = days;
   const peak = Math.max(0, ...full.map((t) => perDay[t] || 0));
@@ -434,7 +481,7 @@ function running(d, days, prev, perDay, sums, marksIn) {
     kpi(int(perDay[dayBefore(today, 1)] || 0), 'aktiv gestern'),
     kpi(int(peak), 'bester Tag im Zeitraum' + (peak && peakDay ? ' (' + short(peakDay) + ')' : '')),
     kpi(int(lastV ? Math.max(lastV.je_gesehen, dlNow) : dlNow), 'Downloads gesamt (mit gelöschten, mit Updates)')])])]));
-  m.appendChild(erklaerung('Aktiv = hat sich an dem Tag gemeldet (UTC), jede Installation höchstens einmal am Tag, ohne Kennung. Wer die Meldung abschaltet, fehlt. Der Zeitraum endet gestern, weil heute noch nicht zu Ende ist. Pfeil = Zeitraum gegen den gleich langen Zeitraum davor, in Klammern dessen Wert. Neue und Bleiben erst ab VerseKit 5.2: Neu = Alter 0, Bleiben = von den Neuen eines Tages, wie viele 7 Tage später wieder da waren (nur Neue, deren Tag 7 schon vorbei ist). Verschiedene Nutzer ab 5.9: jede Meldung schickt, wie viele Tage seit ihrer letzten vergangen sind; ist das länger als die Tage seit Beginn des Fensters, ist es die erste dieser Installation im Fenster. Reichweite zählt nur Downloads über xharig.com/windows und /linux.'));
+  m.appendChild(erklaerung('Aktiv = hat sich an dem Tag gemeldet (UTC), jede Installation höchstens einmal am Tag, ohne Kennung. Wer die Meldung abschaltet, fehlt. Der Zeitraum endet gestern, weil heute noch nicht zu Ende ist. Pfeil = Zeitraum gegen den gleich langen Zeitraum davor, in Klammern dessen Wert. Neue und Bleiben erst ab VerseKit 5.2: Neu = Alter 0. Bleiben = von den Neuen der letzten Starttage, deren Woche 2 schon vorbei ist (so viele Starttage wie der Zeitraum lang ist, davor der gleich lange Abschnitt), wie viele in Woche 2 (Tag 7 bis 13 nach dem Start) mindestens einmal wieder gemeldet haben; klein daneben die strengere Zahl „genau am Tag 7“. Zahlen für Bleiben gibt es erst, wenn die Zähler laufen (Hochladen der neuen Fassung) und Woche 2 ganz danach liegt. Verschiedene Nutzer ab 5.9: jede Meldung schickt, wie viele Tage seit ihrer letzten vergangen sind; ist das länger als die Tage seit Beginn des Fensters, ist es die erste dieser Installation im Fenster. Reichweite zählt nur Downloads über xharig.com/windows und /linux.'));
 }
 
 // 2. Welche Funktionen tragen?
@@ -452,11 +499,15 @@ function features(d, days, prev) {
   b.appendChild($('p', { class: 'was gross' }, [$('strong', { text: 'Was heißt das? ' }), document.createTextNode(
     'In ' + pct0((now.je[best] || { anteil: 0 }).anteil || 0) + ' der Tagesmeldungen kam „' + FEATURES[best]
     + '“ vor: Von den Installationen, die an einem Tag laufen, nutzt im Schnitt so ein Anteil die Funktion. Je länger der Balken, desto mehr brauchen sie. Klick auf eine Zeile zeigt ihren Wochenverlauf.')]));
+  // Die Zahlen je Funktion gibt es erst ab einem bestimmten Tag: sagen, welche Tage wirklich zählen.
+  if (!now.voll) b.appendChild($('p', { class: 'nichtverknuepft', text: 'Gezählt wird erst seit ' + short(now.ab) + ' (' + now.tage + ' von '
+    + days.length + ' Tagen des Zeitraums): Davor gab es diese Zahlen noch nicht. Die Anteile gelten für diese Tage.' }));
+  if (now.voll && !before.voll) b.appendChild($('p', { class: 'hinweis', text: 'Der Vorzeitraum ist noch nicht ganz gezählt, darum gibt es hier keinen Vergleich.' }));
   const wrap = $('div', { class: 'zwei-spalten' });
   const list = $('div', { class: 'liste funktionsliste' });
   for (const k of keys) {
     const x = now.je[k] || { n: 0, anteil: 0 }, y = before.je[k];
-    const tr = trend(x.anteil || 0, before.basis ? (y ? y.anteil : 0) : null, 'punkte');
+    const tr = trend(x.anteil || 0, before.voll && before.basis ? (y ? y.anteil : 0) : null, 'punkte');
     const fill = $('div', { class: 'fill' }); fill.style.width = ((x.anteil || 0) * 100).toFixed(1) + '%';
     const trendEl = $('span', { class: 'trend ' + tr.art }, tr.pfeil ? [$('span', { class: 'pfeil', 'aria-hidden': 'true', text: tr.pfeil }),
       document.createTextNode(tr.text.replace(' zum Vorzeitraum', ''))] : [document.createTextNode(tr.text)]);
@@ -510,26 +561,44 @@ function staying(d, days) {
   const b = block('Bleiben sie?', 'bleiben');
   const rows = cohortTable(d.alter || [], days, today);
   if (!rows.length) { b.appendChild($('div', { class: 'empty', text: 'Noch keine Daten (ab VerseKit 5.2).' })); notLinked(b); return; }
-  const best = rows.find((r) => r.schritte[7] && !r.schritte[7].teil && r.neu);
-  b.appendChild($('p', { class: 'was gross' }, [$('strong', { text: 'Was heißt das? ' }), document.createTextNode(best
-    ? 'Von den ' + int(best.neu) + ' Neuen der Woche ab ' + short(best.ab) + ' waren nach 7 Tagen noch ' + pct0(best.schritte[7].anteil) + ' dabei. Je höher die Zahlen nach rechts bleiben, desto besser hält VerseKit die Leute.'
-    : 'Je höher die Zahlen nach rechts bleiben, desto besser hält VerseKit die Leute.')]));
+  // Monat 2 (Alter 30 bis 59) kennt nur Fassungen ab 5.10.0; es zählt erst, wenn fast alle Meldungen von ihnen kommen.
+  const modern = modernSince(d.tage || [], today, '5.10.0-rc0', 0.95);
+  const back = comebackTable(d.rueckkehr || [], d.alter || [], d.rueckkehr_ab || null, days, today, modern);
+  const backOf = {};
+  for (const r of back) backOf[r.ab] = r;
+  const best = back.find((r) => r.w2 && r.w2.anteil !== null && !r.w2.teil);
+  const open = d.rueckkehr_ab ? dayBefore(d.rueckkehr_ab, -7) : null;
+  const lead = best
+    ? 'Von den ' + int(best.w2.neu) + ' Neuen der Woche ab ' + short(best.ab) + ' kamen ' + pct0(best.w2.anteil) + ' in Woche 2 (Tag 7 bis 13 nach dem Start) mindestens einmal wieder.'
+    : 'Kam in Woche 2 wieder: noch nicht berechenbar' + (open ? ' (ab ' + short(open) + ')' : '') + ', weil die Zähler dafür erst mit der neuen Fassung der Übersicht mitlaufen und Woche 2 ganz danach liegen muss.';
+  b.appendChild($('p', { class: 'was gross' }, [$('strong', { text: 'Was heißt das? ' }), document.createTextNode(lead
+    + ' Je höher die Zahlen nach rechts bleiben, desto besser hält VerseKit die Leute.')]));
   const cell = (x) => {
-    if (!x) return $('td', { class: 'num leise', text: 'offen', title: 'Dieser Tag ist noch nicht erreicht.' });
-    return $('td', { class: 'num', title: int(x.n) + ' von ' + int(x.neu) + ' Neuen wieder aktiv' + (x.teil ? ', nur ein Teil der Woche ist schon so weit' : '') },
+    if (!x) return $('td', { class: 'num leise', text: 'offen', title: 'Dieses Fenster ist noch nicht ganz vorbei oder liegt vor dem Beginn der Zähler.' });
+    if (x.anteil === null) return $('td', { class: 'num leise', text: 'unklar', title: 'Bei zu vielen Meldungen im Fenster fehlt die Angabe, wann die letzte war (Fassungen vor 5.8.2).' });
+    return $('td', { class: 'num', title: int(x.n) + ' von ' + int(x.neu) + ' Neuen kamen im Fenster wieder' + (x.teil ? ', nur ' + dayWord(x.tage) + ' von ' + dayWord(x.von) + ' der Woche zählbar' : '') },
       [document.createTextNode(pct0(x.anteil) + (x.teil ? '*' : ''))]);
   };
-  const body = rows.map((r) => $('tr', {}, [$('td', { text: 'ab ' + short(r.ab) }), $('td', { class: 'num', text: int(r.neu) }),
-    cell(r.schritte[1]), cell(r.schritte[7]), cell(r.schritte[30])]));
+  const exact = (x) => {
+    if (!x) return $('td', { class: 'num leise', text: 'offen', title: 'Dieser Tag ist noch nicht erreicht.' });
+    return $('td', { class: 'num leise', title: int(x.n) + ' von ' + int(x.neu) + ' Neuen genau an dem Tag wieder aktiv' + (x.teil ? ', nur ein Teil der Woche ist schon so weit' : '') },
+      [document.createTextNode(pct0(x.anteil) + (x.teil ? '*' : ''))]);
+  };
+  const body = rows.map((r) => { const bk = backOf[r.ab] || {}; return $('tr', {}, [$('td', { text: 'ab ' + short(r.ab) }), $('td', { class: 'num', text: int(r.neu) }),
+    cell(bk.w1 || null), cell(bk.w2 || null),
+    modern === null ? $('td', { class: 'num leise', text: 'ab 5.10.0', title: 'Monat 2 zählt nur Meldungen ab VerseKit 5.10.0, das Alter bis 60 Tage meldet. Es gibt noch nicht genug davon.' }) : cell(bk.m2 || null),
+    exact(r.schritte[1]), exact(r.schritte[7]), exact(r.schritte[30])]); });
   b.appendChild($('div', { class: 'scroll' }, [$('table', { class: 'tab kohorten' }, [
-    $('thead', {}, [$('tr', {}, ['Startwoche', 'Neue', 'Tag 1', 'Tag 7', 'Tag 30'].map((t) => $('th', { text: t })))]),
+    $('thead', {}, [$('tr', {}, ['Startwoche', 'Neue', 'Woche 1 (Tag 1 bis 6)', 'Woche 2 (Tag 7 bis 13)', 'Monat 2 (Tag 30 bis 59)',
+      'genau am Tag 1', 'genau am Tag 7', 'genau am Tag 30'].map((t) => $('th', { text: t })))]),
     $('tbody', {}, body)])]));
-  // Sichtbar, nicht nur zugeklappt: was offen und das Sternchen heißen.
-  const partial = rows.some((r) => [1, 7, 30].some((k) => r.schritte[k] && r.schritte[k].teil));
-  b.appendChild($('p', { class: 'hinweis', text: 'offen = dieser Tag ist für die Woche noch nicht erreicht.'
-    + (partial ? ' * = erst ein Teil der Woche ist so weit: gezählt sind nur die Neuen der Starttage, deren Tag schon vorbei ist. Bei wenigen Neuen schwankt die Zahl stark; wie viele es sind, steht beim Überfahren.' : '') }));
+  // Sichtbar, nicht nur zugeklappt: was offen, unklar und das Sternchen heißen.
+  const partial = back.some((r) => [r.w1, r.w2, r.m2].some((x) => x && x.teil)) || rows.some((r) => [1, 7, 30].some((k) => r.schritte[k] && r.schritte[k].teil));
+  b.appendChild($('p', { class: 'hinweis', text: 'offen = das Fenster ist noch nicht ganz vorbei oder liegt vor dem Beginn der Zähler'
+    + (open ? ' (' + short(d.rueckkehr_ab) + ')' : '') + '. unklar = bei zu vielen Meldungen fehlt die Angabe, wann die letzte war.'
+    + (partial ? ' * = erst ein Teil der Woche ist so weit: gezählt sind nur die Neuen der Starttage, deren Fenster schon vorbei ist. Bei wenigen Neuen schwankt die Zahl stark; wie viele es sind, steht beim Überfahren.' : '') }));
   notLinked(b);
-  b.appendChild(erklaerung('Je Startwoche (Montag bis Sonntag): wie viele Installationen neu waren (Alter 0) und welcher Anteil davon genau 1, 7 und 30 Tage später wieder gemeldet hat. Wer an genau dem Tag VerseKit nicht startet, fehlt; die Zahlen sind also eher zu niedrig. offen = der Tag ist noch nicht erreicht, * = nur für einen Teil der Woche schon erreicht.'));
+  b.appendChild(erklaerung('Je Startwoche (Montag bis Sonntag): wie viele Installationen neu waren (Alter 0) und welcher Anteil davon in Woche 1 (Tag 1 bis 6) oder Woche 2 (Tag 7 bis 13 nach dem Start) mindestens einmal wieder gemeldet hat, jede Installation nur einmal gezählt. Das ist die Hauptzahl, weil nicht jeder täglich spielt. Gerechnet wird beim Eingang der Meldung: eine Meldung mit Alter k und Pause p (Tage seit der letzten Meldung) ist die erste im Fenster, wenn k minus p vor dem Fenster liegt. Gespeichert wird nur dieser Zähler je Starttag, keine Kennung. Die Zähler laufen erst ab dem Hochladen der neuen Fassung und brauchen Fassungen ab 5.8.2 (die Pause). Monat 2 (Tag 30 bis 59) zählt nur Meldungen ab VerseKit 5.10.0, denn erst diese Fassung meldet das Alter bis 60 (ältere bis 31); bis fast alle Meldungen von ihr kommen, steht dort „ab 5.10.0“, und wer noch älter meldet, fehlt in der Zahl. Die kleinen Spalten rechts sind die alte, strengere Zahl: wie viele genau am Tag 1, 7 oder 30 gemeldet haben; wer am Tag 6 und 9 spielt, fehlt dort.'));
 }
 
 // 4. Wo stolpern sie?
@@ -674,11 +743,14 @@ function raw(d, days, inSpan) {
   });
   target = box;
   versionBlock(d);
-  const vers = {};
-  let vBase = 0;
-  for (const r of d.tage) if (inSpan.has(r.tag)) { vers[r.version] = (vers[r.version] || 0) + r.n; vBase += r.n; }
-  const vc = card('Versionen im Zeitraum (Anteil der Meldungen)', 'halb');
-  bars(vc, Object.entries(vers).sort((x, y) => versionDesc(x[0], y[0])), (v) => (vBase ? Math.round((v / vBase) * 100) + ' %' : NONE));
+  // Meldungen je Version, die größte zuerst. Der Anteil zählt Meldungen über alle Tage des Zeitraums:
+  // eine Version, die erst vor wenigen Tagen erschien, kann nur diese wenigen Tage tragen.
+  // Darum steht daneben, seit wann sie draußen ist, und ihr Anteil in den letzten 7 Tagen.
+  const vs = versionShares(d.tage, days, lastDays(today, 7), releaseMarks(d.downloads || [], d.bestand || []));
+  const vc = card('Meldungen je Version', 'halb');
+  bars(vc, vs.map((v) => [v.version + (v.seit ? ' · seit ' + short(v.seit) : ''), v.n, v]),
+    (n, v) => (v.anteil === null ? NONE : pct0(v.anteil)) + (days.length > 7 && v.anteil7 !== null ? ' · letzte 7 Tage ' + pct0(v.anteil7) : ''));
+  vc.appendChild($('p', { class: 'hinweis', text: 'Anteil an allen Meldungen im Zeitraum. Eine neue Version hat weniger Tage und kommt darum auf weniger, als heute auf ihr laufen; das zeigt der Anteil der letzten 7 Tage und der Block „Kommen Updates an?“.' }));
   pageBlocks(d, inSpan);
   const sumBy = (list, key) => { const m = {}; for (const r of list || []) if (inSpan.has(r.tag)) m[r[key]] = (m[r[key]] || 0) + r.n; return m; };
   const ev = sumBy(d.ereignisse, 'ereignis');

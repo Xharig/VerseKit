@@ -6,6 +6,339 @@ All notable changes to this project are documented here.
 
 The project follows SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.10.0 - 2026-12-10
+
+> 5.10.0 brings the new page “Wikelo” with every offer of the Banu trader and a
+> keyboard map that shows which keys do something. Whoever plays with several
+> accounts has the blueprints per account, bindings lost to a patch can be
+> carried over, and with Touch Portal a tablet or phone becomes a button pad.
+
+### New
+
+- **Usage report, age up to 60 days:** The daily report without an ID now names
+  the age of the installation up to 60 instead of 31 days (never the date). That
+  makes it possible to count who is still around in the second month.
+
+- **Keyboard map:** The page “Controls” now has two tabs. The new tab
+  “Keyboard map” shows a keyboard with its number pad and a mouse in your
+  keyboard layout. Keys that do something are framed in green, for flying, on
+  foot, mining or in a vehicle, with no modifier or with Shift, Ctrl or Alt. A
+  click on a key shows the action with its name from the game and, for many, a
+  sentence for newcomers. From there you go to the editor, and the map tells
+  how the action gets onto a Stream Deck key. It reads the default bindings of
+  the game and your own and changes nothing. Can be pinned.
+- **Blueprints per account:** Whoever plays with several accounts now has a
+  blueprint list for each, also from the kept logs of before. At the top of
+  the blueprint catalogue “Account:” switches between them; with one account
+  there is no switch. The overlay and its count follow the account that plays.
+  The Basetool sync and the shrinkage warning stay with the own account, the
+  blueprints of the others never go to the Basetool.
+- **New page “Wikelo” (Procurement):** Every offer of the Banu trader Wikelo
+  from the game data, with kind (ship, armor, weapon, trade, item, blueprint),
+  reward, demand in pieces or SCU, reputation, rank and “one time” or
+  “repeatable”. A search by name, reward and demand, filters by kind and by
+  “doable with stock” or “almost there”. Each demand line says whether your stock
+  (trade stock, materials, stock scans) is enough (“3 in stock”, “missing: 1”);
+  what is not recorded there reads honestly “not recorded in stock”, not zero.
+  The tab “New in the patch” compares the last two stands (new, changed and
+  gone offers), “My needs” sums the demands of the chosen offers against your
+  stock. A button next to each demand leads to mining or the shops. Blueprints
+  as a reward carry the name of the item they make. The page can be pinned. The
+  idea comes from Morkhan, thank you for it. If the offers are missing, the
+  empty page has the button “Rebuild the catalog now” (it takes a few minutes).
+- **Star note:** After two weeks or 10 hours of play VerseKit asks one single
+  time for a star on GitHub; it can be switched off under “Privacy”, nothing is
+  sent. A “GitHub” button in the side bar leads to the page.
+- **Trading, space stations only:** On the pages “Routes” and “Selling” (with the
+  selling route) the switch “Space stations only” limits buying and selling to
+  terminals on space stations, without cities, outposts and ground bases, for
+  example for a loaded Hull C. Requested by the community.
+- **Crafting, search by size:** The search understands “S3”, “Size 3” and
+  “Größe 3”, also with further text (“S3 Laser”). Thanks to Pinhead92 for the
+  idea.
+- **Mining, jump between ore and place:** Under an ore the places where it is
+  found and under a place the ores are clickable; a click shows the place or the
+  ore, as picking it in the menu does. Thanks to Zwearsch for the suggestion.
+- **Touch Portal (Windows only):** New plugin for a tablet or phone as a button pad,
+  with all game actions of the Stream Deck keys, live values (ship, contract,
+  telemetry such as shields, fuel, quantum and power), door and power symbols on
+  the buttons, a search in your own stock and an icon pack. Needs Touch Portal
+  Pro; the file `VerseKit.tpp` comes with the release and lies in the program
+  folder. Thanks to Pinhead92 [KRT] for the suggestion.
+  It is set up on the new tab “Touch Portal” under “Keys & Stream Deck”: switch,
+  status and a button that puts the plugin, the icon pack and four ready made
+  pages (ship, power, doors & lights, VerseKit) into Touch Portal. Then just restart Touch
+  Portal. The page “VerseKit” is the start
+  page: it leads to every page and back to “(main)”, every other page has one
+  button back to it. VerseKit itself is operated as with the Stream Deck too: overlay, main
+  window, scans, handle search, game picture, mining scanner, anti-AFK, opening a
+  page and more, with states for them. Setting up puts a button “VerseKit” into a
+  free place of your page “(main)”, leading to the start page. The buttons of the
+  ready made pages show the state through “On Event”: doors, door locks, lights and
+  the power of weapons, shields and engines change title and colour
+  (open/closed, on/off). For that the plugin reports new states in the
+  group “Switches” (for example `flag.doors` = open/closed) that do not depend on
+  the language, and an event for each (“When VerseKit Doors is open/closed”) for the
+  tab “On Event”. Doors and locks are one value for all doors; the telemetry knows
+  no single one.
+- **Mining, signature table:** New tab with the signature value of every raw material
+  for 1 to 4 chunks, by group (ores, asteroid types, vehicle, hand, salvage),
+  sortable by each column. Type the value seen in the game to see the material
+  and the number of chunks. Requested by the community.
+- **Telemetry, body figure:** Redrawn as in the game, with shorter arms. A hurt
+  part is filled completely (tier 1 red, 2 orange, 3 yellow) with the number of
+  the treatment tier beside it; a severe injury (tier 1) carries a cross.
+- **Crafting, history:** Every “Deduct from stock” is now listed on the third
+  tab “History” with time, blueprint, count and the goods taken. A wrong click can be taken
+  back with “Undo”: the goods return with the same quality to the same place,
+  also after a restart. The last 50 entries are kept. Thanks to Pinhead92 for
+  the idea.
+- **Mining, several search words:** Separated by commas (“Lindinium,
+  Savrilium”), the places that hold all of them come first. With a system as well
+  (“Nyx, Lindinium, Savrilium”) only the places there that have every ore.
+  Thanks to Pinhead92 [KRT] for the suggestion.
+- **Game texts, reputation reward in the contract title:** New switch under
+  “Game settings → Game → Game texts” (off until you switch it on): in the
+  mark on the title it says how much reputation the contract brings, for example
+  “[BP +200 XP]”, without a blueprint “[+100 XP]”; if several tiers share a title,
+  all amounts stand in it, such as “[BP +200/400/800 XP]”, and with more than four
+  different amounts the least and the most (“+100 to 2400”, with a dash between).
+  It applies to every contract whose reputation the game data name, also without
+  a blueprint; an amount nobody knows is left out. The reputation threshold stays
+  as it is. Taking the texts out gives the title back character
+  for character. The amounts are in the reputation table only after the next
+  reading of the game data.
+- **Game texts, back to the original:** While a translation is in place, the
+  source has a button “Back to the original (English)”. One click puts the
+  game's own texts back and sets `g_language` to English; the details from
+  VerseKit (such as “[BP]”) stay in. Then restart Star Citizen. A hint explains
+  that Luftwerft and Dymerz are only different German translations. Thanks to
+  Katschaeng for the question.
+- **Statistics, period:** The six statistics pages have a bar “7 days”,
+  “30 days”, “Year”, “All” and “Custom” (with a calendar). For every period
+  except “All” the figures show the change against the period before. The choice
+  is remembered; “All” applies from the start.
+- **Statistics, air and impact:** On the page “Statistics” three new tiles count
+  how often you suffocated, how often a pressure loss began and how often a
+  collision was fatal while you were at the controls. Each tile can be switched
+  off under “Figures shown”. On the update the logs that still exist are read
+  once more by themselves; for deleted logs there are no new figures.
+- **My hangar, ships and fleet analysis:** The hangar has the tabs “Ships” and
+  “Fleet analysis”. Ships come in by three ways: “Add by hand”, “Send from the
+  browser” and “Import a file”; the chosen way is remembered. Instead of the old
+  melting choice every ship has three separate switches: “Melting”, “CCU” and
+  “Keep (goal reached)”. The fleet analysis shows its places as cards in two
+  columns, and a ship that is not in the game yet closes the gap of its primary
+  role as a “concept”. Own ship names now warn that the game shows English
+  characters only.
+- **Basetool, loaners and job orders:** Under “Connections” there are two new
+  switches, “Show loaners” and “Read job orders”, both on by default. The loaners
+  stand in “My hangar” in a block of their own with the filters “All”, “Ships”
+  and “Loaners”; concept ships are marked. The new page “Job orders (Basetool)”
+  shows “Mine”, “I work on” and “To process”. Both are only read, nothing is
+  written; “Read job orders” needs an extra permission in the Basetool.
+- **Diagnosis, Save as ZIP:** Beside sending, the Diagnosis page has the button
+  “Save as ZIP”. The file holds the report, already blacked out (no keys, paths or
+  names), and the pictures you attached. It is saved in your Downloads folder;
+  nothing is sent.
+- **Appearance, contrast and motion:** Under “Appearance” there are two new
+  switches. “Stronger contrast” brightens frames and secondary texts in every
+  colour scheme and applies at once (off by default). “Reduce motion” replaces
+  spinning, blinking and fading in by calm displays; at first the switch follows
+  the animation setting of Windows. Also, a right click on messages, error texts
+  and table cells opens the menu “Copy”.
+- **Overlay, dashboard as rows:** The new switch “Dashboard as rows” shows a row
+  with name and value for each value instead of the ring tiles, in two columns,
+  also in the pulled out dashboard. Pulled out parts have no head bar any more,
+  like the compass.
+- **Self-test after the patch:** After every new game build VerseKit checks
+  whether its readers of the game data give plausible results (blueprints,
+  contracts, ships, storage places, texts, control names). Only if something
+  stands out a bar appears with the first lines and the buttons “Report a
+  problem” and “Got it”.
+- **Keys & Stream Deck, keys in an old group:** If the game moved an action to
+  another group (in 5.0 the doors, for example), your own binding still stands
+  in the old one, and the game no longer reads it there. A new button “Move to
+  new group” brings it over, with a copy of the file beside it. Copying the
+  settings to another channel also carries the bindings into the group of the
+  target channel.
+
+### Improved
+
+- **Finances, real amounts:** While the game telemetry runs, the matching booking
+  of the statement gets the real amount; with none matching it reads
+  “Other (telemetry)”.
+- **Finances, shared contracts:** If someone else was on a contract, the full
+  reward is no longer booked: the game splits it and the log states no amount.
+  The statement says “share unknown”.
+- **Finances, balance:** With game telemetry VerseKit takes the real balance by
+  itself. If it differs from the computed one, the difference shows in the
+  statement as “Check (telemetry)”. Can be switched off on the Finances page.
+- **Telemetry:** sends the passphrase SC 5.0 asks apps for. The game makes it;
+  VerseKit reads it from the game profile, or you paste it from the game menu
+  (“Game Telemetry Passphrase”) on Overview › Customize. After “Regenerate” or a
+  refusal VerseKit reads it anew. It stays on this computer, backups and reports
+  leave it out.
+- **Mining, place names:** Alike points are listed only once (“QV Breaker
+  Station”, “Mining Base”, “Cluster”). Belts and mining claims can be told apart
+  from rows of the same name (“Yela Belt”). The kind of a place is a word, for
+  example “Asteroid field”.
+- **Unit stock, booking in:** If you are missing among the owners yourself,
+  VerseKit says why (your Basetool profile does not share your name) and how
+  to change that.
+- **Connections, Basetool or Org:** Both tabs say at the top who they are for.
+  Basetool is for members of KRT, Org for orgs with a server of
+  their own. Thanks to Pinhead92 [KRT] for the hint.
+- **Feedback in 21 more places:** Long runs block their buttons and say why.
+  Failed saves, file dialogs, backups and fetches now say where it went wrong,
+  for example in Refinery, Routes, Prices, Basetool sync, Joysticks, Org stock and
+  Diagnosis. If you trigger something in the overlay by key, button or tray, it
+  briefly opens up with its status line.
+- **Moving the data folder:** The display names the progress (“Copied and
+  checked: 12 of 40 files”, then “Clearing the old folder”) with a bar.
+- **Trade and salvage, data from the game:** The cargo space of a ship comes from
+  the game data; UEX steps in only where they do not know it. On “Dismantle &
+  Salvage” the parts of a wreck come from the slots of the game data, equal parts
+  stand in one row. Test copies, AI copies and tutorial copies of ships are no
+  longer offered.
+- **My hangar, ship search:** It ignores accents (“Hyun” finds “Hyūn”). Ships
+  that UEX does not know come from the game data.
+- **Game data, lists:** Shop items take size, class, grade and maker from the
+  game data; UEX is asked only where the game knows too little. The mining list
+  and the scan signatures work without an scmdb file, which fixes missing
+  signatures in the PTU. If reading a list gives nothing or clearly less than
+  before, the old list stays.
+- **Blueprint catalogue, contracts:** Tiers (standing and reputation per system)
+  and places of the contracts come from the game data first, scmdb fills only the
+  rest. The catalogue shows the systems and their planets, at most four, the rest
+  counted. If the scmdb file is missing for a new build, a way shows the last
+  known base reward with “approx.” instead of a dash.
+- **Changed game values:** Flight, fuel, quantum and penetration values, blades,
+  tanks, pods and mining lasers are read by the page itself from the game data,
+  each field with a readable name. So the first comparison across this border
+  lists many values as new.
+- **Stock, goods and storage places:** Goods that UEX does not know come in from
+  the game data. The storage places come in English from the game data, as the
+  Basetool keeps them, and are renewed after every patch. When booking into the
+  unit stock the field “Quality” is there also for goods counted in pieces (raw
+  materials and trade goods).
+- **Basetool sync:** Concept ships go out without an origin; ship types nobody
+  may hold stay here and are named. Flyable pledge ships from an RSI pledge
+  export go out with the origin PLEDGE. If the Basetool has new terms of use,
+  VerseKit says you have to accept them there. A refused sync names the reason on
+  every page, a confirmation that is still open is checked again every minute,
+  and anyone with no stock rights in any unit gets a hint of its own.
+- **Stock scan, amount:** If the scan read no amount, VerseKit asks (“Amount
+  for …”) and books only with a number. “Cancel” leaves the question standing. A
+  scan into the Basetool at an unknown place names the place.
+- **Overlay:** With telemetry the overlay now draws only when a shown value
+  changes, up to ten times a second; warnings appear at once. Long tile names
+  wrap instead of being made smaller. Without telemetry the balance shows the
+  figure of the Finances (“Balance by the log”), and “Earned today” stands also
+  when the game is not running.
+- **Overview:** The update line stands only while an update is waiting.
+- **Crafting, “planned”:** The button is now “Plan for farming”, and the card, the
+  filter and the marks all say “Planned”, as the German texts say “vorgemerkt”.
+- **Stream Deck, rights:** If the game or VerseKit runs with administrator
+  rights, the inspector explains why the game keys do nothing and how to stop
+  that.
+- **Second start:** A second start brings the main window of the running
+  VerseKit to the front, with focus. Message windows always lie on top.
+
+### Fixed
+
+- **Handle search, marks:** The marks of a player and of an organization now
+  stand in the same order, from friendly (left, green) to hostile (right, red),
+  and right at the name. The rows “Mark handle” and “Mark organization” below
+  are gone. A small sign before the name of a player means: the mark comes from
+  their organization.
+- **Overlay, helmet reminder:** If VerseKit was started only after you had put
+  on the helmet, the reminder did not come when you took it off later. The
+  overlay now reads the state of the helmet from the running log at its start.
+- **Overlay, info bar:** After a start in the middle of a session the name of
+  the ship was missing until you changed ships. Now it stands there right away.
+- **Finances, purchase of goods at a terminal:** A purchase of goods at a
+  terminal now stands there as a booking of its own (“Gold bought (4 SCU,
+  place)”), counts as spending of the trade, and the game telemetry names it as
+  the reason for a change of the balance. All logs are read once more for this.
+  Thanks to rabbiteatter for the report.
+- **Game texts without a translation:** Where the game lacks a German
+  translation, its placeholder “TRANSLATION NOT FOUND …” stood there as the name.
+  Now the English name stands there. The catalogue is
+  built once more for this.
+- **Overview, freeze with the Finances card pinned:** The card worked out its
+  balance again every ten seconds in step with the window. The overview
+  stuttered briefly, and with a busy disk the window stood still for several
+  seconds. Now the card works it out alongside and shows the last figures
+  until then.
+- **Controls, bindings after a patch:** Star Citizen 5.0 moved actions (doors,
+  ports, remote turret) to another group and dropped the player's own keys and
+  stick bindings on the way. The “Controls” page now shows what the file of
+  the channel misses or holds differently compared with another channel (LIVE)
+  or the copy VerseKit kept, with a tick per action; “Carry over selected”
+  writes them into the group the game keeps the action in now. Keys another
+  action holds are shown as a conflict and not overwritten. VerseKit puts a
+  copy of the file beside it first and writes only while the game is closed.
+  For this it remembers the own bindings of each channel
+  (`steuerung_sicherung.json`, only grows) and keeps the state from before the
+  last patch.
+- **Finances, start and play time of a session:** The “Session” tab, the “Per
+  session” table and the account history from the game telemetry gave
+  different starts and play times for the same session (log start against the
+  first balance read). A session now begins at the start of the log
+  everywhere, and the play time is the same everywhere. Where the balance was
+  read only later, the table says “Balance read from HH:MM”.
+- **Finances and statistics, contracts of the same name:** If you handed in
+  one contract several times in a row (say “Recover Vanduul Corpses” three
+  times), the Finances and Statistics pages counted only the hand-ins up to
+  the last time the “Mission log” page was opened. They read the mission log,
+  which only that page had kept up to date. Now Finances, Statistics and the
+  entering of the balance bring it up to date from the running Game.log
+  themselves, and every hand-in counts on its own (each has its own mission
+  id). So the hand-in also stands in the statement as “Contract completed”
+  instead of “Other (telemetry)”.
+- **Finances, income by the telemetry:** If the balance rises by the telemetry
+  and the log names no reason, that now counts as income (a fall of the balance
+  as spending), in every period, in the tiles, in “By source” (a row of its
+  own, “Other (telemetry)”) and in “aUEC per hour played”. The check of the
+  balance does not count. Before, these amounts were missing from the tiles
+  although the account history showed them.
+- **Basetool sync after a short outage:** If the login service answers a token
+  renewal briefly without an error code (such as with 405), the sync tries
+  again on its own instead of staying stopped until the restart.
+- **Basetool sync, “Removed in the Basetool”:** If the Basetool moved a
+  blueprint onto a new key (the GUID of its item), it stayed in this list for
+  good, and “Put them back into the Basetool anyway” changed nothing. Now
+  VerseKit asks again, links the blueprint anew, and it leaves the list, also
+  when it was stuck there already. Blueprints go to the Basetool with their
+  GUID where they have one. Thanks to greluc for the precise report.
+- **Blueprints listed twice:** Whoever found blueprints with a class code in
+  front of the name (such as “[CIV-S3-A] Kragen”) often had them twice in the
+  list, once from the game and once from the Basetool. On the first start both
+  become one entry. The earliest date and the proof from the game stay, and
+  the Basetool sync asks nothing about it and sends nothing. The collection as
+  it was lies beside it as a backup (`bestand.vor-version-4.json`).
+- **Mission log, cooldown after abandoning:** Missions for which the game data
+  state only a cooldown after abandoning (such as “Recover Vanduul Corpses”,
+  1 minute) showed no time. Now “available in: …” stands there, and once the
+  cooldown is over the line says “available again” instead of vanishing.
+- **Overlay, earned today:** While the switch is on, the line is always there,
+  also when nothing was booked today yet (then 0). Before, it was missing, so
+  switching it on again after hiding it seemed to do nothing. The eye button
+  on the line is gone, so nobody hides it by accident; it is now switched
+  under Settings › Overlay only.
+- **Mining, searching for a system:** Glaciem Ring, Keeger Belt and Aaron Halo
+  now appear under their names. So far they were listed only by their points
+  (the Glaciem Ring simply as “Nyx”) and could not be found. Thanks to
+  Pinhead92 [KRT] for the report.
+- **Refinery methods:** Where the game texts name the speed of a method as
+  “Very Low”, “Low” or “High Speed”, the levels are now read. So far these
+  methods dropped out and the mining page stayed with its table.
+- **Saving in a synchronised folder:** If another program (OneDrive, for
+  example) holds the stock journal, play time, flight log or statistics for a
+  moment, VerseKit now tries again for a few seconds instead of giving up with
+  “Access denied”.
+
 ## v5.9.0 - 2026-12-02
 
 > The first update on Patch Day Wednesday: from now on updates come once a

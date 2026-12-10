@@ -24,10 +24,16 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use versekit_core::account_stock::AccountStock;
 use versekit_core::basetool::blueprint_area::{BlueprintArea, FileBlueprintHost};
+use versekit_core::logscan::Identity;
 use versekit_core::basetool::connection::system_clock;
 use versekit_core::basetool::decisions;
 use versekit_core::basetool::exchange_double::{CONFIRM_URL, ExchangeDouble};
+use versekit_core::basetool::feed::Sent;
+use versekit_core::basetool::loaners::{
+    LoanerChange, ROUTE_LOANER_CHANGES, loaner_op, read_matrix, send_loaner_changes,
+};
 use versekit_core::basetool::orgunits::OrgUnitsArea;
 use versekit_core::basetool::scopes::{
     ROUTE_BLUEPRINTS, ROUTE_SHIPS, ROUTE_STOCK, SETTING_BLUEPRINTS, SETTING_SHIPS, SETTING_STOCK,
@@ -37,6 +43,7 @@ use versekit_core::basetool::stock_area::StockArea;
 use versekit_core::basetool::sync::{Phase, Setup, SyncHandle};
 use versekit_core::collection::{self, Collection, NoCatalog, NoExports};
 use versekit_core::jsonio::{Map, Value, map_set};
+use versekit_core::language::{Choice, set_thread_language};
 use versekit_core::paths::{Host, Paths};
 use versekit_core::phrases::{BackRoute, NoArchive};
 use versekit_core::pypath::Flavor;
@@ -178,6 +185,23 @@ impl Bench {
         self.with_collection(|c| {
             let mut data = c.load();
             assert!(collection::remove(&mut data, name));
+            assert!(c.save(&mut data));
+        });
+    }
+
+    /// An entry of the collection under a key of its own, as an older version wrote it.
+    fn add_local_under(&self, key: &str, name: &str, source: &str) {
+        self.with_collection(|c| {
+            let mut data = c.load();
+            let entry = Value::Object(vec![
+                ("name".into(), Value::str(name)),
+                ("quelle".into(), Value::str(source)),
+                ("zeit".into(), Value::str("2026-09-30 12:00:00")),
+            ]);
+            match data.iter_mut().find(|(k, _)| k == "bauplaene") {
+                Some((_, Value::Object(blueprints))) => map_set(blueprints, key, entry),
+                _ => map_set(&mut data, "bauplaene", Value::Object(vec![(key.to_string(), entry)])),
+            }
             assert!(c.save(&mut data));
         });
     }
@@ -360,6 +384,220 @@ fn start_blueprints_never_go_out_and_default_ones_are_never_removed_over_there()
 
 /// Sets or lifts the read-only mark of a file (the write of the sync into it then fails on Windows).
 #[cfg(windows)]
+/// The five blueprints of issue 17: key of the collection, name of the collection, name of the Basetool, the GUID
+/// the Basetool moved it onto.
+const MOVED: [(&str, &str, &str, &str); 5] = [
+    ("[civ-s3-a] kragen", "[CIV-S3-A] Kragen", "Kragen", "3c5a56d9-ff6e-426c-a0dd-6fe0d64037f7"),
+    (
+        "[e-s1] cf-117 bulldog 'hazard-zone' repeater",
+        "[E-S1] CF-117 Bulldog \"Hazard-Zone\" Repeater",
+        "CF-117 Bulldog \"Hazard-Zone\" Repeater",
+        "b6560a92-d608-40d9-ba56-3207a71c0948",
+    ),
+    (
+        "[e-s2] cf-227 badger 'hazard-zone' repeater",
+        "[E-S2] CF-227 Badger \"Hazard-Zone\" Repeater",
+        "CF-227 Badger \"Hazard-Zone\" Repeater",
+        "43370d53-f207-4189-bc95-c5b98c8db0d0",
+    ),
+    (
+        "[e-s3] cf-337 panther 'hazard-zone' repeater",
+        "[E-S3] CF-337 Panther \"Hazard-Zone\" Repeater",
+        "CF-337 Panther \"Hazard-Zone\" Repeater",
+        "e4870a3c-b2f8-462b-8be2-dd04520551cf",
+    ),
+    ("[mil-s0-a] v60-26", "[MIL-S0-A] V60-26", "V60-26", "ad4f59d3-1fca-470a-bece-a14484e9ff61"),
+];
+
+/// A bench whose collection holds the five under their old keys, sent to the Basetool in a first pass under their
+/// name keys.
+fn moved_bench(name: &str) -> Bench {
+    let b = bench(name, &[SETTING_BLUEPRINTS]);
+    for (key, local, basetool, _) in MOVED {
+        b.add_local_under(key, local, "log");
+        b.double.name_blueprint(basetool, local);
+    }
+    b.pass();
+    assert_eq!(count(&b.counts("blueprints"), "added"), 5);
+    b
+}
+
+fn moved_keys() -> Vec<String> {
+    MOVED.iter().map(|(key, ..)| (*key).to_string()).collect()
+}
+
+fn link_of(state: &Map, key: &str) -> Option<String> {
+    match state.iter().find(|(k, _)| k == "links").map(|(_, v)| v) {
+        Some(Value::Object(links)) => {
+            links.iter().find(|(k, _)| k == key).and_then(|(_, v)| v.as_str().map(String::from))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn a_blueprint_the_basetool_moved_onto_its_guid_is_linked_anew_and_no_conflict() {
+    let b = moved_bench("bp-moved");
+    for (_, _, basetool, guid) in MOVED {
+        b.double.move_blueprint_to_guid(basetool, guid);
+    }
+    let sent_before = sent(&b.double, ROUTE_BLUEPRINTS);
+    b.pass();
+    let state = b.state();
+    let conflicts = object_keys(&state, "conflicts");
+    assert!(conflicts.is_empty(), "a move is no removal: {conflicts:?}");
+    for (key, _, _, guid) in MOVED {
+        assert_eq!(link_of(&state, key).as_deref(), Some(guid), "{key}");
+    }
+    assert_eq!(count(&b.counts("blueprints"), "local_added"), 0, "the entries under the GUID are the old ones");
+    assert_eq!(b.local_names().len(), 5, "no second entry: {:?}", b.local_names());
+    assert_eq!(sent(&b.double, ROUTE_BLUEPRINTS), sent_before, "nothing to send");
+    b.pass();
+    assert!(object_keys(&b.state(), "conflicts").is_empty());
+    assert_eq!(sent(&b.double, ROUTE_BLUEPRINTS), sent_before, "and the next pass has nothing to do");
+}
+
+/// The five as an installation before the fix holds them: a conflict each on the old name key. The entries the
+/// Basetool sent under the GUID came in as second entries under the catalogue name (`kragen` beside
+/// `[civ-s3-a] kragen`), as they did then.
+fn stuck_bench(name: &str) -> Bench {
+    let b = moved_bench(name);
+    b.double.resolve_old_keys(true);
+    for (_, _, basetool, guid) in MOVED {
+        b.double.move_blueprint_to_guid(basetool, guid);
+    }
+    b.pass();
+    let mut conflicts = object_keys(&b.state(), "conflicts");
+    conflicts.sort();
+    let mut keys = moved_keys();
+    keys.sort();
+    assert_eq!(conflicts, keys, "while the catalogue answers the old keys they stay conflicts");
+    b
+}
+
+#[test]
+fn bringing_back_what_the_basetool_already_has_links_it_anew() {
+    let b = stuck_bench("bp-moved-override");
+    let names = b.local_names();
+    b.double.resolve_old_keys(false);
+    assert!(b.sync.decide(decisions::override_conflicts(moved_keys())));
+    b.pass();
+    let ops = b.double.ops_sent(ROUTE_BLUEPRINTS);
+    let last = ops.last().expect("a send");
+    assert_eq!(last.len(), 5);
+    assert!(last.iter().all(|op| op.get("override") == Some(&Value::Bool(true))));
+    let state = b.state();
+    let conflicts = object_keys(&state, "conflicts");
+    assert!(conflicts.is_empty(), "the Basetool has them: {conflicts:?}");
+    assert!(text_list(&state, "overrides").is_empty(), "the release is used up");
+    for (key, _, _, guid) in MOVED {
+        assert_eq!(link_of(&state, key).as_deref(), Some(guid), "{key}");
+    }
+    assert_eq!(b.local_names(), names, "nothing new in the collection");
+}
+
+#[test]
+fn a_conflict_on_an_old_name_key_is_resolved_once_more_and_clears() {
+    let b = stuck_bench("bp-moved-stuck");
+    let names = b.local_names();
+    b.double.resolve_old_keys(false);
+    let sent_before = sent(&b.double, ROUTE_BLUEPRINTS);
+    b.later(3600);
+    b.pass();
+    let state = b.state();
+    assert!(object_keys(&state, "conflicts").is_empty(), "{:?}", object_keys(&state, "conflicts"));
+    for (key, _, _, guid) in MOVED {
+        assert_eq!(link_of(&state, key).as_deref(), Some(guid), "{key}");
+    }
+    assert_eq!(sent(&b.double, ROUTE_BLUEPRINTS), sent_before, "nothing is sent for it");
+    assert_eq!(b.local_names(), names, "nothing new in the collection");
+}
+
+/// An installation from before the GUID fix updates: its collection of version 3 holds each of the five twice
+/// (`[civ-s3-a] kragen` from the log, `kragen` from the Basetool). Version 4 joins them, the sync takes the joined
+/// keys over: nothing is asked, nothing is sent, nothing is removed.
+#[test]
+fn the_old_doubles_become_one_and_the_sync_asks_and_sends_nothing() {
+    let b = stuck_bench("bp-doubles");
+    assert_eq!(b.local_names().len(), 10, "each twice: {:?}", b.local_names());
+    // The GUID fix links the old keys anew: both keys of each blueprint point at its GUID over there.
+    b.double.resolve_old_keys(false);
+    b.later(3600);
+    b.pass();
+    for (key, _, _, guid) in MOVED {
+        assert_eq!(link_of(&b.state(), key).as_deref(), Some(guid), "{key}");
+    }
+    let path = b.with_collection(|c| c.path());
+    let text = std::fs::read_to_string(&path).expect("the collection");
+    std::fs::write(&path, text.replace("\"version\": 4", "\"version\": 3")).expect("version 3");
+    let sent_before = sent(&b.double, ROUTE_BLUEPRINTS);
+    let over_there = b.double.blueprint_keys();
+    b.pass();
+    let names = b.local_names();
+    assert_eq!(names.len(), 5, "{names:?}");
+    let state = b.state();
+    assert!(object_keys(&state, "conflicts").is_empty(), "{:?}", object_keys(&state, "conflicts"));
+    assert!(object_keys(&state, "local_removed").is_empty(), "{:?}", object_keys(&state, "local_removed"));
+    assert!(text_list(&state, "pending_removals").is_empty());
+    for (key, local, _, guid) in MOVED {
+        let fresh = blueprint_key(local);
+        assert_ne!(fresh, key);
+        assert_eq!(link_of(&state, &fresh).as_deref(), Some(guid), "{fresh}");
+        assert_eq!(link_of(&state, key), None, "the old key is gone from the state");
+        assert_eq!(b.local_source(local).as_deref(), Some("log"), "the proof of the game stays");
+    }
+    assert_eq!(sent(&b.double, ROUTE_BLUEPRINTS), sent_before, "nothing goes to the Basetool");
+    assert_eq!(b.double.blueprint_keys(), over_there, "nothing is removed over there");
+    b.pass();
+    assert_eq!(b.local_names(), names, "a second pass changes nothing");
+    assert_eq!(sent(&b.double, ROUTE_BLUEPRINTS), sent_before);
+}
+
+/// The blueprints of another account (`bestand-konten.json`) never go to the Basetool: only the collection of the
+/// own account is the stand of the sync.
+#[test]
+fn the_blueprints_of_another_account_never_go_to_the_basetool() {
+    let b = bench("bp-zweit", &[SETTING_BLUEPRINTS]);
+    b.add_local("Aether Rifle", "log");
+    b.with_collection(|c| {
+        let _lock = versekit_core::jsonio::lock_saves();
+        let mut stock = AccountStock::load(&b.paths);
+        let second = Identity { handle: Some("Zweitkonto".into()), id: Some("4711".into()) };
+        assert!(stock.add(c, &second, "Ember Core", "log", None));
+        assert!(stock.add(c, &second, "Forge Pack", "hand", None));
+        stock.save(&b.paths).expect("the lists of the other accounts");
+    });
+    b.pass();
+    b.pass();
+    let names: Vec<String> = b
+        .double
+        .ops_sent(ROUTE_BLUEPRINTS)
+        .iter()
+        .flatten()
+        .filter_map(|op| op.get("ref").and_then(|r| r.get("name")).and_then(Value::as_str).map(str::to_string))
+        .collect();
+    assert_eq!(names, ["Aether Rifle"], "only the own account goes out");
+    assert_eq!(b.double.blueprint_names(), ["Aether Rifle"]);
+    assert_eq!(b.local_names(), ["Aether Rifle"], "the collection stays the own account's");
+}
+
+#[test]
+fn a_blueprint_with_a_guid_goes_out_under_its_guid() {
+    let b = bench("bp-guid", &[SETTING_BLUEPRINTS]);
+    let (key, local, basetool, guid) = MOVED[0];
+    b.add_local_under(key, local, "hand");
+    b.double.name_blueprint(basetool, local);
+    b.double.move_blueprint_to_guid(basetool, guid);
+    b.pass();
+    let ops = b.double.ops_sent(ROUTE_BLUEPRINTS);
+    let op = ops.first().and_then(|o| o.first()).expect("an add");
+    let reference = op.get("ref").expect("a reference");
+    assert_eq!(reference.get("guid").and_then(Value::as_str), Some(guid));
+    assert_eq!(reference.get("bt"), None, "bt only where there is no guid");
+    assert_eq!(b.double.blueprint_keys(), [guid]);
+    assert_eq!(link_of(&b.state(), key).as_deref(), Some(guid));
+}
+
 fn read_only(path: &str, on: bool) {
     let mut permissions = std::fs::metadata(path).expect("file").permissions();
     permissions.set_readonly(on);
@@ -799,6 +1037,85 @@ fn a_held_stock_send_waits_and_remembers_the_hold_for_the_confirmation() {
     assert_eq!(b.sync.confirm_link(ROUTE_STOCK).as_deref(), Some(CONFIRM_URL));
     let held = b.state().iter().find(|(k, _)| k == "held").map(|(_, v)| v.clone()).expect("held");
     assert!(held.get(ROUTE_STOCK).is_some());
+}
+
+/// Held, confirmed in the browser, and the same lot scanned anew meanwhile: the hold ends long before its time,
+/// the new amount goes out in that pass and is no difference to decide about.
+#[test]
+fn a_confirmed_stock_hold_ends_at_once_and_a_newer_amount_goes_out_without_a_conflict() {
+    let b = bench("stock-bestaetigt", &[SETTING_STOCK]);
+    let lots = |iron: f64| [raw_row("Iron", iron, 500, "Orbituary"), raw_row("Gold", 2.0, 100, "Lorville")];
+    b.save_stock(&lots(3.0), &[]);
+    b.pass();
+    b.save_stock(&lots(5.0), &[]);
+    b.double.hold_next(ROUTE_STOCK);
+    b.pass();
+    // Not confirmed yet: a newer scan waits, and it is no difference either.
+    b.save_stock(&lots(7.0), &[]);
+    let sent_held = sent(&b.double, ROUTE_STOCK);
+    b.pass();
+    assert_eq!(sent(&b.double, ROUTE_STOCK), sent_held, "the hold stays while nothing is confirmed");
+    assert!(object_keys(&b.state(), "held").len() == 1);
+    assert_eq!(count(&b.counts("stock"), "conflicts"), 0);
+    b.double.confirm_held();
+    b.pass();
+    assert!(object_keys(&b.state(), "held").is_empty(), "the hold is gone");
+    assert_eq!(b.sync.confirm_link(ROUTE_STOCK), None);
+    assert_eq!(count(&b.counts("stock"), "conflicts"), 0, "{:?}", b.counts("stock"));
+    assert_eq!(b.double.lot_amount("Iron", "Orbituary", 500, false), 7.0, "the newer amount went out");
+    assert_eq!(amount(find_row(&b.raw(), "material", "Iron").expect("iron")), 7.0);
+}
+
+/// Two versions of one item share the name: the one the other builds on goes with it, also where only the parts of
+/// the game know it.
+#[test]
+fn every_item_goes_with_the_class_of_its_shop_version() {
+    let b = bench("stock-shopklasse", &[SETTING_STOCK]);
+    game_values(&b, &[("SHLD_GODI_S01_AllStop_SCItem_ResistGasclouds", "AllStop"), ("SHLD_GODI_S01_AllStop_SCItem", "AllStop")]);
+    let parts = Value::Object(vec![(
+        "teile".into(),
+        Value::Object(vec![(
+            "g".into(),
+            Value::Object(vec![("klasse".into(), Value::str("RADR_IASI_S03_Name")), ("name".into(), Value::str("Delphi RS-30"))]),
+        )]),
+    )]);
+    let path = b.paths.app_file(versekit_core::erkul_slots::GAME_PARTS_FILE);
+    std::fs::write(path, versekit_core::jsonio::dumps(&parts, None, false)).expect("parts");
+    let classes = versekit_core::stock_journal::names::classes_by_name(&b.paths);
+    let class = |name: &str| classes.get(name).map(String::as_str);
+    assert_eq!(class("allstop"), Some("SHLD_GODI_S01_AllStop_SCItem"));
+    assert_eq!(class("delphi rs-30"), Some("RADR_IASI_S03_Name"));
+    assert_eq!(class("exodus-10 laser beam"), Some("HRST_LaserBeam_Bespoke"));
+    assert_eq!(class("ppb-116"), Some("Turret_PDC_BEHR_M"));
+}
+
+/// "Not your account" is not kept for good: the player may set the handle at the Basetool at any time. Asked
+/// again after ten minutes and at once after a button; "it is you" stays.
+#[test]
+fn an_unknown_account_is_asked_again_after_a_while_and_after_a_button() {
+    let code = |b: &Bench| b.sync.status().get().1.expect("status").code.clone();
+    let checks = |b: &Bench| b.double.seen().iter().filter(|line| line.contains("account")).count();
+    let b = bench("konto-neu", &[SETTING_STOCK]);
+    b.double.script_account("unknown");
+    b.pass();
+    assert_eq!(code(&b), "account_unknown");
+    b.double.script_account("match");
+    b.pass();
+    assert_eq!((code(&b).as_str(), checks(&b)), ("account_unknown", 1), "not asked at every pass");
+    b.later(601);
+    b.pass();
+    assert_eq!((code(&b).as_str(), checks(&b)), ("", 2));
+    b.later(601);
+    b.pass();
+    assert_eq!(checks(&b), 2, "it is you: never asked again");
+
+    let b = bench("konto-knopf", &[SETTING_STOCK]);
+    b.double.script_account("mismatch");
+    b.pass();
+    b.double.script_account("match");
+    b.sync.request_now();
+    b.pass();
+    assert_eq!((code(&b).as_str(), checks(&b)), ("", 2), "a button asks at once");
 }
 
 fn rejected_of(b: &Bench) -> Vec<(String, String)> {
@@ -1241,6 +1558,25 @@ fn ships_state(b: &Bench, key: &str) -> Value {
 /// An import that fills in the maker of an entry: the entry keeps its identifier, the ship over there stays the
 /// one it is linked to and no second one is made.
 #[test]
+fn a_ship_change_set_held_by_busy_loaners_keeps_its_key_and_is_tried_again() {
+    let b = bench("ships-key", &[SETTING_SHIPS]);
+    b.save_hangar(vec![ship("Avenger Titan", "Aegis Dynamics", "pledge")]);
+    b.double.fail(ROUTE_SHIPS, 409, "HANGAR_LOANERS_BUSY", None, 1);
+    b.pass();
+    assert!(b.double.ships().is_empty(), "nothing written while busy");
+    let keys = |b: &Bench| {
+        let state = b.state();
+        let kept = state.iter().find(|(k, _)| k == "kept_keys").map(|(_, v)| v.clone());
+        kept.as_ref().and_then(|k| k.get(ROUTE_SHIPS)).and_then(Value::as_object).map(Vec::len)
+    };
+    assert_eq!(keys(&b), Some(1), "kept until an answer comes");
+    b.later(11);
+    b.pass();
+    assert_eq!(b.double.ships().len(), 1, "made once");
+    assert_eq!(keys(&b), None, "answered: gone");
+}
+
+#[test]
 fn a_maker_filled_in_later_keeps_the_ship_it_is_linked_to() {
     let b = bench("ships-maker-later", &[SETTING_SHIPS]);
     b.save_hangar(vec![ship("Avenger Titan", "", "pledge")]);
@@ -1265,7 +1601,7 @@ fn a_maker_filled_in_later_keeps_the_ship_it_is_linked_to() {
 #[test]
 fn a_ship_whose_type_another_one_holds_is_no_ship_removed_over_there() {
     let b = bench("ships-type-held", &[SETTING_SHIPS]);
-    b.double.add_ship_type_name("bt-ship-avenger", "Avenger Titan Renegade");
+    b.double.add_ship_type_name("bt-ship-avenger", "Aegis Avenger Titan Renegade");
     let titan = ship("Avenger Titan", "Aegis Dynamics", "pledge");
     b.save_hangar(vec![titan.clone()]);
     b.pass();
@@ -1292,6 +1628,52 @@ fn ship_entry(name: &str, maker: &str) -> Map {
         Value::Object(map) => map,
         _ => unreachable!(),
     }
+}
+
+/// The `shipType` of every `upsert` sent so far.
+fn types_sent(b: &Bench) -> Vec<Value> {
+    b.double.ops_sent(ROUTE_SHIPS).into_iter().flatten().filter_map(|op| op.get("shipType").cloned()).collect()
+}
+
+/// The ship of the hangar is created as the type the Basetool knows under its full name, by `bt` alone.
+fn created_as(case: &str, name: &str, maker: &str, full: &str) {
+    let b = bench(case, &[SETTING_SHIPS]);
+    b.double.add_ship_type_name("bt-wanted", full);
+    b.save_hangar(vec![ship(name, maker, "pledge")]);
+    b.pass();
+    let counts = b.counts("ships");
+    assert_eq!((count(&counts, "created"), count(&counts, "unresolved")), (1, 0), "{name}: {counts:?}");
+    let only_bt = Value::Object(vec![("bt".into(), Value::str("bt-wanted"))]);
+    assert_eq!(types_sent(&b), [only_bt], "{name}");
+}
+
+#[test]
+fn a_ship_type_is_asked_for_with_the_makers_word() {
+    created_as("ships-carrack", "Carrack", "Anvil Aerospace", "Anvil Carrack");
+    created_as("ships-misc", "Starlancer TAC", "Musashi Industrial & Starflight Concern", "MISC Starlancer TAC");
+    created_as("ships-rsi", "Polaris", "Roberts Space Industries", "RSI Polaris");
+    created_as("ships-co", "Nomad", "Consolidated Outland", "C.O. Nomad");
+}
+
+#[test]
+fn a_makers_word_already_in_the_name_is_not_said_twice() {
+    created_as("ships-twice", "Mirai Guardian QI", "Mirai", "Mirai Guardian QI");
+    created_as("ships-twice-co", "C.O. Nomad", "Consolidated Outland", "C.O. Nomad");
+    created_as("ships-no-maker", "Anvil Carrack", "", "Anvil Carrack");
+}
+
+#[test]
+fn an_answer_under_another_name_is_not_taken() {
+    let b = bench("ships-other-name", &[SETTING_SHIPS]);
+    b.double.add_ship_type_name("bt-expedition", "Anvil Carrack Expedition");
+    b.double.add_ship_record("bt-expedition", "ANVL_Carrack");
+    let mut carrack = ship_entry("Carrack", "Anvil Aerospace");
+    map_set(&mut carrack, "kurz", Value::str("ANVL_Carrack"));
+    b.save_hangar(vec![Value::Object(carrack)]);
+    b.pass();
+    let counts = b.counts("ships");
+    assert_eq!((count(&counts, "created"), count(&counts, "unresolved")), (0, 1), "{counts:?}");
+    assert!(types_sent(&b).is_empty());
 }
 
 #[test]
@@ -1352,7 +1734,7 @@ fn a_refused_token_with_405_keeps_the_connection_and_invalid_grant_ends_it() {
     let error = b.sync.pass_now().expect_err("no token");
     assert_eq!(error.code, "TOKEN_FAILED");
     assert_eq!(error.status, 405);
-    assert_eq!(error.action(), versekit_core::basetool::error::Action::Stop, "a 405 is not tried again by itself");
+    assert_eq!(error.action(), versekit_core::basetool::error::Action::Retry, "a 405 is tried again by itself");
     assert!(b.sync.connection().connected(), "the refresh token is kept");
     b.double.heal();
     b.pass();
@@ -1670,6 +2052,7 @@ fn an_own_name_goes_out_and_the_ready_mark_and_the_unit_come_back() {
 fn a_folded_ship_type_keeps_the_linked_ship_and_makes_no_double() {
     let b = bench("ships-merge", &[SETTING_SHIPS]);
     b.double.add_ship_type_name("bt-ship-titan", "Titan");
+    b.double.add_ship_type_name("bt-ship-titan", "Aegis Titan");
     b.save_hangar(vec![ship("Titan", "Aegis Dynamics", "pledge")]);
     b.pass();
     let ships = b.double.ships();
@@ -1694,4 +2077,186 @@ fn a_folded_ship_type_keeps_the_linked_ship_and_makes_no_double() {
     assert_eq!(b.double.ships().len(), 1, "no double over there: {:?}", b.double.ships());
     assert_eq!(count(&b.counts("ships"), "created"), 0);
     assert_eq!(b.hangar_ships().len(), 2, "nothing taken in");
+}
+
+fn ready(name: &str, maker: &str) -> Value {
+    let mut entry = ship(name, maker, "pledge");
+    if let Value::Object(pairs) = &mut entry {
+        map_set(pairs, "einsatzbereit", Value::Bool(true));
+    }
+    entry
+}
+
+/// A concept ship of the hangar goes out like any other, without an `origin`; its ready tick, which the Basetool
+/// never keeps for it, is not sent again at every pass.
+#[test]
+fn a_concept_ship_is_sent_without_an_origin_and_its_ready_tick_does_not_loop() {
+    let b = bench("ships-concept", &[SETTING_SHIPS]);
+    b.double.add_concept_type("Drake Kraken", true);
+    b.save_hangar(vec![marked(ready("Kraken", "Drake"))]);
+    b.pass();
+    let sent = b.double.ops_sent(ROUTE_SHIPS);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0][0].get("op").and_then(Value::as_str), Some("upsert"));
+    assert_eq!(sent[0][0].get("origin"), None);
+    assert_eq!(b.double.ships().len(), 1);
+    // The Basetool never marks a concept ship ready.
+    let id = b.double.ships()[0].id.clone();
+    b.double.set_fitted(&id, false);
+    b.pass();
+    b.pass();
+    assert_eq!(b.double.ops_sent(ROUTE_SHIPS).len(), 1, "nothing more goes out");
+    let entry = b.hangar_ships().into_iter().next().expect("entry");
+    assert!(entry.iter().any(|(k, v)| k == "einsatzbereit" && *v == Value::Bool(true)), "the tick here stays");
+}
+
+#[test]
+fn a_type_nobody_may_hold_is_not_sent_and_is_asked_for_again_a_day_later() {
+    let b = bench("ships-closed", &[SETTING_SHIPS]);
+    b.double.add_concept_type("RSI Galaxy", false);
+    b.save_hangar(vec![ship("Galaxy", "RSI", "pledge")]);
+    b.pass();
+    b.pass();
+    assert!(b.double.ops_sent(ROUTE_SHIPS).is_empty(), "no create for it");
+    assert_eq!(count(&b.counts("ships"), "rejected"), 1);
+    let ext = external_of(&ship_entry("Galaxy", "RSI"));
+    assert_eq!(
+        ships_state(&b, "rejected").get(&ext).and_then(Value::as_str),
+        Some("SHIP_TYPE_NOT_HOLDABLE")
+    );
+    let asked = |b: &Bench| b.double.seen().iter().filter(|r| r.contains("/catalog/resolve")).count();
+    let before = asked(&b);
+    b.later(86401);
+    b.pass();
+    assert_eq!(asked(&b), before + 1);
+}
+
+/// The entry as an export of the pledges leaves it.
+fn marked(mut entry: Value) -> Value {
+    if let Value::Object(pairs) = &mut entry {
+        map_set(pairs, "aus_pledges", Value::Bool(true));
+    }
+    entry
+}
+
+fn origins_sent(b: &Bench) -> Vec<Option<String>> {
+    let sent = b.double.ops_sent(ROUTE_SHIPS);
+    sent.iter().flatten().map(|op| op.get("origin").and_then(Value::as_str).map(str::to_string)).collect()
+}
+
+#[test]
+fn a_ship_from_the_pledges_is_created_with_the_origin_pledge() {
+    set_thread_language(Choice::De);
+    let b = bench("ships-origin-new", &[SETTING_SHIPS]);
+    b.save_hangar(vec![marked(ship("Avenger Titan", "Aegis Dynamics", "pledge"))]);
+    b.pass();
+    assert_eq!(origins_sent(&b), vec![Some("PLEDGE".to_string())]);
+    b.pass();
+    assert_eq!(origins_sent(&b).len(), 1, "said once, nothing more goes out");
+}
+
+#[test]
+fn an_unknown_origin_over_there_is_said_once() {
+    set_thread_language(Choice::De);
+    let b = bench("ships-origin-unknown", &[SETTING_SHIPS]);
+    let id = b.double.add_ship("Avenger Titan", None, json(r#"{"kind": "MONTHS", "months": 0}"#), "");
+    b.save_hangar(vec![marked(ship("Avenger Titan", "Aegis Dynamics", "pledge"))]);
+    for _ in 0..4 {
+        b.pass();
+    }
+    let sent = origins_sent(&b);
+    assert_eq!(sent.iter().filter(|o| o.is_some()).count(), 1, "{sent:?}");
+    assert_eq!(b.double.ships().iter().find(|s| s.id == id).expect("ship").origin, "PLEDGE");
+}
+
+#[test]
+fn an_origin_the_member_chose_is_never_overwritten() {
+    set_thread_language(Choice::De);
+    let b = bench("ships-origin-chosen", &[SETTING_SHIPS]);
+    let id = b.double.add_ship("Avenger Titan", None, json(r#"{"kind": "MONTHS", "months": 0}"#), "");
+    b.double.set_origin(&id, "IN_GAME");
+    let mut entry = marked(ship("Avenger Titan", "Aegis Dynamics", "pledge"));
+    if let Value::Object(pairs) = &mut entry {
+        map_set(pairs, "lti", Value::Bool(true));
+    }
+    b.save_hangar(vec![entry]);
+    b.pass();
+    b.pass();
+    let sent = origins_sent(&b);
+    assert!(sent.len() > 1, "the link and the insurance go out: {sent:?}");
+    assert!(sent.iter().all(Option::is_none), "{sent:?}");
+    assert_eq!(b.double.ships()[0].origin, "IN_GAME");
+}
+
+#[test]
+fn a_ship_from_a_fleetyards_list_or_entered_by_hand_goes_without_an_origin() {
+    set_thread_language(Choice::De);
+    let b = bench("ships-origin-list", &[SETTING_SHIPS]);
+    let mut listed = ship("Cutlass Black", "Drake", "liste");
+    if let Value::Object(pairs) = &mut listed {
+        map_set(pairs, "quelle", Value::str("Fleetyards"));
+    }
+    b.save_hangar(vec![listed, ship("Avenger Titan", "Aegis Dynamics", "pledge")]);
+    b.pass();
+    b.pass();
+    assert_eq!(origins_sent(&b), vec![None, None]);
+}
+
+#[test]
+fn new_terms_stop_the_pass_at_the_service_document_and_ask_to_accept_them() {
+    set_thread_language(Choice::De);
+    let b = bench("fault-terms", &[SETTING_SHIPS]);
+    b.double.fail("", 403, "TERMS_NOT_ACCEPTED", None, 1);
+    let error = b.sync.pass_now().expect_err("refused");
+    assert_eq!((error.code.as_str(), error.status), ("TERMS_NOT_ACCEPTED", 403));
+    let text = versekit_core::basetool::error::error_text(&error.code);
+    assert!(text.contains("Öffne das Basetool"), "{text}");
+    b.pass();
+}
+
+fn json(text: &str) -> Value {
+    versekit_core::jsonio::loads(text).expect("json")
+}
+
+#[test]
+fn the_loaner_feed_is_followed_and_a_loaner_is_never_sent_as_a_ship() {
+    let b = bench("ships-loaners", &[SETTING_SHIPS]);
+    b.double.add_loaner("L1", json(r#"{"loanerId": "L1", "version": 1, "hidden": false}"#));
+    b.double.add_loaner("L2", json(r#"{"loanerId": "L2", "version": 0, "hidden": true}"#));
+    b.pass();
+    assert_eq!(count(&b.counts("ships"), "loaners"), 1, "hidden ones are not counted");
+    assert!(b.double.ops_sent(ROUTE_SHIPS).is_empty());
+    assert!(b.hangar_ships().is_empty(), "no hangar entry is made of a loaner");
+    b.double.end_loaner("L1");
+    b.pass();
+    let kept = ships_state(&b, "loaners");
+    let server = kept.get("server").and_then(Value::as_object).expect("server");
+    assert_eq!(server.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["L2"]);
+}
+
+#[test]
+fn a_loaner_change_carries_the_place_and_goes_again_under_its_key_when_busy() {
+    let double = Arc::new(ExchangeDouble::new());
+    let conn = double.connection(system_clock());
+    let loaner = json(
+        r#"{"loanerId": "L1", "version": 3, "orgUnitVersion": 2, "location": {"name": "Area18", "other": 1}}"#,
+    );
+    let update = LoanerChange::Update { location: None, fitted: Some(true), unit: Some(String::new()) };
+    let op = loaner_op(&loaner, &update).expect("op");
+    assert_eq!(
+        op,
+        json(
+            r#"{"op": "update", "loanerId": "L1", "version": 3, "location": {"name": "Area18"}, "fitted": true, "orgUnit": null, "orgUnitVersion": 2}"#
+        )
+    );
+    assert_eq!(loaner_op(&loaner, &LoanerChange::Hide), Some(json(r#"{"op": "hide", "loanerId": "L1"}"#)));
+    double.fail(ROUTE_LOANER_CHANGES, 409, "HANGAR_LOANERS_BUSY", None, 1);
+    let key = "11111111-2222-4333-8444-555555555555";
+    let busy = send_loaner_changes(&conn, conn.config(), vec![op.clone()], key).expect_err("busy");
+    assert_eq!(busy.code, "HANGAR_LOANERS_BUSY");
+    let again = send_loaner_changes(&conn, conn.config(), vec![op], key).expect("sent");
+    assert!(matches!(again, Sent::Answer(_)));
+    let matrix = read_matrix(&conn).expect("matrix");
+    assert_eq!((matrix.items.len(), matrix.possible.len()), (1, 2));
+    assert_eq!(matrix.items[0].loaners, ["bt-loaner"]);
 }

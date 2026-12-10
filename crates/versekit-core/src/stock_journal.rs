@@ -43,6 +43,10 @@
 //! cannot be read is left out. Both are counted and noted once per run of the
 //! program as a note (`Hinweis`) in the error log, never as an error.
 //!
+//! A purchase of goods at a commodity terminal is a request alone as well (`SShopCommodityBuyRequest`: shop,
+//! total as `price`, the GUID of the good, the amount in cSCU) and is kept as `Requested`; the same line twice is
+//! one purchase. One whose price or amount cannot be read is left out.
+//!
 //! ⚠ A move is read from its `Queued` line alone: the `New` line is mostly
 //! missing, often has source and target swapped and no usable class.
 //! `Drop` stands in `Queued` as `Interaction`. The request number is a
@@ -87,8 +91,8 @@ use crate::text::decode_replace;
 pub const FILE: &str = "lagerjournal.json";
 /// 2 holds the sales (`verkaeufe`), 3 also the sales at a commodity terminal (`nachweis`), 4 also those without
 /// usable boxes, 5 also the transfers between players (`ueberweisungen`), 6 also the fill of the stock at a place
-/// (`fuellstaende`); an older journal reads every log once more.
-pub const FORMAT: i64 = 6;
+/// (`fuellstaende`), 7 also the purchases at a commodity terminal; an older journal reads every log once more.
+pub const FORMAT: i64 = 7;
 /// A request at a commodity terminal that equals one this many seconds before it, still unproven, is the same sale.
 pub const REPEAT_SECONDS: i64 = 120;
 /// The list of the boxes before a request counts when it is at most this old.
@@ -305,6 +309,14 @@ static COMMODITY_SELL: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .expect("pattern")
 });
+static COMMODITY_BUY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"<CEntityComponentCommodityUIProvider::SendCommodityBuyRequest> Sending SShopCommodityBuyRequest - ",
+        r"playerId\[(\d+)\] shopId\[[^\]]*\] shopName\[([^\]]*)\] kioskId\[[^\]]*\] price\[([^\]]*)\] ",
+        r"shopPricePerCentiSCU\[[^\]]*\] resourceGUID\[([^\]]*)\] autoLoading\[[^\]]*\] quantity\[([^\]]*?) cSCU\]"
+    ))
+    .expect("pattern")
+});
 static PLAYER_BOX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"<CEntityComponentCommodityUIProvider::AddPlayerCommodityItem> AddingCommodityBox - ",
@@ -326,6 +338,7 @@ static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
         "SShopBuyRequest",
         "SShopSellRequest",
         "SShopCommoditySellRequest",
+        "SShopCommodityBuyRequest",
         "AddPlayerCommodityItem",
         "RmShopFlowResponse",
         "<Update Inventory Location>",
@@ -490,6 +503,8 @@ impl Reading {
             self.sell(line);
         } else if line.contains("SShopCommoditySellRequest") {
             self.commodity_sell(line);
+        } else if line.contains("SShopCommodityBuyRequest") {
+            self.commodity_buy(line);
         } else if line.contains("AddPlayerCommodityItem") {
             self.player_box(line);
         } else if line.contains("RmShopFlowResponse") {
@@ -667,6 +682,35 @@ impl Reading {
         // A list that did not hold the boxes sold can prove nothing about them.
         if before.iter().zip(&boxed).all(|((_, held), (_, sold))| held >= sold) {
             self.awaiting.push(Awaiting { index, time, shop, player, boxed, before });
+        }
+    }
+
+    /// A buy request at a commodity terminal: kept at once as `Requested`; the same line again is the same purchase.
+    /// One whose price or amount cannot be read is left out.
+    fn commodity_buy(&mut self, line: &str) {
+        self.close_listing();
+        let Some(c) = COMMODITY_BUY.captures(line) else { return };
+        let Some(time) = seconds(time_of(line)) else { return };
+        let (Ok(price_total), Ok(cscu)) = (c[3].trim().parse::<f64>(), c[5].trim().parse::<f64>()) else { return };
+        if !price_total.is_finite() || price_total < 0.0 || !cscu.is_finite() || cscu <= 0.0 {
+            return;
+        }
+        let deal = Deal {
+            time,
+            class: String::new(),
+            guid: c[4].to_string(),
+            quantity: ((cscu / 100.0).round() as u32).max(1),
+            price_total,
+            place: self.landing.clone(),
+            shop: c[2].to_string(),
+            proof: Proof::Requested,
+        };
+        let player = c[1].to_string();
+        let repeated = self.events.last().is_some_and(|(event, by)| {
+            by.as_deref() == Some(player.as_str()) && matches!(event, Event::Purchase(last) if *last == deal)
+        });
+        if !repeated {
+            self.events.push((Event::Purchase(deal), Some(player)));
         }
     }
 
@@ -1300,6 +1344,13 @@ mod tests {
          resourceGUID[1a2b3c4d-0000-4000-8000-000000000001] autoLoading[0] quantity[2] transactionMode[ResourceContainer] \
          Cargo Box Data:  [boxSize[1] | unitAmount[2]] [Team][Shops][UI]";
 
+    /// A buy request of goods at a commodity terminal; the game writes no answer for it.
+    const COMMODITY_BOUGHT: &str = "[Notice] <CEntityComponentCommodityUIProvider::SendCommodityBuyRequest> Sending \
+         SShopCommodityBuyRequest - playerId[4711] shopId[833924996091] shopName[SCShop_Admin_lt_base_g] \
+         kioskId[833924996090] price[115710.000000] shopPricePerCentiSCU[289.274994] \
+         resourceGUID[21825507-7923-4683-9bf3-9cfe316940e3] autoLoading[0] quantity[400.000000 cSCU] Cargo Box Data: \
+         boxSize[1.000000] | unitAmount[4] [Team_CoreGameplayFeatures][Shops][UI]";
+
     fn movements(events: &[Event]) -> Vec<&Movement> {
         events
             .iter()
@@ -1448,6 +1499,59 @@ mod tests {
         assert!(sale.goods() && !sale.proof.confirmed());
         assert!((sale.price_total - 1_810_296.0).abs() < f64::EPSILON);
         assert!((sale.unit_price() - 26_622.0).abs() < 1e-9, "the price of one SCU");
+    }
+
+    #[test]
+    fn a_purchase_at_a_terminal_is_read_as_requested_with_good_scu_total_and_place() {
+        let landing = "[Notice] <Update Inventory Location> Player [Spieler] is changing location. Landing [0] -> [1105]. Location [0] -> [1105]. Pending [0]";
+        let text = [at(1, landing), at(2, COMMODITY_BOUGHT)].concat();
+        let events = parse_text(&text, Some(WHO));
+        assert!(sales(&events).is_empty(), "a purchase is no sale");
+        let bought = purchases(&events);
+        assert_eq!(bought.len(), 1);
+        let purchase = bought[0];
+        // 400 cSCU are 4 SCU.
+        assert_eq!((purchase.guid.as_str(), purchase.class.as_str(), purchase.quantity), (GOLD, "", 4));
+        assert_eq!((purchase.place.as_deref(), purchase.shop.as_str()), (Some("1105"), "SCShop_Admin_lt_base_g"));
+        assert_eq!(purchase.proof, Proof::Requested);
+        assert!(purchase.goods() && !purchase.proof.confirmed());
+        assert!((purchase.price_total - 115_710.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_same_purchase_line_twice_is_one_purchase_and_a_later_one_is_another() {
+        let twice = [at(10, COMMODITY_BOUGHT), at(10, COMMODITY_BOUGHT)].concat();
+        assert_eq!(purchases(&parse_text(&twice, Some(WHO))).len(), 1);
+        let again = [at(10, COMMODITY_BOUGHT), at(20, COMMODITY_BOUGHT)].concat();
+        assert_eq!(purchases(&parse_text(&again, Some(WHO))).len(), 2);
+    }
+
+    #[test]
+    fn a_purchase_of_another_player_or_with_an_unreadable_number_is_left_out() {
+        // The number 4711 is known to belong to another handle.
+        let handle = "[Notice] <Player Inventory Request Complete> Request[1] for 'Fremder' [4711] Type[Move] \
+             Result[Succeed]";
+        let other = [at(1, handle), at(2, COMMODITY_BOUGHT)].concat();
+        assert!(purchases(&parse_text(&other, Some(WHO))).is_empty());
+        for (from, to) in [("quantity[400.000000 cSCU]", "quantity[x cSCU]"), ("price[115710.000000]", "price[x]")] {
+            let line = COMMODITY_BOUGHT.replace(from, to);
+            assert!(parse_text(&at(1, &line), Some(WHO)).is_empty(), "{to}");
+        }
+        let none = COMMODITY_BOUGHT.replace("quantity[400.000000 cSCU]", "quantity[0.000000 cSCU]");
+        assert!(parse_text(&at(1, &none), Some(WHO)).is_empty());
+    }
+
+    #[test]
+    fn a_purchase_line_of_a_log_file_reaches_the_journal_entry() {
+        let dir = crate::testdir::Dir::new("warenkauf-log");
+        let path = dir.path().join("Game.log");
+        std::fs::write(&path, [at(1, COMMODITY_BOUGHT), at(2, "[Notice] <Nothing> happens")].concat()).expect("log");
+        let entry = read_log(path.to_str().expect("path"), Some(WHO)).expect("a session");
+        let bought = entry.iter().find(|(key, _)| key == "kaeufe").map(|(_, value)| value);
+        let Some(Value::Array(bought)) = bought else { panic!("no purchases: {entry:?}") };
+        assert_eq!(bought.len(), 1);
+        let deal = Deal::from_value(&bought[0]).expect("a deal");
+        assert_eq!((deal.quantity, deal.proof), (4, Proof::Requested));
     }
 
     #[test]
@@ -2220,7 +2324,7 @@ mod tests {
             let sold: Vec<(&str, Proof)> = after[0].sales.iter().map(|s| (s.class.as_str(), s.proof)).collect();
             assert_eq!(sold, [("mag", Proof::Answer), ("", Proof::Requested)]);
             assert_eq!(number(get(&load(&setup.paths), "format")), Some(FORMAT as f64));
-            assert_eq!(FORMAT, 6);
+            assert_eq!(FORMAT, 7);
             assert_eq!(catch_up(&src, std::slice::from_ref(&file)), 0);
         }
 

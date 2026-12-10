@@ -47,8 +47,11 @@ impl Earned {
         tf("ov_heute_verdient", &[("0", Arg::from(crate::finance_page::signed(self.net as f64)))])
     }
 
-    /// The hint: the biggest changes of the day, one per line.
+    /// The hint: the biggest changes of the day, one per line; without one, that nothing was booked yet.
     pub fn hint(&self) -> String {
+        if self.posts.is_empty() {
+            return t("ov_heute_verdient_nichts");
+        }
         let mut text = t("ov_heute_verdient_posten");
         for (reason, amount) in &self.posts {
             text.push('\n');
@@ -58,7 +61,8 @@ impl Earned {
     }
 }
 
-/// The money of the calendar day of `now` in `ledger`; `None` while the day has no change of the balance.
+/// The money of the calendar day of `now` in `ledger`: nought without posts while the day has no change of the
+/// balance (the line stands as long as its switch is on); `None` only if the day cannot be worked out.
 /// `offset` is the time zone ([`finance::local_offset`]), `booking_text` what a booking is called.
 pub fn of(
     ledger: &Ledger,
@@ -70,19 +74,40 @@ pub fn of(
     let (window, _, _) = finance::windows(&ask, offset)?;
     let changes = &ledger.book.changes;
     let mut inside: Vec<usize> = (0..changes.len()).filter(|i| !changes[*i].gap && window.contains(changes[*i].at)).collect();
-    if inside.is_empty() {
-        return None;
-    }
     let net = profit::profit(&ledger.book, window.from, window.to).net();
     inside.sort_by_key(|i| std::cmp::Reverse(changes[*i].delta().abs()));
     let posts = inside.into_iter().take(POSTS).map(|i| (reason_text(ledger, i, booking_text), changes[i].delta())).collect();
     Some(Earned { net, posts })
 }
 
-/// The money of today from the files of the data folder, as the finance page reads them.
-pub fn load(paths: &Paths, now: i64) -> Option<Earned> {
+/// What the files of the data folder say about the money, as the finance page reads them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Money {
+    /// The money of today; `None` only if the day cannot be worked out.
+    pub earned: Option<Earned>,
+    /// The balance of the account the finance page shows (worked out from the Game.log after the player entered
+    /// a balance once); `None` while none was entered.
+    pub account: Option<f64>,
+}
+
+/// The money from the files of the data folder, as the finance page reads them.
+pub fn load(paths: &Paths, now: i64) -> Money {
     let data = crate::finance_page::Data::load(paths);
-    of(&data.ledger, now, &finance::local_offset, &crate::finance_page::booking_text)
+    Money {
+        earned: of(&data.ledger, now, &finance::local_offset, &crate::finance_page::booking_text),
+        account: data.account.balance(),
+    }
+}
+
+/// The line "balance according to the log": the balance of the account of the finance page, the number covered in
+/// the streamer mode.
+pub fn account_line(balance: f64, lang: versekit_core::language::Lang, covered: bool) -> String {
+    let shown = if covered {
+        versekit_core::streamer::placeholder()
+    } else {
+        versekit_core::formats::money(lang, balance)
+    };
+    versekit_core::language::tf_in(lang, "ov_kontostand_log", &[("0", Arg::from(shown))])
 }
 
 #[cfg(test)]
@@ -132,8 +157,16 @@ mod tests {
         assert!(earned.posts.iter().all(|(reason, _)| reason == &t("tb_g_unbekannt")), "the reason of the account history");
         assert!(earned.line().contains("+247.313") && earned.line().starts_with(&t("ov_heute_verdient").replace(" {0}", "")));
         assert_eq!(earned.hint().lines().count(), 1 + POSTS);
-        // The next day has no change yet: no line.
-        assert!(of(&ledger, today + DAY + 60, &utc, &booking).is_none());
+        // The next day has no booking yet: the line stands with nought, its hint says why.
+        let empty = of(&ledger, today + DAY + 60, &utc, &booking).expect("the line stands without a booking");
+        assert_eq!(empty, Earned::default());
+        assert_eq!(empty.line(), "Heute verdient: 0 aUEC");
+        assert_eq!(empty.hint(), "Heute noch nichts gebucht.");
+        // An account history with nothing at all, and the same in English.
+        set_thread_language(Choice::En);
+        let none = of(&Ledger::default(), today + 3600, &utc, &booking).expect("also without any history");
+        assert_eq!(none.hint(), "Nothing booked today yet.");
+        assert!(none.line().starts_with("Earned today: 0"));
         set_thread_language(Choice::Auto);
     }
 }

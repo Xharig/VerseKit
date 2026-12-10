@@ -53,7 +53,11 @@ impl Action {
 }
 
 /// Codes after which a later attempt can succeed.
-pub const RETRY: [&str; 12] = [
+pub const RETRY: [&str; 14] = [
+    // An answer of the token endpoint without an OAuth error, such as a gap of the login service.
+    "TOKEN_FAILED",
+    // A catalogue update holds the member's loaners; the same change set goes again under the same key.
+    "HANGAR_LOANERS_BUSY",
     // The bank switched off for connected applications: only the bank area waits.
     "BANK_EXCHANGE_DISABLED",
     "RATE_LIMITED",
@@ -143,6 +147,7 @@ impl ApiError {
             || matches!(
                 self.code.as_str(),
                 "NETWORK"
+                    | "TOKEN_FAILED"
                     | "SERVICE_UNAVAILABLE"
                     | "EXCHANGE_DISABLED"
                     | "REGISTRY_UNAVAILABLE"
@@ -341,9 +346,15 @@ mod tests {
         assert_eq!(ApiError::new("CLIENT_REVOKED", 401).action(), Action::Relogin);
         assert_eq!(ApiError::new("CLIENT_VERSION_UNSUPPORTED", 403).action(), Action::Update);
         assert_eq!(ApiError::new("RATE_LIMITED", 429).action(), Action::Retry);
+        assert_eq!(ApiError::new("HANGAR_LOANERS_BUSY", 409).action(), Action::Retry);
         assert_eq!(ApiError::new("ANYTHING", 502).action(), Action::Retry);
         assert_eq!(ApiError::new("ANYTHING", 0).action(), Action::Retry);
         assert_eq!(ApiError::new("NOT_PERMITTED", 403).action(), Action::Stop);
+        // A token answer without an OAuth error is tried again; one with its own code stays as it was.
+        assert_eq!(ApiError::new("TOKEN_FAILED", 405).action(), Action::Retry);
+        assert_eq!(ApiError::new("TOKEN_FAILED", 400).action(), Action::Retry);
+        assert_eq!(ApiError::new("invalid_grant", 400).action(), Action::Relogin);
+        assert_eq!(ApiError::new("invalid_client", 401).action(), Action::Stop);
         // The lock of the test mode comes without an answer and still halts: no retries in the background.
         assert_eq!(ApiError::new(crate::testmode::BASETOOL_LOCKED, 0).action(), Action::Stop);
         assert_eq!(ApiError::new(crate::testmode::WRITE_GUARD, 0).action(), Action::Stop, "no retries either");
@@ -360,6 +371,7 @@ mod tests {
         assert!(ApiError::network("kein Netz").is_server_side());
         assert!(ApiError::new("BACKEND_RELAY_FAILED", 200).is_server_side());
         assert!(ApiError::new("ANYTHING", 502).is_server_side());
+        assert!(ApiError::new("TOKEN_FAILED", 405).is_server_side());
         for ours in ["NOT_PERMITTED", "AMBIGUOUS", "RATE_LIMITED", "CLIENT_REVOKED"] {
             assert!(!ApiError::new(ours, 403).is_server_side(), "{ours}");
         }

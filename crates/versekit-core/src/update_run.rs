@@ -570,11 +570,60 @@ pub struct SetupJob {
     pub at_exit: bool,
 }
 
+/// The name of the installer's program folder (`AppName` of `packaging/installer.iss`).
+const DEFAULT_FOLDER: &str = "VerseKit";
+
+/// The folder an update of the test build installs into: that of the installation players get, never the folder of
+/// the test build `program` itself. The first of the folders `registered` names one that is not its own, else the
+/// installer's default below `local_appdata`; empty when neither is known.
+pub fn live_folder(program: &Path, registered: &[PathBuf], local_appdata: Option<&str>) -> PathBuf {
+    let own = program.parent();
+    let default = local_appdata.map(|base| Path::new(base).join("Programs").join(DEFAULT_FOLDER));
+    registered.iter().cloned().chain(default).find(|folder| own.is_none_or(|own| !same_path(folder, own))).unwrap_or_default()
+}
+
+/// The folders the registry names for the installation players get: that of the program the installer wrote under
+/// its own key, then the `InstallLocation` of its entry under "Apps & Features".
+#[cfg(windows)]
+fn registered_folders(host: &crate::paths::Host) -> Vec<PathBuf> {
+    use crate::paths::registry;
+    if !host.registry {
+        return Vec::new();
+    }
+    let value = |key: &str, name: &str| {
+        let text = registry::open(registry::HKEY_CURRENT_USER, key)?.value(name)?;
+        let text = text.trim_matches(['"', ' ']).to_string();
+        (!text.is_empty()).then(|| PathBuf::from(text))
+    };
+    let program = value(r"Software\Xharig\VerseKit", "Programm").and_then(|p| p.parent().map(Path::to_path_buf));
+    // The `AppId` of `packaging/installer.iss`.
+    let entry = value(
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C4B1E93-2A6F-4D58-B0E1-9F3A5C8D2461}_is1",
+        "InstallLocation",
+    );
+    program.into_iter().chain(entry).collect()
+}
+
+#[cfg(not(windows))]
+fn registered_folders(_host: &crate::paths::Host) -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// The folder the installer of an update installs into (`/DIR`): the folder of the running program `program`, and
+/// for the test build that of the installation players get ([`live_folder`]).
+pub fn target_folder(test_build: bool, paths: &Paths, program: &Path) -> PathBuf {
+    if test_build {
+        live_folder(program, &registered_folders(&paths.host), paths.host.var_set("LOCALAPPDATA"))
+    } else {
+        program.parent().map(Path::to_path_buf).unwrap_or_default()
+    }
+}
+
 /// Tells the installer of an update not to start the program again: the player ended it.
 pub const NO_START_SWITCH: &str = "/VKKEINSTART";
 
 /// The command line of the installer: silent with its progress window, no message boxes, no restart of the
-/// computer, running programs closed, into the folder of the running program (⚠ else a second copy), with its
+/// computer, running programs closed, into the folder of the job (⚠ else a second copy), with its
 /// log; then [`UPDATE_SWITCH`] and what the update run needs. ⚠ Every path in quotes: the installer reads
 /// `/NAME="a b"` as one value. At the end of the program (`at_exit`) without the progress window and with
 /// [`NO_START_SWITCH`].
@@ -582,10 +631,13 @@ pub fn setup_arguments(job: &SetupJob) -> String {
     let pids = job.wait_for.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     let (silent, no_start) =
         if job.at_exit { ("/VERYSILENT", format!(" {NO_START_SWITCH}")) } else { ("/SILENT", String::new()) };
+    let folder = match job.target_dir.as_os_str().is_empty() {
+        true => String::new(),
+        false => format!(" /DIR=\"{}\"", job.target_dir.display()),
+    };
     format!(
-        "{silent} /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR=\"{}\" /LOG=\"{}\" {UPDATE_SWITCH} \
+        "{silent} /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS{folder} /LOG=\"{}\" {UPDATE_SWITCH} \
          /VKPIDS={pids} /VKSPERRE=\"{}\" /VKERGEBNIS=\"{}\" /VKPROTOKOLL=\"{}\"{no_start}",
-        job.target_dir.display(),
         job.setup_log.display(),
         job.lock.display(),
         job.result.display(),
@@ -611,8 +663,8 @@ pub fn free_setup_log(path: &Path, temp: &Path) -> PathBuf {
     temp.join(format!("versekit-update-setup-{}.txt", updater::now() as i64))
 }
 
-/// The job for the installer of this run: the installer in `downloaded`, the program file `program` and its
-/// folder. The installer waits for this process and every other process running `program`.
+/// The job for the installer of this run: the installer in `downloaded`, the program file `program` and the folder
+/// to install into ([`target_folder`]). The installer waits for this process and every other process running `program`.
 pub fn setup_job(paths: &Paths, downloaded: &updater::Downloaded, program: &Path, temp: &Path) -> SetupJob {
     let own = std::process::id();
     let mut wait_for = vec![own];
@@ -620,7 +672,7 @@ pub fn setup_job(paths: &Paths, downloaded: &updater::Downloaded, program: &Path
     SetupJob {
         setup: downloaded.path.clone(),
         checksum: downloaded.checksum.clone(),
-        target_dir: program.parent().map(Path::to_path_buf).unwrap_or_default(),
+        target_dir: target_folder(crate::edition::IS_TEST_BUILD, paths, program),
         setup_log: free_setup_log(Path::new(&paths.app_file(SETUP_LOG)), temp),
         log: PathBuf::from(paths.app_file(LOG_FILE)),
         result: PathBuf::from(paths.app_file(RESULT_FILE)),

@@ -94,7 +94,8 @@ pub(crate) fn write_beside(paths: &Paths, file: &str, data: &mut Map, format: i6
         }
         let temp = format!("{target}.neu");
         jsonio::write_new(&temp, jsonio::dumps(&Value::Object(data.clone()), None, false).as_bytes())?;
-        jsonio::os_replace(&temp, &target)
+        // A synchronising or scanning program holds the target for a moment: tried again for a few seconds.
+        jsonio::replace_file(&temp, &target)
     })();
     match result {
         Ok(()) => true,
@@ -337,6 +338,40 @@ mod tests {
         assert_eq!(span_of_text(&stamped("2026-10-01T11:00:00", "2026-10-01T10:00:00", true)), None);
         assert_eq!(span_of_text("OnClientSpawned ohne Stempel"), None);
         assert!(span_of_text(&stamped("2026-10-01T10:00:00", "2026-10-01T10:00:00", true)).is_some());
+    }
+
+    /// A target another program holds for a moment (a synchronising or scanning one) is written once it is free;
+    /// one that stays held keeps its content, the new text waits beside it and the save says it failed.
+    #[test]
+    #[cfg(windows)]
+    fn a_save_waits_while_the_file_is_held_for_a_moment_and_says_so_when_it_stays_held() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = crate::testdir::Dir::new("write-beside-held");
+        let home = dir.path().to_string_lossy().into_owned();
+        let paths = Paths::new(Host::new(Flavor::native(), &[(crate::envvars::ENV_HOME, home.as_str())], &home));
+        let mut data: Map = vec![("sitzungen".into(), Value::Array(Vec::new()))];
+        assert!(crate::stock_journal::save(&paths, &mut data));
+        let target = paths.app_file(crate::stock_journal::FILE);
+        let hold = || fs::OpenOptions::new().read(true).share_mode(0).open(&target).expect("held");
+
+        let held = hold();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            drop(held);
+        });
+        map_set(&mut data, "neu", Value::int(1));
+        assert!(crate::stock_journal::save(&paths, &mut data), "written once the file is free");
+        release.join().expect("thread");
+        let written = fs::read_to_string(&target).expect("file");
+        assert!(written.contains("\"neu\""), "{written}");
+
+        let held = hold();
+        map_set(&mut data, "spaeter", Value::int(2));
+        assert!(!crate::stock_journal::save(&paths, &mut data), "a failure is told");
+        drop(held);
+        assert_eq!(fs::read_to_string(&target).expect("file"), written, "the file keeps its content");
+        let beside = fs::read_to_string(format!("{target}.neu")).expect("beside");
+        assert!(beside.contains("\"spaeter\""), "{beside}");
     }
 
     #[test]

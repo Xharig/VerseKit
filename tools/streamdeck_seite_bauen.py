@@ -468,9 +468,9 @@ def telemetrie_abschnitt():
         element("h2", "Telemetrie auf dem Stream Deck", "Telemetry on the Stream Deck"),
         "\n".join([
             element("p", "Seit VerseKit 5.8.0 kennt das Stream Deck deine Spielwerte. Dafür muss die Spieltelemetrie "
-                         "an sein (Spiel › Spiel › „Spieltelemetrie lesen“). Alles bleibt auf deinem PC.",
+                         "an sein (Einstellungen › Spiel & Daten › „Spieltelemetrie lesen“). Alles bleibt auf deinem PC.",
                     "Since VerseKit 5.8.0 the Stream Deck knows your game values. For this the game telemetry must "
-                    "be on (Game › Game › “Spieltelemetrie lesen”). Everything stays on your PC."),
+                    "be on (Settings › Game & data › “Read game telemetry”). Everything stays on your PC."),
             liste, knoepfe]))
 
 

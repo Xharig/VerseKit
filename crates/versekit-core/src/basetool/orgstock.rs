@@ -885,7 +885,8 @@ fn set(op: &mut Map, key: &str, value: Value) {
 }
 
 /// A new entry in the pool, held by `holder_ref` (from the member list).
-/// `material` and `location` are `{bt?, name}` and `{name, uex?}`.
+/// `material` and `location` are `{bt?, name}` and `{name, uex?}`. `quality`
+/// goes out as given, also in pieces: the caller passes 0 for an item.
 #[allow(clippy::too_many_arguments)]
 pub fn op_book_in(
     unit_id: &str,
@@ -905,7 +906,7 @@ pub fn op_book_in(
         ("holder".into(), Value::str(holder_ref)),
         ("material".into(), material),
         ("location".into(), location),
-        ("quality".into(), Value::int(if unit == PIECE { 0 } else { quality })),
+        ("quality".into(), Value::int(quality)),
         ("stolen".into(), Value::Bool(stolen)),
         ("quantity".into(), quantity(amount, unit)),
     ];
@@ -1343,7 +1344,7 @@ mod tests {
         );
         assert_eq!(
             jsonio::dumps(&book_in, None, false),
-            r#"{"op": "book-in", "unit": "u1", "holder": "r1", "material": {"bt": "m1"}, "location": {"name": "Area18"}, "quality": 0, "stolen": false, "quantity": {"amount": 2, "unit": "PIECE"}}"#
+            r#"{"op": "book-in", "unit": "u1", "holder": "r1", "material": {"bt": "m1"}, "location": {"name": "Area18"}, "quality": 700, "stolen": false, "quantity": {"amount": 2, "unit": "PIECE"}}"#
         );
         let pool = op_move_pool("u1", &entry, "u2", None, SCU, true);
         assert_eq!(

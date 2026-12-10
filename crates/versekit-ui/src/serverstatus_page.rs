@@ -81,7 +81,7 @@ impl ServerStatusState {
     pub fn with_files(paths: &Paths) -> ServerStatusState {
         #[cfg(not(test))]
         let net: Option<Arc<dyn Net>> = {
-            let agent = versekit_core::basetool::config::user_agent(env!("CARGO_PKG_VERSION"));
+            let agent = versekit_core::basetool::config::user_agent(versekit_core::edition::VERSION);
             Some(Arc::new(versekit_core::net::Web::new(&agent, std::time::Duration::from_secs(15), 4 * 1024 * 1024)))
         };
         // The tests of this crate never ask the network.

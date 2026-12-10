@@ -39,7 +39,7 @@ pub const ENTRY: &str = "Data/Libs/Config/defaultProfile.xml";
 /// The file in the data folder of the program.
 pub const CACHE_FILE: &str = "aktionsnamen.json";
 /// Changes when what is kept changes, or the way the mark is made: older files then count for nothing.
-pub const CACHE_VERSION: i64 = 7;
+pub const CACHE_VERSION: i64 = 8;
 
 /// The `defaultProfile.xml` of the archive as XML text.
 ///
@@ -93,6 +93,17 @@ fn to_value(profile: &Profile, mark: &str) -> Value {
         ("etiketten".into(), Value::Object(labels)),
         ("standard".into(), Value::Object(standard)),
         ("gruppen".into(), Value::Object(groups)),
+        // Every `actionmap` an action stands in: a line of the player elsewhere is one the game does not take.
+        (
+            "heimaten".into(),
+            Value::Object(
+                profile
+                    .homes
+                    .iter()
+                    .map(|(k, homes)| (k.clone(), Value::Array(homes.iter().map(|h| Value::str(h.as_str())).collect())))
+                    .collect(),
+            ),
+        ),
         ("karten".into(), Value::Object(maps)),
         // How the game takes the key of an action, where it does not simply follow it.
         ("halten".into(), Value::Object(profile.timings.iter().map(|(k, t)| (k.to_string(), Value::str(t.word().as_str()))).collect())),
@@ -127,6 +138,10 @@ fn from_value(value: &Value, mark: &str) -> Option<Profile> {
         if let Some(group) = group.as_str() {
             profile.groups.set(action, group.to_string());
         }
+    }
+    for (action, homes) in value.get("heimaten")?.as_object()? {
+        let Value::Array(homes) = homes else { continue };
+        profile.homes.insert(action.clone(), homes.iter().filter_map(Value::as_str).map(String::from).collect());
     }
     for (map, pair) in value.get("karten")?.as_object()? {
         let Value::Array(pair) = pair else { continue };
@@ -173,6 +188,60 @@ pub fn profile(paths: &Paths) -> Profile {
         let _ = jsonio::save_json(&cache, &to_value(&profile, &mark), 2, false);
     }
     profile
+}
+
+/// The profile of the game in the channel folder `folder` (another channel than the one of `paths` too): from the
+/// kept file when it is of that archive, else read from its archive without keeping it (the kept file stays the one of
+/// the channel of `paths`). Empty without a readable archive.
+pub fn profile_of_channel(paths: &Paths, folder: &Path) -> Profile {
+    let archive = folder.join(versekit_core::paths::ARCHIVE_NAME);
+    if !archive.is_file() {
+        return Profile::default();
+    }
+    let mark = mark(&archive);
+    if !mark.is_empty()
+        && let Some(value) = jsonio::load_json(&paths.app_file(CACHE_FILE), None, "control_profile.cache")
+        && let Some(kept) = from_value(&value, &mark)
+    {
+        return kept;
+    }
+    let _topic = versekit_core::archive_lock::reading_for("controls");
+    match GameData::open_file(&archive).and_then(|game| profile_xml(&game)) {
+        Ok(xml) => Profile::from_xml(&xml).unwrap_or_default(),
+        Err(error) => {
+            errors::record("control_profile.read_channel", &error);
+            Profile::default()
+        }
+    }
+}
+
+/// Keeps the factory keys of the Stream Deck plugin ([`versekit_core::streamdeck::GAME_KEYS_FILE`]) current for the
+/// archive of `paths`: written anew only when the archive is another one.
+pub fn keep_deck_keys(paths: &Paths) {
+    let Some(archive) = paths.archive_file() else { return };
+    let mark = mark(Path::new(&archive));
+    if mark.is_empty() || versekit_core::streamdeck::game_keys_mark(paths).as_deref() == Some(mark.as_str()) {
+        return;
+    }
+    let profile = profile(paths);
+    // An archive that could not be read is recorded by [`profile`] already; the file stays.
+    if !profile.is_empty() {
+        versekit_core::streamdeck::write_game_keys(paths, &profile, &mark);
+    }
+}
+
+/// Where the bindings of actions a patch moved can be taken from for the channel of `paths` ([`joysticks_carry::find`]),
+/// and what is kept of the bindings of the installed channels on the way: a patch may drop them from the file, the
+/// copy stays.
+///
+/// [`joysticks_carry::find`]: versekit_core::joysticks_carry::find
+pub fn carry_sources(paths: &Paths) -> Vec<versekit_core::joysticks_carry::Source> {
+    let own = profile(paths);
+    let archive_mark = |folder: &str| mark(&Path::new(folder).join(versekit_core::paths::ARCHIVE_NAME));
+    versekit_core::joysticks_carry::find(
+        paths,
+        &versekit_core::joysticks_carry::Factory { own: &own, mark: &archive_mark },
+    )
 }
 
 #[cfg(test)]

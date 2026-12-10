@@ -824,7 +824,8 @@ fn on_real_data_the_page_reads_the_built_in_log_in_the_language_of_the_window() 
     bench.page.go_to("hf_wasistneu");
     let german = bench.settle();
     assert!(shows(&german, &t("s_wn_lead")));
-    // The version of the program itself (`v5.2.0`), not its series, is listed.
+    // The version of the workspace itself (`v5.2.0`), not its series, is listed; the version of the test build stands
+    // for a release the log does not hold yet.
     let series = format!("v{}", env!("CARGO_PKG_VERSION"));
     assert!(shows(&german, &series), "the version of the program is listed: {series}");
     versekit_core::language::set_thread_language(versekit_core::language::Choice::En);
@@ -837,7 +838,7 @@ fn on_real_data_the_page_reads_the_built_in_log_in_the_language_of_the_window() 
     };
     let (de, en) = (first(versekit_core::language::Lang::De), first(versekit_core::language::Lang::En));
     assert_ne!(de, en, "the two logs differ");
-    let start = |texts: &[(String, Pos2)], line: &str| shows(texts, &line[..line.len().min(25)]);
+    let start = |texts: &[(String, Pos2)], line: &str| shows(texts, &line.chars().take(25).collect::<String>());
     assert!(start(&english, &en) && !start(&english, &de), "the English log is shown in English");
     versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
     let _ = std::fs::remove_dir_all(dir);
@@ -846,32 +847,27 @@ fn on_real_data_the_page_reads_the_built_in_log_in_the_language_of_the_window() 
 #[test]
 fn the_overview_says_how_the_update_stands_and_leads_to_the_update_page() {
     let _language = crate::language_lock();
-    let line = |key: &str, args: &[(&str, Arg)]| tf(key, args);
-    let unknown = line("s_fg_update_unbekannt", &[("0", Arg::from("5.0.0"))]);
-    let current = line("s_fg_update_aktuell", &[("0", Arg::from("5.0.0"))]);
-    let offered = line("s_fg_update_neu", &[("0", Arg::from("5.0.1")), ("1", Arg::from("5.0.0"))]);
+    let button = t("s_fg_update_knopf");
+    let offered = tf("s_fg_update_neu", &[("0", Arg::from("5.0.1")), ("1", Arg::from("5.0.0"))]);
 
-    // No list of versions read yet: nothing is claimed.
+    // No list of versions read yet: no row and no button.
     let (mut bench, dir) = offline_window("uebersicht-update", Vec::new());
     bench.page.open_overview();
     bench.time = Some(1.0);
     let texts = bench.settle();
-    assert!(shows(&texts, &unknown), "{texts:?}");
-    assert!(!shows(&texts, &current) && !shows(&texts, &offered), "no claim without a list");
+    assert!(!shows(&texts, &offered) && !shows(&texts, &button), "no row without a list: {texts:?}");
 
-    // The newest version is the running one.
+    // The newest version is the running one: still no row and no button.
     write_cache(&dir, vec![release("v5.0.0", false)]);
     bench.time = Some(62.0);
     let texts = bench.settle();
-    assert!(shows(&texts, &current), "{texts:?}");
-    assert!(!shows(&texts, &unknown) && !shows(&texts, &offered));
+    assert!(!shows(&texts, &offered) && !shows(&texts, &button), "no row when up to date: {texts:?}");
 
     // A newer one is on offer: it is named with the running one.
     write_cache(&dir, vec![release("v5.0.1", false), release("v5.0.0", false)]);
     bench.time = Some(124.0);
     let texts = bench.settle();
-    assert!(shows(&texts, &offered), "{texts:?}");
-    assert!(!shows(&texts, &current) && !shows(&texts, &unknown));
+    assert!(shows(&texts, &offered) && shows(&texts, &button), "{texts:?}");
 
     // The button leads to the page that fetches it.
     bench.click(&t("s_fg_update_knopf"));

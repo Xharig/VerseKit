@@ -321,13 +321,13 @@ impl DeckHost {
         })
     }
 
-    /// Why game actions cannot be pressed now: VerseKit or only the game with administrator rights.
+    /// Why game actions cannot be pressed now: VerseKit or only the game with administrator rights
+    /// ([`streamdeck::rights_block`]); the game counts whichever window is in front.
     fn blocked(&self) -> Option<&'static str> {
-        if versekit_core::anti_afk::self_elevated() == Some(true) {
-            return Some("admin");
-        }
-        use versekit_core::anti_afk::Platform;
-        (versekit_core::anti_afk::System.game_needs_admin() == Some(true)).then_some("spiel_admin")
+        streamdeck::rights_block(
+            versekit_core::anti_afk::self_elevated(),
+            versekit_core::anti_afk::game_process_elevated(),
+        )
     }
 
     fn send(&self, pick: impl Fn(&Senders) -> &Sender<()>) -> Result<(), Refused> {
@@ -349,7 +349,9 @@ impl DeckHost {
     /// Stream Deck program; the page of keys says the plugin is old and offers „Set up“ from then on.
     fn offer_newer_plugin(&self, installed: &str, shipped: Option<(String, String)>) -> Result<(), Refused> {
         let Some((file, version)) = shipped else { return Ok(()) };
-        if !streamdeck::version_older(installed, &version)
+        // A run on a copy of the data never installs anything into the Stream Deck program.
+        if self.paths.host.copy.is_some()
+            || !streamdeck::version_older(installed, &version)
             || self.paths.setting(streamdeck::SETTING_PLUGIN_OFFERED).as_deref() == Some(version.as_str())
         {
             return Ok(());
@@ -373,7 +375,7 @@ impl DeckHost {
 
     fn game_action(&self, action: &str, phase: Phase) -> Result<(), Refused> {
         if phase == Phase::Up {
-            self.keys.up(action, self.sink.as_ref(), Instant::now());
+            self.keys.up(action, self.sink.as_ref(), self.sink.now());
             return Ok(());
         }
         if let Some(why) = self.blocked() {
@@ -386,7 +388,7 @@ impl DeckHost {
         };
         match how {
             None => Err(Refused { status: 400, code: "aktion" }),
-            Some(How::Keyboard { keys, .. }) => match self.keys.down(action, &keys, timing, self.sink.as_ref(), Instant::now()) {
+            Some(How::Keyboard { keys, .. }) => match self.keys.down(action, &keys, timing, self.sink.as_ref(), self.sink.now()) {
                 Ok(()) => Ok(()),
                 Err(NotSent::NotInFront) => Err(Refused { status: 409, code: "nicht_vorne" }),
                 Err(NotSent::Failed) => Err(Refused { status: 503, code: "nicht_gesendet" }),
@@ -587,6 +589,10 @@ impl Host for DeckHost {
         map
     }
 
+    fn stock(&self) -> Value {
+        streamdeck::stock_value(&self.paths)
+    }
+
     fn bindings(&self) -> Value {
         self.refresh_bindings();
         let store = lock(&self.bindings);
@@ -626,11 +632,20 @@ pub struct Deck {
     pub host: Arc<DeckHost>,
     paths: Paths,
     pid: u32,
+    /// Where a run on a copy of the data leaves its key file apart for the plugin ([`streamdeck::test_key_file`]);
+    /// none on the real data.
+    apart: Option<String>,
 }
 
 impl Deck {
-    /// Starts the interface on a port the system hands out and writes the key file.
+    /// Starts the interface on a port the system hands out and writes the key file; a run on a copy of the data
+    /// writes it into the copy and a second one where the plugin looks for a run on a copy.
     pub fn start(paths: &Paths, host: DeckHost) -> Option<Deck> {
+        Deck::start_apart(paths, host, streamdeck::test_key_file())
+    }
+
+    /// [`Deck::start`] with the place for a copy's second key file given (none on the real data).
+    pub fn start_apart(paths: &Paths, host: DeckHost, apart: Option<String>) -> Option<Deck> {
         let listener = streamdeck_server::bind().ok()?;
         let port = listener.local_addr().ok()?.port();
         let key = streamdeck::new_key()?;
@@ -638,7 +653,16 @@ impl Deck {
         let host = Arc::new(host);
         let pid = std::process::id();
         let own = Paths::new(paths.host.clone());
-        streamdeck::write_key_file(&own, &KeyFile { port, key, pid }).ok()?;
+        let apart = apart.filter(|_| paths.host.copy.is_some());
+        // A run on a copy writes inside the copy only; the folder of the second key file is the one place besides.
+        if let Some(folder) = apart.as_deref().and_then(|file| std::path::Path::new(file).parent()) {
+            versekit_core::writeguard::allow_also(&folder.to_string_lossy());
+        }
+        let file = KeyFile { port, key, pid };
+        streamdeck::write_key_file(&own, &file).ok()?;
+        if let Some(apart) = &apart {
+            let _ = streamdeck::write_key_file_at(apart, &file);
+        }
         let (s, h): (Arc<Server>, Arc<dyn Host>) = (server.clone(), host.clone());
         std::thread::Builder::new().name("streamdeck".into()).spawn(move || streamdeck_server::serve(listener, s, h)).ok()?;
         let (s, h) = (server.clone(), host.clone());
@@ -647,11 +671,11 @@ impl Deck {
             .spawn(move || {
                 loop {
                     std::thread::sleep(versekit_core::streamdeck_keys::WATCH_EVERY);
-                    h.keys.watch(h.sink.as_ref(), s.last_contact(), Instant::now());
+                    h.keys.watch(h.sink.as_ref(), s.last_contact(), h.sink.now());
                 }
             })
             .ok()?;
-        Some(Deck { server, host, paths: own, pid })
+        Some(Deck { server, host, paths: own, pid, apart })
     }
 
     /// Switches the interface on (with a new key) or off (key file gone, held keys let go).
@@ -661,9 +685,15 @@ impl Deck {
                 self.server.set_secret(key.clone());
                 let file = KeyFile { port: self.server.port(), key, pid: self.pid };
                 let _ = streamdeck::write_key_file(&self.paths, &file);
+                if let Some(apart) = &self.apart {
+                    let _ = streamdeck::write_key_file_at(apart, &file);
+                }
             }
         } else if !on {
             streamdeck::remove_key_file(&self.paths, self.pid);
+            if let Some(apart) = &self.apart {
+                streamdeck::remove_key_file_at(apart, self.pid);
+            }
             self.host.keys.release_all(self.host.sink.as_ref());
         }
         self.server.set_enabled(on);
@@ -695,6 +725,8 @@ mod tests {
 
     struct Fake {
         sent: Mutex<Vec<KeyEvent>>,
+        /// The moment the keys are timed by, where a test sets it.
+        clock: Mutex<Option<Instant>>,
     }
 
     struct Shared(Arc<Fake>);
@@ -707,9 +739,25 @@ mod tests {
             self.0.sent.lock().unwrap().extend_from_slice(events);
             Ok(())
         }
+        fn now(&self) -> Instant {
+            self.0.clock.lock().unwrap().unwrap_or_else(Instant::now)
+        }
     }
 
     fn host() -> (DeckHost, mpsc::Receiver<()>, mpsc::Receiver<Order>, Arc<Fake>) {
+        // A throwaway data folder of its own: the state reads the refinery jobs and the hangar from there.
+        let folder = std::env::temp_dir().join(format!("versekit-deckhost-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::create_dir_all(&folder);
+        let home = folder.to_string_lossy().into_owned();
+        let paths = Paths::new(SystemHost::new(
+            versekit_core::pypath::Flavor::native(),
+            &[(versekit_core::envvars::ENV_HOME, home.as_str())],
+            &home,
+        ));
+        host_on(paths)
+    }
+
+    fn host_on(paths: Paths) -> (DeckHost, mpsc::Receiver<()>, mpsc::Receiver<Order>, Arc<Fake>) {
         let (tx, rx) = mpsc::channel();
         let senders = Senders {
             overlay: tx.clone(),
@@ -723,18 +771,74 @@ mod tests {
             mining_scanner: tx,
         };
         let (orders_tx, orders_rx) = mpsc::channel();
-        let fake = Arc::new(Fake { sent: Mutex::new(Vec::new()) });
-        // A throwaway data folder of its own: the state reads the refinery jobs and the hangar from there.
-        let folder = std::env::temp_dir().join(format!("versekit-deckhost-{}", versekit_core::testdir::run_tag()));
-        let _ = std::fs::create_dir_all(&folder);
-        let home = folder.to_string_lossy().into_owned();
-        let paths = Paths::new(SystemHost::new(
-            versekit_core::pypath::Flavor::native(),
-            &[(versekit_core::envvars::ENV_HOME, home.as_str())],
-            &home,
-        ));
+        let fake = Arc::new(Fake { sent: Mutex::new(Vec::new()), clock: Mutex::new(None) });
         let host = DeckHost::new(paths, Arc::default(), senders, orders_tx, Arc::new(|| {}), Box::new(Shared(fake.clone())));
         (host, rx, orders_rx, fake)
+    }
+
+    /// The paths of a copy of the data in a throwaway folder, as `--daten` makes them, with the write lock of the
+    /// thread as the overlay sets it (inside the copy only).
+    fn copy_paths(name: &str) -> (Paths, std::path::PathBuf) {
+        let root = versekit_core::testdir::fresh(name);
+        std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("folder");
+        let text = root.to_string_lossy().into_owned();
+        let base = SystemHost::new(versekit_core::pypath::Flavor::native(), &[], &text);
+        versekit_core::writeguard::deny(true);
+        versekit_core::writeguard::allow_under(Some(&text));
+        (Paths::for_copy(base, &text).expect("a copy"), root)
+    }
+
+    #[test]
+    fn a_run_on_a_copy_of_the_data_leaves_a_second_key_file_apart_that_goes_with_it_and_the_real_data_are_not_touched() {
+        let (paths, root) = copy_paths("deck-kopie");
+        let apart = versekit_core::streamdeck::test_key_file_in(&versekit_core::testdir::fresh("deck-apart"));
+        let (host, ..) = host_on(Paths::new(paths.host.clone()));
+        let deck = Deck::start_apart(&paths, host, Some(apart.clone())).expect("started");
+        let own = streamdeck::read_key_file(&paths).expect("the file inside the copy");
+        let second = streamdeck::read_key_file_at(&apart).expect("the file apart, where the plugin looks");
+        assert_eq!((own.port, own.pid), (second.port, second.pid));
+        assert_eq!(own.key, second.key);
+        // Switched off it takes both away, switched on again both come back with a new key.
+        deck.set_on(false);
+        assert!(streamdeck::read_key_file(&paths).is_none() && streamdeck::read_key_file_at(&apart).is_none());
+        // The server tells its port once its thread runs; a key file written before says port 0 and reads as none.
+        let until = Instant::now() + Duration::from_secs(5);
+        while deck.server.port() == 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        deck.set_on(true);
+        let again = streamdeck::read_key_file_at(&apart).expect("back");
+        assert_ne!(again.key, own.key);
+        assert_eq!(streamdeck::read_key_file(&paths).map(|k| k.key), Some(again.key));
+        deck.stop();
+        assert!(streamdeck::read_key_file_at(&apart).is_none());
+        versekit_core::writeguard::deny(false);
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(std::path::Path::new(&apart).ancestors().nth(2).expect("folder"));
+    }
+
+    #[test]
+    fn a_run_on_the_real_data_leaves_no_second_key_file() {
+        let (host, ..) = host();
+        let place = versekit_core::testdir::fresh("deck-echt-apart");
+        let apart = versekit_core::streamdeck::test_key_file_in(&place);
+        let paths = Paths::new(host.paths.host.clone());
+        let deck = Deck::start_apart(&paths, host, Some(apart.clone())).expect("started");
+        assert!(streamdeck::read_key_file(&paths).is_some(), "the file of the real data");
+        assert!(streamdeck::read_key_file_at(&apart).is_none(), "no second one: the real data need none");
+        deck.stop();
+        let _ = std::fs::remove_dir_all(place);
+    }
+
+    #[test]
+    fn a_run_on_a_copy_of_the_data_installs_no_plugin() {
+        let (paths, root) = copy_paths("deck-kopie-plugin");
+        let (host, _, orders, _) = host_on(paths);
+        let shipped = || Some(("C:/VerseKit/VerseKit.streamDeckPlugin".to_string(), "5.7.1.200".to_string()));
+        host.offer_newer_plugin("5.7.0.100", shipped()).expect("quiet");
+        assert!(orders.try_recv().is_err(), "an older plugin: the file is not opened from a copy");
+        versekit_core::writeguard::deny(false);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -872,14 +976,18 @@ mod tests {
         if host.blocked().is_some() {
             return;
         }
-        let start = Instant::now();
+        let pressed = Instant::now();
+        let at = |ms: u64| pressed + Duration::from_millis(ms);
+        *fake.clock.lock().unwrap() = Some(pressed);
         host.command(&Command::GameAction { action: "v_master_mode_cycle_long".into(), phase: Phase::Down }).expect("down");
+        *fake.clock.lock().unwrap() = Some(at(60));
         host.command(&Command::GameAction { action: "v_master_mode_cycle_long".into(), phase: Phase::Up }).expect("up");
         let ups = || fake.sent.lock().unwrap().iter().filter(|e| e.up).count();
         assert_eq!((host.keys.count(), ups()), (1, 0), "a tap of the deck does not let go at once");
-        host.keys.watch(host.sink.as_ref(), Some(Duration::ZERO), start + Duration::from_millis(200));
+        // The threshold of 250 ms and the margin of 50 ms, from the press.
+        host.keys.watch(host.sink.as_ref(), Some(Duration::ZERO), at(299));
         assert_eq!(ups(), 0, "not before the game took it");
-        host.keys.watch(host.sink.as_ref(), Some(Duration::ZERO), start + Duration::from_millis(400));
+        host.keys.watch(host.sink.as_ref(), Some(Duration::ZERO), at(300));
         assert_eq!((host.keys.count(), ups()), (0, 3), "let go after the threshold");
     }
 

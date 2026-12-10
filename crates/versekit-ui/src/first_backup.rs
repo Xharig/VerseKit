@@ -157,7 +157,7 @@ impl FailedBackup {
             ui.add_space(14.0);
             if self.working() {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().color(color(scheme.accent)));
+                    widgets::spinner(ui, scheme, None);
                     ui.add(egui::Label::new(t("erst_sich_arbeitet")).wrap());
                 });
                 return;

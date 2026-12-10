@@ -334,6 +334,7 @@ mod raffinerie;
 mod raffinerie_windows;
 mod regionen;
 mod report;
+mod rahmen;
 mod ruf;
 mod scmdb;
 mod schreiben;
@@ -645,6 +646,7 @@ fn main() -> ExitCode {
             )
         }
         [cmd, channel, out] if cmd == "auszug" => extract::run(channel, out),
+        [cmd, folder, out] if cmd == "rahmen" => rahmen::run(folder, out),
         [cmd, channel, filter, out] if cmd == "katalogteil" => extract::part(channel, filter, out),
         [cmd, catalog, stored] if cmd == "rufstufen" => ruf::ranks(catalog, stored),
         [cmd, folder, merged, stored] if cmd == "auftragsruf" => ruf::contracts(folder, merged, stored),
@@ -713,6 +715,7 @@ fn main() -> ExitCode {
                   versekit-parity katalog_start <daten> <kanalordner> [--gegenprobe]\n       \
                   versekit-parity usage <python.json> <ausgabe.json> [--gegenprobe]\n       \
                   versekit-parity auszug <kanalordner|p4k-kopie> <ausgabeordner>\n       \
+                  versekit-parity rahmen <auszug> <ausgabe.json>\n       \
                   versekit-parity katalogteil <kanalordner|p4k-kopie> <filter> <datei>\n       \
                   versekit-parity rufstufen <reputation.json> <rufstufen.json>\n       \
                   versekit-parity auftragsruf <auszug> <merged.json> <auftragsruf.json>\n       \

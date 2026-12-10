@@ -44,6 +44,8 @@ use versekit_core::telemetry::warnings::Limits;
 use versekit_core::telemetry::{Link, Reader, State};
 use versekit_core::theme::{Color, Scheme};
 
+mod passphrase_card;
+
 use crate::layout::GAP;
 use crate::tiles::{self, TileTexts};
 use crate::widgets::{self, ButtonKind};
@@ -82,6 +84,8 @@ pub struct TelemetryBoard {
     body_read: bool,
     /// Follows the seat of the player, for the preset that follows it.
     seat: SeatWatch,
+    /// The passphrase of the telemetry: the field to paste it and which one counts.
+    key: passphrase_card::PassphraseCard,
 }
 
 /// What can be taken back.
@@ -107,6 +111,7 @@ impl TelemetryBoard {
             body: Arc::new(Mutex::new(crate::biometrics_card::sample_body())),
             body_read: true,
             seat: SeatWatch::default(),
+            key: Default::default(),
         }
     }
 
@@ -133,6 +138,7 @@ impl TelemetryBoard {
             body: Arc::default(),
             body_read: false,
             seat: SeatWatch::default(),
+            key: Default::default(),
         }
     }
 
@@ -152,12 +158,14 @@ impl TelemetryBoard {
             let own = Paths::new(paths.host.clone());
             let wake = Arc::clone(&self.window);
             self.reader = Some(Reader::start(
+                telemetry::passphrase_of(Paths::new(paths.host.clone())),
                 move || telemetry::enabled(&own),
                 move || {
                     if let Some((ctx, drawn)) = wake.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
                         && drawn.elapsed() < WAKE_WITHIN
                     {
-                        ctx.request_repaint();
+                        // A delay, however short: egui draws two pictures for a request without one.
+                        ctx.request_repaint_after(std::time::Duration::from_millis(1));
                     }
                 },
             ));
@@ -221,6 +229,10 @@ impl TelemetryBoard {
         if !live {
             widgets::hint(ui, scheme, &t(link.text_key()));
         }
+        // Where the game asks or refuses, the field to paste into stands right here.
+        if matches!(link, Link::NoPassphrase | Link::WrongPassphrase) {
+            self.passphrase_card(ui, scheme, None);
+        }
         // The injuries follow the telemetry: a death, a spawn or a full health again clears them.
         let body = {
             let mut body = self.body.lock().unwrap_or_else(PoisonError::into_inner);
@@ -234,11 +246,13 @@ impl TelemetryBoard {
             }
             body.clone()
         };
-        // One card for the whole board: its tiles stand apart from the tiles of the overview below.
-        widgets::card(ui, scheme, |ui| {
+        // One card for the whole board: its tiles stand apart from the tiles of the overview below. The cells of the
+        // board are room the tiles are dragged into and grown over, so the card is noted as a board.
+        let shown = widgets::card(ui, scheme, |ui| {
             ui.set_width(ui.available_width());
             self.body(ui, scheme, texts, &state, &body, now, live);
         });
+        widgets::drawn_cards::note_board(shown.response.rect);
         ui.add_space(GAP);
         // The values change about twenty times a second; the page shows them five times a second.
         if live {
@@ -371,7 +385,7 @@ impl TelemetryBoard {
     /// real data and looks again while it waits for the game.
     pub fn hides_values(&mut self, ctx: &egui::Context) -> bool {
         self.start(ctx);
-        if self.reader.as_ref().is_some_and(|r| r.link() == Link::Waiting) {
+        if self.reader.as_ref().is_some_and(|r| r.link().looks_again()) {
             ctx.request_repaint_after(LOOK_EVERY);
         }
         if !self.visible() {
@@ -400,7 +414,7 @@ impl TelemetryBoard {
     /// The tabs of the presets and the "+" for an own one, at the top of the overview; nothing without telemetry.
     pub fn show_tabs(&mut self, ui: &mut Ui, scheme: &Scheme) {
         self.start(ui.ctx());
-        if self.reader.as_ref().is_some_and(|r| r.link() == Link::Waiting) {
+        if self.reader.as_ref().is_some_and(|r| r.link().looks_again()) {
             ui.ctx().request_repaint_after(LOOK_EVERY);
         }
         if !self.visible() {
@@ -441,7 +455,15 @@ impl TelemetryBoard {
             self.preset_row(ui, scheme);
         });
         ui.add_space(GAP);
+        let link = self.snapshot().1;
+        let refused = matches!(link, Link::NoPassphrase | Link::WrongPassphrase).then(|| t(link.text_key()));
+        self.passphrase_card(ui, scheme, refused.as_deref());
         true
+    }
+
+    fn passphrase_card(&mut self, ui: &mut Ui, scheme: &Scheme, refused: Option<&str>) {
+        let paths = self.paths.as_ref().filter(|_| self.saves);
+        self.key.show(ui, scheme, paths, refused);
     }
 
     /// The seat at `now` (`None` without telemetry): when it changed and the switch is on, the preset of the new seat
@@ -698,6 +720,11 @@ fn lamp_look(scheme: &Scheme, state: u8, lit: bool) -> (Color, Color) {
     }
 }
 
+/// Whether a blinking lamp is in its lit half at `time`; with motion reduced it stays lit.
+pub(crate) fn lamp_lit(time: f64) -> bool {
+    versekit_core::motion::reduced() || (time / LAMP_BLINK) as i64 % 2 == 0
+}
+
 /// The grid of lamps in `rect` that makes the lamps largest: two columns of five or five columns of two.
 fn lamp_grid(rect: egui::Rect) -> (usize, usize) {
     let size = |columns: usize, rows: usize| {
@@ -725,7 +752,8 @@ pub(crate) fn lamp_board(ui: &Ui, scheme: &Scheme, rect: egui::Rect, states: [u8
             let size = ui.painter().layout_no_wrap((*label).to_string(), font.clone(), egui::Color32::WHITE).size();
             size.x + 6.0 <= across && size.y + 2.0 <= down
         });
-    let lit = (time / LAMP_BLINK) as i64 % 2 == 0;
+    let still = versekit_core::motion::reduced();
+    let lit = lamp_lit(time);
     let radius = crate::control_radius(scheme);
     for (i, state) in states.into_iter().enumerate() {
         let (column, row) = (i % columns, i / columns);
@@ -738,7 +766,7 @@ pub(crate) fn lamp_board(ui: &Ui, scheme: &Scheme, rect: egui::Rect, states: [u8
             ui.painter().text(lamp.center(), egui::Align2::CENTER_CENTER, LAMP_LABELS[i], font.clone(), color(ink));
         }
     }
-    if states.iter().any(|state| matches!(state, 3 | 5)) {
+    if !still && states.iter().any(|state| matches!(state, 3 | 5)) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
     }
 }
@@ -1037,7 +1065,7 @@ pub fn dashboard_of(
             .collect(),
         None => Vec::new(),
     };
-    crate::overlay::Dashboard { presets, chosen, tiles, waiting, names }
+    crate::overlay::Dashboard { presets, chosen, tiles, waiting, names, rows: false }
 }
 
 /// A value short enough for a small tile, in the language of this thread.

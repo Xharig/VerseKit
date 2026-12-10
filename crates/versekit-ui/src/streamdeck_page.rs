@@ -37,6 +37,9 @@ use versekit_core::jsonio::Value;
 use crate::settings;
 use crate::widgets::{self, ButtonKind};
 
+mod touchportal;
+pub use touchportal::show_touch_portal_page;
+
 const ASK_EVERY: Duration = Duration::from_secs(2);
 
 /// What the overlay reports of the interface.
@@ -44,7 +47,10 @@ const ASK_EVERY: Duration = Duration::from_secs(2);
 pub struct Report {
     /// The interface answered.
     pub reachable: bool,
+    /// The Stream Deck plugin asks.
     pub connected: bool,
+    /// The Touch Portal plugin asks.
+    pub touch_portal: bool,
     pub failures: u64,
     pub device_hint: Option<String>,
     pub in_use: Vec<String>,
@@ -130,6 +136,8 @@ pub struct StreamDeckState {
     bar_hidden: bool,
     /// The state of the `actionmaps.xml` the open preview was worked out on.
     preview_stamp: Option<String>,
+    /// What only the tab Touch Portal keeps.
+    touch_portal: touchportal::TouchPortalState,
 }
 
 /// The plan of the game actions the plugin reported, worked out without a click, for the numbers beside the button.
@@ -143,6 +151,22 @@ struct Counted {
     quiet: Result<(), String>,
     /// When a game that ended lately counts as quiet: the line beside the buttons counts down to it.
     quiet_at: Option<Instant>,
+    /// How many actions have own lines in a group the game of this channel no longer has them in
+    /// ([`versekit_core::joysticks_write::move_home_text`]).
+    moved: usize,
+}
+
+/// How many actions of the `actionmaps.xml` of the channel have own lines in a group where the factory setting no
+/// longer has them: the game does not take those lines.
+fn moved_count(paths: &Paths) -> usize {
+    let Some(file) = versekit_core::joysticks::actionmaps_path(paths, None) else { return 0 };
+    let Ok(text) = std::fs::read_to_string(&file) else { return 0 };
+    let profile = versekit_gamedata::control_profile::profile(paths);
+    if profile.is_empty() {
+        return 0;
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    versekit_core::joysticks_write::move_home_text(text, &profile).map_or(0, |(_, moved)| moved.len())
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -174,6 +198,7 @@ fn ask(paths: &Paths) -> Option<Report> {
     Some(Report {
         reachable: true,
         connected: value.get("verbunden") == Some(&Value::Bool(true)),
+        touch_portal: value.get(streamdeck::REPORT_TOUCH_PORTAL) == Some(&Value::Bool(true)),
         failures: match value.get("fehlversuche") {
             Some(Value::Int(n)) => n.parse().unwrap_or(0),
             _ => 0,
@@ -356,7 +381,8 @@ impl StreamDeckState {
             })
             .collect();
         let in_use: Vec<String> = actions.iter().map(|(action, ..)| (*action).to_string()).collect();        let report = Report { reachable: true, connected: true, in_use: in_use.clone(), ..Report::default() };
-        let counted = Counted { key: (in_use, false, String::new()), items: Ok((items, names)), quiet: Ok(()), quiet_at: None };
+        let counted =
+            Counted { key: (in_use, false, String::new()), items: Ok((items, names)), quiet: Ok(()), quiet_at: None, moved: 0 };
         StreamDeckState {
             on: true,
             auto_page: true,
@@ -443,7 +469,8 @@ impl StreamDeckState {
             let quiet = versekit_core::game_files::check_quiet(&paths)
                 .map_err(|_| versekit_core::language::with_language(lang, || game_not_quiet(&paths)));
             let quiet_at = quiet.is_err().then(|| quiet_in(versekit_core::game_start::not_quiet(&paths).as_ref())).flatten();
-            *lock(&counted) = Some(Counted { key, items, quiet, quiet_at });
+            let moved = moved_count(&paths);
+            *lock(&counted) = Some(Counted { key, items, quiet, quiet_at, moved });
             *lock(&counting) = false;
             ctx.request_repaint();
         });
@@ -695,6 +722,23 @@ impl StreamDeckState {
         }
     }
 
+    /// Moves the own lines of the actions the game of this channel keeps in another group to that group, with a copy
+    /// of the file first ([`versekit_core::joysticks_write::move_home`]); then counts again.
+    fn move_home(&mut self) {
+        let Some(paths) = &self.paths else { return };
+        let profile = versekit_gamedata::control_profile::profile(paths);
+        match versekit_core::joysticks_write::move_home(paths, &profile, None, None) {
+            Ok((_, moved)) => {
+                self.message = Some((tf("sd_f_umgezogen", &[("0", Arg::from(moved.len()))]), true));
+            }
+            Err(failure) => {
+                let reason = if failure.game_not_quiet() { game_not_quiet(paths) } else { failure.text() };
+                self.message = Some((tf("sd_f_fehler", &[("0", Arg::from(reason))]), false));
+            }
+        }
+        self.counted_at = None;
+    }
+
     fn undo(&mut self, whole: bool) {
         let Some(paths) = &self.paths else { return };
         let result = if whole { streamdeck_fill::restore_copy(paths).map(|()| Vec::new()) } else { streamdeck_fill::undo(paths) };
@@ -936,7 +980,12 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
     let wait_line = state.wait_line(plan.is_some());
     let wait_icon = if state.counting_down() { "clock" } else { "triangle-alert" };
     let wait_rows = usize::from(wait_line.is_some());
-    let fill_rows = 1 + wait_rows + plan_rows + record_rows;
+    // Own lines in a group the game of this channel no longer reads them from (5.0 moved the doors): one row to move
+    // them over.
+    let moved = lock(&state.counted).as_ref().map_or(0, |c| c.moved);
+    let moved_rows = usize::from(moved > 0 && !state.copy);
+    let mut move_home = false;
+    let fill_rows = 1 + moved_rows + wait_rows + plan_rows + record_rows;
     let mut switched = None;
     let mut auto_switched = None;
     let mut set_up = false;
@@ -1037,13 +1086,24 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
                 });
             }
             (_, r) => {
+                if moved_rows == 1 && r == 1 {
+                    let help = tf("sd_f_alte_gruppe_h", &[("0", Arg::from(moved))]);
+                    settings::setting_row(ui, scheme, &t("sd_f_alte_gruppe"), &help, false, |row| {
+                        let word = t("sd_f_umziehen_knopf");
+                        let blocked = write_blocked.as_deref();
+                        let button =
+                            widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("arrow-left-right").blocked(blocked);
+                        move_home = row.add(button).clicked() && blocked.is_none();
+                    });
+                    return;
+                }
                 if let Some(wait) = &wait_line
-                    && r == 1
+                    && r == 1 + moved_rows
                 {
                     widgets::status_box(ui, scheme, scheme.yellow, wait_icon, &t("sd_f_gesperrt"), wait);
                     return;
                 }
-                let r = r - 1 - wait_rows;
+                let r = r - 1 - moved_rows - wait_rows;
                 if let Some((items, names)) = &plan {
                     if r == 0 {
                         let adds = items.iter().any(|i| {
@@ -1190,6 +1250,10 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
     }
     if whole {
         state.undo(true);
+        state.message_in_sight = true;
+    }
+    if move_home {
+        state.move_home();
         state.message_in_sight = true;
     }
 }
@@ -1511,6 +1575,7 @@ mod tests {
             items: Ok((items, names)),
             quiet: if quiet { Ok(()) } else { Err("läuft".into()) },
             quiet_at: None,
+            moved: 0,
         };
         StreamDeckState { on: true, counted: Arc::new(Mutex::new(Some(counted))), ..StreamDeckState::default() }
     }

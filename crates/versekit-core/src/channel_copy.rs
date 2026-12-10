@@ -29,7 +29,9 @@
 use std::path::Path;
 
 use crate::backup;
+use crate::controls;
 use crate::errors;
+use crate::joysticks_write;
 use crate::game_files::{self, WriteError};
 use crate::graphics;
 use crate::joysticks;
@@ -183,7 +185,31 @@ fn graphics_items(paths: &Paths, source: &str, target: &str) -> Result<Vec<Item>
     Ok(vec![Item { name: "attributes.xml".to_string(), to, bytes }])
 }
 
-fn controls_items(paths: &Paths, source: &str, target: &str) -> Result<Vec<Item>, CopyError> {
+/// `bytes` of a binding file with the lines of the actions the factory setting `profile` of the target keeps in
+/// another `actionmap` moved there ([`joysticks_write::move_home_text`]); unchanged where nothing moves or the text
+/// cannot be read so.
+fn moved_home(bytes: Vec<u8>, profile: &controls::Profile) -> Vec<u8> {
+    let (bom, rest) = match bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
+        Some(rest) => (true, rest),
+        None => (false, bytes.as_slice()),
+    };
+    let Ok(text) = std::str::from_utf8(rest) else { return bytes };
+    match joysticks_write::move_home_text(text, profile) {
+        Ok((new, moved)) if !moved.is_empty() => {
+            let mut out = if bom { vec![0xef, 0xbb, 0xbf] } else { Vec::new() };
+            out.extend_from_slice(new.as_bytes());
+            out
+        }
+        _ => bytes,
+    }
+}
+
+fn controls_items(
+    paths: &Paths,
+    source: &str,
+    target: &str,
+    profile: Option<&controls::Profile>,
+) -> Result<Vec<Item>, CopyError> {
     let found = controls_in(paths, source);
     if found.is_empty() {
         return Err(CopyError::NothingToGive(Part::Controls));
@@ -211,6 +237,10 @@ fn controls_items(paths: &Paths, source: &str, target: &str) -> Result<Vec<Item>
                 return Err(CopyError::Damaged(Part::Controls, name));
             }
             flavor.join_all(&profile_folder, &[&plain])
+        };
+        let bytes = match profile.filter(|p| !p.is_empty()) {
+            Some(profile) => moved_home(bytes, profile),
+            None => bytes,
         };
         items.push(Item { name, to, bytes });
     }
@@ -285,6 +315,23 @@ fn write_user_cfg(paths: &Paths, target: &str, lines: &[String]) -> Result<PartR
 ///
 /// [`CopyError`]: see there; before anything is written, everything is read and checked.
 pub fn copy(paths: &Paths, source: &str, target: &str, parts: &[Part]) -> Result<Report, CopyError> {
+    copy_into(paths, source, target, parts, None)
+}
+
+/// [`copy`] with the factory setting of the target channel: the lines of the controls whose action the target keeps
+/// in another `actionmap` than the source go there ([`joysticks_write::move_home_text`]), so that a patch that moved
+/// actions does not leave them where the target's game no longer takes them.
+///
+/// # Errors
+///
+/// See [`copy`].
+pub fn copy_into(
+    paths: &Paths,
+    source: &str,
+    target: &str,
+    parts: &[Part],
+    target_profile: Option<&controls::Profile>,
+) -> Result<Report, CopyError> {
     if parts.is_empty() {
         return Err(CopyError::NothingChosen);
     }
@@ -296,7 +343,7 @@ pub fn copy(paths: &Paths, source: &str, target: &str, parts: &[Part]) -> Result
     for part in PARTS.into_iter().filter(|p| parts.contains(p)) {
         match part {
             Part::Graphics => plan.push((part, graphics_items(paths, source, target)?, None)),
-            Part::Controls => plan.push((part, controls_items(paths, source, target)?, None)),
+            Part::Controls => plan.push((part, controls_items(paths, source, target, target_profile)?, None)),
             Part::UserCfg => plan.push((part, Vec::new(), Some(user_cfg_lines(source)?))),
         }
     }

@@ -37,7 +37,6 @@ use versekit_core::update_flow::{Env, Fetch, NoBackup, Runner, State};
 use versekit_core::update_run;
 use versekit_core::update_swap::Started;
 use versekit_core::updater::{self, Packaging, Release};
-use versekit_core::version::is_prerelease;
 
 use crate::layout::GAP;
 use crate::widgets::{self, ButtonKind};
@@ -442,7 +441,7 @@ impl UpdateUi {
     /// The channel of the button in the head: a test version runs, or the setting asks for test versions
     /// (`test_on`).
     pub fn wants_prerelease(&self, stage: Stage) -> bool {
-        is_prerelease(&self.env.own_version) || stage.with_prerelease()
+        updater::with_prereleases(&self.env.own_version, stage.with_prerelease())
     }
 
     /// What a fetch of the newest version asks for on `stage`: the beta only on the stage „Betatester“.

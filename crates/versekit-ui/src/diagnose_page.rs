@@ -16,8 +16,9 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! The page "Fehler melden": the report as text for the player to read, a
-//! name and a sentence of the player's own, up to four images, and three
-//! ways out: send it, open it as a GitHub issue, copy it.
+//! name and a sentence of the player's own, up to four images, and four
+//! ways out: send it, open it as a GitHub issue, copy it, save it with its
+//! files as one ZIP for the support.
 //!
 //! Nothing leaves by itself. Sending needs the box ticked and a click; what
 //! goes out is the text in the box, with the names and paths taken out
@@ -73,6 +74,9 @@ fn sharp_text(native: Option<f32>) -> String {
         None => t("b_scharf_ohne"),
     }
 }
+
+/// The folder of the taught images of the signature scanner and the files of its templates.
+type ScanFiles = (String, versekit_core::signature_scan::OwnFiles);
 
 /// How a message under the buttons is colored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +224,10 @@ pub struct DiagnoseState {
     basetool: Option<SyncHandle>,
     /// "Send" was clicked once with an empty sentence: the player was asked for one, the next click sends.
     asked_for_sentence: bool,
+    /// The save dialog of the archive for the support, with the archive made on the click.
+    archive: Option<(file_dialog::Pending, Vec<u8>)>,
+    /// What shows the folder of the saved archive (tests show none).
+    show_folder: fn(&str) -> bool,
 }
 
 impl DiagnoseState {
@@ -256,6 +264,8 @@ impl DiagnoseState {
             copy: false,
             basetool: None,
             asked_for_sentence: false,
+            archive: None,
+            show_folder: if cfg!(test) { |_| true } else { browser::show_folder },
         }
     }
 
@@ -482,13 +492,25 @@ impl DiagnoseState {
                     self.sent(result);
                 }
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
-                Err(TryRecvError::Disconnected) => self.sending = None,
+                Err(TryRecvError::Disconnected) => {
+                    // The sending thread ended without an answer: said like a failure, the text stays.
+                    self.sending = None;
+                    self.say(tf("s_di_ab_weg", &[("0", Arg::from(t("s_di_ab_abgebrochen")))]), Tone::Bad);
+                }
             }
         }
         if let Some(answer) = self.dialog.as_ref().and_then(file_dialog::Pending::take) {
             self.dialog = None;
             if let Some(path) = answer {
                 self.attach_path(&path);
+            }
+        }
+        if let Some(answer) = self.archive.as_ref().and_then(|(pending, _)| pending.take())
+            && let Some((_, bytes)) = self.archive.take()
+        {
+            // Cancelled: nothing is said.
+            if let Some(target) = answer.filter(|path| !path.is_empty()) {
+                self.write_archive(target, &bytes);
             }
         }
         let now = ctx.input(|i| i.time);
@@ -558,7 +580,7 @@ impl DiagnoseState {
         }
     }
 
-    // ---------------------------------------------------------- the three ways out
+    // ---------------------------------------------------------- the ways out
 
     /// The sentence is spent once the report went out by any way; the box
     /// stays as it is, so a second copy holds the same text.
@@ -580,6 +602,71 @@ impl DiagnoseState {
         self.message_used();
     }
 
+    /// The files that go with the report: the images the player attached and, with the switch on, the archive of the
+    /// scan images; the same for sending and for the archive.
+    fn attachments(
+        images: &[(Vec<u8>, ImageKind)],
+        scans: Option<(String, ScanFiles)>,
+        refinery: &str,
+    ) -> Vec<Attachment> {
+        let mut attachments: Vec<Attachment> = send::image_files(images);
+        if let Some((who, (folder, own))) = scans
+            && let Some(data) = versekit_core::signature_scan::sample_archive(&who, &folder, &own, refinery)
+        {
+            attachments.push(Attachment {
+                name: versekit_core::signature_scan::archive_name(&who),
+                data,
+                mime: "application/zip".to_string(),
+            });
+        }
+        attachments
+    }
+
+    /// The report with its files as one ZIP for the support: asks where to save it, the Downloads folder first.
+    pub fn save_archive(&mut self, ctx: &egui::Context) {
+        if self.archive.is_some() {
+            return;
+        }
+        self.commit_reporter();
+        let (text, _) = self.fresh_text(ctx);
+        let images: Vec<(Vec<u8>, ImageKind)> = self.pictures.iter().map(|p| (p.data.clone(), p.kind)).collect();
+        let scans = self.scan_consent.then(|| self.scan_files().map(|files| (self.reporter.clone(), files))).flatten();
+        let refinery = versekit_core::refinery_scan::screen::keep_folder(&self.paths);
+        let attachments = Self::attachments(&images, scans, &refinery);
+        let stamp = stamp_now();
+        let Some(bytes) = send::archive(&text, &stamp, &attachments, &Redactor::new(&self.paths)) else {
+            self.say(t("s_di_zip_weg_schwaerzen"), Tone::Bad);
+            return;
+        };
+        let downloads = std::path::Path::new(&self.paths.host.home()).join("Downloads");
+        let start = downloads.is_dir().then(|| downloads.to_string_lossy().into_owned());
+        let filters: file_dialog::Filters = &[("ZIP", &["zip"])];
+        let name = send::archive_name(&stamp);
+        let pending = file_dialog::save_file(ctx, &t("s_di_zip_titel"), filters, start.as_deref(), &name);
+        self.archive = Some((pending, bytes));
+    }
+
+    /// Writes the archive to `target` (with `.zip` added where it lacks it), shows its folder and says so.
+    fn write_archive(&mut self, mut target: String, bytes: &[u8]) {
+        if !target.to_lowercase().ends_with(".zip") {
+            target.push_str(".zip");
+        }
+        let path = std::path::Path::new(&target);
+        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        match send::save_archive(&target, bytes) {
+            Ok(()) => {
+                if let Some(folder) = path.parent() {
+                    (self.show_folder)(&folder.to_string_lossy());
+                }
+                self.say(tf("s_di_zip_ok", &[("0", Arg::from(name.as_str()))]), Tone::Good);
+                self.message_used();
+            }
+            Err(error) => {
+                self.say(tf("s_di_zip_weg", &[("0", Arg::from(error.to_string().as_str()))]), Tone::Bad);
+            }
+        }
+    }
+
     pub fn open_issue(&mut self, ctx: &egui::Context) {
         self.commit_reporter();
         let (text, _) = self.fresh_text(ctx);
@@ -593,7 +680,7 @@ impl DiagnoseState {
     }
 
     /// The folder of the taught images of the signature scanner and the files of the templates taught.
-    fn scan_files(&self) -> Option<(String, versekit_core::signature_scan::OwnFiles)> {
+    fn scan_files(&self) -> Option<ScanFiles> {
         use versekit_core::signature_scan as scan;
         let own = scan::OwnFiles::in_folder(|name| self.paths.app_file(name));
         let folder =
@@ -657,16 +744,7 @@ impl DiagnoseState {
                     .map(|t| Arc::new(t) as Arc<dyn Transport>)
                     .map_err(|_| SendFailure::Unreachable),
             };
-            let mut attachments: Vec<Attachment> = send::image_files(&images);
-            if let Some((who, (folder, own))) = scans
-                && let Some(data) = versekit_core::signature_scan::sample_archive(&who, &folder, &own, &refinery)
-            {
-                attachments.push(Attachment {
-                    name: versekit_core::signature_scan::archive_name(&who),
-                    data,
-                    mime: "application/zip".to_string(),
-                });
-            }
+            let attachments = Self::attachments(&images, scans, &refinery);
             let result = transport.and_then(|transport| {
                 send::submit(transport.as_ref(), &target, &text, &version, &stamp_now(), &attachments)
             });
@@ -738,7 +816,7 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut DiagnoseState) {
     small(ui, &t("s_div_lead"), sub);
     ui.add_space(GAP);
 
-    // The three ways out stay at the top, in sight without scrolling, in the card of sending.
+    // The ways out stay at the top, in sight without scrolling, in the card of sending.
     widgets::card(ui, scheme, |ui| {
         widgets::card_title(ui, scheme, &t("s_div_senden_kopf"));
         match (state.target.address(), state.target.available()) {
@@ -763,8 +841,10 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut DiagnoseState) {
             let send_word = t("s_di_absenden");
             // No target: the button is locked, with the reason, instead of answering only after a click.
             let off = (!state.target.available()).then(|| state.off_text());
-            let send =
-                widgets::Button::new(&send_word, ButtonKind::Danger, scheme).icon("send").blocked(off.as_deref());
+            // While a report is on its way the button is locked too: a second click would be lost.
+            let running = t("s_di_ab_laeuft");
+            let blocked = off.as_deref().or(state.is_sending().then_some(running.as_str()));
+            let send = widgets::Button::new(&send_word, ButtonKind::Danger, scheme).icon("send").blocked(blocked);
             if row.add(send).clicked() {
                 state.send(row.ctx());
             }
@@ -780,6 +860,10 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut DiagnoseState) {
             let copy_word = t("s_di_kopieren");
             if row.add(widgets::Button::new(&copy_word, ButtonKind::Normal, scheme).icon("copy")).clicked() {
                 state.copy(row.ctx());
+            }
+            let zip_word = t("s_di_zip");
+            if row.add(widgets::Button::new(&zip_word, ButtonKind::Normal, scheme).icon("download")).clicked() {
+                state.save_archive(row.ctx());
             }
         });
         ui.add_space(4.0);
@@ -971,6 +1055,25 @@ mod tests {
         // A sentence of the player, so that one click sends; the empty case has a test of its own.
         state.message = "Probe".into();
         (state, transport, dir)
+    }
+
+    /// A sending thread that ends without an answer is said like a failure: the page does not stand on "läuft"
+    /// and the button is free again.
+    #[test]
+    fn a_sending_that_ends_without_an_answer_is_said() {
+        let _german = german();
+        let (mut state, _transport, dir) = state_in("ohne-antwort", 200);
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        state.sending = Some(receiver);
+        assert!(state.is_sending());
+        drop(sender);
+        state.tick(&ctx);
+        assert!(!state.is_sending(), "the button is free again");
+        let said = state.notice().map(|n| n.0.clone()).unwrap_or_default();
+        assert!(said.contains(&t("s_di_ab_abgebrochen")), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1212,6 +1315,42 @@ mod tests {
             Some(tf("s_di_bild_voll", &[("0", Arg::from(send::IMAGE_LIMIT))]))
         );
         assert!(!state.pictures()[0].data.windows(4).any(|w| w == b"tEXt"), "the hidden text chunk is gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// "Als ZIP speichern" asks where to save (a test never opens a dialog), writes the report and the images as one
+    /// ZIP, shows the folder and says so; sending nothing. Cancelling the dialog writes nothing.
+    #[test]
+    fn the_report_is_saved_with_its_images_as_one_zip() {
+        let _german = german();
+        let (mut state, transport, dir) = state_in("zip", 200);
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        wait_for_report(&ctx, &mut state);
+        state.pictures.push(Picture { name: "a.png".into(), data: vec![1, 2, 3], kind: ImageKind::Png });
+        let answer = |state: &mut DiagnoseState, path: Option<String>| {
+            file_dialog::stand_in::start();
+            state.save_archive(&ctx);
+            assert_eq!(file_dialog::stand_in::stop(), ["save"]);
+            let (_, bytes) = state.archive.take().expect("the archive waits for the dialog");
+            state.archive = Some((file_dialog::Pending::answered(path), bytes));
+            state.tick(&ctx);
+            assert!(state.archive.is_none(), "the answer is taken once");
+        };
+        answer(&mut state, Some(dir.join("analyse").to_string_lossy().into_owned()));
+        let data = std::fs::read(dir.join("analyse.zip")).expect("written, with .zip added");
+        let entries = versekit_core::zip::entries(&data).expect("an archive");
+        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names[0].starts_with("bericht-") && names[0].ends_with(".txt"), "{names:?}");
+        assert_eq!(names[1], "bild-1.png");
+        let report = String::from_utf8(versekit_core::zip::read(&data, &entries[0]).unwrap()).unwrap();
+        assert!(report.contains("Probe") && !report.contains("/home/spieler"), "{report}");
+        assert_eq!(state.notice().map(|n| n.0.clone()), Some(tf("s_di_zip_ok", &[("0", Arg::from("analyse.zip"))])));
+        assert!(transport.seen.lock().map(|s| s.is_empty()).unwrap_or(false), "saving sends nothing");
+        std::fs::remove_file(dir.join("analyse.zip")).unwrap();
+        answer(&mut state, None);
+        assert!(!dir.join("analyse.zip").exists(), "a cancelled dialog writes nothing");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

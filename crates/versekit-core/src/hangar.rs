@@ -55,6 +55,8 @@ pub const CATALOG: &str = "katalog";
 const BASETOOL_COVER: &str = "versicherung_basetool";
 /// On an entry: it came from the Basetool and an export names it since.
 const FROM_BASETOOL: &str = "aus_basetool";
+/// On an entry an export of the RSI pledges named (Hangar-Exporter, Hangar Extension, HangarXPLOR).
+const FROM_PLEDGES: &str = "aus_pledges";
 
 pub const HANGAR_SHIPS_SCHEMA: &str = "hangar-schiffe";
 /// The other output of the same extension: one transfer file per pledge.
@@ -706,6 +708,24 @@ pub fn remove(data: &mut Map, name: &str, manufacturer: &str) -> bool {
     removed
 }
 
+/// Removes the entries at `places` (places in [`ships`]) and nothing else of the same type; the included vehicles
+/// of the catalog go along. True when one fell away.
+pub fn remove_at(data: &mut Map, places: &[usize]) -> bool {
+    let mut ships = take_ships(data);
+    let before = ships.len();
+    let mut place = 0;
+    ships.retain(|_| {
+        place += 1;
+        !places.contains(&(place - 1))
+    });
+    let removed = ships.len() != before;
+    if removed {
+        prune(&mut ships, catalog_entries());
+    }
+    put_ships(data, ships);
+    removed
+}
+
 /// `fleet.add` from the page: bought with real money (`pledge`, with or
 /// without LTI) or in the game. True when the ship is new.
 pub fn add_by_hand(data: &mut Map, name: &str, real_money: bool, lti: bool) -> bool {
@@ -757,6 +777,46 @@ pub fn set_melt_choice(entry: &mut Map, choice: &str) -> bool {
         pop(entry, "schmelz_wahl");
     } else {
         map_set(entry, "schmelz_wahl", Value::str(choice));
+    }
+    true
+}
+
+/// The player's own answer whether the ship can be upgraded by CCU.
+pub const CCU: &str = "ccu";
+/// The player keeps the ship: its CCU chain has reached its goal.
+pub const KEEP: &str = "behalten";
+
+/// `ccu`, when it is a truth value.
+pub fn ccu_stored(entry: &Map) -> Option<bool> {
+    match get(entry, CCU) {
+        Some(Value::Bool(b)) => Some(*b),
+        _ => None,
+    }
+}
+
+/// Whether the player keeps the ship.
+pub fn kept(entry: &Map) -> bool {
+    matches!(get(entry, KEEP), Some(Value::Bool(true)))
+}
+
+/// Stores the switch of CCU; an off switch is stored too.
+pub fn set_ccu(entry: &mut Map, on: bool) -> bool {
+    if ccu_stored(entry) == Some(on) {
+        return false;
+    }
+    map_set(entry, CCU, Value::Bool(on));
+    true
+}
+
+/// Sets or clears [`KEEP`]; true when it changed.
+pub fn set_kept(entry: &mut Map, on: bool) -> bool {
+    if kept(entry) == on {
+        return false;
+    }
+    if on {
+        map_set(entry, KEEP, Value::Bool(true));
+    } else {
+        pop(entry, KEEP);
     }
     true
 }
@@ -865,6 +925,21 @@ fn names_compatible(a: &str, b: &str) -> bool {
 
 fn from_basetool(entry: &Map) -> bool {
     text(entry, "herkunft") == BASETOOL || truthy(get(entry, FROM_BASETOOL))
+}
+
+/// Whether the entry is known to stem from the RSI pledges. An entry entered by hand or from the list of another
+/// tool is not; one bought in the game never is. Entries imported before the mark existed show it by the pledge data
+/// only an export writes.
+pub fn from_pledges(entry: &Map) -> bool {
+    match text(entry, "herkunft") {
+        INGAME | CATALOG => false,
+        PLEDGE => {
+            truthy(get(entry, FROM_PLEDGES))
+                || ["paket", "gekauft", "preis"].iter().any(|k| truthy(get(entry, k)))
+                || get(entry, "schmelzbar").is_some()
+        }
+        _ => truthy(get(entry, FROM_PLEDGES)),
+    }
 }
 
 /// Does this hangar entry mean the same ship? (`fleet._same_ship`)
@@ -1071,7 +1146,7 @@ pub fn merge_duplicates(data: &mut Map) -> bool {
         if !truthy(get(target, "belegung")) && truthy(get(&s, "belegung")) {
             map_set(target, "belegung", get(&s, "belegung").cloned().unwrap_or(Value::Null));
         }
-        for key in ["einsatzbereit", "einheit", "schmelzbar", "schmelz_wahl", PIECES, crate::basetool::ship_sync::ID_FIELD] {
+        for key in ["einsatzbereit", "einheit", "schmelzbar", "schmelz_wahl", CCU, KEEP, PIECES, FROM_PLEDGES, crate::basetool::ship_sync::ID_FIELD] {
             if is_none(get(target, key)) && !is_none(get(&s, key)) {
                 map_set(target, key, get(&s, key).cloned().unwrap_or(Value::Null));
             }
@@ -1515,7 +1590,7 @@ fn absorb(target: &mut Map, entry: &Map) {
     if !truthy(get(target, "belegung")) && truthy(get(entry, "belegung")) {
         map_set(target, "belegung", get(entry, "belegung").cloned().unwrap_or(Value::Null));
     }
-    for key in ["einsatzbereit", "einheit", "schmelz_wahl"] {
+    for key in ["einsatzbereit", "einheit", "schmelz_wahl", CCU, KEEP] {
         if is_none(get(target, key)) && !is_none(get(entry, key)) {
             map_set(target, key, get(entry, key).cloned().unwrap_or(Value::Null));
         }
@@ -1570,7 +1645,8 @@ fn prune(ships: &mut Vec<Map>, catalog: &[Map]) -> Vec<String> {
     names
 }
 
-const PLEDGE_KEYS: [&str; 10] = [
+const PLEDGE_KEYS: [&str; 11] = [
+    FROM_PLEDGES,
     "lti",
     "versicherung",
     "warbond",
@@ -2016,6 +2092,9 @@ pub fn import_entries(data: &mut Map, entries: &[Map]) -> Imported {
                     fill(&mut ships[i], &rest);
                 }
                 by_name.push(i);
+                if origin == PLEDGE {
+                    map_set(&mut ships[i], FROM_PLEDGES, Value::Bool(true));
+                }
                 landed.push((i, piece_of(e)));
                 continue;
             }
@@ -2026,6 +2105,9 @@ pub fn import_entries(data: &mut Map, entries: &[Map]) -> Imported {
         }
         if let Some((index, is_new)) = add_at(&mut ships, text(e, "name"), text(e, "hersteller"), &origin, &rest, catalog)
         {
+            if origin == PLEDGE {
+                map_set(&mut ships[index], FROM_PLEDGES, Value::Bool(true));
+            }
             landed.push((index, piece_of(e)));
             if is_new {
                 new += 1;
@@ -2272,6 +2354,22 @@ mod tests {
 
     fn ship_list(ships: &str) -> Map {
         parse(&format!(r#"{{"schema": "hangar-schiffe", "version": 1, "schiffe": [{ships}]}}"#))
+    }
+
+    #[test]
+    fn an_export_of_the_pledges_marks_its_ships_a_list_and_a_hand_entry_do_not() {
+        crate::language::set_thread_language(crate::language::Choice::De);
+        let mut data = empty();
+        add_by_hand(&mut data, "Gladius", true, false);
+        assert!(!from_pledges(ships(&data)[0]), "entered by hand");
+        let list = parse(r#"{"name": "Carrack", "herkunft": "liste", "quelle": "Fleetyards"}"#);
+        import_entries(&mut data, &[list]);
+        assert!(ships(&data).iter().all(|s| !from_pledges(s)), "a list");
+        let export = parse(r#"{"name": "Carrack"}"#);
+        import_entries(&mut data, &[export, parse(r#"{"name": "Gladius"}"#)]);
+        assert_eq!(ships(&data).iter().filter(|s| from_pledges(s)).count(), 2);
+        assert!(from_pledges(&parse(r#"{"herkunft": "pledge", "paket": "Standalone"}"#)), "imported before");
+        assert!(!from_pledges(&parse(r#"{"herkunft": "ingame", "aus_pledges": true}"#)));
     }
 
     const PROWLER: &str = r#"{"pledgeId": 1, "matrix": "Prowler Utility", "matrixZuordnung": "sicher",

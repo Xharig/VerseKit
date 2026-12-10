@@ -51,6 +51,7 @@ use versekit_core::writeguard;
 
 use crate::equipment_box::{self, EquipmentState, Extra};
 use crate::fleet_analysis_view::FleetView;
+use crate::hangar_loaners::LoanerPart;
 use crate::layout::GAP;
 use crate::ship_names::ShipNames;
 use crate::shopping_page::{PriceLookup, Stores};
@@ -88,6 +89,65 @@ enum Tone {
     Quiet,
 }
 
+/// The setting that keeps the way chosen last.
+const SETTING_WAY: &str = "hangar_weg";
+
+/// The three ways to add ships, in the order of their cards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Way {
+    #[default]
+    Hand,
+    Browser,
+    File,
+}
+
+impl Way {
+    const ALL: [Way; 3] = [Way::Hand, Way::Browser, Way::File];
+
+    /// The word the setting stores.
+    fn stored(self) -> &'static str {
+        match self {
+            Way::Hand => "hand",
+            Way::Browser => "browser",
+            Way::File => "datei",
+        }
+    }
+
+    /// Icon, title key and key of the line of the card.
+    fn card(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Way::Hand => ("pencil", "s_hg_hand_titel", "s_hgl_weg_hand_zeile"),
+            Way::Browser => ("send", "s_hgl_weg_browser", "s_hgl_weg_browser_zeile"),
+            Way::File => ("file-up", "s_hgl_weg_datei", "s_hgl_weg_datei_zeile"),
+        }
+    }
+}
+
+/// The tabs of the page: the ships with the ways to add them, and the fleet analysis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Ships,
+    Fleet,
+}
+
+impl Tab {
+    /// Every tab in its order: the word the setting keeps and the name of the tab.
+    pub const ALL: [(Tab, &'static str, &'static str); 2] =
+        [(Tab::Ships, "schiffe", "s_hg_reiter_schiffe"), (Tab::Fleet, "flotte", "s_fa_titel")];
+
+    /// The tab that shows the text `found` of the menu filter, when one of them does.
+    pub fn showing(found: &str) -> Option<Tab> {
+        if t("s_fa_titel") == found {
+            Some(Tab::Fleet)
+        } else if PAIRING_SETTINGS.iter().any(|key| t(key) == found) {
+            Some(Tab::Ships)
+        } else {
+            None
+        }
+    }
+}
+
 /// What the hangar page and its settings hold.
 pub struct HangarState {
     receiver: Option<Receiver>,
@@ -103,9 +163,10 @@ pub struct HangarState {
     copied_at: Option<f64>,
     /// Whether the pairing settings on the hangar page are unfolded.
     pairing_open: bool,
-    /// The part with import and entering by hand (the button "Schiffe holen oder eintragen" in the head card), once
-    /// clicked; until then it is open only while the hangar is empty.
-    adding_open: Option<bool>,
+    /// The tab shown.
+    pub tab: Tab,
+    /// The way to add ships whose part is open below the three cards.
+    way: Way,
     import_path: String,
     hand_name: String,
     real_money: bool,
@@ -143,6 +204,8 @@ pub struct HangarState {
     link: Option<crate::stock_share::Link>,
     /// The units a ship may be given to (id and name), while the choice is on offer.
     unit_menu: Option<Vec<(String, String)>>,
+    /// The part about the Basetool's loaners.
+    loaners: LoanerPart,
     /// The fetches of the slots from erkul.
     sync: SlotSync,
     /// The frame the page was last drawn in: a gap means the page was entered again.
@@ -215,7 +278,8 @@ impl Default for HangarState {
             looked_at: f64::NEG_INFINITY,
             copied_at: None,
             pairing_open: false,
-            adding_open: None,
+            tab: Tab::default(),
+            way: Way::default(),
             import_path: String::new(),
             hand_name: String::new(),
             real_money: false,
@@ -226,7 +290,7 @@ impl Default for HangarState {
             dialog: None,
             names: ShipNames::detached(versekit_core::asop::read_keys(&SAMPLE_NAMES)),
             ordered_for: String::new(),
-            fleet: FleetView::default(),
+            fleet: FleetView::with_open(true),
             paths: None,
             stores: Arc::new(Stores::empty()),
             equipment: EquipmentState::default(),
@@ -238,7 +302,8 @@ impl Default for HangarState {
             scroll_to_planned: false,
             link: None,
             unit_menu: None,
-            sync: crate::slot_sync::global().clone(),
+            loaners: LoanerPart::default(),
+            sync:crate::slot_sync::global().clone(),
             last_frame: None,
             craft_jump: None,
             share_dialog: None,
@@ -248,6 +313,15 @@ impl Default for HangarState {
             flown_seen: None,
         }
     }
+}
+
+/// The ship list of UEX with the ships of the game data added that UEX does not know, and the slots of the game data
+/// with erkul's where those lack ([`ErkulShips::merged`]), as the equipment reads them.
+fn ship_lists(paths: &Paths) -> (UexShips, ErkulShips) {
+    let [game_file, _, erkul_file, _] = versekit_core::erkul_slots::ErkulData::files(paths);
+    let game = ErkulShips::load(&game_file);
+    let uex = UexShips::load(&paths.app_file(ships::UEX_FILE)).with_ships_of(&game);
+    (uex, ErkulShips::merged(game, ErkulShips::load(&erkul_file)))
 }
 
 fn modified(file: &str) -> Option<SystemTime> {
@@ -261,9 +335,9 @@ impl HangarState {
     /// Unfolds the pairing settings: the way from the menu filter to a setting that lies in
     /// the fold "Kopplung verwalten".
     pub fn point_to_pairing(&mut self) {
-        // The pairing sits in the part "Schiffe holen oder eintragen", which is closed once the
-        // hangar has ships.
-        self.adding_open = Some(true);
+        // The pairing sits in the way through the browser, on the tab of the ships.
+        self.tab = Tab::Ships;
+        self.way = Way::Browser;
         self.pairing_open = true;
     }
 
@@ -291,8 +365,7 @@ impl HangarState {
     /// stored slots of the same folder.
     pub fn with_file(paths: &Paths) -> HangarState {
         let file = paths.app_file(hangar::FILE);
-        let uex = UexShips::load(&paths.app_file(ships::UEX_FILE));
-        let erkul = ErkulShips::load(&paths.app_file(ships::ERKUL_FILE));
+        let (uex, erkul) = ship_lists(paths);
         let all_names = uex.choice_names();
         let names = ShipNames::with_paths(paths);
         let mut state = HangarState {
@@ -305,6 +378,8 @@ impl HangarState {
             stores: Arc::new(Stores::load(paths)),
             ..HangarState::default()
         };
+        let stored = paths.setting(SETTING_WAY);
+        state.way = Way::ALL.into_iter().find(|way| stored.as_deref() == Some(way.stored())).unwrap_or_default();
         state.reload();
         state
     }
@@ -339,6 +414,19 @@ impl HangarState {
         }
         let units = link.units.get().1?;
         (units.len() > 1).then(|| units.iter().map(|u| (u.id.clone(), unit_label(u))).collect())
+    }
+
+    /// Removes the entries the member took out through an offer about loaners, after a copy of the file.
+    fn remove_places(&mut self, places: &[usize]) {
+        let before = self.held.data.clone();
+        if !hangar::remove_at(&mut self.held.data, places) {
+            return;
+        }
+        if !self.backup() {
+            self.held.data = before;
+            return;
+        }
+        self.save();
     }
 
     /// The stores of the boxes "Loadout & cart" (slots, parts, shops, prices).
@@ -417,14 +505,19 @@ impl HangarState {
 
     /// The settings this part keeps in the settings file.
     pub fn setting_values(&self) -> Vec<(&'static str, Value)> {
-        match &self.receiver {
+        let mut values = match &self.receiver {
             Some(r) => vec![
                 (inbox::SETTING_ON, Value::Bool(r.enabled)),
                 (inbox::SETTING_TOKEN, Value::str(r.token.clone())),
                 (inbox::SETTING_PORT, Value::int(i64::from(r.port))),
             ],
             None => Vec::new(),
+        };
+        // Only with own data: a window on the sample keeps nothing.
+        if self.paths.is_some() {
+            values.push((SETTING_WAY, Value::str(self.way.stored())));
         }
+        values
     }
 
     /// The pairing code, when the receiver runs.
@@ -472,7 +565,8 @@ impl HangarState {
             {
                 self.stores = Arc::new(Stores::load(paths));
                 // Slots fetched in the background show on the cards too.
-                self.erkul = ErkulShips::load(&paths.app_file(ships::ERKUL_FILE));
+                (self.uex, self.erkul) = ship_lists(paths);
+                self.all_names = self.uex.choice_names();
                 self.slots.clear();
                 self.stores.erkul.tidy_plans(&mut self.held.data);
             }
@@ -554,6 +648,7 @@ impl HangarState {
         if self.save() == Saved::SetAside {
             self.message = Some((format!("{text} {}", t("s_hgl_beiseite")), Tone::Bad));
         }
+        self.loaners.after_import();
         self.ask_slots(Trigger::Import);
     }
 
@@ -612,6 +707,9 @@ impl HangarState {
         let dropped: Vec<String> =
             ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().into_owned()).collect());
         if let Some(path) = dropped.first() {
+            // The way of the file opens, with the path in its field.
+            self.tab = Tab::Ships;
+            self.way = Way::File;
             self.import_path = path.clone();
             self.import(path);
         }
@@ -867,10 +965,16 @@ fn piece_lines(ships: &[&Map], index: usize) -> Vec<String> {
 /// The slots part of the details line (three states, `_hangar_row`):
 /// erkul knows the ship, UEX calls it a concept, or nothing is known.
 fn slots_part(state: &HangarState, entry: &Map) -> (String, bool, bool) {
-    let found = state.slots.get(&slot_key(entry)).copied().unwrap_or_else(|| slot_info(state, entry));
+    let mut found = state.slots.get(&slot_key(entry)).copied().unwrap_or_else(|| slot_info(state, entry));
+    // With the switch of the loaners on, the Basetool's `typeStatus` stands in for UEX where it says something.
+    let said = state.loaners.concept(entry);
+    if let Some(concept) = said {
+        found.concept = concept;
+    }
+    let source = if said.is_some() { "s_hg_konzept_bt" } else { "s_hg_konzept" };
     match found {
         SlotInfo { count: Some(n), .. } => (tf("s_hg_plaetze", &[("n", Arg::from(n.max(0) as usize))]), false, true),
-        SlotInfo { concept: true, .. } => (t("s_hg_konzept"), true, false),
+        SlotInfo { concept: true, .. } => (t(source), true, false),
         _ => (t("s_hg_ohne_daten"), false, false),
     }
 }
@@ -968,50 +1072,44 @@ fn values_tip(ui: &mut Ui, scheme: &Scheme, name: &str, lines: &[(String, String
     });
 }
 
-/// `_melt_caption`: the caption of a melt state, with the CCU data.
-fn melt_caption(meltable: Option<bool>, upgradeable: bool) -> String {
-    match fleet_analysis::state_for(meltable, upgradeable) {
-        Some(state) => t(state.key()),
-        None => t("s_fa_m_offen"),
-    }
+/// One of the three switches of a ship bought with real money.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Plan3 {
+    Melt,
+    Ccu,
+    Keep,
 }
 
-/// `_melt_choice`: automatic (from the import), yes or no, each with what
-/// the CCU data says. Returns the new choice when it changed.
-fn melt_choice(ui: &mut Ui, entry: &Map, index: usize) -> Option<String> {
-    let up = fleet_analysis::upgradeable(entry);
-    let auto = match hangar::melt_imported(entry) {
-        Some(b) => tf("s_fa_m_import", &[("text", Arg::from(melt_caption(Some(b), up)))]),
-        None => t("s_fa_m_offen"),
-    };
-    let choices = [
-        ("", auto),
-        (hangar::CHOICE_YES, melt_caption(Some(true), up)),
-        (hangar::CHOICE_NO, melt_caption(Some(false), up)),
+/// The switches "melting", "CCU" and "keep" of a ship, each with its name; where the melting is the import's own,
+/// that is said beside it. Gives the switch that was flipped.
+fn melt_switches(ui: &mut Ui, scheme: &Scheme, entry: &Map) -> Option<(Plan3, bool)> {
+    let mut flipped = None;
+    let rows = [
+        (Plan3::Melt, t("s_hgl_schmelzen"), fleet_analysis::melt_on(entry)),
+        (Plan3::Ccu, t("s_hgl_ccu"), fleet_analysis::ccu_on(entry)),
+        (Plan3::Keep, t("s_hgl_behalten"), hangar::kept(entry)),
     ];
-    let current = hangar::melt_choice(entry);
-    let mut picked = current.to_string();
-    let shown = choices.iter().find(|(v, _)| *v == current).map(|(_, l)| l.clone()).unwrap_or_default();
-    // As wide as the longest of its own choices, so picking another one does
-    // not move the right edge.
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let widest = choices
-        .iter()
-        .map(|(_, label)| {
-            ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), font.clone(), egui::Color32::WHITE).size().x)
-        })
-        .fold(0.0_f32, f32::max);
-    let width = widest + 2.0 * ui.spacing().button_padding.x + ui.spacing().icon_width + ui.spacing().item_spacing.x;
-    let combo = egui::ComboBox::from_id_salt(("hangar-schmelzen", index)).width(width).selected_text(&shown).show_ui(
-        ui,
-        |list| {
-            for (value, label) in &choices {
-                list.selectable_value(&mut picked, value.to_string(), label);
-            }
-        },
-    );
-    widgets::name_combo(&combo.response, &t("s_hgl_schmelzen"), &shown);
-    (picked != current).then_some(picked)
+    for (which, name, mut on) in rows {
+        let imported =
+            which == Plan3::Melt && hangar::melt_choice(entry).is_empty() && hangar::melt_imported(entry).is_some();
+        let note = imported.then(|| t("s_hgl_laut_import"));
+        // Name, switch and note stay together: where they do not fit any more, they take a new line.
+        let gap = ui.spacing().item_spacing.x;
+        let width = small_width(ui, &name)
+            + gap
+            + widgets::TOGGLE_SIZE.x
+            + note.as_ref().map_or(0.0, |note| gap + small_width(ui, note));
+        if ui.available_size_before_wrap().x < width {
+            ui.end_row();
+        }
+        if named_switch(ui, scheme, &name, &mut on) {
+            flipped = Some((which, on));
+        }
+        if let Some(note) = note {
+            ui.label(RichText::new(note).small().color(color(scheme.sub)));
+        }
+    }
+    flipped
 }
 
 /// What the choice of the unit asks for.
@@ -1135,7 +1233,7 @@ enum RowAction {
     /// Name and maker of the ship.
     Remove(String, String),
     Ready(bool),
-    Melt(String),
+    Melt(Plan3, bool),
     Unit(UnitPick),
     /// The box "Loadout & cart" asks for a change of the equipment.
     Equip(equipment_box::Action),
@@ -1200,43 +1298,55 @@ fn ship_row(
         line.push_str(&format!("  ·  {}", tf("tb_h_zuletzt", &[("0", Arg::from(when))])));
     }
     let tone = if concept { scheme.gold } else { scheme.sub };
-    ui.add(egui::Label::new(RichText::new(line).small().color(color(tone))).wrap());
-    for piece in piece_lines(ships, i) {
-        ui.add(egui::Label::new(RichText::new(piece).small().color(color(scheme.sub))).wrap());
+    if hangar::melt_applies(entry) {
+        ui.add(egui::Label::new(RichText::new(&line).small().color(color(tone))).wrap());
     }
-    // Fixed places: the melt choice at the left, the ready switch at the
-    // right under the remove button, the mark right-aligned before it. What does
-    // not fit goes to its own line below, right-aligned; nothing moves the
-    // controls.
+    // The ready switch stands at the right edge under the remove button, the mark right-aligned before it: in the
+    // line of the three switches, and for a ship without them in the line of its origin. What does not fit goes to
+    // its own line below, right-aligned; nothing moves the controls.
+    /// The least room left of the ready switch for what shares its line.
+    const LEAST_LEFT: f32 = 220.0;
     let mark = Mark::of(entry);
     let ready_label = t("s_hg_einsatzbereit");
     let gap = ui.spacing().item_spacing.x;
     let ready_width = small_width(ui, &ready_label) + gap + widgets::TOGGLE_SIZE.x;
     let mut ready = hangar::field_true(entry, "einsatzbereit");
     let (mut ready_below, mut mark_below) = (false, false);
-    ui.horizontal(|line| {
-        if hangar::melt_applies(entry)
-            && let Some(choice) = melt_choice(line, entry, i)
-        {
-            action = Some(RowAction::Melt(choice));
-        }
-        if let Some(menu) = &state.unit_menu
-            && let Some(pick) = unit_choice(line, entry, i, menu)
-        {
-            action = Some(RowAction::Unit(pick));
-        }
-        if line.available_width() < ready_width {
+    let switches = hangar::melt_applies(entry);
+    ui.horizontal_top(|row| {
+        let width = row.available_width();
+        let beside = width - ready_width - gap >= LEAST_LEFT;
+        let room = if beside { width - ready_width - gap } else { width };
+        // The mark takes its room before the ready switch where what shares the line leaves it.
+        let with_mark = mark.as_ref().map_or(0.0, |mark| mark.width(row) + gap);
+        let room = if beside && room - with_mark >= LEAST_LEFT { room - with_mark } else { room };
+        row.allocate_ui_with_layout(egui::vec2(room, 0.0), egui::Layout::top_down(egui::Align::Min), |left| {
+            left.set_width(room);
+            if switches {
+                left.horizontal_wrapped(|line| {
+                    line.set_row_height(widgets::TOGGLE_SIZE.y);
+                    if let Some((which, on)) = melt_switches(line, scheme, entry) {
+                        action = Some(RowAction::Melt(which, on));
+                    }
+                });
+            } else {
+                left.add(egui::Label::new(RichText::new(&line).small().color(color(tone))).wrap());
+            }
+        });
+        if !beside {
             ready_below = true;
             mark_below = mark.is_some();
             return;
         }
-        line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |line| {
-            if ready_switch(line, scheme, &ready_label, &mut ready) {
+        // As tall as the line of the switches, so that both share one middle line.
+        let size = egui::vec2(row.available_width(), widgets::TOGGLE_SIZE.y);
+        row.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |part| {
+            if ready_switch(part, scheme, &ready_label, &mut ready) {
                 action = Some(RowAction::Ready(ready));
             }
             if let Some(mark) = &mark {
-                if line.available_width() >= mark.width(line) {
-                    mark.show(line, scheme);
+                if part.available_width() >= mark.width(part) {
+                    mark.show(part, scheme);
                 } else {
                     mark_below = true;
                 }
@@ -1258,6 +1368,14 @@ fn ship_row(
     }
     if mark_below && let Some(mark) = &mark {
         right_line(ui, &mut |line| mark.show(line, scheme));
+    }
+    for piece in piece_lines(ships, i) {
+        ui.add(egui::Label::new(RichText::new(piece).small().color(color(scheme.sub))).wrap());
+    }
+    if let Some(menu) = &state.unit_menu
+        && let Some(pick) = unit_choice(ui, entry, i, menu)
+    {
+        action = Some(RowAction::Unit(pick));
     }
     // Name, maker and how many alike came before: stays with the ship when
     // the list or the file order changes.
@@ -1342,11 +1460,8 @@ fn extension_buttons(ui: &mut Ui, scheme: &Scheme) {
     });
 }
 
-/// Fetching from the pledge store: first straight from the Hangar-Exporter,
-/// then from an export file or a file dropped onto the window.
-fn import_part(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState) {
-    ui.label(RichText::new(t("s_hg_import_titel")).strong());
-    ui.add_space(2.0);
+/// The way through the browser: the steps of the Hangar-Exporter, the pairing and what came in last.
+fn browser_part(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState) {
     // Steps and pairing side by side; too narrow, the pairing goes below.
     if ui.available_width() >= PAIRING_SIDE_BY_SIDE {
         ui.columns(2, |cols| {
@@ -1358,7 +1473,14 @@ fn import_part(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState) {
         ui.add_space(6.0);
         pairing_box(ui, scheme, state);
     }
-    ui.add_space(8.0);
+    if let Some((line, fine)) = state.receiver.as_ref().and_then(last_event_line) {
+        ui.add_space(4.0);
+        small(ui, &line, if fine { scheme.accent } else { scheme.red_text() });
+    }
+}
+
+/// The way through a file: the Hangar Extension, the path, the file dialog and a file dropped onto the window.
+fn file_part(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState) {
     ui.label(RichText::new(t("s_hgl_datei_titel")).strong());
     small(ui, &t("s_hgl_datei_text"), scheme.sub);
     small(ui, &t("s_hgl_extension_holen"), scheme.sub);
@@ -1400,7 +1522,8 @@ fn import_part(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState) {
 /// Entering by hand: a ship of the UEX list, bought with real money
 /// (with or without LTI) or in the game.
 fn hand_part(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState) {
-    ui.label(RichText::new(t("s_hg_hand_titel")).strong());
+    /// The least width of the field to choose a ship beside the switches and the button.
+    const LEAST_FIELD: f32 = 260.0;
     small(ui, &t("s_hgl_hand_text"), scheme.sub);
     if state.all_names.is_empty() {
         small(ui, &t("s_hgl_ohne_uex"), scheme.gold);
@@ -1408,21 +1531,124 @@ fn hand_part(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState) {
     ui.add_space(4.0);
     let more = |n: usize| tf("s_hgl_mehr", &[("n", Arg::from(n))]);
     let hint = t("s_hgl_pl_schiff");
+    // What stands after the field: each switch with its name, then the button.
+    let (money, insured, word) = (t("s_hg_mit_echtgeld"), t("s_hg_hat_lti"), t("s_hg_eintragen"));
+    let gap = ui.spacing().item_spacing.x;
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text_width =
+        |text: &str| ui.painter().layout_no_wrap(text.to_string(), font.clone(), egui::Color32::WHITE).size().x;
+    let switch_width = |text: &str| text_width(text) + widgets::TOGGLE_SIZE.x + 2.0 * gap;
+    let after = switch_width(&money)
+        + if state.real_money { switch_width(&insured) } else { 0.0 }
+        + widgets::icon_button_size(ui, scheme, ButtonKind::Normal, &word).x
+        + gap;
     let width = ui.available_width();
-    let field = widgets::SuggestField::new("hangar-eintragen", &hint, scheme, &more).width(width);
-    let shown = field.show(ui, &mut state.hand_name, &state.all_names);
-    let typed_enter = shown.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    if widgets::switch_row(ui, scheme, &t("s_hg_mit_echtgeld"), &mut state.real_money).changed() && !state.real_money {
-        state.lti = false;
+    let one_line = width - after >= LEAST_FIELD;
+    let field_width = if one_line { width - after } else { width };
+    let mut enter = false;
+    let mut line = |ui: &mut Ui| {
+        let field =
+            widgets::SuggestField::new("hangar-eintragen", &hint, scheme, &more).width(field_width).without_marks();
+        let shown = field.show(ui, &mut state.hand_name, &state.all_names);
+        let typed_enter = shown.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let mut rest = |ui: &mut Ui| {
+            if named_switch(ui, scheme, &money, &mut state.real_money) && !state.real_money {
+                state.lti = false;
+            }
+            if state.real_money {
+                named_switch(ui, scheme, &insured, &mut state.lti);
+            }
+            let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("plus");
+            enter = ui.add(button).clicked() || (typed_enter && shown.picked.is_none());
+        };
+        if one_line {
+            rest(ui);
+        } else {
+            ui.horizontal_wrapped(rest);
+        }
+    };
+    if one_line {
+        // As tall as the button from the start, so that every part is centred on the same line.
+        let height = widgets::icon_button_size(ui, scheme, ButtonKind::Normal, "Ag").y;
+        ui.allocate_ui_with_layout(egui::vec2(width, height), egui::Layout::left_to_right(egui::Align::Center), line);
+    } else {
+        line(ui);
     }
-    if state.real_money {
-        widgets::switch_row(ui, scheme, &t("s_hg_hat_lti"), &mut state.lti);
-    }
-    let word = t("s_hg_eintragen");
-    if ui.add(widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("plus")).clicked()
-        || (typed_enter && shown.picked.is_none())
-    {
+    if enter {
         state.enter_by_hand();
+    }
+}
+
+/// A switch with its name before it, as one part of a line; true when it was flipped.
+fn named_switch(ui: &mut Ui, scheme: &Scheme, name: &str, on: &mut bool) -> bool {
+    ui.label(name);
+    let switch = ui.add(widgets::Toggle::new(on, scheme));
+    let (enabled, now) = (switch.enabled(), *on);
+    switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, now, name));
+    crate::highlight::mark(ui, scheme, switch.rect, &[name]);
+    switch.changed()
+}
+
+/// The three ways as cards of one size, side by side or, too narrow, one below the other; a click opens the way.
+fn way_cards(ui: &mut Ui, scheme: &Scheme, way: &mut Way) {
+    /// The least width of a card beside the others.
+    const LEAST_CARD: f32 = 170.0;
+    const PAD: f32 = 12.0;
+    const ICON: f32 = 22.0;
+    let width = ui.available_width();
+    let beside = width >= 3.0 * LEAST_CARD + 2.0 * GAP;
+    let card_width = if beside { ((width - 2.0 * GAP) / 3.0).floor() } else { width };
+    let body = egui::TextStyle::Body.resolve(ui.style()).size;
+    let small_font = egui::TextStyle::Small.resolve(ui.style());
+    let texts = Way::ALL.map(|choice| {
+        let (icon, title, line) = choice.card();
+        let (title, line) = (t(title), t(line));
+        let inner = card_width - 2.0 * PAD;
+        let head = ui.painter().layout(title.clone(), crate::fonts::bold(body), color(scheme.fg), inner);
+        let sub = ui.painter().layout(line.clone(), small_font.clone(), color(scheme.sub), inner);
+        (choice, icon, title, line, head, sub)
+    });
+    let height = texts
+        .iter()
+        .map(|(.., head, sub)| 2.0 * PAD + ICON + 6.0 + head.size().y + 4.0 + sub.size().y)
+        .fold(0.0, f32::max);
+    let cards = |ui: &mut Ui| {
+        for (choice, icon, title, line, head, sub) in texts {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(card_width, height), egui::Sense::click());
+            let chosen = *way == choice;
+            let enabled = ui.is_enabled();
+            let spoken = format!("{title}: {line}");
+            response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, chosen, &spoken));
+            let radius = crate::control_radius(scheme);
+            let border = match (chosen, response.hovered()) {
+                (true, _) => egui::Stroke::new(2.0, color(scheme.accent)),
+                (false, true) => egui::Stroke::new(1.0, color(scheme.accent)),
+                (false, false) => egui::Stroke::new(1.0, color(scheme.line)),
+            };
+            ui.painter().rect(rect, radius, color(scheme.surface), border, egui::StrokeKind::Inside);
+            widgets::focus_ring(ui, &response, scheme, radius);
+            let at = rect.min + egui::vec2(PAD, PAD);
+            let tint = if chosen { scheme.accent } else { scheme.fg };
+            if let Some(image) = crate::icons::image(icon, tint, ICON) {
+                image.paint_at(ui, egui::Rect::from_min_size(at, egui::Vec2::splat(ICON)));
+            }
+            let head_at = at + egui::vec2(0.0, ICON + 6.0);
+            let sub_at = head_at + egui::vec2(0.0, head.size().y + 4.0);
+            ui.painter().galley(head_at, head, color(scheme.fg));
+            ui.painter().galley(sub_at, sub, color(scheme.sub));
+            crate::highlight::mark(ui, scheme, rect, &[&title]);
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(line).clicked() {
+                *way = choice;
+            }
+        }
+    };
+    if beside {
+        ui.horizontal(|row| {
+            row.spacing_mut().item_spacing.x = GAP;
+            cards(row);
+        });
+    } else {
+        cards(ui);
     }
 }
 
@@ -1516,6 +1742,7 @@ impl HangarState {
 
     /// Makes the page scroll to the section "Planned" the next time it is drawn.
     pub fn show_planned(&mut self) {
+        self.tab = Tab::Ships;
         self.scroll_to_planned = true;
     }
 
@@ -1783,7 +2010,7 @@ fn show_planned(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState, sources: 
     let hint = t("s_hgl_pl_schiff");
     let width = ui.available_width();
     let all_names = std::mem::take(&mut state.all_names);
-    let shown = widgets::SuggestField::new("wunsch-eintragen", &hint, scheme, &more).width(width).show(
+    let shown = widgets::SuggestField::new("wunsch-eintragen", &hint, scheme, &more).width(width).without_marks().show(
         ui,
         &mut state.wish_name,
         &all_names,
@@ -2062,16 +2289,8 @@ pub fn show_page_with(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState, sou
     }
     ready_question(ui, scheme, state);
     state.unit_menu = state.unit_choices();
-    ui.label(RichText::new(t("s_hgl_lead")).small().color(color(scheme.sub)));
-    if let Some((line, fine)) = state.receiver.as_ref().and_then(last_event_line) {
-        let tone = if fine { scheme.accent } else { scheme.red_text() };
-        ui.add(egui::Label::new(RichText::new(line).small().color(color(tone))).wrap());
-    }
-    ui.add_space(4.0);
-    let width = ui.available_width();
-    widgets::search_field(ui, &mut state.search, &t("s_hgl_suche"), scheme, width);
-    ui.add_space(GAP);
-    // Lead and search stay put; the rest scrolls, in the room left.
+    state.loaners.follow(state.link.as_ref(), entered);
+    // Everything below the head scrolls, in the room left.
     let room = crate::layout::list_room(ui, ui.text_style_height(&egui::TextStyle::Body) + 10.0);
     let area = egui::ScrollArea::vertical()
         .id_salt("hangar-seite")
@@ -2080,92 +2299,32 @@ pub fn show_page_with(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState, sou
         .auto_shrink([false, false]);
     widgets::scroll_area(ui, scheme, area, |ui| {
         ui.set_max_width(ui.available_width() - crate::layout::SAFETY);
-        // Open on an empty hangar when the page is first shown; after that it stays as it is until the player
-        // folds it, so an import does not fold it away under the player's hands.
-        let open = *state.adding_open.get_or_insert_with(|| hangar::ships(&state.held.data).is_empty());
-        head_card(ui, scheme, state, open);
-        ui.add_space(GAP);
-        // What the last import, entry or removal came to stands here, whether the part above is open or not.
-        message_line(ui, scheme, state);
-        if open {
-            import_part(ui, scheme, state);
-            ui.add_space(GAP);
-            hand_part(ui, scheme, state);
-            ui.add_space(GAP);
-        }
-        if state.fleet.open {
+        if state.tab == Tab::Fleet {
             crate::fleet_analysis_view::show(ui, scheme, &mut state.fleet, &hangar::ships(&state.held.data));
+            return;
+        }
+        way_cards(ui, scheme, &mut state.way);
+        ui.add_space(GAP);
+        match state.way {
+            Way::Hand => hand_part(ui, scheme, state),
+            Way::Browser => browser_part(ui, scheme, state),
+            Way::File => file_part(ui, scheme, state),
+        }
+        ui.add_space(GAP);
+        // What the last import, entry or removal came to.
+        message_line(ui, scheme, state);
+        let (own, lent) = state.loaners.filter(ui, scheme);
+        if own {
+            ship_list(ui, scheme, state, sources);
             ui.add_space(GAP);
         }
-        ship_list(ui, scheme, state, sources);
-        ui.add_space(GAP);
+        let places = state.loaners.show(ui, scheme, state.link.as_ref(), &hangar::ships(&state.held.data), lent);
+        if !places.is_empty() {
+            state.remove_places(&places);
+        }
         show_planned(ui, scheme, state, sources);
     });
     state.names.finish_frame();
-}
-
-/// The slim card at the head of the page: the note that the game does not tell the hangar on the left, two buttons
-/// on the right that open the parts below it (getting or entering ships, the fleet analysis). `adding_open` is
-/// whether the first part is open now.
-fn head_card(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState, adding_open: bool) {
-    /// The least width the note keeps beside the buttons; below that the buttons go under it.
-    const LEAST_NOTE: f32 = 240.0;
-    /// What a button adds to its label: the icon with its gap and the frame (as in `widgets::Button`).
-    const BUTTON_EXTRA: f32 = widgets::BUTTON_ICON_SIZE + 6.0 + 30.0;
-    let arrow = |open: bool| if open { "chevron-down" } else { "chevron-right" };
-    let (fleet_word, adding_word) = (t("s_fa_titel"), t("s_hgl_hinzufuegen"));
-    let (fleet_open, clicks) = (state.fleet.open, std::cell::Cell::new((false, false)));
-    // Made in the order they stand (note, "getting ships", "fleet analysis"), so that Tab goes the way the eye does.
-    let buttons = |ui: &mut Ui| {
-        let adding = |ui: &mut Ui| {
-            let button = widgets::Button::new(&adding_word, ButtonKind::Normal, scheme).icon(arrow(adding_open));
-            if ui.add(button).clicked() {
-                clicks.set((true, clicks.get().1));
-            }
-        };
-        let fleet = |ui: &mut Ui| {
-            let button = widgets::Button::new(&fleet_word, ButtonKind::Normal, scheme).icon(arrow(fleet_open));
-            if ui.add(button).clicked() {
-                clicks.set((clicks.get().0, true));
-            }
-        };
-        adding(ui);
-        fleet(ui);
-    };
-    widgets::card(ui, scheme, |card| {
-        let font = egui::TextStyle::Button.resolve(card.style());
-        let wide = |text: &str| {
-            let shown = widgets::button_label(scheme, ButtonKind::Normal, text);
-            card.painter().layout_no_wrap(shown, font.clone(), egui::Color32::WHITE).size().x + BUTTON_EXTRA
-        };
-        let spacing = card.spacing().item_spacing.x;
-        let buttons_width = spacing * 2.0 + wide(&fleet_word) + wide(&adding_word);
-        let note_width = card.available_width() - buttons_width;
-        if note_width >= LEAST_NOTE {
-            // The note takes what the buttons leave, so that they stand at the right edge. (A layout of its own
-            // straight in the card would take the whole height left and centre the row in it.)
-            card.horizontal(|line| {
-                let height = line.spacing().interact_size.y;
-                line.allocate_ui_with_layout(
-                    egui::vec2(note_width, height),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |hint| small(hint, &t("s_hg_hinweis"), scheme.sub),
-                );
-                buttons(line);
-            });
-        } else {
-            small(card, &t("s_hg_hinweis"), scheme.sub);
-            card.add_space(4.0);
-            card.horizontal_wrapped(buttons);
-        }
-    });
-    let (adding_clicked, fleet_clicked) = clicks.get();
-    if adding_clicked {
-        state.adding_open = Some(!adding_open);
-    }
-    if fleet_clicked {
-        state.fleet.open = !fleet_open;
-    }
 }
 
 /// The heading with the ship count and one striped row per ship.
@@ -2188,6 +2347,7 @@ pub fn show_mining_ships(
         widgets::hint(ui, scheme, &t("s_stein_kein_schiff"));
         ui.add_space(GAP);
         message_line(ui, scheme, state);
+        ui.label(RichText::new(t("s_hg_hand_titel")).strong());
         hand_part(ui, scheme, state);
         return mining;
     }
@@ -2250,8 +2410,14 @@ fn ship_list_of(
     } else {
         tf("s_hg_meine_gefiltert", &[("n", Arg::from(shown.len())), ("alle", Arg::from(ships.len()))])
     };
-    // The head of the own ships like the one of the planned ones below them.
-    widgets::heading(ui, scheme, &head);
+    // The head of the own ships like the one of the planned ones below them; on the hangar page the search stands
+    // in the same line, right above what it filters.
+    if only.is_some() {
+        widgets::heading(ui, scheme, &head);
+    } else {
+        let count = ships.len();
+        list_head(ui, scheme, &head, count, &mut state.search, names);
+    }
     ui.add_space(4.0);
     if ships.is_empty() {
         widgets::empty_state(ui, scheme, "plane", &t("s_hg_leer"));
@@ -2275,19 +2441,62 @@ fn ship_list_of(
     ship_cards(ui, scheme, state, sources, &shown);
 }
 
-/// The foot of the in-game names: the note without a language file, else the button that writes them into the game.
+/// The line over the own ships: the heading with the count, the wide search and the button that writes the own
+/// names into the game; too narrow, the search takes a line of its own.
+fn list_head(ui: &mut Ui, scheme: &Scheme, head: &str, count: usize, search: &mut String, names: &mut ShipNames) {
+    /// The least width of the search beside the heading and the button.
+    const LEAST_SEARCH: f32 = 280.0;
+    let write = (!names.without_language_file() && names.can_write()).then(|| t("s_as_einspielen"));
+    // The heading keeps the room of its longest form, so that the search stays where it is while it is typed in.
+    let longest = tf("s_hg_meine_gefiltert", &[("n", Arg::from(count)), ("alle", Arg::from(count))]);
+    let font = crate::fonts::bold(egui::TextStyle::Heading.resolve(ui.style()).size);
+    let title_width =
+        ui.painter().layout_no_wrap(scheme.heading(&longest), font, egui::Color32::WHITE).size().x.ceil() + 1.0;
+    let gap = ui.spacing().item_spacing.x;
+    let button_width =
+        write.as_ref().map_or(0.0, |word| widgets::button_size(ui, scheme, ButtonKind::Normal, word).x + gap);
+    let width = ui.available_width();
+    let beside = width - title_width - gap - button_width;
+    let hint = t("s_hgl_suche");
+    let busy = names.writing().then(|| t("s_as_laeuft"));
+    let mut clicked = false;
+    let mut button = |ui: &mut Ui| {
+        if let Some(label) = &write {
+            let write = widgets::Button::new(label, ButtonKind::Normal, scheme).blocked(busy.as_deref());
+            clicked = ui.add(write).clicked();
+        }
+    };
+    if beside >= LEAST_SEARCH {
+        ui.horizontal(|line| {
+            let height = line.spacing().interact_size.y;
+            line.allocate_ui_with_layout(
+                egui::vec2(title_width, height),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |part| {
+                    part.set_min_width(title_width);
+                    widgets::heading(part, scheme, head);
+                },
+            );
+            widgets::search_field(line, search, &hint, scheme, beside);
+            button(line);
+        });
+    } else {
+        widgets::heading(ui, scheme, head);
+        widgets::search_field(ui, search, &hint, scheme, width);
+        button(ui);
+    }
+    if clicked && busy.is_none() {
+        names.write_now();
+    }
+}
+
+/// The foot of the in-game names: the note without a language file, else what the button over the list does and
+/// came to.
 fn names_foot(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState) {
     if state.names.without_language_file() {
         small(ui, &t("s_hgn_keine_ini"), scheme.gold);
     } else if state.names.can_write() {
-        // `pages._ship_names` foot: the names into the game by hand.
         small(ui, &t("s_as_patch_hinweis"), scheme.sub);
-        let busy = state.names.writing().then(|| t("s_as_laeuft"));
-        let label = t("s_as_einspielen");
-        let write = widgets::Button::new(&label, widgets::ButtonKind::Normal, scheme).blocked(busy.as_deref());
-        if ui.add(write).clicked() {
-            state.names.write_now();
-        }
         if let Some((text, bad)) = state.names.written() {
             small(ui, text, if *bad { scheme.red_text() } else { scheme.sub });
         }
@@ -2372,9 +2581,13 @@ fn ship_cards(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState, sources: Op
             state.ready_question = question;
             ui.ctx().request_repaint();
         }
-        RowAction::Melt(choice) => {
+        RowAction::Melt(which, on) => {
             if let Some(entry) = hangar::ship_mut(&mut state.held.data, i)
-                && hangar::set_melt_choice(entry, &choice)
+                && match which {
+                    Plan3::Melt => fleet_analysis::set_melt(entry, on),
+                    Plan3::Ccu => hangar::set_ccu(entry, on),
+                    Plan3::Keep => hangar::set_kept(entry, on),
+                }
             {
                 state.save();
             }
@@ -2569,50 +2782,303 @@ mod tests {
         texts
     }
 
-    /// The head of the page is one slim card: the note on the left, the two buttons on the right; each button
-    /// opens its part below and closes it again, and neither part is built before.
+    /// The title of the card of a way.
+    fn card_title(way: Way) -> String {
+        t(way.card().1)
+    }
+
+    /// One frame with the screen reader on: the nodes of the page.
+    fn nodes_of(
+        ctx: &egui::Context,
+        state: &mut HangarState,
+        width: f32,
+    ) -> Vec<(egui::accesskit::NodeId, egui::accesskit::Node)> {
+        let scheme = versekit_core::theme::current();
+        ctx.enable_accesskit();
+        let mut nodes = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 2000.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| show_page(ui, scheme, state));
+            output.textures_delta.clear();
+            nodes = output.platform_output.accesskit_update.expect("accesskit is on").nodes;
+        }
+        nodes
+    }
+
+    /// The bounds of the three cards, as a screen reader gets them.
+    fn card_bounds(nodes: &[(egui::accesskit::NodeId, egui::accesskit::Node)]) -> Vec<egui::accesskit::Rect> {
+        Way::ALL
+            .iter()
+            .map(|way| {
+                let (_, title, line) = way.card();
+                let name = format!("{}: {}", t(title), t(line));
+                nodes
+                    .iter()
+                    .find(|(_, n)| n.label() == Some(name.as_str()))
+                    .and_then(|(_, n)| n.bounds())
+                    .unwrap_or_else(|| panic!("no card {name}"))
+            })
+            .collect()
+    }
+
+    /// Three cards of one size side by side; entering by hand is open at first, and a click on a card opens its way
+    /// and no other. Too narrow for three, the cards stand one below the other.
     #[test]
-    fn the_head_is_one_card_with_the_note_and_two_buttons_that_open_the_parts() {
+    fn three_cards_of_one_size_open_one_way_each() {
         let _language = crate::language_lock();
         steady();
-        let (mut state, dir) = page_on("kopf", TWO);
+        let (mut state, dir) = page_on("wege", TWO);
         let ctx = egui::Context::default();
         crate::install(&ctx);
         let has = |texts: &[(String, egui::Pos2)], key: &str| texts.iter().any(|(text, _)| *text == t(key));
-        let at = |texts: &[(String, egui::Pos2)], key: &str| {
-            texts.iter().find(|(text, _)| *text == t(key)).map(|(_, at)| *at).unwrap_or_else(|| panic!("{key}"))
-        };
         let mut texts = Vec::new();
         for _ in 0..3 {
             texts = head_drawn(&ctx, &mut state, 1100.0, Vec::new());
         }
-        // Two ships: both parts are closed. The note left of the buttons, the buttons side by side.
-        let head = ["s_hg_hinweis", "s_hgl_hinzufuegen", "s_fa_titel"];
-        assert!(head.iter().all(|key| has(&texts, key)), "{texts:?}");
-        assert!(!has(&texts, "s_hg_import_titel") && !has(&texts, "s_fav_text"), "closed: nothing built");
-        let (note, adding, fleet) = (at(&texts, head[0]), at(&texts, head[1]), at(&texts, head[2]));
-        assert!(note.x < adding.x && adding.x < fleet.x, "{note:?} {adding:?} {fleet:?}");
-        assert!((adding.y - fleet.y).abs() < 2.0, "the buttons stand in one line: {adding:?} {fleet:?}");
-        // The fleet analysis opens by its button and closes by it, the other part stays shut.
-        let texts = click_on(&ctx, &mut state, &t("s_fa_titel"));
-        assert!(has(&texts, "s_fav_text") && !has(&texts, "s_hg_import_titel"), "{texts:?}");
-        let texts = click_on(&ctx, &mut state, &t("s_fa_titel"));
-        assert!(!has(&texts, "s_fav_text"), "closed again");
-        // Getting or entering ships opens by its button the same way.
-        let texts = click_on(&ctx, &mut state, &t("s_hgl_hinzufuegen"));
-        assert!(has(&texts, "s_hg_import_titel") && !has(&texts, "s_fav_text"), "{texts:?}");
-        let texts = click_on(&ctx, &mut state, &t("s_hgl_hinzufuegen"));
-        assert!(!has(&texts, "s_hg_import_titel"), "closed again");
-        // Too narrow for the note beside the buttons: the buttons stand under the note (the second one beside the
-        // first or, where the window has no room for both, under it).
-        let mut narrow = Vec::new();
-        for _ in 0..3 {
-            narrow = head_drawn(&ctx, &mut state, 380.0, Vec::new());
+        let marks = ["s_hgl_hand_text", "s_hgl_direkt_text", "s_hgl_datei_text"];
+        let open = |texts: &[(String, egui::Pos2)]| marks.map(|key| has(texts, key));
+        assert_eq!(open(&texts), [true, false, false], "{texts:?}");
+        for (way, wanted) in [
+            (Way::Browser, [false, true, false]),
+            (Way::File, [false, false, true]),
+            (Way::Hand, [true, false, false]),
+        ] {
+            let texts = click_on(&ctx, &mut state, &card_title(way));
+            assert_eq!(open(&texts), wanted, "{way:?}: {texts:?}");
+            // The open way stays open when its card is clicked again.
+            let texts = click_on(&ctx, &mut state, &card_title(way));
+            assert_eq!(open(&texts), wanted, "{way:?} again");
         }
-        let (note, adding, fleet) = (at(&narrow, head[0]), at(&narrow, head[1]), at(&narrow, head[2]));
-        assert!(adding.y > note.y + 8.0, "the buttons stand under the note: {note:?} {adding:?}");
-        assert!(fleet.y > adding.y - 2.0, "the fleet button is not above the first: {adding:?} {fleet:?}");
+        // The two ways with a browser are told apart by who made them and how they work.
+        assert!(["VerseKit", "ohne Datei"].iter().all(|word| t("s_hgl_direkt_titel").contains(word)));
+        assert!(["AlyxOne", "mit Datei"].iter().all(|word| t("s_hgl_datei_titel").contains(word)));
+        let wide = card_bounds(&nodes_of(&ctx, &mut state, 1100.0));
+        let size = |r: &egui::accesskit::Rect| (r.x1 - r.x0, r.y1 - r.y0);
+        for card in &wide[1..] {
+            assert_eq!(size(card), size(&wide[0]), "one size: {wide:?}");
+            assert_eq!(card.y0, wide[0].y0, "side by side: {wide:?}");
+        }
+        let narrow = card_bounds(&nodes_of(&ctx, &mut state, 380.0));
+        assert!(narrow.windows(2).all(|pair| pair[1].y0 >= pair[0].y1), "below each other: {narrow:?}");
+        assert!(narrow.iter().all(|card| card.x0 >= -0.5 && card.x1 <= 380.5), "inside the page: {narrow:?}");
+        // The fleet analysis is a tab of its own: neither the ways nor the ships stand beside it.
+        let texts = head_drawn(&ctx, &mut state, 1100.0, Vec::new());
+        assert!(!has(&texts, "s_fav_text"), "{texts:?}");
+        state.tab = Tab::Fleet;
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            texts = head_drawn(&ctx, &mut state, 1100.0, Vec::new());
+        }
+        assert!(has(&texts, "s_fav_text"), "{texts:?}");
+        assert!(!has(&texts, "s_hg_hand_titel") && !has(&texts, "s_hgl_suche"), "{texts:?}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A card of a ship bought with real money has the three switches; each is stored when flipped, the field of
+    /// the melting stays the one of before, and the import is named while it is the import's own.
+    #[test]
+    fn the_three_switches_of_a_ship_are_stored_each_on_its_own() {
+        let _language = crate::language_lock();
+        steady();
+        let start = r#"{"format": 2, "schiffe": [{"name": "Cutlass Black", "hersteller": "Drake Interplanetary",
+            "herkunft": "pledge", "belegung": {}, "schmelzbar": false}]}"#;
+        let (mut state, dir) = page_on("schalter", start);
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let imported = t("s_hgl_laut_import");
+        let flags = |state: &HangarState| {
+            let ship = hangar::ships(&state.held.data)[0];
+            (fleet_analysis::melt_on(ship), fleet_analysis::ccu_on(ship), hangar::kept(ship))
+        };
+        let switch = |state: &mut HangarState, key: &str| {
+            let nodes = nodes_of(&ctx, state, 1100.0);
+            let name = t(key);
+            let at = nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::CheckBox && n.label() == Some(name.as_str()))
+                .and_then(|(_, n)| n.bounds())
+                .unwrap_or_else(|| panic!("no switch {name}"));
+            let at = egui::pos2(((at.x0 + at.x1) / 2.0) as f32, ((at.y0 + at.y1) / 2.0) as f32);
+            head_drawn(&ctx, state, 1100.0, vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                let event = egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                head_drawn(&ctx, state, 1100.0, vec![event]);
+            }
+        };
+        let said = |state: &mut HangarState| {
+            head_drawn(&ctx, state, 1100.0, Vec::new()).iter().any(|(text, _)| *text == imported)
+        };
+        assert_eq!(flags(&state), (false, false, false), "all off");
+        assert!(said(&mut state), "the melting is the import's own");
+        switch(&mut state, "s_hgl_ccu");
+        assert_eq!(flags(&state), (false, true, false));
+        switch(&mut state, "s_hgl_behalten");
+        assert_eq!(flags(&state), (false, true, true));
+        switch(&mut state, "s_hgl_schmelzen");
+        assert_eq!(flags(&state), (true, true, true));
+        assert!(!said(&mut state), "the player's own choice now");
+        let on_disk = std::fs::read_to_string(dir.join(hangar::FILE)).expect("file");
+        let on_disk: String = on_disk.split_whitespace().collect();
+        for field in [r#""schmelz_wahl":"ja""#, r#""ccu":true"#, r#""behalten":true"#, r#""schmelzbar":false"#] {
+            assert!(on_disk.contains(field), "{field}: {on_disk}");
+        }
+        // Read again, the file gives the same switches.
+        state.reload();
+        assert_eq!(flags(&state), (true, true, true));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Entering by hand is one line in a wide window: the field, the switch and the button beside each other.
+    #[test]
+    fn entering_by_hand_is_one_line() {
+        let _language = crate::language_lock();
+        steady();
+        let (mut state, dir) = page_on("eine-zeile", TWO);
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let nodes = nodes_of(&ctx, &mut state, 1100.0);
+        let named = |role: Role, name: String| {
+            nodes
+                .iter()
+                .find(|(_, n)| n.role() == role && n.label() == Some(name.as_str()))
+                .and_then(|(_, n)| n.bounds())
+                .unwrap_or_else(|| panic!("{name}"))
+        };
+        let switch = named(Role::CheckBox, t("s_hg_mit_echtgeld"));
+        let button = named(Role::Button, t("s_hg_eintragen"));
+        // The first text field of the page is the one to choose a ship.
+        let field = nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::TextInput)
+            .filter_map(|(_, n)| n.bounds())
+            .min_by(|a, b| a.y0.total_cmp(&b.y0))
+            .expect("field");
+        let middle = |r: egui::accesskit::Rect| (r.y0 + r.y1) / 2.0;
+        assert!((middle(switch) - middle(button)).abs() < 2.0, "{switch:?} {button:?}");
+        assert!((middle(field) - middle(button)).abs() < 3.0, "{field:?} {button:?}");
+        assert!(field.x1 <= switch.x0 && switch.x1 <= button.x0, "{field:?} {switch:?} {button:?}");
+        assert!(field.x1 - field.x0 >= 250.0 && button.x1 <= 1100.5, "{field:?} {button:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The search stands in the line of the heading of the own ships, below the open way, and keeps its place while
+    /// the heading changes to the count of the hits.
+    #[test]
+    fn the_search_stands_in_the_head_of_the_ship_list() {
+        let _language = crate::language_lock();
+        steady();
+        let (mut state, dir) = page_on("suche-kopf", TWO);
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let scheme = versekit_core::theme::current();
+        let place = |texts: &[(String, egui::Pos2)], wanted: &str| {
+            texts.iter().find(|(text, _)| text == wanted).map(|(_, at)| *at).unwrap_or_else(|| panic!("{wanted}: {texts:?}"))
+        };
+        for way in Way::ALL {
+            state.way = way;
+            state.search.clear();
+            let mut texts = Vec::new();
+            for _ in 0..3 {
+                texts = head_drawn(&ctx, &mut state, 1100.0, Vec::new());
+            }
+            let all = scheme.heading(&tf("s_hg_meine", &[("n", Arg::from(2usize))]));
+            let (head, hint, card) =
+                (place(&texts, &all), place(&texts, &t("s_hgl_suche")), place(&texts, &card_title(Way::Hand)));
+            assert!((head.y - hint.y).abs() < 14.0 && head.x < hint.x, "{way:?}: one line: {head:?} {hint:?}");
+            assert!(hint.y > card.y + 40.0, "{way:?}: below the cards: {card:?} {hint:?}");
+            // What is typed filters the list, the heading counts the hits and the field stays where it is.
+            let before = search_bounds(&nodes_of(&ctx, &mut state, 1100.0));
+            state.search = "Gladius".to_string();
+            let after = search_bounds(&nodes_of(&ctx, &mut state, 1100.0));
+            assert_eq!(before, after, "{way:?}");
+            let texts = head_drawn(&ctx, &mut state, 1100.0, Vec::new());
+            let one = tf("s_hg_meine_gefiltert", &[("n", Arg::from(1usize)), ("alle", Arg::from(2usize))]);
+            place(&texts, &scheme.heading(&one));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The bounds of the search over the ships: the widest text field below the cards.
+    fn search_bounds(nodes: &[(egui::accesskit::NodeId, egui::accesskit::Node)]) -> egui::accesskit::Rect {
+        let below = card_bounds(nodes).iter().map(|r| r.y1).fold(0.0, f64::max);
+        let mut fields: Vec<egui::accesskit::Rect> = nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::TextInput)
+            .filter_map(|(_, n)| n.bounds())
+            .filter(|r| r.y0 > below && r.x1 - r.x0 > 270.0)
+            .collect();
+        fields.sort_by(|a, b| a.y0.total_cmp(&b.y0));
+        // With the way through a file open its path field comes first.
+        let heading_line = fields.iter().find(|r| r.x0 > 100.0).copied();
+        heading_line.unwrap_or_else(|| panic!("no search: {fields:?}"))
+    }
+
+    /// The way chosen last is kept in the settings and open again; a window on the sample keeps nothing.
+    #[test]
+    fn the_way_chosen_last_is_kept() {
+        use versekit_core::paths::Host;
+        use versekit_core::pypath::Flavor;
+        let dir = std::env::temp_dir().join(format!("versekit-hangar-weg-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("folder");
+        let home = dir.to_string_lossy().into_owned();
+        let paths = Paths::new(Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, &home)], &home));
+        let mut state = HangarState::with_file(&paths);
+        assert_eq!(state.way, Way::Hand, "entering by hand without a setting");
+        state.way = Way::File;
+        let stored = state.setting_values().into_iter().find(|(key, _)| *key == SETTING_WAY).expect("kept").1;
+        paths.set_setting(SETTING_WAY, stored);
+        assert_eq!(HangarState::with_file(&paths).way, Way::File);
+        assert!(HangarState::default().setting_values().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// In every way, in both languages and from a narrow to a wide window the buttons stay inside the page and the
+    /// cards are drawn whole.
+    #[test]
+    fn no_way_sticks_out_in_either_language() {
+        let _language = crate::language_lock();
+        steady_scheme();
+        let mut findings = Vec::new();
+        for choice in [versekit_core::language::Choice::De, versekit_core::language::Choice::En] {
+            versekit_core::language::set_thread_language(choice);
+            let (mut state, dir) = page_on("wege-breite", TWO);
+            state.real_money = true;
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            for way in Way::ALL {
+                state.way = way;
+                for width in [320.0_f32, 380.0, 560.0, 760.0, 900.0, 1400.0] {
+                    for (_, node) in nodes_of(&ctx, &mut state, width) {
+                        let Some(b) = node.bounds() else { continue };
+                        let control = matches!(node.role(), Role::Button | Role::CheckBox | Role::TextInput);
+                        if control && (b.x0 < -0.5 || b.x1 > f64::from(width) + 0.5) {
+                            findings.push(format!("{choice:?} {way:?} {width}: {:?} {b:?}", node.label()));
+                        }
+                    }
+                    for card in Way::ALL {
+                        let (_, title, line) = card.card();
+                        let texts = head_drawn(&ctx, &mut state, width, Vec::new());
+                        for wanted in [t(title), t(line)] {
+                            if !texts.iter().any(|(text, at)| *text == wanted && at.x >= 0.0 && at.x < width) {
+                                findings.push(format!("{choice:?} {way:?} {width}: {wanted:?} not drawn"));
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        assert!(findings.is_empty(), "{}", findings.join("\n"));
     }
 
     /// Two Skylarks: one on its own, one with the Centaurus.
@@ -2765,6 +3231,7 @@ mod tests {
         for choice in [versekit_core::language::Choice::De, versekit_core::language::Choice::En] {
             versekit_core::language::set_thread_language(choice);
             let (mut state, dir) = page_on("extension-knoepfe", r#"{"format": 1, "schiffe": []}"#);
+            state.way = Way::File;
             let ctx = egui::Context::default();
             crate::install(&ctx);
             ctx.enable_accesskit();
@@ -2873,10 +3340,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The message of an import, entry or removal shows while the part for adding is folded, and the part does not
-    /// fold by itself when the first ships come in.
+    /// The message of an import, entry or removal shows with every way open.
     #[test]
-    fn the_message_shows_with_the_adding_part_folded_and_the_part_stays_as_it_is() {
+    fn the_message_shows_with_every_way_open() {
         fn texts(ctx: &egui::Context, state: &mut HangarState) -> Vec<String> {
             fn collect(shape: &egui::Shape, into: &mut Vec<String>) {
                 match shape {
@@ -2898,19 +3364,14 @@ mod tests {
         steady();
         let ctx = egui::Context::default();
         crate::install(&ctx);
-        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
         let (mut state, dir) = page_on("meldung", TWO);
-        texts(&ctx, &mut state);
-        assert_eq!(state.adding_open, Some(false), "a hangar with ships: folded, and kept so");
         state.remove("Gladius", "Aegis");
         let message = state.message.clone().expect("a message").0;
-        assert!(texts(&ctx, &mut state).contains(&message), "seen with the part folded: {message}");
-        // An empty hangar opens the part, and ships coming in leave it open.
-        let (mut empty, other) = page_on("meldung-leer", r#"{"format": 1, "schiffe": []}"#);
-        texts(&ctx, &mut empty);
-        assert_eq!(empty.adding_open, Some(true));
+        for way in Way::ALL {
+            state.way = way;
+            assert!(texts(&ctx, &mut state).contains(&message), "{way:?}: {message}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&other);
     }
 
     #[test]
@@ -3475,7 +3936,9 @@ mod tests {
             update.nodes.iter().filter_map(|(_, n)| n.label().map(|l| (n.role(), l.to_owned()))).collect();
         let has = |role: Role, name: &str| labels.iter().any(|(r, l)| *r == role && l == name);
         assert!(has(Role::CheckBox, &t("s_hg_einsatzbereit")), "{labels:?}");
-        assert!(has(Role::ComboBox, &t("s_hgl_schmelzen")), "{labels:?}");
+        for key in ["s_hgl_schmelzen", "s_hgl_ccu", "s_hgl_behalten"] {
+            assert!(has(Role::CheckBox, &t(key)), "{key}: {labels:?}");
+        }
         assert!(has(Role::Button, &t("s_hg_entfernen")), "{labels:?}");
         assert!(has(Role::CheckBox, &t("s_as_stern")), "{labels:?}");
     }
@@ -3586,6 +4049,280 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// The Basetool's loaners stand in the hangar only with the hangar area and their switch on; hidden ones do
+    /// not, and none of them becomes a ship of the own list.
+    #[test]
+    fn the_loaners_of_the_basetool_show_only_with_their_switch_on() {
+        use versekit_core::basetool::exchange_double::ExchangeDouble;
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let dir = std::env::temp_dir()
+            .join(format!("versekit-hangar-leih-{}", versekit_core::testdir::run_tag()))
+            .to_string_lossy()
+            .replace('\\', "/");
+        let _ = std::fs::remove_dir_all(&dir);
+        let double = std::sync::Arc::new(ExchangeDouble::new());
+        let wire = crate::basetool_page::Wire::over_double(&double, &dir);
+        let paths = wire.sync.paths().clone();
+        for (id, text) in [
+            (
+                "L1",
+                r#"{"loanerId": "L1", "version": 1, "hidden": false, "shipType": {"name": "Ursa"},
+                    "grantedBy": [{"name": "Carrack"}], "location": {"name": "Area18"}}"#,
+            ),
+            ("L2", r#"{"loanerId": "L2", "version": 1, "hidden": true, "shipType": {"name": "Nox"}}"#),
+        ] {
+            double.add_loaner(id, jsonio::loads(text).expect("loaner"));
+        }
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        ctx.enable_accesskit();
+        let mut state = HangarState::with_file(&paths);
+        state.connect(Some(crate::stock_share::Link::from_wire(&wire)));
+        assert!(wire.sync.set_setting(SETTING_SHIPS, Value::Bool(true)));
+        // On from the start; this part checks what a member sees who switched it off.
+        assert!(
+            versekit_core::basetool::scopes::Switches::on(paths.as_ref(), SETTING_LOANERS),
+            "the loaners are on while the member never touched the switch"
+        );
+        assert!(wire.sync.set_setting(SETTING_LOANERS, Value::Bool(false)));
+        wire.sync.pass_now().expect("pass");
+        let title = tf("s_hg_leih_titel", &[("n", Arg::from(1usize))]);
+        // What the page paints, since running text is no named control.
+        fn painted(ctx: &egui::Context, state: &mut HangarState) -> String {
+            fn collect(shape: &egui::Shape, into: &mut String) {
+                match shape {
+                    egui::Shape::Text(text) => {
+                        into.push_str(text.galley.text());
+                        into.push('\n');
+                    }
+                    egui::Shape::Vec(all) => all.iter().for_each(|s| collect(s, into)),
+                    _ => {}
+                }
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 2400.0))),
+                ..Default::default()
+            };
+            let scheme = versekit_core::theme::current();
+            let mut output = ctx.run_ui(input, |ui| show_page(ui, scheme, state));
+            output.textures_delta.clear();
+            let mut text = String::new();
+            output.shapes.iter().for_each(|clipped| collect(&clipped.shape, &mut text));
+            text
+        }
+        let said = |page: &str, text: &str| page.contains(text);
+        let off = painted(&ctx, &mut state);
+        assert!(!said(&off, &title) && !said(&off, "Ursa"), "off by default");
+
+        use versekit_core::basetool::loaners::SETTING_LOANERS;
+        assert!(wire.sync.set_setting(SETTING_LOANERS, Value::Bool(true)));
+        // Off the page for a frame, so it is entered again.
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(Default::default(), |_| {});
+            output.textures_delta.clear();
+        }
+        painted(&ctx, &mut state);
+        let on = painted(&ctx, &mut state);
+        assert!(said(&on, "Ursa") && said(&on, "Area18") && said(&on, "Carrack"), "{on}");
+        assert!(said(&on, &title) || said(&on, &title.to_uppercase()), "{on}");
+        assert!(!said(&on, "Nox"), "hidden");
+        assert!(hangar::ships(&state.held.data).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A click on "Hide" sends one loaner change; the offer about a former loaner removes that entry and no
+    /// other, after it was clicked.
+    #[test]
+    fn a_click_hides_a_loaner_and_the_offer_removes_only_the_former_loaner() {
+        use versekit_core::basetool::exchange_double::ExchangeDouble;
+        use versekit_core::basetool::loaners::{ROUTE_LOANER_CHANGES, SETTING_LOANERS};
+        let _language = crate::language_lock();
+        crate::hangar_loaners::WRITES_IN_TEST.with(|on| on.set(true));
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let dir = std::env::temp_dir()
+            .join(format!("versekit-hangar-leihklick-{}", versekit_core::testdir::run_tag()))
+            .to_string_lossy()
+            .replace('\\', "/");
+        let _ = std::fs::remove_dir_all(&dir);
+        let double = std::sync::Arc::new(ExchangeDouble::new());
+        let wire = crate::basetool_page::Wire::over_double(&double, &dir);
+        let paths = wire.sync.paths().clone();
+        let file = paths.app_file(hangar::FILE);
+        let text = r#"{"format": 1, "schiffe": [
+            {"name": "Ursa", "herkunft": "liste", "quelle": "Fleetyards", "belegung": {}},
+            {"name": "Carrack", "hersteller": "Anvil Aerospace", "herkunft": "pledge", "belegung": {}}]}"#;
+        let Ok(Value::Object(data)) = jsonio::loads(text) else { panic!("hangar") };
+        assert!(hangar::write(&file, &data));
+        let loaner = r#"{"loanerId": "L1", "version": 1, "hidden": false, "shipType": {"name": "Ursa"}}"#;
+        double.add_loaner("L1", jsonio::loads(loaner).expect("loaner"));
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        ctx.enable_accesskit();
+        let mut state = HangarState::with_file(&paths);
+        state.connect(Some(crate::stock_share::Link::from_wire(&wire)));
+        assert!(wire.sync.set_setting(SETTING_SHIPS, Value::Bool(true)));
+        assert!(wire.sync.set_setting(SETTING_LOANERS, Value::Bool(true)));
+        wire.sync.pass_now().expect("pass");
+
+        fn frame(ctx: &egui::Context, state: &mut HangarState, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 2400.0))),
+                events,
+                ..Default::default()
+            };
+            let scheme = versekit_core::theme::current();
+            let mut output = ctx.run_ui(input, |ui| show_page(ui, scheme, state));
+            output.textures_delta.clear();
+            let update = output.platform_output.accesskit_update.expect("accesskit is on");
+            update
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.role() == Role::Button)
+                .filter_map(|(_, n)| {
+                    let at = n.bounds()?;
+                    let middle = egui::pos2((at.x0 + at.x1) as f32 / 2.0, (at.y0 + at.y1) as f32 / 2.0);
+                    Some((n.label()?.to_owned(), middle))
+                })
+                .collect()
+        }
+        let press = |ctx: &egui::Context, state: &mut HangarState, label: &str| {
+            frame(ctx, state, Vec::new());
+            let buttons = frame(ctx, state, Vec::new());
+            let at = buttons.iter().find(|(l, _)| l == label).unwrap_or_else(|| panic!("{label}: {buttons:?}")).1;
+            frame(ctx, state, vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                let button = egui::PointerButton::Primary;
+                let modifiers = Default::default();
+                frame(ctx, state, vec![egui::Event::PointerButton { pos: at, button, pressed, modifiers }]);
+            }
+        };
+        assert!(double.ops_sent(ROUTE_LOANER_CHANGES).is_empty(), "nothing by a rule");
+        press(&ctx, &mut state, &t("s_hg_leih_ausblenden"));
+        for _ in 0..200 {
+            if !double.ops_sent(ROUTE_LOANER_CHANGES).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let sent = double.ops_sent(ROUTE_LOANER_CHANGES);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].len(), 1);
+        assert_eq!(sent[0][0].get("op").and_then(Value::as_str), Some("hide"));
+        assert_eq!(hangar::ships(&state.held.data).len(), 2, "nothing removed without a click");
+
+        press(&ctx, &mut state, &t("s_hg_leih_entfernen"));
+        let left: Vec<String> =
+            hangar::ships(&hangar::load(&file)).iter().map(|s| hangar::field_text(s, "name").to_string()).collect();
+        assert_eq!(left, ["Carrack"]);
+        assert!(wire.sync.paths().setting_bool(crate::hangar_loaners::SETTING_OFFERED, false), "offered once");
+
+        // After an import the entries of the file are held against the matrix, and kept when the member says so.
+        let text = r#"{"format": 1, "schiffe": [
+            {"name": "Carrack", "herkunft": "liste", "quelle": "Fleetyards", "belegung": {}},
+            {"name": "Ursa", "herkunft": "liste", "quelle": "Fleetyards", "belegung": {}}]}"#;
+        let Ok(Value::Object(data)) = jsonio::loads(text) else { panic!("hangar") };
+        state.held.data = data;
+        assert!(state.save().ok());
+        state.loaners.after_import();
+        let wanted = tf("s_hg_leih_datei", &[("namen", Arg::from("Ursa"))]);
+        let keep = t("s_hg_leih_behalten");
+        for _ in 0..200 {
+            if frame(&ctx, &mut state, Vec::new()).iter().any(|(l, _)| *l == keep) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let page = labels_of(&ctx, &mut state);
+        assert!(page.iter().any(|(_, l)| *l == keep), "{wanted}: {page:?}");
+        press(&ctx, &mut state, &keep);
+        assert_eq!(hangar::ships(&state.held.data).len(), 2, "kept");
+        assert!(!frame(&ctx, &mut state, Vec::new()).iter().any(|(l, _)| *l == keep), "answered");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The filter shows the own ships, the loaners or both; the Basetool's `typeStatus` marks a concept ship only
+    /// with the switch on.
+    #[test]
+    fn the_filter_splits_ships_and_loaners_and_the_type_status_marks_a_concept() {
+        use versekit_core::basetool::exchange_double::ExchangeDouble;
+        use versekit_core::basetool::loaners::SETTING_LOANERS;
+        let _language = crate::language_lock();
+        crate::hangar_loaners::WRITES_IN_TEST.with(|on| on.set(true));
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let dir = std::env::temp_dir()
+            .join(format!("versekit-hangar-filter-{}", versekit_core::testdir::run_tag()))
+            .to_string_lossy()
+            .replace('\\', "/");
+        let _ = std::fs::remove_dir_all(&dir);
+        let double = std::sync::Arc::new(ExchangeDouble::new());
+        let wire = crate::basetool_page::Wire::over_double(&double, &dir);
+        let paths = wire.sync.paths().clone();
+        let loaner = r#"{"loanerId": "L1", "version": 1, "hidden": false, "shipType": {"name": "Ursa"}}"#;
+        double.add_loaner("L1", jsonio::loads(loaner).expect("loaner"));
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        ctx.enable_accesskit();
+        let mut state = HangarState::with_file(&paths);
+        state.connect(Some(crate::stock_share::Link::from_wire(&wire)));
+        assert!(wire.sync.set_setting(SETTING_SHIPS, Value::Bool(true)));
+        assert!(wire.sync.set_setting(SETTING_LOANERS, Value::Bool(true)));
+        wire.sync.pass_now().expect("pass");
+        labels_of(&ctx, &mut state);
+        let shown = |ctx: &egui::Context, state: &mut HangarState| {
+            let all = labels_of(ctx, state);
+            // The hide button stands only where the loaners are listed.
+            all.iter().any(|(_, l)| *l == t("s_hg_leih_ausblenden"))
+        };
+        assert!(shown(&ctx, &mut state), "all");
+        state.loaners.choose(1);
+        assert!(!shown(&ctx, &mut state), "ships only");
+        state.loaners.choose(2);
+        assert!(shown(&ctx, &mut state), "loaners only");
+
+        let entry: Map = vec![("name".into(), Value::str("Prototyp")), ("herkunft".into(), Value::str("pledge"))];
+        assert!(!slots_part(&state, &entry).1, "nothing known");
+        state.loaners.say_concept(&entry);
+        let (said, concept, _) = slots_part(&state, &entry);
+        assert!(concept && said == t("s_hg_konzept_bt"), "the Basetool says concept: {said}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Reading is on from the start, writing is not offered: the loaners are listed, but no button changes one.
+    #[test]
+    fn the_loaners_are_listed_from_the_start_and_no_button_changes_one() {
+        use versekit_core::basetool::exchange_double::ExchangeDouble;
+        use versekit_core::basetool::loaners::ROUTE_LOANER_CHANGES;
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let dir = std::env::temp_dir()
+            .join(format!("versekit-hangar-nur-lesen-{}", versekit_core::testdir::run_tag()))
+            .to_string_lossy()
+            .replace('\\', "/");
+        let _ = std::fs::remove_dir_all(&dir);
+        let double = std::sync::Arc::new(ExchangeDouble::new());
+        let wire = crate::basetool_page::Wire::over_double(&double, &dir);
+        let paths = wire.sync.paths().clone();
+        let loaner = r#"{"loanerId": "L1", "version": 1, "hidden": false, "shipType": {"name": "Ursa"}}"#;
+        double.add_loaner("L1", jsonio::loads(loaner).expect("loaner"));
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        ctx.enable_accesskit();
+        let mut state = HangarState::with_file(&paths);
+        state.connect(Some(crate::stock_share::Link::from_wire(&wire)));
+        // Only the hangar area is switched on; the loaners were never touched.
+        assert!(wire.sync.set_setting(SETTING_SHIPS, Value::Bool(true)));
+        wire.sync.pass_now().expect("pass");
+        labels_of(&ctx, &mut state);
+        let all = labels_of(&ctx, &mut state);
+        assert!(all.iter().any(|(_, l)| *l == t("s_hg_leih_filter_leih")), "the loaners are listed: {all:?}");
+        for key in ["s_hg_leih_ausblenden", "s_hg_leih_zeigen", "s_hg_leih_ort_aendern"] {
+            assert!(!all.iter().any(|(_, l)| *l == t(key)), "{key} is not offered");
+        }
+        assert!(double.ops_sent(ROUTE_LOANER_CHANGES).is_empty(), "nothing is written");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The import part says that the Basetool comes first only while the hangar is shared over it.
     #[test]
     fn the_import_says_the_basetool_comes_first_only_with_the_hangar_area_on() {
@@ -3627,7 +4364,7 @@ mod tests {
         };
         versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
         let mut state = HangarState::with_file(&paths);
-        assert!(state.adding_open.is_none_or(|open| open), "the import part is open on an empty hangar");
+        state.way = Way::File;
         assert!(!shows(&mut state), "no connection");
         state.connect(Some(crate::stock_share::Link::from_wire(&wire)));
         assert!(!shows(&mut state), "area off");
@@ -3764,6 +4501,30 @@ mod tests {
         assert_ne!(pairing_drawn(Some(&t("s_hgl_an"))), pairing_drawn(Some(&t("s_hgl_code"))));
     }
 
+    /// Under a name with characters the game does not show stands what the game will read.
+    #[test]
+    fn the_name_field_says_what_the_game_will_show() {
+        let _language = crate::language_lock();
+        steady();
+        let (mut state, dir, _) = names_page("zeichen", TWO, &["vehicle_NameAEGS_Gladius=Gladius"]);
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let hint = tf("s_hgn_nur_englisch", &[("name", Arg::from("Zwolf Apfel"))]);
+        let said = |state: &mut HangarState| {
+            let mut found = false;
+            for _ in 0..3 {
+                found = head_drawn(&ctx, state, 900.0, Vec::new()).iter().any(|(text, _)| *text == hint);
+            }
+            found
+        };
+        assert!(!said(&mut state));
+        let file = dir.join(versekit_core::asop::FILE).to_string_lossy().into_owned();
+        versekit_core::asop::store(&file, "vehicle_NameAEGS_Gladius", "Zwölf Äpfel", false);
+        state.names = ShipNames::on_file(&file, versekit_core::asop::read_keys(&["vehicle_NameAEGS_Gladius=Gladius"]));
+        assert!(said(&mut state));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn identical_ships_share_their_name_and_enter_stores_it() {
         steady();
@@ -3781,7 +4542,7 @@ mod tests {
         let all = tf("s_hgn_alle", &[("n", Arg::from(2usize)), ("schiff", Arg::from("Gladius"))]);
         assert!(has(Role::Label, &all), "{labels:?}");
         assert!(has(Role::Label, &t("s_as_zeile_ohne")), "{labels:?}");
-        // The search field, the path field, the hand field, then the two name fields.
+        // The hand field, the search field, then the two name fields.
         let names: Vec<egui::Pos2> = fields.iter().rev().take(2).copied().collect();
         assert_eq!(names.len(), 2, "{fields:?}");
 
@@ -3963,7 +4724,7 @@ mod tests {
                 found.into_iter().map(|(_, x)| x).collect()
             };
             let at = format!("{} {width}", if matches!(language, Choice::De) { "de" } else { "en" });
-            let melt = edges(Role::ComboBox, &both("s_hgl_schmelzen", &[]), false);
+            let melt = edges(Role::CheckBox, &both("s_hgl_schmelzen", &[]), false);
             let ready = edges(Role::CheckBox, &both("s_hg_einsatzbereit", &[]), true);
             let remove = edges(Role::Button, &both("s_hg_entfernen", &[]), true);
             if melt.len() != 4 || ready.len() != 4 || remove.len() != 4 {
@@ -3990,8 +4751,8 @@ mod tests {
                 if !(beside || under) {
                     findings.push(format!("{at}:Marke {key} bei {left:?}..{right:?}, Einsatzbereit {ready_left:?}"));
                 }
-                // Narrow, the long mark has to move to its own line; wide, it stays beside.
-                if fitted && ((width <= 340.0 && !under) || (width >= 900.0 && under)) {
+                // The switches have a line of their own: wide, the long mark stays beside the ready switch.
+                if fitted && width >= 900.0 && under {
                     findings.push(format!("{at}:Marke {key} darunter: {under}"));
                 }
             }

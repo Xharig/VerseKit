@@ -22,7 +22,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use egui::{Align, Layout, RichText, Sense, Ui, UiBuilder, Vec2};
+use versekit_core::account_stock::{self, AccountStock};
 use versekit_core::blueprints::{self as bp, Group};
+use versekit_core::logscan::Identity;
+use versekit_core::logsource;
 use versekit_core::catalog_cache::{self, Blueprint, CatalogCache, Mission, Place, Way};
 use versekit_core::collection::{Collection, NoCatalog};
 use versekit_core::export::{self, FileExports};
@@ -139,6 +142,14 @@ pub struct ListData {
     /// Who in the orgs that show has which blueprint, by key: a badge on the row, the names in the open row and a
     /// state of the filter. Nothing of it changes the own list.
     org_blueprints: std::sync::Arc<crate::org_data::BlueprintIndex>,
+    /// The other accounts of the logs with how many blueprints each has (`bestand-konten.json`); empty: no switch.
+    pub accounts: Vec<(String, usize)>,
+    /// The account whose blueprints the list shows; `None`: the own one (the collection).
+    pub account: Option<String>,
+    /// The handle of the own account as the settings name it, for the switch; `None`: not set.
+    pub own_handle: Option<String>,
+    /// Time and size of `bestand-konten.json` as last read.
+    accounts_seen: Option<(std::time::SystemTime, u64)>,
 }
 
 /// How often the list looks whether the catalog file or the archive changed, in seconds.
@@ -177,7 +188,11 @@ impl Follow {
 pub const COLLECTION_LOOK: f64 = 1.0;
 
 fn collection_stamp(paths: &Paths) -> Option<(std::time::SystemTime, u64)> {
-    let meta = std::fs::metadata(paths.app_file(collection::FILE_NAME)).ok()?;
+    file_stamp(&paths.app_file(collection::FILE_NAME))
+}
+
+fn file_stamp(path: &str) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
 
@@ -235,9 +250,38 @@ impl ListData {
             scan_all: Vec::new(),
             follow: None,
             org_blueprints: std::sync::Arc::default(),
+            accounts: Vec::new(),
+            account: None,
+            own_handle: None,
+            accounts_seen: None,
         };
         data.derive();
         data
+    }
+
+    /// Shows the blueprints of the account `handle`, `None` for the own one.
+    pub fn choose_account(&mut self, handle: Option<String>) {
+        self.account = handle;
+        if let Some(paths) = self.paths.take() {
+            self.reload_have(&paths);
+            self.paths = Some(paths);
+        }
+    }
+
+    /// Reads the other accounts and the handle of the own one; an account chosen that is no longer there goes
+    /// back to the own one.
+    fn read_accounts(&mut self, paths: &Paths) {
+        self.accounts_seen = file_stamp(&account_stock::path(paths));
+        let stock = AccountStock::load(paths);
+        self.accounts = stock.summary().into_iter().map(|(h, n)| (versekit_core::streamer::private(h), n)).collect();
+        self.own_handle = paths
+            .setting(logsource::ACCOUNT_SETTING)
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty() && h != logsource::ALL_ACCOUNTS)
+            .map(versekit_core::streamer::private);
+        if self.account.as_deref().is_some_and(|h| stock.by_handle(h).is_none()) {
+            self.account = None;
+        }
     }
 
     /// Works out what depends on the catalog alone.
@@ -432,6 +476,12 @@ impl ListData {
     /// Reads the collection again: another one has written it (the page Erkennung took foreign blueprints out).
     pub fn reload_have(&mut self, paths: &Paths) {
         self.collection_seen = collection_stamp(paths);
+        self.read_accounts(paths);
+        if let Some(handle) = self.account.clone() {
+            let data = AccountStock::load(paths).by_handle(&handle).map(|a| a.data.clone()).unwrap_or_default();
+            self.take_collection(&data);
+            return;
+        }
         match jsonio::read_json(&paths.app_file(collection::FILE_NAME)).ok() {
             Some(Value::Object(map)) => self.take_collection(&map),
             _ => self.take_collection(&jsonio::Map::new()),
@@ -447,7 +497,8 @@ impl ListData {
         }
         self.collection_looked = Some(now);
         let Some(paths) = self.paths.take() else { return false };
-        let changed = collection_stamp(&paths) != self.collection_seen;
+        let changed = collection_stamp(&paths) != self.collection_seen
+            || file_stamp(&account_stock::path(&paths)) != self.accounts_seen;
         if changed {
             self.reload_have(&paths);
         }
@@ -625,6 +676,7 @@ impl ListData {
             data.watch_data = watch;
         }
         data.paths = Some(Paths::new(paths.host.clone()));
+        data.read_accounts(paths);
         data
     }
 
@@ -655,7 +707,7 @@ impl ListData {
             }
             return;
         };
-        let exports = FileExports { paths, version: env!("CARGO_PKG_VERSION"), clock: export::now_unix };
+        let exports = FileExports { paths, version: versekit_core::edition::VERSION, clock: export::now_unix };
         let collection = Collection {
             paths,
             catalog: &NoCatalog,
@@ -666,6 +718,27 @@ impl ListData {
         let name = self.catalog.blueprints[i].name.clone();
         // Read, change and write as one step.
         let _lock = versekit_core::jsonio::lock_saves();
+        // Another account: its own list, never the collection.
+        if let Some(handle) = self.account.clone() {
+            let mut accounts = AccountStock::load(paths);
+            let had = accounts.by_handle(&handle).is_some_and(|a| collection::contains(&a.data, &name));
+            if had {
+                accounts.remove(&handle, &name);
+            } else {
+                let who = Identity { handle: Some(handle.clone()), id: None };
+                accounts.add(&collection, &who, &name, "hand", None);
+            }
+            match accounts.save(paths) {
+                Ok(()) => {
+                    let data = accounts.by_handle(&handle).map(|a| a.data.clone()).unwrap_or_default();
+                    let seen = file_stamp(&account_stock::path(paths));
+                    self.take_collection(&data);
+                    self.accounts_seen = seen;
+                }
+                Err(error) => self.save_error("blueprint_list.save_accounts", &error),
+            }
+            return;
+        }
         let mut stock = collection.load();
         if collection::contains(&stock, &name) {
             collection::remove(&mut stock, &name);
@@ -1477,6 +1550,62 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut ListS
     show_at(ui, scheme, data, state, export::now_unix());
 }
 
+/// „Account: <own> · <other>“ above the list, only where the logs hold a second account: the list shows the
+/// blueprints of the account chosen. The own one is the collection the Basetool sync and the counts follow.
+fn account_switch(ui: &mut Ui, scheme: &Scheme, data: &mut ListData) {
+    if data.accounts.is_empty() || data.paths.is_none() {
+        return;
+    }
+    let own_hint = match &data.own_handle {
+        Some(handle) => tf("s_bp_konto_hover", &[("0", Arg::from(handle.as_str()))]),
+        None => t("s_bp_konto_eigen_hover"),
+    };
+    let own_word = data.own_handle.clone().unwrap_or_else(|| t("s_bp_konto_eigen"));
+    let mut accounts: Vec<(Option<String>, String, String)> = vec![(None, own_word, own_hint)];
+    accounts.extend(data.accounts.iter().map(|(handle, _)| {
+        let hint = tf("s_bp_konto_hover", &[("0", Arg::from(handle.as_str()))]);
+        (Some(handle.clone()), handle.clone(), hint)
+    }));
+    let mut chosen = None;
+    ui.horizontal_wrapped(|row| {
+        row.label(RichText::new(t("s_bp_konto")).color(color(scheme.sub)));
+        for (n, (handle, word, hint)) in accounts.iter().enumerate() {
+            let on = data.account == *handle;
+            let kind = if on { ButtonKind::Strong } else { ButtonKind::Normal };
+            let key = if on { "s_bp_konto_gewaehlt" } else { "s_bp_konto_name" };
+            let spoken = tf(key, &[("0", Arg::from(word.as_str()))]);
+            // The dot and the button after it stay on one line; the dot is painted, so a screen reader skips it.
+            let clicked = row
+                .horizontal(|pair| {
+                    if n > 0 {
+                        separator_dot(pair, scheme);
+                    }
+                    pair.add(widgets::Button::new(word, kind, scheme).spoken(&spoken)).on_hover_text(hint).clicked()
+                })
+                .inner;
+            if clicked && !on {
+                chosen = Some(handle.clone());
+            }
+        }
+    });
+    if let Some(handle) = chosen {
+        data.choose_account(handle);
+    }
+    ui.add_space(4.0);
+}
+
+/// A „·“ between two buttons of a row, painted without a widget of its own.
+fn separator_dot(ui: &mut Ui, scheme: &Scheme) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap("·".to_string(), font, color(scheme.sub));
+    let height = ui.spacing().interact_size.y;
+    let at = ui.cursor().min;
+    let top = at.y + (height - galley.size().y) / 2.0;
+    let width = galley.size().x;
+    ui.painter().galley(egui::pos2(at.x, top), galley, color(scheme.sub));
+    ui.add_space(width);
+}
+
 /// [`show`] with the clock at `now`, the seconds of the periods are counted from.
 pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut ListState, now: i64) {
     if empty_notice(ui, scheme, data) {
@@ -1485,6 +1614,7 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
     if data.save_failed {
         ui.label(RichText::new(t("s_bp_speichern_fehler")).color(color(scheme.red_text())));
     }
+    account_switch(ui, scheme, data);
     build_state_line(ui, scheme, data);
     let total = data.catalog.blueprints.len();
     let mine = data.catalog.blueprints.iter().filter(|b| data.have.contains(&b.key)).count();
@@ -2061,7 +2191,7 @@ fn origin_detail(
             ("hk_fraktion", if best.faction.is_empty() { dash() } else { best.faction.clone() }),
             ("hk_annahme", best.place.as_ref().map_or_else(dash, bp::place_text)),
             ("hk_rang", rank),
-            ("hk_belohnung", best.reward.map_or_else(dash, |uec| formats::money(lang, uec as f64))),
+            ("hk_belohnung", reward_text(lang, best).unwrap_or_else(dash)),
         ] {
             grid.label(RichText::new(t(label)).small().color(color(scheme.sub)));
             grid.label(value);
@@ -2110,6 +2240,14 @@ fn further_ways_limit(window: f32) -> f32 {
     (window * FURTHER_WAYS_SHARE).max(FURTHER_WAYS_MIN)
 }
 
+/// The reward of a way as text: the amount, or the kept base value as "ca."; `None` where neither is known.
+fn reward_text(lang: language::Lang, way: &Way) -> Option<String> {
+    let money = |uec: i64| formats::money(lang, uec as f64);
+    way.reward
+        .map(money)
+        .or_else(|| way.reward_base.map(|uec| tf("hk_belohnung_ca", &[("0", Arg::from(money(uec)))])))
+}
+
 /// The reputation points as text, e.g. `(2.200 Ruf)`.
 fn reputation(lang: language::Lang, points: i64) -> String {
     tf("ruf_punkte", &[("0", Arg::from(formats::count(lang, points)))])
@@ -2131,9 +2269,7 @@ fn further_way(ui: &mut Ui, scheme: &Scheme, lang: language::Lang, way: &Way) {
         }
         below.push(text);
     }
-    if let Some(uec) = way.reward {
-        below.push(formats::money(lang, uec as f64));
-    }
+    below.extend(reward_text(lang, way));
     if let Some(gain) = way.reputation_gain.filter(|g| *g > 0) {
         below.push(tf("ruf_gewinn", &[("0", Arg::from(gain))]));
     }
@@ -2222,6 +2358,7 @@ fn sample_catalog() -> CatalogCache {
                             kind: ["Mercenary", "Delivery", "Bounty Hunter"][(i + w) % 3].into(),
                             faction: ["Foxwell Enforcement", "Covalex Shipping", "Headhunters"][(i + w) % 3].into(),
                             reward: Some(25_000 + 5_000 * ((i + w) % 7) as i64),
+                            reward_base: None,
                             reputation_gain: Some(50 + 25 * (w as i64)),
                             rank: Some(["Neutral", "Contractor", "Senior"][(i + w) % 3].into()),
                             rank_reputation: Some([0, 2_200, 25_000][(i + w) % 3]),
@@ -2662,6 +2799,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// With a second account in the logs the list has the switch: chosen, it shows that account's blueprints, and a
+    /// tick goes into that account's list, never into the collection. With one account there is no switch.
+    #[test]
+    fn a_second_account_has_its_own_list_behind_the_switch() {
+        use versekit_core::paths::Host;
+        use versekit_core::pypath::Flavor;
+
+        let dir = std::env::temp_dir().join(format!("versekit-zweitkonto-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir_text = dir.to_string_lossy().into_owned();
+        std::fs::write(
+            dir.join(catalog_cache::CACHE_FILE),
+            concat!(
+                r#"{"version": "4.3.1", "bauplaene": "#,
+                r#"{"a": {"n": "Arrow", "a": "Rifle"}, "b": {"n": "Glacier", "a": "Cooler"}}}"#
+            ),
+        )
+        .unwrap();
+        let host = Host::new(Flavor::native(), &[("VERSEKIT_HOME", &dir_text)], &dir_text);
+        let paths = Paths::new(host);
+        assert!(paths.set_setting(logsource::ACCOUNT_SETTING, Value::str("Spieler")));
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let mut state = ListState::default();
+        let mut data = from_cache(&paths);
+        let switch = t_de("s_bp_konto");
+        assert!(!frame(&ctx, &mut data, &mut state).contains(&switch), "one account: no switch");
+
+        let arrow = data.catalog.blueprints.iter().position(|b| b.name == "Arrow").unwrap();
+        let glacier = data.catalog.blueprints.iter().position(|b| b.name == "Glacier").unwrap();
+        data.toggle_have(arrow);
+        {
+            let _lock = jsonio::lock_saves();
+            let mut stock = AccountStock::load(&paths);
+            let second = Identity { handle: Some("Zweitkonto".into()), id: None };
+            let names = NoEnglishNames;
+            let collection = Collection {
+                paths: &paths,
+                catalog: &NoCatalog,
+                names: &names,
+                exports: &versekit_core::collection::NoExports,
+                clock: collection::now_text,
+            };
+            assert!(stock.add(&collection, &second, "Glacier", "log", None));
+            stock.save(&paths).unwrap();
+        }
+        let mut data = from_cache(&paths);
+        let texts = frame(&ctx, &mut data, &mut state);
+        for word in [switch.as_str(), "Spieler", "Zweitkonto"] {
+            assert!(texts.iter().any(|t| t == word), "{word}: {texts:?}");
+        }
+        let have = |data: &ListData| {
+            let mut have: Vec<String> = data.have.iter().cloned().collect();
+            have.sort();
+            have
+        };
+        assert_eq!(have(&data), ["arrow"], "the own account first");
+        data.choose_account(Some("Zweitkonto".into()));
+        assert_eq!(have(&data), ["glacier"]);
+        data.toggle_have(arrow);
+        data.toggle_have(glacier);
+        assert_eq!(have(&data), ["arrow"], "ticks of the second account go to its list");
+        let own = jsonio::read_json(&paths.app_file(collection::FILE_NAME)).unwrap();
+        assert_eq!(collection::count(own.as_object().unwrap()), 1, "the collection keeps its one: Arrow");
+        assert_eq!(AccountStock::load(&paths).by_handle("Zweitkonto").map(|a| a.count()), Some(1));
+        data.choose_account(None);
+        assert_eq!(have(&data), ["arrow"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// After a check the export folder holds the four output files of 4.12,
     /// each matching what the export module makes from the saved collection.
     #[test]
@@ -2712,7 +2920,7 @@ mod tests {
         assert_eq!(read(export::Kind::Contracts), export::contract_log_json(&log));
         assert!(read(export::Kind::Contracts).contains("\"name\": \"Hilfe\""));
         let scmdb = jsonio::loads(&read(export::Kind::Scmdb)).unwrap();
-        let version = env!("CARGO_PKG_VERSION");
+        let version = versekit_core::edition::VERSION;
         assert_eq!(scmdb.get("watcherVersion"), Some(&Value::str(version)));
         let expected = export::for_scmdb(&stock, &tags, version, 0).unwrap();
         assert_eq!(scmdb.get("blueprints"), expected.get("blueprints"));
@@ -3644,6 +3852,30 @@ mod tests {
         };
         let catalog = CatalogCache { blueprints: vec![blueprint], ..CatalogCache::default() };
         ListData::new(catalog, HashSet::new(), HashSet::new(), HashSet::new())
+    }
+
+    /// A way without a reward but with a kept base value shows it as "ca.", written out and among the further ways.
+    #[test]
+    fn a_kept_base_value_shows_as_about() {
+        use versekit_core::language::Choice;
+        let _language = crate::language_lock();
+        for (choice, about) in [(Choice::De, "ca. 34"), (Choice::En, "approx. 34")] {
+            versekit_core::language::set_thread_language(choice);
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            let mut data = with_ways(1);
+            for way in &mut data.catalog.blueprints[0].ways {
+                (way.reward, way.reward_base) = (None, Some(34_000));
+            }
+            let mut state = ListState { open: Some(0), more_ways: true, ..ListState::default() };
+            let mut drawn = Vec::new();
+            for _ in 0..4 {
+                (drawn, _) = frame_sized(&ctx, &mut data, &mut state, export::now_unix(), egui::vec2(900.0, 1000.0));
+            }
+            let shown = drawn.iter().filter(|text| text.contains(about)).count();
+            assert_eq!(shown, 2, "{choice:?}: {drawn:#?}");
+        }
+        versekit_core::language::set_thread_language(Choice::De);
     }
 
     /// The further ways roll in a room of their own: with many of them the box grows by no more than the height

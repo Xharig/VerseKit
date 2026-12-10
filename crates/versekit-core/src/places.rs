@@ -95,6 +95,27 @@ pub fn similar(places: &[String], name: &str, most: usize) -> Vec<String> {
     close_matches(&text, places, most, 0.6)
 }
 
+/// The storage locations of the game data (`versekit-gamedata`, `storage_places`), apart from the fetched list.
+pub const GAME_FILE: &str = "orte-spiel.json";
+pub const GAME_FORMAT: i64 = 1;
+
+/// The storage locations in the file `path`; a missing, damaged or foreign file gives none.
+pub fn game_in(path: &str) -> Vec<String> {
+    let Ok(data) = jsonio::read_json(path) else { return Vec::new() };
+    if data.get("format") != Some(&Value::int(GAME_FORMAT)) {
+        return Vec::new();
+    }
+    let Some(Value::Array(names)) = data.get("orte") else { return Vec::new() };
+    names.iter().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+/// `list` and the places of `more` it does not have yet (without case).
+pub fn joined(mut list: Vec<String>, more: Vec<String>) -> Vec<String> {
+    let mut known: std::collections::HashSet<String> = list.iter().map(|n| lower(n.trim())).collect();
+    list.extend(more.into_iter().filter(|n| !n.trim().is_empty() && known.insert(lower(n.trim()))));
+    list
+}
+
 /// The places the player added, apart from the fetched list.
 pub const OWN_FILE: &str = "orte-eigene.json";
 pub const OWN_FORMAT: i64 = 1;
@@ -177,6 +198,20 @@ mod tests {
 
     fn places() -> Vec<String> {
         ["Checkmate Station", "Lorville", "Pyro Gateway (Stanton)"].map(String::from).to_vec()
+    }
+
+    #[test]
+    fn the_places_of_the_game_join_the_fetched_list_and_nothing_of_it_is_lost() {
+        let (_home, paths) = scratch("spiel");
+        std::fs::write(paths.app_file(CACHE), r#"{"format": 1, "orte": ["Lorville", "Alte Station"]}"#).unwrap();
+        std::fs::write(paths.app_file(GAME_FILE), r#"{"format": 1, "orte": ["lorville", "QV Logistics Station"]}"#)
+            .unwrap();
+        let stock = crate::stock_data::StockData::load(|name| paths.app_file(name));
+        assert_eq!(stock.places(), ["Alte Station", "Lorville", "QV Logistics Station"]);
+        // Without a fetched list the places of the game stand alone.
+        std::fs::remove_file(paths.app_file(CACHE)).unwrap();
+        let stock = crate::stock_data::StockData::load(|name| paths.app_file(name));
+        assert_eq!(stock.places(), ["lorville", "QV Logistics Station"]);
     }
 
     #[test]

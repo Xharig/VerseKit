@@ -189,7 +189,7 @@ fn back_up_on_version_change(check: bool, data: Option<&str>) -> Option<String> 
         return None;
     }
     let paths = run_paths(None)?;
-    match back_up_on_change(&paths, env!("CARGO_PKG_VERSION")) {
+    match back_up_on_change(&paths, versekit_core::edition::VERSION) {
         Change::Failed(reason) => Some(tf("vw_sicherung_fehlt", &[("0", Arg::from(reason))])),
         // A player of an older version keeps the hotkeys he had.
         Change::BackedUp { previous, .. } => {
@@ -243,7 +243,7 @@ fn main() -> eframe::Result {
     // The windows the overlay starts come after its backup of the first start; one started by hand gets it too.
     let windows = [MAIN_WINDOW, LEARN_WINDOW];
     if args.iter().any(|a| windows.contains(&a.as_str())) {
-        let gate = || first_backup_window::gate(data_folder(&args), env!("CARGO_PKG_VERSION"));
+        let gate = || first_backup_window::gate(data_folder(&args), versekit_core::edition::VERSION);
         let diagnose = || {
             if let Some(role) = role_of(&args) {
                 start_diagnostics(role, data_folder(&args));
@@ -284,7 +284,7 @@ fn main() -> eframe::Result {
         versekit_core::edition::IS_TEST_BUILD,
         || {
             let paths = versekit_core::paths::Paths::new(versekit_core::paths::Host::current());
-            versekit_core::backup::write_before_test_start(&paths, env!("CARGO_PKG_VERSION"))
+            versekit_core::backup::write_before_test_start(&paths, versekit_core::edition::VERSION)
         },
         tell_test_backup_missing,
     );
@@ -296,7 +296,7 @@ fn main() -> eframe::Result {
     let mut taken_in = None;
     let start = overlay_start(
         check,
-        || first_backup_window::gate(data.as_deref(), env!("CARGO_PKG_VERSION")),
+        || first_backup_window::gate(data.as_deref(), versekit_core::edition::VERSION),
         || {
             // After the backup and before the look whether the program is set up: the data of an older version
             // that lie elsewhere, and files dragged in by hand, are where the program reads them.
@@ -334,22 +334,22 @@ fn main() -> eframe::Result {
         &autostart_command(&[]),
         custom_home(),
         versekit_core::paths::Host::current(),
-        env!("CARGO_PKG_VERSION"),
+        versekit_core::edition::VERSION,
     );
     let mut after_update_start = false;
     if own_run {
         after_update_start = after_update(
             &mut overlay,
             &versekit_core::paths::Paths::new(versekit_core::paths::Host::current()),
-            env!("CARGO_PKG_VERSION"),
+            versekit_core::edition::VERSION,
             &std::env::temp_dir(),
         );
-        updates::spawn(env!("CARGO_PKG_VERSION"));
+        updates::spawn(versekit_core::edition::VERSION);
         align_telemetry_variable(versekit_core::paths::Host::current());
         // The backups written by themselves: one at the first start of a day, one after every end of the game.
         versekit_core::backup_auto::spawn(
             versekit_core::paths::Paths::new(versekit_core::paths::Host::current()),
-            env!("CARGO_PKG_VERSION"),
+            versekit_core::edition::VERSION,
         );
     }
     // A backup made right now is told in the main window: it opens on the overview. A restart the player asked
@@ -374,7 +374,8 @@ fn main() -> eframe::Result {
         versekit_ui::trade::start_catalog_sync(&paths);
         // The book of the game telemetry (balance, flights, deaths) is kept by the process that runs all the time;
         // it reads nothing while the game serves no telemetry.
-        versekit_core::telemetry_book::service::spawn(paths);
+        let balance = versekit_ui::finance_telemetry::listener(&paths);
+        versekit_core::telemetry_book::service::spawn(paths, balance);
     }
     // The overlay starts this very file as the main window, on the same data.
     if overlay.main_program.is_none()
@@ -388,7 +389,7 @@ fn main() -> eframe::Result {
     // Windows, without a window). Whoever runs the program only with the game would otherwise never get one. Not
     // when the program ended itself (an update handed over, a restart asked for by the main window).
     if own_run && ended.is_ok() && versekit_overlay::ended_by_player() {
-        updates::install_at_exit(env!("CARGO_PKG_VERSION"));
+        updates::install_at_exit(versekit_core::edition::VERSION);
     }
     ended
 }
@@ -499,7 +500,8 @@ fn start_diagnostics(role: versekit_core::diagnostics::Role, data: Option<&str>)
     let Some(paths) = paths else { return false };
     // The player's own UEX token for the requests of this process; a copy of the data loads none.
     versekit_core::uex_token::start(&paths);
-    let ready = versekit_core::diagnostics::init_for(Box::leak(Box::new(paths)), role, env!("CARGO_PKG_VERSION"));
+    versekit_core::telemetry::passphrase::start(&paths);
+    let ready = versekit_core::diagnostics::init_for(Box::leak(Box::new(paths)), role, versekit_core::edition::VERSION);
     if ready {
         // The windows of this process are drawn on this thread: a hang of theirs goes into the error log.
         versekit_core::hang_guard::watch_windows_of_this_thread(role.name());

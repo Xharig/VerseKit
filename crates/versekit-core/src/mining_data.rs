@@ -44,7 +44,11 @@ pub const PLACES_FORMAT: i64 = 1;
 pub fn changed_at(file: &str) -> Option<std::time::SystemTime> {
     let time = |path: &std::path::Path| std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
     let beside = std::path::Path::new(file).parent().map(|folder| folder.join(PLACES_FILE));
-    [time(std::path::Path::new(file)), beside.as_deref().and_then(time)].into_iter().flatten().max()
+    let rocks = std::path::Path::new(file).parent().map(|folder| folder.join(ROCK_SIGNATURES_FILE));
+    [time(std::path::Path::new(file)), beside.as_deref().and_then(time), rocks.as_deref().and_then(time)]
+        .into_iter()
+        .flatten()
+        .max()
 }
 
 /// Which group of the data is which way of mining; any other is no ore.
@@ -78,6 +82,33 @@ const IN_GAME_HINTS: [(&str, &str); 5] = [
     ("asteroidcluster_medium_yield", "bg_ort_claim"),
     ("hpp_pyro_deepspaceasteroids", "bg_ort_tiefraum"),
 ];
+
+/// The belts and rings the game data name only by their points (the Glaciem Ring stands there as "Nyx"): the
+/// preset of the game data, in lower case, and the name the player knows the field by.
+const BELT_NAMES: [(&str, &str); 5] = [
+    ("asteroidcluster_low_yield", "Mining Claims (Low Yield)"),
+    ("asteroidcluster_medium_yield", "Mining Claims (Medium Yield)"),
+    ("hpp_aaronhalo", "Aaron Halo"),
+    ("hpp_nyx_glaciemring", "Glaciem Ring"),
+    ("hpp_nyx_keegerbelt", "Keeger Belt"),
+];
+
+/// The name of a place of [`PLACES_FILE`]: for a belt of [`BELT_NAMES`] its name before its points, without the
+/// point that is only the name of the system.
+fn belt_name(place: &Value) -> Value {
+    let template = text_of(place.get("vorlage")).to_lowercase();
+    let Some((_, belt)) = BELT_NAMES.iter().find(|(key, _)| *key == template) else {
+        // The ring of a moon or a planet carries the name of its body: told apart from it.
+        return if template.ends_with("_belt") && text_of(place.get("art")) == "Cluster" {
+            Value::str(format!("{} Belt", text_of(place.get("name"))))
+        } else {
+            copy(place.get("name"))
+        };
+    };
+    let system = text_of(place.get("system"));
+    let points = text_of(place.get("name")).split(" · ").filter(|point| *point != system && *point != *belt);
+    Value::str(std::iter::once(*belt).chain(points).collect::<Vec<_>>().join(" · "))
+}
 
 /// The six bands of a share, in percent.
 const LEVELS: [(i64, u8); 5] = [(50, 6), (30, 5), (15, 4), (7, 3), (2, 2)];
@@ -185,6 +216,8 @@ pub struct MiningData {
     /// state a second, smaller one): name (with [`SMALL_MARK`] for a rock of 5.0), the signature of one, the rarity
     /// (which gives how many the scanner shows at once, [`max_chunks`]).
     further: Vec<(String, f64, String)>,
+    /// The signatures of [`base_signatures`] the game data state (`roc`, `fps`); the hand table stands in for others.
+    base: Vec<(&'static str, f64)>,
     /// Whether the places come from the game data ([`PLACES_FILE`]) and not from the mining data of the file.
     game_places: bool,
 }
@@ -207,12 +240,45 @@ const SURFACE_CLASS: &str = "MineableRock_Surface";
 /// which it is taken up 40 against 330) and yields more of the material for its volume (7.61 against 0.7 cSCU).
 pub const SMALL_MARK: &str = " [small]";
 
-/// The rarity (lower case) in the class of a rock of the ground of a planet and whether it is one new in 5.0; `None`
-/// for any other rock.
+/// The class of a rock of an asteroid field starts so (`MineableRock_AsteroidCommon_Iron`).
+const FIELD_CLASS: &str = "MineableRock_Asteroid";
+/// The classes of the deposits one of [`base_signatures`] stands for, with its name.
+const BASE_CLASSES: [(&str, &str); 2] = [("roc", "MineableRock_GroundVehicle_"), ("fps", "MineableRock_FPS_")];
+
+/// The rarity (lower case) a class states after `prefix`.
+fn rarity_after(class: &str, prefix: &str) -> Option<String> {
+    let rarity = class.strip_prefix(prefix)?.split('_').next()?;
+    matches!(rarity, "Common" | "Uncommon" | "Rare" | "Epic" | "Legendary").then(|| rarity.to_lowercase())
+}
+
+/// The rarity in the class of a rock of the ground of a planet and whether it is one new in 5.0; `None` for any
+/// other rock.
 fn surface_rarity(class: &str) -> Option<(String, bool)> {
-    let rarity = class.strip_prefix(SURFACE_CLASS)?.split('_').next()?;
-    matches!(rarity, "Common" | "Uncommon" | "Rare" | "Epic" | "Legendary")
-        .then(|| (rarity.to_lowercase(), class.ends_with("_v5")))
+    Some((rarity_after(class, SURFACE_CLASS)?, class.ends_with("_v5")))
+}
+
+/// A raw material by the ways the game data and scmdb write it: `Aluminum (Ore)` and `Aluminium (Ore)`,
+/// `Raw Ice` and `Ice (Raw)`, `Hephaestanite (R)` and `Hephaestanite (Raw)`.
+fn same_material_key(name: &str) -> String {
+    let mut key = name.trim().to_lowercase();
+    for tail in [" (ore)", " (raw)", " (r)"] {
+        if let Some(rest) = key.strip_suffix(tail) {
+            key = rest.to_string();
+        }
+    }
+    key.strip_prefix("raw ").unwrap_or(&key).replace("aluminium", "aluminum")
+}
+
+/// The signature most deposits of a class of [`BASE_CLASSES`] state; `None` where none states one, or no number has
+/// more than half of them.
+fn base_of(rocks: &[Value], prefix: &str) -> Option<f64> {
+    let stated: Vec<f64> = rocks
+        .iter()
+        .filter(|rock| text_of(rock.get("klasse")).starts_with(prefix))
+        .filter_map(|rock| number(rock.get("signatur")))
+        .filter(|signature| *signature > 0.0)
+        .collect();
+    stated.iter().copied().find(|s| stated.iter().filter(|other| *other == s).count() * 2 > stated.len())
 }
 
 fn items(value: Option<&Value>) -> &[Value] {
@@ -333,15 +399,17 @@ impl MiningData {
         };
         let scmdb = jsonio::read_json(file).ok().filter(|data| crate::stock_data::format_is(data, 1));
         let places = read_beside(PLACES_FILE).and_then(|places| game_places(&places));
+        let rocks = read_beside(ROCK_SIGNATURES_FILE);
         let mut mining = match (scmdb, places) {
             (Some(data), None) => MiningData::of(&data),
             (data, Some(places)) => {
                 let base = data.unwrap_or_else(|| Value::Object(vec![("format".to_string(), Value::int(1))]));
                 MiningData { game_places: true, ..MiningData::of(&places.over(base)) }
             }
-            (None, None) => return MiningData::default(),
+            // The signatures stand alone: a channel scmdb has no data for.
+            (None, None) => MiningData::default(),
         };
-        if let Some(rocks) = read_beside(ROCK_SIGNATURES_FILE) {
+        if let Some(rocks) = rocks {
             mining.apply_rocks(&rocks);
         }
         mining
@@ -353,8 +421,10 @@ impl MiningData {
     }
 
     /// Takes the signatures of the rocks from the game data (`{"format": 1, "steine": [{"name", "signatur"}]}`):
-    /// a raw material of that name that has a signature gets the one the game data states, unless the rocks of
-    /// that name state several; an asteroid type is added; a rock new in 5.0 (`MineableRock_Surface<Rarity>_…_v5`)
+    /// a raw material of that name ([`same_material_key`]) that has a signature gets the one the game data states,
+    /// unless the rocks of that name state several; a raw material the mining data do not know is added where the
+    /// class of its rock states a rarity (a rock of an asteroid field or of the ground); the ground deposits and the
+    /// hand mining give [`base_signatures`] their number; an asteroid type is added; a rock new in 5.0 (`MineableRock_Surface<Rarity>_…_v5`)
     /// states a further, smaller signature for a raw material that has its older one, and that is added as a deposit
     /// of its own with its rarity ([`SMALL_MARK`]), whatever the raw material is called in the mining data
     /// (`Hephaestanite (R)` here, `(Raw)` there). Anything else is left out: a deposit of the ground or of hand
@@ -363,7 +433,12 @@ impl MiningData {
         if !crate::stock_data::format_is(rocks, 1) {
             return;
         }
+        self.base = BASE_CLASSES
+            .iter()
+            .filter_map(|(name, prefix)| Some((*name, base_of(items(rocks.get("steine")), prefix)?)))
+            .collect();
         let mut by_name: Vec<(String, Vec<f64>)> = Vec::new();
+        let mut rarities: HashMap<String, String> = HashMap::new();
         for rock in items(rocks.get("steine")) {
             let (name, Some(signature)) = (text_of(rock.get("name")), number(rock.get("signatur"))) else { continue };
             if name.is_empty() || signature <= 0.0 {
@@ -378,6 +453,10 @@ impl MiningData {
                 }
                 continue;
             }
+            let class = text_of(rock.get("klasse"));
+            if let Some(rarity) = rarity_after(class, FIELD_CLASS).or_else(|| rarity_after(class, SURFACE_CLASS)) {
+                rarities.insert(name.to_string(), rarity);
+            }
             match by_name.iter_mut().find(|(n, _)| n == name) {
                 Some((_, known)) if !known.contains(&signature) => known.push(signature),
                 Some(_) => {}
@@ -386,10 +465,18 @@ impl MiningData {
         }
         for (name, signatures) in by_name {
             let [signature] = signatures[..] else { continue };
-            if let Some(element) = self.elements.iter_mut().find(|e| e.name == name && e.signature != 0.0) {
-                element.signature = signature;
-            } else if name.starts_with(ASTEROID_PREFIX) && !self.asteroids.iter().any(|(n, _)| *n == name) {
-                self.asteroids.push((name, signature));
+            let key = same_material_key(&name);
+            if name.starts_with(ASTEROID_PREFIX) {
+                if !self.asteroids.iter().any(|(n, _)| *n == name) {
+                    self.asteroids.push((name, signature));
+                }
+            } else if let Some(element) = self.elements.iter_mut().find(|e| same_material_key(&e.name) == key) {
+                // One without a signature is hand mining: it stays without.
+                if element.signature != 0.0 {
+                    element.signature = signature;
+                }
+            } else if let Some(rarity) = rarities.remove(&name) {
+                self.elements.push(Element { name, signature, rarity });
             }
         }
         self.asteroids.sort_by(|a, b| a.0.cmp(&b.0));
@@ -402,7 +489,10 @@ impl MiningData {
     pub fn deposits(&self) -> Vec<(String, f64, u32)> {
         base_signatures()
             .iter()
-            .map(|&(name, signature, most)| (name.to_string(), signature, most))
+            .map(|&(name, signature, most)| {
+                let stated = self.base.iter().find(|(known, _)| *known == name).map(|(_, s)| *s);
+                (name.to_string(), stated.unwrap_or(signature), most)
+            })
             .chain(
                 self.asteroids
                     .iter()
@@ -526,6 +616,7 @@ impl MiningData {
             build,
             asteroids: Vec::new(),
             further: Vec::new(),
+            base: Vec::new(),
             game_places: false,
         }
     }
@@ -612,6 +703,85 @@ pub fn is_base_signature(name: &str) -> bool {
     BASE_SIGNATURES.iter().any(|(base, _, _)| *base == name)
 }
 
+/// How far a signature may lie from a scanned value to count as that value, as a share of the value: 0.05 percent,
+/// so ±1 at 3,000 and ±8 at 17,000. The signature window and the table of the signatures use the same.
+pub const SIGNATURE_TOLERANCE: f64 = 0.0005;
+
+/// The group a row of the table of the signatures stands in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignatureGroup {
+    Ore,
+    Asteroid,
+    Vehicle,
+    Hand,
+    Salvage,
+}
+
+impl SignatureGroup {
+    /// The groups in the order of the table.
+    pub const ALL: [SignatureGroup; 5] = [
+        SignatureGroup::Ore,
+        SignatureGroup::Asteroid,
+        SignatureGroup::Vehicle,
+        SignatureGroup::Hand,
+        SignatureGroup::Salvage,
+    ];
+}
+
+/// The value class of a row: the rarity the data state for the raw material, or an asteroid type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueClass {
+    Legendary,
+    Epic,
+    Rare,
+    Uncommon,
+    Common,
+    Asteroid,
+}
+
+impl ValueClass {
+    /// The classes in the order of the legend.
+    pub const ALL: [ValueClass; 6] = [
+        ValueClass::Legendary,
+        ValueClass::Epic,
+        ValueClass::Rare,
+        ValueClass::Uncommon,
+        ValueClass::Common,
+        ValueClass::Asteroid,
+    ];
+
+    /// The class of a rarity of the data; `None` for a rarity they do not state.
+    fn of(rarity: &str) -> Option<ValueClass> {
+        match rarity {
+            "legendary" => Some(ValueClass::Legendary),
+            "epic" => Some(ValueClass::Epic),
+            "rare" => Some(ValueClass::Rare),
+            "uncommon" => Some(ValueClass::Uncommon),
+            "common" => Some(ValueClass::Common),
+            _ => None,
+        }
+    }
+}
+
+/// One row of the table of the signatures: the signature of one chunk and how many the scanner shows at most.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignatureRow {
+    pub group: SignatureGroup,
+    /// The name as the data have it ([`crate::signature_window::display_name`] gives the words).
+    pub name: String,
+    pub signature: f64,
+    pub most: u32,
+    /// `None` for the deposits that are no raw material of their own and where the data state no rarity.
+    pub class: Option<ValueClass>,
+}
+
+impl SignatureRow {
+    /// The value the scanner shows for so many chunks; `None` where there are never so many.
+    pub fn value(&self, chunks: u32) -> Option<f64> {
+        (1..=self.most).contains(&chunks).then(|| self.signature * f64::from(chunks))
+    }
+}
+
 /// One raw material that matches a scanned value.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SignatureHit {
@@ -654,6 +824,10 @@ impl MiningData {
     /// the chunks, the nearest first. Without `~` nothing is rounded: a value that hits nothing says so.
     pub fn find_signature(&self, query: &str) -> Vec<SignatureHit> {
         let Some((value, low, high)) = signature_range(query) else { return Vec::new() };
+        self.hits_between(value, low, high)
+    }
+
+    fn hits_between(&self, value: f64, low: f64, high: f64) -> Vec<SignatureHit> {
         let mut hits = Vec::new();
         let mut add = |name: &str, signature: f64, most: u32| {
             for chunks in 1..=most {
@@ -673,6 +847,58 @@ impl MiningData {
         }
         hits.sort_by(|a, b| a.deviation.abs().total_cmp(&b.deviation.abs()).then_with(|| a.name.cmp(&b.name)));
         hits
+    }
+
+    /// Every signature there is, by group and name: the raw materials, the asteroid types, the ground deposits, the
+    /// hand mining and the salvage. The same values [`MiningData::find_signature`] searches.
+    pub fn signature_rows(&self) -> Vec<SignatureRow> {
+        let mut rows: Vec<SignatureRow> = Vec::new();
+        for element in self.elements.iter().filter(|e| e.signature != 0.0 && !e.name.is_empty()) {
+            let row = SignatureRow {
+                group: SignatureGroup::Ore,
+                name: element.name.clone(),
+                signature: element.signature,
+                most: max_chunks(&element.rarity),
+                class: ValueClass::of(&element.rarity),
+            };
+            // A later raw material of the same name takes the place of the earlier one, as in `signatures_of`.
+            match rows.iter_mut().find(|old| old.name == row.name) {
+                Some(old) => *old = row,
+                None => rows.push(row),
+            }
+        }
+        for (name, signature, most) in self.deposits() {
+            let group = match name.as_str() {
+                "roc" => SignatureGroup::Vehicle,
+                "fps" => SignatureGroup::Hand,
+                "salvage" => SignatureGroup::Salvage,
+                _ if name.starts_with(ASTEROID_PREFIX) => SignatureGroup::Asteroid,
+                _ => SignatureGroup::Ore,
+            };
+            let class = match group {
+                SignatureGroup::Asteroid => Some(ValueClass::Asteroid),
+                _ => self
+                    .further
+                    .iter()
+                    .find(|(known, value, _)| *known == name && *value == signature)
+                    .and_then(|(_, _, rarity)| ValueClass::of(rarity)),
+            };
+            rows.push(SignatureRow { group, name, signature, most, class });
+        }
+        let order = |group: SignatureGroup| SignatureGroup::ALL.iter().position(|g| *g == group);
+        rows.sort_by_cached_key(|row| (order(row.group), lower(&row.name)));
+        rows
+    }
+
+    /// What a value seen in the game can be: [`MiningData::find_signature`], and a plain number also finds what lies
+    /// within [`SIGNATURE_TOLERANCE`] of it.
+    pub fn seen_signature(&self, query: &str) -> Vec<SignatureHit> {
+        let Some((value, mut low, mut high)) = signature_range(query) else { return Vec::new() };
+        if low == high && value > 0.0 {
+            let slack = value * SIGNATURE_TOLERANCE;
+            (low, high) = (value - slack, value + slack);
+        }
+        self.hits_between(value, low, high)
     }
 
     /// The other way (`mining.signatures_of`): per raw material whose name holds the text, the signature of
@@ -747,7 +973,7 @@ fn game_places(file: &Value) -> Option<GamePlaces> {
                 })
                 .collect();
             object(vec![
-                ("locationName", copy(place.get("name"))),
+                ("locationName", belt_name(place)),
                 ("system", copy(place.get("system"))),
                 ("locationType", copy(place.get("art"))),
                 ("groups", Value::Array(groups)),
@@ -1035,6 +1261,34 @@ mod tests {
         ));
         let values = crate::signature_scan::possible_values(&odd);
         assert!(!values.contains(&4321) && !values.contains(&4323), "{values:?}");
+    }
+
+    /// A channel without data of scmdb (a test channel) has the signatures of its own game data: every raw material
+    /// of an asteroid field or of the ground, and the numbers of the ground deposits and of the hand mining.
+    #[test]
+    fn the_signatures_stand_without_the_mining_data_and_the_spellings_are_one_raw_material() {
+        let folder = crate::testdir::fresh("bergbau-nur-felsen");
+        let mining_file = folder.join(FILE).to_string_lossy().into_owned();
+        let stated = r#"{"klasse": "MineableRock_AsteroidCommon_Aluminum", "name": "Aluminum (Ore)", "signatur": 4285},
+            {"klasse": "MineableRock_SurfaceEpic_Ouratite", "name": "Ouratite", "signatur": 3370},
+            {"klasse": "MineableRock_FPS_Hadanite", "name": "Hadanite", "signatur": 3100},
+            {"klasse": "MineableRock_GroundVehicle_Beradom", "name": "Beradom", "signatur": 4100}"#;
+        std::fs::write(folder.join(ROCK_SIGNATURES_FILE), format!(r#"{{"format": 1, "steine": [{stated}]}}"#)).unwrap();
+        let mining = MiningData::load(&mining_file);
+        let elements: Vec<(&str, f64, &str)> =
+            mining.elements().iter().map(|e| (e.name.as_str(), e.signature, e.rarity.as_str())).collect();
+        assert_eq!(elements, [("Aluminum (Ore)", 4285.0, "common"), ("Ouratite", 3370.0, "epic")]);
+        let base: Vec<(String, f64)> = mining.deposits().into_iter().map(|(n, s, _)| (n, s)).collect();
+        assert_eq!(base, [("roc".to_string(), 4100.0), ("fps".to_string(), 3100.0), ("salvage".to_string(), 2000.0)]);
+        // With mining data that spell it the British way it is one raw material, with the number of the game.
+        std::fs::write(
+            &mining_file,
+            r#"{"format": 1, "locations": [], "elemente": {"a": {"name": "Aluminium (Ore)", "scanSignature": 1, "rarity": "common"}}}"#,
+        )
+        .unwrap();
+        let mining = MiningData::load(&mining_file);
+        let names: Vec<(&str, f64)> = mining.elements().iter().map(|e| (e.name.as_str(), e.signature)).collect();
+        assert_eq!(names, [("Aluminium (Ore)", 4285.0), ("Ouratite", 3370.0)]);
     }
 
     #[test]

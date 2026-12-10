@@ -404,7 +404,7 @@ fn versioned_title(lang: Lang, copy: bool, version: &str) -> String {
 /// The title as it stands in the bar: the version of the program, and the test build says so.
 fn shown_title(copy: bool, host: &Host) -> String {
     let lang = versekit_core::language::current();
-    let text = versioned_title(lang, copy, env!("CARGO_PKG_VERSION"));
+    let text = versioned_title(lang, copy, versekit_core::edition::VERSION);
     versekit_core::language::window_title_in(lang, &text, host)
 }
 
@@ -455,10 +455,9 @@ pub fn run(args: &[String]) -> eframe::Result {
     // On the user's own data the switch for the start with the system writes the real entry; on a copy it
     // writes into the copy, with a command that starts the program on the copy; elsewhere there is none.
     if wiring.own {
-        // The test build only shows the real entry (`autostart::real`).
         page.use_autostart(autostart::real(), crate::autostart_command(&[]));
         // Only the player's own program updates itself; a copy of the data or a test run never replaces a file.
-        page.use_updates(crate::updates::window_env(env!("CARGO_PKG_VERSION")));
+        page.use_updates(crate::updates::window_env(versekit_core::edition::VERSION));
         // What this window recognises counts for the daily report (off with the switch, as the report).
         page.count_usage_here();
     } else if !page.use_copy_autostart(
@@ -469,7 +468,7 @@ pub fn run(args: &[String]) -> eframe::Result {
     }
     if !wiring.own {
         // A copy of the data or a test run reads the real list of releases and nothing else: no download, no install.
-        page.use_reading_updates(crate::updates::reading_env(env!("CARGO_PKG_VERSION")));
+        page.use_reading_updates(crate::updates::reading_env(versekit_core::edition::VERSION));
     }
     page.use_report_target(wiring.report);
     // After a restored backup the program starts itself anew (see `restart`).
@@ -498,6 +497,8 @@ pub fn run(args: &[String]) -> eframe::Result {
     page.open_first_backup_hint();
     // A crash of the last run is told once, after the notes above; sending its report is up to the player.
     page.open_crash_hint();
+    // The one note about a star on GitHub, when it is due; it waits behind the notes above.
+    page.open_star_hint();
     let (width, height) = font_size::BASE_MIN_SIZE;
     let mut viewport = base_viewport(copy, (width, height));
     let mut placing: Option<Placing> = None;
@@ -854,7 +855,7 @@ mod tests {
         assert_eq!(versioned_title(Lang::En, true, "5.0.0-dev"), "VerseKit 5.0.0-dev (test copy)");
         let plain = Host::new(versekit_core::pypath::Flavor::native(), &[], "/");
         // The test build does not mark the title either: its shield stands next to the version in the window.
-        let named = format!("VerseKit {}", env!("CARGO_PKG_VERSION"));
+        let named = format!("VerseKit {}", versekit_core::edition::VERSION);
         assert_eq!(shown_title(false, &plain), named);
         let viewport = base_viewport(false, (880.0, 380.0));
         assert_eq!(viewport.title.as_deref(), Some(named.as_str()));
@@ -867,21 +868,21 @@ mod tests {
         {
             let title = viewport.title.expect("a title");
             assert!(!title.is_empty(), "{name}");
-            assert!(!title.contains(env!("CARGO_PKG_VERSION")), "{name} names the version: {title}");
+            assert!(!title.contains(versekit_core::edition::VERSION), "{name} names the version: {title}");
         }
     }
 
     #[test]
     fn the_title_stays_the_same_in_the_test_build_and_the_mark_stands_next_to_the_version() {
         let flavor = versekit_core::pypath::Flavor::native();
-        let named = format!("VerseKit {}", env!("CARGO_PKG_VERSION"));
+        let named = format!("VerseKit {}", versekit_core::edition::VERSION);
         let host = Host::new(flavor, &[], "/");
         // The test build marks itself with the yellow shield next to the version (the head bar asks
         // `language::test_run`), never in the title: a recording reads the title of a window.
         assert_eq!(versekit_core::language::test_run(&host), versekit_core::edition::IS_TEST_BUILD);
         assert_eq!(shown_title(false, &host), named);
         assert!(!shown_title(false, &host).contains(&versekit_core::language::t("s_testfassung")));
-        let copy = versioned_title(versekit_core::language::current(), true, env!("CARGO_PKG_VERSION"));
+        let copy = versioned_title(versekit_core::language::current(), true, versekit_core::edition::VERSION);
         assert!(shown_title(true, &host).starts_with(&copy), "the copy keeps its word");
     }
 }

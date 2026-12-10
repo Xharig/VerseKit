@@ -96,6 +96,10 @@ pack() {
     appdir="$work/VerseKit.AppDir"
     mkdir -p "$appdir/usr/bin" "$(dirname "$OUT")"
     install -m 755 "$binary" "$appdir/usr/bin/versekit"
+    # The release profile writes file and line tables for the Windows symbol file; in the ELF they would only double
+    # the download. The function names stay, so a backtrace still names them.
+    strip --strip-debug "$appdir/usr/bin/versekit"
+    ls -l "$binary" "$appdir/usr/bin/versekit"
     bundle_libraries "$appdir/usr/lib"
     install -m 644 assets/icon.png "$appdir/versekit.png"
     install -m 644 packaging/versekit.desktop "$appdir/versekit.desktop"

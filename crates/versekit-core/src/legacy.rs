@@ -145,6 +145,12 @@ pub const TITLE_MARK: (&str, &str) = ("[SCBPW]", "[/SCBPW]");
 /// `TITLE_MARK` as a pattern for the whole block.
 pub const TITLE_BLOCK: &str = r"\[SCBPW\].*?\[/SCBPW\]";
 
+/// The reputation reward this program puts behind a contract title without blueprints (`<EM4>[+200/400/800 XP]</EM4>`,
+/// before 5.10.0 `<EM4>(+200/400/800 Ruf)</EM4>`), as a pattern: every place that cleans a title of our marks cuts it
+/// as well, so a title read from the log is the title of the catalog. Beside a mark of the blueprints it stands inside
+/// that mark (`[BP +200 XP]`), which those places cut as a whole.
+pub const TITLE_TIERS: &str = r"<EM4>(?:\([+\-][0-9/+\-–]+(?: [^\s()<>]{1,12})?\)|\[[+\-][0-9/+\-–]+ XP\])</EM4>";
+
 /// The ending of the lock files this program keeps next to the second pointer (`Paths::save_lock_file`): they
 /// are not data and are not copied.
 const LOCK_ENDING: &str = ".lock";

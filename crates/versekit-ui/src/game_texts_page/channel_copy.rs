@@ -111,7 +111,13 @@ impl CopyBlock {
 
     fn run(&mut self, paths: &Paths, channels: &[(String, String)]) {
         let target_name = channel_of(channels, &self.target);
-        let result = channel_copy::copy(paths, &self.source, &self.target, &self.chosen());
+        // With the controls, the factory setting of the target says where each action stands there: a patch may have
+        // moved actions to another group, and the target's game takes a line only from the new one.
+        let chosen = self.chosen();
+        let profile = chosen.contains(&Part::Controls).then(|| {
+            versekit_gamedata::control_profile::profile_of_channel(paths, std::path::Path::new(&self.target))
+        });
+        let result = channel_copy::copy_into(paths, &self.source, &self.target, &chosen, profile.as_ref());
         self.have = None;
         match result {
             Ok(report) => {

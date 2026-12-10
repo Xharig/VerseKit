@@ -87,8 +87,9 @@ const LEFT_OUT: [&str; 1] = ["Sicherungen"];
 /// The files of `Intern` that are taken out without `--bestand`: everything read from the game data or fetched from a
 /// service of others, so that the run starts as for a player who set VerseKit up but never had them. What the player
 /// set up (the chosen translation, the collection, the settings) stays.
-const DERIVED: [&str; 29] = [
+const DERIVED: [&str; 30] = [
     "katalog-spieldaten.json",
+    "wikelo-spieldaten.json",
     "katalog-cache.json",
     "katalog-neubau.lock",
     "auftragsruf.json",

@@ -67,6 +67,7 @@ jobs:
           cargo test --locked -p versekit-app
           cargo test --locked -p versekit-core --lib -- updater update_run update_helper update_swap auto_update autostart backup provenance beta
           cargo test --locked -p versekit-streamdeck
+          cargo test --locked -p versekit-touchportal
 
       - name: Build the program
         run: cargo build --release --locked -p versekit-app
@@ -75,6 +76,11 @@ jobs:
       - name: Build the Stream Deck plugin
         shell: pwsh
         run: pwsh tools/streamdeck_paket.ps1
+
+      # The Touch Portal plugin; the installer puts it beside the program.
+      - name: Build the Touch Portal plugin
+        shell: pwsh
+        run: pwsh tools/touchportal_paket.ps1
 
       - name: Hangar-Exporter (checked against its fixed checksum and its Mozilla signature)
         shell: pwsh

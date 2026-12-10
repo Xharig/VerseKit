@@ -47,9 +47,10 @@ use versekit_core::basetool::hold::CONFIRM_LIFETIME;
 use versekit_core::basetool::orgstock::{
     self, AmountError, Earmarks, Entry, Found, Lot, OrgStock, OrgStockData, Outcome, PIECE, Resolved, SCU, Targets,
 };
+use versekit_core::basetool::orgunits::OrgUnit;
 use versekit_core::basetool::overview::Verdict;
 use versekit_core::basetool::scopes::SETTING_ORGSTOCK;
-use versekit_core::basetool::sync::{Phase, SyncHandle};
+use versekit_core::basetool::sync::{Phase, Shared, SyncHandle};
 use versekit_core::formats;
 use versekit_core::jsonio::Value;
 use versekit_core::language::{self, Arg, t, tf};
@@ -168,6 +169,8 @@ pub struct Link {
     /// The made-up Basetool of the preview: syncs by itself every minute,
     /// opens no browser.
     pub demo: bool,
+    /// The units the member belongs to, where the sync fetches them.
+    pub member_of: Option<Shared<Vec<OrgUnit>>>,
 }
 
 impl Link {
@@ -181,6 +184,7 @@ impl Link {
             clock: versekit_core::basetool::connection::system_clock(),
             own_account: wire.own_account.clone(),
             demo: wire.demo.is_some(),
+            member_of: Some(wire.units.clone()),
         }
     }
 
@@ -201,6 +205,7 @@ impl Link {
             clock,
             own_account: Some("PlayerOne".into()),
             demo: true,
+            member_of: None,
         };
         (link, demo)
     }
@@ -518,6 +523,13 @@ impl OrgStockState {
         self.notice_icon = icon;
     }
 
+    /// Why no storage comes from the sync of the program, if it was refused.
+    fn refusal(&self) -> Option<String> {
+        let status = self.link.as_ref()?.sync.as_ref()?.status().get().1?;
+        let area = versekit_core::basetool::overview::COUNTS_ORGSTOCK;
+        versekit_core::basetool::overview::refusal(&status, area, SETTING_ORGSTOCK)
+    }
+
     /// Takes new data in; the page's own state stays, only what no longer
     /// exists goes.
     fn take_in(&mut self) {
@@ -574,6 +586,11 @@ impl OrgStockState {
     /// The sync button: fetches now, and once the pass is over a notice says
     /// how it went (differing amounts, a held change set, an error).
     pub fn sync_now(&mut self, ctx: Option<&egui::Context>) {
+        // A pass asked for runs still: said again instead of asking twice.
+        if self.syncing() {
+            self.tell(t("s_btv_sync_laeuft"), "rotate-cw");
+            return;
+        }
         // The generation is read before the pass is asked for: a pass that
         // ends at once must still count as later.
         let asked_at = self.link.as_ref().and_then(|l| l.sync.as_ref()).map(|sync| sync.status().generation());
@@ -582,6 +599,11 @@ impl OrgStockState {
             self.sync_wait = asked_at;
             self.tell(t("s_btv_sync_laeuft"), "rotate-cw");
         }
+    }
+
+    /// Whether a pass the sync button asked for, or a fetch of this page, runs still.
+    pub fn syncing(&self) -> bool {
+        self.sync_wait.is_some() || self.fetching.is_some()
     }
 
     /// Shows the result of the pass the sync button asked for, once it is over.
@@ -648,6 +670,8 @@ impl OrgStockState {
                     // Empty for a minute, then the field asks again.
                     versekit_core::errors::record("orgstock_page.locations", &error);
                     self.locations = Some((Vec::new(), self.now() - LOCATIONS_AGAIN + 60.0));
+                    // Said, so an empty list is not taken for "no places".
+                    self.say(tf("s_sle_orte_fehler", &[("0", Arg::from(error_text(&error.code)))]), Tone::Error);
                 }
             }
         }
@@ -667,6 +691,7 @@ impl OrgStockState {
                     // Shown as none this time; opening the form again asks again.
                     versekit_core::errors::record("orgstock_page.targets", &error);
                     self.targets.insert(key, Some(Targets::default()));
+                    self.say(tf("s_sle_ziele_fehler", &[("0", Arg::from(error_text(&error.code)))]), Tone::Error);
                 }
             }
         }
@@ -895,8 +920,10 @@ impl OrgStockState {
                 None
             }
         };
-        // Pieces have no quality field: an old value does not count.
-        let quality = if piece { Some(0.0) } else { Some(orgstock::number(&values.quality).unwrap_or(0.0)) };
+        // Items have no quality field: an old value does not count. Goods have
+        // one, in SCU as in pieces.
+        let graded = self.has_quality(&name);
+        let quality = Some(if graded { orgstock::number(&values.quality).unwrap_or(0.0) } else { 0.0 });
         let quality = quality.filter(|q| (0.0..=1000.0).contains(q) && *q == q.trunc());
         if quality.is_none() {
             self.error("quality", t("s_sl_qualitaet_falsch"));
@@ -915,12 +942,33 @@ impl OrgStockState {
         self.look_up(ctx, name, values);
     }
 
+    /// Whether the goods named have a quality: the kind decides, not the unit.
+    /// Items have none; unknown names are taken for goods.
+    fn has_quality(&self, name: &str) -> bool {
+        let wanted = lower(name.trim());
+        if let Some(chosen) = &self.values.material_ref
+            && lower(&chosen.name) == wanted
+            && !chosen.kind.is_empty()
+        {
+            return chosen.kind != orgstock::ITEM;
+        }
+        if let Some(entry) = self.catalog.choices().get(&wanted) {
+            return entry.material.is_some() || entry.item.is_none();
+        }
+        let Some(data) = &self.data else { return true };
+        let mut lots = data.lots.iter().filter(|lot| lower(&lot.name) == wanted).peekable();
+        lots.peek().is_none() || lots.any(|lot| !lot.is_item())
+    }
+
     fn send_book_in(&mut self, ctx: Option<&egui::Context>, book: &BookIn, found: &Found) {
         // An item counts in pieces; in SCU the Basetool would refuse it.
         if found.kind == orgstock::ITEM && !book.piece {
             self.say(tf("s_sle_ware_stueck", &[("0", Arg::from(found.name.as_str()))]), Tone::Error);
             return;
         }
+        // A hit out of the pool names no kind: its lots tell it.
+        let item = found.kind == orgstock::ITEM
+            || self.data.as_ref().is_some_and(|d| d.lots.iter().any(|l| l.material_bt == found.bt && l.is_item()));
         let v = &self.values;
         // Only the id: a name beside it gives vague matches at the Basetool.
         let op = orgstock::op_book_in(
@@ -928,7 +976,7 @@ impl OrgStockState {
             &book.holder,
             Value::Object(vec![("bt".into(), Value::str(&found.bt))]),
             Value::Object(vec![("name".into(), Value::str(&book.place))]),
-            book.quality,
+            if item { 0 } else { book.quality },
             v.stolen,
             book.amount,
             if book.piece { PIECE } else { SCU },
@@ -942,7 +990,9 @@ impl OrgStockState {
     fn reference(&self, name: &str, piece: bool) -> Option<(&'static str, Value)> {
         let entry = self.catalog.choices().get(&lower(name.trim()))?;
         let use_item = entry.item.is_some() && (entry.material.is_none() || piece);
-        let number = if use_item { entry.item.clone() } else { entry.material.clone() }?;
+        // A good of the game data has no UEX number: it is looked up by its name.
+        let number = if use_item { entry.item.clone() } else { entry.material.clone() }
+            .filter(|number| *number != versekit_core::stock_data::NO_NUMBER)?;
         let shown: String = entry.name.chars().take(200).collect();
         Some((
             if use_item { orgstock::ITEM } else { orgstock::MATERIAL },
@@ -962,7 +1012,13 @@ impl OrgStockState {
         let reference = self.reference(&name, typed.piece);
         let piece = typed.piece;
         self.say(t("s_sl_ware_pruefen"), Tone::Quiet);
+        // An item goes with its class: several versions share one name.
+        let paths = link.sync.as_ref().map(|sync| sync.paths().working_copy());
         self.busy = Some(spawn(ctx, move || {
+            let reference = match &paths {
+                Some(paths) => versekit_core::stock_journal::names::item_reference(paths, &name, piece, reference),
+                None => reference,
+            };
             let known = reference.as_ref().map(|(kind, r)| (*kind, r));
             let found = orgstock::resolve_material(&link.conn, &name, known, piece);
             Answer::Looked { ticket, form, typed: Box::new(typed), name, found }
@@ -1001,7 +1057,7 @@ impl OrgStockState {
                     unit: unit.clone(),
                     holder: typed.holder.clone(),
                     place: typed.location.trim().to_string(),
-                    quality: if typed.piece { 0 } else { orgstock::number(&typed.quality).unwrap_or(0.0) as i64 },
+                    quality: orgstock::number(&typed.quality).unwrap_or(0.0) as i64,
                     amount: orgstock::number(&typed.amount).unwrap_or(0.0),
                     piece: typed.piece,
                 };
@@ -1472,11 +1528,13 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState) {
         small(ui, scheme, &error, scheme.red_text());
     }
     ui.add_space(4.0);
+    let refused = state.refusal();
+    if let (Some(code), Some(link)) = (&refused, state.link.as_ref().and_then(|l| l.sync.as_ref())) {
+        crate::basetool_page::refusal_note(ui, scheme, link, code, state.link.as_ref().is_some_and(|l| l.demo));
+    }
     match state.data.clone() {
-        None => waiting(ui, scheme, state),
-        Some(data) if data.units.is_empty() => {
-            widgets::empty_state(ui, scheme, "users", &t("s_sl_keine_einheit"));
-        }
+        None => waiting(ui, scheme, state, refused.is_some()),
+        Some(data) if data.units.is_empty() => no_unit(ui, scheme, state),
         Some(data) => body(ui, scheme, state, &data),
     }
     if let Some((text, since)) = &mut state.notice {
@@ -1488,16 +1546,35 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState) {
     }
 }
 
-fn waiting(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState) {
-    ui.label(t("s_sl_warten"));
-    ui.add_space(6.0);
-    if state.fetching.is_some()
-        || state.last_fetch_asked.is_some_and(|_| state.link.as_ref().is_some_and(|l| l.sync.is_some()))
-    {
+/// The Basetool shows no storage of a unit: the member is in none, or has the storage rights in none.
+fn no_unit(ui: &mut Ui, scheme: &Scheme, state: &OrgStockState) {
+    let member_of = state.link.as_ref().and_then(|l| l.member_of.as_ref()).and_then(|units| units.get().1);
+    if member_of.is_some_and(|units| units.is_empty()) {
+        widgets::empty_state(ui, scheme, "users", &t("s_sl_keine_einheit"));
+    } else if let Some(link) = state.link.as_ref().and_then(|l| l.sync.as_ref()) {
+        crate::basetool_page::no_rights_note(ui, scheme, link, state.link.as_ref().is_some_and(|l| l.demo));
+    } else {
+        widgets::empty_state(ui, scheme, "users", &t("s_sl_keine_lagerrechte"));
+    }
+}
+
+fn waiting(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, refused: bool) {
+    if !refused {
+        ui.label(t("s_sl_warten"));
+        ui.add_space(6.0);
+    }
+    let running = state.link.as_ref().and_then(|l| l.sync.as_ref()).is_some_and(|sync| {
+        state.last_fetch_asked.is_some() && sync.status().get().1.is_none_or(|s| s.phase == Phase::Running)
+    });
+    if !refused && (state.fetching.is_some() || running) {
         widgets::loading(ui, scheme, &t("s_bt_laeuft"));
     }
+    let busy = t("s_bt_laeuft");
+    let blocked = (running || state.syncing()).then_some(busy.as_str());
     if state.link.is_some()
-        && ui.add(widgets::Button::new(&t("s_bt_jetzt"), ButtonKind::Normal, scheme).icon("rotate-cw")).clicked()
+        && ui
+            .add(widgets::Button::new(&t("s_bt_jetzt"), ButtonKind::Normal, scheme).icon("rotate-cw").blocked(blocked))
+            .clicked()
     {
         let ctx = ui.ctx().clone();
         state.sync_now(Some(&ctx));
@@ -1555,7 +1632,8 @@ fn body(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &Arc<OrgS
     if writable {
         actions.push(widgets::PageAction { icon: "package-plus", text: &book_word, on: booking_open });
     }
-    actions.push(widgets::PageAction { icon: "rotate-cw", text: &sync_word, on: false });
+    // Lit while a pass runs: the click on it is said again instead of asked twice.
+    actions.push(widgets::PageAction { icon: "rotate-cw", text: &sync_word, on: state.syncing() });
     let mut chosen = usize::from(state.items);
     let (changed, clicked) =
         widgets::tab_bar_with_actions(ui, scheme, &[tabs[0].as_str(), tabs[1].as_str()], &mut chosen, &actions);
@@ -1622,7 +1700,7 @@ fn body(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &Arc<OrgS
         ui.add_space(4.0);
         ui.horizontal_wrapped(|row| {
             if state.busy.is_some() {
-                row.add(egui::Spinner::new().color(color(scheme.accent)));
+                widgets::spinner(row, scheme, None);
             }
             small(row, scheme, &text, tone_color(scheme, tone));
         });
@@ -1666,18 +1744,19 @@ fn form_message(ui: &mut Ui, scheme: &Scheme, state: &OrgStockState) {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|row| {
             if state.busy.is_some() {
-                row.add(egui::Spinner::new().color(color(scheme.accent)));
+                widgets::spinner(row, scheme, None);
             }
             small(row, scheme, text, tone_color(scheme, *tone));
         });
     }
 }
 
-fn form_buttons(ui: &mut Ui, scheme: &Scheme, go: &str) -> (bool, bool) {
+/// The two buttons under a form; while `busy` gives a reason (a booking under way) the first one is blocked.
+fn form_buttons(ui: &mut Ui, scheme: &Scheme, go: &str, busy: Option<&str>) -> (bool, bool) {
     ui.add_space(GAP);
     let mut out = (false, false);
     ui.horizontal_wrapped(|row| {
-        out.0 = row.add(widgets::Button::new(go, ButtonKind::Strong, scheme)).clicked();
+        out.0 = row.add(widgets::Button::new(go, ButtonKind::Strong, scheme).blocked(busy)).clicked();
         out.1 = row.add(widgets::Button::new(&t("s_bt_abbrechen"), ButtonKind::Normal, scheme)).clicked();
     });
     out
@@ -1705,6 +1784,11 @@ fn book_in_form(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &
             error.as_ref(),
         ) {
             state.errors.remove("holder");
+        }
+        // The Basetool leaves out whoever withholds the name from connected applications, also the member asking.
+        let account = state.link.as_ref().and_then(|l| l.own_account.as_deref()).filter(|a| !a.trim().is_empty());
+        if data.logistician.contains(unit) && account.is_some() && orgstock::own_member(&roster, account).is_empty() {
+            small(ui, scheme, &t("s_sl_besitzer_ohne_dich"), scheme.sub);
         }
     }
     field_label(ui, &t("s_sl_ware"));
@@ -1782,11 +1866,12 @@ fn book_in_form(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &
             }
         }
     });
+    let graded = state.has_quality(&state.values.material);
     crate::layout::columns_or_stack(ui, 200.0, 2, |col, i| {
         if i == 0 {
             field_label(col, &t("s_sl_menge"));
             enter |= text_field(col, scheme, &mut state.values.amount, "", &mut state.errors, "amount");
-        } else if !state.values.piece {
+        } else if graded {
             field_label(col, &t("s_sl_qualitaet"));
             enter |= text_field(col, scheme, &mut state.values.quality, "0", &mut state.errors, "quality");
         }
@@ -1799,7 +1884,8 @@ fn book_in_form(ui: &mut Ui, scheme: &Scheme, state: &mut OrgStockState, data: &
     field_label(ui, &t("s_sl_notiz"));
     enter |= text_field(ui, scheme, &mut state.values.note, "", &mut state.errors, "note");
     form_message(ui, scheme, state);
-    let (go, cancel) = form_buttons(ui, scheme, &t("s_sl_einbuchen"));
+    let busy = t("s_sl_bucht");
+    let (go, cancel) = form_buttons(ui, scheme, &t("s_sl_einbuchen"), state.busy().then_some(busy.as_str()));
     if go || enter {
         state.book_in(Some(&ctx));
     } else if cancel {
@@ -2129,7 +2215,8 @@ fn entry_form(
     }
     if with_buttons {
         form_message(ui, scheme, state);
-        let (go, cancel) = form_buttons(ui, scheme, &go_word);
+        let busy = t("s_sl_bucht");
+        let (go, cancel) = form_buttons(ui, scheme, &go_word, state.busy().then_some(busy.as_str()));
         if go || enter {
             extra = Some("go".into());
         } else if cancel {
@@ -2829,6 +2916,71 @@ mod tests {
         assert!(said(&state, "s_sle_ware_stueck", &[("0", "FR-66")], Tone::Error), "{:?}", state.message);
     }
 
+    /// The `quality` of the last booking that went to the demo.
+    fn sent_quality(demo: &versekit_core::basetool::demo::DemoBasetool) -> Option<Value> {
+        let sent = demo.change_sets();
+        match sent.last()?.get("ops")? {
+            Value::Array(ops) => ops.first()?.get("quality").cloned(),
+            _ => None,
+        }
+    }
+
+    /// Goods counted in pieces (like Beradom) have a quality; items do not.
+    #[test]
+    fn goods_in_pieces_keep_their_quality_items_send_none() {
+        let (link, demo) = Link::demo_with();
+        let mut state = ready_with(link);
+        let typed = |material: &str| Values {
+            holder: "r-nova".into(),
+            material: material.into(),
+            location: "Area18".into(),
+            amount: "3".into(),
+            quality: "700".into(),
+            piece: true,
+            ..Values::default()
+        };
+        // Through the lookup: Laranite lies in no pool in pieces.
+        state.open_form(FormKey::BookIn("u-alpha".into()));
+        state.values = typed("Laranite");
+        state.book_in(None);
+        settle(&mut state);
+        settle(&mut state);
+        assert_eq!(sent_quality(&demo), Some(Value::int(700)), "{:?}", state.message);
+        // A chosen hit books without a lookup.
+        state.open_form(FormKey::BookIn("u-alpha".into()));
+        state.values = typed("Beradom");
+        state.values.material_ref =
+            Some(Found { bt: "bt-laranite".into(), name: "Beradom".into(), kind: orgstock::MATERIAL.into() });
+        state.book_in(None);
+        settle(&mut state);
+        assert_eq!(sent_quality(&demo), Some(Value::int(700)), "{:?}", state.message);
+        assert!(has_quality_field(typed("Beradom")), "field in pieces");
+        // An item: no field, and 0 goes out whatever was typed before.
+        state.open_form(FormKey::BookIn("u-alpha".into()));
+        state.values = typed("FR-66");
+        state.values.material_ref =
+            Some(Found { bt: "bt-fr66".into(), name: "FR-66".into(), kind: orgstock::ITEM.into() });
+        state.book_in(None);
+        settle(&mut state);
+        assert_eq!(sent_quality(&demo), Some(Value::int(0)), "{:?}", state.message);
+        assert!(!has_quality_field(typed("FR-66")), "no field for items");
+    }
+
+    /// Whether the drawn book-in form labels a quality field, in either
+    /// language: other tests switch the language while these run.
+    fn has_quality_field(values: Values) -> bool {
+        let text = shown(&mut state_with_form(values));
+        [Lang::De, Lang::En].iter().any(|lang| text.contains(&language::t_in(*lang, "s_sl_qualitaet").to_lowercase()))
+    }
+
+    /// A page with the book-in form open and these values.
+    fn state_with_form(values: Values) -> OrgStockState {
+        let mut state = ready();
+        state.open_form(FormKey::BookIn("u-alpha".into()));
+        state.values = values;
+        state
+    }
+
     #[test]
     fn a_changed_form_during_the_lookup_books_nothing() {
         let mut state = ready();
@@ -2889,6 +3041,138 @@ mod tests {
                 assert_eq!(draw(&mut state, width), 0.0, "{key:?} at {width}");
             }
         }
+    }
+
+    /// No storage of a unit: "you are in no unit" only where the member is known to be in none, else the missing
+    /// stock rights.
+    #[test]
+    fn no_unit_and_no_stock_rights_are_told_apart() {
+        use versekit_core::basetool::orgunits::OrgUnit;
+        use versekit_core::language::{Lang, t_in};
+        let said = |member_of: Vec<OrgUnit>| {
+            let mut link = Link::demo();
+            let units: Shared<Vec<OrgUnit>> = Shared::default();
+            units.publish(member_of);
+            link.member_of = Some(units);
+            let state = OrgStockState::new(Some(link), None);
+            drawn_text(|ui, scheme| no_unit(ui, scheme, &state))
+        };
+        let has = |text: &str, key: &str| {
+            [Lang::De, Lang::En].iter().any(|lang| text.contains(&t_in(*lang, key).to_lowercase()))
+        };
+        let none = said(Vec::new());
+        assert!(has(&none, "s_sl_keine_einheit") && !has(&none, "s_sl_keine_lagerrechte"), "{none}");
+        let member = OrgUnit { id: "u".into(), name: "Mamba".into(), shorthand: String::new(), kind: String::new() };
+        let some = said(vec![member]);
+        assert!(has(&some, "s_sl_keine_lagerrechte") && !has(&some, "s_sl_keine_einheit"), "{some}");
+    }
+
+    /// The Basetool leaves a member who withholds the name out of the owners, also for the member: booking in says
+    /// so to a logistician whose known account is missing there, and to nobody else.
+    #[test]
+    fn a_logistician_missing_among_the_owners_is_told_why() {
+        use versekit_core::language::t_in;
+        let said = |account: Option<&str>, logistician: bool| {
+            let mut link = Link::demo();
+            link.own_account = account.map(str::to_string);
+            let mut state = ready_with(link);
+            state.open_form(FormKey::BookIn("u-alpha".into()));
+            if !logistician {
+                Arc::make_mut(state.data.as_mut().expect("data")).logistician.clear();
+            }
+            let text = drawn_text(|ui, scheme| {
+                let data = state.data.clone().expect("data");
+                book_in_form(ui, scheme, &mut state, &data, "u-alpha");
+            });
+            // The start of the hint: a wrapped line may be joined with other spacing further on.
+            [Lang::De, Lang::En].iter().any(|lang| {
+                let start: String = t_in(*lang, "s_sl_besitzer_ohne_dich").to_lowercase().chars().take(30).collect();
+                text.contains(&start)
+            })
+        };
+        let data = ready().data.expect("data");
+        let own = data.rosters.get("u-alpha").and_then(|r| r.first()).expect("a roster").name.clone();
+        assert!(data.logistician.contains("u-alpha"), "the made-up member books for this unit");
+        assert!(said(Some("NichtInDerListe"), true), "missing among the owners: told");
+        assert!(!said(Some(&own.to_uppercase()), true), "listed: nothing to tell");
+        assert!(!said(None, true) && !said(Some("  "), true), "the account is unknown: no guess");
+        assert!(!said(Some("NichtInDerListe"), false), "no logistician: nothing about the owners");
+    }
+
+    /// Every text of the page as drawn, in lower case.
+    fn shown(state: &mut OrgStockState) -> String {
+        drawn_text(|ui, scheme| show_page(ui, scheme, state))
+    }
+
+    /// Every text `add` draws, in lower case, the lines of a wrapped text joined.
+    fn drawn_text(mut add: impl FnMut(&mut Ui, &Scheme)) -> String {
+        fn collect(shape: &egui::Shape, out: &mut String) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    out.push_str(&text.galley.text().to_lowercase());
+                    out.push('\n');
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let scheme = versekit_core::theme::current();
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let mut out = String::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 3000.0))),
+                ..Default::default()
+            };
+            let mut drawn = ctx.run_ui(input, |ui| add(ui, scheme));
+            // No graphics card takes the textures here: epaint refuses to drop them unhandled.
+            drawn.textures_delta.clear();
+            out.clear();
+            drawn.shapes.drain(..).for_each(|s| collect(&s.shape, &mut out));
+            out = out.replace('\n', " ");
+        }
+        out
+    }
+
+    /// A refused sync says why instead of loading for ever: new terms with the way to the website, an unknown
+    /// account with the button that says it is the player's own.
+    #[test]
+    fn a_refused_sync_shows_its_reason_instead_of_loading() {
+        use crate::basetool_page::Wire;
+        use versekit_core::basetool::demo::DemoLogin;
+        use versekit_core::basetool::scopes::SETTING_ORGSTOCK;
+        use versekit_core::language::{Lang, t_in};
+        let dir = std::env::temp_dir().join(format!("versekit-lager-absage-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let wire = Wire::in_folder(&dir.to_string_lossy(), false);
+        let demo = wire.demo.clone().expect("demo");
+        demo.script_login(DemoLogin::Approve, 1);
+        let sync = wire.sync.clone();
+        assert!(sync.set_setting(SETTING_ORGSTOCK, Value::Bool(true)));
+        sync.connect();
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while !sync.connection().connected() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut state = OrgStockState::new(Some(Link::from_wire(&wire)), None);
+        let has = |text: &str, key: &str| {
+            [Lang::De, Lang::En].iter().any(|lang| text.contains(&t_in(*lang, key).to_lowercase()))
+        };
+        demo.script_service_error(Some((403, "TERMS_NOT_ACCEPTED")));
+        state.sync_now(None);
+        assert!(sync.pass_now().is_err(), "refused");
+        let text = shown(&mut state);
+        assert!(has(&text, "s_btv_f_bedingungen") && has(&text, "s_btv_website"), "{text}");
+        assert!(!has(&text, "s_bt_laeuft") && !has(&text, "s_sl_warten"), "nothing is waited for: {text}");
+        demo.script_service_error(None);
+        demo.script_account("unknown");
+        sync.request_now();
+        sync.pass_now().expect("a stopped pass is no error");
+        let text = shown(&mut state);
+        assert!(has(&text, "s_btv_konto_unbekannt") && has(&text, "s_btv_konto_bestaetigen"), "{text}");
+        assert!(!has(&text, "s_bt_laeuft"), "{text}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// On the sync of the program the page fetches through it, and the sync

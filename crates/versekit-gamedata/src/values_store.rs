@@ -123,7 +123,7 @@ impl Runtime {
 
 impl Default for Runtime {
     fn default() -> Self {
-        Self::new(versekit_core::basetool::config::user_agent(env!("CARGO_PKG_VERSION")))
+        Self::new(versekit_core::basetool::config::user_agent(versekit_core::edition::VERSION))
     }
 }
 
@@ -426,6 +426,8 @@ pub fn start(channel_folder: Option<&Path>, cache_file: &str, supply: Arc<dyn Su
             let refining_missing = missing_beside(crate::refining_processes::FILE);
             // The mining equipment came with the answer whether a rock cracks, the same way.
             let mining_missing = missing_beside(versekit_core::mining_gear::FILE);
+            // The size, class, grade and maker of the items for the catalog of the shops, the same way.
+            let traits_missing = missing_beside(versekit_core::shops::ITEM_TRAITS_FILE);
             // The parts of 5.2.1 carry the class names and what a paint requires: a file of an older format is
             // read again once, the same way.
             let parts_outdated = stamp.source == "archive"
@@ -462,6 +464,7 @@ pub fn start(channel_folder: Option<&Path>, cache_file: &str, supply: Arc<dyn Su
                 || slots_missing
                 || refining_missing
                 || mining_missing
+                || traits_missing
                 || parts_outdated
                 || ship_values_outdated
         }
@@ -536,6 +539,7 @@ impl Rebuild {
                 let (values, forge) = game.values_and_dataforge(&texts)?;
                 self.keep_signatures(&game, Ok(forge.as_slice()), &texts, build.as_deref());
                 self.keep_refining(&game, Ok(forge.as_slice()), &texts, build.as_deref());
+                self.keep_item_traits(forge.as_slice(), &texts, build.as_deref());
                 self.keep_slots(&game, Ok(forge));
                 Ok(values)
             }),
@@ -665,6 +669,29 @@ impl Rebuild {
         }
     }
 
+    /// Keeps size, class, grade and maker of the items beside the cache, where the catalog of the shops finds them
+    /// ([`crate::item_traits`]). While the game runs nothing is read; a reading or a write that fails leaves the file
+    /// as it was, and the shops ask UEX for what it lacks.
+    fn keep_item_traits(&self, forge: &[u8], texts: &crate::Localization, build: Option<&str>) {
+        let Some(folder) = Path::new(&self.cache_file).parent() else { return };
+        if !self.supply.game_closed() {
+            return;
+        }
+        let file = folder.join(versekit_core::shops::ITEM_TRAITS_FILE).to_string_lossy().into_owned();
+        let (corrections, _error) = self.supply.corrections(build);
+        let fixes = corrections::CatalogFixes::new(&corrections, build);
+        match crate::item_traits::from_dataforge(forge, texts, &fixes) {
+            Ok(items) => {
+                if let Err(error) = crate::item_traits::keep(&file, &items, build)
+                    && !writeguard::refused(&error)
+                {
+                    versekit_core::errors::record("values.item_traits_write", &error);
+                }
+            }
+            Err(error) => versekit_core::errors::record("values.item_traits", &error),
+        }
+    }
+
     /// Keeps the slots of the ships and the parts with slots of the archive beside the cache, where the hangar
     /// finds them before erkul's ([`crate::ship_slots`]). A reading or a write that fails leaves the files as they
     /// were: the hangar then reads erkul's, and a parts file of an older format stays in use (and due again).
@@ -687,6 +714,10 @@ impl Rebuild {
                     (versekit_core::mining_gear::FILE, mining),
                 ] {
                     let file = folder.join(name).to_string_lossy().into_owned();
+                    // A reading that finds no or far fewer ships keeps the list of ships there was.
+                    if name == crate::ship_slots::SHIPS_FILE && fewer_ships(&file, &value) {
+                        continue;
+                    }
                     let text = jsonio::dumps(&value, None, false);
                     if let Err(error) = jsonio::write_text_atomic(&file, &text, Newline::Native)
                         && !writeguard::refused(&error)
@@ -713,6 +744,24 @@ impl Rebuild {
         }
         pending
     }
+}
+
+/// Whether the ships read (`new`, the content of the ships file) are none or far fewer than those the file at `file`
+/// holds ([`versekit_core::list_guard`], noted in the error log): then the file stays as it is.
+fn fewer_ships(file: &str, new: &jsonio::Value) -> bool {
+    let before = versekit_core::ships::ErkulShips::load(file).names().len();
+    let found = match new {
+        jsonio::Value::Object(root) => root
+            .iter()
+            .find(|(key, _)| key == "schiffe")
+            .and_then(|(_, ships)| match ships {
+                jsonio::Value::Object(ships) => Some(ships.len()),
+                _ => None,
+            })
+            .unwrap_or(0),
+        _ => 0,
+    };
+    before > 0 && versekit_core::list_guard::refuses("values.ship_list", "ships", found, before)
 }
 
 /// Called by the reading thread when it is done.
@@ -865,6 +914,9 @@ mod tests {
         assert!(start(Some(&dir), &file, Arc::new(Offline)).rebuild.is_some(), "the mining equipment is missing");
         assert!(start(Some(&dir), &file, Arc::new(Playing)).rebuild.is_none(), "but not while the game runs");
         fs::write(dir.join(versekit_core::mining_gear::FILE), b"{}").unwrap();
+        // A cache from before the traits of the items has none beside it: read once.
+        assert!(start(Some(&dir), &file, Arc::new(Offline)).rebuild.is_some(), "the traits of the items are missing");
+        fs::write(dir.join(versekit_core::shops::ITEM_TRAITS_FILE), b"{}").unwrap();
         // The parts of an older format (5.2.0, without class names and what a paint requires) are read once again;
         // not while the game runs.
         let parts = dir.join(crate::ship_slots::PARTS_FILE);
@@ -928,6 +980,26 @@ mod tests {
         assert_eq!(values_mark_of(&file), None);
         fs::write(&file, b"[]").unwrap();
         assert_eq!(values_mark_of(&file), None);
+    }
+
+    #[test]
+    fn a_reading_with_far_fewer_ships_keeps_the_list_there_was() {
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let dir = folder("schiffsliste-waechter");
+        let file = dir.join(crate::ship_slots::SHIPS_FILE).to_string_lossy().into_owned();
+        let list = |n: usize| {
+            let ships = (0..n).map(|i| (format!("s{i}"), jsonio::Value::Object(Vec::new()))).collect();
+            jsonio::Value::Object(vec![
+                ("format".to_string(), jsonio::Value::int(crate::ship_slots::SHIPS_FORMAT)),
+                ("schiffe".to_string(), jsonio::Value::Object(ships)),
+            ])
+        };
+        assert!(!fewer_ships(&file, &list(0)), "no list yet: nothing to keep");
+        jsonio::write_text_atomic(&file, &jsonio::dumps(&list(300), None, false), Newline::Native).unwrap();
+        assert!(fewer_ships(&file, &list(0)));
+        assert!(fewer_ships(&file, &list(199)));
+        assert!(!fewer_ships(&file, &list(200)), "two thirds and more");
+        assert!(!fewer_ships(&file, &list(310)), "a patch brings ships");
     }
 
     /// A supply without network whose game runs.

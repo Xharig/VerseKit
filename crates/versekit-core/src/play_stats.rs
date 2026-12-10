@@ -49,11 +49,29 @@ use crate::quantum_point;
 use crate::text::{PY_NONSPACE, decode_replace, py_strip};
 
 pub const FILE: &str = "statistik.json";
+/// Also kept where a log has them: `erstickt` and `druckverlust` (how often the own player began
+/// to suffocate and to lose pressure), `kollisionen` (fatal collisions of a vehicle the player piloted) and the head of
+/// the log (`umgebung`, `produktversion`, `zweig`, `changelist`).
 /// 5: the injuries of a session (`verletzungen`), 6: a target the log names by a number is named where another line
-/// names that number ([`quantum_point`]); every log still there is read once more.
-pub const FORMAT: i64 = 6;
+/// names that number ([`quantum_point`]), 7: the counts of breath and collisions and the head of the log; every log
+/// still there is read once more.
+pub const FORMAT: i64 = 7;
 
 const QUIT: &str = "<SystemQuit>";
+const SUFFOCATING: &str = "<[STAMINA] Player started suffocating>";
+const DEPRESSURIZATION: &str = "<[STAMINA] Player started depressurization>";
+const COLLISION: &str = "<FatalCollision>";
+/// Part of a collision line whose vehicle the player of this computer piloted.
+const OWN_PILOT: &str = "PlayerPilot: 1]";
+/// The head of a log: the key kept and what stands before the value.
+const HEAD: [(&str, &str); 4] = [
+    ("umgebung", "[Trace] Environment:"),
+    ("produktversion", "> ProductVersion:"),
+    ("zweig", "> Branch:"),
+    ("changelist", "> Changelist:"),
+];
+static STAMINA_PLAYER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"> Player\[([^\]]*)\]").expect("fester Ausdruck"));
 const QUANTUM: &str = "<Quantum Drive Arrived - Arrived at Final Destination>";
 const CRASH: [&str; 2] = ["crash handler taking over", "-- GPU CRASH"];
 const BODY_PORT: &str = "Body_ItemPort";
@@ -117,6 +135,13 @@ static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
         crate::shard::JOIN_MARK,
         CRASH[0],
         CRASH[1],
+        SUFFOCATING,
+        DEPRESSURIZATION,
+        COLLISION,
+        HEAD[0].1,
+        HEAD[1].1,
+        HEAD[2].1,
+        HEAD[3].1,
         injuries::NOTIFICATION,
         quantum_point::MARKS[0],
         quantum_point::MARKS[1],
@@ -238,6 +263,8 @@ fn session_of(lines: &str, log: &Log<'_>, phrases: &Phrases) -> Option<Map> {
     let mut deaths = Deaths::default();
     let mut shards: Vec<crate::shard::Join> = Vec::new();
     let mut hurt = injuries::Count::default();
+    let (mut suffocated, mut depressurized, mut collisions) = (0_i64, 0_i64, 0_i64);
+    let mut head: [Option<&str>; 4] = [None; 4];
     let mut points = quantum_point::Names::default();
 
     for line in candidate_lines(lines, &MARKERS) {
@@ -297,6 +324,19 @@ fn session_of(lines: &str, log: &Log<'_>, phrases: &Phrases) -> Option<Map> {
             }
         } else if line.contains(crate::shard::JOIN_MARK) {
             shards.extend(crate::shard::join_in(line));
+        } else if line.contains(SUFFOCATING) || line.contains(DEPRESSURIZATION) {
+            if STAMINA_PLAYER.captures(line).is_some_and(|c| own(&c[1])) {
+                if line.contains(SUFFOCATING) {
+                    suffocated += 1;
+                } else {
+                    depressurized += 1;
+                }
+            }
+        } else if line.contains(COLLISION) {
+            collisions += i64::from(line.contains(OWN_PILOT));
+        } else if let Some(at) = HEAD.iter().position(|(_, mark)| line.contains(mark)) {
+            let value = line.split_once(HEAD[at].1).map(|(_, rest)| py_strip(rest)).filter(|v| !v.is_empty());
+            head[at] = head[at].or(value);
         } else if line.contains(injuries::NOTIFICATION) {
             if let Some((severity, text)) = phrases.notice(line) {
                 hurt.add(severity, text, seconds(stamp.unwrap_or("")).filter(|m| *m != 0));
@@ -329,7 +369,7 @@ fn session_of(lines: &str, log: &Log<'_>, phrases: &Phrases) -> Option<Map> {
             })
             .collect(),
     );
-    Some(vec![
+    let mut session = vec![
         ("von".into(), Value::int(start)),
         ("bis".into(), Value::int(end)),
         ("sauber".into(), Value::Bool(clean_end)),
@@ -349,7 +389,18 @@ fn session_of(lines: &str, log: &Log<'_>, phrases: &Phrases) -> Option<Map> {
         ("abbrueche".into(), ints(disconnects)),
         ("shards".into(), shard_list(shards)),
         ("verletzungen".into(), injury_counts(hurt.counts())),
-    ])
+    ];
+    for (key, count) in [("erstickt", suffocated), ("druckverlust", depressurized), ("kollisionen", collisions)] {
+        if count > 0 {
+            session.push((key.into(), Value::int(count)));
+        }
+    }
+    for ((key, _), value) in HEAD.iter().zip(head) {
+        if let Some(value) = value {
+            session.push(((*key).into(), Value::str(value)));
+        }
+    }
+    Some(session)
 }
 
 /// The targets with a name for every number another line of the log names, and [`quantum_point::UNKNOWN`] for the
@@ -874,5 +925,78 @@ mod tests {
         assert_eq!(place_key("Beacon_123456"), "Beacon");
         assert_eq!(place_key("Beacon_12345"), "Beacon_12345");
         assert_eq!(place_key("LOC_MISSION_QT_Quantum_Beacon_TSG_1234567"), "MISSION_QT");
+    }
+}
+
+#[cfg(test)]
+mod log_lines {
+    use super::*;
+
+    /// Lines of real LIVE logs (4.8.0), the player's name and the numbers of things replaced.
+    const LOG: &str = "<2026-06-09T12:30:00.000Z> ProductVersion: 1.0.182.25012
+<2026-06-09T12:30:00.001Z> [Trace] Environment:   PUB
+<2026-06-09T12:30:01.000Z> Branch: sc-alpha-4.8.0-hotfix
+<2026-06-09T12:30:01.000Z> Changelist: 11952564
+<2026-06-09T12:43:09.204Z> [Notice] <[STAMINA] Player started suffocating> Player[Pilot] Details:
+<2026-06-09T12:43:09.204Z> [STAMINA] Player position atmosphere: Room_Hangar_XLTop
+<2026-06-09T12:43:09.204Z> [Notice] <[STAMINA] Player started depressurization> Player[Pilot] Details:
+<2026-06-09T12:43:25.622Z> [Notice] <[STAMINA] Player stopped suffocating> Player[Pilot] Details:
+<2026-06-09T12:43:25.622Z> [Notice] <[STAMINA] Player stopped depressurization> Player[Pilot] Details:
+<2026-06-09T12:50:00.000Z> [Notice] <[STAMINA] Player started suffocating> Player[Andere] Details:
+<2026-06-09T15:43:09.737Z> [Notice] <FatalCollision> Fatal Collision occured for vehicle AEGS_Gladius_Valiant_200000000001 [Part: Body, Pos: x: 1.0, y: 2.0, z: 3.0, Zone: planet, PlayerPilot: 1] after hitting entity: UNKNOWN [Zone: planet]. [Team_LiveExperience]
+<2026-06-09T15:44:00.000Z> [Notice] <FatalCollision> Fatal Collision occured for vehicle AEGS_Gladius_Valiant_200000000002 [Part: Body, Pos: x: 1.0, y: 2.0, z: 3.0, Zone: planet, PlayerPilot: 0] after hitting entity: UNKNOWN [Zone: planet].
+<2026-06-09T15:50:00.000Z> [Notice] <SystemQuit>
+";
+
+    fn session(text: &str) -> Map {
+        let log = Log {
+            spawn: true,
+            first: Some("2026-06-09T12:30:00.000Z"),
+            last: Some("2026-06-09T15:50:00.000Z"),
+            account: Some("Pilot"),
+        };
+        session_of(text, &log, &Phrases::table()).expect("a session")
+    }
+
+    #[test]
+    fn suffocating_pressure_loss_collisions_and_the_head_of_the_log_are_kept() {
+        let kept = session(LOG);
+        let value = |key: &str| kept.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        assert_eq!(value("erstickt"), Some(Value::int(1)), "the own player, begun once");
+        assert_eq!(value("druckverlust"), Some(Value::int(1)));
+        assert_eq!(value("kollisionen"), Some(Value::int(1)), "only a vehicle the player piloted");
+        assert_eq!(value("umgebung"), Some(Value::str("PUB")));
+        assert_eq!(value("produktversion"), Some(Value::str("1.0.182.25012")));
+        assert_eq!(value("zweig"), Some(Value::str("sc-alpha-4.8.0-hotfix")));
+        assert_eq!(value("changelist"), Some(Value::str("11952564")));
+        let bare = session("<2026-06-09T15:50:00.000Z> [Notice] <SystemQuit>\n");
+        for key in ["erstickt", "druckverlust", "kollisionen", "umgebung", "produktversion", "zweig", "changelist"] {
+            assert!(bare.iter().all(|(k, _)| k != key), "{key}");
+        }
+    }
+
+    /// The new lines in the log backups of a real installation (`VERSEKIT_LOGS` names the folder; read only). Prints
+    /// numbers and the values of the heads, no names.
+    #[test]
+    #[ignore = "needs the log backups of an installation"]
+    fn the_new_lines_of_real_logs() {
+        let folder = std::env::var("VERSEKIT_LOGS").expect("VERSEKIT_LOGS");
+        let (mut sessions, mut sums) = (0, [0_i64; 3]);
+        let mut heads = std::collections::BTreeMap::new();
+        for file in std::fs::read_dir(folder).unwrap().filter_map(Result::ok).map(|e| e.path()) {
+            let Some(kept) = read_log(&file.to_string_lossy(), None) else { continue };
+            sessions += 1;
+            let value = |key: &str| kept.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+            for (sum, key) in sums.iter_mut().zip(["erstickt", "druckverlust", "kollisionen"]) {
+                if let Some(Value::Int(n)) = value(key) {
+                    *sum += n.parse::<i64>().unwrap();
+                }
+            }
+            let text = |key: &str| value(key).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            *heads.entry((text("umgebung"), text("zweig"))).or_insert(0) += 1;
+        }
+        println!("{sessions} sessions: suffocating {}, depressurization {}, collisions {}", sums[0], sums[1], sums[2]);
+        println!("{heads:#?}");
+        assert!(sessions > 0);
     }
 }

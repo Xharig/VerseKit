@@ -892,7 +892,7 @@ pub fn test_channel_of(flavor: Flavor, folder: &str) -> Option<&'static str> {
 /// overlay, the keys and the Stream Deck, the hangar and the notes entered by hand, the wish list, the shopping
 /// basket, the own fixes of blueprint data, and every cache built from `Data.p4k` or the internet (the caches of a
 /// side channel lie in `Kanaele/<channel>` already, [`Paths::for_channel`]).
-pub const SESSION_FILES: [&str; 25] = [
+pub const SESSION_FILES: [&str; 27] = [
     // The log itself: where reading stands, the accounts of the logs, what other accounts found.
     "logstand.json",
     "konten-je-log.json",
@@ -910,11 +910,13 @@ pub const SESSION_FILES: [&str; 25] = [
     "orte-gelernt.json",
     // Money and stock.
     "kassensturz.json",
+    "kontostand-telemetrie.json",
     "lagerjournal.json",
     "lagervorschlaege.json",
     "rohstoffe.json",
     "handelslager.json",
     "lagerscans.json",
+    "lagerabzuege.json",
     // Scans of the screen of the game, jobs in the game.
     "bauplan-scans.json",
     "bauplan-rueckfrage.json",

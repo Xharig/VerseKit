@@ -33,7 +33,7 @@
 
 import { dashboardHtml } from './dashboard.js';
 import { PAGES, ROUTES, ROUTES_V5, ACTIONS, SEARCH, TILES, MAX_CLICKS, MAX_COUNT, MAX_MISS_PAIRS,
-  MAX_PAUSE, EVENTS, SETUP_STEPS, MAX_SETUP_AGE, WINDOW_STEPS, AGE_GROUPS, FEATURES } from './pages.js';
+  MAX_PAUSE, EVENTS, SETUP_STEPS, MAX_SETUP_AGE, WINDOW_STEPS, AGE_GROUPS, FEATURES, returnKeys, AGE60_SINCE } from './pages.js';
 
 // Reicht für die größte Meldung, die das Programm bauen kann: jede Seite mit
 // jedem Weg und jeder Klickstufe, dazu alle Fehlgriff-Paare und die Felder ab
@@ -52,8 +52,9 @@ const FIELDS = ['actions', 'alter', 'autostart', 'clicks', 'einrichtung', 'entry
 // Die gewählte Übersetzung als Kennung ihrer Quelle (`dymerz_de`, `luftwerft_nl`,
 // `original`, `eigene`, `ungewaehlt`, `nicht_anfassen`; vor 5.6 `keine`), nie eine Adresse.
 const SOURCE_RE = /^[a-z0-9_]{1,40}$/;
-// Alter der Installation in ganzen Tagen; alles ab 31 meldet das Programm als 31.
-export const MAX_AGE = 31;
+// Alter der Installation in ganzen Tagen; alles ab 60 meldet das Programm als 60
+// (Fassungen vor 5.10.0: alles ab 31 als 31, das nimmt der Worker weiter an).
+export const MAX_AGE = 60;
 // Kanal-Kennzeichen an den Kurzlinks (`?ref=discord`). Alles andere wird verworfen.
 export const REF_RE = /^[a-z]{1,20}$/;
 const COUNTRY_RE = /^[A-Z][A-Z0-9]$/;   // ISO-Kürzel; Cloudflare nutzt auch T1 (Tor), XX (unbekannt)
@@ -381,6 +382,22 @@ async function ping(request, env) {
       await store(env, 'fehler_alter', { ausnahme: String(e && e.message).slice(0, 200) }).catch(() => {});
     }
   }
+  // Wiederkehr: wenn diese Meldung die erste ihrer Installation in einem Fenster
+  // nach dem Start ist, +1 beim Starttag. Nur der Zähler, nie Alter oder Pause.
+  // Der erste Tag, ab dem es Zähler gibt, wird einmal festgehalten.
+  if (c.alter !== null) {
+    try {
+      const start = new Date(Date.parse(day + 'T00:00:00Z') - c.alter * 86400000).toISOString().slice(0, 10);
+      const list = returnKeys(c.alter, c.neu.pause, versionAtLeast(c.version, AGE60_SINCE)).map((key) =>
+        env.DB.prepare('INSERT INTO rueckkehr (start, fenster, n) VALUES (?1, ?2, 1) ON CONFLICT DO UPDATE SET n = n + 1')
+          .bind(start, key));
+      list.push(env.DB.prepare('INSERT INTO ablage (schluessel, inhalt, zeit) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING')
+        .bind('rueckkehr_ab', JSON.stringify(day), Date.now()));
+      await env.DB.batch(list);
+    } catch (e) {
+      await store(env, 'fehler_rueckkehr', { ausnahme: String(e && e.message).slice(0, 200) }).catch(() => {});
+    }
+  }
   const nav = navStatements(env.DB, day, c.nav);
   if (nav.length) {
     try {
@@ -592,7 +609,7 @@ async function data(env, ctx, days) {
   // höchstens MAX_ROWS Zeilen, die größten zuerst (je Tag gibt es dank
   // countChannel ohnehin höchstens 31).
   const channelsSince = since < recent ? since : recent;
-  const [sums, ages, refs, visits] = await Promise.all([
+  const [sums, ages, refs, visits, comeback, comebackFrom] = await Promise.all([
     env.DB.prepare('SELECT tag, SUM(n) AS n FROM tage GROUP BY tag ORDER BY tag').all()
       .then((r) => r.results || []).catch(() => []),
     env.DB.prepare('SELECT tag, tage, n FROM installationen_alter WHERE tag >= ?1').bind(agesSince).all()
@@ -601,6 +618,9 @@ async function data(env, ctx, days) {
       .bind(channelsSince, MAX_ROWS).all().then((r) => r.results || []).catch(() => []),
     env.DB.prepare('SELECT tag, kanal, n FROM besuche WHERE tag >= ?1 ORDER BY n DESC LIMIT ?2')
       .bind(channelsSince, MAX_ROWS).all().then((r) => r.results || []).catch(() => []),
+    env.DB.prepare('SELECT start, fenster, n FROM rueckkehr WHERE start >= ?1').bind(agesSince).all()
+      .then((r) => r.results || []).catch(() => []),
+    stored(env, 'rueckkehr_ab').then((r) => (r && typeof r.data === 'string' ? r.data : null)),
   ]);
   return { tage: t.results || [], merkmale: m.results || [], downloads: dl.liste,
            downloads_stand: dl.stand, downloads_alt: dl.alt, kurzlinks: links.results || [],
@@ -608,14 +628,15 @@ async function data(env, ctx, days) {
            seiten: nav[0], seiten_wege: nav[1], seiten_klicks: nav[2], seiten_fehlgriffe: nav[3],
            seiten_handlungen: nav[4], tage_summe: sums, alter: ages, kanaele: refs, besuche: visits,
            zeitraum: days, meldungen_pause: fresh[0], meldungen_gruppe: fresh[1], funktionen_nutzer: fresh[2],
-           ereignisse: fresh[3], einrichtung: fresh[4], fenster: fresh[5] };
+           ereignisse: fresh[3], einrichtung: fresh[4], fenster: fresh[5],
+           rueckkehr: comeback, rueckkehr_ab: comebackFrom };
 }
 
 // Wie weit „Alter" und „Kanäle" zurückreichen: drei Wochen für das Bleiben
 // (Neue der Vorwoche plus 7 Tage) und etwas Luft. Für die Startwochen zusätzlich
 // 31 Tage vor dem Zeitraum (Tag 30 plus der laufende Tag).
 const SUCCESS_DAYS = 35;
-const COHORT_DAYS = 31;
+const COHORT_DAYS = 60;
 
 const NAV_TABLES = ['seiten', 'seiten_wege', 'seiten_klicks', 'seiten_fehlgriffe', 'seiten_handlungen'];
 
@@ -761,7 +782,7 @@ async function exportAll(env) {
   for (const t of tables) {
     out[t] = (await env.DB.prepare('SELECT * FROM ' + t).all()).results || [];
   }
-  for (const t of [...NAV_TABLES, 'installationen_alter', ...NEW_TABLES]) {
+  for (const t of [...NAV_TABLES, 'installationen_alter', 'rueckkehr', ...NEW_TABLES]) {
     out[t] = await env.DB.prepare('SELECT * FROM ' + t).all()
       .then((r) => r.results || []).catch(() => []);
   }

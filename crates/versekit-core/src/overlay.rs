@@ -1634,6 +1634,8 @@ pub struct Settings {
     pub telemetry_tab: usize,
     /// The small tiles of the dashboard name their value (off from the start: ring and value, the name on hover).
     pub tile_names: bool,
+    /// The dashboard shows each value in a row with its name instead of the small tiles.
+    pub dash_rows: bool,
     /// The thresholds of the warnings from the telemetry and the sound of the health warning.
     pub warnings: crate::telemetry::warnings::Limits,
     /// The reminder to put the helmet back on.
@@ -1694,6 +1696,7 @@ impl Default for Settings {
             telemetry_board: crate::telemetry::board::Board::shipped(),
             telemetry_tab: 0,
             tile_names: false,
+            dash_rows: crate::overlay_tabs::DASH_ROWS_FROM_THE_START,
             warnings: crate::telemetry::warnings::Limits::default(),
             helmet: crate::helmet::Reminder::default(),
             contracts_max: CONTRACTS_MAX_DEFAULT,
@@ -1781,6 +1784,7 @@ impl Settings {
             telemetry_board: crate::telemetry::board::Board::read(paths),
             telemetry_tab: paths.setting_int(crate::telemetry::board::SETTING_OVERLAY_TAB, 0, Some(0), None) as usize,
             tile_names: paths.setting_bool(crate::overlay_tabs::keys::TILE_NAMES, false),
+            dash_rows: paths.setting_bool(crate::overlay_tabs::keys::DASH_ROWS, crate::overlay_tabs::DASH_ROWS_FROM_THE_START),
             warnings: crate::telemetry::warnings::Limits::read(paths),
             helmet: crate::helmet::Reminder::read(paths),
             contracts_max: paths.setting_int(

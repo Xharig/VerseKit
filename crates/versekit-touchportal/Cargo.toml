@@ -1,0 +1,22 @@
+[package]
+name = "versekit-touchportal"
+description = "VerseKit: Plugin für Touch Portal (Spielaktionen auf Tasten)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "versekit-touchportal"
+path = "src/main.rs"
+
+[dependencies]
+# The plugin icon: the symbol of VerseKit made small (already in the workspace).
+image.workspace = true
+base64.workspace = true
+# The symbols (Lucide) as pictures: the version the Stream Deck plugin uses.
+resvg = { version = "0.45.1", default-features = false }
+serde_json.workspace = true
+versekit-core.workspace = true

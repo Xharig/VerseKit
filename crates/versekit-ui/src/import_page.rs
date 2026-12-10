@@ -109,7 +109,7 @@ fn read_job(host: &Host, path: &str) -> Stage {
     let catalog = CacheCatalog(versekit_gamedata::list::list_catalog_offline(&paths));
     let names: Vec<String> = catalog.0.iter().flat_map(|c| c.blueprints.iter()).map(|b| b.name.clone()).collect();
     let back = BackRoute { paths: &paths, archive: &NoArchive };
-    let exports = FileExports { paths: &paths, version: env!("CARGO_PKG_VERSION"), clock: export::now_unix };
+    let exports = FileExports { paths: &paths, version: versekit_core::edition::VERSION, clock: export::now_unix };
     let collection =
         Collection { paths: &paths, catalog: &catalog, names: &back, exports: &exports, clock: collection::now_text };
     let preview = importer::preview(&entries, &collection.load(), &names);
@@ -121,7 +121,7 @@ fn take_job(host: &Host, entries: &[Entry]) -> Option<usize> {
     let paths = Paths::new(host.clone());
     let catalog = CacheCatalog(versekit_gamedata::list::list_catalog_offline(&paths));
     let back = BackRoute { paths: &paths, archive: &NoArchive };
-    let exports = FileExports { paths: &paths, version: env!("CARGO_PKG_VERSION"), clock: export::now_unix };
+    let exports = FileExports { paths: &paths, version: versekit_core::edition::VERSION, clock: export::now_unix };
     let collection =
         Collection { paths: &paths, catalog: &catalog, names: &back, exports: &exports, clock: collection::now_text };
     // Read, add and write as one step: a find of the watcher or a tick of the window between them would be lost.
@@ -158,6 +158,7 @@ impl ImportState {
             self.taking = false;
         } else {
             versekit_core::errors::record("import_page.thread", &"no thread");
+            self.notice = Some((t("s_be_abgebrochen"), None, "triangle-alert"));
         }
     }
 
@@ -186,7 +187,11 @@ impl ImportState {
                 });
             }
             Err(mpsc::TryRecvError::Empty) => {}
-            Err(mpsc::TryRecvError::Disconnected) => self.working = None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                // The work ended without an answer: said, nothing was taken.
+                self.working = None;
+                self.notice = Some((t("s_be_abgebrochen"), None, "triangle-alert"));
+            }
         }
     }
 

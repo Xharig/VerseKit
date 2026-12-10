@@ -39,8 +39,10 @@ program are never touched.
 
 Prints one line per check and `ERGEBNIS gruen` or `ERGEBNIS rot`.
 """
+import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -115,6 +117,12 @@ def end_program():
     subprocess.run(['taskkill', '/F', '/IM', PROGRAM], capture_output=True, creationflags=NO_WINDOW)
 
 
+def pinned_exporter():
+    """The version of the Hangar-Exporter written in packaging/hangar-exporter.ps1."""
+    with open(os.path.join(HERE, '..', 'packaging', 'hangar-exporter.ps1'), encoding='utf-8') as f:
+        return re.search(r"^\$Version = '([^']+)'", f.read(), re.MULTILINE).group(1)
+
+
 def inside(setup1, setup2):
     work = tempfile.mkdtemp(prefix='versekit-ausliefern-')
     target = os.path.join(work, "Programme & ^ % ! ( ) ' Ümlaut")
@@ -140,7 +148,11 @@ def inside(setup1, setup2):
         check(os.path.isfile(program), 'the program file has the name of the setup: %s' % PROGRAM)
         check(os.path.isfile(os.path.join(target, 'LICENSE.txt')), 'the licence lies next to it')
         extension = os.path.join(target, 'erweiterung')
-        check(os.path.isfile(os.path.join(extension, 'hangar-exporter-0.5.0.xpi'))
+        wanted = 'hangar-exporter-%s.xpi' % pinned_exporter()
+        packed = sorted(os.path.basename(p) for p in glob.glob(
+            os.path.join(glob.escape(extension), 'hangar-exporter-*.xpi')))
+        check(packed == [wanted], 'exactly one Hangar-Exporter file, the pinned one: %s (found %s)' % (wanted, packed))
+        check(os.path.isfile(os.path.join(extension, wanted))
               and os.path.isfile(os.path.join(extension, 'LICENSE.txt'))
               and os.path.isfile(os.path.join(extension, 'COPYRIGHT.txt'))
               and os.path.isfile(os.path.join(extension, 'QUELLE.txt')),

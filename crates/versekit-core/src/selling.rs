@@ -111,6 +111,8 @@ pub struct Terminal {
     pub name: String,
     /// The kind (`t`); `None` in a file that does not know it.
     pub kind: Option<String>,
+    /// On a space station (`r`); `None` where the list does not say.
+    pub station: Option<bool>,
 }
 
 /// One offer of a terminal for a good: what it pays (`waren`) or asks (`kaeufe`).
@@ -214,6 +216,7 @@ impl Selling {
                         nqa: truthy(spot.get("q")),
                         name: text_or_empty(spot.get("n")),
                         kind: spot.get("t").map(py_text),
+                        station: spot.get("r").map(|v| truthy(Some(v))),
                     },
                 );
             }
@@ -230,6 +233,45 @@ impl Selling {
     /// How old the list is in seconds, or `None` without a list.
     pub fn age(&self, now: f64) -> Option<f64> {
         self.fetched.map(|then| now - then)
+    }
+
+    /// Does the list say which terminals are on a space station? A list stored by an older version does not.
+    pub fn knows_stations(&self) -> bool {
+        self.terminals.iter().any(|(_, spot)| spot.station.is_some())
+    }
+
+    /// The numbers of the terminals on a space station.
+    pub fn station_terminals(&self) -> std::collections::HashSet<String> {
+        self.terminals
+            .iter()
+            .filter(|(_, spot)| spot.station == Some(true))
+            .map(|(ident, _)| ident.to_string())
+            .collect()
+    }
+
+    /// The list with the terminals and offers of space stations only. A good no station deals in keeps its name
+    /// without offers, so a route can still say that it stays unsold.
+    pub fn on_stations(&self) -> Selling {
+        let stations = self.station_terminals();
+        let mut terminals = OrderedMap::new();
+        for (ident, spot) in self.terminals.iter().filter(|(ident, _)| stations.contains(*ident)) {
+            terminals.set(ident, spot.clone());
+        }
+        let narrowed = |list: &OrderedMap<Vec<Offer>>| {
+            let mut kept = OrderedMap::new();
+            for (name, offers) in list.iter() {
+                let on_station: Vec<Offer> = offers.iter().filter(|o| stations.contains(&o.terminal)).cloned().collect();
+                kept.set(name, on_station);
+            }
+            kept
+        };
+        Selling {
+            terminals,
+            goods: narrowed(&self.goods),
+            buys: narrowed(&self.buys),
+            fetched: self.fetched,
+            build: self.build.clone(),
+        }
     }
 
     /// Is any good on the list?
@@ -343,6 +385,9 @@ fn terminals_value(spots: &OrderedMap<Terminal>) -> Value {
                 if let Some(kind) = &spot.kind {
                     fields.push(uex::field("t", Value::Str(kind.clone())));
                 }
+                if let Some(station) = spot.station {
+                    fields.push(uex::field("r", Value::int(i64::from(station))));
+                }
                 (ident.to_string(), Value::Object(fields))
             })
             .collect(),
@@ -385,6 +430,8 @@ pub fn update(paths: &Paths, now: f64, force: bool, fetch: Fetch<'_>) -> Update 
                 nqa: truthy(spot.get("is_nqa")),
                 name: uex::stripped(spot, "name"),
                 kind: Some(uex::stripped(spot, "type")),
+                // UEX names the space station a terminal is on; cities, outposts and ground bases have none.
+                station: Some(truthy(spot.get("id_space_station"))),
             },
         );
     }

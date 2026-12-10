@@ -127,6 +127,22 @@ fn a_backup_written_by_itself_holds_the_game_files_and_keeps_the_number_set() {
     assert!(enabled(&w.paths, Trigger::Start), "the other one stays on");
 }
 
+/// A backup written by itself that fails is kept for the window once, with its reason; one that works is not.
+#[test]
+fn a_failed_backup_is_kept_for_the_window_once() {
+    let w = world("fehlschlag");
+    let _ = take_failure();
+    attempt(&w.paths, "5.4.0", Trigger::GameEnd);
+    assert_eq!(take_failure(), None, "written: nothing to say");
+    // A file where the folder of the backups belongs: nothing can be written there.
+    let folder = folder(&w.paths);
+    std::fs::remove_dir_all(&folder).expect("folder");
+    std::fs::write(&folder, "kein Ordner").expect("file");
+    attempt(&w.paths, "5.4.0", Trigger::GameEnd);
+    assert!(take_failure().is_some_and(|why| !why.is_empty()), "the reason is kept");
+    assert_eq!(take_failure(), None, "said once");
+}
+
 /// The number set is held within its limits.
 #[test]
 fn the_number_to_keep_is_held_within_its_limits() {

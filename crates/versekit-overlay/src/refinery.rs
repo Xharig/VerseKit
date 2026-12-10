@@ -64,6 +64,9 @@ pub enum Outcome {
     NoGame,
     /// The reading failed (`rf_hk_fehler`).
     Failed,
+    /// The system has no language for the text recognition: said with the way to install one
+    /// (`s_rf_lesen_keine_sprache`).
+    NoLanguage,
 }
 
 impl Outcome {
@@ -115,6 +118,11 @@ impl Outcome {
             ),
             Outcome::NoGame => Notice::game_away(language::t_in(lang, "rf_hk_kein_spiel")),
             Outcome::Failed => Notice::new(NoticeKind::Nothing, language::t_in(lang, "rf_hk_fehler"), ""),
+            Outcome::NoLanguage => Notice::new(
+                NoticeKind::Nothing,
+                language::t_in(lang, "rf_hk_keine_sprache"),
+                language::t_in(lang, "s_rf_lesen_keine_sprache"),
+            ),
         }
     }
 }
@@ -186,14 +194,14 @@ pub fn read_screen(
                     versekit_core::usage::count_event("raffinerie_gelesen");
                     Outcome::Read(Found::of(&jobs, versekit_core::refinery_jobs::all_known(&before, &jobs)))
                 } else {
+                    versekit_core::errors::note("overlay.raffinerie_hotkey", &"hand over to Mein Lager failed");
                     Outcome::Failed
                 }
             }
             Ok(None) => Outcome::NoGame,
+            Err(error) if error.reason == Reason::NoLanguage => Outcome::NoLanguage,
             Err(error) => {
-                if error.reason != Reason::NoLanguage {
-                    versekit_core::errors::record("overlay.raffinerie_hotkey", &error);
-                }
+                versekit_core::errors::record("overlay.raffinerie_hotkey", &error);
                 Outcome::Failed
             }
         };
@@ -311,6 +319,13 @@ mod tests {
             assert_eq!(n.away, outcome == Outcome::NoGame, "{n:?}");
         }
         assert!(!Outcome::Read(Found::default()).notice_in(Lang::De).away, "nothing read is not the game away");
+        // A missing language of the text recognition says the way to install one, in both languages.
+        for lang in [Lang::De, Lang::En] {
+            let n = Outcome::NoLanguage.notice_in(lang);
+            assert_eq!(n.detail, language::t_in(lang, "s_rf_lesen_keine_sprache"), "{lang:?}");
+            assert!(!n.detail.is_empty() && !n.detail.starts_with("s_rf_"), "{n:?}");
+        }
+        assert!(!Outcome::NoLanguage.opens_main());
     }
 
     /// Only a reading that found something opens the main window; nothing read, no game or a failure leave the game

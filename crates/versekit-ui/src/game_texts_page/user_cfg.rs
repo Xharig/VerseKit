@@ -227,7 +227,7 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) {
     ui.add_space(8.0);
     let unreadable = block.unreadable.as_ref().map(|why| tf("s_uc_nicht_lesbar", &[("0", Arg::from(why.as_str()))]));
     // A file that cannot be read is not "no file": the box says what is wrong instead.
-    let whole = unreadable.clone().or_else(|| block.whole.clone()).unwrap_or_else(|| t("s_uc_keine_datei"));
+    let whole = unreadable.clone().or_else(|| block.whole.as_deref().map(usercfg::masked)).unwrap_or_else(|| t("s_uc_keine_datei"));
     let file = std::path::Path::new(&block.folder).join(usercfg::FILE).to_string_lossy().into_owned();
     let side_by_side = ui.available_width() >= 2.0 * COLUMN_MIN + GAP;
     // Side by side both boxes are equally tall and use the height the second box does not need below the first.

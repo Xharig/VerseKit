@@ -54,6 +54,10 @@ pub trait KeySink: Send + Sync {
     ///
     /// [`SendError`].
     fn send(&self, events: &[KeyEvent]) -> Result<(), SendError>;
+    /// The moment a key goes down or up is timed by; a test sets it.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
 }
 
 /// The real system.

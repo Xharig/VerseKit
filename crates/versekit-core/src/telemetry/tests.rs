@@ -18,6 +18,7 @@
 use super::board::{Board, Kind, MOST, Preset, SIZES};
 use super::catalog::{CATALOG, Group, Reading, shown_in};
 use super::http2::{self, End};
+use super::passphrase::{Offer, Passphrase};
 use super::wire::{self, Raw, Writer};
 use super::*;
 use crate::jsonio::Value;
@@ -311,7 +312,7 @@ fn the_client_reads_every_message_through_cut_and_padded_frames_and_answers_sett
     let messages = [sample::on_foot(), sample::flying(), sample::crash()].concat();
     let mut link = Script { answer: io::Cursor::new(server_answer(&messages)), written: Vec::new() };
     let mut got = Vec::new();
-    let end = http2::call(&mut link, "127.0.0.1:2942", &mut |m| {
+    let end = http2::call(&mut link, "127.0.0.1:2942", None, &mut |m| {
         got.push(m.to_vec());
         true
     }, &|| true)
@@ -332,7 +333,7 @@ fn the_client_stops_when_asked_and_refuses_compressed_or_huge_messages() {
     let messages = [sample::flying(), sample::flying()].concat();
     let mut link = Script { answer: io::Cursor::new(server_answer(&messages)), written: Vec::new() };
     let mut count = 0;
-    let end = http2::call(&mut link, "127.0.0.1:2942", &mut |_| {
+    let end = http2::call(&mut link, "127.0.0.1:2942", None, &mut |_| {
         count += 1;
         false
     }, &|| true)
@@ -362,7 +363,7 @@ fn the_client_reads_the_stream_over_a_real_connection_on_this_computer() {
     let mut link = TcpStream::connect(address).unwrap();
     link.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut got = 0;
-    let end = http2::call(&mut link, "127.0.0.1:2942", &mut |_| {
+    let end = http2::call(&mut link, "127.0.0.1:2942", None, &mut |_| {
         got += 1;
         true
     }, &|| true)
@@ -378,7 +379,7 @@ fn the_reader_connects_only_to_this_computer_and_stays_quiet_when_turned_off() {
     assert_eq!(ADDRESS.port(), 2942);
     let woken = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&woken);
-    let reader = Reader::start(|| false, move || flag.store(true, Ordering::Relaxed));
+    let reader = Reader::start(Offer::default, || false, move || flag.store(true, Ordering::Relaxed));
     let until = Instant::now() + Duration::from_secs(3);
     while reader.link() != Link::Off && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(20));
@@ -576,4 +577,129 @@ fn the_ten_warning_lamps_are_one_value_with_the_state_of_each() {
     // Without a ship no lamp is sent, and then the board is no value.
     let on_foot = state_of(&sample::on_foot(), now);
     assert_eq!(on_foot.read_key("warn_tafel", now), None);
+}
+
+fn secret() -> Passphrase {
+    Passphrase::new("open-sesame").expect("takes it")
+}
+
+fn holds(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.windows(needle.len()).any(|w| w == needle)
+}
+
+#[test]
+fn the_call_carries_the_passphrase_only_where_there_is_one() {
+    let without = http2::opening("127.0.0.1:2942", None);
+    assert!(!holds(&without, b"authorization") && !holds(&without, b"Bearer"));
+    let with = http2::opening("127.0.0.1:2942", Some(&secret()));
+    assert!(holds(&with, b"\x10\x0dauthorization\x12Bearer open-sesame"));
+    // The longest one: its length no longer fits the first byte (135 = 127 + 8).
+    let long = Passphrase::new(&"k".repeat(128)).expect("takes it");
+    let with = http2::opening("127.0.0.1:2942", Some(&long));
+    assert!(holds(&with, format!("authorization\x7f\x08Bearer {}", "k".repeat(128)).as_bytes()));
+    // The call itself sends what `opening` builds.
+    let mut link = Script { answer: io::Cursor::new(Vec::new()), written: Vec::new() };
+    http2::call(&mut link, "127.0.0.1:2942", Some(&secret()), &mut |_| true, &|| true).unwrap();
+    assert!(holds(&link.written, b"Bearer open-sesame"));
+}
+
+#[test]
+fn a_refusal_for_the_credentials_is_told_apart_from_a_closed_stream() {
+    // ":status 200" from the fixed table, then the fields with literal names, plain or in the Huffman code.
+    let plain = |status: &str| {
+        let mut block = vec![0x88, 0x00, 11];
+        block.extend_from_slice(b"grpc-status");
+        block.push(status.len() as u8);
+        block.extend_from_slice(status.as_bytes());
+        block
+    };
+    let coded: Vec<u8> = vec![0x88, 0x40, 0x88, 0x9a, 0xca, 0xc8, 0xb2, 0x12, 0x34, 0xda, 0x8f, 0x82, 0x0b, 0x9f];
+    let end = |flags: u8, block: Vec<u8>| {
+        let mut link = Script { answer: io::Cursor::new(http2::frame(1, flags, 1, &block)), written: Vec::new() };
+        http2::call(&mut link, "127.0.0.1:2942", None, &mut |_| true, &|| true).unwrap()
+    };
+    assert_eq!(end(0x5, plain("16")), End::Unauthenticated);
+    assert_eq!(end(0x5, coded), End::Unauthenticated);
+    let mut padded = vec![2];
+    padded.extend(plain("16"));
+    padded.extend([0, 0]);
+    assert_eq!(end(0xD, padded), End::Unauthenticated);
+    assert_eq!(end(0x5, plain("14")), End::Closed);
+    assert_eq!(end(0x5, vec![0x88]), End::Closed);
+    assert_eq!(end(0x5, vec![0x00, 0x7f]), End::Closed, "a cut block");
+    // The HTTP status itself, as a literal with the name of the fixed table, plain or coded, open or ended.
+    assert_eq!(end(0x4, vec![0x08, 3, b'4', b'0', b'1']), End::Unauthenticated);
+    assert_eq!(end(0x5, vec![0x48, 0x83, 0x68, 0x0C, 0xFF]), End::Unauthenticated);
+    assert_eq!(end(0x5, vec![0x48, 0x82, 0x68, 0x01]), End::Unauthenticated);
+    assert_eq!(end(0x5, vec![0x08, 3, b'5', b'0', b'3']), End::Closed);
+}
+
+#[test]
+fn the_reader_says_that_the_game_refuses_and_asks_for_the_passphrase_each_time() {
+    for (has, wanted) in [(false, Link::NoPassphrase), (true, Link::WrongPassphrase)] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut peer, _) = listener.accept().unwrap();
+            let mut block = vec![0x88, 0x00, 11];
+            block.extend_from_slice(b"grpc-status\x0216");
+            let mut preface = [0u8; 24];
+            peer.read_exact(&mut preface).unwrap();
+            peer.write_all(&http2::frame(1, 0x5, 1, &block)).unwrap();
+            let _ = io::copy(&mut peer, &mut io::sink());
+        });
+        let asked = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&asked);
+        let key = move || {
+            flag.store(true, Ordering::Relaxed);
+            Offer { passphrase: has.then(secret) }
+        };
+        let reader = Reader::spawn(address, Box::new(key), || true, || {}, None);
+        let until = Instant::now() + Duration::from_secs(5);
+        while reader.link() != wanted && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(reader.link(), wanted);
+        assert!(asked.load(Ordering::Relaxed) && wanted.looks_again());
+        let (state, link) = reader.snapshot();
+        assert!(!format!("{state:?} {link:?}").contains("sesame"));
+        drop(reader);
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn after_a_refusal_the_passphrase_is_read_anew_and_sent() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for wanted in [&b"Bearer pass-one"[..], &b"Bearer pass-"[..]] {
+            let (mut peer, _) = listener.accept().unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut sent = Vec::new();
+            let mut part = [0u8; 4096];
+            // The whole opening ends with the two window updates; the request frame stands before them.
+            while !holds(&sent, wanted) {
+                let n = peer.read(&mut part).unwrap();
+                assert!(n > 0, "closed before the passphrase came");
+                sent.extend_from_slice(&part[..n]);
+            }
+            let mut block = vec![0x88, 0x00, 11];
+            block.extend_from_slice(b"grpc-status\x0216");
+            peer.write_all(&http2::frame(1, 0x5, 1, &block)).unwrap();
+            let _ = io::copy(&mut peer, &mut io::sink());
+            seen.push(sent);
+        }
+        seen
+    });
+    let times = std::sync::atomic::AtomicUsize::new(0);
+    let key = move || {
+        let value = if times.fetch_add(1, Ordering::Relaxed) == 0 { "pass-one" } else { "pass-two" };
+        Offer { passphrase: Passphrase::new(value) }
+    };
+    let reader = Reader::spawn(address, Box::new(key), || true, || {}, None);
+    let seen = server.join().unwrap();
+    drop(reader);
+    assert!(holds(&seen[1], b"Bearer pass-two"), "the new one went out");
 }

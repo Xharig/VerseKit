@@ -69,6 +69,7 @@ fn blueprints_with_item_and_sources() {
     let contract = Source {
         kind: SourceKind::Contract,
         id: "Hunt_Easy".to_string(),
+        entry: "20000000-0000-4000-8000-000000000001|".to_string(),
         record_path: "libs/foundry/records/contracts/contractgenerator/highpoint_hunt".to_string(),
         mission: key_text(
             "@Hunt_Title",
@@ -103,11 +104,13 @@ fn blueprints_with_item_and_sources() {
         title: "Hunt [TARGET] in the ~mission(Missing)".to_string(),
         mission_type: Some(key_text("@MissionType_Special", "Special hunt")),
         places: vec![key_text("@Stanton2", "Crusader")],
+        entry: "20000000-0000-4000-8000-000000000001|20000000-0000-4000-8000-000000000011".to_string(),
         ..contract.clone()
     };
     // Without a title of its own the template's title stands in.
     let untitled = Source {
         id: "Hunt_Untitled".to_string(),
+        entry: "20000000-0000-4000-8000-000000000003|".to_string(),
         mission: key_text("@Template_Title", "Template title"),
         title: "Template title".to_string(),
         reputation_gain: None,
@@ -119,6 +122,7 @@ fn blueprints_with_item_and_sources() {
     let scenario = Source {
         kind: SourceKind::Scenario,
         id: "xeno_scenarioprogress".to_string(),
+        entry: String::new(),
         record_path: "libs/foundry/records/contracts/contractscenarios/xeno".to_string(),
         mission: key_text("@Scenario_Progress", "Total contribution"),
         title: "Total contribution".to_string(),

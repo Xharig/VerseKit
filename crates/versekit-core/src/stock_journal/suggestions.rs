@@ -392,7 +392,8 @@ pub fn proposals(
     for session in sessions {
         for (deals, sold) in [(&session.purchases, false), (&session.sales, true)] {
             let mut seen: BTreeMap<(i64, &str, u32), usize> = BTreeMap::new();
-            for deal in deals {
+            // Goods bought at a commodity terminal are no suggestion for the stock.
+            for deal in deals.iter().filter(|deal| sold || !deal.goods()) {
                 let nth = seen.entry((deal.time, deal.class.as_str(), deal.quantity)).or_insert(0);
                 let key = if sold { sale_key_of(session.start, deal, *nth) } else { key_of(session.start, deal, *nth) };
                 *nth += 1;

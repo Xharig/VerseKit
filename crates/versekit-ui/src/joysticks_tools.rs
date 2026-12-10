@@ -127,7 +127,11 @@ impl ToolsState {
             // Before "save": the profile is the way most want; it lies in the game and loads there under its name.
             let (profile, save, list, play) =
                 (t("s_js_profil"), t("s_js_ausgeben"), t("s_js_ausgeben_csv"), t("s_js_einlesen"));
-            if ui.add(widgets::Button::new(&profile, ButtonKind::Normal, scheme).blocked(info.quiet)).clicked() {
+            // While a dialog of the system is open every button waits: a second dialog would orphan the first.
+            let open_word = t("s_hgl_dialog_offen");
+            let open = self.picking.is_some().then_some(open_word.as_str());
+            let quiet = info.quiet.or(open);
+            if ui.add(widgets::Button::new(&profile, ButtonKind::Normal, scheme).blocked(quiet)).clicked() {
                 self.dialog = Some(Dialog::Name {
                     name: String::new(),
                     existing: joysticks::profiles(info.paths, None),
@@ -135,15 +139,15 @@ impl ToolsState {
                     focus: true,
                 });
             }
-            if ui.add(widgets::Button::new(&save, ButtonKind::Normal, scheme)).clicked() {
+            if ui.add(widgets::Button::new(&save, ButtonKind::Normal, scheme).blocked(open)).clicked() {
                 let pending = (self.save)(ui.ctx(), &save, &[("XML", &["xml"])], None, "actionmaps.xml");
                 self.picking = Some(Picking::Save { csv: false, pending });
             }
-            if ui.add(widgets::Button::new(&list, ButtonKind::Normal, scheme)).clicked() {
+            if ui.add(widgets::Button::new(&list, ButtonKind::Normal, scheme).blocked(open)).clicked() {
                 let pending = (self.save)(ui.ctx(), &list, &[("CSV", &["csv"])], None, "actionmaps.csv");
                 self.picking = Some(Picking::Save { csv: true, pending });
             }
-            if ui.add(widgets::Button::new(&play, ButtonKind::Normal, scheme).blocked(info.quiet)).clicked() {
+            if ui.add(widgets::Button::new(&play, ButtonKind::Normal, scheme).blocked(quiet)).clicked() {
                 let profiles = joysticks::profiles(info.paths, None);
                 if profiles.is_empty() {
                     // No profile of his own: only a file is left, so no question about where from.

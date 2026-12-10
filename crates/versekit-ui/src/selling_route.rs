@@ -222,6 +222,16 @@ impl RouteState {
         Some(request)
     }
 
+    /// Drops a start that is not among the terminals left to the route, and the system chosen with it
+    /// (the systems are counted anew).
+    pub(crate) fn keep_only(&mut self, terminals: &std::collections::HashSet<String>) {
+        if self.start.as_ref().is_some_and(|(ident, _)| !terminals.contains(ident)) {
+            self.start = None;
+            self.start_text.clear();
+        }
+        self.system = 0;
+    }
+
     /// Forgets the stations reported full and the goods sold already.
     fn reset(&mut self) {
         self.blocked.clear();

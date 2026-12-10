@@ -143,7 +143,8 @@ fn run(launch: &Launch) -> std::io::Result<()> {
     (plugin.pages, plugin.profile_actions) = shipped_content(&plugin.profiles);
     // The keys of the game actions the plugin keeps and presses itself while VerseKit is closed.
     let table_file = std::path::PathBuf::from(versekit_core::streamdeck::key_table_path(&Paths::new(Host::current())));
-    plugin.table = table::Table::load(Some(&table_file));
+    let game_keys = std::path::PathBuf::from(versekit_core::streamdeck::game_keys_path(&Paths::new(Host::current())));
+    plugin.table = table::Table::load(Some(&table_file), Some(&game_keys));
     plugin.table_file = Some(table_file);
     plugin.local = Some(std::sync::Arc::new(versekit_core::streamdeck_keys::SystemKeys));
     let send = |link: &mut WsClient, out: Vec<Value>| -> std::io::Result<()> {

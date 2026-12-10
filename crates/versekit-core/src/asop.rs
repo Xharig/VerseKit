@@ -472,10 +472,67 @@ fn ladder<'a>(
 
 // ------------------------------------------------------------ for the game
 
-/// How the name should read in the game: the own name or the factory name,
+/// `text` in the characters the game shows, which are the English ones: a letter with an accent or dots loses
+/// them, `ß` becomes `ss`, typographic quotes and dashes become the plain ones; what is left over is dropped.
+pub fn game_chars(text: &str) -> String {
+    const PLAIN: [(&str, &str); 24] = [
+        ("àáâãäåāăą", "a"),
+        ("ÀÁÂÃÄÅĀĂĄ", "A"),
+        ("çćĉċč", "c"),
+        ("ÇĆĈĊČ", "C"),
+        ("èéêëēĕėęě", "e"),
+        ("ÈÉÊËĒĔĖĘĚ", "E"),
+        ("ìíîïĩīĭįı", "i"),
+        ("ÌÍÎÏĨĪĬĮİ", "I"),
+        ("ñńņň", "n"),
+        ("ÑŃŅŇ", "N"),
+        ("òóôõöøōŏő", "o"),
+        ("ÒÓÔÕÖØŌŎŐ", "O"),
+        ("ùúûüũūŭůűų", "u"),
+        ("ÙÚÛÜŨŪŬŮŰŲ", "U"),
+        ("ýÿŷ", "y"),
+        ("ÝŸŶ", "Y"),
+        ("śŝşš", "s"),
+        ("ŚŜŞŠ", "S"),
+        ("źżž", "z"),
+        ("ŹŻŽ", "Z"),
+        ("‘’‚′", "'"),
+        ("“”„″«»", "\""),
+        ("‐‑‒–—−", "-"),
+        ("\u{a0}\u{2009}\u{202f}", " "),
+    ];
+    const LONGER: [(char, &str); 12] = [
+        ('ß', "ss"),
+        ('ẞ', "SS"),
+        ('æ', "ae"),
+        ('Æ', "AE"),
+        ('œ', "oe"),
+        ('Œ', "OE"),
+        ('đ', "d"),
+        ('Đ', "D"),
+        ('ł', "l"),
+        ('Ł', "L"),
+        ('ğ', "g"),
+        ('…', "..."),
+    ];
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else if let Some((_, plain)) = PLAIN.iter().find(|(from, _)| from.contains(c)) {
+            out.push_str(plain);
+        } else if let Some((_, plain)) = LONGER.iter().find(|(from, _)| *from == c) {
+            out.push_str(plain);
+        }
+    }
+    out
+}
+
+/// How the name should read in the game: the own name (in the characters the game shows) or the factory name,
 /// with the star in front when set. A star already there is cut first.
 pub fn display_name(factory: &str, own: &str, star: bool) -> String {
-    let own = py_strip(own);
+    let own = game_chars(own);
+    let own = py_strip(&own);
     let base = if own.is_empty() { factory } else { own };
     let base = py_strip(base.trim_start_matches(STAR));
     if star { format!("{STAR}{base}") } else { base.to_string() }
@@ -599,7 +656,9 @@ pub fn original_lost(key: &str, text: &str, origtext: &Map, own: &str) -> bool {
         return false;
     }
     let stored = matches!(get(origtext, key), Some(Value::Str(s)) if !s.is_empty());
-    !stored && py_strip(py_strip(text).trim_start_matches(STAR)) == own
+    let held = py_strip(py_strip(text).trim_start_matches(STAR));
+    // The line holds the name as typed or as it is written for the game.
+    !stored && (held == own || held == py_strip(&game_chars(own)))
 }
 
 /// Where the line of a ship holds only its own name and no original was

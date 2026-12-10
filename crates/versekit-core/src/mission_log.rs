@@ -60,7 +60,8 @@ pub const GAME_IDLE_SEC: f64 = 300.0;
 static MARKS: LazyLock<Regex> = LazyLock::new(|| {
     let (open, close) = crate::legacy::TITLE_MARK;
     let block = format!("{}.*?{}", regex::escape(open), regex::escape(close));
-    Regex::new(&format!(r"{block}|<EM4>[^<>]*\[(?:BP|Bauplan)[^\]]*\][^<>]*</EM4>")).expect("marks")
+    Regex::new(&format!(r"{block}|<EM4>[^<>]*\[(?:BP|Bauplan)[^\]]*\][^<>]*</EM4>|{}", crate::legacy::TITLE_TIERS))
+        .expect("marks")
 });
 /// A placeholder the game fills in only when showing the title.
 pub(crate) static PLACEHOLDER: LazyLock<Regex> =
@@ -366,6 +367,8 @@ pub struct Mission {
     pub blueprints: Vec<String>,
     /// The log file it was read from.
     pub source: String,
+    /// Others were on it: the game pays each only a part.
+    pub shared: bool,
 }
 
 fn number(value: Option<&Value>) -> i64 {
@@ -391,6 +394,7 @@ impl Mission {
                 _ => Vec::new(),
             },
             source: text_of(entry, "quelle").to_string(),
+            shared: get(entry, "geteilt").is_some_and(truthy),
         }
     }
 
@@ -697,6 +701,14 @@ mod tests {
     fn clean_takes_out_every_form_of_the_mark() {
         assert_eq!(clean("Retake  Platforms <EM4>[BP!]</EM4>"), "Retake Platforms");
         assert_eq!(clean("<EM4>[BP]?</EM4> Rescue"), "Rescue");
+        // The reputation tiers we put behind a title are cut as well: the title of the log is the title of the catalog.
+        assert_eq!(clean("Retake Platforms <EM4>[BP 800 Rep]</EM4> <EM4>(+200/400/800 Rep)</EM4>"), "Retake Platforms");
+        assert_eq!(clean("Haul <EM4>(-50 Ruf)</EM4>"), "Haul");
+        assert_eq!(clean("Haul <EM4>(+100–2400 Ruf)</EM4>"), "Haul");
+        assert_eq!(clean("Retake Platforms <EM4>[BP 800 Rep +200/400/800 XP]</EM4>"), "Retake Platforms");
+        assert_eq!(clean("Haul <EM4>[+100 XP]</EM4>"), "Haul");
+        assert_eq!(clean("Haul <EM4>[-50 XP]</EM4>"), "Haul");
+        assert_eq!(clean("Haul <EM4>(hallo)</EM4>"), "Haul <EM4>(hallo)</EM4>", "only the form we write");
         assert_eq!(clean("Hunt <EM4>[150 Rep] [BP]*</EM4>"), "Hunt");
         let (open, close) = crate::legacy::TITLE_MARK;
         assert_eq!(clean(&format!("{open} 3 Baupläne {close}Defend")), "Defend");

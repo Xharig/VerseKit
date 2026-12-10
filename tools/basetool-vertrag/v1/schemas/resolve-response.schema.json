@@ -25,7 +25,7 @@
           },
           "ref": {
             "$ref": "item-ref.schema.json",
-            "description": "The resolved entry, with `bt` and `name`, and `guid` for a blueprint product keyed by its produced item's GUID."
+            "description": "The resolved entry, with `bt` and `name`, `guid` for a blueprint product keyed by its produced item's GUID, and `holdable` and `typeStatus` for a ship type, which each candidate of a ship type carries as well."
           },
           "candidates": {
             "type": "array",

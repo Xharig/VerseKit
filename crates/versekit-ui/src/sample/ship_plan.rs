@@ -165,8 +165,12 @@ fn the_way_leads_to_the_section_planned_of_the_hangar_page() {
 #[test]
 fn the_old_page_of_the_wishlist_and_the_filter_lead_to_the_section_too() {
     let _language = crate::language_lock();
+    // Ships enough above the section that it starts below the window.
+    let own: Vec<String> =
+        (1..=6).map(|n| format!(r#"{{"name": "Own ship {n}", "herkunft": "ingame", "belegung": {{}}}}"#)).collect();
     let ship = format!(
-        r#"{{"format": 1, "schiffe": [], "wunsch": [{{"name": "{SHIP}", "hersteller": "", "belegung": {{}}}}]}}"#
+        r#"{{"format": 1, "schiffe": [{}], "wunsch": [{{"name": "{SHIP}", "hersteller": "", "belegung": {{}}}}]}}"#,
+        own.join(", ")
     );
     let (mut page, dir) = page("schiff-alte-seite", &ship);
     // Counter-check: Mein Hangar opened on its own does not show the ship of the section yet, it lies below.

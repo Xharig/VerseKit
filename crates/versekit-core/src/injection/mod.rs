@@ -77,6 +77,9 @@ pub const FOREIGN_MENU_WORDS: [&str; 1] = ["SCDL Version"];
 const ORIGTEXT_STEM: &str = "injektion-urtext";
 /// The setting „Rufschwelle im Auftragstitel“.
 pub const SETTING_TITLE_REP: &str = "ruf_im_titel";
+/// The setting „Ruf-Belohnung im Auftragstitel“: in the mark of the title, the reputation the contract brings, by tier
+/// (`[BP +200/400/800 XP]`, `[+100 XP]` without blueprints). Off unless chosen.
+pub const SETTING_TITLE_REWARD: &str = "ruf_belohnung_im_titel";
 /// The setting „Angaben am Gegenstand“.
 pub const SETTING_DETAILS: &str = "angaben_am_gegenstand";
 
@@ -755,7 +758,11 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
         }
     }
     let table = &inputs.reputation;
-    let terms_of = |title: &str, skip_known: bool| {
+    // The reputation reward of a title as its mark says it (`+200/400/800`), or nothing (off, taking out, or a title
+    // whose amounts the table does not know).
+    let tiers_on = !remove_only && paths.setting_bool(SETTING_TITLE_REWARD, false);
+    let tiers_of = |key: &str| -> String { if tiers_on { reputation::tiers_text(table, key) } else { String::new() } };
+    let terms_of =|title: &str, skip_known: bool| {
         terms::entry_for(&table.terms, title).map(|e| terms::lines(e, &words, skip_known)).unwrap_or_default()
     };
     // Every other contract whose terms are known gets a short block of its own, found by its description key.
@@ -797,10 +804,37 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
             reputation_line: reputation_of(&titles),
             region_line: region_of(&titles),
             terms_lines: terms::agreed(&titles, |t| terms_of(t, true)),
+            base_payout: terms::agreed(&titles, |t| {
+                terms::entry_for(&table.terms, t).map(|e| terms::base_payout(e, &words)).unwrap_or_default()
+            }),
             source,
         };
         texts::build_block(entry, &ctx)
     };
+
+    // Frames: texts that are no more than one placeholder of the contractor ([`form::frame_token`]), by key, with
+    // their token. The game shows another text in their place; where the texts of that family carry notes of their
+    // own, the frame gets none, else the game shows them twice.
+    let frames: HashMap<&str, String> = if remove_only {
+        HashMap::new()
+    } else {
+        lines
+            .iter()
+            .filter_map(|line| form::split_line(line))
+            .filter(|(_, _, text)| text.contains(form::FRAME_START))
+            .filter_map(|(key, _, text)| {
+                let orig = strip_old(text, key, &origtext_old, fallback);
+                form::frame_token(&orig).map(|token| (key, token.to_string()))
+            })
+            .collect()
+    };
+    let frames_covered = covered_frames(
+        &frames,
+        &lines,
+        &Notes { titles: &title_keys, texts: &text_keys, stems: &stem_block },
+        &table.terms,
+        &contract_desc,
+    );
 
     let mut changed = 0usize;
     let mut new: Vec<String> = Vec::with_capacity(lines.len() + added_ships.len());
@@ -849,11 +883,26 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
             } else if let Some(block) = item_block.get(key) {
                 clean = form::append_block(&base, block);
                 touched = true;
+            } else if frames_covered.contains(key) {
+                // A frame whose family carries the notes stays as the game wrote it.
             } else if let Some(entry) = title_keys.get(key) {
+                // Where the table names no amounts for the title, the gain the catalog states for it, as its
+                // description shows it.
+                let tiers = Some(tiers_of(key))
+                    .filter(|tiers| !tiers.is_empty() || !tiers_on)
+                    .unwrap_or_else(|| reputation::gain_text(field(entry, "ruf")));
                 if !form::has_title_mark(&base) {
-                    clean = format!("{base}{}", texts::title_suffix(entry, &words));
+                    clean = format!("{base}{}", texts::title_suffix_with(entry, &words, &tiers));
+                    touched = true;
+                } else if !tiers.is_empty() {
+                    // A mark the text carries already takes the reward inside its brackets.
+                    clean = form::reward_into_mark(&base, &texts::reward_part(&tiers, &words))
+                        .unwrap_or_else(|| format!("{base}{}", texts::reward_suffix(&tiers, &words)));
                     touched = true;
                 }
+            } else if let Some(tiers) = Some(tiers_of(key)).filter(|tiers| !tiers.is_empty()) {
+                clean = format!("{base}{}", texts::reward_suffix(&tiers, &words));
+                touched = true;
             } else if let Some(entry) = text_keys.get(key) {
                 clean = form::append_block(&base, &block_for(entry, key));
                 touched = true;
@@ -921,6 +970,100 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
     }
     save_origtext_with(paths, origtext_new, ini, &filled);
     Outcome::Done(changed)
+}
+
+/// Where the notes of the contracts go: titles and descriptions by key, other descriptions by the stem of their key.
+struct Notes<'a, 'm> {
+    titles: &'a HashMap<String, &'m Map>,
+    texts: &'a HashMap<String, &'m Map>,
+    stems: &'a HashMap<String, &'m Map>,
+}
+
+/// The keys of the frames of `frames` (key → token) that get no notes, because the texts the game shows in their
+/// place carry notes of their own. The file does not tell which texts those are; the family of the frame stands for
+/// them:
+/// - for a frame the notes of a contract of the catalog go into, when the title of that contract is a frame: the
+///   titles the catalog names as shown in its place (`zeigt`, [`crate::catalog_cache::SHOWN_TITLES`]) that are
+///   contracts of the catalog and texts of their own held in the file; for a catalog without that field the other
+///   contracts of the catalog whose title is a text of its own held in the file, whose title key holds the contract
+///   type the token names ([`form::family_word`]) and whose blueprints are all among those of that contract;
+/// - for a description only the terms of contracts name: another description of one of its titles, a text of its own
+///   held in the file.
+///
+/// A frame without such a family keeps its notes: they are the only ones of its contract.
+fn covered_frames(
+    frames: &HashMap<&str, String>,
+    lines: &[String],
+    notes: &Notes<'_, '_>,
+    terms: &Map,
+    by_description: &HashMap<String, Vec<String>>,
+) -> HashSet<String> {
+    if frames.is_empty() {
+        return HashSet::new();
+    }
+    let held: HashSet<String> =
+        lines.iter().filter_map(|line| form::split_line(line)).map(|(key, _, _)| key.to_lowercase()).collect();
+    let framed: HashSet<String> = frames.keys().map(|key| key.to_lowercase()).collect();
+    let own_text = |key: &str| {
+        let lower = key.to_lowercase();
+        held.contains(&lower) && !framed.contains(&lower)
+    };
+    let pool = |entry: &Map| -> BTreeSet<String> {
+        match field(entry, "bp") {
+            Some(Value::Array(list)) => list.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+            _ => BTreeSet::new(),
+        }
+    };
+    // The contracts whose title is a text of its own: title key in lower case without `_`, blueprints.
+    let concrete: Vec<(String, BTreeSet<String>)> = notes
+        .titles
+        .iter()
+        .filter(|(key, _)| own_text(key))
+        .map(|(key, entry)| (key.to_lowercase().replace('_', ""), pool(entry)))
+        .filter(|(_, blueprints)| !blueprints.is_empty())
+        .collect();
+    // The titles of the catalog that are texts of their own held in the file: they get notes.
+    let noted_titles: HashSet<String> =
+        notes.titles.keys().filter(|key| own_text(key)).map(|key| key.to_lowercase()).collect();
+    let family_noted = |entry: &Map| {
+        let Some(title) = field(entry, "titel_key").filter(|v| truthy(Some(v))).map(py_str) else { return false };
+        let Some(token) = frames.get(title.as_str()) else { return false };
+        // A catalog that names the titles shown in its place says it exactly.
+        if let Some(Value::Array(shown)) = field(entry, crate::catalog_cache::SHOWN_TITLES) {
+            return shown.iter().filter_map(Value::as_str).any(|key| noted_titles.contains(&key.to_lowercase()));
+        }
+        let word = form::family_word(token);
+        let blueprints = pool(entry);
+        !word.is_empty()
+            && !blueprints.is_empty()
+            && concrete.iter().any(|(key, own)| key.contains(&word) && own.is_subset(&blueprints))
+    };
+    let described_elsewhere = |key: &str| {
+        let lower = key.to_lowercase();
+        by_description.get(&lower).is_some_and(|titles| {
+            titles.iter().any(|title| {
+                matches!(
+                    terms::entry_for(terms, title).and_then(|entry| field(entry, "texte")),
+                    Some(Value::Array(texts))
+                        if texts.iter().filter_map(Value::as_str).any(|text| text.to_lowercase() != lower && own_text(text))
+                )
+            })
+        })
+    };
+    frames
+        .keys()
+        .filter(|key| {
+            let key: &str = key;
+            let entry = notes.titles.get(key).or_else(|| notes.texts.get(key)).or_else(|| {
+                key.to_lowercase().contains("_desc").then(|| notes.stems.get(&form::stem(key))).flatten()
+            });
+            match entry {
+                Some(entry) => family_noted(entry),
+                None => described_elsewhere(key),
+            }
+        })
+        .map(|key| (*key).to_string())
+        .collect()
 }
 
 /// The names to form for the keys of `needs` ([`names`]) and the keys among our earlier additions that the game has a

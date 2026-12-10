@@ -129,6 +129,8 @@ pub struct Source {
     pub kind: SourceKind,
     /// The debug name of the contract, or the record name of the scenario.
     pub id: String,
+    /// [`crate::sources::entry_key`] of the contract entry, the key into [`Catalog::offered`]; empty for a scenario.
+    pub entry: String,
     /// The record path of the contract generator or scenario.
     pub record_path: String,
     /// The contract title, or the progression text of a scenario.
@@ -249,6 +251,31 @@ pub struct Catalog {
     /// Where every contract entry is offered, by [`crate::sources::entry_key`]; also the entries that give no
     /// blueprint.
     pub offered: HashMap<String, Offered>,
+    /// [`Catalog::offered`] of the places the entry is offered at itself (its localities and locations), without
+    /// those its location queries lead to.
+    pub offered_at: HashMap<String, Offered>,
+    /// Every released contract entry, with or without blueprints, in record order.
+    pub entries: Vec<ContractEntry>,
+}
+
+/// One released contract entry (a contract or a sub contract) as far as the list of the blueprints of a title needs
+/// it: the titles it is shown under, where it is offered and what its reward pools hold.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContractEntry {
+    /// [`crate::sources::entry_key`] of the entry, the key into [`Catalog::offered`].
+    pub key: String,
+    /// The title keys without `@` in lower case: the one it names and each the game shows in its place.
+    pub titles: Vec<String>,
+    /// The record GUIDs of the blueprints of its reward pools, also of pools awarded at another result than the
+    /// completion; empty for an entry that gives none.
+    pub blueprints: Vec<String>,
+    /// The star systems among the places the entry itself lists; empty for one that only searches places, whose
+    /// systems are those of [`Catalog::offered`].
+    pub systems: Vec<String>,
+    /// The record GUID of the reputation standing it asks for at least (`minStanding`); `None` where it names none.
+    pub standing: Option<String>,
+    /// The reputation amounts it gives on success, in stored order; they tell the difficulties of one standing apart.
+    pub gains: Vec<Option<i64>>,
 }
 
 /// Where a contract entry is offered: the star systems of its places (the localities and locations it is offered
@@ -327,7 +354,9 @@ pub(crate) fn read(forge: &DataForge<'_>, texts: &Localization, fixes: CatalogFi
     catalog.blueprints.sort_by_cached_key(|blueprint| blueprint.class_name.to_ascii_lowercase());
     catalog.shown_keys = sources::shown_keys(&mut trees, &inputs.generators, texts);
     catalog.reward_amounts = sources::reward_amounts(&mut trees, &inputs.generators);
-    catalog.offered = sources::offered(&mut trees, &inputs.stars, &inputs.star_map, facts, texts);
+    (catalog.offered, catalog.offered_at) =
+        sources::offered(&mut trees, &inputs.stars, &inputs.star_map, facts, texts);
+    catalog.entries = found.entries;
     catalog.failed = trees.into_failed();
     catalog.corrections = fixes.into_report();
     catalog
@@ -422,7 +451,7 @@ pub(crate) fn text_key(key: Option<&str>) -> Option<String> {
 
 /// The value after the first `<field>:` anywhere in `description`, up to the
 /// end of its line, trimmed; `None` when it is missing or empty.
-fn described(description: &str, field: &str) -> Option<String> {
+pub(crate) fn described(description: &str, field: &str) -> Option<String> {
     let at = description.find(&format!("{field}:"))? + field.len() + 1;
     let value = description[at..].lines().next().unwrap_or_default();
     Some(py_strip(value).to_string()).filter(|value| !value.is_empty())
@@ -442,7 +471,7 @@ fn grade_number(letter: String) -> Option<i64> {
 /// The value of the first line of `description` that starts with `Class:`
 /// after leading white space, trimmed; `None` without such a line or for an
 /// empty value.
-fn class_line(description: &str) -> Option<String> {
+pub(crate) fn class_line(description: &str) -> Option<String> {
     description
         .lines()
         .find_map(|line| line.trim_start().strip_prefix("Class:"))

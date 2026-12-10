@@ -141,7 +141,7 @@ pub fn game_version(paths: &Paths) -> String {
 /// update of VerseKit with a new layout, a patch while VerseKit was closed) is brought up to date as soon as the game
 /// is closed, without a page open. The notes are written for the build of [`game_version`].
 pub fn watch(net: Arc<dyn Net>) -> Watch {
-    let user_agent = versekit_core::basetool::config::user_agent(env!("CARGO_PKG_VERSION"));
+    let user_agent = versekit_core::basetool::config::user_agent(versekit_core::edition::VERSION);
     let recipes = Arc::new(versekit_core::recipe_file::Scmdb { user_agent });
     let catalog: CatalogBuild = Arc::new(|paths: &Paths| list::rebuild_now(paths).run().as_ref().map(built));
     let behind: CraftCheck = Arc::new(|paths: &Paths, build: &str| list::craft_data_behind(paths, build));

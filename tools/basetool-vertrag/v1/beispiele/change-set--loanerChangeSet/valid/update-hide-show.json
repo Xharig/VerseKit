@@ -1,0 +1,32 @@
+{
+  "ops": [
+    {
+      "opId": "move-in",
+      "op": "update",
+      "loanerId": "l-1",
+      "version": 2,
+      "location": {
+        "name": "Area18"
+      },
+      "fitted": true
+    },
+    {
+      "opId": "new-unit",
+      "op": "update",
+      "loanerId": "l-2",
+      "version": 0,
+      "orgUnit": "ou-squadron-1",
+      "orgUnitVersion": 1
+    },
+    {
+      "opId": "hide",
+      "op": "hide",
+      "loanerId": "l-3"
+    },
+    {
+      "opId": "show",
+      "op": "show",
+      "loanerId": "l-4"
+    }
+  ]
+}

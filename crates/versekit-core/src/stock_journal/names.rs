@@ -226,9 +226,25 @@ impl Items {
     }
 }
 
-/// The class of an item by its name: name in lower case → class, only where all sources together give that name
-/// exactly one class (classes are compared without case). `values` are class and name of the game values, `seen`
-/// class and GUID of what the journal met, named by `items`; the first spelling of a class counts.
+/// Names whose shop version the classes alone do not tell, or that no game file gives a class, as the Basetool
+/// knows them: name in lower case → class.
+const SHOP_CLASSES: [(&str, &str); 3] = [
+    ("exodus-10 laser beam", "HRST_LaserBeam_Bespoke"),
+    ("ppb-116", "Turret_PDC_BEHR_M"),
+    ("ppb-116 \"pepperbox\"", "Turret_PDC_BEHR_M"),
+];
+
+/// The class all others of one name are variants of (`X` beside `X_Turret` and `X_LowPoly`): the shop version.
+fn base_class(classes: &[String]) -> Option<&String> {
+    let shortest = classes.iter().min_by_key(|class| class.len())?;
+    let front = format!("{}_", shortest.to_lowercase());
+    classes.iter().all(|class| class == shortest || class.to_lowercase().starts_with(&front)).then_some(shortest)
+}
+
+/// The class of an item by its name: name in lower case → class (classes are compared without case). Where the
+/// sources give a name several classes, the one the others are variants of counts; without such a one the name gets
+/// none, unless [`SHOP_CLASSES`] names it. `values` are class and name of the game files, `seen` class and GUID of
+/// what the journal met, named by `items`; the first spelling of a class counts.
 pub fn classes_from(
     values: impl IntoIterator<Item = (String, String)>,
     seen: impl IntoIterator<Item = (String, String)>,
@@ -255,7 +271,31 @@ pub fn classes_from(
             add(name, &class);
         }
     }
-    found.into_iter().filter_map(|(name, mut classes)| (classes.len() == 1).then(|| (name, classes.remove(0)))).collect()
+    let mut table: HashMap<String, String> =
+        found.into_iter().filter_map(|(name, classes)| base_class(&classes).cloned().map(|c| (name, c))).collect();
+    table.extend(SHOP_CLASSES.map(|(name, class)| (name.to_string(), class.to_string())));
+    table
+}
+
+/// The reference of an item for a lookup: `scRecord` (the class) beside what `base` carries. `base` unchanged where
+/// the name has no class, or `base` asks for a material.
+pub fn item_reference(
+    paths: &Paths,
+    name: &str,
+    piece: bool,
+    base: Option<(&'static str, Value)>,
+) -> Option<(&'static str, Value)> {
+    let item = crate::basetool::orgstock::ITEM;
+    if !piece || base.as_ref().is_some_and(|(kind, _)| *kind != item) {
+        return base;
+    }
+    let Some(class) = classes_by_name(paths).get(&name.trim().to_lowercase()).cloned() else { return base };
+    let mut fields = match base {
+        Some((_, Value::Object(fields))) => fields,
+        _ => vec![("name".to_string(), Value::str(name.trim().chars().take(200).collect::<String>()))],
+    };
+    fields.insert(0, ("scRecord".to_string(), Value::str(class.chars().take(200).collect::<String>())));
+    Some((item, Value::Object(fields)))
 }
 
 type ClassStamp = Vec<(String, Option<(Option<std::time::SystemTime>, u64)>)>;
@@ -266,8 +306,14 @@ static CLASSES: std::sync::Mutex<Option<(ClassStamp, HashMap<String, String>)>> 
 /// [`classes_from`] out of the stored files: the game values, the journal and the names of the journal. Read again
 /// only when one of the files changed.
 pub fn classes_by_name(paths: &Paths) -> HashMap<String, String> {
-    let files =
-        [VALUES_FILE, crate::stock_journal::FILE, asop::NAMES_FILE, crate::shops::CATALOG_CACHE, COMMODITY_NAMES_FILE];
+    let files = [
+        VALUES_FILE,
+        crate::erkul_slots::GAME_PARTS_FILE,
+        crate::stock_journal::FILE,
+        asop::NAMES_FILE,
+        crate::shops::CATALOG_CACHE,
+        COMMODITY_NAMES_FILE,
+    ];
     let stamp: ClassStamp = files
         .iter()
         .map(|name| {
@@ -296,6 +342,16 @@ pub fn classes_by_name(paths: &Paths) -> HashMap<String, String> {
             },
             None => Vec::new(),
         };
+    // The parts of the game (`spiel-teile.json`) name classes the game values do not have.
+    let mut values = values;
+    if let Some(Value::Object(parts)) =
+        jsonio::read_json(&paths.app_file(crate::erkul_slots::GAME_PARTS_FILE)).ok().as_ref().and_then(|d| d.get("teile"))
+    {
+        values.extend(parts.iter().map(|(_, part)| {
+            let text = |key: &str| part.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+            (text("klasse"), text("name"))
+        }));
+    }
     let journal = crate::stock_journal::load(paths);
     let mut seen: Vec<(String, String)> = Vec::new();
     for session in crate::stock_journal::sessions(&journal) {
@@ -368,6 +424,7 @@ impl Places {
             },
             _ => Vec::new(),
         };
+        list = crate::places::joined(list, crate::places::game_in(&paths.app_file(crate::places::GAME_FILE)));
         if !list.is_empty() {
             for own in crate::places::own(paths) {
                 if !list.iter().any(|n| n.trim().eq_ignore_ascii_case(&own.name)) {

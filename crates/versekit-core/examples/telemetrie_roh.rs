@@ -21,8 +21,9 @@
 use std::net::TcpStream;
 use std::time::Duration;
 
+use versekit_core::paths::{Host, Paths};
 use versekit_core::telemetry::wire::{self, Raw};
-use versekit_core::telemetry::{ADDRESS, PORT, http2};
+use versekit_core::telemetry::{ADDRESS, PORT, http2, passphrase};
 
 fn print(fields: &[(u32, Raw<'_>)], depth: usize) {
     for (number, raw) in fields {
@@ -55,6 +56,7 @@ fn main() {
     let _ = http2::call(
         &mut link,
         &format!("127.0.0.1:{PORT}"),
+        passphrase::read(&Paths::new(Host::current()), None).as_ref(),
         &mut |message| {
             let Some(mut fields) = wire::fields(message) else { return true };
             for number in &path {

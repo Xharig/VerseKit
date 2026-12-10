@@ -115,8 +115,8 @@ fn count_log(path: &str, gegenprobe: bool) -> Result<(Value, BTreeSet<u64>, Vec<
     let purchases: Vec<_> = events
         .iter()
         .filter_map(|e| match e {
-            Event::Purchase(p) => Some(p),
-            Event::Sale(_) | Event::Movement(_) | Event::Transfer(_) | Event::Fill(_) => None,
+            Event::Purchase(p) if !p.goods() => Some(p),
+            Event::Purchase(_) | Event::Sale(_) | Event::Movement(_) | Event::Transfer(_) | Event::Fill(_) => None,
         })
         .collect();
     let moves: Vec<&Movement> = events

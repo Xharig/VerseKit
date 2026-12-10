@@ -63,6 +63,8 @@ fn booking(time: i64, kind: Booking, amount: f64) -> Entry {
         place: None,
         requested: false,
         approx: false,
+        real: false,
+        expected: None,
     }
 }
 

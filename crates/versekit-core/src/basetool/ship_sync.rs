@@ -39,6 +39,8 @@
 //!    ship maps to a game name. `fitted` is the tick "ready for use"; left out,
 //!    the server keeps its value.
 //! 3. **Never purchase data.** Price, bought, package, warbond stay here.
+//!    `origin: PLEDGE` goes only for a flyable ship from the RSI pledges: on creating, and on a ship over there
+//!    that still reads `UNKNOWN`.
 //! 4. **Removing needs approval.** A ship missing here (say a melted pledge)
 //!    is shown to the player.
 //! 5. **What was removed elsewhere does not come back silently**, only with
@@ -153,7 +155,10 @@ pub struct LocalShip {
     pub name: String,
     /// Where the entry came from (`herkunft`), if it says.
     pub origin: Option<String>,
-    /// The reference of the ship type: `name`, and `scRecord` when known.
+    /// Goes out as `origin: PLEDGE`: from the RSI pledges and not known as a concept ship.
+    pub pledged: bool,
+    /// The reference of the ship type until its `bt` is known: the full `name` ([`full_type_name`]), and
+    /// `scRecord` when known.
     pub reference: Map,
     pub insurance: Value,
     /// The own name in the Fleet Manager; `None` when the ship maps to no game
@@ -164,6 +169,33 @@ pub struct LocalShip {
     pub fitted: Option<bool>,
     /// `None` = never chosen, `""` = expressly no unit.
     pub unit: Option<String>,
+}
+
+/// Makers whose word in front of a ship type of the Basetool is not the first word of their name:
+/// (how the maker is written, without marks; the word). The words are those of the game data (`RSI Polaris`,
+/// `C.O. Nomad`) and of the contract (`MISC Hull D`).
+const MAKER_WORDS: [(&str, &str); 4] = [
+    ("robertsspaceindustries", "RSI"),
+    ("musashi", "MISC"),
+    ("consolidatedoutland", "C.O."),
+    ("cnou", "C.O."),
+];
+
+/// Letters and digits only, lower case.
+fn bare(word: &str) -> String {
+    word.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// The name of a ship type as the Basetool writes it: the maker's word before the name (`Anvil Carrack`). A name
+/// that already begins with it stays, and so does one of an entry without a maker.
+pub fn full_type_name(name: &str, maker: &str) -> String {
+    let plain = bare(maker);
+    let word = match MAKER_WORDS.iter().find(|(start, _)| plain.starts_with(start)) {
+        Some((_, word)) => word,
+        None => maker.split_whitespace().next().unwrap_or_default(),
+    };
+    let first = bare(name.split_whitespace().next().unwrap_or_default());
+    if word.is_empty() || first == bare(word) { name.to_string() } else { format!("{word} {name}") }
 }
 
 /// The ships of the hangar by identifier.
@@ -179,7 +211,8 @@ pub fn local_ships(entries: &[&Map], own_names: &BTreeMap<String, (String, Strin
         if name.is_empty() || origin == Some(hangar::CATALOG) {
             continue;
         }
-        let mut reference: Map = vec![("name".to_string(), Value::str(head(&name, REF_LENGTH)))];
+        let asked = full_type_name(&name, py_strip(text(entry, "hersteller")));
+        let mut reference: Map = vec![("name".to_string(), Value::str(head(&asked, REF_LENGTH)))];
         if truthy(get(entry, "kurz")) {
             reference.push(("scRecord".to_string(), Value::str(head(text(entry, "kurz"), REF_LENGTH))));
         }
@@ -191,6 +224,7 @@ pub fn local_ships(entries: &[&Map], own_names: &BTreeMap<String, (String, Strin
             LocalShip {
                 name,
                 origin: origin.map(str::to_string),
+                pledged: hangar::from_pledges(entry),
                 reference,
                 insurance: insurance(entry),
                 own_name: own.map(|(_, own)| head(own, OWN_NAME_LENGTH)),
@@ -351,6 +385,20 @@ const FIELD_INSURANCE: &str = "insurance";
 const FIELD_NAME: &str = "name";
 const FIELD_FITTED: &str = "fitted";
 const FIELD_UNIT: &str = "orgUnit";
+const FIELD_ORIGIN: &str = "origin";
+const ORIGIN_PLEDGE: &str = "PLEDGE";
+
+/// Whether the type of a ship over there cannot be flown yet (`typeStatus`). A value not known here counts as
+/// a concept ship, as the contract asks; `NOT_IN_GAME` is none, and no status says nothing.
+pub fn concept_type(ship: &Value) -> bool {
+    matches!(ship.get("typeStatus"), Some(Value::Str(s)) if s != "FLIGHT_READY" && s != "NOT_IN_GAME")
+}
+
+/// Whether the origin of a ship over there is to be said: only while the Basetool does not know it, so a choice of
+/// the member is never overwritten.
+fn says_pledge(mine: &LocalShip, ship: &Value) -> bool {
+    mine.pledged && !concept_type(ship) && ship.get("origin").and_then(Value::as_str) == Some("UNKNOWN")
+}
 
 /// Per field, whether it goes out or comes in: `(push, pull)`.
 fn sides(
@@ -381,8 +429,12 @@ fn sides(
         let before = state.baseline_name.get(ext).map(|b| head(b, MAX_LENGTH));
         put(FIELD_NAME, name_side(&head(own, MAX_LENGTH), &theirs, before.as_deref()));
     }
-    put(FIELD_FITTED, fitted_side(mine.fitted, truthy(ship.get("fitted")), known(state.baseline_fitted.get(ext))));
+    // A ship of a concept type is never fitted over there: the tick neither goes out nor comes in.
+    if !concept_type(ship) {
+        put(FIELD_FITTED, fitted_side(mine.fitted, truthy(ship.get("fitted")), known(state.baseline_fitted.get(ext))));
+    }
     put(FIELD_UNIT, unit_side(mine.unit.as_deref(), &server_unit(ship), known(state.baseline_unit.get(ext))));
+    put(FIELD_ORIGIN, says_pledge(mine, ship).then_some(Side::Push));
     (push, pull)
 }
 
@@ -616,12 +668,16 @@ pub fn change_sets(
 ) -> Vec<(Value, Vec<String>)> {
     let mut ops: Vec<Map> = Vec::new();
     let mut keys: Vec<String> = Vec::new();
+    // A known `bt` goes alone: it is the type, a name beside it could only say something else.
     let ship_type = |ext: &str| -> Value {
-        let mut reference = local[ext].reference.clone();
-        if let Some(bt) = resolved.get(ext).filter(|bt| !bt.is_empty()) {
-            map_set(&mut reference, "bt", Value::str(bt.as_str()));
+        match resolved.get(ext).filter(|bt| !bt.is_empty()) {
+            Some(bt) => Value::Object(vec![("bt".to_string(), Value::str(bt.as_str()))]),
+            None => Value::Object(local[ext].reference.clone()),
         }
-        Value::Object(reference)
+    };
+    let type_there = |ship: &Value| match ship.get("shipType").and_then(|t| t.get("bt")).filter(|bt| truthy(Some(bt))) {
+        Some(bt) => Value::Object(vec![("bt".to_string(), bt.clone())]),
+        None => kept_entries(ship.get("shipType"), &["name"]),
     };
     let text_field = |key: &str, value: &str| (key.to_string(), Value::str(value));
 
@@ -651,6 +707,9 @@ pub fn change_sets(
         {
             op.push(("orgUnit".to_string(), if unit.is_empty() { Value::Null } else { Value::str(unit) }));
         }
+        if mine.pledged {
+            op.push(text_field("origin", ORIGIN_PLEDGE));
+        }
         if plan.override_.contains(ext) {
             op.push(("override".to_string(), Value::Bool(true)));
         }
@@ -679,7 +738,7 @@ pub fn change_sets(
             text_field("externalId", ext),
             text_field("shipId", ship_id),
             ("version".to_string(), counter(ship, "version")),
-            ("shipType".to_string(), kept_entries(ship.get("shipType"), &["bt", "name"])),
+            ("shipType".to_string(), type_there(ship)),
             ("insurance".to_string(), insurance),
         ];
         let name = if fields.contains(FIELD_NAME) {
@@ -699,6 +758,9 @@ pub fn change_sets(
             let unit = mine.unit.as_deref().filter(|u| !u.is_empty());
             op.push(("orgUnit".to_string(), unit.map_or(Value::Null, Value::str)));
             op.push(("orgUnitVersion".to_string(), counter(ship, "orgUnitVersion")));
+        }
+        if says_pledge(mine, ship) {
+            op.push(text_field("origin", ORIGIN_PLEDGE));
         }
         if truthy(ship.get("location")) {
             op.push(("location".to_string(), kept_entries(ship.get("location"), &["name", "uex"])));
@@ -749,6 +811,25 @@ mod tests {
         let id = external_id(&entry(r#"{"hersteller": "Aegis Dynamics", "name": "Avenger Titan"}"#));
         assert_eq!(id, "vk-6d408fe079641bdc20845993");
         assert_eq!(external_id(&entry("{}")), "vk-3eb416223e9e69e6bb8ee197");
+    }
+
+    #[test]
+    fn the_makers_word_stands_before_the_name_once() {
+        for (name, maker, full) in [
+            ("Carrack", "Anvil Aerospace", "Anvil Carrack"),
+            ("Cutlass Black", "Drake", "Drake Cutlass Black"),
+            ("Hull D", "MISC", "MISC Hull D"),
+            ("Starlancer TAC", "Musashi Industrial & Starflight Concern", "MISC Starlancer TAC"),
+            ("Polaris", "Roberts Space Industries", "RSI Polaris"),
+            ("RSI Polaris", "Roberts Space Industries", "RSI Polaris"),
+            ("Nomad", "Consolidated Outland", "C.O. Nomad"),
+            ("C.O. Nomad", "CNOU", "C.O. Nomad"),
+            ("MOTH", "ARGO Astronautics", "ARGO MOTH"),
+            ("anvil carrack", "Anvil Aerospace", "anvil carrack"),
+            ("Carrack", "", "Carrack"),
+        ] {
+            assert_eq!(full_type_name(name, maker), full, "{name} / {maker}");
+        }
     }
 
     #[test]

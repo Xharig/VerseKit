@@ -145,6 +145,8 @@ pub struct Ship {
     pub name: String,
     pub version: i64,
     pub unit: Option<String>,
+    /// `PLEDGE`, `IN_GAME` or `UNKNOWN`.
+    pub origin: String,
 }
 
 /// A refinery order over there.
@@ -199,6 +201,11 @@ struct World {
     ship_log: Vec<Log>,
     ship_elsewhere: Vec<String>,
     ship_types: Vec<(String, String)>,
+    /// Concept types (`bt`) and whether a member may hold a ship of them.
+    concepts: Vec<(String, bool)>,
+    loaners: Vec<(String, Value)>,
+    loaner_log: Vec<Log>,
+    job_orders: Vec<(String, Value)>,
     units: Vec<(String, String)>,
     next: u64,
     /// Method and path with query of every request.
@@ -207,6 +214,8 @@ struct World {
     bodies: Vec<(String, Value)>,
     faults: Vec<Fault>,
     hold: Vec<String>,
+    /// The stock change sets held, until the member confirms them.
+    held_stock: Vec<Value>,
     expire_cursor: bool,
     account: String,
     /// No `installationId` in the service document.
@@ -244,6 +253,11 @@ struct World {
     retired: Vec<String>,
     /// Wiki ids (`scGuid`, lower case) → `bt`.
     guids: Vec<(String, String)>,
+    /// Blueprints moved onto the GUID of their product: old name key → GUID. The old key still resolves to the
+    /// GUID, in a reference and in a change set.
+    moved_bps: Vec<(String, String)>,
+    /// `catalog/resolve` still answers the old name key of a moved blueprint (the catalogue lags behind the feed).
+    resolve_old_keys: bool,
 }
 
 /// The Kartellbank over there.
@@ -314,16 +328,27 @@ impl ExchangeDouble {
                 ships: Vec::new(),
                 ship_log: Vec::new(),
                 ship_elsewhere: Vec::new(),
-                ship_types: [("bt-ship-avenger", "Avenger Titan"), ("bt-ship-cutlass", "Cutlass Black")]
+                // The name a ship over there shows comes first; the one with the maker's word is what is asked for.
+                ship_types: [
+                    ("bt-ship-avenger", "Avenger Titan"),
+                    ("bt-ship-cutlass", "Cutlass Black"),
+                    ("bt-ship-avenger", "Aegis Avenger Titan"),
+                    ("bt-ship-cutlass", "Drake Cutlass Black"),
+                ]
                     .iter()
                     .map(|(b, n)| ((*b).into(), (*n).into()))
                     .collect(),
+                concepts: Vec::new(),
+                loaners: Vec::new(),
+                loaner_log: Vec::new(),
+                job_orders: Vec::new(),
                 units: Vec::new(),
                 next: 100,
                 seen: Vec::new(),
                 bodies: Vec::new(),
                 faults: Vec::new(),
                 hold: Vec::new(),
+                held_stock: Vec::new(),
                 expire_cursor: false,
                 account: "match".into(),
                 no_installation: false,
@@ -344,6 +369,8 @@ impl ExchangeDouble {
                 old_names: Vec::new(),
                 retired: Vec::new(),
                 guids: Vec::new(),
+                moved_bps: Vec::new(),
+                resolve_old_keys: false,
             }),
         }
     }
@@ -560,6 +587,14 @@ impl ExchangeDouble {
         self.world().hold.push(route.into());
     }
 
+    /// The member confirms the held stock change sets in the browser: they go through now.
+    pub fn confirm_held(&self) {
+        let mut world = self.world();
+        for body in std::mem::take(&mut world.held_stock) {
+            world.change_stock(&body);
+        }
+    }
+
     /// The next feed request with a cursor finds the cursor expired.
     pub fn expire_cursor(&self) {
         self.world().expire_cursor = true;
@@ -611,6 +646,50 @@ impl ExchangeDouble {
             world.bp_log.push(Log { revision, key: bt.clone(), gone_by: Some(OTHER_INSTALLATION.into()) });
             world.removed_elsewhere.push(bt);
         }
+    }
+
+    /// A blueprint of the catalogue under `name` and a second name `other` it also resolves; its `bt` is made from
+    /// `name`. The member does not have it.
+    pub fn name_blueprint(&self, name: &str, other: &str) {
+        let mut world = self.world();
+        let bt = format!("bt-{}", lower(name).replace(' ', "-"));
+        if !world.catalog_bps.iter().any(|(b, _)| *b == bt) {
+            world.catalog_bps.push((bt.clone(), name.to_string()));
+        }
+        world.catalog_bps.push((bt, other.to_string()));
+    }
+
+    /// The Basetool moves the blueprint `name` onto the GUID of its product: the catalogue and the member's entry
+    /// take the GUID as key, the feed sends a deletion mark without an installation for the old key and the entry
+    /// under the GUID. The old key still resolves to the GUID.
+    pub fn move_blueprint_to_guid(&self, name: &str, guid: &str) {
+        let mut world = self.world();
+        let old = format!("bt-{}", lower(name).replace(' ', "-"));
+        for entry in &mut world.catalog_bps {
+            if entry.0 == old {
+                entry.0 = guid.to_string();
+            }
+        }
+        world.moved_bps.push((old.clone(), guid.to_string()));
+        if let Some(at) = world.bps.iter().position(|b| b.bt == old) {
+            world.bps[at].bt = guid.to_string();
+            let revision = world.bump();
+            world.bp_log.push(Log { revision, key: old, gone_by: None });
+            let revision = world.bump();
+            world.bp_log.push(Log { revision, key: guid.to_string(), gone_by: None });
+        }
+    }
+
+    /// `catalog/resolve` answers the old name key of a moved blueprint (`true`) or its GUID (`false`, the default).
+    pub fn resolve_old_keys(&self, on: bool) {
+        self.world().resolve_old_keys = on;
+    }
+
+    /// The keys of the blueprints over there, sorted.
+    pub fn blueprint_keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.world().bps.iter().map(|b| b.bt.clone()).collect();
+        keys.sort();
+        keys
     }
 
     /// The names of the blueprints over there, sorted.
@@ -790,9 +869,43 @@ impl ExchangeDouble {
         }
     }
 
+    /// A concept ship type over there; `holdable: false` is a hidden one.
+    pub fn add_concept_type(&self, name: &str, holdable: bool) {
+        let mut world = self.world();
+        let bt = format!("bt-ship-{}", lower(name).replace(' ', "-"));
+        world.ship_types.push((bt.clone(), name.into()));
+        world.concepts.push((bt, holdable));
+    }
+
+    /// A job order the member relates to, as the snapshot answers it.
+    pub fn add_job_order(&self, id: &str, order: Value) {
+        self.world().job_orders.push((id.into(), order));
+    }
+
+    /// A loaner the member holds, as the loaner feed answers it.
+    pub fn add_loaner(&self, id: &str, loaner: Value) {
+        let mut world = self.world();
+        world.loaners.push((id.into(), loaner));
+        let revision = world.bump();
+        world.loaner_log.push(Log { revision, key: id.into(), gone_by: None });
+    }
+
+    /// The member no longer holds the loaner.
+    pub fn end_loaner(&self, id: &str) {
+        let mut world = self.world();
+        world.loaners.retain(|(l, _)| l != id);
+        let revision = world.bump();
+        world.loaner_log.push(Log { revision, key: id.into(), gone_by: None });
+    }
+
     /// A second name over there for a ship type it knows, as a variant it does not tell apart.
     pub fn add_ship_type_name(&self, type_bt: &str, name: &str) {
         self.world().ship_types.push((type_bt.into(), name.into()));
+    }
+
+    /// The class of a ship type: `catalog/resolve` finds the type by `scRecord` before the name.
+    pub fn add_ship_record(&self, type_bt: &str, record: &str) {
+        self.world().records.push((record.to_lowercase(), type_bt.into()));
     }
 
     /// A ship over there.
@@ -819,10 +932,22 @@ impl ExchangeDouble {
             name: name.into(),
             version: 1,
             unit: None,
+            origin: "UNKNOWN".into(),
         });
         let revision = world.bump();
         world.ship_log.push(Log { revision, key: id.clone(), gone_by: None });
         id
+    }
+
+    /// The member picks the origin of a ship in the browser.
+    pub fn set_origin(&self, id: &str, origin: &str) {
+        let mut world = self.world();
+        if let Some(at) = world.ships.iter().position(|s| s.id == id) {
+            world.ships[at].origin = origin.into();
+            world.ships[at].version += 1;
+            let revision = world.bump();
+            world.ship_log.push(Log { revision, key: id.into(), gone_by: None });
+        }
     }
 
     /// The member changes the insurance of a ship in the browser.
@@ -970,9 +1095,13 @@ impl ExchangeDouble {
                     .bps
                     .iter()
                     .map(|b| {
+                        let mut reference = vec![("name", Value::str(&b.name)), ("bt", Value::str(&b.bt))];
+                        if world.moved_bps.iter().any(|(_, guid)| *guid == b.bt) {
+                            reference.push(("guid", Value::str(&b.bt)));
+                        }
                         let mut pairs = vec![
                             ("key", Value::str(&b.bt)),
-                            ("ref", object(vec![("name", Value::str(&b.name)), ("bt", Value::str(&b.bt))])),
+                            ("ref", object(reference)),
                             ("isDefault", Value::Bool(b.default)),
                         ];
                         if let Some(at) = &b.acquired {
@@ -992,10 +1121,50 @@ impl ExchangeDouble {
                 feed(&arg("cursor"), &items, &log, revision, expire)
             }
             ("GET", "/me/ships") => {
-                let items: Vec<(String, Value)> = world.ships.iter().map(|s| (s.id.clone(), s.json())).collect();
+                let items: Vec<(String, Value)> = world
+                    .ships
+                    .iter()
+                    .map(|s| {
+                        let mut ship = s.json();
+                        if let Value::Object(pairs) = &mut ship
+                            && world.concepts.iter().any(|(bt, _)| *bt == s.type_bt)
+                        {
+                            pairs.push(("typeStatus".into(), Value::str("CONCEPT_SHIP")));
+                        }
+                        (s.id.clone(), ship)
+                    })
+                    .collect();
                 let (log, revision, expire) =
                     (world.ship_log.clone(), world.revision, std::mem::take(&mut world.expire_cursor));
                 feed(&arg("cursor"), &items, &log, revision, expire)
+            }
+            ("GET", "/me/loaners") => {
+                let (log, revision) = (world.loaner_log.clone(), world.revision);
+                feed(&arg("cursor"), &world.loaners.clone(), &log, revision, false)
+            }
+            ("GET", "/job-orders") => feed(&arg("cursor"), &world.job_orders.clone(), &[], world.revision, false),
+            ("GET", "/loaner-matrix") => {
+                let named = |bt: &str| {
+                    let name = match bt {
+                        "bt-concept" => "Hull D",
+                        "bt-hauler" => "Carrack",
+                        _ => "Ursa",
+                    };
+                    object(vec![("bt", Value::str(bt)), ("name", Value::str(name))])
+                };
+                let entry = |bt: &str, loaner: &str| {
+                    object(vec![("shipType", named(bt)), ("loaners", Value::Array(vec![named(loaner)]))])
+                };
+                answer(
+                    200,
+                    object(vec![
+                        ("items", Value::Array(vec![entry("bt-concept", "bt-loaner")])),
+                        (
+                            "possibleLoaners",
+                            Value::Array(vec![entry("bt-concept", "bt-loaner"), entry("bt-hauler", "bt-loaner")]),
+                        ),
+                    ]),
+                )
             }
             (_, bank) if bank.starts_with("/bank/") => {
                 if !world.bank.on {
@@ -1012,6 +1181,9 @@ impl ExchangeDouble {
                 world.bodies.push((changes.to_string(), body.clone()));
                 if let Some(at) = world.hold.iter().position(|r| r == changes) {
                     world.hold.remove(at);
+                    if changes == "/me/stock/changes" {
+                        world.held_stock.push(body.clone());
+                    }
                     return answer(
                         409,
                         object(vec![
@@ -1029,6 +1201,7 @@ impl ExchangeDouble {
                         world.change_stock(body)
                     }
                     "/me/ships/changes" => world.change_ships(body),
+                    "/me/loaners/changes" => results(ops_of(body).len() as i64, 0, Vec::new(), world.revision),
                     "/me/refinery-orders/changes" => world.change_refinery(body),
                     _ => problem(404, "NOT_FOUND"),
                 }
@@ -1111,6 +1284,7 @@ impl Ship {
             ("insurance", self.insurance.clone()),
             ("fitted", Value::Bool(self.fitted)),
             ("name", Value::str(&self.name)),
+            ("origin", Value::str(&self.origin)),
         ];
         if let Some(external) = &self.external {
             pairs.push(("externalId", Value::str(external)));
@@ -1434,21 +1608,28 @@ impl World {
             .enumerate()
             .map(|(index, reference)| {
                 let record = lower(&text_of(reference.get("scRecord")));
-                let by_record = self.records.iter().find(|(r, _)| kind == "ITEM" && *r == record).map(|(_, b)| b.as_str());
+                let by_record = self.records.iter().find(|(r, _)| (kind == "ITEM" || kind == "SHIP_TYPE") && *r == record).map(|(_, b)| b.as_str());
                 let guid = lower(&text_of(reference.get("scGuid")));
                 let by_guid = self.guids.iter().find(|(g, _)| !guid.is_empty() && *g == guid).map(|(_, b)| b.as_str());
                 // An old id of a folded entry: a ship type always resolves to the new one, a material only from
                 // the release after the merge on.
-                let by_bt = reference.get("bt").and_then(Value::as_str).map(|bt| {
+                let product = reference.get("guid").and_then(Value::as_str).filter(|_| kind == "BLUEPRINT");
+                let by_bt = product.or_else(|| reference.get("bt").and_then(Value::as_str)).map(|bt| {
                     match self.merged.iter().find(|(old, _)| old == bt) {
                         Some((_, new)) if kind == "SHIP_TYPE" || self.resolve_merged => new.as_str(),
-                        _ => bt,
+                        _ => self.moved_bps.iter().find(|(old, _)| old == bt).map_or(bt, |(_, guid)| guid.as_str()),
                     }
                 });
                 let by_bt = by_bt.or(by_guid).or(by_record);
                 let name = lower(&text_of(reference.get("name")));
-                let hits: Vec<&(String, String)> =
+                let mut hits: Vec<&(String, String)> =
                     catalog.iter().filter(|(bt, n)| by_bt.map_or(lower(n) == name, |wanted| wanted == bt)).collect();
+                // A ship type stands here once per name: found by its key it is one entry, under the name asked
+                // for where it has it.
+                if kind == "SHIP_TYPE" && by_bt.is_some() && !hits.is_empty() {
+                    let at = hits.iter().position(|(_, n)| lower(n) == name).unwrap_or(0);
+                    hits = vec![hits[at]];
+                }
                 let mut pairs = vec![("index", Value::int(index as i64))];
                 if by_bt.is_none() && self.old_names.contains(&name) {
                     // The name of a folded material is no alias.
@@ -1456,10 +1637,20 @@ impl World {
                     return object(pairs);
                 }
                 match hits.as_slice() {
-                    [(bt, n)] => pairs.extend([
-                        ("status", Value::str("resolved")),
-                        ("ref", object(vec![("bt", Value::str(bt)), ("name", Value::str(n))])),
-                    ]),
+                    [(bt, n)] => {
+                        let old = self.moved_bps.iter().find(|(_, guid)| guid == bt).map(|(old, _)| old);
+                        let mut found = match old {
+                            Some(old) if self.resolve_old_keys => vec![("bt", Value::str(old))],
+                            Some(_) => vec![("guid", Value::str(bt)), ("bt", Value::str(bt))],
+                            None => vec![("bt", Value::str(bt))],
+                        };
+                        found.push(("name", Value::str(n)));
+                        if let Some((_, holdable)) = self.concepts.iter().find(|(c, _)| c == bt) {
+                            found.push(("holdable", Value::Bool(*holdable)));
+                            found.push(("typeStatus", Value::str("CONCEPT_SHIP")));
+                        }
+                        pairs.extend([("status", Value::str("resolved")), ("ref", object(found))]);
+                    }
                     [] => pairs.push(("status", Value::str("unmatched"))),
                     _ => pairs.push(("status", Value::str("ambiguous"))),
                 }
@@ -1475,7 +1666,12 @@ impl World {
         for (index, op) in ops_of(body).iter().enumerate() {
             match text_of(op.get("op")).as_str() {
                 "add" => {
-                    let bt = text_of(op.get("ref").and_then(|r| r.get("bt")));
+                    // `guid` wins over `bt`; an old name key of a moved blueprint still finds its GUID.
+                    let reference = op.get("ref");
+                    let guid = text_of(reference.and_then(|r| r.get("guid")));
+                    let named = text_of(reference.and_then(|r| r.get("bt")));
+                    let bt = if guid.is_empty() { named } else { guid };
+                    let bt = self.moved_bps.iter().find(|(old, _)| *old == bt).map_or(bt, |(_, guid)| guid.clone());
                     if !self.catalog_bps.iter().any(|(b, _)| *b == bt) {
                         report.push(failure(index, "unmatched", "UNMATCHED"));
                     } else if self.bps.iter().any(|b| b.bt == bt) {
@@ -1758,6 +1954,7 @@ impl World {
                             name: text_of(op.get("name")),
                             version: 1,
                             unit: op.get("orgUnit").and_then(Value::as_str).map(str::to_string),
+                            origin: op.get("origin").and_then(Value::as_str).unwrap_or("UNKNOWN").to_string(),
                         });
                         self.ship_elsewhere.retain(|e| *e != external);
                         let revision = self.bump();
@@ -1789,6 +1986,9 @@ impl World {
                                 }
                                 if let Some(unit) = op.get("orgUnit") {
                                     ship.unit = unit.as_str().map(str::to_string);
+                                }
+                                if let Some(origin) = op.get("origin").and_then(Value::as_str) {
+                                    ship.origin = origin.into();
                                 }
                                 ship.version += 1;
                                 let revision = self.bump();

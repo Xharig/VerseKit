@@ -123,6 +123,34 @@ fn an_older_and_a_newer_format_keep_every_session_with_fields_this_version_does_
     }
 }
 
+/// The update from format 6: a log already read is read once more without a click and gets the counts of breath and
+/// collisions; the session of a log that is gone stays as it was.
+#[test]
+fn a_statistics_file_of_format_6_reads_its_logs_again_and_keeps_the_sessions_of_gone_logs() {
+    let dir = Dir::new("format6");
+    let paths = paths_in(&dir);
+    let log = format!("{}/Game.log", dir.path().to_str().expect("path").replace('\\', "/"));
+    let text = "<2026-10-01T10:00:00.000Z> Start OnClientSpawned\n\
+        <2026-10-01T10:05:00.000Z> [Notice] <[STAMINA] Player started suffocating> Player[Pilot] Details:\n\
+        <2026-10-01T10:30:00.000Z> <SystemQuit>\n";
+    std::fs::write(&log, text).expect("log");
+    let gone = r#""1700000000": {"von": 1700000000, "bis": 1700003600, "auftraege": 4}"#;
+    let file = paths.app_file(play_stats::FILE);
+    std::fs::write(
+        &file,
+        format!(r#"{{"format": 6, "sitzungen": {{{gone}}}, "gelesen": {{"Game.log": {}}}}}"#, text.len()),
+    )
+    .expect("file");
+    let kept = sessions_text(&read(&file));
+    let src = LogSource::new(&paths, LogSource::sources_of(&paths));
+    assert_eq!(play_stats::catch_up(&src, std::slice::from_ref(&log), &|| 0.0), 1, "the log is read again");
+    let after = read(&file);
+    assert_eq!(number(&after, "format"), Some(7.0));
+    let all = sessions_text(&after);
+    assert!(all.contains(kept.trim_matches(['{', '}'])), "the session of the gone log stays: {all}");
+    assert!(all.contains("\"erstickt\": 1"), "{all}");
+}
+
 /// How long reading every log anew takes: `VERSEKIT_FORMATPROBE_LOGS` names a folder of logs, which are only read;
 /// what is written goes to a folder of its own.
 #[test]

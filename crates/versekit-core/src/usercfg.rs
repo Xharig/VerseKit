@@ -45,6 +45,19 @@ pub const BACKUP: &str = "user.cfg.versekit-vorher";
 /// The lines VerseKit manages itself.
 pub const MANAGED: [&str; 2] = ["g_language", "g_languageAudio"];
 
+/// Commands that hold a secret: not among the lines of the player, kept where they stand when those are saved.
+const SECRET: [&str; 1] = [crate::telemetry::passphrase::CVAR];
+
+fn secret(line: &str) -> bool {
+    SECRET.iter().any(|name| key(line.trim_start_matches('\u{feff}')).eq_ignore_ascii_case(name))
+}
+
+/// The text with the value of every secret command hidden, to be shown.
+pub fn masked(text: &str) -> String {
+    let hidden = |line: &str| if secret(line) { format!("{} = ••••", key(line)) } else { line.to_string() };
+    py_splitlines(text).into_iter().map(hidden).collect::<Vec<_>>().join("\n")
+}
+
 /// `key = value`; dots and underscores in the key are usual (`pl_pit.forceSoftwareCursor`).
 fn line_pattern() -> &'static Regex {
     static LINE: OnceLock<Regex> = OnceLock::new();
@@ -98,7 +111,7 @@ pub fn key(line: &str) -> &str {
 pub fn own_lines(text: &str) -> Vec<String> {
     py_splitlines(text)
         .into_iter()
-        .filter(|line| !py_strip(line).is_empty() && !MANAGED.contains(&key(line)))
+        .filter(|line| !py_strip(line).is_empty() && !MANAGED.contains(&key(line)) && !secret(line))
         .map(|line| py_rstrip(line).to_string())
         .collect()
 }
@@ -147,7 +160,12 @@ pub fn own_text(old: &str, lines: &[String]) -> Result<String, Vec<(usize, Strin
     if !bad.is_empty() {
         return Err(bad);
     }
-    let managed = py_splitlines(old).into_iter().filter(|line| MANAGED.contains(&key(line))).map(py_rstrip);
+    // A secret the new lines name themselves takes the place of the old one.
+    let named = |line: &str| lines.iter().any(|new| key(new).eq_ignore_ascii_case(key(line)));
+    let managed = py_splitlines(old)
+        .into_iter()
+        .filter(|line| MANAGED.contains(&key(line)) || (secret(line) && !named(line)))
+        .map(py_rstrip);
     let mut fresh: Vec<String> = lines
         .iter()
         .filter(|line| !py_strip(line).is_empty() && !MANAGED.contains(&key(line)))
@@ -231,6 +249,27 @@ pub fn write_own(paths: &Paths, folder: &str, lines: &[String]) -> Result<bool, 
         return Ok(false);
     }
     write_text(paths, folder, &path, old.as_deref(), &text)
+}
+
+/// Takes the lines out for which `gone` holds (a line with its end); every other byte stays, a copy is made as for
+/// every game file. Gives whether it was written.
+///
+/// # Errors
+///
+/// The file cannot be read, or the copy or the writing failed.
+pub fn remove_lines(paths: &Paths, folder: &str, gone: &dyn Fn(&[u8]) -> bool) -> std::io::Result<bool> {
+    let _one_writer = crate::injection::game_file_lock();
+    let path = Path::new(folder).join(FILE).to_string_lossy().into_owned();
+    let old = std::fs::read(&path)?;
+    let new: Vec<u8> = old.split_inclusive(|byte| *byte == b'\n').filter(|line| !gone(line)).flatten().copied().collect();
+    if new == old {
+        return Ok(false);
+    }
+    let backup = Path::new(folder).join(BACKUP);
+    if !backup.exists() {
+        keep_once(&path, &backup.to_string_lossy())?;
+    }
+    crate::translation::replace_game_file(paths, &path, &new, game_files::KEPT).map(|_| true)
 }
 
 /// The shared end of [`set_values`] and [`write_own`]: the finished `text` against the `old` content.

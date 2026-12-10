@@ -7,7 +7,7 @@ der Selbsttest ohne Netz prüfen kann, ob VerseKit genau dieses Format schreibt.
 | | |
 |---|---|
 | Quelle | [github.com/krt-profit/basetool](https://github.com/krt-profit/basetool) |
-| Stand | Commit `57184c01bbc1482a8a0a798ba4511799bfceb8b5` (23.11.2026): alle Schemas, alle Beispiele und `fehlercodes.md` — samt Bank, Raffinerie-Aufträgen und der Auswahl der Auftragsziele (`store-choice-job-orders`) |
+| Stand | Tag `v1.27.10`, Commit `268d274dd1d2a72ae80154d0e59e5b6757a07f9f` (06.12.2026; Inhalt wie v1.27.9): alle Schemas, alle Beispiele und `fehlercodes.md` |
 | Lizenz | GPL-3.0 — wie VerseKit |
 | Urheber | greluc (KRT) und die Mitwirkenden am Basetool |
 
@@ -24,4 +24,4 @@ Ein Ordner `<format>--<teil>` in `beispiele/` meint den Teil
 neu übernommen und der Commit oben nachgetragen. Innerhalb von v1 darf das
 Basetool laut eigener Regel nur ergänzen, nie etwas wegnehmen.
 
-Die Python-Fassung prüfte gegen diese Dateien (`tools/selbsttest.py`, `tools/schema_pruefen.py`). In der Rust-Fassung gibt es diese Prüfung noch nicht.
+Die Python-Fassung prüfte gegen diese Dateien (`tools/selbsttest.py`, `tools/schema_pruefen.py`). In der Rust-Fassung prüft `crates/versekit-core/tests/basetool_vertrag.rs`, dass jedes Beispiel unter `valid/` zu seinem Schema passt und jedes unter `invalid/` nicht (ohne Netz). Die Prüfung bricht bei jedem Schlüsselwort ab, das sie nicht kennt; `uri` und `uri-reference` prüft sie nicht. Was VerseKit selbst sendet, prüft sie noch nicht gegen die Schemas.

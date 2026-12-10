@@ -66,19 +66,22 @@ fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
-/// Starts the thread on the data folder of `paths`; it lives as long as the program.
-pub fn spawn(paths: Paths) {
+/// What every look also gets: the balance the stream shows (`None` while it shows none) and the time.
+pub type Balance = Box<dyn FnMut(Option<i64>, i64) + Send>;
+
+/// Starts the thread on the data folder of `paths`; it lives as long as the program. `balance` hears every look.
+pub fn spawn(paths: Paths, balance: Balance) {
     let paths = Arc::new(paths);
     let guard = crate::writeguard::state();
     let _ = std::thread::Builder::new().name("telemetriebuch".into()).spawn(move || {
         crate::writeguard::adopt(&guard);
-        run(&paths);
+        run(&paths, balance);
     });
 }
 
-fn run(paths: &Arc<Paths>) {
+fn run(paths: &Arc<Paths>, mut balance: Balance) {
     let own = Arc::clone(paths);
-    let reader = Reader::start(move || telemetry::enabled(&own), || {});
+    let reader = Reader::start(telemetry::passphrase_of(Paths::new(own.host.clone())), move || telemetry::enabled(&own), || {});
     let mut recorder = Recorder::new(load(paths));
     // Deaths the last run left open: the logs are complete by now.
     if causes::resolve(&mut recorder.book, paths, unix_now(), true) {
@@ -90,6 +93,8 @@ fn run(paths: &Arc<Paths>) {
         std::thread::sleep(LOOK);
         let (state, link) = reader.snapshot();
         let at = unix_now();
+        let reading = link == Link::Reading && state.messages() > 0;
+        balance(reading.then(|| Sample::of(&state, Instant::now()).balance).flatten(), at);
         let step = step(&mut recorder, &state, link, at, Instant::now());
         let ended = step == Step::Ended;
         let (dirty, urgent) = recorder.take_dirty();

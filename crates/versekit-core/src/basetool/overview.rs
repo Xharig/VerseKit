@@ -129,11 +129,39 @@ fn n(name: &'static str, value: impl Into<Arg>) -> (&'static str, Arg) {
     (name, value.into())
 }
 
+/// The text key of a refusal reason that has words of its own; any other reason is shown as its code.
+fn reason_key(code: &str) -> Option<&'static str> {
+    match code {
+        "SHIP_TYPE_NOT_HOLDABLE" => Some("s_btv_grund_nicht_besitzbar"),
+        "IS_LOANER" => Some("s_btv_grund_leihschiff"),
+        _ => None,
+    }
+}
+
 /// The reasons for refusals, at most three, each only once, sorted.
 fn reasons(sub: &Map) -> String {
     let all: BTreeSet<&str> =
         object(sub, "rejected").map(|r| r.iter().filter_map(|(_, v)| v.as_str()).collect()).unwrap_or_default();
-    all.into_iter().take(3).collect::<Vec<_>>().join(", ")
+    all.into_iter()
+        .take(3)
+        .map(|code| reason_key(code).map_or_else(|| code.to_string(), crate::language::t))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The names of the ships whose type the Basetool does not take, at most five, then an ellipsis.
+fn not_holdable_names(sub: &Map) -> String {
+    let (Some(rejected), Some(names)) = (object(sub, "rejected"), object(sub, "names")) else { return String::new() };
+    let all: BTreeSet<&str> = rejected
+        .iter()
+        .filter(|(_, reason)| reason.as_str() == Some("SHIP_TYPE_NOT_HOLDABLE"))
+        .filter_map(|(ext, _)| field(names, ext).and_then(Value::as_str))
+        .collect();
+    let mut shown = all.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+    if all.len() > 5 {
+        shown.push_str(" …");
+    }
+    shown
 }
 
 fn refused(lines: &mut Vec<String>, counts: &Map, sub: &Map) {
@@ -261,6 +289,13 @@ pub fn area_lines(setting: &str, counts: &Map, state: &Map, demand: Option<&Dema
                     }
                 }
                 refused(&mut lines, c, sub);
+                let names = not_holdable_names(sub);
+                if !names.is_empty() {
+                    lines.push(tf("s_btv_hangar_nicht_besitzbar", &[n("namen", names)]));
+                }
+                if count(c, "loaners") != 0 {
+                    lines.push(tf("s_btv_hangar_leihschiffe", &[n("n", count(c, "loaners"))]));
+                }
             }
         }
         SETTING_REFINERY => {
@@ -337,6 +372,24 @@ pub enum Verdict {
     Waiting,
     /// Did not go through.
     Failed,
+}
+
+/// Why nothing comes for the area `area` (its name in the counts, its setting `setting`): the code of the refusal
+/// that stopped the whole pass or this area alone, `SCOPE_MISSING` where its right is not granted. `None` while a
+/// pass runs and when nothing stands in the way.
+pub fn refusal(status: &Status, area: &str, setting: &str) -> Option<String> {
+    match status.phase {
+        Phase::Error | Phase::Stopped => Some(status.code.clone()).filter(|code| !code.is_empty()),
+        Phase::Ok if status.missing.iter().any(|m| m == setting) => Some("SCOPE_MISSING".into()),
+        Phase::Ok => status
+            .counts
+            .iter()
+            .find(|(k, _)| k == area)
+            .and_then(|(_, counts)| counts.get("error"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        _ => None,
+    }
 }
 
 /// The line a sync button shows when a pass is over (`pages._storage_sync_result`).
@@ -645,6 +698,19 @@ mod tests {
             tf("s_btv_abgelehnt_n", &[n("n", 1), n("gruende", "SHIP_LOCKED")]),
         ];
         assert_eq!(got, expected);
+    }
+
+    /// A ship type nobody can hold is named in words, an unknown reason keeps its code.
+    #[test]
+    fn a_type_nobody_can_hold_is_named_in_words() {
+        let state = r#"{"ships": {"rejected": {"e1": "SHIP_TYPE_NOT_HOLDABLE", "e2": "ZZZ"}}}"#;
+        let got = lines(SETTING_SHIPS, r#"{"ships": {"rejected": 2}}"#, state);
+        let words = format!("{}, ZZZ", crate::language::t("s_btv_grund_nicht_besitzbar"));
+        assert_eq!(got.last(), Some(&tf("s_btv_abgelehnt_n", &[n("n", 2), n("gruende", words)])));
+        for lang in [crate::language::Lang::De, crate::language::Lang::En] {
+            let text = crate::language::text_in(lang, "s_btv_grund_nicht_besitzbar").unwrap_or_default();
+            assert!(!text.is_empty() && !text.contains('—'), "{lang:?}");
+        }
     }
 
     /// Unit storage and demand: an error replaces the counts, the logistician

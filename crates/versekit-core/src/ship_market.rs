@@ -83,6 +83,19 @@ pub struct Market {
     pub rent: OrderedMap<Vec<Offer>>,
 }
 
+/// Whether the ship of the game data (`own`: its name and class) is the one `listed` names and not a plainer
+/// sister: every word of the listed name stands in it, apart from the words of editions and the maker's long name
+/// (`Argo MPUV Tractor` is not the `Argo MPUV`, a `Best In Show Edition` is its ship).
+fn same_variant(listed: &str, own: &str) -> bool {
+    const EDITION: [&str; 11] =
+        ["edition", "best", "in", "show", "bis", "carbon", "talus", "collector", "executive", "and", "citizencon"];
+    let own = crate::ships::slim_name(own);
+    listed.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).skip(1).all(|word| {
+        let word = crate::ships::slim_name(word);
+        EDITION.contains(&word.as_str()) || word.chars().all(|c| c.is_ascii_digit()) || own.contains(&word)
+    })
+}
+
 fn string_of(value: Option<&Value>) -> String {
     match value {
         Some(Value::Str(s)) => s.clone(),
@@ -134,8 +147,55 @@ fn offers_value(map: &OrderedMap<Vec<Offer>>) -> Value {
 }
 
 impl Market {
+    /// The stored list of UEX with the cargo space of the game data ([`Market::take_game_cargo`]).
     pub fn load(paths: &Paths) -> Market {
-        STORE.load(paths).map_or_else(Market::default, |data| Market::from_value(&data))
+        let mut market = STORE.load(paths).map_or_else(Market::default, |data| Market::from_value(&data));
+        let [game_ships, ..] = crate::erkul_slots::ErkulData::files(paths);
+        market.take_game_cargo(&crate::ships::ErkulShips::load(&game_ships));
+        market
+    }
+
+    /// Puts the cargo space the game data give a ship over the one of UEX (`werte.fracht`, whole SCU). UEX stays
+    /// where the game data do not know the ship, give it no cargo space, or hang part of it on modules
+    /// (`fracht_module`, or a module UEX lists for the ship), for a module itself, and where the ship of the game
+    /// data the name leads to is another variant ([`same_variant`]).
+    pub fn take_game_cargo(&mut self, game: &crate::ships::ErkulShips) {
+        let modules: Vec<String> = self
+            .ships
+            .values()
+            .map(|s| crate::stock_data::lower(&s.name))
+            .filter(|n| n.contains("module"))
+            .collect();
+        let counted: Vec<(String, i64)> = self
+            .ships
+            .iter()
+            .filter_map(|(ident, ship)| {
+                let name = crate::stock_data::lower(&ship.name);
+                if ship.addon || name.contains("module") || modules.iter().any(|m| m.starts_with(&format!("{name} "))) {
+                    return None;
+                }
+                let id = crate::ships::ShipId { name: &ship.name, maker: &ship.maker, short: "", maker_short: "" };
+                let entry = game.entry(id)?;
+                let own = format!("{} {}", crate::hangar::text(entry, "name"), crate::hangar::text(entry, "id"));
+                if !same_variant(&ship.name, &own) {
+                    return None;
+                }
+                let values = crate::hangar::get(entry, "werte").and_then(crate::jsonio::Value::as_object)?;
+                if crate::hangar::get(values, "fracht_module").is_some() {
+                    return None;
+                }
+                let scu = crate::hangar::get(values, "fracht").and_then(|v| match v {
+                    crate::jsonio::Value::Float(f) => Some(f.round() as i64),
+                    other => crate::stock_fetch::py_int(other),
+                })?;
+                (scu > 0).then(|| (ident.to_string(), scu))
+            })
+            .collect();
+        for (ident, scu) in counted {
+            if let Some(ship) = self.ships.get(&ident).cloned() {
+                self.ships.set(&ident, Ship { scu, ..ship });
+            }
+        }
     }
 
     pub fn from_value(data: &Value) -> Market {
@@ -337,6 +397,55 @@ mod tests {
         )
         .unwrap();
         Market::from_value(&data)
+    }
+
+    #[test]
+    fn a_module_a_modular_ship_and_a_plainer_sister_keep_the_cargo_space_of_uex() {
+        let data = crate::jsonio::loads(
+            r#"{"schiffe": {"1": {"name": "RSI Galaxy", "scu": 468, "werft": "RSI"},
+                           "2": {"name": "RSI Galaxy Cargo Module", "scu": 0, "werft": "RSI"},
+                           "3": {"name": "Argo MPUV Tractor", "scu": 16, "werft": "Argo"},
+                           "4": {"name": "Aegis Reclaimer Best In Show Edition", "scu": 180, "werft": "Aegis"}}}"#,
+        )
+        .expect("json");
+        let dir = crate::testdir::Dir::new("fracht-varianten");
+        let path = dir.path().join("spiel-schiffe.json");
+        std::fs::write(
+            &path,
+            r#"{"format": 4, "schiffe": {
+              "rsigalaxy": {"id": "RSI_Galaxy", "name": "RSI Galaxy", "werte": {"fracht": 64.0}},
+              "argompuv": {"id": "ARGO_MPUV", "name": "Argo MPUV", "werte": {"fracht": 2.0}},
+              "aegsreclaimer": {"id": "AEGS_Reclaimer", "name": "Aegis Reclaimer", "werte": {"fracht": 420.0}}}}"#,
+        )
+        .expect("file");
+        let mut market = Market::from_value(&data);
+        market.take_game_cargo(&crate::ships::ErkulShips::load(&path.to_string_lossy()));
+        assert_eq!(market.scu("RSI Galaxy"), 468, "cargo on modules");
+        assert_eq!(market.scu("RSI Galaxy Cargo Module"), 0, "a module is no ship");
+        assert_eq!(market.scu("Argo MPUV Tractor"), 16, "another variant");
+        assert_eq!(market.scu("Aegis Reclaimer Best In Show Edition"), 420, "an edition is its ship");
+    }
+
+    #[test]
+    fn the_cargo_space_of_the_game_data_goes_over_the_one_of_uex_and_uex_stays_without_it() {
+        let dir = crate::testdir::Dir::new("fracht-spieldaten");
+        let path = dir.path().join("spiel-schiffe.json");
+        std::fs::write(
+            &path,
+            r#"{"format": 4, "schiffe": {
+              "miscfreelancermax": {"id": "MISC_Freelancer_MAX", "name": "MISC Freelancer MAX", "werte": {"fracht": 120.0}},
+              "aegsgladius": {"id": "AEGS_Gladius", "name": "Aegis Gladius", "werte": {"fracht": 2.0}},
+              "drakcaterpillar": {"id": "DRAK_Caterpillar", "name": "Drake Caterpillar", "werte": {"fracht": 40.0, "fracht_module": 500.0}}}}"#,
+        )
+        .expect("file");
+        let mut changed = market();
+        changed.take_game_cargo(&crate::ships::ErkulShips::load(&path.to_string_lossy()));
+        assert_eq!(changed.scu("MISC Freelancer MAX"), 120);
+        assert_eq!(changed.scu("Aegis Gladius"), 2, "UEX had none");
+        assert_eq!(changed.scu("Drake Caterpillar"), 576, "cargo on modules: UEX stays");
+        let mut untouched = market();
+        untouched.take_game_cargo(&crate::ships::ErkulShips::default());
+        assert_eq!(untouched.scu("MISC Freelancer MAX"), 122, "no game data: UEX");
     }
 
     #[test]

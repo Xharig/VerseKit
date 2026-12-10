@@ -40,6 +40,7 @@ mod error;
 pub mod farm;
 mod fields;
 pub mod game_text;
+pub mod item_traits;
 mod item_values;
 pub mod list;
 mod localization;
@@ -54,6 +55,7 @@ pub mod product_table;
 pub mod quality;
 pub mod quality_goods;
 mod recipes;
+pub mod storage_places;
 pub mod refining_processes;
 pub mod reputation_ranks;
 pub mod scmdb;
@@ -62,11 +64,14 @@ pub mod ship_slots;
 pub mod ship_values;
 mod sources;
 pub mod stand_read;
+mod tech_values;
 pub mod texts_watch;
 pub mod value_source;
 pub mod values;
 mod values_read;
 pub mod values_store;
+pub mod wikelo;
+pub mod wikelo_stock;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -75,7 +80,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use p4kx_archive::{Archive, Entry};
 use p4kx_dataforge::DataForge;
 
-pub use catalog::{Blueprint, Catalog, Item, Manufacturer, Offered, Source, SourceKind, Text};
+pub use catalog::{Blueprint, Catalog, ContractEntry, Item, Manufacturer, Offered, Source, SourceKind, Text};
 pub use contract_facts::ContractFacts;
 pub use error::Error;
 pub use localization::{Language, Localization};
@@ -335,6 +340,21 @@ impl GameData {
             description_stats::read(&forge, texts),
             name_needs::read(&forge, texts),
         ))
+    }
+
+    /// The offers of the trader Wikelo ([`wikelo::read_forge`]), named in English and German, with `build` as the
+    /// build they stand for.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Encrypted`] or [`Error::DataForge`] when the DataForge cannot be read, [`Error::Localization`] when
+    /// the texts cannot.
+    pub fn wikelo(&self, build: &str) -> Result<wikelo::Wikelo, Error> {
+        let english = self.localization(Language::English)?;
+        let german = self.localization(Language::German)?;
+        let (entry, bytes) = self.read_dataforge()?;
+        let forge = DataForge::open(&bytes).map_err(|source| Error::DataForge { entry, source: Box::new(source) })?;
+        Ok(wikelo::read_forge(&forge, build, &english, &german))
     }
 
     /// What p4kx states for each contract entry of the archive (see

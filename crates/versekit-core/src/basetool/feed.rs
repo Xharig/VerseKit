@@ -32,8 +32,8 @@ use crate::jsonio::{Map, Value, map_set};
 pub const PAGE_LIMIT: usize = 500;
 /// Most references per `catalog/resolve`.
 pub const RESOLVE_MAX: usize = 500;
-/// Something not resolvable is asked again at most once a day.
-pub const RESOLVE_AGAIN: f64 = 24.0 * 3600.0;
+/// Something not resolvable is asked again at most once an hour.
+pub const RESOLVE_AGAIN: f64 = 3600.0;
 /// The storage locations change seldom; once an hour is enough.
 pub const LOCATIONS_AGAIN: f64 = 3600.0;
 pub const MASS_CHANGE: &str = "MASS_CHANGE_CONFIRMATION_REQUIRED";
@@ -121,6 +121,13 @@ fn number(value: Option<&Value>) -> f64 {
     }
 }
 
+/// Whether the entry found carries the name of the reference, case aside. A reference without a name has none to
+/// compare.
+fn same_name(asked: &Value, found: Option<&Value>) -> bool {
+    let name = |v: Option<&Value>| v.and_then(|v| v.get("name")).and_then(Value::as_str).map(str::to_lowercase);
+    name(Some(asked)).is_none_or(|wanted| name(found) == Some(wanted))
+}
+
 /// References to Basetool ids through `POST /catalog/resolve`.
 ///
 /// `refs`: local key and its item reference. `cache` keeps the results:
@@ -132,6 +139,52 @@ pub fn resolve_refs(
     refs: &[(String, Value)],
     cache: &mut Map,
     now: f64,
+) -> Result<Vec<(String, String)>, ApiError> {
+    resolve_refs_noting(conn, kind, refs, cache, now, &mut Vec::new(), &mut Vec::new())
+}
+
+/// [`resolve_refs`] that also adds to `closed` every key asked now whose entry nobody may take into possession
+/// (`holdable: false`), and to `typed` every key asked now with whether its ship type is a concept
+/// ([`concept_type`](crate::basetool::ship_sync::concept_type)).
+pub fn resolve_refs_noting(
+    conn: &Connection,
+    kind: &str,
+    refs: &[(String, Value)],
+    cache: &mut Map,
+    now: f64,
+    closed: &mut Vec<String>,
+    typed: &mut Vec<(String, bool)>,
+) -> Result<Vec<(String, String)>, ApiError> {
+    resolve_into(conn, kind, refs, cache, now, closed, typed, &mut Vec::new())
+}
+
+/// [`resolve_refs`] for blueprints: a product keyed by the GUID of the item it produces is kept under its `guid`,
+/// which `guids` gets as well; `bt` only where there is no `guid`.
+pub fn resolve_blueprint_refs(
+    conn: &Connection,
+    refs: &[(String, Value)],
+    cache: &mut Map,
+    now: f64,
+    guids: &mut Vec<String>,
+) -> Result<Vec<(String, String)>, ApiError> {
+    resolve_into(conn, "BLUEPRINT", refs, cache, now, &mut Vec::new(), &mut Vec::new(), guids)
+}
+
+/// The `guid` of a resolved blueprint reference.
+pub fn guid_of(reference: Option<&Value>) -> Option<&str> {
+    reference.and_then(|r| r.get("guid")).and_then(Value::as_str).filter(|g| !g.is_empty())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_into(
+    conn: &Connection,
+    kind: &str,
+    refs: &[(String, Value)],
+    cache: &mut Map,
+    now: f64,
+    closed: &mut Vec<String>,
+    typed: &mut Vec<(String, bool)>,
+    guids: &mut Vec<String>,
 ) -> Result<Vec<(String, String)>, ApiError> {
     let mut sorted: Vec<&(String, Value)> = refs.iter().collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
@@ -152,9 +205,29 @@ pub fn resolve_refs(
         let answer = conn.request("POST", "/catalog/resolve", Some(&body), &[], None)?;
         for result in list(&answer, "results") {
             let Some(Value::Int(index)) = result.get("index") else { continue };
-            let Some((key, _)) = index.parse::<usize>().ok().and_then(|i| chunk.get(i)) else { continue };
+            let Some((key, asked)) = index.parse::<usize>().ok().and_then(|i| chunk.get(i)) else { continue };
             let status = result.get("status").and_then(Value::as_str);
-            let bt = result.get("ref").and_then(|r| r.get("bt")).and_then(Value::as_str).filter(|b| !b.is_empty());
+            let guid = guid_of(result.get("ref")).filter(|_| kind == "BLUEPRINT");
+            if status == Some("resolved")
+                && let Some(guid) = guid
+            {
+                guids.push(guid.to_string());
+            }
+            let bt = guid.or_else(|| {
+                result.get("ref").and_then(|r| r.get("bt")).and_then(Value::as_str).filter(|b| !b.is_empty())
+            });
+            // A ship type counts only under the very name asked for (case aside): `scRecord` goes before the
+            // name over there and may give a variant. Anything else is left to the member.
+            if kind == "SHIP_TYPE" && status == Some("resolved") && !same_name(asked, result.get("ref")) {
+                let entry = vec![("status".into(), Value::str("other_name")), ("at".into(), Value::Float(now))];
+                map_set(cache, key, Value::Object(entry));
+                continue;
+            }
+            if result.get("ref").and_then(|r| r.get("holdable")) == Some(&Value::Bool(false)) {
+                closed.push(key.clone());
+            }
+            let concept = result.get("ref").is_some_and(crate::basetool::ship_sync::concept_type);
+            typed.push((key.clone(), concept));
             let entry = match (status, bt) {
                 (Some("resolved"), Some(bt)) => Value::str(bt),
                 _ => Value::Object(vec![

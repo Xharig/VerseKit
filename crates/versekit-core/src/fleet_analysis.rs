@@ -30,7 +30,7 @@
 //! loops: they appear in every archetype, with the vehicles of that
 //! purpose.
 //!
-//! The melt state of a ship is meltable x upgradeable by CCU; ships bought
+//! Melting, CCU and keeping are three switches of a ship; ships bought
 //! in the game can be neither melted nor upgraded and get none.
 
 use std::collections::HashMap;
@@ -137,6 +137,9 @@ pub struct Source {
     pub commit_date: String,
     pub ships_updated: String,
 }
+
+/// The status of a ship that is in the game.
+const FLIGHT_READY: &str = "flight-ready";
 
 /// The loaded data with its name index.
 #[derive(Debug, Default)]
@@ -428,6 +431,8 @@ impl Slot {
 pub struct Listed {
     pub name: String,
     pub included: bool,
+    /// Not in the game yet (concept or in production).
+    pub concept: bool,
 }
 
 /// The ships of one place by role.
@@ -458,41 +463,6 @@ pub struct Included {
     pub parents: Vec<String>,
 }
 
-/// The melt state: meltable x upgradeable by CCU.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MeltState {
-    /// Melt and CCU.
-    Both,
-    /// Melt, but no CCU.
-    MeltOnly,
-    /// Not meltable, CCU only.
-    Upgrade,
-    /// Neither.
-    Locked,
-}
-
-impl MeltState {
-    /// The text key of the caption.
-    pub fn key(self) -> &'static str {
-        match self {
-            MeltState::Both => "s_fa_m_beides",
-            MeltState::MeltOnly => "s_fa_m_nur_s",
-            MeltState::Upgrade => "s_fa_m_nur_c",
-            MeltState::Locked => "s_fa_m_keins",
-        }
-    }
-}
-
-/// `(meltable, upgradeable)` -> state; `None` where it is not known.
-pub fn state_for(meltable: Option<bool>, upgradeable: bool) -> Option<MeltState> {
-    Some(match (meltable?, upgradeable) {
-        (true, true) => MeltState::Both,
-        (true, false) => MeltState::MeltOnly,
-        (false, true) => MeltState::Upgrade,
-        (false, false) => MeltState::Locked,
-    })
-}
-
 /// Can the ship be upgraded by CCU? Without a match in the data: yes.
 pub fn upgradeable(entry: &Map) -> bool {
     data()
@@ -510,23 +480,40 @@ pub fn meltable(entry: &Map) -> Option<bool> {
     }
 }
 
-/// The melt state of a hangar ship; `None` when it is unknown or does not apply.
-pub fn melt_state(entry: &Map) -> Option<MeltState> {
-    if !hangar::melt_applies(entry) {
-        return None;
-    }
-    state_for(meltable(entry), upgradeable(entry))
+/// The switch "melting" of a ship: off where neither the player nor the import says it can be melted.
+pub fn melt_on(entry: &Map) -> bool {
+    meltable(entry).unwrap_or(false)
 }
 
-/// How many ships are in which melt state.
+/// The switch "CCU" of a ship: what the player set; without that, on for a choice stored with the melting alone,
+/// where the ship can be upgraded.
+pub fn ccu_on(entry: &Map) -> bool {
+    hangar::ccu_stored(entry).unwrap_or_else(|| !hangar::melt_choice(entry).is_empty() && upgradeable(entry))
+}
+
+/// Turns the melting of a ship on or off; the CCU switch stays as it shows. Where the import says the same, no
+/// choice of the player's own is stored.
+pub fn set_melt(entry: &mut Map, on: bool) -> bool {
+    if melt_on(entry) == on {
+        return false;
+    }
+    let ccu = ccu_on(entry);
+    hangar::set_ccu(entry, ccu);
+    let choice = match (hangar::melt_imported(entry), on) {
+        (Some(imported), _) if imported == on => "",
+        (_, true) => hangar::CHOICE_YES,
+        (_, false) => hangar::CHOICE_NO,
+    };
+    hangar::set_melt_choice(entry, choice);
+    true
+}
+
+/// How many ships have which of the three switches on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MeltCount {
-    pub both: usize,
-    pub melt_only: usize,
-    pub upgrade: usize,
-    pub locked: usize,
-    /// Ships where a state applies but is not known yet.
-    pub unknown: usize,
+    pub melt: usize,
+    pub ccu: usize,
+    pub kept: usize,
 }
 
 /// The result over the hangar entries.
@@ -648,15 +635,19 @@ pub fn analyse_with(data: &Data, entries: &[&Map]) -> Analysis {
         let mut found = SlotResult { slot, primary: Vec::new(), secondary: Vec::new(), planned: Vec::new() };
         for o in &owned {
             let Some(role) = data.role_in(o.ship, &slot) else { continue };
+            // The data give a ship that is not in the game yet only the roles planned for it: owned, it counts in
+            // them like a flyable one in its primary role, marked as concept.
+            let concept = data.ships[o.ship].status != FLIGHT_READY;
             let list = match role {
                 Role::Primary => &mut found.primary,
                 Role::Secondary => &mut found.secondary,
+                Role::Planned if concept => &mut found.primary,
                 Role::Planned => &mut found.planned,
             };
             if o.only_included() {
-                list.push(Listed { name: data.ships[o.ship].name.clone(), included: true });
+                list.push(Listed { name: data.ships[o.ship].name.clone(), included: true, concept });
             } else {
-                list.extend(o.names.iter().map(|n| Listed { name: n.clone(), included: false }));
+                list.extend(o.names.iter().map(|n| Listed { name: n.clone(), included: false, concept }));
             }
         }
         for list in [&mut found.primary, &mut found.secondary, &mut found.planned] {
@@ -683,18 +674,10 @@ pub fn analyse_with(data: &Data, entries: &[&Map]) -> Analysis {
     }
     result.included.sort_by_key(|i| i.name.to_lowercase());
 
-    for entry in entries {
-        if !hangar::melt_applies(entry) {
-            continue;
-        }
-        let melt = &mut result.melt;
-        match melt_state(entry) {
-            None => melt.unknown += 1,
-            Some(MeltState::Both) => melt.both += 1,
-            Some(MeltState::MeltOnly) => melt.melt_only += 1,
-            Some(MeltState::Upgrade) => melt.upgrade += 1,
-            Some(MeltState::Locked) => melt.locked += 1,
-        }
+    for entry in entries.iter().filter(|entry| hangar::melt_applies(entry)) {
+        result.melt.melt += usize::from(melt_on(entry));
+        result.melt.ccu += usize::from(ccu_on(entry));
+        result.melt.kept += usize::from(hangar::kept(entry));
     }
     result
 }
@@ -744,8 +727,7 @@ mod tests {
     fn every_text_key_exists_in_both_languages() {
         let keys = Archetype::ALL
             .iter()
-            .map(|a| a.key())
-            .chain([MeltState::Both, MeltState::MeltOnly, MeltState::Upgrade, MeltState::Locked].map(MeltState::key));
+            .map(|a| a.key());
         for key in keys {
             for lang in Lang::ALL {
                 assert!(crate::language::text_in(lang, key).is_some(), "{key} {lang:?}");
@@ -829,11 +811,24 @@ mod tests {
     }
 
     #[test]
-    fn a_planned_role_is_no_gap() {
-        // The G12 is a planned ground vehicle of the explore archetype.
+    fn an_owned_concept_ship_counts_in_its_role_and_is_marked() {
+        let a = run(&[pledge("Crucible"), pledge("Pioneer")]);
+        for (id, name) in [("support", "Crucible"), ("construction", "Pioneer")] {
+            let found = place(&a, id, Archetype::Supply);
+            assert_eq!(names(&found.primary), [name], "{id}");
+            assert!(found.primary[0].concept && found.planned.is_empty() && !found.gap(), "{id}");
+        }
+        // A flyable ship is no concept.
+        let a = run(&[pledge("Prospector")]);
+        assert!(!place(&a, "mining", Archetype::Supply).primary[0].concept);
+    }
+
+    #[test]
+    fn a_concept_ground_vehicle_stands_in_its_place() {
+        // The G12 is a ground vehicle of the explore archetype that is not in the game yet.
         let a = run(&[pledge("G12")]);
         let ground = place(&a, "ground", Archetype::Explore);
-        assert_eq!(names(&ground.planned), ["G12"]);
+        assert_eq!(names(&ground.primary), ["G12"]);
         assert!(ground.slot.multi && !ground.gap());
         assert!(place(&a, "ground", Archetype::Combat).empty());
         // An empty snub or ground vehicle place is never a gap.
@@ -862,9 +857,9 @@ mod tests {
     fn what_a_ship_brings_along_counts_once_and_is_marked() {
         let a = run(&[pledge("Carrack")]);
         let snub = place(&a, "snub", Archetype::Explore);
-        assert_eq!(snub.primary, [Listed { name: "C8 Pisces".into(), included: true }]);
+        assert_eq!(snub.primary, [Listed { name: "C8 Pisces".into(), included: true, concept: false }]);
         let ground = place(&a, "ground", Archetype::Explore);
-        assert_eq!(ground.primary, [Listed { name: "Ursa".into(), included: true }]);
+        assert_eq!(ground.primary, [Listed { name: "Ursa".into(), included: true, concept: false }]);
         assert_eq!(a.included.len(), 2);
         assert_eq!(
             a.included[0],
@@ -881,7 +876,7 @@ mod tests {
     fn an_own_copy_of_an_included_vessel_is_not_counted_twice() {
         let a = run(&[pledge("Carrack"), pledge("C8 Pisces")]);
         let snub = place(&a, "snub", Archetype::Explore);
-        assert_eq!(snub.primary, [Listed { name: "C8 Pisces".into(), included: false }]);
+        assert_eq!(snub.primary, [Listed { name: "C8 Pisces".into(), included: false, concept: false }]);
         assert!(a.orphan_snubs.is_empty());
     }
 
@@ -890,7 +885,7 @@ mod tests {
         let catalog = entry(r#"{"name": "Ursa Rover", "herkunft": "katalog", "paket": "Carrack"}"#);
         let a = run(&[pledge("Carrack"), catalog]);
         let ground = place(&a, "ground", Archetype::Explore);
-        assert_eq!(ground.primary, [Listed { name: "Ursa".into(), included: true }]);
+        assert_eq!(ground.primary, [Listed { name: "Ursa".into(), included: true, concept: false }]);
         assert_eq!(a.included.iter().filter(|i| i.name == "Ursa").count(), 1);
         // The same vehicle bought on its own is an own ship.
         let own = run(&[pledge("Carrack"), pledge("Ursa Rover")]);
@@ -962,45 +957,48 @@ mod tests {
     }
 
     #[test]
-    fn melt_state_is_meltable_times_upgradeable() {
-        assert_eq!(state_for(Some(true), true), Some(MeltState::Both));
-        assert_eq!(state_for(Some(true), false), Some(MeltState::MeltOnly));
-        assert_eq!(state_for(Some(false), true), Some(MeltState::Upgrade));
-        assert_eq!(state_for(Some(false), false), Some(MeltState::Locked));
-        assert_eq!(state_for(None, true), None);
+    fn the_stored_choices_turn_into_the_two_switches() {
+        let switches = |text: &str| {
+            let ship = entry(text);
+            (melt_on(&ship), ccu_on(&ship))
+        };
+        let cutlass = r#""name": "Cutlass Black", "herkunft": "pledge""#;
+        let f8c = r#""name": "F8C Lightning Civilian", "herkunft": "pledge""#;
+        // melt and CCU, melting only, CCU only, neither, unknown
+        assert_eq!(switches(&format!(r#"{{{cutlass}, "schmelz_wahl": "ja"}}"#)), (true, true));
+        assert_eq!(switches(&format!(r#"{{{f8c}, "schmelz_wahl": "ja"}}"#)), (true, false));
+        assert_eq!(switches(&format!(r#"{{{cutlass}, "schmelz_wahl": "nein"}}"#)), (false, true));
+        assert_eq!(switches(&format!(r#"{{{f8c}, "schmelz_wahl": "nein"}}"#)), (false, false));
+        assert_eq!(switches(&format!("{{{cutlass}}}")), (false, false));
+        // an import sets the melting only; what the player set wins
+        assert_eq!(switches(&format!(r#"{{{cutlass}, "schmelzbar": true}}"#)), (true, false));
+        assert_eq!(switches(&format!(r#"{{{f8c}, "schmelz_wahl": "ja", "ccu": true}}"#)), (true, true));
+        assert_eq!(switches(&format!(r#"{{{cutlass}, "schmelz_wahl": "ja", "ccu": false}}"#)), (true, false));
     }
 
     #[test]
-    fn the_melt_choice_wins_over_the_import_and_ingame_ships_have_none() {
-        let imported = entry(r#"{"name": "Cutlass Black", "herkunft": "pledge", "schmelzbar": false}"#);
-        assert_eq!(melt_state(&imported), Some(MeltState::Upgrade));
-        let chosen =
-            entry(r#"{"name": "Cutlass Black", "herkunft": "pledge", "schmelzbar": false, "schmelz_wahl": "ja"}"#);
-        assert_eq!(melt_state(&chosen), Some(MeltState::Both));
-        let nothing = pledge("Cutlass Black");
-        assert_eq!(melt_state(&nothing), None);
-        let ingame = entry(r#"{"name": "Cutlass Black", "herkunft": "ingame", "schmelzbar": true}"#);
-        assert_eq!(melt_state(&ingame), None);
-        // no CCU for the F8C Lightning Civilian
-        let f8c = entry(r#"{"name": "F8C Lightning Civilian", "herkunft": "pledge", "schmelzbar": true}"#);
-        assert_eq!(melt_state(&f8c), Some(MeltState::MeltOnly));
-        // a name the data does not know can be upgraded
-        let unknown = entry(r#"{"name": "Mystery Boat", "herkunft": "pledge", "schmelzbar": false}"#);
-        assert_eq!(melt_state(&unknown), Some(MeltState::Upgrade));
+    fn turning_the_melting_keeps_the_ccu_switch_and_the_field_of_before() {
+        let mut ship = entry(r#"{"name": "Cutlass Black", "herkunft": "pledge", "schmelzbar": false}"#);
+        assert!(set_melt(&mut ship, true));
+        assert_eq!((melt_on(&ship), ccu_on(&ship), hangar::melt_choice(&ship)), (true, false, "ja"));
+        // back to what the import says: no choice of the player's own, CCU still off
+        assert!(set_melt(&mut ship, false));
+        assert_eq!((melt_on(&ship), ccu_on(&ship), hangar::melt_choice(&ship)), (false, false, ""));
+        let mut chosen = entry(r#"{"name": "Cutlass Black", "herkunft": "pledge", "schmelz_wahl": "nein"}"#);
+        assert!(set_melt(&mut chosen, true));
+        assert_eq!((melt_on(&chosen), ccu_on(&chosen)), (true, true), "CCU only becomes both");
     }
 
     #[test]
-    fn the_melt_numbers_add_up_over_all_entries() {
+    fn the_melt_numbers_count_each_switch_of_the_pledge_ships() {
         let entries = [
             entry(r#"{"name": "Cutlass Black", "herkunft": "pledge", "schmelzbar": true}"#),
-            entry(r#"{"name": "Prospector", "herkunft": "pledge", "schmelzbar": false}"#),
-            entry(r#"{"name": "F8C Lightning Civilian", "herkunft": "pledge", "schmelzbar": false}"#),
-            entry(r#"{"name": "Mystery Boat", "schmelzbar": true}"#),
+            entry(r#"{"name": "Prospector", "herkunft": "pledge", "ccu": true, "behalten": true}"#),
+            entry(r#"{"name": "Mystery Boat", "schmelz_wahl": "ja", "behalten": true}"#),
             pledge("Fury"),
-            entry(r#"{"name": "Hammerhead", "herkunft": "ingame"}"#),
+            entry(r#"{"name": "Hammerhead", "herkunft": "ingame", "ccu": true, "behalten": true}"#),
         ];
-        let a = run(&entries);
-        assert_eq!(a.melt, MeltCount { both: 2, melt_only: 0, upgrade: 1, locked: 1, unknown: 1 },);
+        assert_eq!(run(&entries).melt, MeltCount { melt: 2, ccu: 2, kept: 2 });
     }
 
     #[test]

@@ -97,6 +97,21 @@ pub fn suggest<S: AsRef<str>>(query: &str, entries: &[S]) -> Suggestions {
     Suggestions { hits, more }
 }
 
+/// [`suggest`] with the marks of the letters left off (`Hyün` finds `Hyūn`), for names of ships.
+pub fn suggest_without_marks<S: AsRef<str>>(query: &str, entries: &[S]) -> Suggestions {
+    let plain = |text: &str| text.chars().map(versekit_core::ships::plain_letter).collect::<String>();
+    let folded: Vec<String> = entries.iter().map(|e| plain(e.as_ref())).collect();
+    let mut found = suggest(&plain(query), &folded);
+    // The places of a match are bytes of the folded entry; the field highlights the entry as written.
+    for hit in &mut found.hits {
+        let (entry, shown) = (entries[hit.index].as_ref(), &folded[hit.index]);
+        let chars = |bytes: usize| shown.get(..bytes).map_or(0, |part| part.chars().count());
+        let byte = |count: usize| entry.char_indices().nth(count).map_or(entry.len(), |(at, _)| at);
+        hit.matched = byte(chars(hit.matched.start))..byte(chars(hit.matched.end));
+    }
+    found
+}
+
 /// Lower case, one character for one, so that positions stay the same.
 fn fold(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
@@ -189,6 +204,17 @@ mod tests {
 
     fn names(found: &Suggestions) -> Vec<&'static str> {
         found.hits.iter().map(|h| ENTRIES[h.index]).collect()
+    }
+
+    #[test]
+    fn a_ship_is_found_with_and_without_the_marks_of_its_letters_and_the_hit_is_marked_as_written() {
+        let ships = ["Gatac Hyūn", "Gatac Railen", "Cutlass Black"];
+        for typed in ["Hyün", "hyun", "HYŪN"] {
+            let found = suggest_without_marks(typed, &ships);
+            assert_eq!(found.hits.first().map(|h| h.index), Some(0), "{typed}");
+            assert_eq!(&ships[0][found.hits[0].matched.clone()], "Hyūn", "{typed}");
+        }
+        assert!(suggest("Hyün", &ships).hits.iter().all(|h| h.tier == Tier::Typo), "the plain search finds it only as a typo");
     }
 
     #[test]

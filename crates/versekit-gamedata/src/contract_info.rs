@@ -388,6 +388,8 @@ pub fn reputation(merged: &Json, build: &str, issues: &[Correction], fingerprint
         fingerprint: fingerprint.to_string(),
         terms: versekit_core::injection::terms::summarize(&terms(merged)),
         terms_source: versekit_core::injection::reputation::TERMS_FROM_SCMDB.to_string(),
+        // scmdb's file gives the amounts of a title only as the joined span; the tiers come from the game data.
+        tiers: Map::new(),
     }
 }
 

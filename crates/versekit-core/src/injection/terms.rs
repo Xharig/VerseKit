@@ -232,6 +232,15 @@ fn payout(entry: &Map, words: &Words) -> Option<String> {
     }
 }
 
+/// The payout line of an entry that states only a base value (`belohnung_ca`, no `belohnung`), for a blueprint
+/// block whose contract states no payout of its own; empty otherwise.
+pub fn base_payout(entry: &Map, words: &Words) -> Vec<String> {
+    if get(entry, "belohnung").is_some() {
+        return Vec::new();
+    }
+    payout(entry, words).map(|text| format!("# {}: {text} aUEC", words.payout)).into_iter().collect()
+}
+
 /// The lines of an entry, each `# …` (the ranks marked like in the blueprint block). `skip_known` leaves out the
 /// ranks, the cooldown and whether it can be shared, which the blueprint block names already. The lowest rank is
 /// named only when it needs reputation.

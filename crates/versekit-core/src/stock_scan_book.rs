@@ -723,6 +723,24 @@ pub enum Outcome {
     UnknownInUnit(String),
     /// Booking failed.
     Failed(Target),
+    /// The Basetool refused the booking: the place the item was booked at and the reasons it gave.
+    Refused { target: Target, place: String, reasons: Vec<String> },
+}
+
+/// What the Basetool answered to a refused booking, in words: the place by name where it does not know the place,
+/// else the sentence of the first reason (the code itself where it has none).
+fn refusal_in(lang: Lang, place: &str, reasons: &[String]) -> String {
+    let code = reasons.first().map_or("", String::as_str);
+    let place = crate::text::py_strip(place);
+    match code {
+        "LOCATION_UNKNOWN" if !place.is_empty() => language::tf_in(lang, "s_ml_r_ort_name", &[("0", Arg::from(place))]),
+        // A change that waits for the player's word in the Basetool.
+        "HELD" => language::t_in(lang, "s_ml_r_wartet"),
+        _ => match crate::basetool::stock_split::reason_key(code) {
+            Some(key) => language::t_in(lang, key),
+            None => language::tf_in(lang, "s_ml_r_anders", &[("0", Arg::from(if code.is_empty() { "?" } else { code }))]),
+        },
+    }
 }
 
 impl Outcome {
@@ -738,7 +756,8 @@ impl Outcome {
             | Outcome::Outside(target)
             | Outcome::NoLanguage(target)
             | Outcome::NoPlace(target)
-            | Outcome::Failed(target) => *target,
+            | Outcome::Failed(target)
+            | Outcome::Refused { target, .. } => *target,
             Outcome::NotLogistician | Outcome::NoRight | Outcome::UnknownInUnit(_) => Target::Unit,
         }
     }
@@ -831,6 +850,10 @@ impl Outcome {
                 language::tf_in(lang, "s_lsc_unbekannt_einheit", &[("0", Arg::from(name.as_str()))]),
             ),
             Outcome::Failed(_) => (NoticeKind::Nothing, say("s_lsc_fehler")),
+            Outcome::Refused { place, reasons, .. } => (
+                NoticeKind::Nothing,
+                language::tf_in(lang, "s_lsc_abgelehnt", &[("0", Arg::from(refusal_in(lang, place, reasons)))]),
+            ),
         };
         Notice::for_target(target, kind, title, detail)
     }
@@ -962,8 +985,15 @@ fn settle(run: &Run<'_>, journal: &mut Journal, pending: Pending, force: bool) -
             return Outcome::Reserved { target, name, reserved };
         }
         Err(UnitError::Refused(reasons)) => {
-            errors::record("stock_scan_book.einheit", &reasons.join(", "));
-            return Outcome::Failed(target);
+            // A refusal the Basetool gives in words (an unknown place, too little in stock) is a note: nothing went
+            // wrong here and the notice says why. Any other code stays an error.
+            let known = |code: &String| code == "HELD" || crate::basetool::stock_split::reason_key(code).is_some();
+            if !reasons.is_empty() && reasons.iter().all(known) {
+                errors::note("stock_scan_book.einheit", &reasons.join(", "));
+            } else {
+                errors::record("stock_scan_book.einheit", &reasons.join(", "));
+            }
+            return Outcome::Refused { target, place, reasons };
         }
         Err(UnitError::Failed(_)) => return Outcome::Failed(target),
     };
@@ -1071,10 +1101,32 @@ pub fn check(paths: &Paths, target: Target) -> Option<Outcome> {
     (target == Target::Unit && !crate::overlay::is_logistician(paths)).then_some(Outcome::NotLogistician)
 }
 
+/// Whether a typed amount can be booked: pieces are whole and at least 1, goods in SCU more than 0.
+pub fn usable_amount(measure: Measure, amount: f64) -> bool {
+    amount.is_finite()
+        && match measure {
+            Measure::Scu => amount > 0.0,
+            _ => amount >= 1.0 && amount.fract() == 0.0,
+        }
+}
+
 /// The player picks an item of the question at `index` (oldest first), or none of them (`None`). The chosen item is
 /// booked as the reading would have been; the question goes only once the booking went through (or once none was
 /// picked): where the booking fails, the question stays open and nothing is lost.
 pub fn answer(paths: &Paths, unit: Option<&dyn UnitStock>, index: usize, chosen: Option<&str>, now: i64) -> Option<Outcome> {
+    answer_with(paths, unit, index, chosen, None, now)
+}
+
+/// [`answer`] with the amount the player typed, for a question whose amount was not read. Such a question stays open
+/// until an item is picked with a usable amount ([`usable_amount`]), or none of them.
+pub fn answer_with(
+    paths: &Paths,
+    unit: Option<&dyn UnitStock>,
+    index: usize,
+    chosen: Option<&str>,
+    typed: Option<f64>,
+    now: i64,
+) -> Option<Outcome> {
     // The stock files first, then the saves: the sync takes them in this order. Both are held until the question
     // is gone, so nobody else changes the journal in between.
     let _stock = stock::lock();
@@ -1085,7 +1137,14 @@ pub fn answer(paths: &Paths, unit: Option<&dyn UnitStock>, index: usize, chosen:
         return None;
     };
     // The tile of the question stays with the item, so the same tile is not counted twice later.
-    let named = ScannedItem::new(name, question.item.quantity, question.item.measure, question.item.quality);
+    let mut quantity = question.item.quantity;
+    if !(quantity.is_finite() && quantity > 0.0) {
+        match typed.filter(|a| usable_amount(question.item.measure, *a)) {
+            Some(amount) => quantity = amount,
+            None => return Some(Outcome::Nothing(question.target)),
+        }
+    }
+    let named = ScannedItem::new(name, quantity, question.item.measure, question.item.quality);
     let item = ScannedItem { tile_rect: question.item.tile_rect, tile_print: question.item.tile_print.clone(), ..named };
     let target = question.target;
     let outcome = if let Some(stopped) = check(paths, target) {
@@ -1099,7 +1158,11 @@ pub fn answer(paths: &Paths, unit: Option<&dyn UnitStock>, index: usize, chosen:
     };
     let failed = matches!(
         outcome,
-        Outcome::Failed(_) | Outcome::NoRight | Outcome::NotLogistician | Outcome::UnknownInUnit(_)
+        Outcome::Failed(_)
+            | Outcome::Refused { .. }
+            | Outcome::NoRight
+            | Outcome::NotLogistician
+            | Outcome::UnknownInUnit(_)
     );
     if !failed {
         drop_question(paths, index, &question);

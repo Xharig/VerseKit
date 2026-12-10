@@ -1,0 +1,3447 @@
+{
+ "generator": {
+  "$type": "ContractGenerator",
+  "generators": [
+   {
+    "debugName": "TheCollector_Small_Items",
+    "notForRelease": false,
+    "workInProgress": false,
+    "defaultAvailability": {
+     "onceOnly": false
+    },
+    "contractParams": {
+     "stringParamOverrides": [
+      {
+       "$type": "ContractStringParam",
+       "param": "Contractor",
+       "value": "@TheCollector_From"
+      }
+     ],
+     "boolParamOverrides": [
+      {
+       "$type": "ContractBoolParam",
+       "param": "CanReacceptAfterAbandoning",
+       "value": true
+      },
+      {
+       "$type": "ContractBoolParam",
+       "param": "HideInMobiGlas",
+       "value": true
+      }
+     ],
+     "propertyOverrides": []
+    },
+    "contracts": [
+     {
+      "id": "eda899b9-c58b-48df-88d9-6b34368af2f2",
+      "debugName": "TheCollector_OrbArm",
+      "notForRelease": false,
+      "workInProgress": false,
+      "template": {
+       "guid": "4edc73e2-0dd6-4ecf-57f9-6546cc47228c",
+       "path": "libs/foundry/records/contracts/contracttemplates/thecollector_orb_sandarmour",
+       "type": "ContractTemplate"
+      },
+      "paramOverrides": {
+       "stringParamOverrides": [
+        {
+         "$type": "ContractStringParam",
+         "param": "Title",
+         "value": "@TheCollector_Recipes_Title_SandArmour"
+        },
+        {
+         "$type": "ContractStringParam",
+         "param": "Description",
+         "value": "@TheCollector_Recipes_Desc_SandArmour"
+        }
+       ],
+       "boolParamOverrides": [],
+       "propertyOverrides": []
+      },
+      "additionalPrerequisites": [],
+      "contractResults": {
+       "contractResults": [
+        {
+         "$type": "ContractResult_ItemsWeighting",
+         "awardOnlyToMissionOwner": true,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "itemAwardStructure": [
+          {
+           "$type": "ItemAwardWeightings",
+           "weighting": 1,
+           "awards": [
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "a76b255e-e7d3-4171-bfd7-aa5ac6a21da7",
+              "path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/arms/qrt_combat_heavy_arms_02_02_01",
+              "type": "EntityClassDefinition"
+             }
+            },
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "b73ab0ef-5a5e-44f7-b74c-d686297d5bb5",
+              "path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/legs/qrt_combat_heavy_legs_02_02_01",
+              "type": "EntityClassDefinition"
+             }
+            },
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "b461e2c0-5f5a-4f1f-b119-4e92bbb3df1c",
+              "path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/core/qrt_combat_heavy_core_02_02_01",
+              "type": "EntityClassDefinition"
+             }
+            },
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "53741591-226f-4a5f-ab96-f091f1d60d37",
+              "path": "libs/foundry/records/entities/scitem/characters/human/starwear/helmet/heavy/qrt_combat_heavy_helmet_02_02_01",
+              "type": "EntityClassDefinition"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "$type": "ContractResult_LegacyReputation",
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "contractResultReputationAmounts": {
+          "$type": "SReputationAmountParams",
+          "factionReputation": {
+           "guid": "5f442fdd-15cc-4f62-bd10-fce2023f4d0c",
+           "path": "libs/foundry/records/factions/factionreputation/factionreputation_wikelo",
+           "type": "FactionReputation"
+          },
+          "reputationScope": {
+           "guid": "041cce33-d883-4d0b-8ae6-2f4928f2e590",
+           "path": "libs/foundry/records/reputation/scopes/reputationscope_wikelo",
+           "type": "SReputationScopeParams"
+          },
+          "reward": {
+           "guid": "89a72c52-6211-41dd-a2d6-cbf34b65004e",
+           "path": "libs/foundry/records/reputation/rewards/missionrewards_reputation/wikelo_25",
+           "type": "SReputationRewardAmount"
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "id": "31f004c2-9b77-4a0f-a500-89f89b606a96",
+      "debugName": "TheCollector_OrbVolt_KopSkull",
+      "notForRelease": false,
+      "workInProgress": false,
+      "template": {
+       "guid": "f6e9c747-40a9-4e78-814d-8bf4b7dc48dc",
+       "path": "libs/foundry/records/contracts/contracttemplates/itemresourcegathering_recipe_thecollector_lightnin_kopskull",
+       "type": "ContractTemplate"
+      },
+      "paramOverrides": {
+       "stringParamOverrides": [
+        {
+         "$type": "ContractStringParam",
+         "param": "Description",
+         "value": "@TheCollector_Recipes_Desc_KopSkull"
+        },
+        {
+         "$type": "ContractStringParam",
+         "param": "Title",
+         "value": "@TheCollector_Recipes_Title_KopSkull"
+        }
+       ],
+       "boolParamOverrides": [],
+       "propertyOverrides": []
+      },
+      "additionalPrerequisites": [],
+      "contractResults": {
+       "contractResults": [
+        {
+         "$type": "ContractResult_Item",
+         "amount": 1,
+         "sendToPlayerHomeLocation": false,
+         "awardOnlyToMissionOwner": true,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "entityClass": {
+          "guid": "c57281a9-b879-47f5-b7b5-16929d79ee5d",
+          "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/volt_rifle_energy_01_collector02",
+          "type": "EntityClassDefinition"
+         }
+        },
+        {
+         "$type": "ContractResult_Item",
+         "amount": 20,
+         "sendToPlayerHomeLocation": false,
+         "awardOnlyToMissionOwner": true,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "entityClass": {
+          "guid": "3efb1be1-8935-4124-8bf0-aec410297785",
+          "path": "libs/foundry/records/entities/scitem/weapons/magazines/volt_rifle_energy_01_mag",
+          "type": "EntityClassDefinition"
+         }
+        },
+        {
+         "$type": "ContractResult_LegacyReputation",
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "contractResultReputationAmounts": {
+          "$type": "SReputationAmountParams",
+          "factionReputation": {
+           "guid": "5f442fdd-15cc-4f62-bd10-fce2023f4d0c",
+           "path": "libs/foundry/records/factions/factionreputation/factionreputation_wikelo",
+           "type": "FactionReputation"
+          },
+          "reputationScope": {
+           "guid": "041cce33-d883-4d0b-8ae6-2f4928f2e590",
+           "path": "libs/foundry/records/reputation/scopes/reputationscope_wikelo",
+           "type": "SReputationScopeParams"
+          },
+          "reward": {
+           "guid": "e1d9b434-fcae-4442-96c0-ae9ba8f01f4b",
+           "path": "libs/foundry/records/reputation/rewards/missionrewards_reputation/wikelo_10",
+           "type": "SReputationRewardAmount"
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "id": "4df999a1-93ba-47a4-b498-cfaad7553da3",
+      "debugName": "TheCollector_GG_S71(DO_NOT_USE_STORE_EXCLUSIVE)",
+      "notForRelease": true,
+      "workInProgress": false,
+      "template": {
+       "guid": "5ae9d5fe-f29f-4f12-ac78-614569784097",
+       "path": "libs/foundry/records/contracts/contracttemplates/thecollector_gg_s71",
+       "type": "ContractTemplate"
+      },
+      "paramOverrides": {
+       "stringParamOverrides": [
+        {
+         "$type": "ContractStringParam",
+         "param": "Title",
+         "value": "@TheCollector_Trade_GG_S71_Name"
+        },
+        {
+         "$type": "ContractStringParam",
+         "param": "Description",
+         "value": "@TheCollector_Trade_GG_S71_Desc"
+        }
+       ],
+       "boolParamOverrides": [],
+       "propertyOverrides": []
+      },
+      "additionalPrerequisites": [],
+      "contractResults": {
+       "contractResults": [
+        {
+         "$type": "ContractResult_ItemsWeighting",
+         "awardOnlyToMissionOwner": true,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "itemAwardStructure": [
+          {
+           "$type": "ItemAwardWeightings",
+           "weighting": 1,
+           "awards": [
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "dddca60b-e7af-4a5f-bbe4-55c2b298fb63",
+              "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/gmni_rifle_ballistic_01_iae2023",
+              "type": "EntityClassDefinition"
+             }
+            },
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 20,
+             "entityClass": {
+              "guid": "1fc5d1dc-1fbd-480b-9b1a-a5121963de78",
+              "path": "libs/foundry/records/entities/scitem/weapons/magazines/gmni_rifle_ballistic_01_mag",
+              "type": "EntityClassDefinition"
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     },
+     {
+      "id": "e4658c41-7219-4925-8994-b69f8076dda5",
+      "debugName": "CollectorBlueprintFlowTest",
+      "notForRelease": true,
+      "workInProgress": true,
+      "template": {
+       "guid": "40890a8a-f62e-bf2f-41f9-582262c9a4b9",
+       "path": "libs/foundry/records/contracts/contracttemplates/itemresourcegathering_thecollector",
+       "type": "ContractTemplate"
+      },
+      "paramOverrides": {
+       "stringParamOverrides": [
+        {
+         "$type": "ContractStringParam",
+         "param": "Title",
+         "value": "@LOC_UNINITIALIZED"
+        },
+        {
+         "$type": "ContractStringParam",
+         "param": "Description",
+         "value": "@IAE_2955_Wolf_Rosso_Desc"
+        }
+       ],
+       "boolParamOverrides": [],
+       "propertyOverrides": [
+        {
+         "$type": "MissionProperty",
+         "missionVariableName": "HaulingOverride",
+         "extendedTextToken": "",
+         "value": {
+          "$type": "MissionPropertyValue_HaulingOrders",
+          "haulingOrderContent": [
+           {
+            "$type": "HaulingOrderContent_EntityClass",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "entityClass": {
+             "guid": "bd6ae263-9641-4359-8cc3-56d65a232786",
+             "path": "libs/foundry/records/entities/scitem/carryables/2h/carryable_2h_fl_ball_basketball_1_a",
+             "type": "EntityClassDefinition"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "additionalPrerequisites": [],
+      "contractResults": {
+       "contractResults": [
+        {
+         "$type": "ContractResult_ItemsWeighting",
+         "awardOnlyToMissionOwner": true,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "itemAwardStructure": [
+          {
+           "$type": "ItemAwardWeightings",
+           "weighting": 1,
+           "awards": [
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "cf0864b2-687c-4f1a-b722-974dcb5d29df",
+              "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/gmni_shotgun_ballistic_01_reward01",
+              "type": "EntityClassDefinition"
+             }
+            },
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 20,
+             "entityClass": {
+              "guid": "b4ef17b2-60b9-4617-a6a4-60dd053a9e73",
+              "path": "libs/foundry/records/entities/scitem/weapons/magazines/gmni_shotgun_ballistic_01_mag",
+              "type": "EntityClassDefinition"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "$type": "ContractResult_LegacyReputation",
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "contractResultReputationAmounts": {
+          "$type": "SReputationAmountParams",
+          "factionReputation": {
+           "guid": "5f442fdd-15cc-4f62-bd10-fce2023f4d0c",
+           "path": "libs/foundry/records/factions/factionreputation/factionreputation_wikelo",
+           "type": "FactionReputation"
+          },
+          "reputationScope": {
+           "guid": "041cce33-d883-4d0b-8ae6-2f4928f2e590",
+           "path": "libs/foundry/records/reputation/scopes/reputationscope_wikelo",
+           "type": "SReputationScopeParams"
+          },
+          "reward": {
+           "guid": "e1d9b434-fcae-4442-96c0-ae9ba8f01f4b",
+           "path": "libs/foundry/records/reputation/rewards/missionrewards_reputation/wikelo_10",
+           "type": "SReputationRewardAmount"
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "id": "eae3334f-310a-4213-88e5-b84d248cc083",
+      "debugName": "TheCollector_vglFlightsuit",
+      "notForRelease": false,
+      "workInProgress": false,
+      "template": {
+       "guid": "40890a8a-f62e-bf2f-41f9-582262c9a4b9",
+       "path": "libs/foundry/records/contracts/contracttemplates/itemresourcegathering_thecollector",
+       "type": "ContractTemplate"
+      },
+      "paramOverrides": {
+       "stringParamOverrides": [
+        {
+         "$type": "ContractStringParam",
+         "param": "Title",
+         "value": "@TheCollector_Recipes_Title_VGLflightsuit"
+        },
+        {
+         "$type": "ContractStringParam",
+         "param": "Description",
+         "value": "@TheCollector_Recipes_Desc_VGLflightsuit"
+        }
+       ],
+       "boolParamOverrides": [],
+       "propertyOverrides": [
+        {
+         "$type": "MissionProperty",
+         "missionVariableName": "HaulingOverride",
+         "extendedTextToken": "",
+         "value": {
+          "$type": "MissionPropertyValue_HaulingOrders",
+          "haulingOrderContent": [
+           {
+            "$type": "HaulingOrderContent_EntityClass",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "entityClass": {
+             "guid": "3b1cf59f-1e6b-4a91-9edb-f8c5ddf791ae",
+             "path": "libs/foundry/records/entities/scitem/carryables/1h/carryable_1h_cy_banu_favour_wikelo",
+             "type": "EntityClassDefinition"
+            }
+           },
+           {
+            "$type": "HaulingOrderContent_EntityClass",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "entityClass": {
+             "guid": "e7ba6337-2972-46db-b122-df73c4176027",
+             "path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/undersuit/vgl_flightsuit_01_01_01",
+             "type": "EntityClassDefinition"
+            }
+           },
+           {
+            "$type": "HaulingOrderContent_EntityClass",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "entityClass": {
+             "guid": "6dcd35c1-3d7f-441a-9c3d-119879d4b852",
+             "path": "libs/foundry/records/entities/scitem/characters/human/starwear/helmet/undersuit/vgl_flightsuit_helmet_01_01_01",
+             "type": "EntityClassDefinition"
+            }
+           },
+           {
+            "$type": "HaulingOrderContent_EntityClass",
+            "minAmount": 1,
+            "maxAmount": 1,
+            "entityClass": {
+             "guid": "ea9cdef8-a8c8-444f-8aeb-3f582326cff2",
+             "path": "libs/foundry/records/entities/scitem/carryables/tractorbeamonly/carryable_tbo_missionitem_tsg_fueltank",
+             "type": "EntityClassDefinition"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "additionalPrerequisites": [],
+      "contractResults": {
+       "contractResults": [
+        {
+         "$type": "ContractResult_ItemsWeighting",
+         "awardOnlyToMissionOwner": true,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "itemAwardStructure": [
+          {
+           "$type": "ItemAwardWeightings",
+           "weighting": 1,
+           "awards": [
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "af097f7a-9c3c-4ba9-8155-54f71cd49d73",
+              "path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/undersuit/vgl_flightsuit_01_02_01",
+              "type": "EntityClassDefinition"
+             }
+            },
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "42176077-e614-4bdf-8cce-24383458f875",
+              "path": "libs/foundry/records/entities/scitem/characters/human/starwear/helmet/undersuit/vgl_flightsuit_helmet_01_02_01",
+              "type": "EntityClassDefinition"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "$type": "ContractResult_LegacyReputation",
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "contractResultReputationAmounts": {
+          "$type": "SReputationAmountParams",
+          "factionReputation": {
+           "guid": "5f442fdd-15cc-4f62-bd10-fce2023f4d0c",
+           "path": "libs/foundry/records/factions/factionreputation/factionreputation_wikelo",
+           "type": "FactionReputation"
+          },
+          "reputationScope": {
+           "guid": "041cce33-d883-4d0b-8ae6-2f4928f2e590",
+           "path": "libs/foundry/records/reputation/scopes/reputationscope_wikelo",
+           "type": "SReputationScopeParams"
+          },
+          "reward": {
+           "guid": "e1d9b434-fcae-4442-96c0-ae9ba8f01f4b",
+           "path": "libs/foundry/records/reputation/rewards/missionrewards_reputation/wikelo_10",
+           "type": "SReputationRewardAmount"
+          }
+         }
+        },
+        {
+         "$type": "BlueprintRewards",
+         "chance": 1,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "blueprintPool": {
+          "guid": "b652a50f-657b-4e2f-92a2-55962d1f4f72",
+          "path": "libs/foundry/records/crafting/blueprintrewards/collectorwikelo/bp_reward_vgl_flightsuit_helmet_01_02_01",
+          "type": "BlueprintPoolRecord"
+         }
+        },
+        {
+         "$type": "BlueprintRewards",
+         "chance": 1,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "blueprintPool": {
+          "guid": "e71e1a05-1817-46b4-8123-7bcc6c5927a3",
+          "path": "libs/foundry/records/crafting/blueprintrewards/collectorwikelo/bp_reward_vgl_flightsuit_01_02_01",
+          "type": "BlueprintPoolRecord"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "debugName": "TheCollector_Standard",
+    "notForRelease": false,
+    "workInProgress": false,
+    "defaultAvailability": {
+     "onceOnly": false
+    },
+    "contractParams": {
+     "stringParamOverrides": [
+      {
+       "$type": "ContractStringParam",
+       "param": "Contractor",
+       "value": "@TheCollector_From"
+      }
+     ],
+     "boolParamOverrides": [
+      {
+       "$type": "ContractBoolParam",
+       "param": "CanReacceptAfterAbandoning",
+       "value": true
+      }
+     ],
+     "propertyOverrides": []
+    },
+    "contracts": [
+     {
+      "id": "028d7a46-bd97-4e32-a5bf-0b1775f05e1c",
+      "debugName": "TheCollector_Intro",
+      "notForRelease": false,
+      "workInProgress": false,
+      "template": {
+       "guid": "33224dfd-9975-4b35-9044-d9d9aaafc06d",
+       "path": "libs/foundry/records/contracts/contracttemplates/thecollector_intro",
+       "type": "ContractTemplate"
+      },
+      "paramOverrides": {
+       "stringParamOverrides": [
+        {
+         "$type": "ContractStringParam",
+         "param": "Title",
+         "value": "@TheCollector_Intro_Title"
+        },
+        {
+         "$type": "ContractStringParam",
+         "param": "Description",
+         "value": "@TheCollector_Intro_Desc"
+        },
+        {
+         "$type": "ContractStringParam",
+         "param": "Contractor",
+         "value": "@TheCollector_From"
+        }
+       ],
+       "boolParamOverrides": [
+        {
+         "$type": "ContractBoolParam",
+         "param": "OnceOnly",
+         "value": true
+        },
+        {
+         "$type": "ContractBoolParam",
+         "param": "HideInMobiGlas",
+         "value": false
+        }
+       ],
+       "propertyOverrides": []
+      },
+      "additionalPrerequisites": [],
+      "contractResults": {
+       "contractResults": [
+        {
+         "$type": "ContractResult_CompletionTags",
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "completionTags": [
+          {
+           "$type": "ContractResult_CompletionTag",
+           "count": 1,
+           "tag": {
+            "guid": "87e124b5-79d4-438d-9be4-64c6c9f755f9",
+            "path": "libs/foundry/records/tagdatabase/tagdatabase.tagdatabase",
+            "type": "Tag"
+           }
+          }
+         ]
+        },
+        {
+         "$type": "ContractResult_ItemsWeighting",
+         "awardOnlyToMissionOwner": true,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "itemAwardStructure": [
+          {
+           "$type": "ItemAwardWeightingsParams",
+           "awardsRecord": {
+            "guid": "18998a72-3a48-4d99-a62c-e6b3ec6fe93b",
+            "path": "libs/foundry/records/contracts/contractrewards/iawr_foodorderreward",
+            "type": "ItemAwardWeightingsRecord"
+           }
+          }
+         ]
+        },
+        {
+         "$type": "ContractResult_LegacyReputation",
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "contractResultReputationAmounts": {
+          "$type": "SReputationAmountParams",
+          "factionReputation": {
+           "guid": "5f442fdd-15cc-4f62-bd10-fce2023f4d0c",
+           "path": "libs/foundry/records/factions/factionreputation/factionreputation_wikelo",
+           "type": "FactionReputation"
+          },
+          "reputationScope": {
+           "guid": "041cce33-d883-4d0b-8ae6-2f4928f2e590",
+           "path": "libs/foundry/records/reputation/scopes/reputationscope_wikelo",
+           "type": "SReputationScopeParams"
+          },
+          "reward": {
+           "guid": "e1d9b434-fcae-4442-96c0-ae9ba8f01f4b",
+           "path": "libs/foundry/records/reputation/rewards/missionrewards_reputation/wikelo_10",
+           "type": "SReputationRewardAmount"
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "id": "1141c381-b38d-47af-b8eb-9b8a35985a8e",
+      "debugName": "TheCollector_Favours_Caranite",
+      "notForRelease": false,
+      "workInProgress": false,
+      "template": {
+       "guid": "6750ae03-691e-4b31-9bc8-12394094c213",
+       "path": "libs/foundry/records/contracts/contracttemplates/thecollector_forfavours_caranite",
+       "type": "ContractTemplate"
+      },
+      "paramOverrides": {
+       "stringParamOverrides": [
+        {
+         "$type": "ContractStringParam",
+         "param": "Title",
+         "value": "@TheCollector_Conversion_Favors_Title"
+        },
+        {
+         "$type": "ContractStringParam",
+         "param": "Description",
+         "value": "@TheCollector_Conversion_Favors_Desc"
+        }
+       ],
+       "boolParamOverrides": [
+        {
+         "$type": "ContractBoolParam",
+         "param": "HideInMobiGlas",
+         "value": true
+        }
+       ],
+       "propertyOverrides": [
+        {
+         "$type": "MissionProperty",
+         "missionVariableName": "HaulingOverride",
+         "extendedTextToken": "",
+         "value": {
+          "$type": "MissionPropertyValue_HaulingOrders",
+          "haulingOrderContent": [
+           {
+            "$type": "HaulingOrderContent_EntityClass",
+            "minAmount": 50,
+            "maxAmount": 0,
+            "entityClass": {
+             "guid": "0b83f4b2-1d15-4843-aa94-29f2b40a5cbe",
+             "path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_mineral_1h_carinite",
+             "type": "EntityClassDefinition"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "additionalPrerequisites": [
+       {
+        "$type": "ContractPrerequisite_CompletedContractTags"
+       }
+      ],
+      "contractResults": {
+       "contractResults": [
+        {
+         "$type": "ContractResult_Item",
+         "amount": 1,
+         "sendToPlayerHomeLocation": false,
+         "awardOnlyToMissionOwner": true,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "entityClass": {
+          "guid": "3b1cf59f-1e6b-4a91-9edb-f8c5ddf791ae",
+          "path": "libs/foundry/records/entities/scitem/carryables/1h/carryable_1h_cy_banu_favour_wikelo",
+          "type": "EntityClassDefinition"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "id": "82a0d506-def3-4ab5-b0e0-8833c7102f34",
+      "debugName": "TheCollector_Favours_PolarisParts",
+      "notForRelease": false,
+      "workInProgress": false,
+      "template": {
+       "guid": "a4fdc291-157c-4209-9eb2-cf3a0851cbd0",
+       "path": "libs/foundry/records/contracts/contracttemplates/thecollector_forfavours_polarisparts",
+       "type": "ContractTemplate"
+      },
+      "paramOverrides": {
+       "stringParamOverrides": [
+        {
+         "$type": "ContractStringParam",
+         "param": "Title",
+         "value": "@TheCollector_Conversion_SpecialFavors_Title"
+        },
+        {
+         "$type": "ContractStringParam",
+         "param": "Description",
+         "value": "@TheCollector_Conversion_SpecialFavors_Desc"
+        }
+       ],
+       "boolParamOverrides": [
+        {
+         "$type": "ContractBoolParam",
+         "param": "HideInMobiGlas",
+         "value": true
+        }
+       ],
+       "propertyOverrides": [
+        {
+         "$type": "MissionProperty",
+         "missionVariableName": "HaulingOverride",
+         "extendedTextToken": "",
+         "value": {
+          "$type": "MissionPropertyValue_HaulingOrders",
+          "haulingOrderContent": [
+           {
+            "$type": "HaulingOrderContent_Resource",
+            "maxContainerSize": -1,
+            "minSCU": 24,
+            "maxSCU": 24,
+            "resource": {
+             "guid": "bde5a2c8-2ef4-46ac-9403-2fcb79e4016c",
+             "path": "libs/foundry/records/resourcetypedatabase/resourcetypedatabase",
+             "type": "ResourceType"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "additionalPrerequisites": [
+       {
+        "$type": "ContractPrerequisite_CompletedContractTags"
+       }
+      ],
+      "contractResults": {
+       "contractResults": [
+        {
+         "$type": "ContractResult_Item",
+         "amount": 1,
+         "sendToPlayerHomeLocation": false,
+         "awardOnlyToMissionOwner": true,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "entityClass": {
+          "guid": "4b697f15-c1e2-4b35-9b79-6bff5db9021b",
+          "path": "libs/foundry/records/entities/scitem/carryables/1h/carryable_1h_cy_banu_favour_wikelo_special",
+          "type": "EntityClassDefinition"
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "debugName": "TheCollector_Vehicles",
+    "notForRelease": false,
+    "workInProgress": false,
+    "defaultAvailability": {
+     "onceOnly": false
+    },
+    "contractParams": {
+     "stringParamOverrides": [
+      {
+       "$type": "ContractStringParam",
+       "param": "Contractor",
+       "value": "@TheCollector_From"
+      }
+     ],
+     "boolParamOverrides": [
+      {
+       "$type": "ContractBoolParam",
+       "param": "CanReacceptAfterAbandoning",
+       "value": true
+      }
+     ],
+     "propertyOverrides": []
+    },
+    "contracts": [
+     {
+      "id": "0424e501-e57e-47cb-bada-79f849560b4e",
+      "debugName": "TheCollector_Vehicle_Medium_Scorpius",
+      "notForRelease": false,
+      "workInProgress": false,
+      "template": {
+       "guid": "79931994-b093-4693-b9ef-eb0de0b5699a",
+       "path": "libs/foundry/records/contracts/contracttemplates/thecollector_vehicles_scorpius",
+       "type": "ContractTemplate"
+      },
+      "paramOverrides": {
+       "stringParamOverrides": [
+        {
+         "$type": "ContractStringParam",
+         "param": "Title",
+         "value": "@TheCollector_Ships_Scorpius_TItle"
+        },
+        {
+         "$type": "ContractStringParam",
+         "param": "Description",
+         "value": "@TheCollector_Ships_Scorpius_Desc"
+        }
+       ],
+       "boolParamOverrides": [],
+       "propertyOverrides": []
+      },
+      "additionalPrerequisites": [],
+      "contractResults": {
+       "contractResults": [
+        {
+         "$type": "ContractResult_Item",
+         "amount": 1,
+         "sendToPlayerHomeLocation": false,
+         "awardOnlyToMissionOwner": true,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "entityClass": {
+          "guid": "81586add-ea18-4a95-bf0e-d102ab78d46b",
+          "path": "libs/foundry/records/entities/spaceships/rsi_scorpius_stealth",
+          "type": "EntityClassDefinition"
+         }
+        },
+        {
+         "$type": "ContractResult_LegacyReputation",
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "contractResultReputationAmounts": {
+          "$type": "SReputationAmountParams",
+          "factionReputation": {
+           "guid": "5f442fdd-15cc-4f62-bd10-fce2023f4d0c",
+           "path": "libs/foundry/records/factions/factionreputation/factionreputation_wikelo",
+           "type": "FactionReputation"
+          },
+          "reputationScope": {
+           "guid": "041cce33-d883-4d0b-8ae6-2f4928f2e590",
+           "path": "libs/foundry/records/reputation/scopes/reputationscope_wikelo",
+           "type": "SReputationScopeParams"
+          },
+          "reward": {
+           "guid": "5355f7db-45aa-4934-afc0-55f1c1ce4b3a",
+           "path": "libs/foundry/records/reputation/rewards/missionrewards_reputation/wikelo_100",
+           "type": "SReputationRewardAmount"
+          }
+         }
+        }
+       ]
+      }
+     },
+     {
+      "id": "3c839c32-d313-4c13-ade0-eb45b5bdea4b",
+      "debugName": "TheCollector_Vehicle_Small_Kruger_Wolf_Unique",
+      "notForRelease": false,
+      "workInProgress": false,
+      "template": {
+       "guid": "40890a8a-f62e-bf2f-41f9-582262c9a4b9",
+       "path": "libs/foundry/records/contracts/contracttemplates/itemresourcegathering_thecollector",
+       "type": "ContractTemplate"
+      },
+      "paramOverrides": {
+       "stringParamOverrides": [
+        {
+         "$type": "ContractStringParam",
+         "param": "Title",
+         "value": "@TheCollector_Ships_Wolf_Unique_Title"
+        },
+        {
+         "$type": "ContractStringParam",
+         "param": "Description",
+         "value": "@TheCollector_Ships_Wolf_Unique_Desc"
+        }
+       ],
+       "boolParamOverrides": [
+        {
+         "$type": "ContractBoolParam",
+         "param": "OnceOnly",
+         "value": true
+        }
+       ],
+       "propertyOverrides": [
+        {
+         "$type": "MissionProperty",
+         "missionVariableName": "HaulingOverride",
+         "extendedTextToken": "",
+         "value": {
+          "$type": "MissionPropertyValue_HaulingOrders",
+          "haulingOrderContent": [
+           {
+            "$type": "HaulingOrderContent_EntityClass",
+            "minAmount": 5,
+            "maxAmount": 5,
+            "entityClass": {
+             "guid": "3b1cf59f-1e6b-4a91-9edb-f8c5ddf791ae",
+             "path": "libs/foundry/records/entities/scitem/carryables/1h/carryable_1h_cy_banu_favour_wikelo",
+             "type": "EntityClassDefinition"
+            }
+           }
+          ]
+         }
+        }
+       ]
+      },
+      "additionalPrerequisites": [
+       {
+        "$type": "ContractPrerequisite_Reputation",
+        "exclude": false,
+        "minStanding": {
+         "guid": "c7709b23-ddf7-4f3a-8ac9-fb4e0821d6b8",
+         "path": "libs/foundry/records/reputation/standings/affinity/reputationstanding_wikelo_001",
+         "type": "SReputationStandingParams"
+        },
+        "maxStanding": {
+         "guid": "2fbe1445-6567-441b-b95a-079f8e5b43d7",
+         "path": "libs/foundry/records/reputation/standings/affinity/reputationstanding_wikelo_002",
+         "type": "SReputationStandingParams"
+        }
+       }
+      ],
+      "contractResults": {
+       "contractResults": [
+        {
+         "$type": "ContractResult_ItemsWeighting",
+         "awardOnlyToMissionOwner": true,
+         "missionResults": [
+          true,
+          false,
+          false,
+          false,
+          false
+         ],
+         "itemAwardStructure": [
+          {
+           "$type": "ItemAwardWeightings",
+           "weighting": 1,
+           "awards": [
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "6e0b78ef-3bab-49d1-abb0-aa8f092918de",
+              "path": "libs/foundry/records/entities/scitem/characters/human/starwear/helmet/heavy/qrt_specialist_heavy_helmet_01_03_01",
+              "type": "EntityClassDefinition"
+             }
+            },
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "f78d7ac5-5e6d-43e1-9256-d30c0bb4a316",
+              "path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/core/qrt_specialist_heavy_core_01_03_01",
+              "type": "EntityClassDefinition"
+             }
+            },
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "46400a70-d299-4fd9-8d7a-285538740bb4",
+              "path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/arms/qrt_specialist_heavy_arms_01_03_01",
+              "type": "EntityClassDefinition"
+             }
+            },
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "8e4c40b3-f9eb-40f3-811d-01a5099fdcd6",
+              "path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/legs/qrt_specialist_heavy_legs_01_03_01",
+              "type": "EntityClassDefinition"
+             }
+            },
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "123f7dff-f340-48f9-af35-86f986ec86d2",
+              "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/volt_lmg_energy_01_collector01",
+              "type": "EntityClassDefinition"
+             }
+            },
+            {
+             "$type": "ItemAwardEntityClass",
+             "amountToAward": 1,
+             "entityClass": {
+              "guid": "86d0db63-70b6-41eb-be32-a14190ebd57d",
+              "path": "libs/foundry/records/entities/spaceships/krig_l21_wolf_collector_military",
+              "type": "EntityClassDefinition"
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "records": {
+  "9904aaa2-9a13-48d2-a48d-7494e60d012f": {
+   "$type": "EntityClassDefinition",
+   "$guid": "9904aaa2-9a13-48d2-a48d-7494e60d012f",
+   "$path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_mineral_1h_carinitepure",
+   "$name": "EntityClassDefinition.Harvestable_Mineral_1H_CarinitePure",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@items_commodities_carinite_pure"
+      }
+     }
+    }
+   ]
+  },
+  "3c09b16a-0c8b-41df-84c9-e0a4a271c0fa": {
+   "$type": "EntityClassDefinition",
+   "$guid": "3c09b16a-0c8b-41df-84c9-e0a4a271c0fa",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/core/qrt_specialist_heavy_core_01_01_01",
+   "$name": "EntityClassDefinition.qrt_specialist_heavy_core_01_01_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_qrt_specialist_heavy_core_01_01_01"
+      }
+     }
+    }
+   ]
+  },
+  "8821103e-f5fa-46d9-99c4-f3d6b5e5cb24": {
+   "$type": "EntityClassDefinition",
+   "$guid": "8821103e-f5fa-46d9-99c4-f3d6b5e5cb24",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/starwear/helmet/heavy/qrt_specialist_heavy_helmet_01_01_01",
+   "$name": "EntityClassDefinition.qrt_specialist_heavy_helmet_01_01_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_qrt_specialist_heavy_helmet_01_01_01"
+      }
+     }
+    }
+   ]
+  },
+  "4221af8b-ae76-423e-b178-169756aa1757": {
+   "$type": "EntityClassDefinition",
+   "$guid": "4221af8b-ae76-423e-b178-169756aa1757",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/legs/qrt_specialist_heavy_legs_01_01_01",
+   "$name": "EntityClassDefinition.qrt_specialist_heavy_legs_01_01_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_qrt_specialist_heavy_legs_01_01_01"
+      }
+     }
+    }
+   ]
+  },
+  "127fb2c6-6566-4e17-8e6c-ce214e2ec408": {
+   "$type": "EntityClassDefinition",
+   "$guid": "127fb2c6-6566-4e17-8e6c-ce214e2ec408",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/arms/qrt_specialist_heavy_arms_01_01_01",
+   "$name": "EntityClassDefinition.qrt_specialist_heavy_arms_01_01_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_qrt_specialist_heavy_arms_01_01_01"
+      }
+     }
+    }
+   ]
+  },
+  "4edc73e2-0dd6-4ecf-57f9-6546cc47228c": {
+   "$type": "ContractTemplate",
+   "$guid": "4edc73e2-0dd6-4ecf-57f9-6546cc47228c",
+   "$path": "libs/foundry/records/contracts/contracttemplates/thecollector_orb_sandarmour",
+   "$name": "ContractTemplate.TheCollector_Orb_SandArmour",
+   "objectiveTokens": [
+    {
+     "objectiveHandler": {
+      "$type": "ObjectiveHandler_Hauling",
+      "haulingOrders": [
+       {
+        "$type": "HaulingOrder_Property"
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 1,
+        "maxAmount": 1,
+        "entityClass": {
+         "guid": "9904aaa2-9a13-48d2-a48d-7494e60d012f",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_mineral_1h_carinitepure",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 1,
+        "maxAmount": 0,
+        "entityClass": {
+         "guid": "3c09b16a-0c8b-41df-84c9-e0a4a271c0fa",
+         "path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/core/qrt_specialist_heavy_core_01_01_01",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 1,
+        "maxAmount": 0,
+        "entityClass": {
+         "guid": "8821103e-f5fa-46d9-99c4-f3d6b5e5cb24",
+         "path": "libs/foundry/records/entities/scitem/characters/human/starwear/helmet/heavy/qrt_specialist_heavy_helmet_01_01_01",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 1,
+        "maxAmount": 0,
+        "entityClass": {
+         "guid": "4221af8b-ae76-423e-b178-169756aa1757",
+         "path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/legs/qrt_specialist_heavy_legs_01_01_01",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 1,
+        "maxAmount": 0,
+        "entityClass": {
+         "guid": "127fb2c6-6566-4e17-8e6c-ce214e2ec408",
+         "path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/arms/qrt_specialist_heavy_arms_01_01_01",
+         "type": "EntityClassDefinition"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "contractProperties": [
+    {
+     "$type": "MissionProperty",
+     "missionVariableName": "HaulingOverride",
+     "extendedTextToken": "",
+     "value": {
+      "$type": "MissionPropertyValue_HaulingOrders",
+      "haulingOrderContent": []
+     }
+    }
+   ]
+  },
+  "a76b255e-e7d3-4171-bfd7-aa5ac6a21da7": {
+   "$type": "EntityClassDefinition",
+   "$guid": "a76b255e-e7d3-4171-bfd7-aa5ac6a21da7",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/arms/qrt_combat_heavy_arms_02_02_01",
+   "$name": "EntityClassDefinition.qrt_combat_heavy_arms_02_02_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_qrt_combat_heavy_arms_02_02_01"
+      }
+     }
+    }
+   ]
+  },
+  "b73ab0ef-5a5e-44f7-b74c-d686297d5bb5": {
+   "$type": "EntityClassDefinition",
+   "$guid": "b73ab0ef-5a5e-44f7-b74c-d686297d5bb5",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/legs/qrt_combat_heavy_legs_02_02_01",
+   "$name": "EntityClassDefinition.qrt_combat_heavy_legs_02_02_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_qrt_combat_heavy_legs_02_02_01"
+      }
+     }
+    }
+   ]
+  },
+  "b461e2c0-5f5a-4f1f-b119-4e92bbb3df1c": {
+   "$type": "EntityClassDefinition",
+   "$guid": "b461e2c0-5f5a-4f1f-b119-4e92bbb3df1c",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/core/qrt_combat_heavy_core_02_02_01",
+   "$name": "EntityClassDefinition.qrt_combat_heavy_core_02_02_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_qrt_combat_heavy_core_02_02_01"
+      }
+     }
+    }
+   ]
+  },
+  "53741591-226f-4a5f-ab96-f091f1d60d37": {
+   "$type": "EntityClassDefinition",
+   "$guid": "53741591-226f-4a5f-ab96-f091f1d60d37",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/starwear/helmet/heavy/qrt_combat_heavy_helmet_02_02_01",
+   "$name": "EntityClassDefinition.qrt_combat_heavy_helmet_02_02_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_qrt_combat_heavy_helmet_02_02_01"
+      }
+     }
+    }
+   ]
+  },
+  "89a72c52-6211-41dd-a2d6-cbf34b65004e": {
+   "$type": "SReputationRewardAmount",
+   "$guid": "89a72c52-6211-41dd-a2d6-cbf34b65004e",
+   "$path": "libs/foundry/records/reputation/rewards/missionrewards_reputation/wikelo_25",
+   "$name": "SReputationRewardAmount.Wikelo_25",
+   "reputationAmount": 25
+  },
+  "0b83f4b2-1d15-4843-aa94-29f2b40a5cbe": {
+   "$type": "EntityClassDefinition",
+   "$guid": "0b83f4b2-1d15-4843-aa94-29f2b40a5cbe",
+   "$path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_mineral_1h_carinite",
+   "$name": "EntityClassDefinition.Harvestable_Mineral_1H_Carinite",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@items_commodities_carinite"
+      }
+     }
+    }
+   ]
+  },
+  "ee704f52-8794-434d-bcd7-47fec365ffbd": {
+   "$type": "EntityClassDefinition",
+   "$guid": "ee704f52-8794-434d-bcd7-47fec365ffbd",
+   "$path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_ore_1h_saldyniumore",
+   "$name": "EntityClassDefinition.Harvestable_Ore_1H_SaldyniumOre",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@items_commodities_saldynium_ore"
+      }
+     }
+    }
+   ]
+  },
+  "b144a16c-bba4-427e-9f78-bd379f9509f8": {
+   "$type": "EntityClassDefinition",
+   "$guid": "b144a16c-bba4-427e-9f78-bd379f9509f8",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/volt_rifle_energy_01",
+   "$name": "EntityClassDefinition.volt_rifle_energy_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Namevolt_rifle_energy_01"
+      }
+     }
+    }
+   ]
+  },
+  "31033547-e451-44d2-85df-ab16b9d083d9": {
+   "$type": "EntityClassDefinition",
+   "$guid": "31033547-e451-44d2-85df-ab16b9d083d9",
+   "$path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_trophy_1h_kopionhorn_tundra",
+   "$name": "EntityClassDefinition.Harvestable_Trophy_1H_KopionHorn_Tundra",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@items_commodities_kopionhorn_tundra"
+      }
+     }
+    }
+   ]
+  },
+  "118652a7-cc27-44ea-b362-96fcfeef8774": {
+   "$type": "EntityClassDefinition",
+   "$guid": "118652a7-cc27-44ea-b362-96fcfeef8774",
+   "$path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_ore_1h_jacliumore",
+   "$name": "EntityClassDefinition.Harvestable_Ore_1H_JacliumOre",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@items_commodities_jaclium_ore"
+      }
+     }
+    }
+   ]
+  },
+  "f6e9c747-40a9-4e78-814d-8bf4b7dc48dc": {
+   "$type": "ContractTemplate",
+   "$guid": "f6e9c747-40a9-4e78-814d-8bf4b7dc48dc",
+   "$path": "libs/foundry/records/contracts/contracttemplates/itemresourcegathering_recipe_thecollector_lightnin_kopskull",
+   "$name": "ContractTemplate.ItemResourceGathering_Recipe_TheCollector_Lightnin_KopSkull",
+   "objectiveTokens": [
+    {
+     "objectiveHandler": {
+      "$type": "ObjectiveHandler_Hauling",
+      "haulingOrders": [
+       {
+        "$type": "HaulingOrder_Property"
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 10,
+        "maxAmount": 10,
+        "entityClass": {
+         "guid": "0b83f4b2-1d15-4843-aa94-29f2b40a5cbe",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_mineral_1h_carinite",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 15,
+        "maxAmount": 15,
+        "entityClass": {
+         "guid": "ee704f52-8794-434d-bcd7-47fec365ffbd",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_ore_1h_saldyniumore",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 1,
+        "maxAmount": 0,
+        "entityClass": {
+         "guid": "b144a16c-bba4-427e-9f78-bd379f9509f8",
+         "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/volt_rifle_energy_01",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 20,
+        "maxAmount": 20,
+        "entityClass": {
+         "guid": "31033547-e451-44d2-85df-ab16b9d083d9",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_trophy_1h_kopionhorn_tundra",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 20,
+        "maxAmount": 20,
+        "entityClass": {
+         "guid": "118652a7-cc27-44ea-b362-96fcfeef8774",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_ore_1h_jacliumore",
+         "type": "EntityClassDefinition"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "contractProperties": [
+    {
+     "$type": "MissionProperty",
+     "missionVariableName": "HaulingOverride",
+     "extendedTextToken": "",
+     "value": {
+      "$type": "MissionPropertyValue_HaulingOrders",
+      "haulingOrderContent": []
+     }
+    }
+   ]
+  },
+  "c57281a9-b879-47f5-b7b5-16929d79ee5d": {
+   "$type": "EntityClassDefinition",
+   "$guid": "c57281a9-b879-47f5-b7b5-16929d79ee5d",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/volt_rifle_energy_01_collector02",
+   "$name": "EntityClassDefinition.volt_rifle_energy_01_collector02",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Namevolt_rifle_energy_01_collector02"
+      }
+     }
+    }
+   ]
+  },
+  "3efb1be1-8935-4124-8bf0-aec410297785": {
+   "$type": "EntityClassDefinition",
+   "$guid": "3efb1be1-8935-4124-8bf0-aec410297785",
+   "$path": "libs/foundry/records/entities/scitem/weapons/magazines/volt_rifle_energy_01_mag",
+   "$name": "EntityClassDefinition.volt_rifle_energy_01_mag",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Namevolt_rifle_energy_01_mag"
+      }
+     }
+    }
+   ]
+  },
+  "e1d9b434-fcae-4442-96c0-ae9ba8f01f4b": {
+   "$type": "SReputationRewardAmount",
+   "$guid": "e1d9b434-fcae-4442-96c0-ae9ba8f01f4b",
+   "$path": "libs/foundry/records/reputation/rewards/missionrewards_reputation/wikelo_10",
+   "$name": "SReputationRewardAmount.Wikelo_10",
+   "reputationAmount": 10
+  },
+  "39086302-d8f9-457d-a746-255c511ea6cf": {
+   "$type": "EntityClassDefinition",
+   "$guid": "39086302-d8f9-457d-a746-255c511ea6cf",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/gmni_rifle_ballistic_01",
+   "$name": "EntityClassDefinition.gmni_rifle_ballistic_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_NameGMNI_rifle_ballistic_01"
+      }
+     }
+    }
+   ]
+  },
+  "5ae9d5fe-f29f-4f12-ac78-614569784097": {
+   "$type": "ContractTemplate",
+   "$guid": "5ae9d5fe-f29f-4f12-ac78-614569784097",
+   "$path": "libs/foundry/records/contracts/contracttemplates/thecollector_gg_s71",
+   "$name": "ContractTemplate.TheCollector_GG_S71",
+   "objectiveTokens": [
+    {
+     "objectiveHandler": {
+      "$type": "ObjectiveHandler_Hauling",
+      "haulingOrders": [
+       {
+        "$type": "HaulingOrder_Property"
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 10,
+        "maxAmount": 10,
+        "entityClass": {
+         "guid": "0b83f4b2-1d15-4843-aa94-29f2b40a5cbe",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_mineral_1h_carinite",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 10,
+        "maxAmount": 10,
+        "entityClass": {
+         "guid": "ee704f52-8794-434d-bcd7-47fec365ffbd",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_ore_1h_saldyniumore",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 10,
+        "maxAmount": 10,
+        "entityClass": {
+         "guid": "118652a7-cc27-44ea-b362-96fcfeef8774",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_ore_1h_jacliumore",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 1,
+        "maxAmount": 0,
+        "entityClass": {
+         "guid": "9904aaa2-9a13-48d2-a48d-7494e60d012f",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_mineral_1h_carinitepure",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 1,
+        "maxAmount": 0,
+        "entityClass": {
+         "guid": "39086302-d8f9-457d-a746-255c511ea6cf",
+         "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/gmni_rifle_ballistic_01",
+         "type": "EntityClassDefinition"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "contractProperties": [
+    {
+     "$type": "MissionProperty",
+     "missionVariableName": "HaulingOverride",
+     "extendedTextToken": "",
+     "value": {
+      "$type": "MissionPropertyValue_HaulingOrders",
+      "haulingOrderContent": []
+     }
+    }
+   ]
+  },
+  "dddca60b-e7af-4a5f-bbe4-55c2b298fb63": {
+   "$type": "EntityClassDefinition",
+   "$guid": "dddca60b-e7af-4a5f-bbe4-55c2b298fb63",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/gmni_rifle_ballistic_01_iae2023",
+   "$name": "EntityClassDefinition.gmni_rifle_ballistic_01_iae2023",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Namegmni_rifle_ballistic_01_IAE2023"
+      }
+     }
+    }
+   ]
+  },
+  "1fc5d1dc-1fbd-480b-9b1a-a5121963de78": {
+   "$type": "EntityClassDefinition",
+   "$guid": "1fc5d1dc-1fbd-480b-9b1a-a5121963de78",
+   "$path": "libs/foundry/records/entities/scitem/weapons/magazines/gmni_rifle_ballistic_01_mag",
+   "$name": "EntityClassDefinition.gmni_rifle_ballistic_01_mag",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Namegmni_rifle_ballistic_01_mag"
+      }
+     }
+    }
+   ]
+  },
+  "40890a8a-f62e-bf2f-41f9-582262c9a4b9": {
+   "$type": "ContractTemplate",
+   "$guid": "40890a8a-f62e-bf2f-41f9-582262c9a4b9",
+   "$path": "libs/foundry/records/contracts/contracttemplates/itemresourcegathering_thecollector",
+   "$name": "ContractTemplate.ItemResourceGathering_TheCollector",
+   "objectiveTokens": [
+    {
+     "objectiveHandler": {
+      "$type": "ObjectiveHandler_Hauling",
+      "haulingOrders": [
+       {
+        "$type": "HaulingOrder_Property"
+       }
+      ]
+     }
+    }
+   ],
+   "contractProperties": [
+    {
+     "$type": "MissionProperty",
+     "missionVariableName": "HaulingOverride",
+     "extendedTextToken": "",
+     "value": {
+      "$type": "MissionPropertyValue_HaulingOrders",
+      "haulingOrderContent": []
+     }
+    }
+   ]
+  },
+  "cf0864b2-687c-4f1a-b722-974dcb5d29df": {
+   "$type": "EntityClassDefinition",
+   "$guid": "cf0864b2-687c-4f1a-b722-974dcb5d29df",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/gmni_shotgun_ballistic_01_reward01",
+   "$name": "EntityClassDefinition.gmni_shotgun_ballistic_01_reward01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Namegmni_shotgun_ballistic_01_reward01"
+      }
+     }
+    }
+   ]
+  },
+  "b4ef17b2-60b9-4617-a6a4-60dd053a9e73": {
+   "$type": "EntityClassDefinition",
+   "$guid": "b4ef17b2-60b9-4617-a6a4-60dd053a9e73",
+   "$path": "libs/foundry/records/entities/scitem/weapons/magazines/gmni_shotgun_ballistic_01_mag",
+   "$name": "EntityClassDefinition.gmni_shotgun_ballistic_01_mag",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Namegmni_shotgun_ballistic_01_mag"
+      }
+     }
+    }
+   ]
+  },
+  "bd6ae263-9641-4359-8cc3-56d65a232786": {
+   "$type": "EntityClassDefinition",
+   "$guid": "bd6ae263-9641-4359-8cc3-56d65a232786",
+   "$path": "libs/foundry/records/entities/scitem/carryables/2h/carryable_2h_fl_ball_basketball_1_a",
+   "$name": "EntityClassDefinition.Carryable_2H_FL_ball_basketball_1_a",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_NameCarryable_2H_FL_ball_basketball_1_a"
+      }
+     }
+    }
+   ]
+  },
+  "af097f7a-9c3c-4ba9-8155-54f71cd49d73": {
+   "$type": "EntityClassDefinition",
+   "$guid": "af097f7a-9c3c-4ba9-8155-54f71cd49d73",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/undersuit/vgl_flightsuit_01_02_01",
+   "$name": "EntityClassDefinition.vgl_flightsuit_01_02_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_vgl_flightsuit_01_02_01"
+      }
+     }
+    }
+   ]
+  },
+  "42176077-e614-4bdf-8cce-24383458f875": {
+   "$type": "EntityClassDefinition",
+   "$guid": "42176077-e614-4bdf-8cce-24383458f875",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/starwear/helmet/undersuit/vgl_flightsuit_helmet_01_02_01",
+   "$name": "EntityClassDefinition.vgl_flightsuit_helmet_01_02_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_vgl_flightsuit_helmet_01_02_01"
+      }
+     }
+    }
+   ]
+  },
+  "b652a50f-657b-4e2f-92a2-55962d1f4f72": {
+   "$type": "BlueprintPoolRecord",
+   "$guid": "b652a50f-657b-4e2f-92a2-55962d1f4f72",
+   "$path": "libs/foundry/records/crafting/blueprintrewards/collectorwikelo/bp_reward_vgl_flightsuit_helmet_01_02_01",
+   "$name": "BlueprintPoolRecord.BP_REWARD_vgl_flightsuit_helmet_01_02_01",
+   "blueprintRewards": [
+    {
+     "$type": "BlueprintReward",
+     "weight": 1,
+     "blueprintRecord": {
+      "guid": "ffaa61a2-1c00-4f0a-a855-a06855f9ce6b",
+      "path": "libs/foundry/records/crafting/blueprints/crafting/fpsgear/armour/flightsuit/bp_craft_vgl_flightsuit_helmet_01_02_01",
+      "type": "CraftingBlueprintRecord"
+     }
+    }
+   ]
+  },
+  "e71e1a05-1817-46b4-8123-7bcc6c5927a3": {
+   "$type": "BlueprintPoolRecord",
+   "$guid": "e71e1a05-1817-46b4-8123-7bcc6c5927a3",
+   "$path": "libs/foundry/records/crafting/blueprintrewards/collectorwikelo/bp_reward_vgl_flightsuit_01_02_01",
+   "$name": "BlueprintPoolRecord.BP_REWARD_vgl_flightsuit_01_02_01",
+   "blueprintRewards": [
+    {
+     "$type": "BlueprintReward",
+     "weight": 1,
+     "blueprintRecord": {
+      "guid": "51094096-711d-4779-a1c1-cda936211a1b",
+      "path": "libs/foundry/records/crafting/blueprints/crafting/fpsgear/armour/flightsuit/bp_craft_vgl_flightsuit_01_02_01",
+      "type": "CraftingBlueprintRecord"
+     }
+    }
+   ]
+  },
+  "3b1cf59f-1e6b-4a91-9edb-f8c5ddf791ae": {
+   "$type": "EntityClassDefinition",
+   "$guid": "3b1cf59f-1e6b-4a91-9edb-f8c5ddf791ae",
+   "$path": "libs/foundry/records/entities/scitem/carryables/1h/carryable_1h_cy_banu_favour_wikelo",
+   "$name": "EntityClassDefinition.Carryable_1H_CY_banu_favour_Wikelo",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@TheCollector_Coin_Name"
+      }
+     }
+    }
+   ]
+  },
+  "e7ba6337-2972-46db-b122-df73c4176027": {
+   "$type": "EntityClassDefinition",
+   "$guid": "e7ba6337-2972-46db-b122-df73c4176027",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/undersuit/vgl_flightsuit_01_01_01",
+   "$name": "EntityClassDefinition.vgl_flightsuit_01_01_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_vgl_flightsuit_01_01_01"
+      }
+     }
+    }
+   ]
+  },
+  "6dcd35c1-3d7f-441a-9c3d-119879d4b852": {
+   "$type": "EntityClassDefinition",
+   "$guid": "6dcd35c1-3d7f-441a-9c3d-119879d4b852",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/starwear/helmet/undersuit/vgl_flightsuit_helmet_01_01_01",
+   "$name": "EntityClassDefinition.vgl_flightsuit_helmet_01_01_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_vgl_flightsuit_helmet_01_01_01"
+      }
+     }
+    }
+   ]
+  },
+  "ea9cdef8-a8c8-444f-8aeb-3f582326cff2": {
+   "$type": "EntityClassDefinition",
+   "$guid": "ea9cdef8-a8c8-444f-8aeb-3f582326cff2",
+   "$path": "libs/foundry/records/entities/scitem/carryables/tractorbeamonly/carryable_tbo_missionitem_tsg_fueltank",
+   "$name": "EntityClassDefinition.Carryable_TBO_MissionItem_TSG_FuelTank",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_NameCarryable_TBO_MissionItem_TSG_FuelTank"
+      }
+     }
+    }
+   ]
+  },
+  "3d4210ba-aaa9-4154-b3a9-2b917d832257": {
+   "$type": "EntityClassDefinition",
+   "$guid": "3d4210ba-aaa9-4154-b3a9-2b917d832257",
+   "$path": "libs/foundry/records/entities/scitem/carryables/1h/drink_bottle_vestal_01_a",
+   "$name": "EntityClassDefinition.Drink_bottle_vestal_01_a",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_NameDrink_bottle_vestal_01_a"
+      }
+     }
+    }
+   ]
+  },
+  "33224dfd-9975-4b35-9044-d9d9aaafc06d": {
+   "$type": "ContractTemplate",
+   "$guid": "33224dfd-9975-4b35-9044-d9d9aaafc06d",
+   "$path": "libs/foundry/records/contracts/contracttemplates/thecollector_intro",
+   "$name": "ContractTemplate.TheCollector_Intro",
+   "objectiveTokens": [
+    {
+     "objectiveHandler": {
+      "$type": "ObjectiveHandler_Hauling",
+      "haulingOrders": [
+       {
+        "$type": "HaulingOrder_Property"
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 1,
+        "maxAmount": 0,
+        "entityClass": {
+         "guid": "3d4210ba-aaa9-4154-b3a9-2b917d832257",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/drink_bottle_vestal_01_a",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 3,
+        "maxAmount": 0,
+        "entityClass": {
+         "guid": "31033547-e451-44d2-85df-ab16b9d083d9",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/harvestable_trophy_1h_kopionhorn_tundra",
+         "type": "EntityClassDefinition"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "contractProperties": [
+    {
+     "$type": "MissionProperty",
+     "missionVariableName": "HaulingOverride",
+     "extendedTextToken": "",
+     "value": {
+      "$type": "MissionPropertyValue_HaulingOrders",
+      "haulingOrderContent": []
+     }
+    }
+   ]
+  },
+  "18998a72-3a48-4d99-a62c-e6b3ec6fe93b": {
+   "$type": "ItemAwardWeightingsRecord",
+   "$guid": "18998a72-3a48-4d99-a62c-e6b3ec6fe93b",
+   "$path": "libs/foundry/records/contracts/contractrewards/iawr_foodorderreward",
+   "$name": "ItemAwardWeightingsRecord.IAWR_FoodOrderReward",
+   "$tag": "Unknown",
+   "itemAwardStructure": [
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "1e8c8486-7a7e-433a-9c44-81e10f611370",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2021_07",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "d01bb888-e787-463a-8d9c-68fcaae49826",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2021_07",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "71bdf45a-a250-4417-85c0-634185808d6a",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2021_10",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "61877a59-553f-495e-84a2-9655bcdd5a46",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2021_10",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "f83214d0-3abf-4f1f-98ef-0e53ec30fcb3",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2022_12",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "934b6be5-af09-41bc-a804-c0857200548e",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2022_12",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "5d09f182-57a0-456f-a263-36634d76744d",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2022_02",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "850439d1-2689-44d0-872f-86e06d437ff9",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2022_02",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "46f648b2-d6a2-4c9c-82a4-9dd1ee5f516b",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2023_10",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "45823952-1cad-458f-a8a3-02cb83ad548d",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2023_10",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "13f24921-b9c2-4d3d-9231-86e97bd95c01",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2023_19",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "0d385856-b8fc-46b7-b0e6-4a242c7c9c67",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2023_19",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "437d5974-713c-4384-bafd-8b2149f727ea",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2024_19",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "29a75b64-4a86-423c-98e8-feccd35e6809",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2024_19",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "d6807e5b-232a-4974-af0c-038499f96977",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2024_10",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "26887e82-4683-4ef2-b7e7-9e308911b069",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2024_10",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "26887e82-4683-4ef2-b7e7-9e308911b069",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2024_10",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "d6807e5b-232a-4974-af0c-038499f96977",
+        "path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2024_10",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "1c3b19d9-6e60-4ec6-8fe2-968079e6edbc",
+        "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/ksar_pistol_ballistic_01_iae2023",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 20,
+       "entityClass": {
+        "guid": "90b873da-1d15-48ba-86f5-f5633e958c33",
+        "path": "libs/foundry/records/entities/scitem/weapons/magazines/ksar_pistol_ballistic_01_mag",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "ddda1704-45d6-4db8-8e66-4cbb588dfdbe",
+        "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/ksar_rifle_energy_01_iae2023",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 20,
+       "entityClass": {
+        "guid": "91cfb7dc-660b-4505-b86a-6028c9a3f54d",
+        "path": "libs/foundry/records/entities/scitem/weapons/magazines/ksar_rifle_energy_01_mag",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "78300945-3145-4747-9b71-893a37152048",
+        "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/klwe_lmg_energy_01_iae2201",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 20,
+       "entityClass": {
+        "guid": "b62224ba-5c56-4306-857a-70de7d570767",
+        "path": "libs/foundry/records/entities/scitem/weapons/magazines/klwe_lmg_energy_01_mag",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "4a1b92d4-103b-42b5-97b1-8dee5479e770",
+        "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/klwe_rifle_energy_01_iae2201",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 20,
+       "entityClass": {
+        "guid": "0988e9ce-5f5d-4eb8-83a7-dc70f187579d",
+        "path": "libs/foundry/records/entities/scitem/weapons/magazines/klwe_rifle_energy_01_mag",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "ab479579-efda-45e3-b2f5-a08650708cf7",
+        "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/ksar_shotgun_ballistic_01_iae2201",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 20,
+       "entityClass": {
+        "guid": "3326f182-d089-45d5-b090-f438d6f65f17",
+        "path": "libs/foundry/records/entities/scitem/weapons/magazines/ksar_shotgun_ballistic_01_mag",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "7a81b598-ce83-44e0-88f9-482e528c3747",
+        "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/behr_smg_ballistic_01_iae2201",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 20,
+       "entityClass": {
+        "guid": "90adb28a-049e-4357-8000-a4bb75bb7f6f",
+        "path": "libs/foundry/records/entities/scitem/weapons/magazines/behr_smg_ballistic_01_mag",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 1,
+       "entityClass": {
+        "guid": "89a070b3-4abc-466e-915c-55a6bd2fd441",
+        "path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/gmni_sniper_ballistic_01_iae2201",
+        "type": "EntityClassDefinition"
+       }
+      },
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 20,
+       "entityClass": {
+        "guid": "c12a76b1-80b2-4db5-9648-20a1cd0f4d67",
+        "path": "libs/foundry/records/entities/scitem/weapons/magazines/gmni_sniper_ballistic_01_mag",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 0.001,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 69,
+       "entityClass": {
+        "guid": "1dfebe81-c6b7-4102-9b5e-0ebe2faa44d3",
+        "path": "libs/foundry/records/entities/scitem/carryables/1h/food_burrito_01_beef_a",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    },
+    {
+     "$type": "ItemAwardWeightings",
+     "weighting": 1e-05,
+     "awards": [
+      {
+       "$type": "ItemAwardEntityClass",
+       "amountToAward": 420,
+       "entityClass": {
+        "guid": "99123640-9527-46f6-8fb2-e7eaf2e60a42",
+        "path": "libs/foundry/records/entities/scitem/carryables/1h/food_bar_snaggle_01_smoke_a",
+        "type": "EntityClassDefinition"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "1e8c8486-7a7e-433a-9c44-81e10f611370": {
+   "$type": "EntityClassDefinition",
+   "$guid": "1e8c8486-7a7e-433a-9c44-81e10f611370",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2021_07",
+   "$name": "EntityClassDefinition.cbd_hat_03_iae2021_07",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_cbd_hat_03_iae2021_07"
+      }
+     }
+    }
+   ]
+  },
+  "d01bb888-e787-463a-8d9c-68fcaae49826": {
+   "$type": "EntityClassDefinition",
+   "$guid": "d01bb888-e787-463a-8d9c-68fcaae49826",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2021_07",
+   "$name": "EntityClassDefinition.eld_shirt_04_iae2021_07",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_eld_shirt_04_iae2021_07"
+      }
+     }
+    }
+   ]
+  },
+  "71bdf45a-a250-4417-85c0-634185808d6a": {
+   "$type": "EntityClassDefinition",
+   "$guid": "71bdf45a-a250-4417-85c0-634185808d6a",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2021_10",
+   "$name": "EntityClassDefinition.eld_shirt_04_iae2021_10",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_eld_shirt_04_iae2021_10"
+      }
+     }
+    }
+   ]
+  },
+  "61877a59-553f-495e-84a2-9655bcdd5a46": {
+   "$type": "EntityClassDefinition",
+   "$guid": "61877a59-553f-495e-84a2-9655bcdd5a46",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2021_10",
+   "$name": "EntityClassDefinition.cbd_hat_03_iae2021_10",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_cbd_hat_03_iae2021_10"
+      }
+     }
+    }
+   ]
+  },
+  "f83214d0-3abf-4f1f-98ef-0e53ec30fcb3": {
+   "$type": "EntityClassDefinition",
+   "$guid": "f83214d0-3abf-4f1f-98ef-0e53ec30fcb3",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2022_12",
+   "$name": "EntityClassDefinition.cbd_hat_03_iae2022_12",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_cbd_hat_03_iae2021_07"
+      }
+     }
+    }
+   ]
+  },
+  "934b6be5-af09-41bc-a804-c0857200548e": {
+   "$type": "EntityClassDefinition",
+   "$guid": "934b6be5-af09-41bc-a804-c0857200548e",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2022_12",
+   "$name": "EntityClassDefinition.eld_shirt_04_iae2022_12",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_eld_shirt_04_iae2022_12"
+      }
+     }
+    }
+   ]
+  },
+  "5d09f182-57a0-456f-a263-36634d76744d": {
+   "$type": "EntityClassDefinition",
+   "$guid": "5d09f182-57a0-456f-a263-36634d76744d",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2022_02",
+   "$name": "EntityClassDefinition.eld_shirt_04_iae2022_02",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_eld_shirt_04_iae2022_02"
+      }
+     }
+    }
+   ]
+  },
+  "850439d1-2689-44d0-872f-86e06d437ff9": {
+   "$type": "EntityClassDefinition",
+   "$guid": "850439d1-2689-44d0-872f-86e06d437ff9",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2022_02",
+   "$name": "EntityClassDefinition.cbd_hat_03_iae2022_02",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_cbd_hat_03_iae2022_02"
+      }
+     }
+    }
+   ]
+  },
+  "46f648b2-d6a2-4c9c-82a4-9dd1ee5f516b": {
+   "$type": "EntityClassDefinition",
+   "$guid": "46f648b2-d6a2-4c9c-82a4-9dd1ee5f516b",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2023_10",
+   "$name": "EntityClassDefinition.cbd_hat_03_iae2023_10",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_cbd_hat_03_iae2023_10"
+      }
+     }
+    }
+   ]
+  },
+  "45823952-1cad-458f-a8a3-02cb83ad548d": {
+   "$type": "EntityClassDefinition",
+   "$guid": "45823952-1cad-458f-a8a3-02cb83ad548d",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2023_10",
+   "$name": "EntityClassDefinition.eld_shirt_04_iae2023_10",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_eld_shirt_04_iae2023_10"
+      }
+     }
+    }
+   ]
+  },
+  "13f24921-b9c2-4d3d-9231-86e97bd95c01": {
+   "$type": "EntityClassDefinition",
+   "$guid": "13f24921-b9c2-4d3d-9231-86e97bd95c01",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2023_19",
+   "$name": "EntityClassDefinition.eld_shirt_04_iae2023_19",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_eld_shirt_04_iae2023_19"
+      }
+     }
+    }
+   ]
+  },
+  "0d385856-b8fc-46b7-b0e6-4a242c7c9c67": {
+   "$type": "EntityClassDefinition",
+   "$guid": "0d385856-b8fc-46b7-b0e6-4a242c7c9c67",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2023_19",
+   "$name": "EntityClassDefinition.cbd_hat_03_iae2023_19",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_cbd_hat_03_iae2023_19"
+      }
+     }
+    }
+   ]
+  },
+  "437d5974-713c-4384-bafd-8b2149f727ea": {
+   "$type": "EntityClassDefinition",
+   "$guid": "437d5974-713c-4384-bafd-8b2149f727ea",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2024_19",
+   "$name": "EntityClassDefinition.eld_shirt_04_iae2024_19",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_eld_shirt_04_iae2024_19"
+      }
+     }
+    }
+   ]
+  },
+  "29a75b64-4a86-423c-98e8-feccd35e6809": {
+   "$type": "EntityClassDefinition",
+   "$guid": "29a75b64-4a86-423c-98e8-feccd35e6809",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2024_19",
+   "$name": "EntityClassDefinition.cbd_hat_03_iae2024_19",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_cbd_hat_03_iae2024_19"
+      }
+     }
+    }
+   ]
+  },
+  "d6807e5b-232a-4974-af0c-038499f96977": {
+   "$type": "EntityClassDefinition",
+   "$guid": "d6807e5b-232a-4974-af0c-038499f96977",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_torso0/eld_shirt_04_iae2024_10",
+   "$name": "EntityClassDefinition.eld_shirt_04_iae2024_10",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_eld_shirt_04_iae2024_10"
+      }
+     }
+    }
+   ]
+  },
+  "26887e82-4683-4ef2-b7e7-9e308911b069": {
+   "$type": "EntityClassDefinition",
+   "$guid": "26887e82-4683-4ef2-b7e7-9e308911b069",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/clothing/pu_clothing/clothing_hats/cbd_hat_03_iae2024_10",
+   "$name": "EntityClassDefinition.cbd_hat_03_iae2024_10",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_cbd_hat_03_iae2024_10"
+      }
+     }
+    }
+   ]
+  },
+  "1c3b19d9-6e60-4ec6-8fe2-968079e6edbc": {
+   "$type": "EntityClassDefinition",
+   "$guid": "1c3b19d9-6e60-4ec6-8fe2-968079e6edbc",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/ksar_pistol_ballistic_01_iae2023",
+   "$name": "EntityClassDefinition.ksar_pistol_ballistic_01_iae2023",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Nameksar_pistol_ballistic_01_IAE2023"
+      }
+     }
+    }
+   ]
+  },
+  "90b873da-1d15-48ba-86f5-f5633e958c33": {
+   "$type": "EntityClassDefinition",
+   "$guid": "90b873da-1d15-48ba-86f5-f5633e958c33",
+   "$path": "libs/foundry/records/entities/scitem/weapons/magazines/ksar_pistol_ballistic_01_mag",
+   "$name": "EntityClassDefinition.ksar_pistol_ballistic_01_mag",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Nameksar_pistol_ballistic_01_mag"
+      }
+     }
+    }
+   ]
+  },
+  "ddda1704-45d6-4db8-8e66-4cbb588dfdbe": {
+   "$type": "EntityClassDefinition",
+   "$guid": "ddda1704-45d6-4db8-8e66-4cbb588dfdbe",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/ksar_rifle_energy_01_iae2023",
+   "$name": "EntityClassDefinition.ksar_rifle_energy_01_iae2023",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Nameksar_rifle_energy_01_IAE2023"
+      }
+     }
+    }
+   ]
+  },
+  "91cfb7dc-660b-4505-b86a-6028c9a3f54d": {
+   "$type": "EntityClassDefinition",
+   "$guid": "91cfb7dc-660b-4505-b86a-6028c9a3f54d",
+   "$path": "libs/foundry/records/entities/scitem/weapons/magazines/ksar_rifle_energy_01_mag",
+   "$name": "EntityClassDefinition.ksar_rifle_energy_01_mag",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Nameksar_rifle_energy_01_mag"
+      }
+     }
+    }
+   ]
+  },
+  "78300945-3145-4747-9b71-893a37152048": {
+   "$type": "EntityClassDefinition",
+   "$guid": "78300945-3145-4747-9b71-893a37152048",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/klwe_lmg_energy_01_iae2201",
+   "$name": "EntityClassDefinition.klwe_lmg_energy_01_iae2201",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Nameklwe_lmg_energy_01_IAE2022"
+      }
+     }
+    }
+   ]
+  },
+  "b62224ba-5c56-4306-857a-70de7d570767": {
+   "$type": "EntityClassDefinition",
+   "$guid": "b62224ba-5c56-4306-857a-70de7d570767",
+   "$path": "libs/foundry/records/entities/scitem/weapons/magazines/klwe_lmg_energy_01_mag",
+   "$name": "EntityClassDefinition.klwe_lmg_energy_01_mag",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Nameklwe_lmg_energy_01_mag"
+      }
+     }
+    }
+   ]
+  },
+  "4a1b92d4-103b-42b5-97b1-8dee5479e770": {
+   "$type": "EntityClassDefinition",
+   "$guid": "4a1b92d4-103b-42b5-97b1-8dee5479e770",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/klwe_rifle_energy_01_iae2201",
+   "$name": "EntityClassDefinition.klwe_rifle_energy_01_iae2201",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Nameklwe_rifle_energy_01_IAE2022"
+      }
+     }
+    }
+   ]
+  },
+  "0988e9ce-5f5d-4eb8-83a7-dc70f187579d": {
+   "$type": "EntityClassDefinition",
+   "$guid": "0988e9ce-5f5d-4eb8-83a7-dc70f187579d",
+   "$path": "libs/foundry/records/entities/scitem/weapons/magazines/klwe_rifle_energy_01_mag",
+   "$name": "EntityClassDefinition.klwe_rifle_energy_01_mag",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Nameklwe_rifle_energy_01_mag"
+      }
+     }
+    }
+   ]
+  },
+  "ab479579-efda-45e3-b2f5-a08650708cf7": {
+   "$type": "EntityClassDefinition",
+   "$guid": "ab479579-efda-45e3-b2f5-a08650708cf7",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/ksar_shotgun_ballistic_01_iae2201",
+   "$name": "EntityClassDefinition.ksar_shotgun_ballistic_01_iae2201",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Nameksar_shotgun_ballistic_01_IAE2022"
+      }
+     }
+    }
+   ]
+  },
+  "3326f182-d089-45d5-b090-f438d6f65f17": {
+   "$type": "EntityClassDefinition",
+   "$guid": "3326f182-d089-45d5-b090-f438d6f65f17",
+   "$path": "libs/foundry/records/entities/scitem/weapons/magazines/ksar_shotgun_ballistic_01_mag",
+   "$name": "EntityClassDefinition.ksar_shotgun_ballistic_01_mag",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Nameksar_shotgun_ballistic_01_mag"
+      }
+     }
+    }
+   ]
+  },
+  "7a81b598-ce83-44e0-88f9-482e528c3747": {
+   "$type": "EntityClassDefinition",
+   "$guid": "7a81b598-ce83-44e0-88f9-482e528c3747",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/behr_smg_ballistic_01_iae2201",
+   "$name": "EntityClassDefinition.behr_smg_ballistic_01_iae2201",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Namebehr_smg_ballistic_01_IAE2022"
+      }
+     }
+    }
+   ]
+  },
+  "90adb28a-049e-4357-8000-a4bb75bb7f6f": {
+   "$type": "EntityClassDefinition",
+   "$guid": "90adb28a-049e-4357-8000-a4bb75bb7f6f",
+   "$path": "libs/foundry/records/entities/scitem/weapons/magazines/behr_smg_ballistic_01_mag",
+   "$name": "EntityClassDefinition.behr_smg_ballistic_01_mag",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Namebehr_smg_ballistic_01_mag"
+      }
+     }
+    }
+   ]
+  },
+  "89a070b3-4abc-466e-915c-55a6bd2fd441": {
+   "$type": "EntityClassDefinition",
+   "$guid": "89a070b3-4abc-466e-915c-55a6bd2fd441",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/gmni_sniper_ballistic_01_iae2201",
+   "$name": "EntityClassDefinition.gmni_sniper_ballistic_01_iae2201",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Namegmni_sniper_ballistic_01_IAE2022"
+      }
+     }
+    }
+   ]
+  },
+  "c12a76b1-80b2-4db5-9648-20a1cd0f4d67": {
+   "$type": "EntityClassDefinition",
+   "$guid": "c12a76b1-80b2-4db5-9648-20a1cd0f4d67",
+   "$path": "libs/foundry/records/entities/scitem/weapons/magazines/gmni_sniper_ballistic_01_mag",
+   "$name": "EntityClassDefinition.gmni_sniper_ballistic_01_mag",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Namegmni_sniper_ballistic_01_mag"
+      }
+     }
+    }
+   ]
+  },
+  "1dfebe81-c6b7-4102-9b5e-0ebe2faa44d3": {
+   "$type": "EntityClassDefinition",
+   "$guid": "1dfebe81-c6b7-4102-9b5e-0ebe2faa44d3",
+   "$path": "libs/foundry/records/entities/scitem/carryables/1h/food_burrito_01_beef_a",
+   "$name": "EntityClassDefinition.Food_burrito_01_beef_a",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_NameFood_burrito_01_beef_a"
+      }
+     }
+    }
+   ]
+  },
+  "99123640-9527-46f6-8fb2-e7eaf2e60a42": {
+   "$type": "EntityClassDefinition",
+   "$guid": "99123640-9527-46f6-8fb2-e7eaf2e60a42",
+   "$path": "libs/foundry/records/entities/scitem/carryables/1h/food_bar_snaggle_01_smoke_a",
+   "$name": "EntityClassDefinition.Food_bar_snaggle_01_smoke_a",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_NameFood_bar_snaggle_01_smoke_a"
+      }
+     }
+    }
+   ]
+  },
+  "6750ae03-691e-4b31-9bc8-12394094c213": {
+   "$type": "ContractTemplate",
+   "$guid": "6750ae03-691e-4b31-9bc8-12394094c213",
+   "$path": "libs/foundry/records/contracts/contracttemplates/thecollector_forfavours_caranite",
+   "$name": "ContractTemplate.TheCollector_ForFavours_Caranite",
+   "objectiveTokens": [
+    {
+     "objectiveHandler": {
+      "$type": "ObjectiveHandler_Hauling",
+      "haulingOrders": [
+       {
+        "$type": "HaulingOrder_Property"
+       }
+      ]
+     }
+    }
+   ],
+   "contractProperties": [
+    {
+     "$type": "MissionProperty",
+     "missionVariableName": "HaulingOverride",
+     "extendedTextToken": "",
+     "value": {
+      "$type": "MissionPropertyValue_HaulingOrders",
+      "haulingOrderContent": []
+     }
+    }
+   ]
+  },
+  "bde5a2c8-2ef4-46ac-9403-2fcb79e4016c": {
+   "$type": "ResourceType",
+   "$guid": "bde5a2c8-2ef4-46ac-9403-2fcb79e4016c",
+   "$path": "libs/foundry/records/resourcetypedatabase/resourcetypedatabase",
+   "$name": "ResourceType.Quantanium",
+   "displayName": "@items_commodities_quantainium"
+  },
+  "a4fdc291-157c-4209-9eb2-cf3a0851cbd0": {
+   "$type": "ContractTemplate",
+   "$guid": "a4fdc291-157c-4209-9eb2-cf3a0851cbd0",
+   "$path": "libs/foundry/records/contracts/contracttemplates/thecollector_forfavours_polarisparts",
+   "$name": "ContractTemplate.TheCollector_ForFavours_PolarisParts",
+   "objectiveTokens": [
+    {
+     "objectiveHandler": {
+      "$type": "ObjectiveHandler_Hauling",
+      "haulingOrders": [
+       {
+        "$type": "HaulingOrder_Resource",
+        "minSCU": 24,
+        "maxSCU": 24,
+        "resource": {
+         "guid": "bde5a2c8-2ef4-46ac-9403-2fcb79e4016c",
+         "path": "libs/foundry/records/resourcetypedatabase/resourcetypedatabase",
+         "type": "ResourceType"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "contractProperties": [
+    {
+     "$type": "MissionProperty",
+     "missionVariableName": "HaulingOverride",
+     "extendedTextToken": "",
+     "value": {
+      "$type": "MissionPropertyValue_HaulingOrders",
+      "haulingOrderContent": []
+     }
+    }
+   ]
+  },
+  "4b697f15-c1e2-4b35-9b79-6bff5db9021b": {
+   "$type": "EntityClassDefinition",
+   "$guid": "4b697f15-c1e2-4b35-9b79-6bff5db9021b",
+   "$path": "libs/foundry/records/entities/scitem/carryables/1h/carryable_1h_cy_banu_favour_wikelo_special",
+   "$name": "EntityClassDefinition.Carryable_1H_CY_banu_favour_Wikelo_special",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@TheCollector_PolarisBit_Name"
+      }
+     }
+    }
+   ]
+  },
+  "7f2786bf-bf9a-4115-a14c-9fc0506be204": {
+   "$type": "EntityClassDefinition",
+   "$guid": "7f2786bf-bf9a-4115-a14c-9fc0506be204",
+   "$path": "libs/foundry/records/entities/scitem/carryables/1h/carryable_1h_sq_pyro_serverblade_5",
+   "$name": "EntityClassDefinition.Carryable_1H_SQ_Pyro_Serverblade_5",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_name_ExecHangar_CompBoard_05"
+      }
+     }
+    }
+   ]
+  },
+  "523efc7f-9038-4531-95ea-9719308ae63b": {
+   "$type": "EntityClassDefinition",
+   "$guid": "523efc7f-9038-4531-95ea-9719308ae63b",
+   "$path": "libs/foundry/records/entities/scitem/carryables/1h/carryable_1h_cy_medal_1_pristine_c",
+   "$name": "EntityClassDefinition.Carryable_1H_CY_medal_1_pristine_c",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_NameMedal_1_pristine_c"
+      }
+     }
+    }
+   ]
+  },
+  "79931994-b093-4693-b9ef-eb0de0b5699a": {
+   "$type": "ContractTemplate",
+   "$guid": "79931994-b093-4693-b9ef-eb0de0b5699a",
+   "$path": "libs/foundry/records/contracts/contracttemplates/thecollector_vehicles_scorpius",
+   "$name": "ContractTemplate.TheCollector_Vehicles_Scorpius",
+   "objectiveTokens": [
+    {
+     "objectiveHandler": {
+      "$type": "ObjectiveHandler_Hauling",
+      "haulingOrders": [
+       {
+        "$type": "HaulingOrder_Property"
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 15,
+        "maxAmount": 15,
+        "entityClass": {
+         "guid": "3b1cf59f-1e6b-4a91-9edb-f8c5ddf791ae",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/carryable_1h_cy_banu_favour_wikelo",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 4,
+        "maxAmount": 4,
+        "entityClass": {
+         "guid": "7f2786bf-bf9a-4115-a14c-9fc0506be204",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/carryable_1h_sq_pyro_serverblade_5",
+         "type": "EntityClassDefinition"
+        }
+       },
+       {
+        "$type": "HaulingOrder_EntityClass",
+        "minAmount": 1,
+        "maxAmount": 1,
+        "entityClass": {
+         "guid": "523efc7f-9038-4531-95ea-9719308ae63b",
+         "path": "libs/foundry/records/entities/scitem/carryables/1h/carryable_1h_cy_medal_1_pristine_c",
+         "type": "EntityClassDefinition"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "contractProperties": [
+    {
+     "$type": "MissionProperty",
+     "missionVariableName": "HaulingOverride",
+     "extendedTextToken": "",
+     "value": {
+      "$type": "MissionPropertyValue_HaulingOrders",
+      "haulingOrderContent": []
+     }
+    }
+   ]
+  },
+  "81586add-ea18-4a95-bf0e-d102ab78d46b": {
+   "$type": "EntityClassDefinition",
+   "$guid": "81586add-ea18-4a95-bf0e-d102ab78d46b",
+   "$path": "libs/foundry/records/entities/spaceships/rsi_scorpius_stealth",
+   "$name": "EntityClassDefinition.RSI_Scorpius_Stealth",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@vehicle_NameRSI_Scorpius_Collector_Stealth"
+      }
+     }
+    }
+   ]
+  },
+  "5355f7db-45aa-4934-afc0-55f1c1ce4b3a": {
+   "$type": "SReputationRewardAmount",
+   "$guid": "5355f7db-45aa-4934-afc0-55f1c1ce4b3a",
+   "$path": "libs/foundry/records/reputation/rewards/missionrewards_reputation/wikelo_100",
+   "$name": "SReputationRewardAmount.Wikelo_100",
+   "reputationAmount": 100
+  },
+  "6e0b78ef-3bab-49d1-abb0-aa8f092918de": {
+   "$type": "EntityClassDefinition",
+   "$guid": "6e0b78ef-3bab-49d1-abb0-aa8f092918de",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/starwear/helmet/heavy/qrt_specialist_heavy_helmet_01_03_01",
+   "$name": "EntityClassDefinition.qrt_specialist_heavy_helmet_01_03_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_qrt_specialist_heavy_helmet_01_03_01"
+      }
+     }
+    }
+   ]
+  },
+  "f78d7ac5-5e6d-43e1-9256-d30c0bb4a316": {
+   "$type": "EntityClassDefinition",
+   "$guid": "f78d7ac5-5e6d-43e1-9256-d30c0bb4a316",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/core/qrt_specialist_heavy_core_01_03_01",
+   "$name": "EntityClassDefinition.qrt_specialist_heavy_core_01_03_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_qrt_specialist_heavy_core_01_03_01"
+      }
+     }
+    }
+   ]
+  },
+  "46400a70-d299-4fd9-8d7a-285538740bb4": {
+   "$type": "EntityClassDefinition",
+   "$guid": "46400a70-d299-4fd9-8d7a-285538740bb4",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/arms/qrt_specialist_heavy_arms_01_03_01",
+   "$name": "EntityClassDefinition.qrt_specialist_heavy_arms_01_03_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_qrt_specialist_heavy_arms_01_03_01"
+      }
+     }
+    }
+   ]
+  },
+  "8e4c40b3-f9eb-40f3-811d-01a5099fdcd6": {
+   "$type": "EntityClassDefinition",
+   "$guid": "8e4c40b3-f9eb-40f3-811d-01a5099fdcd6",
+   "$path": "libs/foundry/records/entities/scitem/characters/human/armor/pu_armor/heavy/legs/qrt_specialist_heavy_legs_01_03_01",
+   "$name": "EntityClassDefinition.qrt_specialist_heavy_legs_01_03_01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Name_qrt_specialist_heavy_legs_01_03_01"
+      }
+     }
+    }
+   ]
+  },
+  "123f7dff-f340-48f9-af35-86f986ec86d2": {
+   "$type": "EntityClassDefinition",
+   "$guid": "123f7dff-f340-48f9-af35-86f986ec86d2",
+   "$path": "libs/foundry/records/entities/scitem/weapons/fps_weapons/volt_lmg_energy_01_collector01",
+   "$name": "EntityClassDefinition.volt_lmg_energy_01_collector01",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@item_Namevolt_lmg_energy_01_collector01"
+      }
+     }
+    }
+   ]
+  },
+  "86d0db63-70b6-41eb-be32-a14190ebd57d": {
+   "$type": "EntityClassDefinition",
+   "$guid": "86d0db63-70b6-41eb-be32-a14190ebd57d",
+   "$path": "libs/foundry/records/entities/spaceships/krig_l21_wolf_collector_military",
+   "$name": "EntityClassDefinition.KRIG_L21_Wolf_Collector_Military",
+   "Components": [
+    {
+     "$type": "SAttachableComponentParams",
+     "AttachDef": {
+      "Localization": {
+       "Name": "@vehicle_NameKRIG_L21_Wolf_Collector_Military"
+      }
+     }
+    }
+   ]
+  },
+  "c7709b23-ddf7-4f3a-8ac9-fb4e0821d6b8": {
+   "$type": "SReputationStandingParams",
+   "$guid": "c7709b23-ddf7-4f3a-8ac9-fb4e0821d6b8",
+   "$path": "libs/foundry/records/reputation/standings/affinity/reputationstanding_wikelo_001",
+   "$name": "SReputationStandingParams.ReputationStanding_Wikelo_001",
+   "displayName": "@RepStanding_Barter_Rank1_Name",
+   "minReputation": 340
+  },
+  "2fbe1445-6567-441b-b95a-079f8e5b43d7": {
+   "$type": "SReputationStandingParams",
+   "$guid": "2fbe1445-6567-441b-b95a-079f8e5b43d7",
+   "$path": "libs/foundry/records/reputation/standings/affinity/reputationstanding_wikelo_002",
+   "$name": "SReputationStandingParams.ReputationStanding_Wikelo_002",
+   "displayName": "@RepStanding_Barter_Rank2_Name",
+   "minReputation": 999
+  }
+ },
+ "ini_en": {
+  "IAE_2955_Wolf_Rosso_Desc": "Manufacturer: Kruger Intergalactic\\nFocus: Light Fighter\\n\\nMeet a ship almost 400 years in the making, and well worth the wait. Kruger Intergalactic is excited to present their first independently manufactured ship, the Wolf. Combining speed, style, and an impeccably precise design, the L-21 Wolf is not only a showcase for Kruger but is battle-ready to hunt alone or in packs with a powerful array of armaments, including two bespoke S4 ballistic gatlings.\\n\\nLive bright and bold with the stark red of the Rosso livery and ensure that everyone will see the unique beauty of the Kruger Wolf.",
+  "LOC_UNINITIALIZED": "<= UNINITIALIZED =>",
+  "RepStanding_Barter_Rank1_Name": "Very Good Customer",
+  "RepStanding_Barter_Rank2_Name": "Very Best Customer",
+  "TheCollector_Coin_Name": "Wikelo Favor",
+  "TheCollector_Conversion_Favors_Desc": "Maybe Wikelo not have something you want made (that strange, but okay). Old souli would give out <EM4>favors</EM4>, very good way to prove that you do work for me. Collect enough and trade when I have something you want.\\n\\nBring things to <EM4>~mission(destination|ListAll)</EM4> and will trade for favor.\\n\\nBye.",
+  "TheCollector_Conversion_Favors_Title": "Turn Things to Favor",
+  "TheCollector_Conversion_SpecialFavors_Desc": "Wikelo need large amounts of <EM4>quantainium</EM4> and is willing to give you nice Polaris in exchange but also know many humans not have much space, so you trade as you go. Wikelo will you <EM4>Polaris bits</EM4> if you want trade quantainium. Work like favors. Help Wikelo remember how much you give. \\n\\nBring quantainium to <EM4>~mission(destination|ListAll)</EM4> and will trade for bits.\\n\\nBye.",
+  "TheCollector_Conversion_SpecialFavors_Title": "Want Polaris? Need something special.",
+  "TheCollector_From": "Wikelo",
+  "TheCollector_Intro_Desc": "Hello, I am Wikelo. Recent addition to your system and very excited to be here. Spent many time here in UEE and happy to spent more.\\n\\nHave place where I make things from other things.\\n\\nNeed person to bring me useful things to finish project I work on. You have list. Get, please. I am at <EM4>~mission(destination|ListAll)</EM4>.\\n\\nWill give you item for your help.\\n\\nAlso, when done, if you want to do more. Have many things can make in my humble shop. Come, look at pretty poster and then decide what you want me to make.\\n\\nBye.",
+  "TheCollector_Intro_Title": "Wikelo Arrive to System",
+  "TheCollector_PolarisBit_Name": "Polaris Bit",
+  "TheCollector_Recipes_Desc_KopSkull": "Hello. Can make fun change to gun if you want. Use kopion skin for pattern and little skull dangle. Very effective. Shoot much better.\\n\\nAll you need is bring me parts to <EM4>~mission(destination|ListAll)</EM4> and will make. \\n\\nBye.",
+  "TheCollector_Recipes_Desc_SandArmour": "Hello, know many humans want saldynium for regen problem. Credits good, yes, but Wikelo can use that, kopion horn, and other things to make special armor. \\n\\nOnce done, you be very tough. Very scary.\\n\\nYou see items needed. Bring to <EM4>~mission(destination|ListAll)</EM4> and I make for you.\\n\\nBye.",
+  "TheCollector_Recipes_Desc_VGLflightsuit": "Ships have big windows. Everyone can see you flying. You should look the best. Wikelo has very good flight suit for you. Do trade, bring me what I need and Wikelo give suit. Give blueprint as well if you do not have. ",
+  "TheCollector_Recipes_Title_KopSkull": "Fun Kopion Skull Gun",
+  "TheCollector_Recipes_Title_SandArmour": "Armor with horn and string",
+  "TheCollector_Recipes_Title_VGLflightsuit": "Suit Up Take Off",
+  "TheCollector_Ships_Scorpius_Desc": "Don't know what the name mean, but ship is very fast, very good in fight. With tweak, can better. You see list of what Wikelo need, go get and I make. Bye.",
+  "TheCollector_Ships_Scorpius_TItle": "Build a Mod Scorpius",
+  "TheCollector_Ships_Wolf_Unique_Desc": "You have been good trade partner for Wikelo. Offer you this very special Wolf mod. Make trade even better - Bring me what I want and I give you the special Wolf AND Antium Armor AND a VOLT LMG. Very good deal for my very good customer.",
+  "TheCollector_Ships_Wolf_Unique_Title": "Most Special Wolf",
+  "TheCollector_Trade_GG_S71_Desc": "Universe is dangerous in human space. Good to have a good weapon to handle bad situation. Wikelo don't have many weapon, but can make useful ones more useful. If you want, bring stuff and I will do.",
+  "TheCollector_Trade_GG_S71_Name": "Built on S71 rifle",
+  "item_NameCarryable_2H_FL_ball_basketball_1_a": "Basketball",
+  "item_NameCarryable_TBO_MissionItem_TSG_FuelTank": "Expired Quantanium Fuel Canister",
+  "item_NameDrink_bottle_vestal_01_a": "Vestal Water",
+  "item_NameFood_bar_snaggle_01_smoke_a": "Snaggle Stick (Smoke Daddy)",
+  "item_NameFood_burrito_01_beef_a": "Citrus Beef Burrito",
+  "item_NameGMNI_rifle_ballistic_01": "S71 Rifle",
+  "item_NameMedal_1_pristine_c": "Tevarin War Service Marker (Pristine)",
+  "item_Name_cbd_hat_03_iae2021_07": "IAE 2951 Hat Blue",
+  "item_Name_cbd_hat_03_iae2021_10": "IAE 2951 Hat White",
+  "item_Name_cbd_hat_03_iae2022_02": "IAE 2952 Hat Red",
+  "item_Name_cbd_hat_03_iae2023_10": "IAE 2953 Hat Purple",
+  "item_Name_cbd_hat_03_iae2023_19": "IAE 2953 Hat White",
+  "item_Name_cbd_hat_03_iae2024_10": "IAE 2954 Hat White",
+  "item_Name_cbd_hat_03_iae2024_19": "IAE 2954 Hat Purple",
+  "item_Name_eld_shirt_04_iae2021_07": "IAE 2951 T-Shirt Blue",
+  "item_Name_eld_shirt_04_iae2021_10": "IAE 2951 T-Shirt White",
+  "item_Name_eld_shirt_04_iae2022_02": "IAE 2952 T-shirt Red",
+  "item_Name_eld_shirt_04_iae2022_12": "IAE 2952 T-shirt Black",
+  "item_Name_eld_shirt_04_iae2023_10": "IAE 2953 Shirt Purple",
+  "item_Name_eld_shirt_04_iae2023_19": "IAE 2953 Shirt White",
+  "item_Name_eld_shirt_04_iae2024_10": "IAE 2954 T-Shirt White",
+  "item_Name_eld_shirt_04_iae2024_19": "IAE 2954 T-Shirt Purple",
+  "item_Name_qrt_combat_heavy_arms_02_02_01": "Ana Arms Endro",
+  "item_Name_qrt_combat_heavy_core_02_02_01": "Ana Core Endro",
+  "item_Name_qrt_combat_heavy_helmet_02_02_01": "Ana Helmet Endro",
+  "item_Name_qrt_combat_heavy_legs_02_02_01": "Ana Legs Endro",
+  "item_Name_qrt_specialist_heavy_arms_01_01_01": "Antium Arms",
+  "item_Name_qrt_specialist_heavy_arms_01_03_01": "Antium Arms Midnight Sun",
+  "item_Name_qrt_specialist_heavy_core_01_01_01": "Antium Core",
+  "item_Name_qrt_specialist_heavy_core_01_03_01": "Antium Core Midnight Sun",
+  "item_Name_qrt_specialist_heavy_helmet_01_01_01": "Antium Helmet",
+  "item_Name_qrt_specialist_heavy_helmet_01_03_01": "Antium Helmet Midnight Sun",
+  "item_Name_qrt_specialist_heavy_legs_01_01_01": "Antium Legs",
+  "item_Name_qrt_specialist_heavy_legs_01_03_01": "Antium Legs Midnight Sun",
+  "item_Name_vgl_flightsuit_01_01_01": "Tailwind Flight Suit",
+  "item_Name_vgl_flightsuit_01_02_01": "Tailwind Flight Suit Dominion Camo",
+  "item_Name_vgl_flightsuit_helmet_01_01_01": "Tailwind Flight Helmet",
+  "item_Name_vgl_flightsuit_helmet_01_02_01": "Tailwind Flight Helmet Dominion Camo",
+  "item_Namebehr_smg_ballistic_01_IAE2022": "P8-SC \"Red Alert\" SMG",
+  "item_Namebehr_smg_ballistic_01_mag": "P8-SC SMG Magazine (45 cap)",
+  "item_Namegmni_rifle_ballistic_01_IAE2023": "S71 \"Ascension\" Rifle",
+  "item_Namegmni_rifle_ballistic_01_mag": "S71 Rifle Magazine (30 cap)",
+  "item_Namegmni_shotgun_ballistic_01_mag": "R97 Shotgun Magazine (18 cap)",
+  "item_Namegmni_shotgun_ballistic_01_reward01": "R97 \"Crimson Camo\" Shotgun",
+  "item_Namegmni_sniper_ballistic_01_IAE2022": "A03 \"Red Alert\" Sniper Rifle",
+  "item_Namegmni_sniper_ballistic_01_mag": "A03 Sniper Rifle Magazine (15 cap)",
+  "item_Nameklwe_lmg_energy_01_IAE2022": "Demeco \"Red Alert\" LMG",
+  "item_Nameklwe_lmg_energy_01_mag": "Demeco LMG Battery (100 cap)",
+  "item_Nameklwe_rifle_energy_01_IAE2022": "Gallant \"Red Alert\" Rifle",
+  "item_Nameklwe_rifle_energy_01_mag": "Gallant Rifle Battery (45 cap)",
+  "item_Nameksar_pistol_ballistic_01_IAE2023": "Coda \"Ascension\" Pistol",
+  "item_Nameksar_pistol_ballistic_01_mag": "Coda Pistol Magazine (6 cap)",
+  "item_Nameksar_rifle_energy_01_IAE2023": "Karna \"Ascension\" Rifle",
+  "item_Nameksar_rifle_energy_01_mag": "Karna Rifle Battery (35 cap)",
+  "item_Nameksar_shotgun_ballistic_01_IAE2022": "Ravager-212 \"Red Alert\" Twin Shotgun",
+  "item_Nameksar_shotgun_ballistic_01_mag": "Ravager-212 Twin Shotgun Magazine (16 cap)",
+  "item_Namevolt_lmg_energy_01_collector01": "Fresnel \"Deepwater\" Energy LMG",
+  "item_Namevolt_rifle_energy_01": "Parallax Energy Assault Rifle",
+  "item_Namevolt_rifle_energy_01_collector02": "Parallax \"Fun Kopion Skull\" Energy Assault Rifle",
+  "item_Namevolt_rifle_energy_01_mag": "Parallax Rifle Battery (80 Cap)",
+  "item_name_ExecHangar_CompBoard_05": "DCHS-05 Orbital Positioning Comp-Board",
+  "items_commodities_carinite": "Carinite",
+  "items_commodities_carinite_pure": "Carinite (Pure)",
+  "items_commodities_jaclium_ore": "Jaclium (Ore)",
+  "items_commodities_kopionhorn_tundra": "Tundra Kopion Horn",
+  "items_commodities_quantainium": "Quantainium",
+  "items_commodities_saldynium_ore": "Saldynium (Ore)",
+  "vehicle_NameKRIG_L21_Wolf_Collector_Military": "Kruger L-21 Wolf Wikelo War Special",
+  "vehicle_NameRSI_Scorpius_Collector_Stealth": "RSI Scorpius Wikelo Sneak Special"
+ },
+ "ini_de": {
+  "IAE_2955_Wolf_Rosso_Desc": "Hersteller: Kruger Intergalactic\\nFokus: Leichter Jäger\\n\\nLerne ein Schiff kennen, das fast 400 Jahre in der Entstehung war und das Warten mehr als wert ist. Kruger Intergalactic präsentiert voller Stolz sein erstes eigenständig gefertigtes Schiff, die Wolf. Die L-21 Wolf vereint Geschwindigkeit, Stil und ein makellos präzises Design und ist nicht nur ein Aushängeschild für Kruger, sondern auch kampfbereit, um allein oder im Rudel zu jagen, mit einer mächtigen Bewaffnung, darunter zwei maßgefertigte ballistische S4-Gatlings.\\n\\nLebe hell und kühn mit dem kräftigen Rot der Rosso-Lackierung und sorge dafür, dass jeder die einzigartige Schönheit der Kruger Wolf sieht.",
+  "LOC_UNINITIALIZED": "<= UNINITIALIZED =>",
+  "RepStanding_Barter_Rank1_Name": "Sehr guter Kunde [ab 340]",
+  "RepStanding_Barter_Rank2_Name": "Bester Kunde [ab 999]",
+  "TheCollector_Coin_Name": "Wikelo Favor",
+  "TheCollector_Conversion_Favors_Desc": "Vielleicht Wikelo nicht hat, was du willst gemacht (das seltsam, aber okay). Alter Souli verteilt <EM4>Gefallen</EM4>, sehr guter Weg, um zu beweisen, dass du Arbeit für mich machst. Sammle genug und tausche, wenn ich habe, was du willst.\\n\\nBring Sachen zu <EM4>~mission(destination|ListAll)</EM4> und tausche gegen Gefallen.\\n\\nTschüss.\\n\\n---------------------------------------------------------\\n\\n<EM4>AUFTRAGSANGABEN</EM4>\\n\\n# Mission teilbar: Nein\\n# Wieder annehmbar: nach Abbruch Ja, nach Fehlschlag Nein\\n# Region: Stanton (Crusader, Hurston, microTech)\\n\\nAngaben aus den Spieldaten · eingefügt von VerseKit",
+  "TheCollector_Conversion_Favors_Title": "Turn Things to Favor",
+  "TheCollector_Conversion_SpecialFavors_Desc": "Wikelo braucht viel <EM4>Quantainium</EM4> und gibt dafür schöne Polaris, aber weiß auch, viele Menschen nicht haben viel Platz, also du handelst unterwegs. Wikelo dir geben <EM4>Polaris-Bits</EM4>, wenn du Quantainium handeln willst. Funktioniert wie Gefallen. Hilf Wikelo erinnern, wie viel du gibst. \\n\\nBring Quantainium zu <EM4>~mission(destination|ListAll)</EM4> und tauschen gegen Bits.\\n\\nTschüss.\\n\\n---------------------------------------------------------\\n\\n<EM4>AUFTRAGSANGABEN</EM4>\\n\\n# Mission teilbar: Nein\\n# Wieder annehmbar: nach Abbruch Ja, nach Fehlschlag Nein\\n# Region: Stanton (Crusader, Hurston, microTech)\\n\\nAngaben aus den Spieldaten · eingefügt von VerseKit",
+  "TheCollector_Conversion_SpecialFavors_Title": "Want Polaris? Need something special.",
+  "TheCollector_From": "Wikelo",
+  "TheCollector_Intro_Desc": "Hallo, ich bin Wikelo. Neu in eurem System und sehr aufgeregt, hier zu sein. Habe viel Zeit hier im UEE verbracht und gern mehr.\\n\\nHabe Ort, wo ich mache Dinge aus anderen Dingen.\\n\\nBrauche Person, die bringt mir nützliche Dinge, um Projekt fertig zu machen. Du hast Liste. Besorge, bitte. Ich bin bei <EM4>~mission(destination|ListAll)</EM4>.\\n\\nGebe dir Gegenstand für deine Hilfe.\\n\\nAuch, wenn fertig und du mehr tun willst: Habe viele Dinge, die ich kann machen in meinem bescheidenen Laden. Komm, schau schönes Poster an und entscheide dann, was ich dir machen soll.\\n\\nTschüss.\\n\\n---------------------------------------------------------\\n\\n<EM4>AUFTRAGSANGABEN</EM4>\\n\\n# Mission teilbar: Nein\\n# Wieder annehmbar: nach Abbruch Ja, nach Fehlschlag Nein\\n<EM4># Ruf: Wikelo Emporium +10 Barter & Trade</EM4>\\n# Region: Stanton (Crusader, Hurston, microTech)\\n\\nAngaben aus den Spieldaten · eingefügt von VerseKit",
+  "TheCollector_Intro_Title": "Wikelo Arrive to System",
+  "TheCollector_PolarisBit_Name": "Polaris Bit",
+  "TheCollector_Recipes_Desc_KopSkull": "Hallo. Kann lustige Änderung an Waffe machen, wenn du willst. Nutze Kopion-Haut für Muster und kleinen Schädel zum Baumeln. Sehr effektiv. Schießt viel besser.\\n\\nAlles, was du brauchst: Bring mir Teile zu <EM4>~mission(destination|ListAll)</EM4> und ich mache. \\n\\nTschüss.\\n\\n---------------------------------------------------------\\n\\n<EM4>MÖGLICHE BAUPLÄNE FÜR DIESEN MISSIONSTYP</EM4>\\n\\n# Chance auf Bauplan: 100%\\n<EM4># Rufpunkte: 10 XP</EM4>\\n<EM4># Ruf: Wikelo Emporium +10 Barter & Trade</EM4>\\n# Mission teilbar: Nein\\n# Wieder annehmbar: nach Abbruch Ja, nach Fehlschlag Nein\\n# Region: Stanton (Crusader, Hurston, microTech)\\n\\n# Baupläne — angehakt ist, was du hast:\\n   [  ] F55 \"Shadowflux\" LMG\\n\\nAngaben aus den Spieldaten · eingefügt von VerseKit",
+  "TheCollector_Recipes_Desc_SandArmour": "Hallo, wissen viele Menschen wollen Saldynium für Regen-Problem. Credits gut, ja, aber Wikelo kann das benutzen, Kopion Horn und andere Sachen, um machen besondere Rüstung. \\n\\nWenn fertig, du sein sehr zäh. Sehr gruselig.\\n\\nDu siehst Sachen, die gebraucht. Bring zu <EM4>~mission(destination|ListAll)</EM4> und ich mache für dich.\\n\\nTschüss.\\n\\n---------------------------------------------------------\\n\\n<EM4>MÖGLICHE BAUPLÄNE FÜR DIESEN MISSIONSTYP</EM4>\\n\\n# Chance auf Bauplan: 100%\\n<EM4># Rufpunkte: 10 XP</EM4>\\n<EM4># Ruf: Wikelo Emporium +10 Barter & Trade</EM4>\\n# Mission teilbar: Nein\\n# Wieder annehmbar: nach Abbruch Ja, nach Fehlschlag Nein\\n# Region: Stanton (Crusader, Hurston, microTech)\\n\\n# Baupläne — angehakt ist, was du hast:\\n   [  ] F55 \"Shadowflux\" LMG\\n\\nAngaben aus den Spieldaten · eingefügt von VerseKit",
+  "TheCollector_Recipes_Desc_VGLflightsuit": "Schiffe haben große Fenster. Jeder kann sehen dich fliegen. Du sollst am besten aussehen. Wikelo hat sehr guten Fluganzug für dich. Mache Tausch, bring mir, was ich brauche, und Wikelo gibt Anzug. Gebe auch Blueprint, wenn du nicht hast. \\n\\n---------------------------------------------------------\\n\\n<EM4>MÖGLICHE BAUPLÄNE FÜR DIESEN MISSIONSTYP</EM4>\\n\\n# Chance auf Bauplan: 100%\\n<EM4># Rufpunkte: 10 XP</EM4>\\n<EM4># Ruf: Wikelo Emporium +10 Barter & Trade</EM4>\\n# Mission teilbar: Nein\\n# Wieder annehmbar: nach Abbruch Ja, nach Fehlschlag Nein\\n# Region: Stanton (Crusader, Hurston, microTech)\\n\\n# Baupläne — angehakt ist, was du hast:\\n   <EM4>[x]</EM4> Tailwind Flight Helmet Dominion Camo\\n   <EM4>[x]</EM4> Tailwind Flight Suit Dominion Camo\\n\\nAngaben aus den Spieldaten · eingefügt von VerseKit",
+  "TheCollector_Recipes_Title_KopSkull": "Fun Kopion Skull Gun",
+  "TheCollector_Recipes_Title_SandArmour": "Armor with horn and string",
+  "TheCollector_Recipes_Title_VGLflightsuit": "Suit Up Take Off <EM4>[BP]</EM4>",
+  "TheCollector_Ships_Scorpius_Desc": "Wikelo nicht wissen, was Name bedeuten, aber Schiff sehr schnell, sehr gut im Kampf. Mit Anpassung noch besser. Du sehen Liste, was Wikelo brauchen, du holen, ich machen. Tschüss.\\n\\n---------------------------------------------------------\\n\\n<EM4>AUFTRAGSANGABEN</EM4>\\n\\n# Mission teilbar: Nein\\n# Wieder annehmbar: nach Abbruch Ja, nach Fehlschlag Nein\\n<EM4># Ruf: Wikelo Emporium +100 Barter & Trade</EM4>\\n# Region: Stanton (Crusader, Hurston, microTech)\\n\\nAngaben aus den Spieldaten · eingefügt von VerseKit",
+  "TheCollector_Ships_Scorpius_TItle": "Build a Mod Scorpius",
+  "TheCollector_Ships_Wolf_Unique_Desc": "Du gewesen guter Handelspartner für Wikelo. Biete dir diese ganz besondere Wolf-Modifikation. Mache Handel noch besser - Bring mir, was ich will, und ich geben dir den besonderen Wolf UND Antium Armor UND ein VOLT LMG. Sehr gutes Angebot für meinen sehr guten Kunden.\\n\\n---------------------------------------------------------\\n\\n<EM4>AUFTRAGSANGABEN</EM4>\\n\\n# Mission teilbar: Nein\\n# Wieder annehmbar: nach Abbruch Ja, nach Fehlschlag Nein\\n# Region: Stanton (Crusader, Hurston, microTech)\\n\\nAngaben aus den Spieldaten · eingefügt von VerseKit",
+  "TheCollector_Ships_Wolf_Unique_Title": "Most Special Wolf",
+  "TheCollector_Trade_GG_S71_Desc": "Universum gefährlich im Menschenraum. Gut, gute Waffe zu haben für schlechte Situation. Wikelo nicht haben viele Waffen, aber können nützliche noch nützlicher machen. Wenn du willst, bring Zeug und ich machen.",
+  "TheCollector_Trade_GG_S71_Name": "Auf dem S71-Gewehr aufgebaut",
+  "item_NameCarryable_2H_FL_ball_basketball_1_a": "Basketball",
+  "item_NameCarryable_TBO_MissionItem_TSG_FuelTank": "Expired Quantanium Fuel Canister",
+  "item_NameDrink_bottle_vestal_01_a": "Vestal Water",
+  "item_NameFood_bar_snaggle_01_smoke_a": "Snaggle Stick (Smoke Daddy)",
+  "item_NameFood_burrito_01_beef_a": "Citrus Beef Burrito",
+  "item_NameGMNI_rifle_ballistic_01": "S71 Rifle (Bal)",
+  "item_NameMedal_1_pristine_c": "Tevarin War Service Marker (Makellos)",
+  "item_Name_cbd_hat_03_iae2021_07": "IAE 2951 Hat Blue",
+  "item_Name_cbd_hat_03_iae2021_10": "IAE 2951 Hat White",
+  "item_Name_cbd_hat_03_iae2022_02": "IAE 2952 Hat Red",
+  "item_Name_cbd_hat_03_iae2023_10": "IAE 2953 Hat Purple",
+  "item_Name_cbd_hat_03_iae2023_19": "IAE 2953 Hat White",
+  "item_Name_cbd_hat_03_iae2024_10": "IAE 2954 Hat White",
+  "item_Name_cbd_hat_03_iae2024_19": "IAE 2954 Hat Purple",
+  "item_Name_eld_shirt_04_iae2021_07": "IAE 2951 T-Shirt Blue",
+  "item_Name_eld_shirt_04_iae2021_10": "IAE 2951 T-Shirt White",
+  "item_Name_eld_shirt_04_iae2022_02": "IAE 2952 T-shirt Red",
+  "item_Name_eld_shirt_04_iae2022_12": "IAE 2952 T-shirt Black",
+  "item_Name_eld_shirt_04_iae2023_10": "IAE 2953 Shirt Purple",
+  "item_Name_eld_shirt_04_iae2023_19": "IAE 2953 Shirt White",
+  "item_Name_eld_shirt_04_iae2024_10": "IAE 2954 T-Shirt White",
+  "item_Name_eld_shirt_04_iae2024_19": "IAE 2954 T-Shirt Purple",
+  "item_Name_qrt_combat_heavy_arms_02_02_01": "Ana Arms Endro",
+  "item_Name_qrt_combat_heavy_core_02_02_01": "Ana Core Endro",
+  "item_Name_qrt_combat_heavy_helmet_02_02_01": "Ana Helmet Endro",
+  "item_Name_qrt_combat_heavy_legs_02_02_01": "Ana Legs Endro",
+  "item_Name_qrt_specialist_heavy_arms_01_01_01": "Antium Arms",
+  "item_Name_qrt_specialist_heavy_arms_01_03_01": "Antium Arms Midnight Sun",
+  "item_Name_qrt_specialist_heavy_core_01_01_01": "Antium Core",
+  "item_Name_qrt_specialist_heavy_core_01_03_01": "Antium Core Midnight Sun",
+  "item_Name_qrt_specialist_heavy_helmet_01_01_01": "Antium Helmet",
+  "item_Name_qrt_specialist_heavy_helmet_01_03_01": "Antium Helmet Midnight Sun",
+  "item_Name_qrt_specialist_heavy_legs_01_01_01": "Antium Legs",
+  "item_Name_qrt_specialist_heavy_legs_01_03_01": "Antium Legs Midnight Sun",
+  "item_Name_vgl_flightsuit_01_01_01": "Tailwind Flight Suit",
+  "item_Name_vgl_flightsuit_01_02_01": "Tailwind Flight Suit Dominion Camo",
+  "item_Name_vgl_flightsuit_helmet_01_01_01": "Tailwind Flight Helmet",
+  "item_Name_vgl_flightsuit_helmet_01_02_01": "Tailwind Flight Helmet Dominion Camo",
+  "item_Namebehr_smg_ballistic_01_IAE2022": "P8-SC \"Red Alert\" SMG (Bal)",
+  "item_Namebehr_smg_ballistic_01_mag": "P8-SC SMG Magazine (45 cap)",
+  "item_Namegmni_rifle_ballistic_01_IAE2023": "S71 \"Ascension\" Rifle (Bal)",
+  "item_Namegmni_rifle_ballistic_01_mag": "S71 Rifle Magazine (30 cap)",
+  "item_Namegmni_shotgun_ballistic_01_mag": "R97 Shotgun Magazine (18 cap)",
+  "item_Namegmni_shotgun_ballistic_01_reward01": "R97 \"Crimson Camo\" Shotgun (Bal)",
+  "item_Namegmni_sniper_ballistic_01_IAE2022": "A03 \"Red Alert\" Sniper Rifle (Bal)",
+  "item_Namegmni_sniper_ballistic_01_mag": "A03 Sniper Rifle Magazine (15 cap)",
+  "item_Nameklwe_lmg_energy_01_IAE2022": "Demeco \"Red Alert\" LMG (Las)",
+  "item_Nameklwe_lmg_energy_01_mag": "Demeco LMG Battery (100 cap)",
+  "item_Nameklwe_rifle_energy_01_IAE2022": "Gallant \"Red Alert\" Rifle (Las)",
+  "item_Nameklwe_rifle_energy_01_mag": "Gallant Rifle Battery (45 cap)",
+  "item_Nameksar_pistol_ballistic_01_IAE2023": "Coda \"Ascension\" Pistol (Bal)",
+  "item_Nameksar_pistol_ballistic_01_mag": "Coda Pistol Magazine (6 cap)",
+  "item_Nameksar_rifle_energy_01_IAE2023": "Karna \"Ascension\" Rifle (Pla)",
+  "item_Nameksar_rifle_energy_01_mag": "Karna Rifle Battery (35 cap)",
+  "item_Nameksar_shotgun_ballistic_01_IAE2022": "Ravager-212 \"Red Alert\" Twin Shotgun (Bal)",
+  "item_Nameksar_shotgun_ballistic_01_mag": "Ravager-212 Twin Shotgun Magazine (16 cap)",
+  "item_Namevolt_lmg_energy_01_collector01": "Fresnel \"Deepwater\" Energy LMG (Ele)",
+  "item_Namevolt_rifle_energy_01": "Parallax Energy Assault Rifle (Ele)",
+  "item_Namevolt_rifle_energy_01_collector02": "Parallax \"Fun Kopion Skull\" Energy Assault Rifle (Ele)",
+  "item_Namevolt_rifle_energy_01_mag": "Parallax Rifle Battery (80 Cap)",
+  "item_name_ExecHangar_CompBoard_05": "DCHS-05 Orbital Positioning Comp-Board",
+  "items_commodities_carinite": "Carinite",
+  "items_commodities_carinite_pure": "Carinite (Pure)",
+  "items_commodities_jaclium_ore": "Jaclium (Ore)",
+  "items_commodities_kopionhorn_tundra": "Tundra Kopion Horn",
+  "items_commodities_quantainium": "Quantainium",
+  "items_commodities_saldynium_ore": "Saldynium (Ore)",
+  "vehicle_NameKRIG_L21_Wolf_Collector_Military": "Kruger L-21 Wolf Wikelo War Special",
+  "vehicle_NameRSI_Scorpius_Collector_Stealth": "RSI Scorpius Wikelo Sneak Special"
+ }
+}

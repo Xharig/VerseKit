@@ -255,6 +255,8 @@ pub struct Totals {
     pub shop_sales: Flow,
     /// Items bought in a shop.
     pub shop_purchases: Flow,
+    /// Goods bought at a commodity terminal.
+    pub trade_purchases: Flow,
     /// Transfers received from other players.
     pub transfers_in: Flow,
     /// Transfers sent to other players.
@@ -267,6 +269,11 @@ pub struct Totals {
     /// Of these, those that stand only for "at least" (variants that pay differently), and their sum.
     pub contracts_approx: usize,
     pub contracts_approx_reward: f64,
+    /// Rises of the balance the telemetry shows and no booking of the log explains: income of a source the log does
+    /// not name.
+    pub telemetry_in: Flow,
+    /// Falls of the balance the telemetry shows and no booking of the log explains: spending of such a source.
+    pub telemetry_out: Flow,
     /// Contracts that cost something to take (their buy-in), taken in the window, and the sum: spending, never income.
     pub contracts_cost_count: usize,
     pub contracts_cost: f64,
@@ -277,7 +284,20 @@ pub struct Totals {
 impl Totals {
     /// What was earned: goods and items sold, contracts that state their reward. Transfers are no earnings.
     pub fn income(&self) -> f64 {
-        self.trade.sum + self.shop_sales.sum + self.contracts_reward
+        self.trade.sum + self.shop_sales.sum + self.contracts_reward + self.telemetry_in.sum
+    }
+
+    /// The changes of the balance the telemetry shows without a booking of the log (`entries`: the account) that
+    /// fall into `window`: a rise is income, a fall spending. The checks of the balance are no change.
+    pub fn with_telemetry(mut self, entries: &[Entry], window: Window) -> Totals {
+        for entry in entries.iter().filter(|e| e.kind == Booking::TelemetryOther && window.contains(e.time)) {
+            if entry.amount >= 0.0 {
+                self.telemetry_in.add(entry.amount, true);
+            } else {
+                self.telemetry_out.add(-entry.amount, true);
+            }
+        }
+        self
     }
 
     /// Of the income, what the log shows only as a request.
@@ -290,9 +310,9 @@ impl Totals {
         self.contracts_approx_reward
     }
 
-    /// What was spent: bought in the shops, paid to take contracts.
+    /// What was spent: goods and items bought, paid to take contracts.
     pub fn spent(&self) -> f64 {
-        self.shop_purchases.sum + self.contracts_cost
+        self.shop_purchases.sum + self.trade_purchases.sum + self.contracts_cost + self.telemetry_out.sum
     }
 
     /// Income less spending.
@@ -322,6 +342,8 @@ pub struct Contract {
     pub taken: i64,
     /// What it cost to take it (its buy-in), if the terms state one.
     pub cost: Option<Reward>,
+    /// Others were on it: the reward was split and the share stands nowhere, so none is counted.
+    pub shared: bool,
 }
 
 impl Contract {
@@ -343,7 +365,8 @@ pub fn totals(sessions: &[Session], contracts: Contracts<'_>, window: Window) ->
             flow.add(deal.price_total, deal.proof.confirmed());
         }
         for deal in session.purchases.iter().filter(|deal| window.contains(deal.time)) {
-            out.shop_purchases.add(deal.price_total, deal.proof.confirmed());
+            let flow = if deal.goods() { &mut out.trade_purchases } else { &mut out.shop_purchases };
+            flow.add(deal.price_total, deal.proof.confirmed());
         }
         for transfer in session.transfers.iter().filter(|t| window.contains(t.time)) {
             let flow = if transfer.incoming { &mut out.transfers_in } else { &mut out.transfers_out };
@@ -352,7 +375,7 @@ pub fn totals(sessions: &[Session], contracts: Contracts<'_>, window: Window) ->
     }
     for contract in contracts.iter().filter(|contract| window.contains(contract.time)) {
         out.contracts += 1;
-        if let Some(reward) = contract.reward {
+        if let Some(reward) = contract.reward.filter(|_| !contract.shared) {
             out.contracts_priced += 1;
             out.contracts_reward += reward.amount as f64;
             if reward.approx {
@@ -399,12 +422,14 @@ pub struct Count {
     pub unseen: Option<f64>,
     /// Of the time between, what the log shows only as a request.
     pub requested: f64,
+    /// VerseKit took the balance from the game telemetry ([`telemetry`]); the player did not type it.
+    pub telemetry: bool,
 }
 
 /// A new count: the balance `balance` entered at `now`, against `before` and the journal.
 pub fn count(before: Option<&Count>, balance: i64, now: i64, sessions: &[Session]) -> Count {
     let Some(before) = before else {
-        return Count { time: now, balance, logged: None, unseen: None, requested: 0.0 };
+        return Count { time: now, balance, logged: None, unseen: None, requested: 0.0, telemetry: false };
     };
     let held = totals(sessions, &[], Window { from: before.time + 1, to: now + 1 });
     let logged = held.movement();
@@ -414,6 +439,7 @@ pub fn count(before: Option<&Count>, balance: i64, now: i64, sessions: &[Session
         logged: Some(logged),
         unseen: Some((balance - before.balance) as f64 - logged),
         requested: held.income_requested(),
+        telemetry: false,
     }
 }
 
@@ -427,6 +453,9 @@ impl Count {
             fields.push(("unsichtbar".into(), Value::Float(unseen)));
         }
         fields.push(("angefragt".into(), Value::Float(self.requested)));
+        if self.telemetry {
+            fields.push(("quelle".into(), Value::Str(telemetry::SOURCE.into())));
+        }
         Value::Object(fields)
     }
 
@@ -446,6 +475,7 @@ impl Count {
             logged: float("log"),
             unseen: float("unsichtbar"),
             requested: float("angefragt").unwrap_or(0.0),
+            telemetry: matches!(value.get("quelle"), Some(Value::Str(word)) if word == telemetry::SOURCE),
         })
     }
 }
@@ -491,14 +521,24 @@ pub enum Booking {
     ItemSold,
     /// An item bought in a shop.
     ItemBought,
+    /// Goods bought at a commodity terminal.
+    GoodsBought,
     TransferIn,
     TransferOut,
     /// A contract completed that states a reward.
     ContractDone,
+    /// A contract others were on, completed: the share paid is not known, nothing is booked.
+    ContractShared,
+    /// A change of the balance the telemetry saw, with no booking of the log at that moment.
+    TelemetryOther,
     /// What it cost to take a contract (its buy-in): a spending.
     ContractCost,
     /// A balance the player entered later: the difference to the computed balance.
     Check,
+    /// The first balance, taken from the game telemetry.
+    TelemetryOpening,
+    /// A balance of the game telemetry: the difference to the computed balance.
+    TelemetryCheck,
 }
 
 /// One line of the statement.
@@ -521,6 +561,10 @@ pub struct Entry {
     pub requested: bool,
     /// The amount is the lowest a contract of this title pays.
     pub approx: bool,
+    /// The amount is the one the game telemetry saw.
+    pub real: bool,
+    /// What the log and the game data said, where the amount is another one, or the reward of a shared contract.
+    pub expected: Option<f64>,
 }
 
 /// The statement of the account, oldest line first.
@@ -552,17 +596,35 @@ pub fn account(counts: &[Count], sessions: &[Session], namer: &Namer<'_>) -> Acc
 
 /// [`account`] with the contracts completed: every one that states a reward is a booking of its own.
 pub fn account_with(counts: &[Count], sessions: &[Session], contracts: Contracts<'_>, namer: &Namer<'_>) -> Account {
+    account_real(counts, &[], sessions, contracts, namer)
+}
+
+/// [`account_with`] with the changes of the balance the telemetry saw: they give the bookings their real amounts.
+pub fn account_real(
+    counts: &[Count],
+    steps: &[telemetry::Step],
+    sessions: &[Session],
+    contracts: Contracts<'_>,
+    namer: &Namer<'_>,
+) -> Account {
     let mut counts = counts.to_vec();
     counts.sort_by_key(|c| c.time);
     let Some((first, later)) = counts.split_first() else { return Account::default() };
-    let lines = bookings(sessions, contracts, namer, first.time);
-    let mut entries = vec![Entry { balance: first.balance as f64, ..line(first.time, Booking::Opening, first.balance as f64) }];
+    let mut lines = bookings(sessions, contracts, namer, first.time);
+    telemetry::attribute(&mut lines, steps, first.time);
+    let opening = if first.telemetry { Booking::TelemetryOpening } else { Booking::Opening };
+    let mut entries = vec![Entry { balance: first.balance as f64, ..line(first.time, opening, first.balance as f64) }];
     let mut running = first.balance as f64;
     let mut later = later.iter().peekable();
     let check = |entries: &mut Vec<Entry>, running: &mut f64, count: &Count| {
         let difference = count.balance as f64 - *running;
         *running = count.balance as f64;
-        entries.push(Entry { balance: *running, ..line(count.time, Booking::Check, difference) });
+        // The log wrote the booking only after the telemetry was taken: nothing is left to check.
+        if count.telemetry && difference.abs() < 1.0 {
+            return;
+        }
+        let kind = if count.telemetry { Booking::TelemetryCheck } else { Booking::Check };
+        entries.push(Entry { balance: *running, ..line(count.time, kind, difference) });
     };
     for mut entry in lines {
         while let Some(count) = later.next_if(|count| count.time < entry.time) {
@@ -590,20 +652,28 @@ fn line(time: i64, kind: Booking, amount: f64) -> Entry {
         place: None,
         requested: false,
         approx: false,
+        real: false,
+        expected: None,
     }
 }
 
 /// Every booking the journal and the contracts show after `after` (seconds since 1970), oldest first, with no
 /// balance. The account is built from them; the telemetry looks here for the reason of a change of the balance.
 pub fn bookings(sessions: &[Session], contracts: Contracts<'_>, namer: &Namer<'_>, after: i64) -> Vec<Entry> {
-    let first = Count { time: after, balance: 0, logged: None, unseen: None, requested: 0.0 };
+    let first = Count { time: after, balance: 0, logged: None, unseen: None, requested: 0.0, telemetry: false };
     let mut lines: Vec<Entry> = Vec::new();
     for contract in contracts.iter().filter(|c| c.time > first.time) {
         let Some(reward) = contract.reward else { continue };
+        let (kind, amount, approx) = if contract.shared {
+            (Booking::ContractShared, 0.0, false)
+        } else {
+            (Booking::ContractDone, reward.amount as f64, reward.approx)
+        };
         lines.push(Entry {
             what: Some(contract.name.clone()).filter(|name| !name.is_empty()),
-            approx: reward.approx,
-            ..line(contract.time, Booking::ContractDone, reward.amount as f64)
+            approx,
+            expected: contract.shared.then_some(reward.amount as f64),
+            ..line(contract.time, kind, amount)
         });
     }
     for contract in contracts.iter().filter(|c| c.paid_at() > first.time) {
@@ -630,11 +700,17 @@ pub fn bookings(sessions: &[Session], contracts: Contracts<'_>, namer: &Namer<'_
             });
         }
         for deal in session.purchases.iter().filter(|d| d.time > first.time) {
+            let (kind, what) = if deal.goods() {
+                (Booking::GoodsBought, (namer.item)("", &deal.guid))
+            } else {
+                (Booking::ItemBought, (namer.item)(&deal.class, &deal.guid))
+            };
             lines.push(Entry {
                 quantity: deal.quantity,
-                what: (namer.item)(&deal.class, &deal.guid).or_else(|| Some(deal.class.clone()).filter(|c| !c.is_empty())),
+                what: what.or_else(|| Some(deal.class.clone()).filter(|c| !c.is_empty())),
                 place: deal.place.as_deref().and_then(|number| (namer.place)(number)),
-                ..line(deal.time, Booking::ItemBought, -deal.price_total)
+                requested: !deal.proof.confirmed(),
+                ..line(deal.time, kind, -deal.price_total)
             });
         }
         for transfer in session.transfers.iter().filter(|t| t.time > first.time) {
@@ -683,6 +759,8 @@ pub fn sales_by(lines: &[Entry], window: Window, key: impl Fn(&Entry) -> Option<
     shares.sort_by(|a, b| b.sum.total_cmp(&a.sum).then_with(|| a.key.cmp(&b.key)));
     shares
 }
+
+pub mod telemetry;
 
 #[cfg(test)]
 mod tests;

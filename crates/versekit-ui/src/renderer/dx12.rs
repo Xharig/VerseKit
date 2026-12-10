@@ -64,7 +64,7 @@ pub fn prepare(look: Look, quiet: bool) -> Result<WgpuSetupExisting, String> {
     }
     keep_log();
     let paths = run_paths();
-    let version = env!("CARGO_PKG_VERSION");
+    let version = versekit_core::edition::VERSION;
     let failed = if quiet { Vec::new() } else { super::failed_stages(paths, version) };
     let stages = super::order(&super::ladder_for(look, super::use_card(paths)), &failed);
     let window = ProbeWindow::new();
@@ -108,7 +108,7 @@ fn give_up(failed: &[Attempt], quiet: bool) -> String {
     }
     let text = told(&language::t("grafik_fehlt_text"), &lines);
     if !quiet {
-        let version = env!("CARGO_PKG_VERSION");
+        let version = versekit_core::edition::VERSION;
         versekit_core::diagnostics::note_hard_end(run_paths(), LABEL, GRAPHICS_NONE, &lines, version);
         message_box(&language::t("grafik_fehlt_titel"), &text);
     }
@@ -184,7 +184,7 @@ impl Errors {
     /// the crash file when no panic hook does it. Neither told nor remembered when `quiet`.
     fn fail(&self, stage: Stage, quiet: bool, text: &str) {
         let paths = run_paths();
-        let version = env!("CARGO_PKG_VERSION");
+        let version = versekit_core::edition::VERSION;
         let surface = text.contains("Surface");
         if surface && !quiet {
             super::remember_failed(paths, version, stage);

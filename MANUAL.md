@@ -84,7 +84,7 @@ Liegt dein Präfix woanders, trägst du den Ordner des Spiels im Assistenten ode
 
 **Tastenkombination.** Unter X11 greift sie überall. Unter Wayland kann kein Programm eine Taste für den ganzen Desktop belegen; VerseKit läuft dort über XWayland, und die Taste greift, solange das Spiel vorn ist. Für überall zeigt *Einstellungen → Overlay* unter der Tastenkombination einen fertigen Befehl, den du im System auf ein eigenes Kürzel legst (KDE Plasma: *Systemeinstellungen → Tastatur → Kurzbefehle → Neu hinzufügen → Befehl oder Skript*). Läuft VerseKit schon, öffnet der Befehl das Hauptfenster, statt VerseKit ein zweites Mal zu starten.
 
-**Nur unter Windows:** das Symbol in der Ablage neben der Uhr, der Signatur- und der Raffinerie-Scanner und Anti-AFK. Die Einstellungen sagen das an der jeweiligen Stelle.
+**Nur unter Windows:** das Symbol in der Ablage neben der Uhr, der Bauplan-, der Raffinerie- und der Lager-Scan, das Lesen von FPS und Spielerzahl, Touch Portal, das Stream-Deck-Plugin und Anti-AFK. Der Signatur-Scanner läuft auch unter X11. Die Einstellungen sagen das an der jeweiligen Stelle.
 
 ### Auf bestimmte Gegenstände warten
 
@@ -112,6 +112,105 @@ Ein Muster-Eintrag hat einen frei gewählten **Titel** (der steht später in der
 Von Hand nötig ist das nicht: Für einen bestimmten Bauplan genügt der Stern in der Liste.
 
 </details>
+
+## Übersetzung des Spiels
+
+Unter **Spiel-Einstellungen → Übersetzung** stellst du ein, welche Textdatei Star Citizen liest, für jeden installierten Kanal (LIVE, HOTFIX, PTU) getrennt. HOTFIX und PTU können der Hauptinstallation folgen.
+
+- **Luftwerft:** Deutsch, Englisch, Französisch, Italienisch, Spanisch, Bayrisch (Spaß-Fassung), Niederländisch und Portugiesisch (Portugal, Brasilien), für LIVE und PTU. Neue Sprachen aus der Liste von Luftwerft erscheinen von selbst.
+- **Dymerz:** Deutsch, Französisch, Italienisch, Spanisch, Portugiesisch (Brasilien) und Türkisch, für LIVE und HOTFIX.
+- **StarStrings** (MrKraken): aufgeräumtes Englisch, für LIVE und PTU.
+- **Englisch aus dem Spiel**, **Keine Übersetzung** oder eine **eigene Adresse** (Zip oder `global.ini`, nur `https://`, höchstens 80 MiB).
+
+VerseKit holt neue Fassungen selbst. Vor dem Ersetzen werden bis zu drei frühere Textdateien aufgehoben, **Vorherige Textdatei zurückholen** bringt sie wieder. Änderungen gelten ab dem nächsten Spielstart. Mit **Keine Übersetzung** gibt es auch keine Angaben von VerseKit im Spiel.
+
+## Angaben in den Spieltexten
+
+Unter **Spiel-Einstellungen → Spiel → Spieltexte** schreibt VerseKit in die Texte des Spiels, jeder Teil einzeln abschaltbar:
+
+- **Auftragstexte:** im Titel `[BP]`, auf Wunsch mit der nötigen Rufschwelle und, wenn du „Ruf-Belohnung im Auftragstitel“ einschaltest (aus, bis du es tust), dahinter dem Ruf, den der Auftrag bringt, wie „(+200/400/800 Ruf)“, in der Beschreibung die Baupläne mit Kästchen für deinen Bestand, dazu Rang, Chance, Ruf, Belohnung, Wartezeit und teilbar oder wiederholbar.
+- **Gegenstände:** Klasse, Größe und Gütegrad am Namen, unter der Beschreibung Bauplan, Herstellung und Werte ab Werk.
+- **Ränge:** die Ruf-Stufen.
+
+**Wieder entfernen** stellt die ursprünglichen Zeilen zeichengenau her.
+
+## Handelsdaten von UEX
+
+Preise, Terminals, Handelsrouten, Schiffe und Shop-Listen kommen von [UEX Corp](https://uexcorp.space) (`api.uexcorp.uk`). Ein Konto ist nicht nötig.
+
+| Daten | Wie oft |
+|---|---|
+| Rohstoffpreise, Ankauf und Verkauf, Schiffe | einmal am Tag |
+| Handelsrouten | alle 6 Stunden |
+| Shop-Katalog, Warenkatalog, Lagerorte | je Spielstand |
+
+Ohne Netz bleibt der alte Stand. Unter **Einstellungen → Verbindungen → Dienste** kannst du freiwillig einen eigenen **UEX-Token** eintragen (**Token bei UEX holen**, dort eine App anlegen und den Bearer-Token kopieren). Er liegt nur im Geheimnisspeicher des Systems, nie in Einstellungen, Sicherung oder Bericht, und geht nur an `api.uexcorp.uk`.
+
+## Streamer-Modus
+
+**Einstellungen → Allgemein → Datenschutz → Streamer-Modus**, ab Werk aus. VerseKit zeigt dann überall in seinen Fenstern, im Overlay und in Systemmeldungen „[Geschwärzt]“ statt Spielername, Account, Einheit und Orga-Mitgliedern, Ordnern und Pfaden, E-Mail-Adressen, Codes und Kennungen, auch Kontostand und Finanzzahlen. Die Kopfzeile zeigt „Streamer-Modus an“.
+
+Er betrifft nur die Anzeige von VerseKit: Kopieren-Knöpfe und Dateien enthalten weiter den Klartext, das Spiel selbst und die Tasten von Stream Deck und Touch Portal bleiben, wie sie sind.
+
+## Bergbau: Signatur-Tabelle
+
+*Bergbau → Signatur-Tabelle* listet je Rohstoff den Scannerwert für 1 bis 4 Brocken, nach Gruppen: Erze, Asteroidentypen, Abbau mit Fahrzeug (ROC), von Hand (FPS) und Bergung. Ein Klick auf einen Spaltenkopf sortiert. „–“ heißt: so viele Brocken gibt es davon nicht.
+
+Ins Suchfeld kommt ein Name oder der im Spiel gesehene Wert; zum Wert stehen Rohstoff und Brockenzahl da, auch mehr als vier Brocken. Dabei gilt höchstens 0,05 % Abweichung (bei 8.540 also ±4), `~8540` sucht mit 10 %.
+
+Die Werte sind dieselben, die die Signatursuche und der Mining-Scanner nutzen (Spieldaten und Bergbau-Daten). Für Bergung, und ohne gelesene Spieldaten auch für ROC und FPS, gilt ein fest hinterlegter Wert.
+
+## Touch Portal
+
+Spielaktionen auf Tasten von [Touch Portal](https://www.touch-portal.com/) (Tablet oder Handy als Tastenfeld), vorerst nur unter Windows. Plugins brauchen **Touch Portal Pro**.
+
+Eingerichtet wird unter *Einstellungen › Tasten & Stream Deck* im Reiter **Touch Portal**. VerseKit und das Overlay müssen laufen.
+
+1. Touch Portal am besten beenden, dann **In Touch Portal einrichten** drücken. VerseKit legt Plugin, Symbolpaket und die Seiten **VerseKit Schiff**, **VerseKit Energie**, **VerseKit Türen & Licht** und **VerseKit** in Touch Portal ab und schaltet die **Schnittstelle für das Plugin** ein (derselbe Schalter wie im Reiter *Stream Deck*). Ist Touch Portal nicht installiert, führt stattdessen ein Knopf zur Webseite; wurde es noch nie gestartet, einmal starten. Nach dem Einrichten und dem Neustart von Touch Portal erscheint auf deiner Startseite *(main)* die Taste **VerseKit**. Sie führt zur **VerseKit-Startseite** (Seite *VerseKit*), von da kommst du zu allen VerseKit-Seiten und mit **Main** zurück zu *(main)*; jede andere Seite hat eine Taste **VerseKit** zurück zur Startseite. Alle Aktionen (Spielaktionen, VerseKit-Aktionen wie beim Stream Deck, Emotes) stehen beim Anlegen einer Taste unter **VerseKit** zur Auswahl, so richtest du dir alles ein, wie du magst.
+2. Touch Portal neu starten und die Frage, ob es dem Plugin vertrauen soll, bestätigen. Im Reiter steht danach bei **Zustand** „Verbunden: das Plugin fragt.“
+3. Ein erneuter Klick (nach einem Update) ersetzt die VerseKit-Dateien und -Seiten, auch eigene Änderungen daran. Andere Seiten bleiben unberührt. Auf deiner Startseite *(main)* legt das Einrichten eine Taste **VerseKit** in das erste freie Feld; belegte Felder bleiben, wie sie sind, und die Seite von vorher liegt als `(main).tml.versekit-sicherung` daneben. Ist kein Feld frei, sagt es der Reiter, dann legst du die Taste selbst an. Von Hand geht es auch: Schraubenschlüssel › *Plugin importieren...* (`VerseKit.tpp`), *Icon Pack importieren...* (`VerseKit-Icons.tpi`) und die Seiten aus `VerseKit-Seiten-de.tpz2`; alle Dateien liegen im Programmordner (`%LOCALAPPDATA%\Programs\VerseKit`).
+4. Beim Anlegen einer Taste stehen die Aktionen unter **VerseKit**, nach Gruppen sortiert. Unter *On Hold* bleibt die Spieltaste gedrückt, solange du die Taste hältst.
+5. Gefährliche Aktionen (Schleudersitz, alle Energie aus) gibt es nur unter *On Hold*; sie gehen nach 1 Sekunde Halten ans Spiel.
+
+Der Zustand **VerseKit connected** (`yes` / `no`) lässt sich auf eine Taste legen. Ohne laufendes VerseKit tun die Tasten nichts. Fehlt einer Aktion die Taste im Spiel, öffnet VerseKit die Seite „Tasten & Stream Deck“. Nach einem Update des Plugins eine Aktion, die sich geändert hat, neu auf die Taste legen.
+
+### Zustand auf den Tasten
+
+Die Tasten der fertigen Seiten zeigen, was im Spiel gerade ist, über den Reiter **On Event** der Taste: Türen, Türschlösser, Licht und die Energie von Waffen, Schilden und Triebwerken wechseln Titel und Farbe (offen/zu, an/aus). Eigene Tasten baust du genauso: Reiter *On Event*, Block *Wenn VerseKit-Zustand ist/wechselt zu …*, darin *Titel ändern zu* (mit `${value:…}` für den Wert). Für jeden Schalter gibt es ein Ereignis (*Wenn VerseKit … ist*). Die Zustände stehen in der Gruppe **Switches** (Wörter wie `open`/`closed`, `on`/`off`, unabhängig von der Sprache) und in den Gruppen der Telemetrie. Türen und Schlösser sind ein Wert für alle Türen des Schiffs; einzelne Türen kennt die Telemetrie nicht. Die Telemetrie läuft im Spiel (LIVE 4.10); im 5.0-PTU ist sie aus, dann zeigen die Tasten „–“.
+
+### VerseKit selbst bedienen
+
+In der Gruppe **VerseKit** stehen die Aktionen der Stream-Deck-Tasten: Overlay, Hauptfenster, Raffinerie lesen, Bauplan scannen, Mein Lager und Staffellager scannen, Handle-Suche, Spielbild, Mining-Scanner, Durchklickbar, Töne, Anti-AFK, Belegungs-Ordner, Raffinerie-Aufträge, Executive-Hangar, Kontostand, Auftrag, Schiff und **Seite öffnen** (die Seite wählst du in der Liste). Die fertige Seite **VerseKit** hat die wichtigsten. Was die Tasten des Stream Decks anzeigen, gibt es als Zustände (Gruppe *VerseKit*), etwa Overlay an/aus, Raffinerie-Aufträge oder Bereitschaft.
+
+### Live-Werte
+
+Das Plugin liefert Zustände, die du im Text einer Taste anzeigen kannst: Schiffsname, Zahl und Titel des Auftrags mit Ziel und Schritt, dazu alle Telemetriewerte (Kontostand, Schilde, Treibstoff, Quantum, Energie, Warnungen und mehr). Werte mit Anteil gibt es zusätzlich in Prozent. Was gerade nicht geliefert wird, zeigt „–“. Telemetrie braucht eine Spielversion, die sie sendet, und die eingeschaltete Telemetrie in VerseKit.
+
+**Energie:** Das Spiel liefert je System nur *an* oder *aus*, keine Verteilung der Energie auf Waffen, Schilde und Antrieb. Anzeigen lässt sich also der Schaltzustand; verstellt wird mit den Spielaktionen der Gruppe **Power**.
+
+**Symbole, die sich mitändern:** Für Türen, Türschloss und die Energiesysteme gibt es Bild-Zustände (Gruppe *Pictures*). Auf der Taste die Aktion *Visuals › Change Visuals By Plug-in State* hinzufügen und den Bild-Zustand als Symbol wählen.
+
+### Lager durchsuchen
+
+Die Aktion **Lager: Ware suchen** (Gruppe *My stock*) auf eine Taste legen und den Namen oder einen Teil davon eintragen. Nach dem Drücken stehen Ware, Gesamtmenge und Orte in den drei Zuständen der Gruppe *Stock* und werden aufgefrischt. Das Plugin liest das Lager nur, es ändert nichts.
+
+### Symbolpaket
+
+Das Symbolpaket `VerseKit-Icons.tpi` (mit eingerichtet) enthält zu jeder Spielaktion ein Symbol in der Farbe von VerseKit.
+
+## Handelsrouten
+
+Der Schalter „Nur Raumstationen“ ganz oben beschränkt Start, Ziel, Einzelfahrten,
+Ketten und „Überall suchen“ auf Terminals, die laut UEX auf einer Raumstation
+liegen, etwa für eine Hull C, die beladen nicht landet. Dazu zählen die
+Lagrange-Stationen, die Gateways, die Stationen im Orbit und GrimHEX. Städte
+(auch Levski), Außenposten und Bodenbasen zählen nicht. Ob eine Station ein
+Frachtdeck für das Schiff hat, prüft der Schalter nicht. Die Einstellung bleibt
+gemerkt, auch nach „Zurücksetzen“.
+
+Es ist derselbe Schalter auf der Seite „Verkaufen“: Er gilt dort für die Plätze
+zum Verkaufen und Kaufen, die besten Preise und die Verkaufsroute. Eine Ware, die
+keine Station nimmt, nennt die Route als unverkauft.
 
 ## Einstellungen
 

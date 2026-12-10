@@ -38,7 +38,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use p4kx_dataforge::{DataForge, TreeBuilder};
 use serde_json::Value as Json;
-use versekit_core::erkul_slots::SWAPPABLE;
+use versekit_core::erkul_slots::{SWAPPABLE, readable_part_name};
 use versekit_core::jsonio::{Map, Value};
 
 use crate::fields::{component, structs, structure, text};
@@ -206,6 +206,30 @@ impl Catalogs {
         }
     }
 
+    /// The player ships with the identifiers of every part their factory loadout holds, all the way down.
+    pub(crate) fn fitted(&self) -> Vec<crate::tech_values::Ship> {
+        fn parts(ports: &[Json], into: &mut Vec<String>) {
+            for port in ports {
+                if port["dockedVehicle"].as_bool().unwrap_or(false) {
+                    continue;
+                }
+                into.extend(port["itemGuid"].as_str().map(str::to_string));
+                parts(port["ports"].as_array().map(Vec::as_slice).unwrap_or_default(), into);
+            }
+        }
+        self.ships
+            .iter()
+            .filter(|ship| ship["playability"].as_str() == Some("player"))
+            .filter_map(|ship| ship["guid"].as_str())
+            .map(|guid| {
+                let ports = self.loadouts.get(guid).and_then(|l| l["ports"].as_array()).map(Vec::as_slice);
+                let mut fitted = Vec::new();
+                parts(ports.unwrap_or_default(), &mut fitted);
+                crate::tech_values::Ship { guid: guid.to_string(), parts: fitted }
+            })
+            .collect()
+    }
+
     fn item(&self, guid: Option<&str>) -> Option<&Json> {
         self.items.get(guid?)
     }
@@ -220,10 +244,18 @@ fn english(value: &Json) -> String {
     }
 }
 
-/// The name of a part: its English name, else its class name.
+/// The name of a part: its English name, else the German one, else its class name as words
+/// ([`readable_part_name`]); never the bare class name.
 fn part_name(item: &Json) -> String {
     let name = english(&item["name"]);
-    if name.is_empty() { item["className"].as_str().unwrap_or_default().to_string() } else { name }
+    if !name.is_empty() {
+        return name;
+    }
+    let german = item["name"].get("de").and_then(Json::as_str).unwrap_or_default();
+    if !german.is_empty() {
+        return german.to_string();
+    }
+    readable_part_name(item["className"].as_str().unwrap_or_default())
 }
 
 /// The key of a ship as erkul writes it: lower case, letters and digits only (`anvlhornetf7cmmk2`).
@@ -289,7 +321,7 @@ fn kind_of(port: &Json, part: Option<&Json>, top: bool) -> Option<String> {
 /// The factory part of a port in the stored form (`werk`).
 fn stock_of(port: &Json, part: Option<&Json>) -> Option<Value> {
     let guid = port["itemGuid"].as_str()?;
-    let name = part.map(part_name).unwrap_or_else(|| port["itemClassName"].as_str().unwrap_or(guid).to_string());
+    let name = part.map(part_name).unwrap_or_else(|| readable_part_name(port["itemClassName"].as_str().unwrap_or(guid)));
     Some(Value::Object(vec![("ref".to_string(), Value::str(guid)), ("name".to_string(), Value::str(name))]))
 }
 
@@ -745,6 +777,19 @@ mod tests {
     use super::*;
     use versekit_core::erkul_slots::{ErkulParts, hardpoints};
     use versekit_core::ships::{ErkulShips, ShipId};
+
+    #[test]
+    fn a_part_without_an_english_text_is_named_by_its_german_one_else_by_its_class_as_words() {
+        let item = |value: &str| -> Json { serde_json::from_str(value).expect("json") };
+        assert_eq!(part_name(&item(r#"{"name": {"en": "Rieger-C3"}, "className": "x_y"}"#)), "Rieger-C3");
+        assert_eq!(part_name(&item(r#"{"name": {"en": "", "de": "Hyün-Behälter"}, "className": "x_y"}"#)), "Hyün-Behälter");
+        assert_eq!(part_name(&item(r#"{"name": {"key": "k"}, "className": "cargo_shipmining_pod_hyun"}"#)), "Cargo Shipmining Pod Hyun");
+        assert_eq!(part_name(&item(r#"{"className": "cargo_shipmining_pod_hyun"}"#)), "Cargo Shipmining Pod Hyun");
+        let port = item(r#"{"itemGuid": "g-1", "itemClassName": "cargo_shipmining_pod_hyun"}"#);
+        let stock = stock_of(&port, None).expect("stock");
+        let Value::Object(fields) = stock else { panic!("object") };
+        assert_eq!(fields[1], ("name".to_string(), Value::str("Cargo Shipmining Pod Hyun")), "no item in the catalog: the class name as words");
+    }
 
     /// A made-up catalog in the shape p4kx writes: the F7C-M Mk II with its ball turret (two gimbals with a gun
     /// each, a rack with two missiles), a power plant whose port names no kind, a paint port empty at the factory,

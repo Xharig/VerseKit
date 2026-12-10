@@ -22,7 +22,8 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use versekit_core::telemetry::{catalog, Reader};
+use versekit_core::paths::{Host, Paths};
+use versekit_core::telemetry::{catalog, passphrase, Reader};
 
 fn clock() -> String {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -32,7 +33,11 @@ fn clock() -> String {
 
 fn main() {
     let minutes: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(20);
-    let reader = Reader::start(|| true, || {});
+    let reader = Reader::start(
+        || passphrase::Offer { passphrase: passphrase::read(&Paths::new(Host::current()), None) },
+        || true,
+        || {},
+    );
     let end = Instant::now() + Duration::from_secs(minutes * 60);
     let mut last: BTreeMap<&str, String> = BTreeMap::new();
     let mut out = std::io::stdout();

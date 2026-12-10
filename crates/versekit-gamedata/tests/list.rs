@@ -461,6 +461,33 @@ fn a_data_folder_of_5_2_6_is_built_anew_on_the_same_build_and_gets_the_terms() {
     assert!(table.contracts.iter().all(|(key, _)| key != "old_title"), "the old rows are gone");
 }
 
+/// A reputation table an older version wrote (format 3, without the tiers of the titles) beside a catalog that is
+/// current for the archive: the catalog counts as behind and is built anew, and the table gets the tiers again.
+#[test]
+fn a_reputation_table_of_an_older_format_is_built_anew_with_its_tiers() {
+    use versekit_core::injection::reputation;
+    let (paths, channel, cache) = case("list-ruf-stufen");
+    let archive = channel.join(versekit_gamedata::ARCHIVE_NAME);
+    list::list_catalog_with(&paths, Some(&channel), &cache, Arc::new(Offline)).expect("a catalog");
+    let table_file = paths.app_file(reputation::CACHE_FILE);
+    let built = reputation::load(&paths);
+    assert!(!built.tiers.is_empty(), "the fixture gives the tiers of its titles");
+    assert!(!list::catalog_behind_file(Some(&archive), &cache), "current after the build");
+
+    let format = format!("\"format\": {}", reputation::FORMAT);
+    assert!(reputation::save(&paths, &reputation::Table { tiers: Default::default(), ..built.clone() }));
+    let text = fs::read_to_string(&table_file).unwrap();
+    fs::write(&table_file, text.replacen(&format, "\"format\": 3", 1)).unwrap();
+    assert!(reputation::load(&paths).tiers.is_empty(), "the old table has no tiers");
+    assert!(list::catalog_behind_file(Some(&archive), &cache), "the old table makes the catalog lag behind");
+
+    list::list_catalog_with(&paths, Some(&channel), &cache, Arc::new(Offline)).expect("a catalog");
+    let written = jsonio::read_json(&table_file).unwrap();
+    assert_eq!(written.get("format"), Some(&Value::int(reputation::FORMAT)), "the table is written anew");
+    assert_eq!(reputation::load(&paths).tiers, built.tiers, "the tiers are back");
+    assert!(!list::catalog_behind_file(Some(&archive), &cache), "current again");
+}
+
 /// A game folder without an archive and the archive in another folder: the list
 /// reads the archive that is given from outside, and only that one.
 #[test]

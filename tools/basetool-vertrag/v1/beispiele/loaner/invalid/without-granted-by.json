@@ -1,0 +1,11 @@
+{
+  "loanerId": "4e2a9c7b-1d3f-4a5e-8b6c-7d8e9f0a1b2c",
+  "version": 0,
+  "shipType": {
+    "bt": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+    "name": "Polaris"
+  },
+  "fitted": false,
+  "orgUnitVersion": 0,
+  "hidden": false
+}

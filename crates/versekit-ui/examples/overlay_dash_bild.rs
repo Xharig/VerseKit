@@ -180,6 +180,7 @@ fn main() -> eframe::Result {
         tiles,
         waiting: None,
         names: false,
+        rows: false,
     };
     let (send, receive) = channel();
     let mut options = eframe::NativeOptions {

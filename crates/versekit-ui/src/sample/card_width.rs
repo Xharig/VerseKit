@@ -218,7 +218,7 @@ fn all_findings() -> Vec<String> {
 }
 
 /// The pages of the settings and each of their tabs, by the keys that open them.
-const SETTINGS_PAGES: [&str; 13] = [
+const SETTINGS_PAGES: [&str; 14] = [
     "hf_allgemein",
     "hf_toene",
     "hf_overlay",
@@ -226,6 +226,7 @@ const SETTINGS_PAGES: [&str; 13] = [
     super::INFO_BAR_PART,
     "hf_streamdeck",
     "s_reiter_streamdeck",
+    "s_reiter_touchportal",
     "hf_spieldaten",
     "hf_startprogramme",
     "hf_sichern",

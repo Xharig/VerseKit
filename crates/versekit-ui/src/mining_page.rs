@@ -30,6 +30,7 @@ use versekit_core::archive_lock;
 use versekit_core::jsonio::{self, Value};
 use versekit_core::language::{Arg, fill, t, tf};
 use versekit_core::mining_data::{self, MiningData, Ore, OrePlace, Place};
+use versekit_gamedata::farm;
 use versekit_core::paths::Paths;
 use versekit_core::refining;
 use versekit_core::stock_data::lower;
@@ -41,6 +42,8 @@ use crate::color;
 use crate::farm_page::share_text;
 use crate::trade::{self, Job, Polled};
 use crate::widgets::{self, ButtonKind};
+
+mod signature_table;
 
 const LOOK_SECONDS: f64 = 1.0;
 /// How often a page without the file of the processing methods looks whether it may ask for a reading.
@@ -101,6 +104,8 @@ pub struct MiningState {
     pub shows_signature: bool,
     /// A request to open the tab of the signature scanner at the next drawing (a pinned card, a jump).
     pub want_signature: bool,
+    /// The search and the order of the tab of the signature values.
+    pub table: signature_table::TableState,
 }
 
 /// What a fetch of the mining data ended with: the sentence and whether it went wrong.
@@ -179,6 +184,7 @@ impl Default for MiningState {
             tab: 0,
             shows_signature: false,
             want_signature: false,
+            table: signature_table::TableState::default(),
         }
     }
 }
@@ -308,6 +314,36 @@ impl MiningState {
         }
     }
 
+    /// Shows one raw material as the choice in the raw-material menu does: the search is its name, its row
+    /// stands open, the place menu is taken back.
+    pub fn show_ore(&mut self, name: &str) {
+        let (ores, _) = choices(&self.mining);
+        let Some(index) = ores.iter().position(|n| n == name) else { return };
+        self.picked_ore = index + 1;
+        self.picked_place = 0;
+        self.search = name.to_string();
+        self.open = Some(format!("erz:{name}"));
+    }
+
+    /// Shows one place as the choice in the place menu does: the search is its name, its row stands open, the
+    /// raw-material menu is taken back.
+    pub fn show_place(&mut self, name: &str) {
+        let (_, places) = choices(&self.mining);
+        let Some(index) = places.iter().position(|n| n == name) else { return };
+        self.picked_place = index + 1;
+        self.picked_ore = 0;
+        self.search = name.to_string();
+        self.open = Some(format!("ort:{name}"));
+    }
+
+    /// Follows a click on a name in an opened list.
+    fn follow_name(&mut self, jump: Jump) {
+        match jump {
+            Jump::Ore(name) => self.show_ore(&name),
+            Jump::Place(name) => self.show_place(&name),
+        }
+    }
+
     /// Starts the fetch of the mining data: the build of the game first, then the file for it.
     pub(crate) fn start_fetch(&mut self, ctx: &egui::Context) {
         let Some(paths) = &self.paths else { return };
@@ -387,6 +423,12 @@ fn fetch(paths: &Paths) -> Fetched {
             Fetched { text: t("s_bg_holen_weg"), failed: true }
         }
     }
+}
+
+/// Where a click on a name in an opened list leads.
+enum Jump {
+    Ore(String),
+    Place(String),
 }
 
 fn sub(scheme: &Scheme, text: impl Into<String>) -> RichText {
@@ -490,12 +532,13 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) -> Optio
     show_page_with(ui, scheme, state, None)
 }
 
-/// The tabs of the page: mining, the equipment of the mining ships, and the signature scanner.
+/// The tabs of the page: mining, the equipment of the mining ships, the signature scanner and the signature values.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Mining,
     Equipment,
     Signature,
+    Values,
 }
 
 impl Tab {
@@ -505,6 +548,7 @@ impl Tab {
             Tab::Mining => "s_bg_reiter_bergbau",
             Tab::Equipment => "s_bg_reiter_ausruestung",
             Tab::Signature => "s_bg_reiter_signatur",
+            Tab::Values => "s_bg_reiter_signaturen",
         }
     }
 }
@@ -519,12 +563,13 @@ pub fn show_page_with(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState, equ
     let mut equipment = equipment;
     let was_signature = std::mem::take(&mut state.shows_signature);
     if state.real() {
-        // Mining, the equipment (with the program and its data) and the signature scanner, in this order.
+        // Mining, the equipment (with the program and its data), the signature scanner and the values, in this order.
         let mut tabs = vec![Tab::Mining];
         if equipment.is_some() {
             tabs.push(Tab::Equipment);
         }
         tabs.push(Tab::Signature);
+        tabs.push(Tab::Values);
         let labels: Vec<String> = tabs.iter().map(|tab| t(tab.key())).collect();
         if std::mem::take(&mut state.want_signature) {
             state.tab = tabs.iter().position(|tab| *tab == Tab::Signature).unwrap_or(0);
@@ -550,6 +595,10 @@ pub fn show_page_with(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState, equ
             }
             Tab::Signature => {
                 crate::scanner_ui::show_page(ui, scheme, &mut state.scanner, &state.mining);
+                return None;
+            }
+            Tab::Values => {
+                signature_table::show(ui, scheme, state);
                 return None;
             }
         }
@@ -856,21 +905,106 @@ fn search_head(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) {
     }
 }
 
+/// A search of several words, separated by commas: the star system named, the raw materials meant and the rest,
+/// which narrows the places by their name.
+struct Several {
+    system: Option<String>,
+    ores: Vec<String>,
+    names: Vec<String>,
+}
+
+fn several(mining: &MiningData, text: &str) -> Option<Several> {
+    let words: Vec<&str> = text.split(',').map(str::trim).filter(|w| !w.is_empty()).collect();
+    if !text.contains(',') || words.is_empty() {
+        return None;
+    }
+    let mut asked = Several { system: None, ores: Vec::new(), names: Vec::new() };
+    for word in words {
+        if mining.places().iter().any(|p| lower(&p.system) == word) {
+            asked.system = Some(word.to_string());
+            continue;
+        }
+        let found: Vec<&Ore> = mining.ores().iter().filter(|o| lower(&o.name).contains(word)).collect();
+        if found.is_empty() {
+            asked.names.push(word.to_string());
+        }
+        for ore in found {
+            if !asked.ores.contains(&ore.name) {
+                asked.ores.push(ore.name.clone());
+            }
+        }
+    }
+    Some(asked)
+}
+
+/// The places for a search of several words, with how many of the raw materials asked for each one holds: those with
+/// the most first. With a system named only those that hold all of them.
+fn places_of_several<'a>(mining: &'a MiningData, asked: &Several, tool: Option<&str>) -> Vec<(&'a Place, usize)> {
+    let fits = |p: &Place| {
+        asked.system.as_ref().is_none_or(|s| lower(&p.system) == *s)
+            && asked.names.iter().all(|word| lower(&p.name).contains(word))
+            && tool.is_none_or(|t| place_has_tool(p, t))
+    };
+    if asked.ores.is_empty() {
+        return mining.places().iter().filter(|p| fits(p)).map(|p| (p, 0)).collect();
+    }
+    farm::places_by_count(&asked.ores, mining)
+        .into_iter()
+        .filter_map(|found| {
+            let place = mining.places().iter().find(|p| p.name == found.name && p.system == found.system)?;
+            let held = found
+                .ores
+                .iter()
+                .filter(|name| {
+                    tool.is_none_or(|t| {
+                        mining.ores().iter().filter(|o| o.name == **name).any(|o| {
+                            o.places.iter().any(|at| {
+                                at.name == place.name && at.per_tool.iter().any(|s| s.tool == t)
+                            })
+                        })
+                    })
+                })
+                .count();
+            let enough = if asked.system.is_some() { held == asked.ores.len() } else { held > 0 };
+            (enough && fits(place)).then_some((place, held))
+        })
+        .collect()
+}
+
+/// The kind of a place as the player reads it; a raw value of the data without a word for it stays away.
+fn kind_word(kind: &str) -> String {
+    match lower(kind).as_str() {
+        "moon" => t("s_bg_ortart_mond"),
+        "asteroid_validqt" => t("s_bg_ortart_feld"),
+        _ if kind.contains('_') => String::new(),
+        _ => kind.to_string(),
+    }
+}
+
 /// The list: the raw materials first (all of them without a search), the places only for a search. Returns
 /// whether the refineries were asked for.
 fn list(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) -> bool {
     let text = lower(state.search.trim());
     let tool = state.tool.checked_sub(1).and_then(|i| TOOLS.get(i)).copied();
+    let asked = several(&state.mining, &text);
     let ores: Vec<&Ore> = state
         .mining
         .ores()
         .iter()
-        .filter(|o| text.is_empty() || lower(&o.name).contains(&text))
+        .filter(|o| match &asked {
+            Some(asked) => asked.ores.contains(&o.name),
+            None => text.is_empty() || lower(&o.name).contains(&text),
+        })
         .filter(|o| tool.is_none_or(|t| ore_has_tool(o, t)))
         .collect();
     // Without a search the 48 places would stand below the ores: nobody reads them.
     let dashless = text.replace('-', " ");
-    let places: Vec<&Place> = if text.is_empty() {
+    let mut held: Vec<usize> = Vec::new();
+    let places: Vec<&Place> = if let Some(asked) = &asked {
+        let found = places_of_several(&state.mining, asked, tool);
+        held = found.iter().map(|(_, count)| *count).collect();
+        found.into_iter().map(|(place, _)| place).collect()
+    } else if text.is_empty() {
         Vec::new()
     } else {
         state
@@ -892,6 +1026,7 @@ fn list(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) -> bool {
         return false;
     }
     let mut toggled: Option<String> = None;
+    let mut jump: Option<Jump> = None;
     let mut to_refineries = false;
     widgets::list_frame_marked(ui, scheme, |inner| {
         inner.set_width(inner.available_width());
@@ -919,18 +1054,26 @@ fn list(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) -> bool {
                 toggled = Some(key.clone());
             }
             if open {
-                ore_places(inner, scheme, ore, tool);
+                if let Some(name) = ore_places(inner, scheme, ore, tool) {
+                    jump = Some(Jump::Place(name));
+                }
                 to_refineries |= refinery_box(inner, scheme, &state.mining, &ore.name);
             }
             k += 1;
         }
-        for place in &places {
+        let wanted = asked.as_ref().map_or(0, |a| a.ores.len());
+        for (n, place) in places.iter().enumerate() {
             let key = format!("ort:{}", place.name);
             let open = state.open.as_deref() == Some(key.as_str());
-            let right = [place.system.as_str(), place.kind.as_str()]
-                .iter()
+            let count = match held.get(n) {
+                Some(count) if wanted > 1 => {
+                    tf("s_bg_treffer", &[("0", Arg::from(*count)), ("1", Arg::from(wanted))])
+                }
+                _ => String::new(),
+            };
+            let right = [place.system.clone(), kind_word(&place.kind), count]
+                .into_iter()
                 .filter(|s| !s.is_empty())
-                .copied()
                 .collect::<Vec<_>>()
                 .join(" · ");
             let spoken = if right.is_empty() { place.name.clone() } else { format!("{}, {right}", place.name) };
@@ -948,12 +1091,16 @@ fn list(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) -> bool {
             if clicked {
                 toggled = Some(key.clone());
             }
-            if open {
-                place_ores(inner, scheme, place, tool);
+            if open && let Some(name) = place_ores(inner, scheme, place, tool) {
+                jump = Some(Jump::Ore(name));
             }
             k += 1;
         }
     });
+    if let Some(jump) = jump {
+        state.follow_name(jump);
+        return to_refineries;
+    }
     // One row is open; a second click shuts it.
     if let Some(key) = toggled {
         state.open = if state.open.as_deref() == Some(key.as_str()) { None } else { Some(key) };
@@ -961,8 +1108,10 @@ fn list(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) -> bool {
     to_refineries
 }
 
-/// The places of an open ore, the richest first; with a tool its own share.
-fn ore_places(ui: &mut Ui, scheme: &Scheme, ore: &Ore, tool: Option<&str>) {
+/// The places of an open ore, the richest first; with a tool its own share. Returns the place whose name was
+/// clicked.
+fn ore_places(ui: &mut Ui, scheme: &Scheme, ore: &Ore, tool: Option<&str>) -> Option<String> {
+    let mut clicked = None;
     let mut places: Vec<&OrePlace> =
         ore.places.iter().filter(|p| tool.is_none_or(|t| p.per_tool.iter().any(|s| s.tool == t))).collect();
     if tool.is_some() {
@@ -979,7 +1128,9 @@ fn ore_places(ui: &mut Ui, scheme: &Scheme, ore: &Ore, tool: Option<&str>) {
                 sides(
                     line,
                     |left| {
-                        left.label(&place.name);
+                        if left.add(egui::Link::new(&place.name)).clicked() {
+                            clicked = Some(place.name.clone());
+                        }
                         left.label(sub(scheme, place.system.clone()));
                     },
                     |right| {
@@ -992,6 +1143,7 @@ fn ore_places(ui: &mut Ui, scheme: &Scheme, ore: &Ore, tool: Option<&str>) {
             });
         }
     });
+    clicked
 }
 
 /// A line of an opened list, every second one on a stripe: the value at the right edge is read with the name at
@@ -1004,8 +1156,9 @@ fn striped_line(ui: &mut Ui, scheme: &Scheme, stripe: bool, add: impl FnOnce(&mu
     }
 }
 
-/// The ores of an open place, per tool, the most first.
-fn place_ores(ui: &mut Ui, scheme: &Scheme, place: &Place, tool: Option<&str>) {
+/// The ores of an open place, per tool, the most first. Returns the ore whose name was clicked.
+fn place_ores(ui: &mut Ui, scheme: &Scheme, place: &Place, tool: Option<&str>) -> Option<String> {
+    let mut clicked = None;
     let blocks: Vec<&mining_data::ToolOres> = TOOLS
         .iter()
         .filter(|t| tool.is_none_or(|chosen| chosen == **t))
@@ -1026,7 +1179,9 @@ fn place_ores(ui: &mut Ui, scheme: &Scheme, place: &Place, tool: Option<&str>) {
                     sides(
                         line,
                         |left| {
-                            left.label(name);
+                            if left.add(egui::Link::new(name)).clicked() {
+                                clicked = Some(name.clone());
+                            }
                         },
                         |right| {
                             if let Some((words, level)) = words {
@@ -1038,6 +1193,7 @@ fn place_ores(ui: &mut Ui, scheme: &Scheme, place: &Place, tool: Option<&str>) {
             }
         }
     });
+    clicked
 }
 
 /// The color of a bonus of a refinery: better and worse as everywhere (blue and yellow, also for the colour

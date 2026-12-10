@@ -100,6 +100,12 @@ pub fn contains(data: &Map, name: &str) -> bool {
     list(data).iter().any(|m| matching(m, &wanted))
 }
 
+/// The note of an item, `None` where it is not on the notes.
+pub fn find(data: &Map, name: &str) -> Option<Note> {
+    let wanted = slim(name);
+    notes(data).into_iter().find(|note| slim(&note.name) == wanted)
+}
+
 /// Puts an item on the notes; true when it was new. An item that is there
 /// gets `count` more.
 pub fn add(data: &mut Map, name: &str, reference: &str, count: i64) -> bool {

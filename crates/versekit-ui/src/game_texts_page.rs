@@ -183,6 +183,8 @@ pub struct GameTextsState {
     /// The sources a test channel was given because it follows the main installation: (channel, source), tried once
     /// per change, also where it failed.
     followed: Vec<(String, String)>,
+    /// The step that runs was started by "Back to the original": its answer says to restart the game.
+    original_said: bool,
     /// The block "Anti-AFK" on the page Spiel.
     anti_afk: anti_afk::AfkBlock,
     /// The block "user.cfg" at the foot of the page Spiel.
@@ -229,6 +231,7 @@ impl Default for GameTextsState {
             default_language: None,
             rename: (String::new(), String::new()),
             followed: Vec::new(),
+            original_said: false,
             anti_afk: anti_afk::AfkBlock::default(),
             user_cfg: user_cfg::UserCfgBlock::default(),
             channel_copy: channel_copy::CopyBlock::default(),
@@ -351,6 +354,13 @@ impl GameTextsState {
             match message {
                 Message::Progress(text) => self.say(text, false),
                 Message::Done(text, bad) => {
+                    let text = if std::mem::take(&mut self.original_said) && !bad {
+                        // The notes stay in the original texts while they are switched on.
+                        let notes = self.paths.as_ref().is_some_and(|p| p.setting_bool(game_texts::SETTING_ON, true));
+                        t(if notes { "s_tq_original_fertig_an" } else { "s_tq_original_fertig" })
+                    } else {
+                        text
+                    };
                     self.say(text, bad);
                     self.finish();
                     ended = true;
@@ -895,15 +905,17 @@ pub fn show_game(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) -> Op
         {
             state.switch_on(on);
         }
+        // The last of each is the state the switch starts in.
         let details = [
-            (injection::SETTING_DETAILS, "s_sp_angaben", "s_sp_angaben_h", "s_sp_angaben_sagen"),
-            (ranks::SETTING, "s_sp_rang", "s_sp_rang_h", "s_sp_rang_sagen"),
-            (injection::SETTING_TITLE_REP, "s_sp_titelruf", "s_sp_titelruf_h", "s_sp_titelruf_sagen"),
-            (item_info::SETTING, "s_sp_itinfo", "s_sp_itinfo_h", "s_sp_itinfo_sagen"),
-            (item_stats::SETTING, "s_sp_werte", "s_sp_werte_h", "s_sp_werte_sagen"),
+            (injection::SETTING_DETAILS, "s_sp_angaben", "s_sp_angaben_h", "s_sp_angaben_sagen", true),
+            (ranks::SETTING, "s_sp_rang", "s_sp_rang_h", "s_sp_rang_sagen", true),
+            (injection::SETTING_TITLE_REP, "s_sp_titelruf", "s_sp_titelruf_h", "s_sp_titelruf_sagen", true),
+            (injection::SETTING_TITLE_REWARD, "s_sp_titelbelohnung", "s_sp_titelbelohnung_h", "s_sp_titelbelohnung_sagen", false),
+            (item_info::SETTING, "s_sp_itinfo", "s_sp_itinfo_h", "s_sp_itinfo_sagen", true),
+            (item_stats::SETTING, "s_sp_werte", "s_sp_werte_h", "s_sp_werte_sagen", true),
         ];
-        for (setting, label, help, said) in details {
-            if let Some(on) = switch(ui, scheme, &t(label), &t(help), paths.setting_bool(setting, true)) {
+        for (setting, label, help, said, default) in details {
+            if let Some(on) = switch(ui, scheme, &t(label), &t(help), paths.setting_bool(setting, default)) {
                 state.switch_detail(setting, on, said);
             }
         }
@@ -999,7 +1011,7 @@ pub fn show_translation(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState
     if closing {
         groups.push((closing_title.as_str(), 1));
     }
-    crate::settings::settings_page(ui, scheme, "uebersetzung", &groups, &mut |c, g, _| {
+    crate::settings::settings_page_capped(ui, scheme, "uebersetzung", &groups, &mut |c, g, _| {
         let Some((title, root, main)) = cards.get(g) else {
             // Under the cards of the channels: what happened last and the warning.
             said_line(c, scheme, state);
@@ -1266,6 +1278,10 @@ fn card_body(
     let none_chosen = if assistant { state.left_alone } else { current.is_empty() && language.is_none() };
     let mut picked: Option<String> = None;
     let mut new_language: Option<String> = None;
+    let mut go_original = false;
+    // Back to the game's own texts is offered while a translation is in place; the language that holds the
+    // original is the one the button shows afterwards.
+    let offer_original = !current.is_empty() && current != ORIGINAL && !(assistant && state.left_alone);
     c.add_enabled_ui(!led, |c| {
         // The language: a list with the flag of each, „Keine Übersetzung“ first.
         let nothing = t("s_tq_nichts");
@@ -1330,7 +1346,26 @@ fn card_body(
                 }
             });
         }
+        if offer_original {
+            crate::settings::setting_row(c, scheme, "", "", false, |row| {
+                let word = t("s_tq_original");
+                let button = widgets::Button::new(&word, ButtonKind::Normal, scheme)
+                    .icon("undo-2")
+                    .wrapping()
+                    .blocked(busy.as_deref());
+                let response = row.add(button);
+                if busy.is_none() {
+                    response.clone().on_hover_text(t("s_tq_original_h"));
+                    response.clone().on_disabled_hover_text(t("s_tq_original_h"));
+                }
+                go_original = response.clicked();
+            });
+        }
     });
+    if go_original {
+        picked = Some(ORIGINAL.to_string());
+        new_language = langs.iter().find(|l| l.sources.iter().any(|s| s == ORIGINAL)).map(|l| l.key.clone());
+    }
     // A test channel: whether it takes the translation of the main installation.
     if let Some((main_title, source, on)) = following {
         let mut follow = on;
@@ -1370,6 +1405,9 @@ fn card_body(
             state.say(tf("s_tq_unberuehrt", &[("0", Arg::from(title))]), false);
         } else {
             state.choose(&id, channel, root);
+        }
+        if go_original {
+            state.original_said = state.busy();
         }
     }
     working_line(c, scheme, state, root);
@@ -2181,6 +2219,11 @@ mod tests {
             settle(&mut state);
             assert!(!game.paths.setting_bool(setting, true), "{label}");
         }
+        // The reputation reward in the title starts off and comes on with a click.
+        assert!(!game.paths.setting_bool(injection::SETTING_TITLE_REWARD, false));
+        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_sp_titelbelohnung")));
+        settle(&mut state);
+        assert!(game.paths.setting_bool(injection::SETTING_TITLE_REWARD, false));
         assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_sp_auto")));
         assert!(!game.paths.setting_bool(game_texts::SETTING_AUTO, true));
     }
@@ -2479,6 +2522,80 @@ mod tests {
         );
         // Only the last one is kept: when LIVE goes back to German, the PTU follows again.
         assert_eq!(state.followed, [("PTU".to_string(), ORIGINAL.to_string())]);
+    }
+
+    /// An archive that holds the original English texts of the game and puts them in place like the real one.
+    struct EnglishArchive;
+
+    impl Archive for EnglishArchive {
+        fn stamp(&self, paths: &Paths) -> Option<String> {
+            game_texts::NoArchive.stamp(paths)
+        }
+        fn refresh_original(&self, paths: &Paths) -> bool {
+            game_texts::NoArchive.refresh_original(paths)
+        }
+        fn fill_gaps(&self, paths: &Paths, target: &str) -> usize {
+            game_texts::NoArchive.fill_gaps(paths, target)
+        }
+        fn fetch_original(
+            &self,
+            paths: &Paths,
+            root: &str,
+            set_language: bool,
+        ) -> Result<game_texts::Placed, String> {
+            let folder = format!("{root}/data/Localization/english");
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(format!("{folder}/global.ini"), "Bounty_title_001=Bounty\n").unwrap();
+            if set_language {
+                translation::set_user_cfg(paths, root, "english", None);
+            }
+            Ok(game_texts::Placed { said: "1.0 MB".into(), written: true })
+        }
+        fn refresh_names(&self, paths: &Paths) {
+            game_texts::NoArchive.refresh_names(paths);
+        }
+        fn prepare_channel(&self, channel: &Paths) -> game_texts::ChannelData {
+            game_texts::NoArchive.prepare_channel(channel)
+        }
+    }
+
+    /// Back to the original: one click on the button sets the source to the game's own texts and the language
+    /// line of the user.cfg to english, says to restart the game, and the button is gone afterwards.
+    #[test]
+    fn the_button_back_to_the_original_sets_source_and_language_and_says_restart() {
+        let game = Game::new("original");
+        game.german();
+        fs::write(format!("{}/user.cfg", game.live), "g_language = german_(germany)\n").unwrap();
+        let mut state =
+            GameTextsState::with_parts(&game.paths, Arc::new(Fake::default()), Arc::new(EnglishArchive));
+        let page = Page::new();
+        let word = t("s_tq_original");
+        assert!(page.click(&Which::Translation, &mut state, Role::Button, &word), "the button stands while German is on");
+        settle(&mut state);
+        assert_eq!(game.paths.setting(translation::SETTING_SOURCE).as_deref(), Some(ORIGINAL));
+        let cfg = fs::read_to_string(format!("{}/user.cfg", game.live)).unwrap();
+        assert!(cfg.contains("g_language = english") && !cfg.contains("german"), "{cfg}");
+        // The notes stay switched on and stand in the original English texts; the answer says so.
+        assert!(game.paths.setting_bool(game_texts::SETTING_ON, true), "the injection stays on");
+        let english = fs::read_to_string(format!("{}/data/Localization/english/global.ini", game.live)).unwrap();
+        assert!(english.starts_with("Bounty_title_001=Bounty") && english.contains("[BP]"), "{english}");
+        assert_eq!(
+            state.said().map(|(text, bad)| (text.as_str(), *bad)),
+            Some((t("s_tq_original_fertig_an").as_str(), false))
+        );
+        // The language list shows the language that holds the original, not the German picked before.
+        let english = languages(&game.paths, None)
+            .into_iter()
+            .find(|l| l.sources.iter().any(|s| s == ORIGINAL))
+            .map(|l| l.key)
+            .expect("a language holds the original");
+        assert!(
+            state.picked_language.iter().any(|(card, key)| card == "LIVEtrue" && *key == english),
+            "{:?}",
+            state.picked_language
+        );
+        let (nodes, _) = page.frame(&Which::Translation, &mut state, Vec::new());
+        assert!(!nodes.iter().any(|(_, label, _)| *label == word), "no button while the original is in place");
     }
 
     #[test]

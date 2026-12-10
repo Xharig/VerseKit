@@ -146,9 +146,8 @@ struct Wait {
 /// What one key of the terms states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Terms {
-    least: i64,
-    most: i64,
-    spread: i64,
+    /// The wait after completing or failing; `None` where the key states only one after abandoning.
+    wait: Option<Wait>,
     again_failed: Option<bool>,
     abort: Option<Wait>,
 }
@@ -194,12 +193,16 @@ fn wait_of(entry: &Value, name: &str, spread_name: &str) -> Option<Wait> {
 }
 
 fn terms_of(entry: &Value) -> Option<Terms> {
-    let Wait { least, most, spread } = wait_of(entry, WAIT, SPREAD)?;
+    let wait = wait_of(entry, WAIT, SPREAD);
+    let abort = wait_of(entry, WAIT_ABORT, SPREAD_ABORT);
+    if wait.is_none() && abort.is_none() {
+        return None;
+    }
     let again_failed = match entry.get(AGAIN_FAILED) {
         Some(Value::Bool(flag)) => Some(*flag),
         _ => None,
     };
-    Some(Terms { least, most, spread, again_failed, abort: wait_of(entry, WAIT_ABORT, SPREAD_ABORT) })
+    Some(Terms { wait, again_failed, abort })
 }
 
 impl Cooldowns {
@@ -233,7 +236,8 @@ impl Cooldowns {
     /// The longest wait any key states, in seconds; 0 where none is known. A contract that ended longer ago than
     /// this has no countdown left.
     pub fn longest_seconds(&self) -> i64 {
-        self.by_key.values().flatten().map(|t| t.abort.map_or(t.most, |a| a.most.max(t.most))).max().unwrap_or(0) * 60
+        let most = |wait: Option<Wait>| wait.map_or(0, |w| w.most);
+        self.by_key.values().flatten().map(|t| most(t.wait).max(most(t.abort))).max().unwrap_or(0) * 60
     }
 
     /// What the contract with this displayed title waits after it ended, where every key it stands for states a
@@ -247,7 +251,7 @@ impl Cooldowns {
         if after_failure && terms.iter().any(|t| t.again_failed != Some(true)) {
             return None;
         }
-        let waits: Vec<Wait> = terms.iter().map(|t| Wait { least: t.least, most: t.most, spread: t.spread }).collect();
+        let waits: Vec<Wait> = terms.iter().map(|t| t.wait).collect::<Option<_>>()?;
         self.cooldown_of(&waits)
     }
 
@@ -285,6 +289,7 @@ impl Cooldowns {
                 goals_total: 0,
                 blueprints: Vec::new(),
                 source: String::new(),
+                shared: false,
             };
             let available = self.available_at(&mission);
             match last.iter_mut().find(|(title, _)| *title == end.title) {
@@ -377,10 +382,12 @@ mod tests {
             goals_total: 0,
             blueprints: Vec::new(),
             source: String::new(),
+            shared: false,
         }
     }
 
-    const LINES: [&str; 8] = [
+    const LINES: [&str; 9] = [
+        "Corpses_Title=Recover Corpses <EM4>[BP]</EM4>",
         "Death_Title=Need a death at Asteroid Base <EM4>[300 REP]</EM4>",
         "Trap_Title_001=Setting a Trap",
         "Trap_Title_002=Setting a Trap",
@@ -398,6 +405,7 @@ mod tests {
                 "death_title": {{"warte": 45, "warte_streuung": 10, "warte_abbruch": 15, "wieder_fehlschlag": true}},
                 "trap_title_001": {{"warte": 15, "wieder_fehlschlag": true}},
                 "trap_title_002": {{"warte": 60, "wieder_fehlschlag": true}},
+                "corpses_title": {{"warte_abbruch": 1, "warte_abbruch_streuung": 1, "wieder_abbruch": false}},
                 "twin_a_title": {{"warte": 30}},
                 "twin_b_title": {{"rang": "Neutral"}},
                 "silent_title": {{"warte": 2880, "wieder_fehlschlag": true}},
@@ -457,6 +465,18 @@ mod tests {
             assert_eq!(cooldowns.available_at(&mission("Silent Strike", state, "2026-11-26T10:00:00")), None, "{state}");
         }
         assert_eq!(cooldowns.available_at(&mission("Silent Strike", "abgeschlossen", "")), None, "no end");
+    }
+
+    #[test]
+    fn a_title_with_only_an_abort_wait_still_waits_after_abandoning_it() {
+        let (_dir, cooldowns) = sample("spieldaten");
+        let until = "2026-11-26T10:00:00";
+        let ended = logtime::seconds(until).unwrap();
+        let title = "Recover Corpses <EM4>[BP]</EM4>";
+        let dropped = cooldowns.available_at(&mission(title, "abgebrochen", until)).expect("states an abort wait");
+        assert_eq!(dropped.at, ended + 60);
+        assert_eq!(cooldowns.available_at(&mission(title, "abgeschlossen", until)), None, "no wait after completing");
+        assert_eq!(cooldowns.longest_seconds(), 2880 * 60);
     }
 
     #[test]

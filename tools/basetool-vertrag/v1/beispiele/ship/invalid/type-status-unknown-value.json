@@ -1,0 +1,14 @@
+{
+  "shipId": "s-9",
+  "version": 0,
+  "shipType": {
+    "bt": "st-hull-d",
+    "name": "MISC Hull D"
+  },
+  "insurance": {
+    "kind": "LTI"
+  },
+  "origin": "PLEDGE",
+  "typeStatus": "IN_HANGAR",
+  "fitted": false
+}

@@ -50,8 +50,29 @@
       "pattern": "^[a-z]{2}(-[A-Z]{2})?$",
       "description": "Language of `name`, e.g. `en` or `de-DE`. Defaults to `en`."
     },
+    "holdable": {
+      "type": "boolean",
+      "description": "Answered by `catalog/resolve` on a ship type: whether a member may hold a ship of it, because the Basetool offers it or it is a concept ship the Basetool does not hide. A request ignores it."
+    },
+    "typeStatus": {
+      "$ref": "#/$defs/typeStatus",
+      "description": "Answered by `catalog/resolve` on a ship type: its status. A request ignores it."
+    },
     "extensions": {
       "$ref": "extensions.schema.json"
+    }
+  },
+  "$defs": {
+    "typeStatus": {
+      "type": "string",
+      "enum": [
+        "FLIGHT_READY",
+        "IN_CONCEPT",
+        "IN_PRODUCTION",
+        "CONCEPT_SHIP",
+        "NOT_IN_GAME"
+      ],
+      "description": "A ship type's status: FLIGHT_READY when the game files list it and it is no concept ship; IN_CONCEPT or IN_PRODUCTION for a concept ship RSI lists in concept or in production; CONCEPT_SHIP for a concept ship whose production status the Basetool does not hold; NOT_IN_GAME when the game files do not list it and it is no concept ship. Hiding a type does not change it."
     }
   },
   "anyOf": [

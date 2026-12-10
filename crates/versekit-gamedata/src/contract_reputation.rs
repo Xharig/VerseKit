@@ -23,7 +23,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use serde_json::Value as Json;
-use versekit_core::injection::reputation::{key as reputation_key, merge_parties};
+use versekit_core::injection::reputation::{key as reputation_key, merge_parties, tiers_of};
 use versekit_core::injection::terms::Terms;
 use versekit_core::jsonio::{self, Map, Value};
 
@@ -47,6 +47,8 @@ pub struct Contracts {
     pub terms: Map,
     /// Where the contracts of each title play ([`regions`]); empty until the places of the entries are known.
     pub regions: Map,
+    /// The amounts each title gives its reputation in ([`tiers_of`]).
+    pub tiers: Map,
 }
 
 /// [`Contracts`] from the catalogs as JSON: of the contract generators, the faction reputation records
@@ -69,8 +71,10 @@ pub fn from_catalogs(
     let reputation: Json = serde_json::from_slice(reputation)?;
     let scopes = names(&reputation, "reputationScopes");
     let contracts: Json = serde_json::from_slice(contracts)?;
+    let rows = party_rows(&contracts, keys, &factions, &scopes, &Fixes::new(corrections, build), amounts);
     Ok(Contracts {
-        parties: parties(&contracts, keys, &factions, &scopes, &Fixes::new(corrections, build), amounts),
+        parties: merge_parties(&rows),
+        tiers: tiers_of(&rows),
         terms: versekit_core::injection::terms::summarize(&terms(&contracts, keys, &standings(&reputation), &factions)),
         regions: Map::new(),
     })
@@ -242,6 +246,7 @@ pub fn shown<'a>(contract: &'a Json, keys: &'a HashMap<String, ShownKeys>) -> (V
 /// entries of one title are joined (`versekit_core::injection::reputation::merge_parties`). `factions` and `scopes` are
 /// the names from [`names`]; `fixes` move the reputation of a contract whose faction the error list corrects, as for
 /// scmdb's file.
+#[cfg(test)]
 pub(crate) fn parties(
     contracts: &Json,
     keys: &HashMap<String, ShownKeys>,
@@ -250,6 +255,18 @@ pub(crate) fn parties(
     fixes: &Fixes,
     amounts: &Amounts,
 ) -> Map {
+    merge_parties(&party_rows(contracts, keys, factions, scopes, fixes, amounts))
+}
+
+/// The rows of every contract entry with the key of its title, before the entries of a title are joined.
+fn party_rows(
+    contracts: &Json,
+    keys: &HashMap<String, ShownKeys>,
+    factions: &HashMap<String, String>,
+    scopes: &HashMap<String, String>,
+    fixes: &Fixes,
+    amounts: &Amounts,
+) -> Vec<(String, Vec<Map>)> {
     let name = |table: &HashMap<String, String>, guid: Option<&str>| {
         guid.and_then(|guid| table.get(&guid.to_ascii_lowercase())).cloned()
     };
@@ -303,7 +320,7 @@ pub(crate) fn parties(
         }
         out.extend(titles.into_iter().map(|title| (title, rows.clone())));
     }
-    merge_parties(&out)
+    out
 }
 
 /// The terms of every contract entry of `contracts` (a catalog of the contract generators) with the key of its title:
@@ -673,5 +690,66 @@ mod tests {
                 r#"{"wer": "Beta", "was": "Standing", "wieviel": 3}]}"#
             )
         );
+    }
+
+    /// The amounts of the tiers of a title: every one once, the least first, and none that nobody knows.
+    #[test]
+    fn the_tiers_of_a_title_are_its_known_amounts_each_once() {
+        let rows = |amount: &str| -> Vec<Map> {
+            match jsonio::loads(&format!(r#"[{{"wer": "HH", "was": "Standing", "wieviel": {amount}}}, {{"wer": "HH", "was": "Affinity", "wieviel": 50}}]"#))
+                .unwrap()
+            {
+                Value::Array(list) => list.into_iter().filter_map(|v| v.as_object().cloned()).collect(),
+                _ => panic!("a list"),
+            }
+        };
+        let all = [
+            ("t".to_string(), rows("800")),
+            ("t".to_string(), rows("200")),
+            ("t".to_string(), rows("400")),
+            ("t".to_string(), rows("200")),
+            ("u".to_string(), rows("null")),
+            ("u".to_string(), rows("300")),
+        ];
+        let tiers = tiers_of(&all);
+        assert_eq!(jsonio::dumps(&Value::Object(tiers), None, false), r#"{"t": [200, 400, 800], "u": [300]}"#);
+    }
+
+    /// Reads (only reads) the `Data.p4k` of the game installed on this computer and prints which titles several
+    /// contracts share with different amounts of reputation; run by hand with `--ignored --nocapture`.
+    #[test]
+    #[ignore = "reads the Data.p4k of the installed game"]
+    fn the_installed_game_gives_the_tiers_of_its_titles() {
+        let game = crate::GameData::open_installed().expect("a game installed");
+        let texts = game.localization(crate::Language::English).expect("texts");
+        let contracts = game.contract_catalog().expect("contracts");
+        let locations = game.location_catalog().unwrap_or_default();
+        let (catalog, _, _) = game.blueprints_and_stats(&texts, &[], &contracts, &locations).expect("catalog");
+        let factions = names(&serde_json::from_slice(&game.catalog_of(FACTION_RECORDS).expect("factions")).unwrap(), "factionReputations");
+        let reputation: Json =
+            serde_json::from_slice(&game.catalog_of(crate::reputation_ranks::REPUTATION_RECORDS).expect("ranks")).unwrap();
+        let scopes = names(&reputation, "reputationScopes");
+        let json: Json = serde_json::from_slice(&contracts).unwrap();
+        let rows = party_rows(&json, &catalog.shown_keys, &factions, &scopes, &Fixes::new(&[], ""), &catalog.reward_amounts);
+        let tiers = tiers_of(&rows);
+        let joined = merge_parties(&rows);
+        let mut shared = 0;
+        let mut own_title_per_tier = 0;
+        let mut counts: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+        for (title, value) in &tiers {
+            let Value::Array(list) = value else { continue };
+            *counts.entry(list.len()).or_default() += 1;
+            let entries = rows.iter().filter(|(t, _)| t == title).count();
+            if list.len() > 1 {
+                shared += 1;
+                if shared <= 12 {
+                    println!("{title}: {entries} entries -> {}", jsonio::dumps(value, None, false));
+                }
+            } else if entries > 1 {
+                own_title_per_tier += 1;
+            }
+        }
+        println!("titles {} / with {} distinct amounts: {counts:?} / of {} entries sharing a title, the same amount {own_title_per_tier}", joined.len(), shared, rows.len());
+        assert!(!tiers.is_empty());
     }
 }

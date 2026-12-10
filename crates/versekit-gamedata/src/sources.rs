@@ -35,6 +35,7 @@ use p4kx_dataforge::{Guid, RecordTree, StructValue, Value};
 use p4kx_localization::is_placeholder_key;
 use versekit_core::text::py_strip;
 
+use crate::catalog::ContractEntry;
 use crate::contract_facts::{ContractFacts, Facts};
 use crate::corrections::CatalogFixes;
 use crate::fields::{
@@ -68,6 +69,8 @@ pub(crate) struct Found {
     pub(crate) contracts: usize,
     pub(crate) unreleased_contracts: usize,
     pub(crate) scenario_tiers: usize,
+    /// Every released contract entry, also those without blueprints.
+    pub(crate) entries: Vec<ContractEntry>,
 }
 
 /// A reward pool: its record name and the blueprints it lists.
@@ -119,6 +122,10 @@ pub(crate) fn collect(
                     // for every entry of the contract, as its own rewards do, marked as not sure.
                     let uncertain: Vec<_> =
                         uncertain_rewards(contract).into_iter().filter(|(pool, ..)| pools.contains_key(pool)).collect();
+                    if is_released(handler) && is_released(contract) {
+                        let unsure: Vec<Guid> = uncertain.iter().map(|(pool, ..)| *pool).collect();
+                        list_entries(&mut found.entries, id, handler, contract, &unsure, &pools, facts, trees, texts);
+                    }
                     // The entries p4kx lists, the contract's and each sub
                     // contract's, that hand out a pool of blueprints.
                     let entries: Vec<_> = std::iter::once(None)
@@ -143,7 +150,9 @@ pub(crate) fn collect(
                     }
                     found.contracts += 1;
                     for (sub, facts) in entries {
-                        let source = contract_source(&tree, handler, contract, sub, facts, trees, texts, fixes);
+                        let mut source = contract_source(&tree, handler, contract, sub, facts, trees, texts, fixes);
+                        let sub_text = sub.and_then(identity).map(|sub| sub.to_string());
+                        source.entry = entry_key(&id.to_string(), sub_text.as_deref());
                         award(&mut found, &pools, &source, &facts.rewards);
                         for (pool, chance, at) in &uncertain {
                             if facts.rewards.iter().any(|(sure, _)| sure == pool) {
@@ -174,6 +183,85 @@ pub(crate) fn collect(
         });
     }
     found
+}
+
+/// Adds the contract and each of its sub contracts p4kx lists to `into` ([`ContractEntry`]); `unsure` are the pools
+/// of the contract awarded at another result than the completion.
+#[expect(clippy::too_many_arguments, reason = "the levels of a contract entry, the pools, the facts and the readers")]
+fn list_entries(
+    into: &mut Vec<ContractEntry>,
+    id: Guid,
+    handler: &StructValue<'_>,
+    contract: &StructValue<'_>,
+    unsure: &[Guid],
+    pools: &HashMap<Guid, Pool>,
+    facts: &ContractFacts,
+    trees: &mut Trees<'_, '_>,
+    texts: &Localization,
+) {
+    let template = trees.follow(Some(contract), "template");
+    let template_root = template.as_deref().map(RecordTree::root);
+    let display = structure(template_root, "contractDisplayInfo");
+    // A legacy contract is released only if its entry of the mission broker is, too.
+    let broker = trees.follow(Some(contract), "missionBrokerEntry");
+    if broker.as_deref().is_some_and(|entry| !is_released(entry.root())) {
+        return;
+    }
+    for sub in std::iter::once(None).chain(structs(Some(contract), "subContracts").map(Some)) {
+        let sub_id = match sub {
+            Some(sub) => match identity(sub) {
+                Some(sub_id) => Some(sub_id),
+                None => continue,
+            },
+            None => None,
+        };
+        let Some(listed) = facts.get(id, sub_id) else { continue };
+        let layers = layers(handler, contract, sub);
+        let named = layered_param(&layers, "Title").or_else(|| elements(display, "displayString").first().and_then(key_value));
+        // A legacy contract takes its title from its entry of the mission broker.
+        let from_broker = broker.as_deref().and_then(|entry| locale_key(Some(entry.root()), "title"));
+        let Some(named) = named.or(from_broker) else { continue };
+        let shown = entry_shown_keys(Some(named), None, &layers, template_root, trees, texts).title;
+        let mut titles: Vec<String> = Vec::new();
+        for title in std::iter::once(named).chain(shown.iter().map(String::as_str)) {
+            let title = title.trim_start_matches('@').to_lowercase();
+            if !title.is_empty() && !titles.contains(&title) {
+                titles.push(title);
+            }
+        }
+        let mut blueprints: Vec<String> = listed
+            .rewards
+            .iter()
+            .map(|(pool, _)| *pool)
+            .chain(unsure.iter().copied())
+            .filter_map(|pool| pools.get(&pool))
+            .flat_map(|pool| pool.blueprints.iter().map(ToString::to_string))
+            .collect();
+        blueprints.sort_unstable();
+        blueprints.dedup();
+        let sub_text = sub_id.map(|sub| sub.to_string());
+        let systems = places(listed, trees, texts).0.iter().map(|system| py_strip(system.shown()).to_string()).collect();
+        // The standing of the sub contract, of the contract, of its reputation prerequisite, else the one its entry
+        // of the mission broker asks for at least (a legacy contract names it only there).
+        let broker_root = broker.as_deref().map(RecordTree::root);
+        let standing = sub
+            .and_then(|sub| reference(Some(sub), "minStanding"))
+            .or_else(|| reference(Some(contract), "minStanding"))
+            .or_else(|| {
+                prerequisites(handler, contract, sub)
+                    .into_iter()
+                    .find(|p| p.type_name() == "ContractPrerequisite_Reputation")
+                    .and_then(|p| reference(Some(p), "minStanding"))
+            })
+            .or_else(|| broker_standing(broker_root))
+            .map(|guid| guid.to_string());
+        let key = entry_key(&id.to_string(), sub_text.as_deref());
+        let mut gains = amounts_of(contract, sub, trees);
+        if gains.is_empty() {
+            gains = broker_amounts(broker_root, trees);
+        }
+        into.push(ContractEntry { key, titles, blueprints, systems, standing, gains });
+    }
 }
 
 /// The text keys a contract entry shows as title and description, where they differ from the keys it names: every
@@ -260,21 +348,7 @@ pub(crate) fn reward_amounts(trees: &mut Trees<'_, '_>, generators: &[Guid]) -> 
                             },
                             None => None,
                         };
-                        let block = sub
-                            .and_then(|sub| structure(Some(sub), "contractResults"))
-                            .filter(|block| !elements(Some(block), "contractResults").is_empty())
-                            .or_else(|| structure(Some(contract), "contractResults"));
-                        let mut amounts = Vec::new();
-                        for result in structs(block, "contractResults")
-                            .filter(|result| result.type_name() == LEGACY_REPUTATION && succeeds(result))
-                        {
-                            for amount in one_or_many(result, "contractResultReputationAmounts") {
-                                let read = reference(Some(amount), "reward")
-                                    .and_then(|reward| trees.get(reward))
-                                    .and_then(|record| integer(Some(record.root()), "reputationAmount"));
-                                amounts.push(read);
-                            }
-                        }
+                        let amounts = amounts_of(contract, sub, trees);
                         if !amounts.is_empty() {
                             let sub_text = sub_id.map(|sub| sub.to_string());
                             found.entry(entry_key(&id.to_string(), sub_text.as_deref())).or_insert(amounts);
@@ -285,6 +359,51 @@ pub(crate) fn reward_amounts(trees: &mut Trees<'_, '_>, generators: &[Guid]) -> 
         }
     }
     found
+}
+
+/// The reputation amounts of one entry as [`reward_amounts`] lists them.
+fn amounts_of(
+    contract: &StructValue<'_>,
+    sub: Option<&StructValue<'_>>,
+    trees: &mut Trees<'_, '_>,
+) -> Vec<Option<i64>> {
+    let block = sub
+        .and_then(|sub| structure(Some(sub), "contractResults"))
+        .filter(|block| !elements(Some(block), "contractResults").is_empty())
+        .or_else(|| structure(Some(contract), "contractResults"));
+    let mut amounts = Vec::new();
+    for result in
+        structs(block, "contractResults").filter(|result| result.type_name() == LEGACY_REPUTATION && succeeds(result))
+    {
+        for amount in one_or_many(result, "contractResultReputationAmounts") {
+            let read = reference(Some(amount), "reward")
+                .and_then(|reward| trees.get(reward))
+                .and_then(|record| integer(Some(record.root()), "reputationAmount"));
+            amounts.push(read);
+        }
+    }
+    amounts
+}
+
+/// The standing an entry of the mission broker asks for at least: the first requirement of its reputation
+/// requirements (`reputationRequirements.expression`) that compares with `GreaterThanOrEqualTo`.
+fn broker_standing(entry: Option<&StructValue<'_>>) -> Option<Guid> {
+    structs(structure(entry, "reputationRequirements"), "expression")
+        .find(|requirement| text(Some(requirement), "comparison") == Some("GreaterThanOrEqualTo"))
+        .and_then(|requirement| reference(Some(requirement), "standing"))
+}
+
+/// The reputation amounts an entry of the mission broker gives on success (the first list of
+/// `missionResultReputationRewards`), in stored order.
+fn broker_amounts(entry: Option<&StructValue<'_>>, trees: &mut Trees<'_, '_>) -> Vec<Option<i64>> {
+    let Some(on_success) = structs(entry, "missionResultReputationRewards").next() else { return Vec::new() };
+    structs(Some(on_success), "reputationAmounts")
+        .map(|amount| {
+            reference(Some(amount), "reward")
+                .and_then(|reward| trees.get(reward))
+                .and_then(|record| integer(Some(record.root()), "reputationAmount"))
+        })
+        .collect()
 }
 
 /// The result type that grants reputation.
@@ -690,6 +809,7 @@ fn contract_source(
     Source {
         kind: SourceKind::Contract,
         id: id.to_string(),
+        entry: String::new(),
         record_path: tree.record_path().to_string(),
         mission,
         title,
@@ -791,14 +911,15 @@ fn places(facts: &Facts, trees: &mut Trees<'_, '_>, texts: &Localization) -> (Ve
 /// of each object of its localities and of each of its locations, read up the star map ([`whereabouts`]), and of
 /// each place its location queries lead to ([`crate::LocationTargets`]). `stars` are the candidates for the stars
 /// ([`Inputs::stars`]), `star_map` the objects the bodies are found among ([`Inputs::star_map`]). An entry with no
-/// place in a known system is left out.
+/// place in a known system is left out. Second the same of its own localities and locations alone, without the
+/// places its location queries lead to.
 pub(crate) fn offered(
     trees: &mut Trees<'_, '_>,
     stars: &[Guid],
     star_map: &[(Guid, String)],
     facts: &ContractFacts,
     texts: &Localization,
-) -> HashMap<String, crate::Offered> {
+) -> (HashMap<String, crate::Offered>, HashMap<String, crate::Offered>) {
     // The folder of each system (`…/starmap/pu/system/nyx/`) → the name of its star.
     let mut systems: HashMap<String, String> = HashMap::new();
     for &star in stars {
@@ -822,7 +943,7 @@ pub(crate) fn offered(
         let planet = known.entry(object).or_insert_with(|| whereabouts(object, &systems, trees, texts)).clone();
         bodies.add_body(code, planet.and_then(|(_, planet)| planet));
     }
-    offered_by(facts, &bodies, |facts| {
+    let mut own_places = |facts: &Facts| -> Vec<Place> {
         let mut objects: Vec<Guid> = Vec::new();
         for &locality in &facts.localities {
             let Some(locality) = trees.get(locality) else { continue };
@@ -835,22 +956,26 @@ pub(crate) fn offered(
                 known.entry(object).or_insert_with(|| whereabouts(object, &systems, trees, texts)).clone()
             })
             .collect()
-    })
+    };
+    let with_queries = offered_by(facts, &bodies, &mut own_places, true);
+    let own = offered_by(facts, &bodies, &mut own_places, false);
+    (with_queries, own)
 }
 
 /// [`offered`] with the places of an entry's own localities and locations given by `places_of`: each entry with a
-/// place in a known system, by [`entry_key`]. The places its location queries lead to count as places of the entry
-/// (placed by `bodies`), also where the entry names no place of its own.
+/// place in a known system, by [`entry_key`]. With `queries` the places its location queries lead to count as places
+/// of the entry (placed by `bodies`), also where the entry names no place of its own.
 fn offered_by(
     all: &ContractFacts,
     bodies: &Bodies,
     mut places_of: impl FnMut(&Facts) -> Vec<Place>,
+    queries: bool,
 ) -> HashMap<String, crate::Offered> {
     let mut led_to: HashMap<&str, BTreeSet<Place>> = HashMap::new();
     let mut found = HashMap::new();
     for ((contract, sub), facts) in all.iter() {
         let mut places = places_of(facts);
-        for query in &facts.queries {
+        for query in facts.queries.iter().filter(|_| queries) {
             let at = led_to.entry(query).or_insert_with(|| {
                 all.query(query).map(|query| all.targets().places(query, bodies)).unwrap_or_default()
             });
@@ -963,6 +1088,7 @@ fn scenario_sources(
                 let source = Source {
                     kind: SourceKind::Scenario,
                     id: class_name(tree).to_string(),
+                    entry: String::new(),
                     record_path: tree.record_path().to_string(),
                     title: py_strip(mission.shown()).to_string(),
                     mission,
@@ -1097,7 +1223,7 @@ mod tests {
 
     #[test]
     fn an_entry_that_only_searches_places_is_offered_where_its_queries_lead() {
-        let found = offered_by(&facts_with_queries(), &bodies(), |_| Vec::new());
+        let found = offered_by(&facts_with_queries(), &bodies(), |_| Vec::new(), true);
         let entry = &found[&entry_key(ONLY_TARGETS, None)];
         assert_eq!(systems_of(entry), ["Pyro", "Stanton"], "a template below the searched tag counts");
         assert_eq!(entry.planets["Stanton"].iter().collect::<Vec<_>>(), ["Crusader"], "Yela lies at Crusader");
@@ -1107,17 +1233,23 @@ mod tests {
 
     #[test]
     fn the_places_of_an_entry_and_those_its_queries_lead_to_are_joined() {
-        let found = offered_by(&facts_with_queries(), &bodies(), |facts| {
+        let own = |facts: &crate::contract_facts::Facts| {
             if facts.queries.is_empty() { Vec::new() } else { vec![("Nyx".to_string(), Some("Nyx II".to_string()))] }
-        });
+        };
+        let found = offered_by(&facts_with_queries(), &bodies(), own, true);
         let entry = &found[&entry_key(OWN_GUID, None)];
         assert_eq!(systems_of(entry), ["Nyx", "Pyro", "Stanton"]);
         assert_eq!(entry.planets["Nyx"].iter().collect::<Vec<_>>(), ["Nyx II"]);
+        // Without the queries only the places of the entry itself; an entry that only searches places has none.
+        let found = offered_by(&facts_with_queries(), &bodies(), own, false);
+        assert_eq!(systems_of(&found[&entry_key(OWN_GUID, None)]), ["Nyx"]);
+        let found = offered_by(&facts_with_queries(), &bodies(), |_| Vec::new(), false);
+        assert!(found.is_empty(), "no place of their own: no entry is offered anywhere");
     }
 
     #[test]
     fn a_query_that_finds_too_many_places_or_none_adds_nothing() {
-        let found = offered_by(&facts_with_queries(), &bodies(), |_| Vec::new());
+        let found = offered_by(&facts_with_queries(), &bodies(), |_| Vec::new(), true);
         assert!(!found.contains_key(&entry_key(BROAD_GUID, None)), "a search over every place names no place");
         let entry = &found[&entry_key(ONLY_TARGETS, None)];
         assert!(!entry.systems.contains("Nyx"), "the query that finds nothing leaves the entry as it is");

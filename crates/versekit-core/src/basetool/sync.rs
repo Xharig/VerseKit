@@ -261,6 +261,8 @@ struct Engine {
     linked: Mutex<Option<(std::time::Instant, bool)>>,
     inbox: Mutex<Vec<Change>>,
     release_requested: Mutex<HashSet<String>>,
+    /// A button asked for a pass: the account check asks anew.
+    recheck_account: AtomicBool,
     confirmations: Confirmations,
     locations: Mutex<Locations>,
     applying: AtomicBool,
@@ -275,6 +277,11 @@ struct Engine {
     /// Isolated areas told `Retry-After`, by name: until then they do not run (in memory only).
     area_waits: Mutex<std::collections::HashMap<&'static str, f64>>,
 }
+
+/// An account that is not the player's according to the Basetool is asked about again after this long.
+pub const ACCOUNT_AGAIN: f64 = 10.0 * 60.0;
+/// Where the state keeps when each account was asked about.
+const ACCOUNT_ASKED: &str = "account_asked";
 
 /// When a file was written and how long it is.
 type FileStamp = (std::time::SystemTime, u64);
@@ -355,12 +362,27 @@ impl Engine {
         }
         let lowered = handle.to_lowercase();
         let mut accounts = get(state, "accounts").and_then(Value::as_object).cloned().unwrap_or_default();
-        let result = match get_str(&accounts, &lowered) {
-            Some(known) => known.to_string(),
+        // Only "it is you" is kept for good. Anything else the player may set right at the Basetool at any time:
+        // asked again after a while, and at once after a button.
+        let asked_for = self.recheck_account.swap(false, Ordering::SeqCst);
+        let mut asked = get(state, ACCOUNT_ASKED).and_then(Value::as_object).cloned().unwrap_or_default();
+        let at = match get(&asked, &lowered) {
+            Some(Value::Float(at)) => *at,
+            _ => 0.0,
+        };
+        let known = get_str(&accounts, &lowered)
+            .filter(|known| {
+                matches!(*known, "match" | "confirmed") || (!asked_for && self.now() - at < ACCOUNT_AGAIN)
+            })
+            .map(str::to_string);
+        let result = match known {
+            Some(known) => known,
             None => {
                 let answer = self.conn.account_check(&handle)?;
                 map_set(&mut accounts, &lowered, Value::str(&answer));
                 map_set(state, "accounts", Value::Object(accounts));
+                map_set(&mut asked, &lowered, Value::Float(self.now()));
+                map_set(state, ACCOUNT_ASKED, Value::Object(asked));
                 answer
             }
         };
@@ -700,6 +722,7 @@ impl SyncHandle {
             areas: Mutex::new(setup.areas),
             inbox: Mutex::new(Vec::new()),
             release_requested: Mutex::new(HashSet::new()),
+            recheck_account: AtomicBool::new(false),
             confirmations: Confirmations::default(),
             locations: Mutex::new(Locations::default()),
             applying: AtomicBool::new(false),
@@ -754,8 +777,17 @@ impl SyncHandle {
     /// Sync now, never in parallel; a running pass is followed directly by
     /// the next one.
     pub fn request_now(&self) {
+        self.engine.recheck_account.store(true, Ordering::SeqCst);
         let mut schedule = lock(&self.engine.schedule);
         schedule.request_now();
+        self.engine.wake.notify_all();
+    }
+
+    /// The player opened the confirmation page of a held change set: look every minute for a while whether it
+    /// went through.
+    pub fn watch_confirmation(&self) {
+        let now = self.engine.now();
+        lock(&self.engine.schedule).watch(now);
         self.engine.wake.notify_all();
     }
 
@@ -902,6 +934,13 @@ impl SyncHandle {
         all.sort();
         all.dedup();
         all
+    }
+
+    /// Whether the page of the job orders is there: its switch on, its right granted and the connection standing.
+    pub fn job_orders_visible(&self) -> bool {
+        self.engine.paths.setting_bool(scopes::SETTING_JOBORDERS, scopes::default_on(scopes::SETTING_JOBORDERS))
+            && all_in(scopes::SCOPES_JOBORDERS, &self.granted())
+            && self.linked()
     }
 
     /// Whether the page of an area is there: its switch on, its rights

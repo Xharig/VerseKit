@@ -64,7 +64,7 @@ pub struct CatchUp {
 /// the reading step was not visited).
 pub fn stock_count(paths: &Paths) -> usize {
     let names = BackRoute { paths, archive: &NoArchive };
-    let exports = FileExports { paths, version: env!("CARGO_PKG_VERSION"), clock: export::now_unix };
+    let exports = FileExports { paths, version: versekit_core::edition::VERSION, clock: export::now_unix };
     let collection = Collection {
         paths,
         catalog: &collection::NoCatalog,
@@ -165,7 +165,7 @@ pub fn catch_up(paths: &Paths) -> CatchUp {
     let catalog = versekit_gamedata::list::list_catalog_offline(paths);
     let cache = CacheCatalog(catalog.as_ref());
     let names = BackRoute { paths, archive: &NoArchive };
-    let exports = FileExports { paths, version: env!("CARGO_PKG_VERSION"), clock: export::now_unix };
+    let exports = FileExports { paths, version: versekit_core::edition::VERSION, clock: export::now_unix };
     let collection =
         Collection { paths, catalog: &cache, names: &names, exports: &exports, clock: collection::now_text };
     let sources = LogSource::sources_of(paths);

@@ -387,15 +387,16 @@ impl LogState {
             self.available = Some((data.revision, rows));
         }
         let rows = self.available.iter().flat_map(|(_, rows)| rows);
-        rows.filter_map(|(i, available)| {
-            let left = available.remaining(now)?;
+        rows.map(|(i, available)| {
             let approx = available.cooldown.approx;
-            let countdown = Countdown {
-                text: contract_cooldowns::label(left, approx),
-                widest: contract_cooldowns::label(available.cooldown.seconds(), approx),
-                tip: contract_cooldowns::explanation(&available.cooldown),
+            let widest = contract_cooldowns::label(available.cooldown.seconds(), approx);
+            // Once the wait is over the line says so instead of vanishing.
+            let text = match available.remaining(now) {
+                Some(left) => contract_cooldowns::label(left, approx),
+                None => t("s_al_cd_vorbei"),
             };
-            Some((*i, countdown))
+            let countdown = Countdown { text, widest, tip: contract_cooldowns::explanation(&available.cooldown) };
+            (*i, countdown)
         })
         .collect()
     }
@@ -842,8 +843,10 @@ fn row(
                 }
                 Some(false) => {
                     let (slot, _) = right.allocate_exact_size(Vec2::splat(BUG_SLOT), Sense::hover());
-                    let spinner = egui::Spinner::new().size(14.0).color(color(scheme.accent));
-                    right.put(egui::Rect::from_center_size(slot.center(), Vec2::splat(14.0)), spinner);
+                    let mut inner = right.new_child(
+                        egui::UiBuilder::new().max_rect(egui::Rect::from_center_size(slot.center(), Vec2::splat(14.0))),
+                    );
+                    widgets::spinner(&mut inner, scheme, Some(14.0));
                 }
                 None => {
                     right.allocate_exact_size(Vec2::splat(BUG_SLOT), Sense::hover());
@@ -1173,9 +1176,10 @@ mod tests {
         versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
     }
 
-    /// The line runs down by the second, leaves at zero, and the height of the row does not change meanwhile.
+    /// The line runs down by the second, says "available again" at zero, and the height of the row does not change
+    /// meanwhile.
     #[test]
-    fn the_countdown_runs_down_and_goes_at_zero_without_moving_the_rows() {
+    fn the_countdown_runs_down_and_says_available_again_at_zero_without_moving_the_rows() {
         let _language = crate::language_lock();
         versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
         let (mut data, _dir) = countdown_data();
@@ -1190,8 +1194,10 @@ mod tests {
         assert_eq!(state.heights.get(0), height_late, "a second later the row is as tall");
         assert_eq!(at(&mut data, &mut state, 0).as_deref(), Some("verfügbar in: 45:00"));
         assert_eq!(state.heights.get(0), height_late, "at the start too");
-        assert_eq!(at(&mut data, &mut state, 45 * 60), None, "gone at zero");
-        assert_eq!(at(&mut data, &mut state, 45 * 60 + 1), None);
+        let again = Some("wieder verfügbar".to_string());
+        assert_eq!(at(&mut data, &mut state, 45 * 60), again, "says so at zero");
+        assert_eq!(at(&mut data, &mut state, 45 * 60 + 1), again);
+        assert_eq!(state.heights.get(0), height_late, "the row keeps its height when the wait is over");
         // The unknown contract has no line and so a row of its own height, lower than one with the line.
         assert!(state.heights.get(5) > 0.0);
         at(&mut data, &mut state, 1);

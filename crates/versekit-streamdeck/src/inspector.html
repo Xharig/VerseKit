@@ -32,6 +32,7 @@
 </head>
 <body>
 <div id="getrennt" class="hint warn" hidden></div>
+<div id="rechte" class="hint warn" role="alert" hidden></div>
 <div id="seite" hidden>
   <label for="seiten" id="seiten_titel"></label>
   <select id="seiten"></select>
@@ -308,6 +309,8 @@ function show() {
   fillColours();
   $("getrennt").hidden = data.verbunden;
   $("getrennt").textContent = text("sd_pi_getrennt");
+  $("rechte").hidden = !data.rechte;
+  $("rechte").textContent = data.rechte || "";
   $("seiten_titel").textContent = text("sd_pi_seite");
   $("suche_titel").textContent = text("sd_pi_aktion");
   $("suche").placeholder = text("sd_pi_suchen");

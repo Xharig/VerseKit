@@ -44,6 +44,7 @@ use versekit_core::basetool::demo::{DemoBasetool, DemoSync};
 use versekit_core::basetool::error::error_text;
 use versekit_core::basetool::http::HttpTransport;
 use versekit_core::basetool::key::system_keys;
+use versekit_core::basetool::loaners::SETTING_LOANERS;
 use versekit_core::basetool::orgstock::{OrgStock, OrgStockArea};
 use versekit_core::basetool::orgunits::{OrgUnit, OrgUnitsArea, label as unit_label};
 use versekit_core::basetool::overview::{self, AreaCard, CARDS, DecisionCard, DecisionKind, DemandInfo, Verdict};
@@ -55,7 +56,8 @@ use versekit_core::basetool::scopes::{
     SETTING_REFINERY_UNIT, SETTING_SHIPS, SETTING_STOCK, all_in, enabled,
 };
 use versekit_core::basetool::scopes::{
-    SCOPES_BANK_QUEUE, SCOPES_BANK_REQUEST, SETTING_BANK, SETTING_BANK_QUEUE,
+    SCOPES_BANK_QUEUE, SCOPES_BANK_REQUEST, SCOPES_JOBORDERS, SETTING_BANK, SETTING_BANK_QUEUE, SETTING_JOBORDERS,
+    Switches,
 };
 use versekit_core::basetool::secrets::{Backend, SystemSecrets};
 use versekit_core::basetool::ship_area::ShipArea;
@@ -397,6 +399,8 @@ enum Act {
     Disconnect,
     Copy(Copied, String),
     Browser(String),
+    /// Open the confirmation page of a held change set and watch for it to go through.
+    Confirm(String),
     Switch(&'static str, bool),
     SyncNow,
     ConfirmAccount,
@@ -479,6 +483,10 @@ impl ConnectionState {
                 self.tell(t("s_btv_kopiert"), now);
             }
             Act::Browser(url) => self.open_browser(&url, now),
+            Act::Confirm(url) => {
+                sync.watch_confirmation();
+                self.open_browser(&url, now);
+            }
             Act::Switch(setting, on) => {
                 sync.set_setting(setting, Value::Bool(on));
                 sync.switched();
@@ -645,10 +653,14 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, page: &mut ConnectionState) {
     }
     if frame.connected && frame.any_on && !frame.login_active() {
         sync_card(ui, scheme, page, &frame, state, &mut acts);
+        // New terms are agreed to on the website; an account has its own card below.
+        if frame.status.code == "TERMS_NOT_ACCEPTED" && frame.status.phase != Phase::Running {
+            website_button(ui, scheme, &wire.sync, wire.demo.is_some());
+        }
         ui.add_space(GAP);
     }
     if frame.status.code.starts_with("account_") {
-        account_card(ui, scheme, &frame, &mut acts);
+        account_card(ui, scheme, Some(&wire), &frame, &mut acts);
         ui.add_space(GAP);
     }
     if frame.connected && !state.is_empty() {
@@ -998,12 +1010,19 @@ fn area_card(ui: &mut Ui, scheme: &Scheme, wire: &Wire, f: &Frame, state: &Map, 
             SETTING_SHIPS => {
                 consent(ui, scheme, wire, f, SCOPES_ORGUNITS, "s_btv_einheit_recht", acts);
                 new_ship_unit(ui, scheme, wire, f, acts);
+                let on = wire.sync.paths().on(SETTING_LOANERS);
+                switch_row(ui, scheme, on, ("s_btv_leihschiffe", "s_btv_leihschiffe_h"), SETTING_LOANERS, acts);
             }
             SETTING_STOCK => {
                 consent(ui, scheme, wire, f, SCOPES_ORGUNITS, "s_btv_einheit_recht_lager", acts);
             }
             SETTING_DEMAND => {
                 consent(ui, scheme, wire, f, SCOPES_DEMAND_DETAILS, "s_btv_rechte_zusatz", acts);
+                let on = wire.sync.paths().on(SETTING_JOBORDERS);
+                switch_row(ui, scheme, on, ("s_btv_auftraege", "s_btv_auftraege_h"), SETTING_JOBORDERS, acts);
+                if on {
+                    consent(ui, scheme, wire, f, SCOPES_JOBORDERS, "s_btv_rechte_zusatz", acts);
+                }
             }
             SETTING_REFINERY => {
                 consent(ui, scheme, wire, f, SCOPES_ORGUNITS, "s_btv_einheit_recht_raffinerie", acts);
@@ -1020,6 +1039,10 @@ fn area_card(ui: &mut Ui, scheme: &Scheme, wire: &Wire, f: &Frame, state: &Map, 
             }
             SETTING_ORGSTOCK => {
                 write_row(ui, scheme, f, acts);
+                let data = wire.org_stock.current(f.now).1;
+                if f.write_on && data.is_some_and(|data| data.writable_units().is_empty()) {
+                    no_rights_note(ui, scheme, &wire.sync, wire.demo.is_some());
+                }
                 let mut wanted: Vec<&str> = SCOPES_ORGSTOCK_DETAILS.to_vec();
                 if f.write_on {
                     wanted.extend_from_slice(SCOPES_ORGSTOCK_WRITE);
@@ -1055,10 +1078,18 @@ fn held_note(ui: &mut Ui, scheme: &Scheme, wire: &Wire, state: &Map, setting: &s
     }
     let link = wire.sync.confirm_link(route);
     small(ui, &t(if link.is_some() { "s_btv_masse_h" } else { "s_btv_gesperrt" }), scheme.yellow);
+    if let Some(until) = hold::held_until(state, route, now) {
+        let left = ((until - now) / 60.0).ceil().max(1.0) as i64;
+        let args = [("zeit", Arg::from(wait_clock(until, now))), ("n", Arg::from(left))];
+        small(ui, &tf("s_btv_masse_zeit", &args), scheme.yellow);
+        // Drawn anew when the count of minutes changes.
+        let step = (until - now) % 60.0;
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(step.clamp(0.2, 60.0)));
+    }
     if let Some(url) = link {
         let word = t("s_btv_masse_oeffnen");
         if ui.add(button(&word, ButtonKind::Strong, scheme).icon("external-link")).clicked() {
-            acts.push(Act::Browser(url));
+            acts.push(Act::Confirm(url));
         }
     }
 }
@@ -1080,16 +1111,28 @@ fn write_row(ui: &mut Ui, scheme: &Scheme, f: &Frame, acts: &mut Vec<Act>) {
 
 /// The switch of the bank queue for bank staff: a voluntary right of its own.
 fn queue_row(ui: &mut Ui, scheme: &Scheme, on: bool, acts: &mut Vec<Act>) {
+    switch_row(ui, scheme, on, ("s_btv_bank_warteschlange", "s_btv_bank_warteschlange_h"), SETTING_BANK_QUEUE, acts);
+}
+
+/// A switch of its own below an area card: title, help and the setting it flips.
+fn switch_row(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    on: bool,
+    texts: (&str, &str),
+    setting: &'static str,
+    acts: &mut Vec<Act>,
+) {
     ui.add_space(4.0);
-    let title = t("s_btv_bank_warteschlange");
+    let title = t(texts.0);
     let mut flip = on;
-    crate::settings::setting_row(ui, scheme, &title, &t("s_btv_bank_warteschlange_h"), false, |row| {
+    crate::settings::setting_row(ui, scheme, &title, &t(texts.1), false, |row| {
         let switch = row.add(widgets::Toggle::new(&mut flip, scheme));
         let (enabled, now) = (switch.enabled(), flip);
         switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, now, &title));
     });
     if flip != on {
-        acts.push(Act::Switch(SETTING_BANK_QUEUE, flip));
+        acts.push(Act::Switch(setting, flip));
     }
 }
 
@@ -1219,22 +1262,63 @@ fn sync_card(ui: &mut Ui, scheme: &Scheme, page: &mut ConnectionState, f: &Frame
         }
         wait_note(ui, scheme, state, f.now);
         ui.add_space(6.0);
-        let word = t("s_btv_jetzt");
-        let sync =
-            button(&word, ButtonKind::Normal, scheme).icon("rotate-cw").blocked(f.locked.then_some(reason.as_str()));
+        let (word, busy) = (t("s_btv_jetzt"), t("s_btv_laeuft"));
+        // Blocked in the test run, and while a sync runs: a second click would do nothing.
+        let blocked = if f.locked { Some(reason.as_str()) } else { running.then_some(busy.as_str()) };
+        let sync = button(&word, ButtonKind::Normal, scheme).icon("rotate-cw").blocked(blocked);
         if ui.add(sync).clicked() {
             acts.push(Act::SyncNow);
         }
     });
 }
 
+/// The way out of a refusal the player settles in the browser: whether the Basetool's website helps with `code`.
+fn website_helps(code: &str) -> bool {
+    matches!(code, "TERMS_NOT_ACCEPTED" | "account_unknown" | "account_mismatch" | "NO_STOCK_RIGHTS")
+}
+
+fn website_button(ui: &mut Ui, scheme: &Scheme, sync: &SyncHandle, demo: bool) {
+    let word = t("s_btv_website");
+    if ui.add(button(&word, ButtonKind::Normal, scheme).icon("external-link")).clicked() && !demo {
+        versekit_core::browser::open_in_browser(&sync.connection().config().website());
+    }
+}
+
+/// What a page of the Basetool shows instead of waiting when the sync was refused: the reason, the website where
+/// it is settled there, and the button that says the account is the player's own.
+pub(crate) fn refusal_note(ui: &mut Ui, scheme: &Scheme, sync: &SyncHandle, code: &str, demo: bool) {
+    small(ui, &error_text(code), scheme.yellow);
+    ui.horizontal_wrapped(|row| {
+        if code == "account_unknown" {
+            let word = t("s_btv_konto_bestaetigen");
+            if row.add(button(&word, ButtonKind::Strong, scheme)).clicked() {
+                sync.confirm_account();
+            }
+        }
+        if website_helps(code) {
+            website_button(row, scheme, sync, demo);
+        }
+    });
+}
+
+/// The member may book in no unit: said under the switch that books as a logistician.
+pub(crate) fn no_rights_note(ui: &mut Ui, scheme: &Scheme, sync: &SyncHandle, demo: bool) {
+    small(ui, &t("s_sl_keine_lagerrechte"), scheme.yellow);
+    website_button(ui, scheme, sync, demo);
+}
+
 /// The card "Which account?" when the check stopped the sync.
-fn account_card(ui: &mut Ui, scheme: &Scheme, f: &Frame, acts: &mut Vec<Act>) {
+fn account_card(ui: &mut Ui, scheme: &Scheme, wire: Option<&Wire>, f: &Frame, acts: &mut Vec<Act>) {
     widgets::card(ui, scheme, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, scheme, &t("s_btv_konto"));
         let tone = if f.status.code == "account_mismatch" { scheme.red_text() } else { scheme.yellow };
         small(ui, &error_text(&f.status.code), tone);
+        if website_helps(&f.status.code)
+            && let Some(wire) = wire
+        {
+            website_button(ui, scheme, &wire.sync, wire.demo.is_some());
+        }
         if f.status.code == "account_unknown" {
             ui.add_space(6.0);
             let word = t("s_btv_konto_bestaetigen");
@@ -1797,6 +1881,9 @@ mod tests {
         let (overflow, texts, _) = draw(held(now + 1000.0), now);
         assert_eq!(overflow, 0.0);
         assert!(shows(&texts, "s_btv_masse_h") && shows_alone(&texts, "s_btv_masse_oeffnen"), "{texts:?}");
+        let line = tf("s_btv_masse_zeit", &[("zeit", Arg::from(wait_clock(now + 1000.0, now))), ("n", Arg::from(17_i64))]);
+        let line = line.to_lowercase();
+        assert!(texts.iter().any(|text| text.contains(&line)), "until when and how long: {line} in {texts:?}");
         let (_, texts, _) = draw(held(now - 10.0), now);
         assert!(shows(&texts, "s_btv_gesperrt_alt") && !shows_alone(&texts, "s_btv_masse_oeffnen"), "{texts:?}");
         let (_, texts, _) = draw(Map::new(), now);

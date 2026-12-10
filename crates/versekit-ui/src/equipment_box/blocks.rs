@@ -46,17 +46,19 @@ pub(super) enum Area {
     Avionics,
     Weapons,
     Mining,
+    Salvage,
     Cargo,
     Other,
 }
 
 /// The areas in the order they are shown, with the key of their heading.
-const AREAS: [(Area, &str); 7] = [
+const AREAS: [(Area, &str); 8] = [
     (Area::Systems, "s_wk_bereich_systeme"),
     (Area::Drive, "s_wk_bereich_antrieb"),
     (Area::Avionics, "s_wk_bereich_avionik"),
     (Area::Weapons, "s_wk_bereich_waffen"),
     (Area::Mining, "s_wk_bereich_bergbau"),
+    (Area::Salvage, "s_wk_bereich_bergung"),
     (Area::Cargo, "s_wk_bereich_fracht"),
     (Area::Other, "s_wk_bereich_sonstiges"),
 ];
@@ -71,6 +73,7 @@ pub(super) fn area_of(kind: &str) -> Area {
             Area::Weapons
         }
         "weaponmining" | "mininglaser" | "miningmodifier" => Area::Mining,
+        "salvagehead" | "salvagemodifier" | "tractorbeam" | "towingbeam" => Area::Salvage,
         "container" | "cargo" => Area::Cargo,
         _ => Area::Other,
     }
@@ -80,8 +83,12 @@ pub(super) fn area_of(kind: &str) -> Area {
 /// apart where a scheme (the Cartel one) makes the house colour orange as well.
 const MINING_GREEN: egui::Color32 = egui::Color32::from_rgb(0x3F, 0xB9, 0x6B);
 
+/// The edge of the blocks of salvage: a blue-green of its own that no scheme changes, apart from mining and weapons.
+const SALVAGE_TEAL: egui::Color32 = egui::Color32::from_rgb(0x2F, 0xB0, 0xD0);
+
 /// The colour at the left edge of the blocks of an area, out of the colours of the scheme: mining in a green of its
-/// own, weapons between the gold and the red, cargo between the blue and the red, the rest in the line colour.
+/// own, salvage in a blue-green of its own, weapons between the gold and the red, cargo between the blue and the
+/// red, the rest in the line colour.
 pub(super) fn edge_color(scheme: &Scheme, area: Area) -> egui::Color32 {
     let mix = |a: versekit_core::theme::Color, b: versekit_core::theme::Color| {
         let half = |x: u8, y: u8| u8::try_from((u16::from(x) + u16::from(y)) / 2).unwrap_or(x);
@@ -89,6 +96,7 @@ pub(super) fn edge_color(scheme: &Scheme, area: Area) -> egui::Color32 {
     };
     match area {
         Area::Mining => MINING_GREEN,
+        Area::Salvage => SALVAGE_TEAL,
         Area::Weapons => mix(scheme.gold, scheme.red),
         Area::Cargo => mix(scheme.blue, scheme.red),
         _ => color(scheme.line),

@@ -1,12 +1,13 @@
 # Builds the files of a release for every version tag and attaches them to the GitHub release.
 #
-#   Windows: dist/VerseKit-Setup.exe (Inno Setup; the program file inside is target/release/versekit.exe)
+#   Windows: dist/VerseKit-Setup.exe (Inno Setup; the program file inside is target/release/versekit.exe) and
+#            dist/VerseKit.tpp (the Touch Portal plugin, also inside the setup)
 #   Linux:   VerseKit-x86_64.AppImage (built in Ubuntu 22.04, packaging/appimage.sh)
 #   Stream Deck: VerseKit-StreamDeck-Profile.zip (the profiles of streamdeck-plugin/profiles-zip with LIESMICH/README,
 #            packed and checked by tools/streamdeck_profile_zip.py; the plugin itself comes with the setup and brings
 #            its own profiles, streamdeck-plugin/profiles)
-#   All:     SHA256SUMS.txt over exactly these three files
-#   All four get a build provenance (Sigstore, `gh attestation verify <file> --repo Xharig/VerseKit`), kept by
+#   All:     SHA256SUMS.txt over exactly these four files
+#   All five files get a build provenance (Sigstore, `gh attestation verify <file> --repo Xharig/VerseKit`), kept by
 #   GitHub apart from the release files; the program checks it after a download (`provenance.rs`).
 #
 # A tag with -rc, -beta or -alpha becomes a pre-release: the program offers it only to whoever runs a test
@@ -72,6 +73,7 @@ jobs:
           cargo test --locked -p versekit-app
           cargo test --locked -p versekit-core --lib -- updater update_run update_helper update_swap auto_update autostart backup provenance
           cargo test --locked -p versekit-streamdeck
+          cargo test --locked -p versekit-touchportal
 
       - name: Build the program
         run: cargo build --release --locked -p versekit-app
@@ -91,6 +93,11 @@ jobs:
       - name: Build the Stream Deck plugin
         shell: pwsh
         run: pwsh tools/streamdeck_paket.ps1
+
+      # The Touch Portal plugin; the installer puts it beside the program.
+      - name: Build the Touch Portal plugin
+        shell: pwsh
+        run: pwsh tools/touchportal_paket.ps1
 
       - name: The program file brings its C runtime and its details
         shell: pwsh
@@ -130,10 +137,17 @@ jobs:
       # Later, once a code signing certificate is there: sign dist\VerseKit-Setup.exe here, before the checksums
       # are made.
 
+      # The Touch Portal plugin is also a file of the release of its own.
+      - name: The Touch Portal plugin beside the setup
+        shell: pwsh
+        run: Copy-Item target\touchportal\VerseKit.tpp dist\VerseKit.tpp
+
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
         with:
           name: windows
-          path: dist/VerseKit-Setup.exe
+          path: |
+            dist/VerseKit-Setup.exe
+            dist/VerseKit.tpp
           if-no-files-found: error
 
   # -------------------------------------------------------------------- Linux
@@ -240,12 +254,12 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7.0.0
         with: { name: linux, path: dateien/linux }
 
-      - name: Exactly the two files
+      - name: Exactly the three files
         run: |
           set -eu
           found="$(cd dateien && find . -type f | sort | tr '\n' ' ')"
           echo "artifacts: $found"
-          test "$found" = "./linux/VerseKit-x86_64.AppImage ./windows/VerseKit-Setup.exe "
+          test "$found" = "./linux/VerseKit-x86_64.AppImage ./windows/VerseKit-Setup.exe ./windows/VerseKit.tpp "
 
       # The ZIP with the Stream Deck profiles for players who import them by hand; the script checks what it packed.
       - name: Stream Deck profiles ZIP
@@ -262,18 +276,19 @@ jobs:
             *)                      echo "vorab=false" >> "$GITHUB_OUTPUT" ;;
           esac
 
-      # The bare file names, as the updater looks them up; three lines, else a file is missing.
+      # The bare file names, as the updater looks them up; four lines, else a file is missing.
       - name: Checksums
         run: |
           set -eu
           ( cd dateien/windows && sha256sum VerseKit-Setup.exe ) > SHA256SUMS.txt
+          ( cd dateien/windows && sha256sum VerseKit.tpp ) >> SHA256SUMS.txt
           ( cd dateien/linux && sha256sum VerseKit-x86_64.AppImage ) >> SHA256SUMS.txt
           ( cd profile-zip && sha256sum VerseKit-StreamDeck-Profile.zip ) >> SHA256SUMS.txt
           cat SHA256SUMS.txt
-          test "$(wc -l < SHA256SUMS.txt)" = "3"
+          test "$(wc -l < SHA256SUMS.txt)" = "4"
           if grep -q '/' SHA256SUMS.txt; then echo "a path in SHA256SUMS.txt" >&2; exit 1; fi
 
-      # The build provenance of the four files, signed with a certificate that names this repository, this
+      # The build provenance of the files, signed with a certificate that names this repository, this
       # workflow and the ref of the run (the tag on a tag push). While the program only notes it, a failure must
       # not stop a release: continue-on-error, and the next step makes the failure visible. Without
       # continue-on-error once the program refuses an update without it.
@@ -284,6 +299,7 @@ jobs:
         with:
           subject-path: |
             dateien/windows/VerseKit-Setup.exe
+            dateien/windows/VerseKit.tpp
             dateien/linux/VerseKit-x86_64.AppImage
             profile-zip/VerseKit-StreamDeck-Profile.zip
             SHA256SUMS.txt
@@ -304,12 +320,13 @@ jobs:
           body_path: release-text.md
           files: |
             dateien/windows/VerseKit-Setup.exe
+            dateien/windows/VerseKit.tpp
             dateien/linux/VerseKit-x86_64.AppImage
             profile-zip/VerseKit-StreamDeck-Profile.zip
             SHA256SUMS.txt
 
       # Every attachment is fetched back and compared with the built file; a missing or different one is created or
-      # uploaded again, up to six times with a growing pause. The job only passes when all four match.
+      # uploaded again, up to six times with a growing pause. The job only passes when all of them match.
       - name: Attachments fetched back and checked
         id: freigabe
         env:
@@ -318,7 +335,7 @@ jobs:
           VORAB: ${{ steps.art.outputs.vorab }}
         run: |
           set -u
-          files="dateien/windows/VerseKit-Setup.exe dateien/linux/VerseKit-x86_64.AppImage profile-zip/VerseKit-StreamDeck-Profile.zip SHA256SUMS.txt"
+          files="dateien/windows/VerseKit-Setup.exe dateien/windows/VerseKit.tpp dateien/linux/VerseKit-x86_64.AppImage profile-zip/VerseKit-StreamDeck-Profile.zip SHA256SUMS.txt"
           for attempt in 1 2 3 4 5 6; do
             if ! gh release view "$TAG" > /dev/null 2>&1; then
               flag=""

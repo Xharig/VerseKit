@@ -95,10 +95,22 @@ pub(crate) static END_KIND: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<EndMission>.*?MissionId\[([^\]]*)\].*?CompletionType\[([^\]]*)\]").expect("fester Ausdruck")
 });
 
+/// A contract with others on it: another player joined it (`<PlayerJoined>`, never the player's own id) or it was
+/// shared with the player (`<MissionShared>`). The game then pays each only a part; the log states no amount.
+static SHARED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:<PlayerJoined>.*?mission_id |<MissionShared>.*?missionId\[)([0-9a-f-]+)").expect("fester Ausdruck")
+});
+
 /// The lines the reading looks at; every other line cannot change anything.
 static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
-    let literals =
-        ["<EndMission>", "<ObjectiveUpserted>", "Added notification \"", "CSessionManager::RequestFrontEnd]"];
+    let literals = [
+        "<EndMission>",
+        "<ObjectiveUpserted>",
+        "Added notification \"",
+        "CSessionManager::RequestFrontEnd]",
+        "<PlayerJoined>",
+        "<MissionShared>",
+    ];
     let escaped: Vec<String> = literals.iter().map(|l| regex::escape(l)).collect();
     Regex::new(&escaped.join("|")).expect("aus maskierten Teilen gebaut")
 });
@@ -140,6 +152,8 @@ pub fn state_for(kind: &str) -> &'static str {
 enum Item {
     /// `<EndMission>`: how the mission ended, noted before the notice comes.
     EndKind { mission: String, kind: String },
+    /// Others are on this mission.
+    Shared { mission: String },
     /// The state of an objective.
     Objective { mission: String, objective: String, state: String },
     /// A blueprint found, name cleaned.
@@ -183,6 +197,11 @@ fn scan_lines(text: &str, patterns: &Patterns, blueprints: &Regex, items: &mut V
             && let Some(c) = END_KIND.captures(line)
         {
             items.push(Item::EndKind { mission: c[1].to_string(), kind: c[2].to_string() });
+        }
+        if (line.contains("<PlayerJoined>") || line.contains("<MissionShared>"))
+            && let Some(c) = SHARED.captures(line)
+        {
+            items.push(Item::Shared { mission: c[1].to_string() });
         }
         for (mission, objective, state, _flags) in contracts::objective_states_from_text(line) {
             items.push(Item::Objective { mission, objective, state });
@@ -243,6 +262,8 @@ struct Run {
     blueprints: Vec<String>,
     source: String,
     until: Option<String>,
+    /// Others were on it.
+    shared: bool,
 }
 
 impl Run {
@@ -256,6 +277,7 @@ impl Run {
             blueprints: Vec::new(),
             source: source.to_string(),
             until: None,
+            shared: false,
         }
     }
 
@@ -272,6 +294,9 @@ impl Run {
         ];
         if let Some(until) = &self.until {
             map.push(("bis".into(), Value::str(until)));
+        }
+        if self.shared {
+            map.push(("geteilt".into(), Value::Bool(true)));
         }
         map
     }
@@ -407,6 +432,8 @@ struct Book {
     ident: HashMap<String, String>,
     /// Mission id → the run it started: of two contracts with the same title, an end goes to its own.
     run_of: HashMap<String, usize>,
+    /// The mission ids others were on; the line can come before the acceptance.
+    shared: HashSet<String>,
 }
 
 impl Book {
@@ -420,6 +447,9 @@ impl Book {
             match item {
                 Item::EndKind { mission, kind } => {
                     endings.insert(mission, kind);
+                }
+                Item::Shared { mission } => {
+                    self.shared.insert(mission.clone());
                 }
                 Item::Objective { mission, objective, state } => {
                     objectives.entry_or_default(mission).set(objective, state.clone());
@@ -546,7 +576,12 @@ impl Book {
 
     /// The runs, newest first: ended ones before open ones, then by start
     /// (stable, so equal times keep their order).
-    fn finish(self) -> Vec<Run> {
+    fn finish(mut self) -> Vec<Run> {
+        for id in &self.shared {
+            if let Some(&i) = self.run_of.get(id) {
+                self.runs[i].shared = true;
+            }
+        }
         let mut order: Vec<usize> = self.done.iter().chain(&self.pending).copied().collect();
         order.sort_by(|&a, &b| self.runs[b].when.cmp(&self.runs[a].when));
         order.into_iter().map(|i| self.runs[i].clone()).collect()
@@ -737,9 +772,36 @@ impl<'s, 'p> MissionScan<'s, 'p> {
             .filter(|candidate| std::path::Path::new(candidate).is_file());
         let all: Vec<String> = backups.iter().cloned().chain(running).collect();
 
+        playtime::catch_up(paths, &all);
+        // Always: 5.0 has no switch for the statistics.
+        play_stats::catch_up(self.src, &all, &*self.stats_clock);
+        // Its own file and its own reading: a failure there never blocks the contract log.
+        flugbuch::catch_up(self.src, &all);
+        location::learn_all(paths, &all);
+        stock_journal::catch_up(self.src, &all);
+        self.update_log(&all)
+    }
+
+    /// Brings the saved mission log up to date with the logs and nothing else: what the finances read when a change
+    /// of the balance comes in, so the contract that was handed in is there when the balance is attributed.
+    pub fn catch_up_log(&self) -> Result<(usize, usize), ScanError> {
+        let paths = self.paths();
+        let running = paths
+            .game_folder()
+            .map(|game| Flavor::native().join(&game, "Game.log"))
+            .filter(|candidate| std::path::Path::new(candidate).is_file());
+        let all: Vec<String> = paths.log_backups(None).iter().cloned().chain(running).collect();
+        self.update_log(&all)
+    }
+
+    /// The mission log from the logs not read yet; one at a time, as the page and the finances both call it.
+    fn update_log(&self, all: &[String]) -> Result<(usize, usize), ScanError> {
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let paths = self.paths();
         let marks = load_read_marks(paths);
         let mut pending_files: Vec<(String, String)> = Vec::new();
-        for path in &all {
+        for path in all {
             let Ok(meta) = fs::metadata(path) else { continue };
             let mark = meta.len().to_string();
             let Some(map) = &marks else {
@@ -750,21 +812,13 @@ impl<'s, 'p> MissionScan<'s, 'p> {
             }
         }
 
-        playtime::catch_up(paths, &all);
-        // Always: 5.0 has no switch for the statistics.
-        play_stats::catch_up(self.src, &all, &*self.stats_clock);
-        // Its own file and its own reading: a failure there never blocks the contract log.
-        flugbuch::catch_up(self.src, &all);
-        location::learn_all(paths, &all);
-        stock_journal::catch_up(self.src, &all);
-
         let mut old = log::load_checked(paths).map_err(|e| ScanError(e.to_string()))?;
         let context = self.context();
         let open_now: Vec<usize> =
             (0..old.len()).filter(|&i| get(&old[i], "zustand") == Some(&Value::str(RUNNING))).collect();
         if !open_now.is_empty() {
             let candidates: Vec<String> = {
-                let sorted = self.by_session(&all);
+                let sorted = self.by_session(all);
                 sorted[sorted.len().saturating_sub(3)..].to_vec()
             };
             let (mut pending, mut done) = (open_now, Vec::new());
@@ -1012,6 +1066,29 @@ mod tests {
 
     fn by_name<'a>(entries: &'a [Map], name: &str) -> Vec<&'a Map> {
         entries.iter().filter(|e| text_of(e, "name") == name).collect()
+    }
+
+    #[test]
+    fn a_contract_others_are_on_is_marked_shared() {
+        let joined = format!(
+            "<{}> [Notice] <PlayerJoined> Received PlayerJoined push message for: mission_id aa11 - player_id 1\n",
+            at(2)
+        );
+        let given = format!("<{}> [Notice] <MissionShared> Received share push message: owner[1] - missionId[bb22]\n", at(3));
+        let body = [
+            accept(1, "Mine With A Guest", "aa11"),
+            joined,
+            given,
+            accept(4, "Given To Me", "bb22"),
+            accept(5, "Alone", "cc33"),
+        ]
+        .concat();
+        let runs = history(&[session(&body)]);
+        let shared = |name: &str| get(by_name(&runs, name)[0], "geteilt") == Some(&Value::Bool(true));
+        assert!(shared("Mine With A Guest"));
+        assert!(shared("Given To Me"), "the share comes before the acceptance");
+        assert!(!shared("Alone"));
+        assert!(get(by_name(&runs, "Alone")[0], "geteilt").is_none(), "no key where nothing is shared");
     }
 
     #[test]
@@ -1287,6 +1364,39 @@ mod tests {
         assert_eq!(session_start_of(&lab.backup("c.log", &late)), "9999");
         let in_time = format!("{}<2026-10-01T10:00:00.5Z>\n", "zeile\n".repeat(199));
         assert_eq!(session_start_of(&lab.backup("d.log", &in_time)), "2026-10-01T10:00:00");
+    }
+
+    /// The case of the Game.log of 07.12.2026: the same contract handed in again and again while the game runs, each
+    /// time under a mission id of its own, with abandoned runs of it in between.
+    #[test]
+    fn catching_up_the_log_takes_every_hand_in_of_a_title_with_its_own_mission_id() {
+        let lab = Lab::new("abgabe");
+        let running = Flavor::native().join(&lab.game, "Game.log");
+        let paths = lab.paths();
+        let src = LogSource::new(&paths, LogSource::sources_of(&paths));
+        let scan = MissionScan::new(&src);
+        let title = "Recover Vanduul Corpses <EM4>[BP]</EM4>";
+        let first = format!("{}{}", accept(1, title, "m1"), end(10, title, "m1", "Complete"));
+        fs::write(&running, session(&first)).expect("Datei");
+        assert_eq!(scan.catch_up_log(), Ok((1, 1)));
+        // The game goes on writing into the same file: an abandoned run, then two more hand-ins.
+        let more = format!(
+            "{first}{}{}{}{}{}{}",
+            accept(20, title, "m2"),
+            end(21, title, "m2", "Abandon"),
+            accept(30, title, "m3"),
+            end(40, title, "m3", "Complete"),
+            accept(50, title, "m4"),
+            end(60, title, "m4", "Complete"),
+        );
+        fs::write(&running, session(&more)).expect("Datei");
+        assert_eq!(scan.catch_up_log(), Ok((4, 3)));
+        let entries = log::load(&paths);
+        let states: Vec<&str> = by_name(&entries, "Recover Vanduul Corpses").iter().map(|e| state_of(e)).collect();
+        assert_eq!(states.iter().filter(|s| **s == COMPLETED).count(), 3, "{states:?}");
+        assert_eq!(states.iter().filter(|s| **s == ABORTED).count(), 1, "{states:?}");
+        // Nothing new in the file: nothing is read.
+        assert_eq!(scan.catch_up_log(), Ok((4, 0)));
     }
 
     #[test]

@@ -49,6 +49,8 @@ pub const PLUGIN_UUID: &str = "com.xharig.versekit";
 pub const PATH_STATE: &str = "/v1/zustand";
 pub const PATH_COMMAND: &str = "/v1/befehl";
 pub const PATH_BINDINGS: &str = "/v1/belegung";
+/// The own stock ("My stock"), read only: [`stock_value`]. The Touch Portal plugin searches it.
+pub const PATH_STOCK: &str = "/v1/lager";
 /// What the page of VerseKit shows about the connection (asked by the main window, not by the plugin).
 pub const PATH_REPORT: &str = "/v1/verbindung";
 
@@ -526,6 +528,33 @@ pub fn dangerous_by_itself(action: &str) -> bool {
     DANGEROUS_ACTIONS.contains(&plain)
 }
 
+/// The answer of [`PATH_STOCK`]: every entry of the materials and of the goods and items of the own stock,
+/// `{"posten": [{"name", "menge", "einheit": "scu" | "stueck", "ort", "qualitaet"}]}`. Reads the files, changes nothing.
+pub fn stock_value(paths: &Paths) -> Value {
+    use crate::stock;
+    let data = crate::stock_data::StockData::load(|name| paths.app_file(name));
+    let mut list = Vec::new();
+    for (file, field) in [(stock::RAW_FILE, "material"), (stock::TRADE_FILE, "name")] {
+        for entry in stock::load(&paths.app_file(file), "streamdeck.stock") {
+            let name = entry.get(field).and_then(crate::jsonio::Value::as_str).unwrap_or("").trim();
+            if name.is_empty() {
+                continue;
+            }
+            let piece = stock::is_pieces(&entry) || (file == stock::RAW_FILE && data.is_piece(name));
+            let place = entry.get("ort").and_then(crate::jsonio::Value::as_str).unwrap_or("").trim();
+            let quality = stock::number_of(&entry, "qualitaet");
+            list.push(json!({
+                "name": name,
+                "menge": stock::number_of(&entry, "menge"),
+                "einheit": if piece { "stueck" } else { "scu" },
+                "ort": place,
+                "qualitaet": (quality > 0.0).then_some(quality),
+            }));
+        }
+    }
+    json!({"posten": list})
+}
+
 /// The field of the state with the last ship of the running session: `{"name": text}`, or `null` without one.
 pub const FIELD_SHIP: &str = "schiff";
 /// The page the ship dial opens.
@@ -718,31 +747,173 @@ pub fn key_table_path(paths: &Paths) -> String {
     paths.config_file(KEY_TABLE_FILE)
 }
 
+/// The factory keys of the game actions as the game data of this computer state them, written by VerseKit beside
+/// [`KEY_TABLE_FILE`]: the plugin takes them before those it was built with.
+pub const GAME_KEYS_FILE: &str = "streamdeck_werk.json";
+
+/// The factory keys the plugin is built with: how long each is held, and the names with an `actionmap` before a dot.
+pub const BUILT_IN_GAME_KEYS: &str = include_str!("../../../streamdeck-plugin/werkstasten.json");
+
+/// Where [`GAME_KEYS_FILE`] lies.
+pub fn game_keys_path(paths: &Paths) -> String {
+    paths.config_file(GAME_KEYS_FILE)
+}
+
+fn game_keys_value(text: &str) -> Value {
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or(Value::Null)
+}
+
+fn actions_in(text: &str) -> usize {
+    game_keys_value(text)["aktionen"].as_object().map_or(0, Map::len)
+}
+
+/// The mark of the game data [`GAME_KEYS_FILE`] was written from.
+pub fn game_keys_mark(paths: &Paths) -> Option<String> {
+    let text = std::fs::read_to_string(game_keys_path(paths)).ok()?;
+    game_keys_value(&text)["stand"].as_str().map(String::from)
+}
+
+/// The factory key of every action of `profile` that has a safe one: `id` → `{eingabe, halten, karte}`.
+pub fn game_keys_of(profile: &crate::controls::Profile) -> Map<String, Value> {
+    use crate::game_binding::{self, How};
+    let all = crate::controls::view(crate::controls::View::All, &[], profile);
+    let mut resolved = game_binding::resolve_all(&[], profile);
+    // The names with an `actionmap` the shipped profiles press.
+    let built_in = game_keys_value(BUILT_IN_GAME_KEYS);
+    for name in built_in["aktionen"].as_object().into_iter().flatten().map(|(n, _)| n).filter(|n| n.contains('.')) {
+        if game_binding::qualified(name, profile).0.is_some() && game_binding::known(name, &[], profile) {
+            resolved.push(game_binding::resolve(name, &[], profile));
+        }
+    }
+    resolved
+        .iter()
+        .filter_map(|r| {
+            let How::Keyboard { input, .. } = &r.how else { return None };
+            if crate::streamdeck_fill::unsafe_input(&all, input) {
+                return None;
+            }
+            let timing = profile.timing_of(&r.action).word();
+            Some((r.action.clone(), json!({"eingabe": input, "halten": timing, "karte": r.group})))
+        })
+        .collect()
+}
+
+/// Writes [`GAME_KEYS_FILE`] from `profile`, read from the game data of the mark `mark`. A profile that gives nothing
+/// or far fewer keys than the file so far (or than the built in ones) leaves the file as it is and says so in the
+/// error log. Whether it was written.
+pub fn write_game_keys(paths: &Paths, profile: &crate::controls::Profile, mark: &str) -> bool {
+    let target = game_keys_path(paths);
+    let keys = game_keys_of(profile);
+    let kept = std::fs::read_to_string(&target).map_or(0, |t| actions_in(&t));
+    let before = if kept == 0 { actions_in(BUILT_IN_GAME_KEYS) } else { kept };
+    if crate::list_guard::refuses("streamdeck.game_keys", "Stream Deck", keys.len(), before) {
+        return false;
+    }
+    let text = serde_json::to_string_pretty(&json!({"fassung": 1, "stand": mark, "aktionen": keys})).unwrap_or_default();
+    match crate::jsonio::write_text_atomic(&target, &text, crate::jsonio::Newline::Keep) {
+        Ok(()) => true,
+        Err(error) => {
+            if !crate::writeguard::refused(&error) {
+                crate::errors::record("streamdeck.game_keys_write", &error);
+            }
+            false
+        }
+    }
+}
+
 /// Writes the key file (whole or not at all).
 ///
 /// # Errors
 ///
 /// The error of the writing.
 pub fn write_key_file(paths: &Paths, file: &KeyFile) -> io::Result<()> {
-    let target = key_file_path(paths);
-    if let Some(folder) = std::path::Path::new(&target).parent() {
+    write_key_file_at(&key_file_path(paths), file)
+}
+
+/// Writes a key file to `target` (whole or not at all).
+///
+/// # Errors
+///
+/// The error of the writing.
+pub fn write_key_file_at(target: &str, file: &KeyFile) -> io::Result<()> {
+    if let Some(folder) = std::path::Path::new(target).parent() {
         crate::jsonio::make_dirs(&folder.to_string_lossy())?;
     }
-    crate::jsonio::write_text_atomic(&target, &file.to_text(), crate::jsonio::Newline::Keep)
+    crate::jsonio::write_text_atomic(target, &file.to_text(), crate::jsonio::Newline::Keep)
 }
 
 /// Removes the key file, if it is the one of `pid` (another process may have written its own since).
 pub fn remove_key_file(paths: &Paths, pid: u32) {
-    let target = key_file_path(paths);
-    let ours = std::fs::read_to_string(&target).ok().and_then(|text| KeyFile::parse(&text)).is_some_and(|f| f.pid == pid);
+    remove_key_file_at(&key_file_path(paths), pid);
+}
+
+/// Removes the key file `target`, if it is the one of `pid`.
+pub fn remove_key_file_at(target: &str, pid: u32) {
+    let ours = std::fs::read_to_string(target).ok().and_then(|text| KeyFile::parse(&text)).is_some_and(|f| f.pid == pid);
     if ours {
-        let _ = crate::jsonio::remove_file(&target);
+        let _ = crate::jsonio::remove_file(target);
     }
 }
 
 /// Reads the key file; `None` when there is none or it is not valid.
 pub fn read_key_file(paths: &Paths) -> Option<KeyFile> {
-    std::fs::read_to_string(key_file_path(paths)).ok().and_then(|text| KeyFile::parse(&text))
+    read_key_file_at(&key_file_path(paths))
+}
+
+/// Reads the key file `target`; `None` when there is none or it is not valid.
+pub fn read_key_file_at(target: &str) -> Option<KeyFile> {
+    std::fs::read_to_string(target).ok().and_then(|text| KeyFile::parse(&text))
+}
+
+/// The folder in the per-user temporary folder where a run on a copy of the data leaves its key file.
+pub const TEST_KEY_FOLDER: &str = "VerseKit-Testfassung";
+
+/// Where a run on a copy of the data (`--daten`) leaves its key file for the plugin, below the per-user folder
+/// `base`: a folder of its own, never the configuration folder of the real data, which the plugin reads first.
+pub fn test_key_file_in(base: &std::path::Path) -> String {
+    base.join(TEST_KEY_FOLDER).join(KEY_FILE).to_string_lossy().into_owned()
+}
+
+/// [`test_key_file_in`] for the folder of this system that only the user can read: the temporary folder of Windows;
+/// where there is none (Linux without `XDG_RUNTIME_DIR`, whose `/tmp` is shared) there is no such file.
+pub fn test_key_file() -> Option<String> {
+    #[cfg(windows)]
+    {
+        Some(test_key_file_in(&std::env::temp_dir()))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()).map(|dir| test_key_file_in(std::path::Path::new(&dir)))
+    }
+}
+
+/// The key file the plugin works with: the one of the real data while something answers on its port (`answers`),
+/// else the one a run on a copy of the data left (`test`, [`test_key_file`]) while something answers on its port, else
+/// whatever the real data left (a stale file is still told as one), else the other. The run on the real data always
+/// goes first, so a forgotten test run never takes the keys from it.
+pub fn find_key_file(paths: &Paths, test: Option<&str>, answers: impl Fn(&KeyFile) -> bool) -> Option<KeyFile> {
+    let real = read_key_file(paths);
+    if real.as_ref().is_some_and(&answers) {
+        return real;
+    }
+    let other = test.and_then(read_key_file_at);
+    if other.as_ref().is_some_and(&answers) {
+        return other;
+    }
+    real.or(other)
+}
+
+/// Why game actions cannot be pressed with the rights the programs run with, from whether VerseKit and whether the
+/// game run with administrator rights (`None`: unknown): `"admin"` while VerseKit does, `"spiel_admin"` while only the
+/// game does (Windows keeps the keys of a program without the rights out of one with them), else none.
+pub fn rights_block(verse_kit: Option<bool>, game: Option<bool>) -> Option<&'static str> {
+    if verse_kit == Some(true) {
+        Some("admin")
+    } else if game == Some(true) {
+        Some("spiel_admin")
+    } else {
+        None
+    }
 }
 
 /// The file the plugin is installed from, beside the program of VerseKit.
@@ -907,7 +1078,7 @@ pub fn spare_profiles(profiles: &[ElgatoProfile]) -> Vec<String> {
 
 /// The program file of a running process whose file is called `name` (small letters); `None` without one.
 #[cfg(windows)]
-fn running_program(name: &str) -> Option<String> {
+pub(crate) fn running_program(name: &str) -> Option<String> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -950,6 +1121,13 @@ fn running_program(name: &str) -> Option<String> {
     unsafe { CloseHandle(snapshot) };
     found
 }
+
+/// The header a plugin names itself with. The Touch Portal plugin sends [`PLUGIN_TOUCH_PORTAL`]; the Stream Deck
+/// plugin sends none. The interface tells the two apart by it in its report ([`REPORT_TOUCH_PORTAL`]).
+pub const PLUGIN_HEADER: &str = "X-VerseKit-Plugin";
+pub const PLUGIN_TOUCH_PORTAL: &str = "touchportal";
+/// The field of the report that says whether the Touch Portal plugin asks (`verbunden` is the Stream Deck plugin).
+pub const REPORT_TOUCH_PORTAL: &str = "verbunden_touchportal";
 
 /// The plugin file beside the running program; `None` where there is none.
 pub fn plugin_file() -> Option<String> {
@@ -1235,6 +1413,8 @@ pub const PAGES: &[&str] = &[
     "hf_finanzen",
     "hf_bank",
     "hf_bedarf",
+    "hf_wikelo",
+    "hf_auftraege_bt",
     "s_oa_seite",
     "hf_einkaufsliste",
     "hf_contested",
@@ -1737,6 +1917,27 @@ mod tests {
     }
 
     #[test]
+    fn the_own_stock_goes_out_with_amount_unit_and_place() {
+        let folder = crate::testdir::Dir::new("sd-lager");
+        let paths = paths_in(&folder.path().to_string_lossy());
+        assert_eq!(stock_value(&paths), json!({"posten": []}), "no files: empty");
+        let raw = paths.app_file(crate::stock::RAW_FILE);
+        std::fs::create_dir_all(std::path::Path::new(&raw).parent().expect("folder")).expect("folder");
+        std::fs::write(&raw, r#"{"format": 1, "posten": [{"material": "Gold", "menge": 3.5, "qualitaet": 700, "ort": "Area18"}]}"#)
+            .expect("raw");
+        let trade = paths.app_file(crate::stock::TRADE_FILE);
+        std::fs::write(&trade, r#"{"format": 1, "posten": [{"name": "Medpen", "menge": 4, "stueck": true, "ort": "Levski"}]}"#)
+            .expect("trade");
+        assert_eq!(
+            stock_value(&paths)["posten"],
+            json!([
+                {"name": "Gold", "menge": 3.5, "einheit": "scu", "ort": "Area18", "qualitaet": 700.0},
+                {"name": "Medpen", "menge": 4.0, "einheit": "stueck", "ort": "Levski", "qualitaet": null},
+            ])
+        );
+    }
+
+    #[test]
     fn the_key_file_goes_out_and_comes_back_and_refuses_what_it_is_not() {
         let file = KeyFile { port: 51234, key: KEY.into(), pid: 77 };
         assert_eq!(KeyFile::parse(&file.to_text()), Some(file.clone()));
@@ -1749,6 +1950,63 @@ mod tests {
         assert_eq!(KeyFile::parse("kein json"), None);
         let with_bom = format!("\u{feff}{}", file.to_text());
         assert_eq!(KeyFile::parse(&with_bom), Some(file), "a byte order mark is allowed");
+    }
+
+    /// Paths whose configuration folder lies in `home`.
+    fn paths_in(home: &str) -> Paths {
+        let host = crate::paths::Host::new(
+            crate::pypath::Flavor::native(),
+            &[("APPDATA", home), ("XDG_CONFIG_HOME", home), (crate::envvars::ENV_HOME, home)],
+            home,
+        );
+        Paths::new(host)
+    }
+
+    #[test]
+    fn the_plugin_takes_the_run_on_the_real_data_and_the_one_on_a_copy_only_where_the_real_one_is_silent() {
+        let dir = crate::testdir::Dir::new("sd-testkey");
+        let home = dir.path().join("echt").to_string_lossy().into_owned();
+        let paths = paths_in(&home);
+        let test = test_key_file_in(&dir.path().join("temp"));
+        let key = |port: u16, pid: u32| KeyFile { port, key: KEY.into(), pid };
+        let (real, copy) = (key(40001, 1), key(40002, 2));
+        let found = |answering: &[u16]| find_key_file(&paths, Some(&test), |k| answering.contains(&k.port)).map(|k| k.port);
+        assert_eq!(found(&[]), None, "no file at all");
+        write_key_file_at(&test, &copy).expect("copy");
+        assert_eq!(found(&[40002]), Some(40002), "only the copy runs: the plugin finds it");
+        assert_eq!(found(&[]), Some(40002), "nothing answers: the file there is still told");
+        write_key_file(&paths, &real).expect("real");
+        assert_eq!(found(&[40001, 40002]), Some(40001), "both run: the real data first");
+        assert_eq!(found(&[40002]), Some(40002), "the real file is stale: the copy that answers");
+        assert_eq!(found(&[]), Some(40001), "neither answers: the real one is told");
+        assert_eq!(find_key_file(&paths, None, |_| true).map(|k| k.port), Some(40001), "no place for a copy: as before");
+        // The copy never touches the folder of the real data: its file lies in a folder of its own.
+        assert!(!test.starts_with(&home), "{test}");
+        assert!(read_key_file_at(&key_file_path(&paths)) == Some(real), "the real file is what it was");
+        // The copy takes its file away at its end, and only its own.
+        remove_key_file_at(&test, 99);
+        assert!(read_key_file_at(&test).is_some(), "another process' file stays");
+        remove_key_file_at(&test, 2);
+        assert!(read_key_file_at(&test).is_none());
+    }
+
+    #[test]
+    fn the_key_file_of_a_copy_lies_in_a_folder_of_its_own_in_the_folder_only_the_user_reads() {
+        let place = test_key_file_in(std::path::Path::new("base"));
+        assert!(place.contains(TEST_KEY_FOLDER) && place.ends_with(KEY_FILE), "{place}");
+        #[cfg(windows)]
+        assert!(test_key_file().is_some_and(|p| p.starts_with(&*std::env::temp_dir().to_string_lossy())));
+    }
+
+    #[test]
+    fn game_actions_are_blocked_by_the_rights_of_verse_kit_first_then_by_the_rights_of_the_game() {
+        assert_eq!(rights_block(Some(true), Some(true)), Some("admin"));
+        assert_eq!(rights_block(Some(true), None), Some("admin"));
+        assert_eq!(rights_block(Some(false), Some(true)), Some("spiel_admin"));
+        assert_eq!(rights_block(None, Some(true)), Some("spiel_admin"));
+        assert_eq!(rights_block(Some(false), Some(false)), None);
+        assert_eq!(rights_block(Some(false), None), None, "a game that cannot be asked blocks nothing");
+        assert_eq!(rights_block(None, None), None);
     }
 
     #[test]

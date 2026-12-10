@@ -21,7 +21,7 @@ denselben Pfaden mehr stehen — Weiterleitungsregeln laufen vor Workern.
 | Pfad und Methode | nur `POST /ping` |
 | Größe | höchstens 24 KB (`MAX_BYTES` = 24576) — die größte Meldung, die das Programm bauen kann (jede Seite mit jedem Weg und jeder Klickstufe, alle Fehlgriff-Paare, alle Felder ab 5.8.2), braucht rund 21,5 KB (Prüfung im Test) |
 | Felder | nur `v`, `os`, `ui`, `game`, `tr`, `rc`, `mods`, `overlay`, `autostart`, `update`, `view`, `tiles_off`, `alter`, `pages`, `entry`, `clicks`, `misses`, `actions`, ab 5.8.2 `pause`, `funktionen`, `einrichtung`, `fenster` — jedes andere Feld: abgelehnt, ebenso die ganze Meldung |
-| Werte | Version `1.2.3(-rcN)`, System `windows`/`linux`, Sprachen zwei Kleinbuchstaben, Ja/Nein als echte Wahrheitswerte (`rc`, `autostart`, `update`), Bereiche nur Kleinbuchstaben (höchstens 12), Ansicht `karten`/`reiter`, Kacheln nur aus `TILES`, Alter ganze Zahl 0–31 |
+| Werte | Version `1.2.3(-rcN)`, System `windows`/`linux`, Sprachen zwei Kleinbuchstaben, Ja/Nein als echte Wahrheitswerte (`rc`, `autostart`, `update`), Bereiche nur Kleinbuchstaben (höchstens 12), Ansicht `karten`/`reiter`, Kacheln nur aus `TILES`, Alter ganze Zahl 0–60 |
 | Seitenzähler | nur Seiten-Kennungen aus `pages.js`, Wege nur aus `ROUTES` und `ROUTES_V5`, Klickstufen 0–10, Fehlgriff-Paare `a>b` mit zwei verschiedenen bekannten Seiten (höchstens 20), Handlungen nur aus `ACTIONS` und `SEARCH`, jede Zahl eine ganze Zahl von 1 bis 9999 |
 | Felder ab 5.8.2 | `pause` ganze Zahl 0–92; `funktionen` nur Kennungen aus `EVENTS`, `fenster` nur Stufen aus `WINDOW_STEPS`, jede Zahl 1 bis 9999; `einrichtung` Liste nur aus `SETUP_STEPS`, ohne Doppelte |
 | Menge | 5 je Absender und Minute |
@@ -43,7 +43,7 @@ denselben Pfaden mehr stehen — Weiterleitungsregeln laufen vor Workern.
 | `clicks` | Klicks bis zur Zielseite als Verteilung, `{"laeden": {"2": 5}}` (10 = 10 oder mehr) | `seiten_klicks` |
 | `misses` | Fehlgriff → nächstes Ziel, `{"verkauf>laeden": 7}` | `seiten_fehlgriffe` |
 | `actions` | wie oft eine Handlung genutzt wurde, `{"lager_scan": 2}` — nur Kennungen aus `ACTIONS`; ab VerseKit 5 dazu `suche_benutzt` (wie oft gesucht wurde) und `suche_ohne_treffer` (wie oft die Suche nichts fand), nur die Anzahl, nie das Suchwort (`SEARCH` in `pages.js`) | `seiten_handlungen` |
-| `alter` | ab VerseKit 5.2: Alter der Installation in ganzen Tagen, 0–30, 31 = älter. Fehlt es, gilt die Meldung trotzdem | `installationen_alter` (nur Tag, Alter, Anzahl); dazu die Altersgruppe in `meldungen_gruppe` |
+| `alter` | ab VerseKit 5.2: Alter der Installation in ganzen Tagen. Fassungen vor 5.10.0 melden 0–30 und 31 = älter, ab 5.10.0 0–59 und 60 = älter. Fehlt es, gilt die Meldung trotzdem | `installationen_alter` (nur Tag, Alter, Anzahl); dazu die Altersgruppe in `meldungen_gruppe` |
 | `pause` | ab 5.8.2: ganze Tage seit der letzten eigenen Meldung, 0–92 (92 = so lange oder länger). Fehlt bei der allerersten Meldung | `meldungen_pause` (-1 = Feld fehlt bei einer Fassung vor 5.8.2, -2 = fehlt bei 5.8.2 oder neuer, also erste Meldung) |
 | `funktionen` | ab 5.8.2: wie oft etwas außerhalb der Seitenaufrufe geschah, `{"overlay_gezeigt": 4}` (`EVENTS`) | `ereignisse` (Summen) |
 | `einrichtung` | ab 5.8.2: geschaffte Anfangsschritte als Liste, `["spielordner"]` (`SETUP_STEPS`) | `einrichtung`, nur bei `alter` ≤ 7; Zeile `_basis` = Anzahl solcher Meldungen mit dem Feld |
@@ -56,6 +56,23 @@ Ereignisse kommt vor. Je genutzter Funktion +1 in `funktionen_nutzer` (mit
 Altersgruppe `neu` 0–6, `dabei` 7–29, `treu` 30+, sonst `unbekannt`). Jede
 Meldung zählt einmal in `meldungen_gruppe` und `meldungen_pause`; das ist die
 Grundmenge für alle Anteile.
+
+**Wiederkehr (Tabelle `rueckkehr`, „kam in Woche 2 wieder“):** Beim Eingang einer
+Meldung mit `alter` entscheidet der Worker aus Alter k und Pause p, ob sie die
+erste ihrer Installation in einem Fenster nach dem Start ist (Woche 1 = Alter 1–6,
+Woche 2 = Alter 7–13; erste, wenn k − p vor dem Fenster liegt). Gespeichert wird nur
+ein Zähler je Starttag (Tag der Meldung minus Alter) und Fenster (`w1`, `w2`),
+dazu `w1x`/`w2x` (Meldung im Fenster ohne `pause`, ältere Fassung) und `w1a`/`w2a`
+(jede Meldung im Fenster), damit die Übersicht die Vollständigkeit prüfen kann.
+Kein Alter, keine Pause, keine Kennung. Die Zahlen gibt es erst ab dem Tag in
+`ablage` (Schlüssel `rueckkehr_ab`, der Worker setzt ihn beim ersten Schreiben);
+ein Starttag zählt erst, wenn sein Fenster ganz danach liegt und vorbei ist, und
+nur, wenn bei höchstens 5 % der Meldungen im Fenster die Pause fehlt. Monat 2
+(Fenster `m2`, Tag 30–59) zählt nur Meldungen ab 5.10.0 (`AGE60_SINCE`): ältere
+Fassungen melden das Alter nur bis 31, ihr 31 hieße „31 oder älter“. Die Übersicht
+zeigt Monat 2 erst, wenn an jedem Tag bis gestern mindestens 95 % der Meldungen von
+Fassungen ab 5.10.0 kamen (`modernSince`) und das Fenster ganz danach liegt; bis dahin
+steht dort „ab 5.10.0“.
 
 Die Kurzlinks `xharig.com/windows` und `/linux` zählen außerdem ein
 Kanal-Kennzeichen `?ref=<kanal>` (nur `a`–`z`, höchstens 20 Zeichen, sonst
@@ -112,10 +129,17 @@ Kommt eine neue Seite ins Programm, gehört sie in `pages.js` — der Selbsttest
 (Prüfung 315) meldet jede Abweichung. Dasselbe gilt für `ACTIONS` gegen
 `page_usage.ACTIONS` (Prüfung 349).
 
+**Verschiedene Nutzer und Meldungen je Version.** Verschiedene Nutzer zählt erst ab
+dem ersten Tag, an dem Meldungen das Feld `pause` trugen (5.8.2); ein Fenster davor
+wird dort abgeschnitten und zeigt „seit TT.MM. (n Tage)". Beide Zahlen sind
+Untergrenzen, 30 Tage ist nie kleiner als 7 Tage. Die Anteile je Funktion zählen
+ebenfalls nur ab dem ersten Tag mit diesen Zahlen. „Meldungen je Version" ist nach
+Anteil sortiert und nennt, seit wann die Version draußen ist.
+
 ## Tabellen einspielen und hochladen (Reihenfolge!)
 
 Die Seiten-Tabellen, die Erfolgs-Tabellen (`downloads_kanal`, `besuche`,
-`installationen_alter`) und die sechs Tabellen ab 5.8.2 (`meldungen_pause`,
+`installationen_alter`), die Wiederkehr (`rueckkehr`) und die sechs Tabellen ab 5.8.2 (`meldungen_pause`,
 `meldungen_gruppe`, `funktionen_nutzer`, `ereignisse`, `einrichtung`,
 `fenster`) kommen über `schema.sql` dazu. Die Datei legt nur an, was fehlt
 (`CREATE TABLE IF NOT EXISTS`), vorhandene Tabellen und Zahlen bleiben unberührt.

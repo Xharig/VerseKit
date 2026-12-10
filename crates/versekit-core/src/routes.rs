@@ -32,6 +32,8 @@
 //!   them costs a request; on the way back of a round trip all trips count.
 //! * The stock reported by players ages; the age belongs to every route.
 
+use std::collections::HashSet;
+
 use crate::jsonio::Value;
 use crate::ordered::OrderedMap;
 use crate::paths::Paths;
@@ -113,6 +115,8 @@ pub struct Start {
 #[derive(Clone, Debug, Default)]
 pub struct Routes {
     pub starts: OrderedMap<Start>,
+    /// The terminals a trip may start and end at, `None` for all. Never stored.
+    pub only: Option<HashSet<String>>,
 }
 
 fn py_text(value: Option<&Value>) -> String {
@@ -173,6 +177,11 @@ fn trip_value(trip: &Trip) -> Value {
 }
 
 impl Routes {
+    /// May a trip start or end at this terminal?
+    pub fn allows(&self, ident: &str) -> bool {
+        self.only.as_ref().is_none_or(|only| only.contains(ident))
+    }
+
     /// Reads the stored file; without a usable one nothing is known.
     pub fn load(paths: &Paths) -> Routes {
         STORE.load(paths).map_or_else(Routes::default, |data| Routes::from_value(&data))
@@ -190,7 +199,7 @@ impl Routes {
                 starts.set(ident, Start { fetched: float_of(entry.get("geholt")), trips });
             }
         }
-        Routes { starts }
+        Routes { starts, only: None }
     }
 
     fn value(&self) -> Value {
@@ -379,6 +388,9 @@ fn leg_of(trip: &Trip, amount: i64, profit: f64, limit: &'static str) -> Leg {
 pub fn single_trips(routes: &Routes, start: &str, scu: i64, money: f64, most: usize) -> Vec<Leg> {
     let mut result: Vec<Leg> = Vec::new();
     for trip in routes.trips(start).unwrap_or(&[]) {
+        if !routes.allows(&trip.dest) {
+            continue;
+        }
         let (amount, profit) = amount_and_profit(trip, scu, money);
         if amount > 0 && profit > 0.0 {
             result.push(leg_of(trip, amount, profit, what_limits(trip, scu, money)));
@@ -615,7 +627,10 @@ pub fn fetch_all(
 pub fn best_anywhere(routes: &Routes, posts: &[(String, String)], scu: i64, money: f64, most: usize) -> Vec<Leg> {
     let mut result = Vec::new();
     for (ident, entry) in routes.starts.iter() {
-        for trip in &entry.trips {
+        if !routes.allows(ident) {
+            continue;
+        }
+        for trip in entry.trips.iter().filter(|trip| routes.allows(&trip.dest)) {
             let (amount, profit) = amount_and_profit(trip, scu, money);
             if amount <= 0 || profit <= 0.0 {
                 continue;
@@ -641,7 +656,8 @@ pub fn best_chains_anywhere(
     options: ChainOptions,
 ) -> Vec<(f64, String, Vec<Leg>)> {
     let mut result = Vec::new();
-    let idents: Vec<String> = routes.starts.iter().map(|(ident, _)| ident.to_string()).collect();
+    let idents: Vec<String> =
+        routes.starts.iter().map(|(ident, _)| ident.to_string()).filter(|ident| routes.allows(ident)).collect();
     for ident in idents {
         let inner = ChainOptions { most: 3, ..options };
         for (profit, way) in chain(routes, &ident, scu, money, inner, &mut |_, _| false) {
@@ -661,6 +677,54 @@ pub fn best_chains_anywhere(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Space stations only: the list says which terminals are on one (`id_space_station`), and neither a trip,
+    /// a chain nor the search over all starts touches another place. Cities (also Levski) and outposts are out;
+    /// Lagrange stations, gateways, orbital stations and GrimHEX are in, as UEX names a station for them.
+    #[test]
+    fn space_stations_only_keeps_trips_chains_and_starts_off_the_ground() {
+        let listed = crate::jsonio::loads(
+            r#"{"terminals": {"S": {"n": "Station", "r": 1}, "T": {"n": "Gateway", "r": 1},
+                              "C": {"n": "City", "r": 0}, "O": {"n": "Outpost", "r": 0}}}"#,
+        )
+        .unwrap();
+        let selling = Selling::from_value(&listed);
+        assert!(selling.knows_stations());
+        let stations = selling.station_terminals();
+        assert_eq!(stations, HashSet::from(["S".to_string(), "T".to_string()]));
+        let old = crate::jsonio::loads(r#"{"terminals": {"S": {"n": "Station"}}}"#).unwrap();
+        assert!(!Selling::from_value(&old).knows_stations(), "an older list does not say");
+
+        let trip = |dest: &str, sell: f64| Trip {
+            good: "Gold".into(),
+            dest: dest.into(),
+            buy: 10.0,
+            sell,
+            profit_scu: sell - 10.0,
+            stock: 100,
+            distance: 5.0,
+            ..Trip::default()
+        };
+        let mut routes = Routes::default();
+        routes.starts.set("S", Start { fetched: 0.0, trips: vec![trip("C", 900.0), trip("T", 50.0)] });
+        routes.starts.set("T", Start { fetched: 0.0, trips: vec![trip("O", 900.0), trip("S", 50.0)] });
+        routes.starts.set("C", Start { fetched: 0.0, trips: vec![trip("S", 900.0)] });
+        let options = ChainOptions { short: false, most: 8, stops: 2, round_trip: true };
+        let posts: Vec<(String, String)> = Vec::new();
+        assert_eq!(single_trips(&routes, "S", 10, 1000.0, 5)[0].trip.dest, "C", "all places without the switch");
+
+        routes.only = Some(stations);
+        let single = single_trips(&routes, "S", 10, 1000.0, 5);
+        assert_eq!(single.iter().map(|l| l.trip.dest.as_str()).collect::<Vec<_>>(), ["T"]);
+        assert!(trips_between(&routes, "S", "C", 10, 1000.0, 5).is_empty());
+        let anywhere = best_anywhere(&routes, &posts, 10, 1000.0, 20);
+        assert_eq!(anywhere.iter().map(|l| l.trip.dest.as_str()).collect::<Vec<_>>(), ["T", "S"]);
+        let chains = best_chains_anywhere(&mut routes, &posts, 10, 1000.0, options);
+        assert_eq!(chains.len(), 2, "round trips from the two stations only");
+        for (_, _, way) in chains {
+            assert!(way.iter().all(|leg| leg.trip.dest == "S" || leg.trip.dest == "T"));
+        }
+    }
 
     /// `VERSEKIT_NO_NET` of the environment given stops the fetching before anything is asked;
     /// without it the trips are asked for, whatever the shell of the check has.

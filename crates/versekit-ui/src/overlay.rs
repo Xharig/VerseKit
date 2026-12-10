@@ -138,6 +138,9 @@ pub struct View<'a> {
 pub struct TelemetryLines {
     /// The balance line, in the tab "Sonstiges".
     pub balance: Option<String>,
+    /// The balance of the account of the finance page ("according to the log"), under the live balance's place: stands
+    /// only while the telemetry gives no balance; `None` while the player entered none.
+    pub balance_log: Option<String>,
     /// The money of today under the balance, with its biggest changes for the hint; `None` while switched off or the
     /// day has no change.
     pub earned: Option<crate::earned_today::Earned>,
@@ -206,6 +209,8 @@ pub struct Dashboard {
     pub waiting: Option<String>,
     /// Each tile names its value in small writing over it; off: the symbol and the value alone.
     pub names: bool,
+    /// Each value in a row of its own with its name, instead of the small tiles with their rings.
+    pub rows: bool,
 }
 
 /// The id under which a frame keeps [`View::hints_outside`] for the buttons of the bar.
@@ -360,10 +365,6 @@ pub struct Output {
     pub hide_buttons: Vec<Rect>,
     /// The player took the hiding back (the button of the line that says a contract was hidden).
     pub unhide: bool,
-    /// The player hid the line "earned today" with its button.
-    pub hide_earned: bool,
-    /// That button in window points; `None` while the line is not drawn.
-    pub earned_button: Option<Rect>,
     /// That button in window points; `None` while the line is not drawn.
     pub unhide_button: Option<Rect>,
     /// The lines of the contract bar drawn this frame (header, lines, objectives).
@@ -834,22 +835,15 @@ fn row(ui: &mut Ui, scheme: &Scheme, entry: &Row, out: &mut Output) {
     }
 }
 
-/// The line "earned today": the sum in green (nought or more) or red, its biggest changes on hover, and at its right
-/// end the button that hides it.
+/// The line "earned today": the sum in green (nought or more) or red, its biggest changes on hover. It has no button:
+/// the settings alone switch it, so nobody takes it away by a stray click.
 fn earned_line(ui: &mut Ui, s: &Scheme, earned: &crate::earned_today::Earned, out: &mut Output) {
     let text = earned.line();
     let tint = if earned.net >= 0 { s.good } else { s.red };
     let hint = earned.hint();
-    let rect = line_with_button(ui, |ui| {
-        let label = ui.add(egui::Label::new(RichText::new(&text).small().color(color(tint))).sense(Sense::hover()).wrap());
-        hover_hint(ui, label, &hint, &mut out.hint);
-    });
+    let label = ui.add(egui::Label::new(RichText::new(&text).small().color(color(tint))).sense(Sense::hover()).wrap());
+    hover_hint(ui, label, &hint, &mut out.hint);
     out.drawn.push(text);
-    out.earned_button = Some(rect);
-    let meaning = t("ov_heute_verdient_aus");
-    if bar_button_named(ui, rect, "eye-off", s.sub, s.fg, &meaning, &meaning, "heute-verdient-aus", &mut out.hint).clicked() {
-        out.hide_earned = true;
-    }
 }
 
 /// A line of text with one button at the right edge: the text column has a fixed width, so the
@@ -1233,6 +1227,12 @@ fn parts_body(content: &mut Ui, view: &View, out: &mut Output) {
             content.add(egui::Label::new(RichText::new(balance).small().color(color(s.fg))).wrap());
             out.drawn.push(balance.to_string());
         }
+        let live = view.telemetry.is_some_and(|lines| lines.balance.is_some());
+        if let Some(logged) = view.telemetry.and_then(|lines| lines.balance_log.as_deref()).filter(|_| other && !live) {
+            let label = content.add(egui::Label::new(RichText::new(logged).small().color(color(s.fg))).sense(Sense::hover()).wrap());
+            hover_hint(content, label, &t("ov_kontostand_log_h"), &mut out.hint);
+            out.drawn.push(logged.to_string());
+        }
         if let Some(earned) = view.telemetry.and_then(|lines| lines.earned.as_ref()).filter(|_| other) {
             earned_line(content, s, earned, out);
         }
@@ -1422,37 +1422,61 @@ const TILE_TARGET: f32 = 72.0;
 const MINI_RING: f32 = 12.0;
 const MINI_SYMBOL: f32 = 11.0;
 
-/// The smallest size a name on a small tile is set in to stand whole.
-const NAME_LEAST: f32 = 7.0;
-
 /// The space a name keeps from the sides of its tile.
-const NAME_INSET: f32 = 3.0;
+const NAME_INSET: f32 = 2.0;
 
-/// The width `name` takes in `font` when it stands in at most two lines: in one line, or split at a space into two,
-/// whichever is narrower.
-fn name_width(ui: &Ui, name: &str, font: &egui::FontId) -> f32 {
-    let width = |text: &str| ui.painter().layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x;
-    name.char_indices()
-        .filter(|(_, c)| *c == ' ')
-        .map(|(at, _)| width(&name[..at]).max(width(&name[at + 1..])))
-        .fold(width(name), f32::min)
+/// The text key of the places where long words of the value names may be divided: words separated by spaces, each
+/// place marked with `|`.
+const NAME_BREAKS: &str = "tm_trennstellen";
+
+/// `name` as it stands on a tile `cell` wide in the small writing: a word wider than the tile is divided into lines,
+/// after a hyphen of its own or with one at a place of [`NAME_BREAKS`]; a word without a fitting place is divided
+/// at the last character that fits. The writing is never made smaller and nothing is cut off.
+fn name_on_tile(ui: &Ui, name: &str, cell: f32) -> String {
+    let font = TextStyle::Small.resolve(ui.style());
+    // One point less than the label has: its layout rounds the glyphs.
+    let room = cell - 2.0 * NAME_INSET - 1.0;
+    let fits = |text: &str| ui.painter().layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE).size().x <= room;
+    let places = t(NAME_BREAKS);
+    name.split(' ').map(|word| divided(word, &places, &fits)).collect::<Vec<_>>().join(" ")
 }
 
-/// The font `name` is set in on a tile `cell` wide: the small writing, made smaller in half points until the name
-/// stands whole in at most two lines, never below [`NAME_LEAST`].
-fn name_font(ui: &Ui, name: &str, cell: f32) -> egui::FontId {
-    let mut font = TextStyle::Small.resolve(ui.style());
-    // One point more: the layout of the label rounds its glyphs.
-    while font.size > NAME_LEAST && name_width(ui, name, &font).ceil() + 1.0 > cell - 2.0 * NAME_INSET {
-        font.size = (font.size - 0.5).max(NAME_LEAST);
+fn divided(word: &str, places: &str, fits: &impl Fn(&str) -> bool) -> String {
+    if fits(word) {
+        return word.to_string();
     }
-    font
+    // Where the word may be divided: (byte, whether a hyphen has to be added).
+    let mut at: Vec<(usize, bool)> = word.match_indices('-').map(|(i, _)| (i + 1, false)).collect();
+    for entry in places.split_whitespace() {
+        if entry.replace('|', "") == word {
+            let mut length = 0;
+            for part in entry.split('|') {
+                length += part.len();
+                at.push((length, true));
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    let mut start = 0;
+    while !fits(&word[start..]) {
+        let head = |&(i, hyphen): &(usize, bool)| format!("{}{}", &word[start..i], if hyphen { "-" } else { "" });
+        let best = at.iter().filter(|(i, _)| *i > start && *i < word.len()).filter(|place| fits(&head(place)));
+        let place = best.max_by_key(|(i, _)| *i).copied().or_else(|| {
+            let ends = word[start..].char_indices().skip(2).map(|(i, _)| (start + i, true));
+            ends.take_while(|place| fits(&head(place))).last()
+        });
+        let Some(place) = place else { break };
+        lines.push(head(&place));
+        start = place.0;
+    }
+    lines.push(word[start..].to_string());
+    lines.join("\n")
 }
 
-/// The lines `name` takes on a tile `cell` wide, as the label wraps it in its font.
+/// The lines `name` takes on a tile `cell` wide, as the label wraps it.
 fn name_lines(ui: &Ui, name: &str, cell: f32) -> usize {
-    let font = name_font(ui, name, cell);
-    let galley = ui.painter().layout(name.to_string(), font, Color32::WHITE, cell - 2.0 * NAME_INSET);
+    let font = TextStyle::Small.resolve(ui.style());
+    let galley = ui.painter().layout(name_on_tile(ui, name, cell), font, Color32::WHITE, cell - 2.0 * NAME_INSET);
     galley.rows.len().max(1)
 }
 
@@ -1461,17 +1485,37 @@ struct TileGrid {
     columns: usize,
     cell: f32,
     height: f32,
+    /// The room between the cells, across and down.
+    gap: Vec2,
     rows: usize,
+    /// What the rows that are taller than `height` add together (the board of lamps in the view with rows).
+    extra: f32,
 }
 
 const TILE_GAP: f32 = 4.0;
 
+/// The gaps between the cells of the view with rows, across and down.
+const ROW_GAP: Vec2 = vec2(6.0, 3.0);
+/// The least width of a cell of the view with rows; below two of them the view keeps one column.
+const ROW_CELL: f32 = 100.0;
+
+/// The height of a row in the view with rows; the board of lamps keeps the height of its tile.
+const VALUE_ROW: f32 = 22.0;
+
 impl TileGrid {
     /// The tiles of `dashboard` in `width`: as many columns as tiles of [`TILE_TARGET`] fit (of [`MINI_TILE`] without
     /// names), each exactly that wide and the rows from the left, never stretched across the window; a long name is
-    /// set smaller instead of widening the tiles ([`name_font`]). Each tile is as tall as the name that takes the most
+    /// divided into lines instead of widening the tiles ([`name_on_tile`]). Each tile is as tall as the name that takes the most
     /// lines needs.
     fn of(ui: &Ui, dashboard: &Dashboard, width: f32) -> TileGrid {
+        if dashboard.rows {
+            let columns = if width >= 2.0 * ROW_CELL + ROW_GAP.x { 2 } else { 1 };
+            let cell = (width - (columns - 1) as f32 * ROW_GAP.x) / columns as f32;
+            let lamps = dashboard.tiles.chunks(columns).filter(|row| row.iter().any(|tile| tile.lamps.is_some())).count();
+            let extra = lamps as f32 * (MINI_HEIGHT - VALUE_ROW);
+            let rows = dashboard.tiles.len().div_ceil(columns);
+            return TileGrid { columns, cell, height: VALUE_ROW, gap: ROW_GAP, rows, extra };
+        }
         let cell = if dashboard.names { TILE_TARGET } else { MINI_TILE }.min(width);
         let columns = (((width + TILE_GAP) / (cell + TILE_GAP)).floor() as usize).max(1);
         // A named tile is as many lines of small writing taller as its longest name takes.
@@ -1481,12 +1525,12 @@ impl TileGrid {
         } else {
             MINI_HEIGHT
         };
-        TileGrid { columns, cell, height, rows: dashboard.tiles.len().div_ceil(columns) }
+        TileGrid { columns, cell, height, gap: Vec2::splat(TILE_GAP), rows: dashboard.tiles.len().div_ceil(columns), extra: 0.0 }
     }
 
     /// The height of all rows with the gap under each.
     fn total(&self) -> f32 {
-        self.rows as f32 * (self.height + TILE_GAP)
+        self.rows as f32 * (self.height + self.gap.y) + self.extra
     }
 }
 
@@ -1544,15 +1588,68 @@ fn dashboard_tiles(ui: &mut Ui, s: &Scheme, dashboard: &Dashboard, kept: f32, ou
 /// The rows of tiles of `grid`, `width` wide; each row is laid out as a whole and its tiles placed in it, so the gaps
 /// and the right edge are exact.
 fn tile_rows(ui: &mut Ui, s: &Scheme, dashboard: &Dashboard, grid: &TileGrid, width: f32, out: &mut Output) {
+    ui.spacing_mut().item_spacing.y = 0.0;
     for (row, chunk) in dashboard.tiles.chunks(grid.columns).enumerate() {
-        let (line, _) = ui.allocate_exact_size(vec2(width, grid.height), Sense::hover());
+        let lamps = dashboard.rows && chunk.iter().any(|tile| tile.lamps.is_some());
+        let height = if lamps { MINI_HEIGHT } else { grid.height };
+        let (line, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         for (column, tile) in chunk.iter().enumerate() {
-            let left = line.left() + column as f32 * (grid.cell + TILE_GAP);
-            let rect = Rect::from_min_size(pos2(left, line.top()), vec2(grid.cell, grid.height));
-            mini_tile(ui, s, tile, rect, row * grid.columns + column, dashboard, out);
+            let left = line.left() + column as f32 * (grid.cell + grid.gap.x);
+            let rect = Rect::from_min_size(pos2(left, line.top()), vec2(grid.cell, height));
+            let place = row * grid.columns + column;
+            if dashboard.rows {
+                value_row(ui, s, tile, rect, place, dashboard, out);
+            } else {
+                mini_tile(ui, s, tile, rect, place, dashboard, out);
+            }
         }
-        ui.add_space(TILE_GAP);
+        ui.add_space(grid.gap.y);
     }
+}
+
+/// One value as a compact row: the symbol in the accent colour, the name (cut where it does not fit, whole on
+/// hover) and the value at the right; the board of lamps fills its row. While the board waits for the telemetry
+/// the symbol and the value are dimmed.
+fn value_row(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize, board: &Dashboard, out: &mut Output) {
+    let dim = board.waiting.is_some();
+    let response = ui.interact(rect, ui.make_persistent_id(("overlay-zeile-wert", place)), Sense::hover());
+    out.tile_rects.push(rect);
+    let radius = crate::control_radius(s);
+    ui.painter().rect(rect, radius, color(s.surface), Stroke::new(1.0, color(s.line)), StrokeKind::Inside);
+    let inner = rect.shrink2(vec2(6.0, 2.0));
+    if let Some(lamps) = tile.lamps {
+        let time = ui.input(|i| i.time);
+        crate::telemetry_board::lamp_board(ui, s, inner, lamps, time, false);
+    } else {
+        let tint = if dim { s.sub } else { s.accent };
+        let symbol_rect = Rect::from_center_size(pos2(inner.left() + MINI_SYMBOL / 2.0, inner.center().y), Vec2::splat(MINI_SYMBOL));
+        if let Some(symbol) = crate::icons::image(tile.icon, tint, MINI_SYMBOL) {
+            symbol.paint_at(ui, symbol_rect);
+        }
+        let font = TextStyle::Small.resolve(ui.style());
+        let ink = color(if dim { s.sub } else { s.fg });
+        let value = ui.painter().text(pos2(inner.right(), inner.center().y), egui::Align2::RIGHT_CENTER, &tile.value, font, ink);
+        let line = ui.text_style_height(&TextStyle::Small);
+        let name_rect = Rect::from_min_max(
+            pos2(symbol_rect.right() + 4.0, inner.center().y - line / 2.0),
+            pos2((value.left() - 6.0).max(symbol_rect.right() + 6.0), inner.center().y + line / 2.0),
+        );
+        // Placed without moving the cursor of the rows.
+        ui.place(
+            Rect::from_min_size(name_rect.min, name_rect.size()),
+            |ui: &mut Ui| {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(&tile.name).small().color(color(s.sub))).truncate())
+                })
+                .inner
+            },
+        );
+    }
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{} {}", tile.name, tile.value)));
+    out.drawn.push(tile.name.clone());
+    out.drawn.push(tile.value.clone());
+    let meaning = format!("{}: {}", tile.name, tile.value);
+    hover_hint(ui, response, &meaning, &mut out.hint);
 }
 
 /// One small tile in `rect`: the symbol in its ring, its name small under it where the board names its tiles, the
@@ -1595,13 +1692,13 @@ fn mini_tile(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize,
     }
     if named {
         // Whole, wrapped into as many lines as it takes: the tile is wide and tall enough for it ([`TileGrid::of`]).
-        let font = name_font(ui, &tile.name, rect.width());
+        let shown = name_on_tile(ui, &tile.name, rect.width());
         let name_rect = Rect::from_min_max(
             pos2(value_rect.left(), name_top),
             pos2(value_rect.right(), name_top + name_rows * line),
         );
         // Centred, not justified: a justified layout spreads the letters of a wrapped first line over the width.
-        let name = egui::Label::new(RichText::new(&tile.name).font(font).color(color(s.sub))).wrap();
+        let name = egui::Label::new(RichText::new(shown).small().color(color(s.sub))).wrap();
         ui.new_child(egui::UiBuilder::new().max_rect(name_rect).layout(Layout::top_down(Align::Center))).add(name);
         out.drawn.push(tile.name.clone());
     }
@@ -1611,9 +1708,9 @@ fn mini_tile(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize,
     hover_hint(ui, response, &meaning, &mut out.hint);
 }
 
-/// A part of the overlay in a window of its own: a head with its name (dragging it moves the window) and the way
-/// back into the tabs, the content of the part, and the grip at the lower right. The compass has no head: the band
-/// fills the window, dragging it moves the window, and the way back shows while the pointer is over it.
+/// A part of the overlay in a window of its own, without a head: the content of the part fills the window, dragging
+/// an empty spot moves the window, the way back into the tabs shows while the pointer is over the window, the grip
+/// stands at the lower right. The compass fills the window with its band.
 pub fn show_alone(ui: &mut Ui, view: &View, pane: Pane) -> Output {
     let mut out = Output::default();
     ui.ctx().data_mut(|d| d.insert_temp(hints_outside_id(), false));
@@ -1626,37 +1723,38 @@ pub fn show_alone(ui: &mut Ui, view: &View, pane: Pane) -> Output {
         compass_alone(ui, view, rect, &mut out);
         return out;
     }
-    let head = Rect::from_min_size(rect.min, vec2(rect.width(), BAR_HEIGHT));
-    ui.painter().rect_filled(head.shrink(1.0), bar_corners(radius, Shown::Open, BarSide::Top), with_alpha(s.bar, view.opacity));
-    let grab = ui.interact(head, ui.make_persistent_id(("overlay-teil-kopf", pane.saved())), Sense::drag());
+    // The ground comes first: everything of the content lies above it and keeps its own clicks.
+    let grab = ui.interact(rect, ui.make_persistent_id(("overlay-teil-grund", pane.saved())), Sense::drag());
     if grab.drag_started() {
         out.drag = Some(Drag::Move);
         out.head_drag = true;
     }
     let grab = grab.on_hover_cursor(CursorIcon::Grab);
-    let title = t(pane.text_key());
-    ui.painter().text(
-        pos2(head.left() + PAD, head.center().y),
-        egui::Align2::LEFT_CENTER,
-        &title,
-        TextStyle::Body.resolve(ui.style()),
-        color(s.accent),
-    );
-    let fenster_hint = t("ov_reiter_fenster_h");
-    hover_hint(ui, grab, &fenster_hint, &mut out.hint);
-    let back_rect = Rect::from_center_size(pos2(head.right() - PAD - BAR_BUTTON / 2.0, head.center().y), Vec2::splat(BAR_BUTTON));
-    let meaning = t("ov_reiter_zurueck");
-    if bar_button(ui, back_rect, "undo-2", s.sub, s.accent, &meaning, ("overlay-teil-zurueck", pane.saved()), &mut out.hint).clicked() {
-        out.put_back = true;
-    }
-    let body = Rect::from_min_max(pos2(rect.min.x, head.max.y), rect.max).shrink2(vec2(PAD, 4.0));
+    hover_hint(ui, grab, &t("ov_reiter_fenster_h"), &mut out.hint);
+    let body = rect.shrink2(vec2(PAD, 4.0));
     let alone = View { parts: Parts::only(pane), tabs: None, tab: pane, anchored: (false, false), ..*view };
     let mut content = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
     parts_body(&mut content, &alone, &mut out);
+    way_back(ui, view, rect, pane, &mut out);
     let grip = grip_rect(rect, BarSide::Top, (false, false));
     out.grip = Some(grip);
     grip_and_marks(ui, &alone, rect, grip, &mut out);
     out
+}
+
+/// The way back into the tabs at the upper right of a part alone, there while the pointer is over the window.
+fn way_back(ui: &mut Ui, view: &View, rect: Rect, pane: Pane, out: &mut Output) {
+    if !ui.rect_contains_pointer(rect) {
+        return;
+    }
+    let s = view.scheme;
+    let back_rect = Rect::from_min_size(pos2(rect.right() - BAR_BUTTON - 2.0, rect.top() + 2.0), Vec2::splat(BAR_BUTTON));
+    // On its own ground, so the symbol reads over whatever stands there.
+    ui.painter().rect_filled(back_rect, crate::control_radius(s), color(s.bar));
+    let meaning = t("ov_reiter_zurueck");
+    if bar_button(ui, back_rect, "undo-2", s.sub, s.accent, &meaning, ("overlay-teil-zurueck", pane.saved()), &mut out.hint).clicked() {
+        out.put_back = true;
+    }
 }
 
 /// The compass in a window of its own, without a head: the band in the whole window (dragging it moves the window),
@@ -1675,15 +1773,7 @@ fn compass_alone(ui: &mut Ui, view: &View, rect: Rect, out: &mut Output) {
         let band = band.on_hover_cursor(CursorIcon::Grab);
         hover_hint(ui, band, &t("ov_reiter_fenster_h"), &mut out.hint);
     }
-    if ui.rect_contains_pointer(rect) {
-        let back_rect = Rect::from_min_size(pos2(rect.right() - BAR_BUTTON - 2.0, rect.top() + 2.0), Vec2::splat(BAR_BUTTON));
-        let meaning = t("ov_reiter_zurueck");
-        if bar_button(ui, back_rect, "undo-2", s.sub, s.accent, &meaning, ("overlay-teil-zurueck", Pane::Compass.saved()), &mut out.hint)
-            .clicked()
-        {
-            out.put_back = true;
-        }
-    }
+    way_back(ui, view, rect, Pane::Compass, out);
     let alone = View { parts: Parts::only(Pane::Compass), tabs: None, tab: Pane::Compass, anchored: (false, false), ..*view };
     let grip = grip_rect(rect, BarSide::Top, (false, false));
     out.grip = Some(grip);
@@ -1837,6 +1927,7 @@ mod tests {
             ],
             waiting: None,
             names: false,
+            rows: false,
         }
     }
 
@@ -2001,6 +2092,7 @@ mod tests {
                     tiles: tiles.clone(),
                     waiting: None,
                     names,
+                    rows: false,
                 };
                 for width in [220.0, 260.0, 300.0, 360.0, 440.0, 520.0, 700.0] {
                     for (tabbed, compass) in [(false, None), (true, None), (true, Some(332.1))] {
@@ -2067,7 +2159,7 @@ mod tests {
     }
 
     /// A narrow overlay with the names on stands at least three small tiles in a row: a long one-word name such as
-    /// "Körpertemperatur" is set smaller instead of widening every tile to two in a row.
+    /// "Körpertemperatur" is divided into lines instead of widening every tile to two in a row.
     #[test]
     fn a_narrow_overlay_shows_three_small_named_tiles_in_a_row() {
         let _language = crate::language_lock();
@@ -2080,7 +2172,7 @@ mod tests {
                 .iter()
                 .map(|key| DashTile { icon: "gauge", name: t(&format!("tm_w_{key}")), value: "36,5 °C".into(), gauge: None, lamps: None })
                 .collect();
-            let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: true };
+            let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: true, rows: false };
             let mut shown = view(scheme, &rows, &status, Shown::Open);
             shown.parts = Parts::only(Pane::Dashboard);
             shown.dashboard = Some(&board);
@@ -2094,6 +2186,52 @@ mod tests {
         }
     }
 
+    /// The view with rows stands compact rows in two columns, each with the name and the value written out, in the
+    /// overlay and in the window of its own; a narrow window keeps one column. The view with rings has no names.
+    #[test]
+    fn the_view_with_rows_names_every_value_in_two_columns() {
+        let _language = crate::language_lock();
+        language::set_thread_language(language::Choice::De);
+        let scheme = theme::by_id("original").expect("scheme");
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        let mut board = dashboard();
+        board.rows = true;
+        let size = vec2(264.0, 400.0);
+        let mut shown = view(scheme, &rows, &status, Shown::Open);
+        shown.parts = Parts::only(Pane::Dashboard);
+        shown.dashboard = Some(&board);
+        let (inside, _) = frame(&shown, size, None);
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        crate::apply(&ctx, scheme);
+        let mut alone = Output::default();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| alone = show_alone(ui, &shown, Pane::Dashboard));
+        output.textures_delta.clear();
+        for (what, out) in [("overlay", &inside), ("alone", &alone)] {
+            assert_eq!(out.tile_rects.len(), 2, "{what}");
+            assert_eq!(out.tile_rects[0].top(), out.tile_rects[1].top(), "{what}: {:?}", out.tile_rects);
+            assert_eq!(out.tile_rects[1].left() - out.tile_rects[0].right(), 6.0, "{what}: {:?}", out.tile_rects);
+            assert!(out.tile_rects[0].width() > 100.0, "{what}: {:?}", out.tile_rects);
+            assert!(out.tile_rects[0].height() < 30.0, "{what}: {:?}", out.tile_rects);
+            for text in ["Gesundheit", "97 %", "Kontostand", "1,3M"] {
+                assert!(out.drawn.iter().any(|d| d == text), "{what}: {text} in {:?}", out.drawn);
+            }
+        }
+        let mut shown = view(scheme, &rows, &status, Shown::Open);
+        shown.parts = Parts::only(Pane::Dashboard);
+        shown.dashboard = Some(&board);
+        let (narrow, _) = frame(&shown, vec2(170.0, 400.0), None);
+        assert_eq!(narrow.tile_rects[1].top() - narrow.tile_rects[0].bottom(), 3.0, "{:?}", narrow.tile_rects);
+        board.rows = false;
+        let mut shown = view(scheme, &rows, &status, Shown::Open);
+        shown.parts = Parts::only(Pane::Dashboard);
+        shown.dashboard = Some(&board);
+        let (rings, _) = frame(&shown, size, None);
+        assert_eq!(rings.tile_rects[0].top(), rings.tile_rects[1].top(), "{:?}", rings.tile_rects);
+        assert!(!rings.drawn.iter().any(|d| d == "Gesundheit"), "rings without names");
+    }
+
     /// An overlay about 230 points wide, the width that suits it best, stands four small tiles without names in a row.
     #[test]
     fn a_slim_overlay_shows_four_small_tiles_in_a_row() {
@@ -2105,7 +2243,7 @@ mod tests {
             .iter()
             .map(|value| DashTile { icon: "gauge", name: "x".into(), value: (*value).into(), gauge: None, lamps: None })
             .collect();
-        let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: false };
+        let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: false, rows: false };
         let mut shown = view(scheme, &rows, &status, Shown::Open);
         shown.parts = Parts::only(Pane::Dashboard);
         shown.dashboard = Some(&board);
@@ -2128,7 +2266,7 @@ mod tests {
             .map(|key| DashTile { icon: "gauge", name: t(&format!("tm_w_{key}")), value: "–".into(), gauge: None, lamps: None })
             .collect();
         let waiting = t("tm_status_wartet");
-        let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: Some(waiting.clone()), names: false };
+        let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: Some(waiting.clone()), names: false, rows: false };
         let mut shown = view(scheme, &rows, &status, Shown::Open);
         shown.parts = Parts::only(Pane::Dashboard);
         shown.dashboard = Some(&board);
@@ -2136,6 +2274,65 @@ mod tests {
         assert!(out.drawn.contains(&waiting), "the line says it waits: {:?}", out.drawn);
         assert_eq!(out.tile_rects.len(), 3, "the tiles stay while it waits");
         assert!(out.drawn.iter().filter(|text| *text == "–").count() == 3, "each tile shows a dash: {:?}", out.drawn);
+    }
+
+    /// A text without its hyphens and line breaks: a divided name reads like the name.
+    fn letters(text: &str) -> String {
+        text.chars().filter(|c| !matches!(c, '-' | '\n')).collect()
+    }
+
+    /// A long one-word name is divided with a hyphen at a place of the language file, in the small writing; so is
+    /// every other name of the catalogue that does not fit, never at a place chosen by the width alone.
+    #[test]
+    fn a_long_name_is_divided_at_the_places_of_the_language() {
+        let _language = crate::language_lock();
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        crate::apply(&ctx, theme::by_id("original").expect("scheme"));
+        for choice in [language::Choice::De, language::Choice::En] {
+            language::set_thread_language(choice);
+            let mut wrong = Vec::new();
+            for _ in 0..2 {
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    wrong.clear();
+                    let places = t(NAME_BREAKS);
+                    for entry in versekit_core::telemetry::catalog::CATALOG {
+                        let name = entry.name();
+                        let shown = name_on_tile(ui, &name, TILE_TARGET);
+                        // Every added hyphen sits at a listed place.
+                        for (word, drawn) in name.split(' ').zip(shown.split(' ')) {
+                            let listed = places.split_whitespace().find(|p| p.replace('|', "") == word);
+                            let mut left = word;
+                            for line in drawn.split('\n') {
+                                if let Some(rest) = left.strip_prefix(line) {
+                                    left = rest;
+                                    continue;
+                                }
+                                let head = line.trim_end_matches('-');
+                                left = left.strip_prefix(head).unwrap_or(left);
+                                let done = &word[..word.len() - left.len()];
+                                let mut parts = String::new();
+                                let at_place = listed.is_some_and(|p| {
+                                    p.split('|').any(|part| {
+                                        parts.push_str(part);
+                                        parts == done
+                                    })
+                                });
+                                if !at_place {
+                                    wrong.push(format!("{word} -> {drawn:?}"));
+                                }
+                            }
+                        }
+                    }
+                    if language::current() == language::Lang::De {
+                        assert_eq!(name_on_tile(ui, "Körpertemperatur", TILE_TARGET), "Körper-\ntemperatur");
+                        assert_eq!(name_on_tile(ui, "Außentemperatur", TILE_TARGET), "Außen-\ntemperatur");
+                    }
+                });
+                output.textures_delta.clear();
+            }
+            assert!(wrong.is_empty(), "{choice:?}: divided without a listed place: {wrong:#?}");
+        }
     }
 
     /// With the names on, every name of the catalogue stands whole on its tile, in both languages and at every width
@@ -2158,7 +2355,7 @@ mod tests {
                     .iter()
                     .map(|entry| DashTile { icon: "gauge", name: entry.name(), value: "36,5 °C".into(), gauge: None, lamps: None })
                     .collect();
-                let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: true };
+                let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: true, rows: false };
                 for width in [220.0, 260.0, 300.0, 360.0, 440.0, 700.0] {
                     let mut shown = view(scheme, &rows, &status, Shown::Open);
                     shown.dashboard = Some(&board);
@@ -2177,11 +2374,20 @@ mod tests {
                     for tile in &board.tiles {
                         let what = format!("{choice:?} {width}: {:?}", tile.name);
                         let painted = shapes.iter().find_map(|clipped| match &clipped.shape {
-                            egui::Shape::Text(text) if text.galley.text() == tile.name => Some((text, clipped.clip_rect)),
+                            egui::Shape::Text(text) if letters(text.galley.text()) == letters(&tile.name) => Some((text, clipped.clip_rect)),
                             _ => None,
                         });
                         let (text, clip) = painted.unwrap_or_else(|| panic!("{what} not painted"));
                         assert!(!text.galley.elided, "{what} is cut short");
+                        let small = egui::TextStyle::Small.resolve(&ctx.style_of(ctx.theme())).size;
+                        let sizes: Vec<f32> = text.galley.job.sections.iter().map(|s| s.format.font_id.size).collect();
+                        assert!(sizes.iter().all(|size| *size == small), "{what} is set smaller: {sizes:?}");
+                        // A word goes on in the next line only behind a hyphen.
+                        let lines: Vec<String> = text.galley.rows.iter().map(|row| row.text()).collect();
+                        for pair in lines.windows(2) {
+                            let whole = tile.name.split([' ', '-']).any(|word| pair[0].trim_end().ends_with(word));
+                            assert!(pair[0].ends_with([' ', '-']) || whole, "{what} is broken inside a word: {lines:?}");
+                        }
                         assert!(!text.galley.job.justify, "{what} has its letters spread over the width");
                         let rect = text.galley.rect.translate(text.pos.to_vec2());
                         assert!(clip.contains_rect(rect), "{what} at {rect:?} is clipped by {clip:?}");
@@ -2210,7 +2416,7 @@ mod tests {
                 .iter()
                 .map(|entry| DashTile { icon: "gauge", name: entry.name(), value: "86 %".into(), gauge: None, lamps: None })
                 .collect();
-            let board = Dashboard { presets: vec![(0, t("tm_preset_generell")), (1, t("tm_preset_flug"))], chosen: 0, tiles, waiting: None, names: true };
+            let board = Dashboard { presets: vec![(0, t("tm_preset_generell")), (1, t("tm_preset_flug"))], chosen: 0, tiles, waiting: None, names: true, rows: false };
             for (width, height) in [(260.0, 260.0), (440.0, 220.0)] {
                 let what = format!("{choice:?} {width}x{height}");
                 let ctx = egui::Context::default();
@@ -2282,7 +2488,7 @@ mod tests {
             .into_iter()
             .map(|at| DashTile { icon: "weight", name: t("tm_w_schwerkraft"), value: "1,00".into(), gauge: Some(Gauge::Range { at, scale }), lamps: None })
             .collect();
-        let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: true };
+        let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: true, rows: false };
         let mut shown = view(scheme, &rows, &status, Shown::Open);
         shown.dashboard = Some(&board);
         shown.parts = Parts::only(Pane::Dashboard);
@@ -2332,10 +2538,10 @@ mod tests {
         assert!(out.drawn.contains(&t("ov_dash_leer")));
     }
 
-    /// A part in a window of its own has its name in the head, a button that puts it back, the grip, and only its
-    /// own content.
+    /// A part pulled out has no head: only its content and the grip, no name and no button while the pointer is
+    /// elsewhere. Dragging an empty spot moves the window; the way back shows under the pointer and puts the part back.
     #[test]
-    fn a_part_alone_shows_its_name_its_way_back_and_only_its_content() {
+    fn a_part_alone_has_no_head_moves_by_its_ground_and_shows_its_way_back_under_the_pointer() {
         let _language = crate::language_lock();
         language::set_thread_language(language::Choice::De);
         let scheme = theme::by_id("original").expect("scheme");
@@ -2343,39 +2549,57 @@ mod tests {
         let board = dashboard();
         let mut shown = view(scheme, &rows, &status, Shown::Open);
         shown.dashboard = Some(&board);
-        let ctx = egui::Context::default();
-        crate::install(&ctx);
-        crate::apply(&ctx, scheme);
         let size = vec2(360.0, 260.0);
-        let run = |events: Vec<egui::Event>| {
-            let mut out = Output::default();
-            let mut painted = Vec::new();
-            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
-            let mut output = ctx.run_ui(input, |ui| out = show_alone(ui, &shown, Pane::Dashboard));
-            output.textures_delta.clear();
-            for c in &output.shapes {
-                if let egui::Shape::Text(text) = &c.shape {
-                    painted.push(text.galley.text().to_string());
+        let back = pos2(size.x - 2.0 - BAR_BUTTON / 2.0, 2.0 + BAR_BUTTON / 2.0);
+        for pane in [Pane::Blueprints, Pane::Contracts, Pane::Dashboard, Pane::Logs, Pane::Other] {
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            crate::apply(&ctx, scheme);
+            let run = |events: Vec<egui::Event>| {
+                let mut out = Output::default();
+                let mut painted = Vec::new();
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| out = show_alone(ui, &shown, pane));
+                output.textures_delta.clear();
+                for c in &output.shapes {
+                    if let egui::Shape::Text(text) = &c.shape {
+                        painted.push(text.galley.text().to_string());
+                    }
                 }
+                (out, painted)
+            };
+            let button = |at: Pos2, pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            run(Vec::new());
+            let (out, painted) = run(Vec::new());
+            assert!(!painted.contains(&t(pane.text_key())), "{pane:?}: {painted:?}");
+            assert!(out.grip.is_some(), "{pane:?}");
+            if pane == Pane::Dashboard {
+                assert!(out.drawn.iter().any(|d| d == "97 %"));
+                assert!(!out.drawn.iter().any(|d| d == "Ultra-Fine Kühler"), "only the dashboard");
+                assert!(out.tile_rects[0].top() < 40.0, "the presets and the tiles start at the top: {:?}", out.tile_rects);
             }
-            (out, painted)
-        };
-        let (out, painted) = run(Vec::new());
-        assert!(painted.contains(&t("ov_reiter_dashboard")), "{painted:?}");
-        assert!(out.drawn.iter().any(|d| d == "97 %"));
-        assert!(!out.drawn.iter().any(|d| d == "Ultra-Fine Kühler"), "only the dashboard");
-        assert!(out.grip.is_some());
-        let back = pos2(size.x - PAD - BAR_BUTTON / 2.0, BAR_HEIGHT / 2.0);
-        let press = |pressed| egui::Event::PointerButton {
-            pos: back,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::default(),
-        };
-        run(vec![egui::Event::PointerMoved(back)]);
-        run(vec![press(true)]);
-        let (out, _) = run(vec![press(false)]);
-        assert!(out.put_back, "the button puts the part back");
+            // Without the pointer over the window there is no button where the way back would be.
+            run(vec![button(back, true), egui::Event::PointerGone]);
+            let (out, _) = run(vec![button(back, false), egui::Event::PointerGone]);
+            assert!(!out.put_back, "{pane:?}");
+            // Dragging an empty spot low in the window moves it.
+            let ground = pos2(size.x / 2.0, size.y - 40.0);
+            run(vec![egui::Event::PointerMoved(ground)]);
+            // A widget that only drags starts its drag with the press.
+            let (pressed, _) = run(vec![button(ground, true)]);
+            let (moved, _) = run(vec![egui::Event::PointerMoved(ground + vec2(30.0, -10.0))]);
+            assert_eq!(pressed.drag.or(moved.drag), Some(Drag::Move), "{pane:?}");
+            run(vec![button(ground + vec2(30.0, -10.0), false)]);
+            run(vec![egui::Event::PointerMoved(back)]);
+            run(vec![button(back, true)]);
+            let (out, _) = run(vec![button(back, false)]);
+            assert!(out.put_back, "{pane:?}: the button puts the part back");
+        }
     }
 
     /// The parts of a frame: one bit each, the classic ones all but the dashboard (and the compass, which is no part
@@ -2455,6 +2679,7 @@ mod tests {
                 Alarm { icon: "heart-pulse", text: "Gesundheit niedrig: 24 %".into(), severe: true },
             ],
             earned: None,
+            balance_log: None,
         };
         let mut shown = view(scheme, &rows, &status, Shown::Open);
         let (_, painted) = frame(&shown, vec2(440.0, 400.0), None);
@@ -2480,10 +2705,60 @@ mod tests {
         assert!(painted.contains(&"Kontostand: 1.250.000 aUEC".to_string()), "{painted:?}");
     }
 
-    /// The line "earned today" stands under the balance in the tab "Sonstiges", in green or red by its sign, and its
-    /// button reports that the player hides it.
+    /// The balance "according to the log" stands in the tab "Sonstiges" only while the telemetry gives no balance.
     #[test]
-    fn the_line_earned_today_stands_in_other_and_its_button_hides_it() {
+    fn the_balance_according_to_the_log_stands_only_while_the_telemetry_gives_no_balance() {
+        let scheme = theme::by_id("original").expect("scheme");
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        let logged = "Kontostand laut Log: 5 aUEC".to_string();
+        let only_log = TelemetryLines { balance_log: Some(logged.clone()), ..TelemetryLines::default() };
+        let with_live = TelemetryLines { balance: Some("Kontostand: 9 aUEC".into()), ..only_log.clone() };
+        let mut v = view(scheme, &rows, &status, Shown::Open);
+        v.telemetry = Some(&only_log);
+        let (out, painted) = frame(&v, vec2(440.0, 400.0), None);
+        assert!(painted.contains(&logged) && out.drawn.contains(&logged), "{painted:?}");
+        v.telemetry = Some(&with_live);
+        let (_, painted) = frame(&v, vec2(440.0, 400.0), None);
+        assert!(painted.contains(&"Kontostand: 9 aUEC".to_string()) && !painted.contains(&logged), "{painted:?}");
+    }
+
+    /// The line "earned today" carries no button: with it the overlay has not one button more than without it. It is
+    /// switched in the settings alone.
+    #[test]
+    fn the_line_earned_today_has_no_button() {
+        let scheme = theme::by_id("original").expect("scheme");
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        let earned = crate::earned_today::Earned { net: 245_000, posts: Vec::new() };
+        let lines = TelemetryLines { earned: Some(earned), ..TelemetryLines::default() };
+        let without = TelemetryLines { balance: Some("Kontostand: 9 aUEC".into()), ..TelemetryLines::default() };
+        let with = TelemetryLines { balance: without.balance.clone(), ..lines };
+        let buttons = |telemetry: &TelemetryLines| {
+            let mut v = view(scheme, &rows, &status, Shown::Open);
+            v.telemetry = Some(telemetry);
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            ctx.enable_accesskit();
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(440.0, 400.0)));
+            let mut count = 0;
+            for _ in 0..2 {
+                let input = egui::RawInput { screen_rect, ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| {
+                    show(ui, &v);
+                });
+                output.textures_delta.clear();
+                if let Some(tree) = output.platform_output.accesskit_update {
+                    count = tree.nodes.iter().filter(|(_, node)| node.role() == egui::accesskit::Role::Button).count();
+                }
+            }
+            count
+        };
+        assert!(buttons(&without) > 0, "the overlay's own buttons are counted");
+        assert_eq!(buttons(&with), buttons(&without), "no button at the line");
+    }
+
+    /// The line "earned today" stands under the balance in the tab "Sonstiges", in green or red by its sign.
+    #[test]
+    fn the_line_earned_today_stands_in_other() {
         let scheme = theme::by_id("original").expect("scheme");
         let (rows, status) = (rows(), Message::Plain("Status".into()));
         let earned = crate::earned_today::Earned { net: 245_000, posts: vec![("Verkauf".into(), 260_000)] };
@@ -2491,36 +2766,15 @@ mod tests {
         let mut v = view(scheme, &rows, &status, Shown::Open);
         let size = vec2(440.0, 400.0);
         let (none, _) = frame(&v, size, None);
-        assert!(none.earned_button.is_none(), "no telemetry: no line");
+        assert!(!none.drawn.contains(&earned.line()), "no telemetry: no line");
         v.telemetry = Some(&lines);
         let (out, painted) = frame(&v, size, None);
         assert!(painted.contains(&earned.line()) && out.drawn.contains(&earned.line()), "{painted:?}");
-        let button = out.earned_button.expect("the button of the line");
         // On another tab the line goes with the balance.
         let tabs = [Pane::Blueprints, Pane::Other];
         v.tabs = Some(&tabs);
         v.parts = Parts::only(Pane::Blueprints);
-        assert!(frame(&v, size, None).0.earned_button.is_none());
-        v.tabs = None;
-        v.parts = Parts::CLASSIC;
-        let ctx = egui::Context::default();
-        crate::install(&ctx);
-        let mut hidden = false;
-        let target = button.center();
-        let press = |pressed| egui::Event::PointerButton {
-            pos: target,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
-        let steps = [vec![], vec![egui::Event::PointerMoved(target)], vec![press(true)], vec![press(false)], vec![]];
-        for events in steps {
-            let input =
-                egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
-            let mut output = ctx.run_ui(input, |ui| hidden |= show(ui, &v).hide_earned);
-            output.textures_delta.clear();
-        }
-        assert!(hidden, "the click on the button hides the line");
+        assert!(!frame(&v, size, None).0.drawn.contains(&earned.line()));
     }
 
     #[test]

@@ -215,13 +215,29 @@ impl GameWatch {
     }
 }
 
-/// Writes a backup of `trigger` under the mark that holds an update back; a failure goes into the error log.
+/// Writes a backup of `trigger` under the mark that holds an update back; a failure goes into the error log and is
+/// kept for the window ([`take_failure`]).
 fn attempt(paths: &Paths, version: &str, trigger: Trigger) {
     let _mark = backup::RunningMark::begin(paths, updater::now());
     match write(paths, version, trigger) {
         Ok(_) | Err(WriteError::Empty) => {}
-        Err(WriteError::Failed(why)) => errors::note("backup_auto", &why),
+        Err(WriteError::Failed(why)) => {
+            errors::note("backup_auto", &why);
+            remember_failure(why);
+        }
     }
+}
+
+/// The reason of the last backup written by itself that failed, until the window has said it.
+static FAILURE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn remember_failure(why: String) {
+    *FAILURE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(why);
+}
+
+/// The reason of a backup written by itself that failed since the last call, once.
+pub fn take_failure() -> Option<String> {
+    FAILURE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
 }
 
 /// Starts the thread of the backups written by themselves: the one of the start where it is due, then the watch for

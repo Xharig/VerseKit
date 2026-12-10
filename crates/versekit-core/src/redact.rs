@@ -50,6 +50,9 @@ const GENERIC_PARENTS: [&str; 6] = ["users", "benutzer", "home", "onedrive", "da
 // Python's `\s` also covers `\x1c` to `\x1f`.
 const WEBHOOK: &str = r"(?i)https://[\w.-]*discord(?:app)?\.com/api/webhooks/[^\s\x1C-\x1F]+";
 const AUTH_HEADER: &str = r"(?i)((?:Authorization|DPoP|DPoP-Nonce|Idempotency-Key)[\s\x1C-\x1F]*[:=][\s\x1C-\x1F]*)(?:(?:DPoP|Bearer)[\s\x1C-\x1F]+)?[^\s\x1C-\x1F,;]+";
+/// The passphrase of the game telemetry, as the `user.cfg`, the profile or a log line of the game may name it:
+/// everything behind the name goes.
+const TELEMETRY_KEY: &str = r"(?i)(telemetry\.?passphrase)[^\r\n]*[^\s]";
 const JWT: &str = r"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*";
 const FORM_SECRET: &str = r"(\b(?:refresh_token|access_token|device_code|client_secret)=)[^&\s\x1C-\x1F]+";
 const CREDENTIAL: &str = r"(?i)([?&](?:token|key|api[_-]?key|apikey|secret|auth|password|passwd|pw|access[_-]?token|signature|sig|refresh[_-]?token|device[_-]?code|handoff)=)[^&\s\x1C-\x1F]+";
@@ -76,6 +79,7 @@ struct Patterns {
     webhook: Regex,
     auth_header: Regex,
     jwt: Regex,
+    telemetry_key: Regex,
     form_secret: Regex,
     credential: Regex,
     player_number: Regex,
@@ -95,6 +99,7 @@ fn patterns() -> Option<&'static Patterns> {
                 webhook: Regex::new(WEBHOOK).ok()?,
                 auth_header: Regex::new(AUTH_HEADER).ok()?,
                 jwt: Regex::new(JWT).ok()?,
+                telemetry_key: Regex::new(TELEMETRY_KEY).ok()?,
                 form_secret: Regex::new(FORM_SECRET).ok()?,
                 credential: Regex::new(CREDENTIAL).ok()?,
                 player_number: Regex::new(PLAYER_NUMBER).ok()?,
@@ -385,9 +390,14 @@ impl Redactor {
         if let Some(token) = crate::uex_token::secret_for_redaction() {
             text = text.replace(&token, "<geheim>");
         }
+        // The passphrase of the game telemetry, pasted or read, wherever it stands.
+        for passphrase in crate::telemetry::passphrase::secrets_for_redaction() {
+            text = text.replace(&passphrase, "<geheim>");
+        }
         let p = patterns()?;
         let text = p.webhook.replace_all(&text, NoExpand("<meldeadresse>"));
         let text = p.auth_header.replace_all(&text, "${1}<geheim>");
+        let text = p.telemetry_key.replace_all(&text, "${1} <geheim>");
         let text = p.jwt.replace_all(&text, NoExpand("<geheim>"));
         let text = p.form_secret.replace_all(&text, "${1}<geheim>");
         Some(p.credential.replace_all(&text, "${1}<geheim>").into_owned())
@@ -483,6 +493,9 @@ mod tests {
         assert_eq!(r.redact("GET https://x.de/a?id=3&token=geheim&b=1"), "GET https://x.de/a?id=3&token=<geheim>&b=1");
         assert_eq!(r.redact("Authorization: Bearer abc.def"), "Authorization: <geheim>");
         assert_eq!(r.redact("DPoP-Nonce: n1"), "DPoP-Nonce: <geheim>");
+        for line in ["server.game.telemetry.passphrase = abc123", "name=\"GameTelemetryPassphrase\" value=\"abc123\"/>"] {
+            assert!(!r.redact(line).contains("abc123"), "{}", r.redact(line));
+        }
         assert_eq!(r.redact("t eyJhbGciOi.eyJzdWIiOi.sig"), "t <geheim>");
         assert_eq!(r.redact("refresh_token=xyz&a=1"), "refresh_token=<geheim>&a=1");
         assert_eq!(r.redact("an https://bericht.xharig.com/bericht"), "an <meldeadresse>");

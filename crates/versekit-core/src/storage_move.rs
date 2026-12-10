@@ -130,6 +130,30 @@ pub struct Moved {
     pub failed: usize,
 }
 
+/// The part of a move that runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Files are copied to the new place and checked.
+    Copy,
+    /// The old folder is cleared of what lies checked at the new place.
+    Clear,
+}
+
+/// How far a move is: `done` of `total` files of `stage` are through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    pub stage: Stage,
+    pub done: usize,
+    pub total: usize,
+}
+
+impl Progress {
+    /// The share that is through, 0 … 1; an empty stage counts as through.
+    pub fn fraction(self) -> f32 {
+        if self.total == 0 { 1.0 } else { (self.done.min(self.total) as f32) / (self.total as f32) }
+    }
+}
+
 /// SHA-256 of a file as hexadecimal text, or empty if it cannot be read.
 pub fn checksum(path: &str) -> String {
     let Ok(mut file) = fs::File::open(path) else { return String::new() };
@@ -276,12 +300,29 @@ impl Paths {
     /// [`Paths::move_storage`] with the way a file is copied given, so a test
     /// can break it.
     pub fn move_storage_with(&self, source: &str, target: &str, copy: &dyn Fn(&str, &str) -> io::Result<()>) -> Moved {
+        self.copy_storage(source, target, copy, &|_| {})
+    }
+
+    /// [`Paths::move_storage_with`] that tells `watch` after every file how many of all are through.
+    fn copy_storage(
+        &self,
+        source: &str,
+        target: &str,
+        copy: &dyn Fn(&str, &str) -> io::Result<()>,
+        watch: &dyn Fn(Progress),
+    ) -> Moved {
         let mut moved = Moved::default();
         if !fs::metadata(source).is_ok_and(|m| m.is_dir()) || self.nested(source, target) {
             return moved;
         }
         let flavor = self.host.flavor;
-        for (from, rel) in self.storage_items(source) {
+        let items = self.storage_items(source);
+        let total = items.len();
+        watch(Progress { stage: Stage::Copy, done: 0, total });
+        for (done, (from, rel)) in items.into_iter().enumerate() {
+            if done > 0 {
+                watch(Progress { stage: Stage::Copy, done, total });
+            }
             let to = flavor.join(target, &rel);
             if self.same_file(&from, &to) {
                 // The target is this very file (a link, a mapped drive): not a copy.
@@ -307,6 +348,9 @@ impl Paths {
             }
             moved.copied += 1;
         }
+        if total > 0 {
+            watch(Progress { stage: Stage::Copy, done: total, total });
+        }
         moved
     }
 
@@ -322,6 +366,11 @@ impl Paths {
     /// where the data lie now. It is cut to that one field. Foreign files stay;
     /// the folder itself goes only if it is empty afterwards.
     pub fn remove_old_storage(&self, source: &str, target: &str) -> (usize, Vec<String>) {
+        self.clear_storage(source, target, &|_| {})
+    }
+
+    /// [`Paths::remove_old_storage`] that tells `watch` after every file how many of all are through.
+    fn clear_storage(&self, source: &str, target: &str, watch: &dyn Fn(Progress)) -> (usize, Vec<String>) {
         let (mut removed, mut kept) = (0, Vec::new());
         if !fs::metadata(source).is_ok_and(|m| m.is_dir()) || self.nested(source, target) {
             return (0, kept);
@@ -329,7 +378,13 @@ impl Paths {
         let flavor = self.host.flavor;
         let norm = |p: &str| flavor.normcase(&flavor.abspath(p, &self.host.cwd));
         let pointer = norm(&self.pointer_file());
-        for (from, rel) in self.storage_items(source) {
+        let items = self.storage_items(source);
+        let total = items.len();
+        watch(Progress { stage: Stage::Clear, done: 0, total });
+        for (done, (from, rel)) in items.into_iter().enumerate() {
+            if done > 0 {
+                watch(Progress { stage: Stage::Clear, done, total });
+            }
             if norm(&from) == pointer {
                 continue;
             }
@@ -365,6 +420,9 @@ impl Paths {
                     kept.push(rel);
                 }
             }
+        }
+        if total > 0 {
+            watch(Progress { stage: Stage::Clear, done: total, total });
         }
         // Cut the pointer to its purpose: only where the data lie.
         if norm(&flavor.dirname(&flavor.dirname(&self.pointer_file()))) == norm(source) {
@@ -438,6 +496,11 @@ impl Paths {
     /// the setting would point at a folder with gaps while the complete data
     /// lie at a place nobody looks at anymore.
     pub fn apply_storage_move(&self, target: &str, choice: Choice) -> Outcome {
+        self.apply_storage_move_watched(target, choice, &|_| {})
+    }
+
+    /// [`Paths::apply_storage_move`] that tells `watch` how far the copying and the clearing are, file by file.
+    pub fn apply_storage_move_watched(&self, target: &str, choice: Choice, watch: &dyn Fn(Progress)) -> Outcome {
         if self.given().data.is_some() {
             return Outcome::Given;
         }
@@ -451,7 +514,7 @@ impl Paths {
             Choice::UseExisting if set() => Outcome::UsedExisting,
             Choice::SwitchOnly | Choice::UseExisting => Outcome::NotSaved,
             Choice::TakeAlong => {
-                let moved = self.move_storage(&old, target);
+                let moved = self.copy_storage(&old, target, &jsonio::copy2, watch);
                 if moved.failed > 0 {
                     return Outcome::Failed { failed: moved.failed, copied: moved.copied };
                 }
@@ -460,7 +523,7 @@ impl Paths {
                 if !set() {
                     return Outcome::NotSaved;
                 }
-                let (_, kept) = self.remove_old_storage(&old, target);
+                let (_, kept) = self.clear_storage(&old, target, watch);
                 let f = self.host.flavor;
                 let stayed = STAYING_FOLDERS
                     .iter()
@@ -740,6 +803,47 @@ mod tests {
         assert!(Path::new(&join(&old, "Bauplaene/halb.json.tmp")).exists(), "a half written file stays");
         assert!(Path::new(&join(&old, "fremd.docx")).exists(), "foreign files stay");
         assert!(Path::new(&old).exists(), "so the old folder stays too");
+    }
+
+    /// A move says file by file how far it is: copying 0 … 8 of 8, then clearing 0 … 8 of 8, never back.
+    #[test]
+    fn a_move_tells_how_many_of_all_files_are_through() {
+        let root = scratch("progress");
+        let p = machine(&root);
+        filled(&p);
+        let target = join(&root, "Neu");
+        let seen = std::sync::Mutex::new(Vec::new());
+        let outcome = p.apply_storage_move_watched(&target, Choice::TakeAlong, &|step| seen.lock().unwrap().push(step));
+        assert!(matches!(outcome, Outcome::Moved { copied: 8, .. }), "{outcome:?}");
+        let seen = seen.into_inner().unwrap();
+        let of = |stage| seen.iter().filter(|s| s.stage == stage).map(|s| (s.done, s.total)).collect::<Vec<_>>();
+        let counted: Vec<(usize, usize)> = (0..=8).map(|n| (n, 8)).collect();
+        assert_eq!(of(Stage::Copy), counted, "copying counts every file once, in order");
+        // Clearing looks at the old folder anew: the settings that name the new place lie there by now.
+        let cleared = of(Stage::Clear);
+        let all = cleared.last().map_or(0, |(_, total)| *total);
+        assert!(all >= 8, "{cleared:?}");
+        assert_eq!(cleared, (0..=all).map(|n| (n, all)).collect::<Vec<_>>(), "clearing counts every file once too");
+        let first_clear = seen.iter().position(|s| s.stage == Stage::Clear).unwrap();
+        assert!(seen[..first_clear].iter().all(|s| s.stage == Stage::Copy), "clearing begins after the copying");
+        assert_eq!(Progress { stage: Stage::Copy, done: 3, total: 4 }.fraction(), 0.75);
+        assert_eq!(Progress { stage: Stage::Copy, done: 0, total: 0 }.fraction(), 1.0, "nothing to do is done");
+    }
+
+    /// Files that fail count as through too: the bar reaches its end and does not stand still at the first failure.
+    #[test]
+    fn failed_files_count_as_through() {
+        let root = scratch("progress-broken");
+        let p = machine(&root);
+        let old = filled(&p);
+        let target = join(&root, "Neu");
+        let seen = std::sync::Mutex::new(Vec::new());
+        let breaks = |_: &str, _: &str| -> io::Result<()> { Err(io::Error::other("voll")) };
+        let moved = p.copy_storage(&old, &target, &breaks, &|step| seen.lock().unwrap().push(step));
+        assert_eq!(moved.failed, 8);
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(seen.last(), Some(&Progress { stage: Stage::Copy, done: 8, total: 8 }));
+        assert!(seen.iter().all(|s| s.stage == Stage::Copy));
     }
 
     #[test]

@@ -63,9 +63,10 @@ pub(super) const MOVED_SETTINGS: [(&str, &str); 10] = [
 /// "Kaufen & Verkaufen", which keeps its key). The pages of the statistics are tabs of the page "Statistik" (the
 /// former overview, which keeps its key). The pages of the settings that became cards or parts of another page of
 /// the settings lead there ([`MOVED_SETTINGS`] says which card is framed).
-const REMOVED_PAGES: [(&str, &str); 30] = [
+const REMOVED_PAGES: [(&str, &str); 33] = [
     // Parts that have a tab of their own but never were a page: their key opens the page at that tab.
     ("s_reiter_streamdeck", "hf_streamdeck"),
+    ("s_reiter_touchportal", "hf_streamdeck"),
     ("s_dienste", "hf_verbindungen"),
     (super::SHOWING_PART, "hf_overlay"),
     (super::INFO_BAR_PART, "hf_overlay"),
@@ -80,9 +81,11 @@ const REMOVED_PAGES: [(&str, &str); 30] = [
     ("k_basetool_verbindung", "hf_verbindungen"),
     ("s_os_seite", "hf_verbindungen"),
     ("hf_farmliste", "hf_herstellung"),
+    ("hf_herstellverlauf", "hf_herstellung"),
     ("hf_fortschritt", "hf_liste"),
     ("hf_raffinerien", "hf_bergbau"),
     ("hf_signatur", "hf_bergbau"),
+    ("hf_tastaturkarte", "hf_joysticks"),
     ("hf_routen", "hf_verkauf"),
     ("hf_st_schiffe", "hf_st_uebersicht"),
     ("hf_st_auftraege", "hf_st_uebersicht"),
@@ -168,7 +171,7 @@ fn newest_areas(own: &str) -> Vec<&'static str> {
 
 /// The pages the sample page marks: those of the newest version.
 pub(super) fn sample_new_pages() -> Vec<&'static str> {
-    newest_areas(env!("CARGO_PKG_VERSION")).into_iter().filter_map(page_of_area).collect()
+    newest_areas(versekit_core::edition::VERSION).into_iter().filter_map(page_of_area).collect()
 }
 /// How long a restart waits for the settings thread to write what is still on its way.
 /// (In the tests a minute: on a busy machine the thread takes longer than three seconds, and the test would see the file
@@ -202,7 +205,8 @@ impl SamplePage {
     /// what to farm on the crafting page, the refineries on the mining page).
     pub(super) fn show_view_of(&mut self, old: &str) {
         match old {
-            "hf_farmliste" => self.craft_farm = true,
+            "hf_farmliste" => (self.craft_farm, self.craft_history) = (true, false),
+            "hf_herstellverlauf" => (self.craft_farm, self.craft_history) = (false, true),
             "hf_fortschritt" => self.list_progress = true,
             "hf_raffinerien" => self.mining_refineries = true,
             "hf_routen" => self.trade_trips = true,
@@ -212,6 +216,7 @@ impl SamplePage {
                 self.mining_refineries = false;
                 self.mining.want_signature = true;
             }
+            "hf_tastaturkarte" => self.joysticks.tab = crate::joysticks_page::Tab::KeyMap,
             // The page of the game values became the card of the telemetry displays on the tab Inhalt of the overlay.
             "hf_spielwerte" => self.open_tab_of("hf_overlay"),
             // A part of a page with tabs of the settings: the tab that shows it.
@@ -537,7 +542,7 @@ impl SamplePage {
         let changed = self.errors_looked.is_none_or(|(_, before)| before != stamp);
         self.errors_looked = Some((now, stamp));
         if changed {
-            let log = versekit_core::error_log::ErrorLog::new(&store.paths, env!("CARGO_PKG_VERSION"));
+            let log = versekit_core::error_log::ErrorLog::new(&store.paths, versekit_core::edition::VERSION);
             self.error_count = u32::try_from(log.unseen()).unwrap_or(u32::MAX);
             // The error page is open: what turns up now is looked at right away.
             if self.error_count > 0 && self.page == "hf_diagnose" && log.mark_seen() {
@@ -552,7 +557,7 @@ impl SamplePage {
         if self.error_count == 0 {
             return;
         }
-        let log = versekit_core::error_log::ErrorLog::new(&store.paths, env!("CARGO_PKG_VERSION"));
+        let log = versekit_core::error_log::ErrorLog::new(&store.paths, versekit_core::edition::VERSION);
         if log.mark_seen() {
             self.error_count = 0;
         }
@@ -562,7 +567,7 @@ impl SamplePage {
     /// from an older version sees the mark until the area was opened once.
     pub(super) fn load_seen(&mut self, paths: &Paths) {
         let file = paths.app_file(SEEN_FILE);
-        let own = env!("CARGO_PKG_VERSION");
+        let own = versekit_core::edition::VERSION;
         match jsonio::read_json(&file) {
             Ok(data) if data.get("zuletzt").is_some() => {
                 let areas = data.get("bereiche").cloned();
@@ -594,7 +599,7 @@ impl SamplePage {
 
     /// The marks of the newest version come back (a tool of the developers): their areas count as not seen.
     pub(super) fn forget_seen(&mut self) {
-        let areas = newest_areas(env!("CARGO_PKG_VERSION"));
+        let areas = newest_areas(versekit_core::edition::VERSION);
         for page in areas.iter().filter_map(|area| page_of_area(area)) {
             if !self.new_pages.contains(&page) {
                 self.new_pages.push(page);
@@ -614,7 +619,7 @@ fn write_seen(file: &str, areas: &[&str], seen: bool) {
         Ok(Value::Object(map)) => map,
         _ => Vec::new(),
     };
-    let version = env!("CARGO_PKG_VERSION");
+    let version = versekit_core::edition::VERSION;
     jsonio::map_set(&mut map, "zuletzt", Value::str(version));
     let mut kept = match map.iter().find(|(k, _)| k == "bereiche").map(|(_, v)| v.clone()) {
         Some(Value::Object(kept)) => kept,
@@ -1028,6 +1033,24 @@ pub(in crate::sample) mod tests {
             text.contains(DISCORD_URL) && text.contains(&language::t("s_ub_auf_nein").replace("{0}", "")),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_github_button_leads_to_the_project_in_both_languages() {
+        let _language = crate::language_lock();
+        for (choice, tip) in [
+            (language::Choice::De, "VerseKit auf GitHub: ein Stern hilft, dass mehr Spieler es finden"),
+            (language::Choice::En, "VerseKit on GitHub: a star helps more players find it"),
+        ] {
+            let mut bench = preview();
+            language::set_thread_language(choice);
+            assert_eq!(language::t("hf_github_tipp"), tip);
+            bench.page.open_url = opens;
+            let before = opened().len();
+            bench.click(&language::t("hf_github"));
+            assert_eq!(opened()[before..], ["https://github.com/Xharig/VerseKit"]);
+            assert_eq!(bench.notice(), Some(language::t("hf_github_auf")));
+        }
     }
 
     #[test]
@@ -2842,7 +2865,7 @@ pub(in crate::sample) mod tests {
         let (mut page, dir) = real_page("fehlerzahl", "", &[]);
         assert_eq!(page.error_count, 0);
         let paths = Paths::new(super::super::real_data::host_in(&dir, &[]));
-        let log = versekit_core::error_log::ErrorLog::new(&paths, env!("CARGO_PKG_VERSION"));
+        let log = versekit_core::error_log::ErrorLog::new(&paths, versekit_core::edition::VERSION);
         let problem = |message| Some(versekit_core::error_log::Problem { kind: "Test", message, trace: None });
         // An old entry of the file and one of an earlier version are no new errors.
         assert!(log.record_at("test.alt", problem("alt"), "", "2026-01-01 00:00:01"));
@@ -3387,7 +3410,7 @@ pub(in crate::sample) mod tests {
     fn the_mark_of_what_is_new_stays_gone_once_the_area_was_opened() {
         let _language = crate::language_lock();
         // The areas the newest version brought, and the version before it (the newest of all other areas).
-        let own = env!("CARGO_PKG_VERSION");
+        let own = versekit_core::edition::VERSION;
         let newest = newest_areas(own);
         let pages: Vec<&str> = newest.iter().filter_map(|area| page_of_area(area)).collect();
         assert!(!pages.is_empty(), "the newest version brought a page: {newest:?}");

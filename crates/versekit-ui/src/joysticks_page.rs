@@ -81,8 +81,39 @@ struct Look {
 /// Where the sticks of the system come from (the tests put in their own).
 type Source = Arc<dyn Fn() -> Vec<SystemDevice> + Send + Sync>;
 
+/// The tabs of the page: the devices and the bindings per action, and the keyboard map.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Bindings,
+    KeyMap,
+}
+
+impl Tab {
+    /// Every tab in its order: the word the setting keeps and the name of the tab.
+    pub const ALL: [(Tab, &'static str, &'static str); 2] =
+        [(Tab::Bindings, "belegung", "s_tk_reiter_belegung"), (Tab::KeyMap, "tastaturkarte", "hf_tastaturkarte")];
+
+    /// The tab that shows the text `found` of the menu filter: the texts of the keyboard map open its tab, the name
+    /// of the first tab that one.
+    pub fn showing(found: &str) -> Option<Tab> {
+        if found == t("s_tk_reiter_belegung") {
+            return Some(Tab::Bindings);
+        }
+        KEY_MAP_TEXTS.iter().any(|key| t(key) == found).then_some(Tab::KeyMap)
+    }
+}
+
+/// The texts of the keyboard map the menu filter finds.
+pub const KEY_MAP_TEXTS: [&str; 7] =
+    ["hf_tastaturkarte", "s_tk_lead", "s_tk_fliegen", "s_tk_zu_fuss", "s_tk_bergbau", "s_tk_fahrzeug", "s_tk_deck"];
+
 /// What the page keeps.
 pub struct JoystickState {
+    /// The tab shown.
+    pub tab: Tab,
+    /// The keyboard map.
+    map: crate::key_map_page::KeyMapState,
     source: Source,
     look: Option<Look>,
     summary: Summary,
@@ -104,11 +135,15 @@ pub struct JoystickState {
     pending: Option<Pending>,
     /// The last correction of the order, as long as it can be taken back.
     undo: Option<joystick_order::Applied>,
+    /// The bindings of moved actions the file of the channel misses, and where they can be taken from.
+    carry: crate::joysticks_carry::CarryState,
 }
 
 impl Default for JoystickState {
     fn default() -> Self {
         JoystickState {
+            tab: Tab::default(),
+            map: crate::key_map_page::KeyMapState::default(),
             source: Arc::new(input_device::devices),
             look: None,
             summary: device_hub::summary_of(Vec::new()),
@@ -124,6 +159,7 @@ impl Default for JoystickState {
             list: crate::joysticks_list::ListState::default(),
             pending: None,
             undo: None,
+            carry: crate::joysticks_carry::CarryState::default(),
         }
     }
 }
@@ -415,7 +451,13 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
     // Before anything is drawn: a key that is bound must not press a button of the page at the same time.
     crate::joysticks_list::take_keys(&mut state.list, ui.ctx());
     let mut written = crate::joysticks_bind::Outcome::Nothing;
+    let mut carried = None;
     state.poll(ui, paths);
+    state.carry.poll(ui, paths);
+    if state.tab == Tab::KeyMap {
+        key_map_tab(ui, scheme, state, paths);
+        return;
+    }
     ui.add(egui::Label::new(RichText::new(t("s_js_lead")).small().color(color(scheme.sub))).wrap());
     ui.add_space(GAP);
     let mut act = None;
@@ -451,6 +493,15 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
             Some(OrderAct::Undo) => act = Some(Act::Undo),
             None => {}
         }
+        if state.carry.shows() {
+            ui.add_space(GAP);
+            let quiet = state.look.as_ref().and_then(|look| look.quiet.clone());
+            let carry = &mut state.carry;
+            widgets::card(ui, scheme, |ui| {
+                ui.set_min_width(ui.available_width());
+                carried = crate::joysticks_carry::show(ui, scheme, carry, quiet.as_deref());
+            });
+        }
         ui.add_space(GAP);
         widgets::card(ui, scheme, |ui| {
             ui.set_min_width(ui.available_width());
@@ -474,6 +525,10 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
     if let Some(act) = act {
         state.run(act, paths);
     }
+    if let Some(crate::joysticks_carry::CarryAct::Carry(index)) = carried {
+        state.notice = Some(state.carry.run(paths, index));
+        state.invalidate();
+    }
     // The window "Neu belegen" has changed the file: told in the foot, and the files are read again at once.
     match written {
         crate::joysticks_bind::Outcome::Written(said) => {
@@ -482,6 +537,19 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
         }
         crate::joysticks_bind::Outcome::Refresh => state.invalidate(),
         crate::joysticks_bind::Outcome::Nothing => {}
+    }
+}
+
+/// The tab of the keyboard map: the names of the table and the binding file as read; a click on "Im Editor ändern"
+/// goes to the first tab with the action in the search of the table.
+fn key_map_tab(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths: &Paths) {
+    let names = state.list.names_for(ui, paths);
+    let files = state.look.as_ref().map(|look| Arc::clone(&look.files));
+    let (id, own) = files.as_ref().map_or((0, &[][..]), |files| (files.id, files.own.as_slice()));
+    let act = crate::key_map_page::show(ui, scheme, &mut state.map, names.as_deref(), id, own);
+    if let Some(crate::key_map_page::Act::Edit { action, name }) = act {
+        state.list.focus_action(&action, &name);
+        state.tab = Tab::Bindings;
     }
 }
 
@@ -1952,6 +2020,32 @@ mod tests {
 
     fn opens(_: &egui::Context, _: &str, _: Filters, _: Option<&str>) -> Pending {
         Pending::answered(Some(ANSWER.lock().expect("lock").1.clone()))
+    }
+
+    /// How often the dialog that stays open was asked for.
+    static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// A save dialog that stays open without an answer.
+    fn stays_open(_: &egui::Context, _: &str, _: Filters, _: Option<&str>, _: &str) -> Pending {
+        OPENED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Pending::default()
+    }
+
+    /// While a dialog of the system is open, a second click on the buttons above the list opens no second one.
+    #[test]
+    fn an_open_dialog_blocks_the_buttons_above_the_list() {
+        let _guard = setup();
+        let mut bench = list_bench("dialog-offen", &own_maps(""));
+        bench.state.list.with_dialogs(opens, stays_open);
+        let before = OPENED.load(std::sync::atomic::Ordering::SeqCst);
+        bench.click(&t("s_js_ausgeben"));
+        bench.settle();
+        bench.click(&t("s_js_ausgeben"));
+        bench.settle();
+        bench.click(&t("s_js_ausgeben_csv"));
+        bench.settle();
+        assert_eq!(OPENED.load(std::sync::atomic::Ordering::SeqCst) - before, 1, "one dialog, not three");
+        let _ = std::fs::remove_dir_all(&bench.home);
     }
 
     fn tools_bench(name: &str) -> Bench {

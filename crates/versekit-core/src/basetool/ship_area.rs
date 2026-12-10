@@ -35,6 +35,7 @@ use crate::basetool::area_support::{
 };
 use crate::basetool::error::ApiError;
 use crate::basetool::feed;
+use crate::basetool::loaners::ROUTE_LOANERS;
 use crate::basetool::orgunits::OrgUnit;
 use crate::basetool::scopes::{ROUTE_SHIPS, SETTING_NEW_SHIP_UNIT, SETTING_SHIPS};
 use crate::basetool::ship_sync::{self, LocalShip, Plan, ShipState};
@@ -53,6 +54,15 @@ const BASETOOL_COVER: &str = "versicherung_basetool";
 
 /// Where the folded ship types stand in the state of the area: old type `bt` in lower case → new type `bt`.
 pub const MERGED_TYPES: &str = "merged_types";
+
+/// Where the entries stand whose ship type nobody may take into possession: identifier → when it was said.
+const NOT_HOLDABLE: &str = "not_holdable";
+/// Such a type is asked for again after a day: it can become holdable.
+const HOLDABLE_AGAIN: f64 = 86400.0;
+/// Where the entries of a concept ship type stand, as `catalog/resolve` said: identifier → true.
+const CONCEPTS: &str = "concept_types";
+/// The reason of a ship that is not made because of its type, as the Basetool words it.
+const TYPE_NOT_HOLDABLE: &str = "SHIP_TYPE_NOT_HOLDABLE";
 
 /// `{hangar name: (key, own name)}` for all ships that match a game name;
 /// empty without a language file (`_own_ship_names`).
@@ -235,6 +245,25 @@ impl ShipArea {
         }
     }
 
+    /// Follows the feed of the member's loaners into `loaners` (`cursor`, `server`: loanerId → loaner) and gives
+    /// the number of those not hidden. `None` where the Basetool has no such route.
+    fn loaners(pass: &mut Pass<'_>, sub: &mut Map) -> Result<Option<i64>, ApiError> {
+        let mut feed = take_object(sub, "loaners");
+        let pulled = pull_generic(pass.conn, &mut feed, ROUTE_LOANERS, "loanerId");
+        let loaners = match pulled {
+            Ok((loaners, _)) => loaners,
+            Err(error) if error.code == "NOT_FOUND" => return Ok(None),
+            Err(error) => {
+                put_object(sub, "loaners", feed);
+                return Err(error);
+            }
+        };
+        let shown = loaners.values().filter(|l| l.get("hidden") != Some(&Value::Bool(true))).count();
+        map_set(&mut feed, "server", Value::Object(loaners.into_iter().collect()));
+        put_object(sub, "loaners", feed);
+        Ok(Some(shown as i64))
+    }
+
     fn sync(&self, pass: &mut Pass<'_>, sub: &mut Map) -> Result<Map, ApiError> {
         let path = pass.paths.app_file(hangar::FILE);
         // Every entry keeps the identifier it has now, before anything is compared.
@@ -272,7 +301,7 @@ impl ShipArea {
         // One read, no check before it: a file that cannot be read now must not count as an empty hangar.
         let Some(data) = hangar::load_checked(&path) else { return Err(store_busy("hangar unreadable")) };
         let names = own_ship_names(pass.paths, &data);
-        let local = ship_sync::local_ships(&hangar::ships(&data), &names);
+        let mut local = ship_sync::local_ships(&hangar::ships(&data), &names);
         let refs: Vec<(String, Value)> =
             local.iter().map(|(ext, ship)| (ext.clone(), Value::Object(ship.reference.clone()))).collect();
         let mut cache = take_object(sub, "resolved");
@@ -283,11 +312,43 @@ impl ShipArea {
                 *value = Value::str(new);
             }
         }
-        let found = feed::resolve_refs(pass.conn, "SHIP_TYPE", &refs, &mut cache, pass.now);
+        let mut closed = take_object(sub, NOT_HOLDABLE);
+        closed.retain(|(ext, at)| {
+            let due = matches!(at, Value::Float(at) if pass.now - at >= HOLDABLE_AGAIN);
+            if due {
+                cache.retain(|(key, _)| key != ext);
+            }
+            !due && local.contains_key(ext)
+        });
+        let mut said = Vec::new();
+        let mut typed = Vec::new();
+        let found =
+            feed::resolve_refs_noting(pass.conn, "SHIP_TYPE", &refs, &mut cache, pass.now, &mut said, &mut typed);
+        let mut concepts = take_object(sub, CONCEPTS);
+        concepts.retain(|(ext, _)| local.contains_key(ext) && !typed.iter().any(|(key, _)| key == ext));
+        for (ext, _) in typed.into_iter().filter(|(_, concept)| *concept) {
+            map_set(&mut concepts, &ext, Value::Bool(true));
+        }
+        // The Basetool sets the origin of a concept ship itself.
+        for (ext, _) in &concepts {
+            if let Some(ship) = local.get_mut(ext) {
+                ship.pledged = false;
+            }
+        }
+        put_object(sub, CONCEPTS, concepts);
+        for ext in said {
+            map_set(&mut closed, &ext, Value::Float(pass.now));
+        }
+        let held_back: BTreeSet<String> = closed.iter().map(|(ext, _)| ext.clone()).collect();
+        put_object(sub, NOT_HOLDABLE, closed);
         put_object(sub, "resolved", cache);
         let resolved: BTreeMap<String, String> = found?.into_iter().collect();
         let state = ShipState::from_value(&Value::Object(sub.clone()));
         let mut result = ship_sync::plan(&local, &resolved, &server, &state);
+        // No ship of a type nobody may hold is made: the Basetool would refuse it.
+        let not_made: Vec<String> = result.create.iter().filter(|e| held_back.contains(*e)).cloned().collect();
+        result.create.retain(|ext| !held_back.contains(ext));
+        result.override_.retain(|ext| !held_back.contains(ext));
 
         // The units of the member: only a fetched list counts.
         let units = self.units.get().1;
@@ -297,10 +358,11 @@ impl ShipArea {
             ship_sync::change_sets(&result, &local, &resolved, &server, 500, new_unit.as_deref(), known.as_ref());
         let Posted { failed, applied, posted, paused, detached, waiting, .. } =
             send_unless_held(pass, ROUTE_SHIPS, &sets)?;
-        let rejected: BTreeMap<String, String> = failed
+        let mut rejected: BTreeMap<String, String> = failed
             .iter()
             .map(|(ext, kind, reason)| (ext.clone(), if reason.is_empty() { kind.clone() } else { reason.clone() }))
             .collect();
+        rejected.extend(not_made.into_iter().map(|ext| (ext, TYPE_NOT_HOLDABLE.to_string())));
         // A type the Basetool no longer knows under the remembered id: asked anew by the entry at the next pass.
         let unknown_type: BTreeSet<&String> = failed
             .iter()
@@ -472,6 +534,9 @@ impl ShipArea {
             ("waiting", i64::from(waiting.is_some())),
         ] {
             map_set(&mut counts, name, Value::int(value));
+        }
+        if let Some(loaners) = Self::loaners(pass, sub)? {
+            map_set(&mut counts, "loaners", Value::int(loaners));
         }
         Ok(counts)
     }

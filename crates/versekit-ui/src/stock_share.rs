@@ -565,6 +565,20 @@ impl Split {
         self.link.as_ref().is_some_and(|link| link.sync.area_visible(SETTING_STOCK))
     }
 
+    /// Says why the Basetool takes nothing from "My stock", where the sync was refused.
+    pub fn show_refusal(&self, ui: &mut Ui, scheme: &Scheme) {
+        let Some(link) = self.link.as_ref().filter(|_| self.available() && self.link_up()) else { return };
+        let Some(status) = link.sync.status().get().1 else { return };
+        let area = versekit_core::basetool::overview::COUNTS_STOCK;
+        if let Some(code) = versekit_core::basetool::overview::refusal(&status, area, SETTING_STOCK) {
+            crate::basetool_page::refusal_note(ui, scheme, &link.sync, &code, false);
+        }
+    }
+
+    fn link_up(&self) -> bool {
+        self.link.as_ref().is_some_and(|link| link.sync.linked())
+    }
+
     /// A row was booked or changed: the pass follows at once, and until the Basetool has the lot of the row
     /// it shows the button for the unit's storage as waiting.
     pub fn booked(&mut self, store: Store, name: &str, place: &str, quality: Option<i64>, stolen: bool) {
@@ -625,6 +639,10 @@ impl Split {
         let key = self.keys.get(&(row.store, row.index))?;
         let snapshot = self.snapshot.as_ref()?;
         let reason = snapshot.retired.get(key).or_else(|| snapshot.refused.get(key))?;
+        let place = versekit_core::text::py_strip(&row.place);
+        if reason == "LOCATION_UNKNOWN" && !place.is_empty() {
+            return Some(tf("s_ml_r_ort_name", &[("0", Arg::from(place))]));
+        }
         Some(match reason_key(reason) {
             Some(text) => t(text),
             None => tf("s_ml_r_anders", &[("0", Arg::from(reason.clone()))]),
@@ -1860,6 +1878,23 @@ mod tests {
         let row = b.row_of("Iron", "Area18");
         assert_eq!(b.state.split.gap(&row), None);
         assert_eq!(b.state.split.actions(&row), vec![Kind::Share]);
+    }
+
+    /// A place the Basetool does not know is named in the refusal of the row.
+    #[test]
+    fn a_refusal_of_an_unknown_place_names_the_place() {
+        let _language = crate::language_lock();
+        language::set_thread_language(Choice::De);
+        let mut b = bench("abgelehnt-ort");
+        b.double.refuse_material("Iron", "LOCATION_UNKNOWN");
+        b.state.book_raw("Iron", "3", "420", "Area18");
+        b.settle();
+        let row = b.row_of("Iron", "Area18");
+        assert_eq!(b.state.split.gap(&row), Some(Gap::Refused));
+        assert_eq!(
+            b.state.split.refusal_text(&row),
+            Some("Das Basetool kennt den Ort „Area18“ nicht.".to_string())
+        );
     }
 
     /// An item of the trade stock with a place, as "Mirage" (shield S1): after the pass the button is there.

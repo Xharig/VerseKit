@@ -282,7 +282,7 @@ pub(super) fn notes(ui: &mut Ui, scheme: &Scheme, state: &mut StockState) {
         let reading = state.scan.reading;
         ui.horizontal(|row| {
             if reading {
-                row.add(egui::Spinner::new().color(color(scheme.accent)));
+                widgets::spinner(row, scheme, None);
             }
             row.add(egui::Label::new(RichText::new(text).small().color(color(tone))).wrap());
         });

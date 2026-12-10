@@ -31,6 +31,8 @@ pub mod axes_page;
 pub mod axes_plot;
 pub mod basetool_page;
 pub mod biometrics_card;
+#[cfg(test)]
+mod test_picture;
 pub mod blickwinkel_page;
 pub mod blueprint_list;
 pub mod blueprint_progress;
@@ -48,7 +50,9 @@ pub mod crafting_shop;
 pub mod data_folder;
 pub mod earned_today;
 pub mod bank_page;
+pub mod job_orders_page;
 pub mod finance_page;
+pub mod finance_telemetry;
 pub mod demand_page;
 pub mod detection_page;
 pub mod diagnose_page;
@@ -68,6 +72,7 @@ pub mod install_picker;
 pub mod handle_page;
 pub mod handle_pictures;
 pub mod handle_search;
+mod hangar_loaners;
 pub mod hangar_page;
 pub mod head_sync;
 pub mod highlight;
@@ -75,10 +80,12 @@ pub mod icons;
 pub mod import_page;
 pub mod info_bar;
 pub mod joysticks_bind;
+pub mod joysticks_carry;
 pub mod joysticks_order;
 pub mod joysticks_list;
 pub mod joysticks_page;
 pub mod joysticks_tools;
+pub mod key_map_page;
 pub mod layout;
 pub mod mining_page;
 pub mod modules_page;
@@ -102,6 +109,7 @@ pub mod patch_changes_page;
 pub mod selling_page;
 mod selling_route;
 pub mod serverstatus_page;
+pub mod selftest_bar;
 pub mod settings;
 pub mod shader_page;
 pub mod ship_names;
@@ -122,6 +130,7 @@ pub mod trade;
 pub mod update_page;
 pub mod viewport_zoom;
 pub mod widgets;
+pub mod wikelo_page;
 pub mod window_look;
 pub mod workbench_ui;
 
@@ -345,6 +354,16 @@ pub fn apply(ctx: &egui::Context, scheme: &Scheme) {
     ctx.set_visuals_of(Theme::Light, v);
 }
 
+/// How long egui's own animations take (opening sections, scrolling to a place, fading), in seconds: egui's default.
+pub const ANIMATION_SECONDS: f32 = 0.2;
+
+/// "Bewegung reduzieren" in a context: egui's own animations take no time while `reduced`. Spinners, blinking and the
+/// reveal of [`widgets::reveal`] ask [`versekit_core::motion::reduced`] themselves.
+pub fn apply_motion(ctx: &egui::Context, reduced: bool) {
+    let seconds = if reduced { 0.0 } else { ANIMATION_SECONDS };
+    ctx.all_styles_mut(|style| style.animation_time = seconds);
+}
+
 /// What a test that switches the language, or compares a shown text with the
 /// one the language file gives, holds. The language and the scheme are one for
 /// the whole process while tests run side by side, so the test gets a language
@@ -417,6 +436,9 @@ pub(crate) fn test_schemes() -> Vec<&'static versekit_core::theme::Scheme> {
 pub(crate) fn language_lock() -> LanguageGuard {
     versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
     versekit_core::theme::set_thread_current(versekit_core::theme::schemes()[0].id);
+    // Neither the setting nor the system of the computer the tests run on decides how a test draws.
+    versekit_core::theme::set_thread_high_contrast(false);
+    versekit_core::motion::set_thread_reduced(false);
     LanguageGuard
 }
 

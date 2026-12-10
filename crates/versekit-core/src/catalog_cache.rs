@@ -63,6 +63,9 @@ pub struct Way {
     pub faction: String,
     /// Reward in aUEC (`uec`).
     pub reward: Option<i64>,
+    /// Where `reward` is unknown: the last known base value of the payout (`uec_ca`), shown as "ca." and never
+    /// counted as an exact amount.
+    pub reward_base: Option<i64>,
     /// Reputation the contract gives (`ruf`).
     pub reputation_gain: Option<i64>,
     /// Rank needed (`rang`) and the reputation that rank starts at (`rep`).
@@ -157,6 +160,10 @@ pub const MISSION_KEYS: [&str; 18] = [
     "text_key",
 ];
 
+/// The field of a contract whose title the game fills with a text of the contractor (a frame): the title keys the
+/// game shows in its place, as the game data spell them.
+pub const SHOWN_TITLES: &str = "zeigt";
+
 /// The keys [`Mission`] holds in fields of its own.
 const OWN_MISSION_KEYS: [&str; 5] = ["bp", "rep_max", "rang_max", "teilbar", "cooldown"];
 
@@ -206,6 +213,7 @@ fn way(value: &Value) -> Way {
         kind: text(value.get("typ")).unwrap_or_default(),
         faction: text(value.get("fraktion")).unwrap_or_default(),
         reward: int(value.get("uec")),
+        reward_base: int(value.get("uec_ca")),
         reputation_gain: int(value.get("ruf")),
         rank: text(value.get("rang")),
         rank_reputation: int(value.get("rep")),
@@ -300,6 +308,7 @@ fn way_value(way: &Way) -> Value {
     put_text(&mut map, "typ", Some(&way.kind));
     put_text(&mut map, "fraktion", Some(&way.faction));
     put_int(&mut map, "uec", way.reward);
+    put_int(&mut map, "uec_ca", way.reward_base);
     put_int(&mut map, "ruf", way.reputation_gain);
     put_text(&mut map, "rang", way.rank.as_deref());
     put_int(&mut map, "rep", way.rank_reputation);

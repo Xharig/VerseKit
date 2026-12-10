@@ -357,9 +357,25 @@ pub const PLACES: usize = 5;
 /// The places of the `needed` materials: the richest three per material, and
 /// the places that hold two or more of them.
 pub fn locations(needed: &[String], mining: &MiningData) -> Locations {
+    let (per_ore, mut gathering) = gathered(needed, mining);
+    gathering.retain(|place| place.ores.len() >= 2);
+    gathering.truncate(PLACES);
+    Locations { per_ore, gathering }
+}
+
+/// Every place that holds one of the `needed` materials at least, the one with the most of them first, among equals
+/// the richer one.
+pub fn places_by_count(needed: &[String], mining: &MiningData) -> Vec<GatheringPlace> {
+    gathered(needed, mining).1
+}
+
+/// Per ore the places that hold it: place, system and share.
+type PerOre = BTreeMap<String, Vec<(String, String, f64)>>;
+
+fn gathered(needed: &[String], mining: &MiningData) -> (PerOre, Vec<GatheringPlace>) {
     // An ore by its comparable name; of two with the same key the later one.
     let by_key: HashMap<String, &Ore> = mining.ores().iter().map(|o| (mining.material_key(&o.name), o)).collect();
-    let mut per_ore: BTreeMap<String, Vec<(String, String, f64)>> = BTreeMap::new();
+    let mut per_ore: PerOre = BTreeMap::new();
     // (place, system) with the materials that lie there and their share, in the order they appear.
     type Gathered = ((String, String), Vec<(String, f64)>);
     let mut collected: Vec<Gathered> = Vec::new();
@@ -386,7 +402,6 @@ pub fn locations(needed: &[String], mining: &MiningData) -> Locations {
     }
     let mut gathering: Vec<(f64, GatheringPlace)> = collected
         .into_iter()
-        .filter(|(_, found)| found.len() >= 2)
         .map(|((name, system), found)| {
             let sum = py_sum(found.iter().map(|(_, share)| *share));
             let mut ores: Vec<String> = found.into_iter().map(|(m, _)| m).collect();
@@ -401,8 +416,7 @@ pub fn locations(needed: &[String], mining: &MiningData) -> Locations {
             .then(b.0.total_cmp(&a.0))
             .then_with(|| lower(&a.1.name).cmp(&lower(&b.1.name)))
     });
-    gathering.truncate(PLACES);
-    Locations { per_ore, gathering: gathering.into_iter().map(|(_, place)| place).collect() }
+    (per_ore, gathering.into_iter().map(|(_, place)| place).collect())
 }
 
 #[cfg(test)]

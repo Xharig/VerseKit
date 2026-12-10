@@ -151,6 +151,7 @@ fn the_tabs_of_the_pages_hold_their_parts_and_old_keys_open_them() {
         (super::INFO_BAR_PART, (3, 2)),
         ("hf_tastenkuerzel", (0, 0)),
         ("s_reiter_streamdeck", (0, 1)),
+        ("s_reiter_touchportal", (0, 2)),
         ("hf_spieldaten", (1, 0)),
         ("hf_erkennung", (1, 0)),
         ("hf_ordner", (1, 0)),
@@ -240,7 +241,7 @@ fn the_telemetry_the_warnings_and_the_helmet_have_cards_of_their_own() {
     let overlay = super::settings_of("hf_overlay");
     assert_eq!(
         card(overlay, "s_sw_im_overlay"),
-        ["s_ov_zeige_dashboard", "s_ov_dashboard_namen", "s_ov_zeige_kompass", "s_ov_zeige_kontostand", "s_ov_zeige_heute_verdient"]
+        ["s_ov_zeige_dashboard", "s_ov_dashboard_namen", "s_ov_dashboard_zeilen", "s_ov_zeige_kompass", "s_ov_zeige_kontostand", "s_ov_zeige_heute_verdient"]
     );
     // Every card title stands once on the three tabs of the overlay, and the tabs show every card of the page.
     let titles: Vec<&str> =
@@ -319,7 +320,7 @@ fn the_new_pages_of_the_settings_draw_their_rows() {
         (super::INFO_BAR_PART, &["s_ov_infoleiste_titel", "s_ov_infoleiste_ohne_spiel", "s_ov_spieler"][..]),
         (
             "hf_allgemein",
-            &["s_fg_startseite", "s_ei_uhr24", "hf_darstellung", "s_da_schema", "s_ei_gpu", "s_zeit", "s_ei_aufbau", "s_nutzung"][..],
+            &["s_fg_startseite", "s_ei_uhr24", "hf_darstellung", "s_da_schema", "s_ei_gpu", "s_zeit", "s_ei_aufbau", "s_nutzung", "s_stern"][..],
         ),
         ("hf_streamdeck", &["s_ov_gruppe_kuerzel", "s_hk_bild", "s_sg_bild_wartezeit", "s_reiter_streamdeck"][..]),
         ("hf_spieldaten", &["tm_titel", "s_sp_telemetrie", "hf_erkennung", "s_takt", "hf_ordner"][..]),

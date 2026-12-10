@@ -1,0 +1,32 @@
+{
+  "results": [
+    {
+      "index": 0,
+      "status": "resolved",
+      "ref": {
+        "bt": "st-javelin",
+        "name": "Aegis Javelin",
+        "holdable": true,
+        "typeStatus": "CONCEPT_SHIP"
+      }
+    },
+    {
+      "index": 1,
+      "status": "ambiguous",
+      "candidates": [
+        {
+          "bt": "st-hornet-f7c",
+          "name": "Hornet F7C",
+          "holdable": true,
+          "typeStatus": "FLIGHT_READY"
+        },
+        {
+          "bt": "st-hornet-f7c-old",
+          "name": "Hornet-F7C",
+          "holdable": false,
+          "typeStatus": "NOT_IN_GAME"
+        }
+      ]
+    }
+  ]
+}

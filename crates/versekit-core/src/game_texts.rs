@@ -183,7 +183,7 @@ impl Notice {
 
 /// The version the menu line names.
 pub fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    crate::edition::VERSION
 }
 
 /// The catalog file the contracts come from.

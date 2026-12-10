@@ -119,6 +119,8 @@ pub struct ContestedState {
     offline: bool,
     hand_text: String,
     hand_wrong: bool,
+    /// The start set by hand holds for this run only: it could not be saved.
+    hand_unsaved: bool,
     /// The open overlay shows the line of the hangar (a setting).
     overlay: bool,
     /// The map that stands open (an index of [`MAPS`]), and for each map the part of it in view.
@@ -153,7 +155,7 @@ impl ContestedState {
     pub fn with_files(paths: &Paths) -> ContestedState {
         #[cfg(not(test))]
         let net: Option<Arc<dyn Net>> = {
-            let agent = versekit_core::basetool::config::user_agent(env!("CARGO_PKG_VERSION"));
+            let agent = versekit_core::basetool::config::user_agent(versekit_core::edition::VERSION);
             Some(Arc::new(contested::web(&agent)))
         };
         // The tests of this crate never ask the network.
@@ -255,6 +257,7 @@ impl ContestedState {
             offline,
             hand_text: String::new(),
             hand_wrong: false,
+            hand_unsaved: false,
             overlay: false,
             map: 0,
             scenes: vec![egui::Rect::ZERO; MAPS.len()],
@@ -370,10 +373,15 @@ impl ContestedState {
     fn apply_hand(&mut self, hand: Option<i64>) {
         match &self.paths {
             Some(paths) => match contested::set_hand(paths, hand) {
-                Ok(kept) => self.kept = kept,
+                Ok(kept) => {
+                    self.kept = kept;
+                    self.hand_unsaved = false;
+                }
                 Err(error) => {
                     versekit_core::errors::record("contested.hand", &error);
                     self.kept.hand = hand;
+                    // Shown under the field: it holds until VerseKit ends.
+                    self.hand_unsaved = true;
                 }
             },
             None => self.kept.hand = hand,
@@ -917,6 +925,13 @@ fn start_card(ui: &mut Ui, scheme: &Scheme, state: &mut ContestedState) {
             if state.hand_wrong {
                 ui.label(RichText::new(t("s_cz_hand_falsch")).small().color(color(scheme.red_text())));
             }
+            if state.hand_unsaved {
+                let said = ui.add(
+                    egui::Label::new(RichText::new(t("s_cz_hand_nicht_gespeichert")).small().color(color(scheme.red_text())))
+                        .wrap(),
+                );
+                widgets::copy_menu(&said, &t("s_cz_hand_nicht_gespeichert"));
+            }
             ui.add(egui::Label::new(sub(scheme, t("s_cz_hand_hilfe"))).wrap());
         });
     });
@@ -1156,6 +1171,25 @@ mod tests {
         state.enter();
         assert!(state.job.is_none());
         assert_eq!(down.asked().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A start typed by hand that cannot be saved still holds for this run, and the page says it was not saved.
+    #[test]
+    fn a_start_that_cannot_be_saved_is_said() {
+        let (paths, dir) = paths_in("hand-gesperrt", false);
+        let mut state = ContestedState::with_net(&paths, None);
+        versekit_core::writeguard::deny(true);
+        versekit_core::writeguard::allow_under(None);
+        state.hand_text = "1792860100".into();
+        state.set_hand();
+        versekit_core::writeguard::deny(false);
+        let _ = versekit_core::writeguard::take_denied();
+        assert!(state.hand_unsaved, "said under the field");
+        assert_eq!(state.start(), Some(1_792_860_100), "holds for this run");
+        state.hand_text = "1792860200".into();
+        state.set_hand();
+        assert!(!state.hand_unsaved, "saved again: the line goes");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

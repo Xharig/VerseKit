@@ -74,7 +74,7 @@ pub fn wait_until(state: &Map, now: f64) -> Option<f64> {
 /// After a refused send: with `Retry-After` and an error worth trying again, the wait goes into the state and
 /// its end comes back. Anything else leaves the state as it is.
 pub fn wait_after(state: &mut Map, now: f64, error: &ApiError) -> Option<f64> {
-    let seconds = error.retry_after.filter(|s| *s > 0)?;
+    let seconds = error.retry_after.filter(|s| *s > 0).or_else(|| short_wait(&error.code))?;
     if error.action() != Action::Retry {
         return None;
     }
@@ -83,6 +83,12 @@ pub fn wait_after(state: &mut Map, now: f64, error: &ApiError) -> Option<f64> {
     let entry = Value::Object(vec![("until".into(), Value::Float(until)), ("code".into(), Value::str(&error.code))]);
     map_set(state, WAIT, entry);
     Some(until)
+}
+
+/// Seconds to wait after a refusal that asks to send the same again shortly and names no `Retry-After`: the pass
+/// ends without an error, so the kept key of the change set is saved and goes with it the next time.
+fn short_wait(code: &str) -> Option<u64> {
+    (code == "HANGAR_LOANERS_BUSY").then_some(10)
 }
 
 /// Takes a wait that is over out of the state.

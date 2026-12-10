@@ -1822,6 +1822,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StockState) {
     let lang = language::current();
     ui.add(egui::Label::new(RichText::new(t("s_mlg_lead")).small().color(color(scheme.sub))).wrap());
     ui.add_space(4.0);
+    state.split.show_refusal(ui, scheme);
     suggestions::show_switch(ui, scheme, state);
     if state.moved_note {
         moved_card(ui, scheme, state);

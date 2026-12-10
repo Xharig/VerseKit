@@ -69,6 +69,125 @@ mod tests {
         })
     }
 
+    /// The places of the three systems as the game data name them (4.10: the points of a belt, never the belt).
+    fn places_of_the_systems() -> MiningData {
+        let dir = versekit_core::testdir::Dir::new("bergbau-systeme");
+        let place = |system: &str, kind: &str, template: &str, name: &str| {
+            format!(
+                r#"{{"name": "{name}", "system": "{system}", "vorlage": "{template}", "art": "{kind}", "gruppen": [
+                 {{"name": "SpaceShip_Mineables", "wahrscheinlichkeit": 1.0, "lagerstaetten": [{{"mischung": "c1", "anteil": 1.0}}]}}]}}"#
+            )
+        };
+        let places = [
+            place("Nyx", "Cluster", "HPP_Nyx_GlaciemRing", "Nyx"),
+            place("Nyx", "Cluster", "HPP_Nyx_KeegerBelt", "Nyx · QV Breaker Station"),
+            place("Nyx", "Cluster", "HPP_Pyro_DeepSpaceAsteroids", "QV Extraction Station"),
+            place("Pyro", "Planet", "HPP_Pyro1", "Pyro I"),
+            place("Pyro", "Cluster", "HPP_Pyro_Cool01", "PYR5 L1 · PYR5 L2"),
+            place("Stanton", "Moon", "HPP_Stanton2b", "Daymar"),
+            place("Stanton", "Cluster", "HPP_AaronHalo", "Mining Base"),
+        ]
+        .join(",");
+        let text = format!(
+            r#"{{"format": 1, "orte": [{places}], "mischungen": {{"c1": {{"name": "Rock", "teile": [
+             {{"element": "e1", "erz": "Torite (Ore)", "min": 10.0, "max": 20.0, "wahrscheinlichkeit": 1.0}}]}}}}}}"#
+        );
+        std::fs::write(dir.path().join(mining_data::PLACES_FILE), text).unwrap();
+        MiningData::load(&dir.path().join(mining_data::FILE).to_string_lossy())
+    }
+
+    #[test]
+    fn a_search_for_a_system_lists_all_its_places_and_the_belts_carry_their_names() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let data = places_of_the_systems();
+        let cases: [(&str, &[&str]); 5] = [
+            ("nyx", &[
+                "Glaciem Ring",
+                "Keeger Belt · QV Breaker Station",
+                "QV Extraction Station",
+            ]),
+            ("pyro", &["Pyro I", "PYR5 L1 · PYR5 L2"]),
+            ("stanton", &["Daymar", "Aaron Halo · Mining Base"]),
+            ("glaciem", &["Glaciem Ring"]),
+            ("keeger", &["Keeger Belt · QV Breaker Station"]),
+        ];
+        for (search, expected) in cases {
+            let mut state = MiningState { mining: data.clone(), search: search.to_string(), ..MiningState::default() };
+            let (shown, _) = mining(&context(), &mut state, 1400.0);
+            for name in expected {
+                assert!(shown.contains(&name.to_string()), "{search}: {name}: {shown:?}");
+            }
+        }
+    }
+
+    /// Two moons share a name with their ring; two places hold both raw materials, others one.
+    fn places_for_several() -> MiningData {
+        let dir = versekit_core::testdir::Dir::new("bergbau-mehrere");
+        let place = |system: &str, kind: &str, template: &str, name: &str, mix: &str| {
+            format!(
+                r#"{{"name": "{name}", "system": "{system}", "vorlage": "{template}", "art": "{kind}", "gruppen": [
+                 {{"name": "SpaceShip_Mineables", "wahrscheinlichkeit": 1.0, "lagerstaetten": [{{"mischung": "{mix}", "anteil": 1.0}}]}}]}}"#
+            )
+        };
+        let places = [
+            place("Nyx", "Cluster", "HPP_Nyx_GlaciemRing", "Nyx", "both"),
+            place("Nyx", "Cluster", "HPP_X", "Only Lindinium", "l"),
+            place("Pyro", "Asteroid_ValidQT", "HPP_Pyro_AkiroCluster", "Akiro Cluster", "both"),
+            place("Stanton", "Moon", "HPP_Stanton2c", "Yela", "s"),
+            place("Stanton", "Cluster", "HPP_Stanton2c_Belt", "Yela", "s"),
+            place("Stanton", "Cluster", "HPP_Lagrange_C", "ARC L1", "s"),
+            place("Stanton", "Cluster", "AsteroidCluster_Low_Yield", "ARC L1", "s"),
+        ]
+        .join(",");
+        let part = |ore: &str| format!(r#"{{"element": "{ore}", "erz": "{ore}", "min": 10.0, "max": 20.0}}"#);
+        let (l, s) = (part("Lindinium (Ore)"), part("Savrilium (Ore)"));
+        let text = format!(
+            r#"{{"format": 1, "orte": [{places}], "mischungen": {{"l": {{"teile": [{l}]}}, "s": {{"teile": [{s}]}},
+             "both": {{"teile": [{l}, {s}]}}}}}}"#
+        );
+        std::fs::write(dir.path().join(mining_data::PLACES_FILE), text).unwrap();
+        MiningData::load(&dir.path().join(mining_data::FILE).to_string_lossy())
+    }
+
+    #[test]
+    fn no_two_places_read_alike_and_the_kinds_are_words() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let data = places_for_several();
+        let names: std::collections::BTreeSet<&str> = data.places().iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names.len(), data.places().len(), "{names:?}");
+        assert!(names.contains("Yela") && names.contains("Yela Belt"), "{names:?}");
+        let mut state = MiningState { mining: data, search: "akiro".to_string(), ..MiningState::default() };
+        let (shown, _) = mining(&context(), &mut state, 1400.0);
+        assert!(shown.contains(&"Pyro · Asteroidenfeld".to_string()), "{shown:?}");
+    }
+
+    #[test]
+    fn several_words_with_commas_find_the_places_with_all_of_them_first() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let data = places_for_several();
+        let search = |words: &str| {
+            let mut state = MiningState { mining: data.clone(), search: words.to_string(), ..MiningState::default() };
+            mining(&context(), &mut state, 1400.0).0
+        };
+        let at = |shown: &[String], text: &str| shown.iter().position(|s| s == text);
+        let shown = search("Lindinium, Savrilium");
+        for ore in ["Lindinium (Ore)", "Savrilium (Ore)"] {
+            assert!(at(&shown, ore).is_some(), "{ore}: {shown:?}");
+        }
+        let full = at(&shown, "Glaciem Ring").expect("both").max(at(&shown, "Akiro Cluster").expect("both"));
+        let part = at(&shown, "Only Lindinium").expect("one").min(at(&shown, "Yela").expect("one"));
+        assert!(full < part, "{shown:?}");
+        assert!(shown.contains(&"Nyx · Cluster · 2 von 2".to_string()), "{shown:?}");
+        let shown = search("Nyx, Lindinium, Savrilium");
+        assert!(at(&shown, "Glaciem Ring").is_some(), "{shown:?}");
+        for name in ["Akiro Cluster", "Only Lindinium", "Yela"] {
+            assert!(at(&shown, name).is_none(), "{name}: {shown:?}");
+        }
+    }
+
     #[test]
     fn the_sample_shows_the_method_the_ores_and_their_places() {
         let _language = crate::language_lock();
@@ -193,6 +312,43 @@ mod tests {
     }
 
     #[test]
+    fn showing_an_ore_or_a_place_sets_the_search_the_open_row_and_the_menu_like_the_menus_do() {
+        let mut state = MiningState { tool: 1, ..MiningState::default() };
+        state.show_place("Daymar");
+        assert_eq!(state.search, "Daymar");
+        assert_eq!(state.open.as_deref(), Some("ort:Daymar"));
+        assert!(state.picked_place > 0 && state.picked_ore == 0);
+        state.show_ore("Quantanium (Raw)");
+        assert_eq!(state.search, "Quantanium (Raw)");
+        assert_eq!(state.open.as_deref(), Some("erz:Quantanium (Raw)"));
+        assert!(state.picked_ore > 0 && state.picked_place == 0);
+        // The tool filter stays, an unknown name changes nothing.
+        assert_eq!(state.tool, 1);
+        state.show_ore("Nichts");
+        state.show_place("Nirgends");
+        assert_eq!(state.open.as_deref(), Some("erz:Quantanium (Raw)"));
+    }
+
+    #[test]
+    fn a_click_on_a_place_under_an_ore_shows_the_place_and_one_on_an_ore_under_a_place_shows_the_ore() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let ctx = context();
+        let mut state = MiningState::default();
+        state.jump_to("Quantanium");
+        let shown = settle(&ctx, &mut state);
+        let at = shown.iter().find(|(t, _)| t == "Daymar").expect("place link").1.center();
+        click_on(&ctx, &mut state, at);
+        assert_eq!((state.search.as_str(), state.open.as_deref()), ("Daymar", Some("ort:Daymar")));
+        let shown = settle(&ctx, &mut state);
+        let found = shown.iter().find(|(t, _)| t.starts_with("Hadanite"));
+        let at = found.unwrap_or_else(|| panic!("ore link {shown:?}")).1.center();
+        click_on(&ctx, &mut state, at);
+        assert!(state.search.starts_with("Hadanite"), "{}", state.search);
+        assert_eq!(state.open, Some(format!("erz:{}", state.search)));
+    }
+
+    #[test]
     fn a_place_lists_its_ores_per_tool_and_the_only_one_says_so() {
         let _language = crate::language_lock();
         set_thread_language(Choice::De);
@@ -202,7 +358,7 @@ mod tests {
             ..MiningState::default()
         };
         let (shown, _) = mining(&context(), &mut state, 900.0);
-        assert!(shown.contains(&"Stanton · Moon".to_string()), "{shown:?}");
+        assert!(shown.contains(&"Stanton · Mond".to_string()), "{shown:?}");
         // Two tools: each with its heading; by hand Hadanite is the only ore there.
         assert!(shown.contains(&t("s_bg_art_schiff")) && shown.contains(&t("s_bg_art_fps")), "{shown:?}");
         assert!(shown.contains(&t("s_bg_einziges")), "{shown:?}");
@@ -764,6 +920,14 @@ mod tests {
                 state.look_up(&egui::Context::default());
                 Box::new(move |ui| crate::salvage_page::show_page(ui, scheme, &mut state, &mut crafting))
             }
+            5 => {
+                // A place open, its ores clickable.
+                let mut state = MiningState { signature: "~6400".to_string(), ..MiningState::default() };
+                state.show_place("Daymar");
+                Box::new(move |ui| {
+                    show_page(ui, scheme, &mut state);
+                })
+            }
             4 => {
                 // The tab Signatur with the scanner on, pictures taught (some of one number) and a suspect pattern.
                 use versekit_core::paths::Host;
@@ -846,6 +1010,128 @@ mod tests {
         assert_eq!(harness.state().tab, 2);
         assert!(harness.query_all_by_label_contains(&t("s_bg_scan_kopf")).count() > 0, "the scanner is in its tab");
         assert!(harness.query_by_label(&t("s_bg_lead")).is_none(), "the mining page is not drawn below it");
+    }
+
+    #[test]
+    fn the_table_of_the_signatures_holds_the_values_of_the_data_by_group_and_a_seen_value_finds_them() {
+        use versekit_core::mining_data::SignatureGroup;
+        let data = super::super::sample_data();
+        let rows = data.signature_rows();
+        let row = |name: &str| rows.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}"));
+        // The values of the sample data, one to four chunks; a legendary ore never lies in more than two.
+        let values = |name: &str| (1..=4).map(|n| row(name).value(n)).collect::<Vec<_>>();
+        assert_eq!(values("Titanium (Ore)"), [Some(4270.0), Some(8540.0), Some(12810.0), Some(17080.0)]);
+        assert_eq!(values("Quantanium (Raw)"), [Some(3170.0), Some(6340.0), None, None]);
+        assert_eq!(row("roc").group, SignatureGroup::Vehicle);
+        assert_eq!(row("fps").group, SignatureGroup::Hand);
+        assert_eq!(row("salvage").group, SignatureGroup::Salvage);
+        let order: Vec<usize> =
+            rows.iter().map(|r| SignatureGroup::ALL.iter().position(|g| *g == r.group).unwrap_or(9)).collect();
+        assert!(order.windows(2).all(|pair| pair[0] <= pair[1]), "the groups stand together");
+        let found = |query: &str| {
+            data.seen_signature(query).into_iter().map(|hit| (hit.name, hit.chunks)).collect::<Vec<_>>()
+        };
+        let titanium = ("Titanium (Ore)".to_string(), 2);
+        assert!(found("8540").contains(&titanium), "the exact value");
+        assert!(found("8,540").contains(&titanium), "with the separator of the HUD");
+        // 0.05 percent of 8,540 are 4.27.
+        assert!(found("8544").contains(&titanium), "4 off");
+        assert!(!found("8546").contains(&titanium), "6 off is another value");
+    }
+
+    #[test]
+    fn the_tab_signatures_shows_the_table_sorts_it_and_searches_a_value() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (_dir, mut state) = page_with_files("bergbau-reiter-signaturen");
+        state.mining = super::super::sample_data();
+        state.tab = 2;
+        let mut harness = Harness::builder()
+            .with_size(vec2(1000.0, 1800.0))
+            .with_context_setup(crate::install)
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .build_ui_state(
+                |ui, state: &mut MiningState| {
+                    let scheme = versekit_core::theme::current();
+                    show_page_with(ui, scheme, state, None);
+                },
+                state,
+            );
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Titanium (Ore)").is_some(), "the table");
+        assert!(harness.query_by_label("17080").is_some(), "four chunks of titanium");
+        let top = |harness: &Harness<'_, MiningState>, name: &str| harness.get_by_label(name).rect().top();
+        assert!(top(&harness, "Gold (Ore)") < top(&harness, "Titanium (Ore)"), "by name at first");
+        harness.get_by_label("1×").click();
+        harness.run_steps(3);
+        harness.get_by_label("1×").click();
+        harness.run_steps(3);
+        assert!(top(&harness, "Titanium (Ore)") < top(&harness, "Gold (Ore)"), "the largest value first");
+        // The rectangles painted with an outline of this width in the accent.
+        let outlined = |harness: &Harness<'_, MiningState>, width: f32| {
+            let accent = crate::color(versekit_core::theme::current().accent);
+            harness
+                .output()
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(r) if r.stroke.width == width && r.stroke.color == accent => Some(r.rect),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        use super::super::signature_table::{CELL_OUTLINE, ROW_OUTLINE};
+        assert!(outlined(&harness, ROW_OUTLINE).is_empty(), "nothing is marked without a value");
+        assert!(harness.query_all_by_label(&t("s_bg_tab_klasse_gewoehnlich")).count() >= 2, "legend and row");
+        harness.state_mut().table.search = "8540".to_string();
+        harness.run_steps(3);
+        let said = "Passt: Titanium (Ore) mit 2 Brocken";
+        assert!(harness.query_by_label(said).is_some(), "the seen value, said above the table");
+        assert!(harness.query_by_label("Gold (Ore)").is_some(), "the table stays");
+        let rows = outlined(&harness, ROW_OUTLINE);
+        assert_eq!(rows.len(), 1, "one row is outlined");
+        let name = harness.get_by_label("Titanium (Ore)").rect();
+        assert!(rows[0].contains(name.center()), "the row of titanium");
+        let cells = outlined(&harness, CELL_OUTLINE);
+        assert_eq!(cells.len(), 1, "one cell is filled");
+        assert!(cells[0].contains(harness.get_by_label("8540").rect().center()), "the cell of two chunks");
+        harness.state_mut().table.search = "gold".to_string();
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Gold (Ore)").is_some() && harness.query_by_label("Titanium (Ore)").is_none());
+    }
+
+    /// The tab as pictures: the table with its colours, and with a value typed in (the row and the cell that fit are
+    /// outlined); kept where `VERSEKIT_PICTURES` names a folder, to be looked at.
+    #[test]
+    fn the_signature_table_in_pictures() {
+        use crate::test_picture::{dark_and_light, frame, keep};
+        let _language = crate::language_lock();
+        for language in [Choice::De, Choice::En] {
+            set_thread_language(language);
+            for scheme in dark_and_light() {
+                for (name, typed) in [("tabelle", ""), ("wert-8540", "8540")] {
+                    let (_dir, mut state) = page_with_files("bergbau-tabelle-bild");
+                    state.mining = super::super::sample_data();
+                    state.tab = 2;
+                    state.table.search = typed.to_string();
+                    let ctx = egui::Context::default();
+                    crate::install(&ctx);
+                    crate::apply(&ctx, scheme);
+                    let image = frame(&ctx, scheme, vec2(900.0, 640.0), 1.5, |ui| {
+                        show_page_with(ui, scheme, &mut state, None);
+                    });
+                    let ground = *image.get_pixel(0, 0);
+                    let drawn = image.pixels().filter(|p| **p != ground).count();
+                    assert!(drawn > 5_000, "{language:?} {name}: the tab is drawn ({drawn})");
+                    if let Some(path) = keep(&image, &format!("signatur-tabelle-{}-{name}-{language:?}.png", scheme.id)) {
+                        eprintln!("picture: {}", path.display());
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -938,7 +1224,7 @@ mod tests {
             set_thread_language(lang);
             for points in crate::test_sizes() {
                 for width in [380.0, 520.0, 900.0] {
-                    for which in 0..5 {
+                    for which in 0..6 {
                         let ctx = context();
                         crate::apply_size(&ctx, points);
                         let mut page = filled_page(which);

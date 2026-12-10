@@ -24,12 +24,14 @@
 //! The trips of one start are fetched when the start is chosen, the chains
 //! fetch the starts they pass through; both run beside the page.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
 use egui::{RichText, Ui};
 use versekit_core::formats;
+use versekit_core::jsonio::Value;
 use versekit_core::language::{self, Arg, Lang, t, tf};
 use versekit_core::paths::Paths;
 use versekit_core::routes::{self, ChainOptions, Leg, Routes};
@@ -69,6 +71,7 @@ struct Key {
     stops: i64,
     round: bool,
     dest: Option<String>,
+    stations: bool,
 }
 
 type Chains = Vec<(f64, Vec<Leg>)>;
@@ -96,10 +99,14 @@ pub struct RoutesState {
     stops: i64,
     round: bool,
     everywhere: bool,
+    /// Buy and sell on space stations only (setting [`STATIONS_SETTING`]).
+    stations_only: bool,
     start_job: Option<(String, Job<bool>)>,
     chain_job: Option<(Key, Job<Chains>)>,
     chains: Option<(Key, Chains)>,
     all_job: Option<(Job<usize>, Arc<AtomicUsize>)>,
+    /// How the last search everywhere ended, said beside its button until the next one starts.
+    all_said: Option<String>,
     ships_job: Option<Job<bool>>,
     ships_asked: bool,
     /// Starts whose trips could not be fetched: the page says so instead of "nothing pays".
@@ -116,8 +123,9 @@ pub struct RoutesState {
 /// The best chains over all starts: profit, name of the start, trips.
 type AnywhereChains = Vec<(f64, String, Vec<Leg>)>;
 
-/// What the list of all starts was calculated for: hold, money, short, stops, round trip, version of the trips.
-type EverywhereKey = (i64, i64, bool, i64, bool, u64);
+/// What the list of all starts was calculated for: hold, money, short, stops, round trip, version of the trips,
+/// space stations only.
+type EverywhereKey = (i64, i64, bool, i64, bool, u64, bool);
 
 impl Default for RoutesState {
     fn default() -> Self {
@@ -142,10 +150,12 @@ impl Default for RoutesState {
             stops: 2,
             round: false,
             everywhere: false,
+            stations_only: false,
             start_job: None,
             chain_job: None,
             chains: None,
             all_job: None,
+            all_said: None,
             ships_job: None,
             ships_asked: false,
             failed_starts: Vec::new(),
@@ -174,7 +184,11 @@ fn as_int(text: &str, fallback: i64) -> i64 {
 impl RoutesState {
     /// With own data: the price list, the trips and the ships of the data folder.
     pub fn with_files(paths: &Paths) -> RoutesState {
-        let mut state = RoutesState { paths: Some(trade::job_paths(paths)), ..RoutesState::default() };
+        let mut state = RoutesState {
+            paths: Some(trade::job_paths(paths)),
+            stations_only: paths.setting_bool(trade::STATIONS_SETTING, false),
+            ..RoutesState::default()
+        };
         state.reload();
         state
     }
@@ -192,7 +206,54 @@ impl RoutesState {
         self.selling = Selling::load(&paths);
         self.book = Routes::load(&paths);
         self.market = Market::load(&paths);
+        self.book.only = self.allowed();
         self.book_version += 1;
+    }
+
+    /// The terminals the page may use, `None` for all. A price list that does not say which are stations
+    /// narrows nothing: the page says so instead of showing an empty list.
+    fn allowed(&self) -> Option<HashSet<String>> {
+        (self.stations_only && self.selling.knows_stations()).then(|| self.selling.station_terminals())
+    }
+
+    /// The trading posts the page offers.
+    fn posts(&self) -> Vec<(String, String)> {
+        let mut posts = routes::trade_posts(&self.selling);
+        if let Some(only) = self.allowed() {
+            posts.retain(|(ident, _)| only.contains(ident));
+        }
+        posts
+    }
+
+    /// Space stations only, on or off: kept as a setting; a start or destination on the ground is dropped.
+    pub(crate) fn set_stations_only(&mut self, on: bool) {
+        if let Some(paths) = &self.paths {
+            paths.set_setting(trade::STATIONS_SETTING, Value::Bool(on));
+        }
+        self.take_stations_only(on);
+    }
+
+    /// Is the switch "space stations only" on (for the tests of the trade pages)?
+    #[cfg(test)]
+    pub(crate) fn stations_only(&self) -> bool {
+        self.stations_only
+    }
+
+    /// Takes over the switch without writing it (the other trade page may have changed it).
+    fn take_stations_only(&mut self, on: bool) {
+        self.stations_only = on;
+        self.book.only = self.allowed();
+        if self.start.as_ref().is_some_and(|(ident, _)| !self.book.allows(ident)) {
+            self.start = None;
+            self.place_text.clear();
+            self.clear_dest();
+        }
+        if self.dest.as_ref().is_some_and(|(ident, _)| !self.book.allows(ident)) {
+            self.clear_dest();
+        }
+        self.system = 0;
+        self.chains = None;
+        self.chain_job = None;
     }
 
     fn follow(&mut self, ui: &Ui) {
@@ -201,6 +262,12 @@ impl RoutesState {
             return;
         }
         self.looked_at = now;
+        let stations = self.paths.as_ref().map(|paths| paths.setting_bool(trade::STATIONS_SETTING, false));
+        if let Some(on) = stations
+            && on != self.stations_only
+        {
+            self.take_stations_only(on);
+        }
         if let Some(files) = self.files()
             && self.seen != [modified(&files[0]), modified(&files[1]), modified(&files[2])]
         {
@@ -242,7 +309,8 @@ impl RoutesState {
             std::mem::take(&mut self.market),
             self.seen,
         );
-        *self = RoutesState { paths, selling, book, market, seen, ships_asked, ..RoutesState::default() };
+        let stations_only = self.stations_only;
+        *self = RoutesState { paths, selling, book, market, seen, ships_asked, stations_only, ..RoutesState::default() };
         // A running search of all posts goes on; its result is read when it is done.
         self.all_job = jobs.2;
     }
@@ -365,6 +433,7 @@ impl RoutesState {
             // A way to a destination has no round trip.
             round: self.round && self.dest.is_none(),
             dest: self.dest.as_ref().map(|(ident, _)| ident.clone()),
+            stations: self.stations_only,
         })
     }
 
@@ -395,11 +464,17 @@ impl RoutesState {
                 Polled::Lost => self.chain_job = None,
             }
         }
-        if let Some((job, _)) = &self.all_job
-            && !matches!(job.poll(), Polled::Running)
-        {
-            self.all_job = None;
-            reload = true;
+        if let Some((job, _)) = &self.all_job {
+            let ended = match job.poll() {
+                Polled::Running => None,
+                Polled::Done(done) => Some(Some(done)),
+                Polled::Lost => Some(None),
+            };
+            if let Some(done) = ended {
+                self.all_job = None;
+                self.all_said = Some(everywhere_said(done));
+                reload = true;
+            }
         }
         if let Some(job) = &self.ships_job
             && !matches!(job.poll(), Polled::Running)
@@ -425,10 +500,12 @@ impl RoutesState {
         }
         let Some(paths) = self.paths.clone() else { return };
         let asked = key.clone();
+        let only = self.book.only.clone();
         self.chain_job = Some((
             key,
             Job::spawn(ctx, "routes-chain", move || {
                 let mut book = Routes::load(&paths);
+                book.only = only;
                 let fetch = trade::fetcher();
                 let now = trade::now();
                 if let Some(dest) = &asked.dest {
@@ -490,7 +567,11 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState) {
 /// The fields. While no start is chosen the field for it wears a ring and a line says to choose it first;
 /// the field takes the keyboard focus when the page opens.
 fn inputs(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState, opened: bool) {
-    let posts = routes::trade_posts(&state.selling);
+    if trade::stations_switch(ui, scheme, state.stations_only, state.selling.knows_stations()) {
+        state.set_stations_only(!state.stations_only);
+    }
+    ui.add_space(GAP);
+    let posts = state.posts();
     let systems = state.systems(&posts);
     ui.label(RichText::new(t("s_rt_wo")).strong());
     // The system narrows the list of places.
@@ -759,7 +840,7 @@ fn results(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState) {
 
 /// The button for the search of all posts, its progress and the number of posts known.
 fn everywhere_bar(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState) {
-    let posts = routes::trade_posts(&state.selling);
+    let posts = state.posts();
     let running = state.all_job.is_some();
     ui.horizontal_wrapped(|row| {
         let text = if running { t("s_rt_ueberall_laeuft") } else { t("s_rt_ueberall_suchen") };
@@ -781,6 +862,7 @@ fn everywhere_bar(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState) {
             let posts = posts.clone();
             state.everywhere = true;
             state.start = None;
+            state.all_said = None;
             state.clear_dest();
             state.all_job = Some((
                 Job::spawn(&ctx, "routes-all", move || {
@@ -811,7 +893,20 @@ fn everywhere_bar(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState) {
                 &tf("s_rt_ueberall_stand", &[("0", Arg::from(done)), ("1", Arg::from(posts.len()))]),
             );
         }
+        if !running && let Some(said) = &state.all_said {
+            trade::quiet(row, scheme, said);
+        }
     });
+}
+
+/// How a search everywhere ended: `Some(n)` posts were looked at (none: fetching from the network is switched off),
+/// `None` the work ended without an answer.
+fn everywhere_said(done: Option<usize>) -> String {
+    match done {
+        Some(0) => t("s_rt_ueberall_nichts"),
+        Some(_) => t("s_rt_ueberall_fertig"),
+        None => t("s_rt_ueberall_abgebrochen"),
+    }
 }
 
 fn from_start(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState, lang: Lang) {
@@ -937,11 +1032,12 @@ fn to_dest(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState, lang: Lang, st
 
 fn everywhere_list(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState, lang: Lang) {
     ui.label(RichText::new(t("s_rt_ueberall_titel")).strong());
-    let posts = routes::trade_posts(&state.selling);
+    let posts = state.posts();
     let options =
         ChainOptions { short: state.short, most: CHAINS_ANYWHERE, stops: state.stops, round_trip: state.round };
     let (scu, money) = (state.scu(), state.money());
-    let key: EverywhereKey = (scu, money, state.short, state.stops, state.round, state.book_version);
+    let key: EverywhereKey =
+        (scu, money, state.short, state.stops, state.round, state.book_version, state.stations_only);
     if state.everywhere_cache.as_ref().is_none_or(|(known, _)| *known != key) {
         let found = routes::best_chains_anywhere(&mut state.book, &posts, scu, money as f64, options);
         state.everywhere_cache = Some((key, found));
@@ -1152,6 +1248,21 @@ mod tests {
     use super::*;
     use egui::{Rect, Shape, vec2};
     use versekit_core::language::{Choice, set_thread_language};
+
+    /// Every end of a search everywhere has its sentence in both languages: done, nothing fetched, stopped.
+    #[test]
+    fn every_end_of_the_search_everywhere_is_said() {
+        let _language = crate::language_lock();
+        for lang in [Choice::De, Choice::En] {
+            set_thread_language(lang);
+            let said = [everywhere_said(Some(4)), everywhere_said(Some(0)), everywhere_said(None)];
+            for text in &said {
+                assert!(!text.is_empty() && !text.starts_with("s_rt_"), "{lang:?}: {text}");
+            }
+            assert!(said[0] != said[1] && said[1] != said[2] && said[0] != said[2], "{said:?}");
+        }
+        set_thread_language(Choice::De);
+    }
 
     /// One page of the routes in its own context, drawn frame by frame.
     struct Rig {
@@ -1369,6 +1480,51 @@ mod tests {
         }
         // Both ways of drawing a station were seen, so neither goes untested.
         assert!(tables > 0 && blocks > 0, "tables {tables}, blocks {blocks}");
+    }
+
+    /// "Space stations only" drops a destination on the ground, takes its place out of the lists and brings
+    /// all places back when switched off; a price list without the mark narrows nothing and says so.
+    #[test]
+    fn the_switch_for_space_stations_narrows_the_page() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let mut rig = rig_with_routes(["Alpha", "Bodenstadt", "Gamma"]);
+        let frame = rig.settle();
+        assert!(frame.shows(&t("s_rt_nur_stationen")));
+        assert!(frame.shows(&t("s_rt_stationen_erst_preise")), "a locked switch says why where it is seen");
+        rig.state.set_stations_only(true);
+        assert_eq!(rig.state.ends(), (Some("A"), Some("B")), "a list that does not say narrows nothing");
+        assert!(rig.settle().shows(&t("s_rt_stationen_unbekannt")));
+        for (ident, name, station) in [("A", "Alpha", true), ("B", "Bodenstadt", false), ("C", "Gamma", true)] {
+            let spot = selling::Terminal { name: name.into(), station: Some(station), ..Default::default() };
+            rig.state.selling.terminals.set(ident, spot);
+        }
+        rig.state.set_stations_only(true);
+        assert_eq!(rig.state.ends(), (Some("A"), None));
+        assert_eq!(rig.state.posts().iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>(), ["A", "C"]);
+        let frame = rig.settle();
+        assert!(!frame.texts.iter().any(|(text, _)| text.contains("Bodenstadt")), "{:?}", frame.texts);
+        assert!(!frame.shows(&t("s_rt_stationen_unbekannt")));
+        assert!(!frame.shows(&t("s_rt_stationen_erst_preise")));
+        rig.state.reset();
+        assert!(rig.state.stations_only, "Reset keeps the setting");
+        rig.state.set_stations_only(false);
+        assert_eq!(rig.state.posts().len(), 3);
+    }
+
+    /// The switch is kept as a setting of the data folder and is on again when the page is opened anew.
+    #[test]
+    fn the_switch_for_space_stations_is_remembered() {
+        let dir = versekit_core::testdir::Dir::new("routen-stationen");
+        let data = dir.path().to_string_lossy().into_owned();
+        let vars = [("VERSEKIT_HOME", data.as_str())];
+        let paths = Paths::new(versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &vars, "/"));
+        let mut state = RoutesState::with_files(&paths);
+        assert!(!state.stations_only, "off until switched on");
+        state.set_stations_only(true);
+        assert!(RoutesState::with_files(&paths).stations_only);
+        state.set_stations_only(false);
+        assert!(!RoutesState::with_files(&paths).stations_only);
     }
 
     /// The old prices carry a warning in the line of the age; fresh ones do not.

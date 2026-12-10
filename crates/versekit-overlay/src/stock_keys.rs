@@ -45,7 +45,11 @@ fn read_card(paths: &Paths, target: Target, pointer: (i32, i32)) -> Result<Readi
         Ok(GameRead::Card(card)) => {
             let reading = card.reading();
             if reading == Reading::Nothing {
-                log("keine lagerkarte am zeiger");
+                // No card under the pointer is a miss of the player, not a fault: a note, with the picture of what
+                // the search saw kept beside it.
+                report_miss(paths, &card, &seen.to_string(), versekit_core::export::now_unix());
+            } else if matches!(reading, Reading::Unsure { .. }) {
+                note(&question_text(&card));
             }
             Ok(reading)
         }
@@ -68,6 +72,38 @@ fn read_card(paths: &Paths, target: Target, pointer: (i32, i32)) -> Result<Readi
     }
 }
 
+/// How many pictures of misses are kept: the oldest is written over by the next.
+const MISS_PICTURES: i64 = 10;
+
+/// The line for the error log about a miss: why nothing was found, and where the picture of the part of the screen
+/// around the pointer was kept (a ring of [`MISS_PICTURES`] files in the data folder; it holds the screen as the
+/// game showed it, and stays on the computer).
+fn miss_text(paths: &Paths, card: &stock_scan::CardOutcome, now: i64) -> String {
+    let Some(miss) = &card.miss else { return "keine lagerkarte am zeiger".to_string() };
+    let mut text = format!("keine lagerkarte am zeiger ({})", miss.why);
+    if let Some(png) = &miss.picture {
+        let name = format!("lagerscan_fehlgriff_{}.png", now.rem_euclid(MISS_PICTURES));
+        if versekit_core::jsonio::write_new(&paths.app_file(&name), png).is_ok() {
+            text.push_str(&format!(", bild {name}"));
+        }
+    }
+    text
+}
+
+/// What a card read that became a question looked like, for the error log (a note): the name and the candidates, how
+/// sure the reading was, whether an amount was read, where the frame of the card stood and the lines read.
+fn question_text(card: &stock_scan::CardOutcome) -> String {
+    format!(
+        "rueckfrage: name {:?} kandidaten {:?} gewissheit {:?} menge_gelesen {} menge {} rahmen {:?} zeilen {:?}",
+        card.name, card.candidates, card.certainty, card.quantity_read, card.quantity, card.frame, card.lines
+    )
+}
+
+/// Writes the miss into the error log as a note (not an error), with what the screen showed (`seen`).
+fn report_miss(paths: &Paths, card: &stock_scan::CardOutcome, seen: &str, now: i64) {
+    versekit_core::errors::note("overlay.lager_hotkey", &format!("{}: {seen}", miss_text(paths, card, now)));
+}
+
 /// The work of one press, without the thread. The checks that need no screen come first: a scan into the stock
 /// of the unit without the setting, and a place that is not known, stop before anything is read.
 pub fn scan(paths: &Paths, target: Target, pointer: Option<(i32, i32)>, now: i64) -> Outcome {
@@ -84,7 +120,7 @@ pub fn scan(paths: &Paths, target: Target, pointer: Option<(i32, i32)>, now: i64
     };
     let link = (target == Target::Unit && reading != Reading::Nothing).then(|| {
         let account = LogSource::new(paths, LogSource::sources_of(paths)).own_account(None);
-        stock_scan_book::org::OrgLink::system(paths, account, env!("CARGO_PKG_VERSION"))
+        stock_scan_book::org::OrgLink::system(paths, account, versekit_core::edition::VERSION)
     });
     let unit: Option<&dyn UnitStock> = link.as_ref().and_then(Option::as_ref).map(|l| l as &dyn UnitStock);
     stock_scan_book::run(&Run { paths, target, place: Some(place), place_since, unit, now }, reading)
@@ -118,6 +154,36 @@ mod tests {
 
     fn paths() -> Paths {
         Paths::new(versekit_core::paths::Host::current())
+    }
+
+    /// A press with no card under the pointer is a note of the error log, never an error (no red "report an error"),
+    /// and the picture of the search is kept in a ring of files.
+    #[test]
+    fn a_miss_is_a_note_with_its_picture_kept_in_a_ring() {
+        use versekit_core::stock_scan::{CardOutcome, Miss};
+        let root = std::env::temp_dir().join(format!("vk-fehlgriff-{}", versekit_core::testdir::run_tag()));
+        std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
+        let host = versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
+        let png = vec![137, 80, 78, 71, 1, 2, 3];
+        let card = CardOutcome {
+            miss: Some(Miss { why: "keine_karte", picture: Some(png.clone()) }),
+            ..CardOutcome::nothing()
+        };
+        let ((), caught) = versekit_core::errors::captured(|| report_miss(&paths, &card, "zeiger 1,2", 1_800_000_003));
+        assert_eq!(caught.len(), 1, "{caught:?}");
+        let one = &caught[0];
+        assert!(one.note && one.label == "overlay.lager_hotkey", "a note, no error: {one:?}");
+        assert!(one.text.contains("keine_karte") && one.text.contains("lagerscan_fehlgriff_3.png"), "{one:?}");
+        assert_eq!(std::fs::read(paths.app_file("lagerscan_fehlgriff_3.png")).expect("kept"), png);
+        // The next one in the ring: another file; ten seconds later the same file is written over.
+        report_miss(&paths, &card, "", 1_800_000_004);
+        assert!(std::path::Path::new(&paths.app_file("lagerscan_fehlgriff_4.png")).exists());
+        // Without a reason or a picture: still a note, nothing written.
+        let plain = CardOutcome::nothing();
+        let ((), caught) = versekit_core::errors::captured(|| report_miss(&paths, &plain, "", 1_800_000_005));
+        assert!(caught.iter().all(|c| c.note) && !std::path::Path::new(&paths.app_file("lagerscan_fehlgriff_5.png")).exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

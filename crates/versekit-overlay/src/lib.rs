@@ -78,6 +78,7 @@ mod picture;
 mod probe;
 mod probe_x11;
 mod refinery;
+mod telemetry_pace;
 #[cfg(windows)]
 mod scan_window;
 mod scanner;
@@ -311,7 +312,14 @@ pub fn already_running(by_main_window: bool, log_to: LogTo<'_>) -> bool {
         return true;
     }
     let send = |overlay| window_signal::send(overlay, Signal::Overview);
-    settle(found, window_signal::answers, send, window_signal::bring_to_front, |window| no_answer(window, log_to))
+    settle(found, window_signal::answers, send, raise_with_front, |window| no_answer(window, log_to))
+}
+
+/// Brings the window `hwnd` of a running start up and gives it the front and the keyboard.
+fn raise_with_front(hwnd: isize) {
+    window_signal::bring_to_front(hwnd);
+    #[cfg(windows)]
+    win::give_front(hwnd);
 }
 
 /// What a start does with what it found of a running start ([`look_for_first`]); true when it has nothing left to
@@ -410,7 +418,7 @@ fn note_in(log_to: LogTo<'_>, label: &str, message: &str) {
         None => Some(Paths::new(Host::current())),
     };
     let Some(paths) = paths else { return };
-    let log = versekit_core::error_log::ErrorLog::new(&paths, env!("CARGO_PKG_VERSION"));
+    let log = versekit_core::error_log::ErrorLog::new(&paths, versekit_core::edition::VERSION);
     let problem = versekit_core::error_log::Problem { kind: versekit_core::hang_guard::KIND, message, trace: None };
     log.record(label, Some(problem), "");
 }
@@ -555,7 +563,8 @@ pub fn run(args: Args) -> eframe::Result {
         let own: &'static Paths = Box::leak(Box::new(paths.working_copy()));
         // The player's own UEX token for the requests of the overlay; a copy of the data loads none.
         versekit_core::uex_token::start(own);
-        diagnostics::init_for(own, diagnostics::Role::Overlay, env!("CARGO_PKG_VERSION"));
+        versekit_core::telemetry::passphrase::start(own);
+        diagnostics::init_for(own, diagnostics::Role::Overlay, versekit_core::edition::VERSION);
     }
     trail_start_notes();
     trail::step("Overlay wird gebaut");
@@ -687,7 +696,7 @@ mod tests {
         let line = "Zweiter Start: das laufende VerseKit antwortet nicht; gewählt: warten";
         note_in(LogTo::Nowhere, hang_choice::LABEL_START, line);
         let paths = Paths::for_copy(Host::current(), &root).expect("copy");
-        let log = versekit_core::error_log::ErrorLog::new(&paths, env!("CARGO_PKG_VERSION"));
+        let log = versekit_core::error_log::ErrorLog::new(&paths, versekit_core::edition::VERSION);
         assert_eq!(log.count(), 0, "nothing on the samples");
         note_in(LogTo::Data(Some(&root)), hang_choice::LABEL_START, line);
         let entries = log.latest(5);
@@ -696,7 +705,7 @@ mod tests {
         assert_eq!(text("stelle"), "haenger:zweitstart");
         assert_eq!(text("art"), versekit_core::hang_guard::KIND);
         assert_eq!(text("meldung"), line);
-        assert_eq!(text("fassung"), env!("CARGO_PKG_VERSION"));
+        assert_eq!(text("fassung"), versekit_core::edition::VERSION);
         assert!(!text("zeit").is_empty());
     }
 }

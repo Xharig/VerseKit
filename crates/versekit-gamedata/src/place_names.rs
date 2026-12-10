@@ -130,6 +130,8 @@ pub fn keep_current(archive: &Path, file: &str) -> Keep {
 /// Keeps the names of the data folder of `paths` current for its archive and notes what went wrong: a failure in
 /// the error log, too few names in the start trail. Without a game nothing happens.
 pub fn keep(paths: &versekit_core::paths::Paths) -> Option<Keep> {
+    // The storage locations of the stock come from the same database and are renewed along with the names.
+    crate::storage_places::keep(paths);
     let archive = paths.archive_file()?;
     let _topic = versekit_core::archive_lock::reading_for("signatures");
     let outcome = keep_current(Path::new(&archive), &paths.app_file(FILE));

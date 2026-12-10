@@ -19,6 +19,9 @@
 //! text its `displayName` points to. The commodity terminal names a good in the log by this GUID only
 //! (`resourceGUID[…]`). Placeholders and goods without a text stay out.
 //!
+//! A good the database allows into a cargo box is one the stock can hold: those names are kept next to the others
+//! (`lagerbar`), and the stock adds the ones its goods list does not have (`versekit_core::stock_data`).
+//!
 //! The names are read once per state of the `Data.p4k` (size and time) and kept as `waren-namen.json` in the data
 //! folder, where the stock journal reads them (`versekit_core::stock_journal::names`).
 
@@ -33,7 +36,7 @@ use crate::quality_goods::{Keep, archive_stamp, parse_ini};
 /// The file in the data folder.
 pub use versekit_core::stock_journal::names::COMMODITY_NAMES_FILE as FILE;
 /// The layout of [`FILE`].
-pub const FORMAT: i64 = 1;
+pub const FORMAT: i64 = 2;
 /// The type of the records that are goods.
 const RESOURCE_TYPE: &str = "ResourceType";
 /// Fewer names mean the database was not understood: then nothing is kept.
@@ -65,6 +68,48 @@ pub fn extract(forge: &DataForge<'_>, raw_ini: &[u8]) -> Vec<(String, String)> {
     found
 }
 
+/// What [`FILE`] keeps.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Goods {
+    /// (GUID in lower case, name) of every good.
+    pub names: Vec<(String, String)>,
+    /// The names of the goods the stock can hold, sorted, each once.
+    pub storable: Vec<String>,
+}
+
+/// The names of `names` whose record says it goes into a cargo box.
+fn storable(forge: &DataForge<'_>, names: &[(String, String)]) -> Vec<String> {
+    let mut builder = p4kx_dataforge::TreeBuilder::new();
+    let mut found = std::collections::BTreeSet::new();
+    for record in forge.records() {
+        if record.type_name().ok() != Some(RESOURCE_TYPE) {
+            continue;
+        }
+        let Ok(tree) = builder.build(&record) else { continue };
+        if !matches!(tree.field("validateDefaultCargoBox"), Some(Value::Bool(true))) {
+            continue;
+        }
+        let guid = record.guid().to_string().to_lowercase();
+        if let Some((_, name)) = names.iter().find(|(known, _)| *known == guid) {
+            found.insert(name.clone());
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// The goods of the DataForge `bytes`, named from the English `global.ini` `ini`.
+///
+/// # Errors
+///
+/// [`Error::DataForge`] when the bytes are no readable DataForge.
+pub fn goods_from_dataforge(bytes: &[u8], ini: &[u8]) -> Result<Goods, Error> {
+    let names = names_from_dataforge(bytes, ini)?;
+    let forge = DataForge::open(bytes)
+        .map_err(|source| Error::DataForge { entry: "Data\\Game2.dcb".to_string(), source: Box::new(source) })?;
+    let storable = storable(&forge, &names);
+    Ok(Goods { names, storable })
+}
+
 /// The names of the goods of the DataForge `bytes`, named from the English `global.ini` `ini`.
 ///
 /// # Errors
@@ -76,13 +121,14 @@ pub fn names_from_dataforge(bytes: &[u8], ini: &[u8]) -> Result<Vec<(String, Str
     Ok(extract(&forge, ini))
 }
 
-/// The text of [`FILE`] for the names read from an archive with `stamp`.
-pub fn file_text(stamp: &str, names: &[(String, String)]) -> String {
-    let goods = names.iter().map(|(guid, name)| (guid.clone(), Json::str(name))).collect();
+/// The text of [`FILE`] for the goods read from an archive with `stamp`.
+pub fn file_text(stamp: &str, read: &Goods) -> String {
+    let goods = read.names.iter().map(|(guid, name)| (guid.clone(), Json::str(name))).collect();
     let data = Json::Object(vec![
         ("format".into(), Json::int(FORMAT)),
         ("stand".into(), Json::str(stamp)),
         ("waren".into(), Json::Object(goods)),
+        ("lagerbar".into(), Json::Array(read.storable.iter().map(Json::str).collect())),
     ]);
     jsonio::dumps(&data, None, false)
 }
@@ -94,23 +140,19 @@ pub fn is_current(file: &str, stamp: &str) -> bool {
 }
 
 /// Reads the names with `read` and writes `file` when it does not belong to the archive at `archive` as it is now.
-pub fn keep_current_with(
-    archive: &Path,
-    file: &str,
-    read: impl FnOnce() -> Result<Vec<(String, String)>, Error>,
-) -> Keep {
+pub fn keep_current_with(archive: &Path, file: &str, read: impl FnOnce() -> Result<Goods, Error>) -> Keep {
     let Some(stamp) = archive_stamp(archive) else { return Keep::NoArchive };
     if is_current(file, &stamp) {
         return Keep::Current;
     }
-    let names = match read() {
-        Ok(names) => names,
+    let goods = match read() {
+        Ok(goods) => goods,
         Err(error) => return Keep::Failed(error.to_string()),
     };
-    if names.len() < MINIMUM {
-        return Keep::TooFew(names.len());
+    if goods.names.len() < MINIMUM {
+        return Keep::TooFew(goods.names.len());
     }
-    match jsonio::write_text_atomic(file, &file_text(&stamp, &names), Newline::Keep) {
+    match jsonio::write_text_atomic(file, &file_text(&stamp, &goods), Newline::Keep) {
         Ok(()) => Keep::Written,
         Err(error) if versekit_core::writeguard::refused(&error) => Keep::Refused,
         Err(error) => Keep::Failed(error.to_string()),
@@ -121,7 +163,7 @@ pub fn keep_current_with(
 pub fn keep_current(archive: &Path, file: &str) -> Keep {
     keep_current_with(archive, file, || {
         let game = crate::GameData::open_file(archive)?;
-        names_from_dataforge(&game.dataforge_bytes()?, &game.english_ini_bytes()?)
+        goods_from_dataforge(&game.dataforge_bytes()?, &game.english_ini_bytes()?)
     })
 }
 
@@ -150,14 +192,24 @@ mod tests {
     fn good(guid: u128, kind: &str, name: &str, key: &str) -> TestRecord {
         TestRecord::new(guid, kind, format!("{kind}.{name}"), "libs/foundry/records/resourcetypedatabase/db.xml")
             .value("displayName", TestValue::text(key))
+            // Only the numbered goods go into a cargo box.
+            .value("validateDefaultCargoBox", TestValue::Bool(name.starts_with("Good")))
     }
 
     /// A database with `count` goods, a placeholder, a record of another type and one without a text.
     fn forge(count: u128) -> Vec<u8> {
         let mut builder = DataForgeBuilder::new()
             .version(8)
-            .structure(TestStruct::new(RESOURCE_TYPE).field("displayName", TestType::Locale))
-            .structure(TestStruct::new("OtherThing").field("displayName", TestType::Locale));
+            .structure(
+                TestStruct::new(RESOURCE_TYPE)
+                    .field("displayName", TestType::Locale)
+                    .field("validateDefaultCargoBox", TestType::Bool),
+            )
+            .structure(
+                TestStruct::new("OtherThing")
+                    .field("displayName", TestType::Locale)
+                    .field("validateDefaultCargoBox", TestType::Bool),
+            );
         for n in 0..count {
             builder = builder.record(good(0x5000 + n, RESOURCE_TYPE, &format!("Good{n}"), &format!("@good_{n}")));
         }
@@ -210,6 +262,13 @@ mod tests {
     }
 
     #[test]
+    fn only_a_good_for_a_cargo_box_is_one_the_stock_can_hold() {
+        let read = goods_from_dataforge(&forge(2), &ini(2)).expect("goods");
+        assert_eq!(read.names.len(), 3, "{:?}", read.names);
+        assert_eq!(read.storable, ["Good 0", "Good 1"], "Stims of this database goes into no box");
+    }
+
+    #[test]
     fn the_file_is_written_once_per_state_of_the_archive_and_the_journal_reads_it() {
         let dir = versekit_core::testdir::Dir::new("warennamen");
         let archive = dir.path().join("Data.p4k");
@@ -222,7 +281,7 @@ mod tests {
         let file = paths.app_file(FILE);
         assert_eq!(keep_current_with(&archive, &file, || unreachable!("no archive, no reading")), Keep::NoArchive);
         std::fs::write(&archive, b"p4k").unwrap();
-        let read = || names_from_dataforge(&forge(MINIMUM as u128), &ini(MINIMUM as u128));
+        let read = || goods_from_dataforge(&forge(MINIMUM as u128), &ini(MINIMUM as u128));
         assert_eq!(keep_current_with(&archive, &file, read), Keep::Written);
         let kept = jsonio::read_json(&file).expect("the file");
         assert_eq!(kept.get("format"), Some(&Json::int(FORMAT)));
@@ -235,7 +294,7 @@ mod tests {
             Keep::Current
         );
         std::fs::write(&archive, b"patched p4k").unwrap();
-        let few = || names_from_dataforge(&forge(3), &ini(3));
+        let few = || goods_from_dataforge(&forge(3), &ini(3));
         assert_eq!(keep_current_with(&archive, &file, few), Keep::TooFew(4), "too few names: the file stays");
         assert_eq!(jsonio::read_json(&file).unwrap(), kept);
     }

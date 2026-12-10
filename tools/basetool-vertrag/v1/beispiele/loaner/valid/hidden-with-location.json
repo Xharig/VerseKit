@@ -1,0 +1,30 @@
+{
+  "loanerId": "4e2a9c7b-1d3f-4a5e-8b6c-7d8e9f0a1b2c",
+  "version": 1,
+  "shipType": {
+    "bt": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+    "name": "Polaris"
+  },
+  "grantedBy": [
+    {
+      "bt": "8a9b0c1d-2e3f-4a5b-8c6d-7e8f9a0b1c2d",
+      "name": "Kraken"
+    }
+  ],
+  "location": {
+    "name": "Area18",
+    "uex": {
+      "kind": "CITY",
+      "id": 4
+    }
+  },
+  "fitted": true,
+  "orgUnit": {
+    "id": "0d6f3c1a-5b2e-4f7a-9c8d-1e2f3a4b5c6d",
+    "name": "Staffel Nord",
+    "shorthand": "NORD",
+    "kind": "SQUADRON"
+  },
+  "orgUnitVersion": 1,
+  "hidden": true
+}

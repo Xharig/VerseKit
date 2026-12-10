@@ -88,6 +88,7 @@ export const PAGES = {
   bank: ['Handel', 'Bank'],
   statistik_flugbuch: ['Statistik', 'Statistik · Flugbuch'],
   streamdeck: ['Einstellungen', 'Tasten & Stream Deck'],
+  wikelo: ['Beschaffung', 'Wikelo'],
 };
 
 // Seiten ohne eigenen Reiter: Der Worker nimmt sie weiter an (ältere
@@ -171,6 +172,33 @@ export const MAX_MISS_PAIRS = 20;
 // ist als die Tage seit Zeitraumbeginn) und Rückkehrer.
 export const MAX_PAUSE = 92;
 
+// Wiederkehr: die Fenster, in denen eine Installation nach dem Start wieder
+// gemeldet haben kann, als Alter in Tagen von bis. Fassungen vor 5.10.0 melden das
+// Alter nur bis 31 (31 = „31 oder älter“), ab 5.10.0 bis 60 (60 = „60 oder älter“).
+// Das Fenster m2 (Monat 2, Tag 30 bis 59) zählt darum nur Meldungen ab 5.10.0.
+export const RETURN_WINDOWS = { w1: [1, 6], w2: [7, 13], m2: [30, 59] };
+// Ab dieser Fassung meldet das Programm das Alter bis 60.
+export const AGE60_SINCE = [5, 10, 0];
+
+// Zu welchen Fenstern diese Meldung zählt (Schlüssel für `rueckkehr`). Eine
+// Meldung mit Alter k und Pause p war die erste im Fenster ab `lo`, wenn die
+// Meldung davor (Alter k - p) vor dem Fenster lag; die allererste Meldung
+// überhaupt (PAUSE_FIRST = -2) zählt als erste. Fehlt die Pause (ältere Fassung,
+// -1), zählt sie unter dem Schlüssel mit angehängtem x: „im Fenster, aber nicht
+// zu bestimmen“. Jede Meldung im Fenster zählt zusätzlich unter dem Schlüssel
+// mit angehängtem a; x durch a sagt der Übersicht, wie vollständig ein Fenster ist.
+export function returnKeys(alter, pause, modern) {
+  const out = [];
+  for (const [key, [lo, hi]] of Object.entries(RETURN_WINDOWS)) {
+    if (alter < lo || alter > hi) continue;
+    if (key === 'm2' && !modern) continue;
+    out.push(key + 'a');
+    if (pause === -1) out.push(key + 'x');
+    else if (pause === -2 || alter - pause < lo) out.push(key);
+  }
+  return out;
+}
+
 // `funktionen`: wie oft etwas außerhalb der Seitenaufrufe geschah, seit der
 // letzten Meldung, je Kennung 1 bis MAX_COUNT. Nur die Anzahl, nie Inhalte.
 export const EVENTS = {
@@ -205,8 +233,9 @@ export const WINDOW_STEPS = {
 
 // Altersgruppen für „Was nutzen die, die bleiben?“ (aus `alter`).
 // Fehlt `alter`, zählt die Meldung unter `unbekannt`.
-// `treu` reicht bis 31, dem höchsten Alter, das das Programm meldet („31 oder älter“).
-export const AGE_GROUPS = { neu: [0, 6], dabei: [7, 29], treu: [30, 31] };
+// `treu` reicht bis 60, dem höchsten Alter, das das Programm meldet („60 oder älter“;
+// Fassungen vor 5.10.0 melden bis 31).
+export const AGE_GROUPS = { neu: [0, 6], dabei: [7, 29], treu: [30, 60] };
 
 // Die Funktionen, nach denen die Übersicht fragt: „Welche Funktionen tragen?“.
 // Eine Meldung nutzt eine Funktion, wenn eine ihrer Seiten auf einem anderen Weg
@@ -225,7 +254,7 @@ export const FEATURES = {
     handlungen: ['karte_raffinerie', 'karte_scanner'], ereignisse: ['signatur_gelesen', 'raffinerie_gelesen'] },
   bergung: { name: 'Bergung und Zerlegen', seiten: ['bergung', 'zerlegen'], handlungen: [], ereignisse: [] },
   handel: { name: 'Handel und Finanzen', seiten: ['laeden', 'verkauf', 'routen', 'finanzen', 'bank'], handlungen: [], ereignisse: [] },
-  beschaffung: { name: 'Beschaffung', seiten: ['bedarf', 'orgaauftraege', 'einkaufsliste', 'notizen', 'contested'],
+  beschaffung: { name: 'Beschaffung', seiten: ['bedarf', 'wikelo', 'orgaauftraege', 'einkaufsliste', 'notizen', 'contested'],
     handlungen: [], ereignisse: [] },
   statistik: { name: 'Statistik und Flugbuch', seiten: ['statistik', 'statistik_auswertung', 'statistik_schiffe',
     'statistik_auftraege', 'statistik_quantum', 'statistik_stabil', 'statistik_flugbuch'], handlungen: [], ereignisse: [] },

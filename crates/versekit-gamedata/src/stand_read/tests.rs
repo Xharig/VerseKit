@@ -131,6 +131,52 @@ fn the_first_stand_only_lays_the_base() {
     assert_eq!(stands::list(&paths).len(), 1);
 }
 
+/// A stand of `build` with `entries` weapons in the technical values, each with the penetration `depth`.
+fn stand_with_weapons(dir: &Path, build: &str, entries: usize, depth: i64) -> Stand {
+    let mut stand = stand_of_caches(dir, "LIVE", build);
+    let weapons = (0..entries)
+        .map(|i| (format!("gun{i}"), stands::Entry::from([("weapon.ammo.penetration.base".to_string(), Leaf::Int(depth))])))
+        .collect();
+    stand.areas.insert(tech_values::WEAPONS.to_string(), stands::Area { entries: weapons });
+    stand
+}
+
+#[test]
+fn technical_values_of_a_thin_reading_do_not_replace_the_ones_before() {
+    let dir = versekit_core::testdir::fresh("stand-technik-waechter");
+    let paths = Paths::new(host_in(&dir));
+    write_caches(&dir, "4.10.0-live.200", 12, 3);
+    assert!(finish(&paths, stand_with_weapons(&dir, "4.10.0-live.200", 9, 1)).is_none());
+    let weapons = |build: &str| stands::load(&paths, "LIVE", build).unwrap().areas[tech_values::WEAPONS].entries.len();
+
+    let thin = finish(&paths, stand_with_weapons(&dir, "4.10.1-live.210", 5, 2));
+    assert_eq!(weapons("4.10.1-live.210"), 9, "less than two thirds: the entries before stay");
+    assert!(thin.is_none_or(|c| c.rows.iter().all(|r| r.area != tech_values::WEAPONS)));
+
+    finish(&paths, stand_of_caches(&dir, "LIVE", "4.10.2-live.220"));
+    assert_eq!(weapons("4.10.2-live.220"), 9, "no reading at all keeps them too");
+
+    let full = finish(&paths, stand_with_weapons(&dir, "4.10.3-live.230", 6, 2)).expect("a comparison");
+    assert_eq!(weapons("4.10.3-live.230"), 6, "two thirds are a reading");
+    assert!(full.rows.iter().any(|r| r.area == tech_values::WEAPONS));
+}
+
+/// A thin reading after a patch leaves a notice naming the list, though the stand keeps the entries before.
+#[test]
+fn a_thin_reading_leaves_a_notice_of_the_self_test() {
+    let dir = versekit_core::testdir::fresh("stand-selbsttest");
+    let paths = Paths::new(host_in(&dir));
+    write_caches(&dir, "4.10.0-live.200", 12, 3);
+    finish(&paths, stand_with_weapons(&dir, "4.10.0-live.200", 9, 1));
+    finish(&paths, stand_with_weapons(&dir, "4.10.1-live.210", 9, 1));
+    assert_eq!(versekit_core::selftest::notice(&paths), None);
+
+    finish(&paths, stand_with_weapons(&dir, "4.10.2-live.220", 2, 1));
+    let report = versekit_core::selftest::notice(&paths).expect("a notice");
+    assert_eq!(report.build, "4.10.2-live.220");
+    assert!(report.lines.iter().any(|line| line.contains(tech_values::WEAPONS)), "{:?}", report.lines);
+}
+
 #[test]
 fn a_comparison_runs_from_the_stand_before_not_from_any_other_channel() {
     let dir = versekit_core::testdir::fresh("stand-kanaele");

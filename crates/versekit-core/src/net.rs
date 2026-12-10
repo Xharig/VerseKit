@@ -29,7 +29,7 @@ pub use crate::scmdb::FetchError;
 
 /// What the servers see of the program: `VerseKit/<version> (+<homepage>)`, the version of this build.
 /// The same text as [`crate::basetool::config::user_agent`] gives for it.
-pub const USER_AGENT: &str = concat!("VerseKit/", env!("CARGO_PKG_VERSION"), " (+https://versekit.xharig.com)");
+pub const USER_AGENT: &str = concat!("VerseKit/", env!("VERSEKIT_VERSION"), " (+https://versekit.xharig.com)");
 
 /// Header lines of an answer, names in lower case.
 pub type Headers = Vec<(String, String)>;
@@ -430,7 +430,7 @@ mod tests {
             super::USER_AGENT.to_string(),
             crate::translation::USER_AGENT.to_string(),
             crate::updater::USER_AGENT.to_string(),
-            user_agent(env!("CARGO_PKG_VERSION")),
+            user_agent(crate::edition::VERSION),
             user_agent(""),
         ];
         let name = crate::legacy::OWN_FILENAME;
@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn the_shared_identification_is_the_one_of_the_basetool() {
-        assert_eq!(super::USER_AGENT, crate::basetool::config::user_agent(env!("CARGO_PKG_VERSION")));
+        assert_eq!(super::USER_AGENT, crate::basetool::config::user_agent(crate::edition::VERSION));
         assert_eq!(crate::translation::USER_AGENT, super::USER_AGENT);
         assert_eq!(crate::updater::USER_AGENT, super::USER_AGENT);
     }

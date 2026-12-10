@@ -39,13 +39,13 @@ use crate::paths::Paths;
 /// ⚠ The key `modul_basetool` is also the switch of the Basetool area of the overview: one switch for both
 /// views.
 pub const SWITCHABLE: [(&str, &[&str]); 8] = [
-    ("basetool", &["k_basetool_verbindung", "hf_bedarf", "hf_bank"]),
+    ("basetool", &["k_basetool_verbindung", "hf_bedarf", "hf_bank", "hf_auftraege_bt"]),
     ("schiffe", &["hf_hangar"]),
     ("werkstatt", &["hf_herstellung"]),
     ("bergbau", &["hf_bergbau"]),
     ("bergung", &["hf_bergung"]),
     ("handel", &["hf_laeden", "hf_verkauf", "hf_finanzen"]),
-    ("beschaffung", &["hf_einkaufsliste", "hf_contested"]),
+    ("beschaffung", &["hf_wikelo", "hf_einkaufsliste", "hf_contested"]),
     (
         "statistiken",
         // One page; its tabs (the former pages of the statistics) are hidden with it (`navigation::MOVED_PAGES`).
@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(group_of("hf_contested"), Some("beschaffung"));
         assert_eq!(group_of("hf_hangar"), Some("schiffe"));
         assert!(set_enabled(&paths, "beschaffung", false));
-        assert_eq!(hidden_pages(&paths), ["hf_einkaufsliste", "hf_contested"]);
+        assert_eq!(hidden_pages(&paths), ["hf_wikelo", "hf_einkaufsliste", "hf_contested"]);
         // The shopping list stood under the ships: whoever had them off keeps it off.
         let old = scratch("beschaffung-alt");
         let before = paths_in(&old);

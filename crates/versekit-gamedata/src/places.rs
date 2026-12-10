@@ -309,6 +309,30 @@ fn folded(object: &RawObject, objects: &HashMap<String, &RawObject>) -> Option<S
     Some(name.to_string())
 }
 
+/// The layout of the names of the points: [`is_current`] reads the archive again where a file has an older one, while
+/// the file stays readable ([`FORMAT`]).
+const NAMING: i64 = 2;
+
+/// Whether `word` is a serial number as the starmap writes them: `#0YX-O7Z`, `BGR-560`, `BRK-127`.
+fn serial(word: &str) -> bool {
+    word.starts_with('#')
+        || word.split_once('-').is_some_and(|(a, b)| {
+            [a, b].iter().all(|part| part.len() == 3 && part.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+        })
+}
+
+/// What a point stands for in the name of its cluster, so that alike points are written once: without its serial
+/// number (`Cluster BGR-560` is "Cluster"), and of a code of one word its first part (`RMB-ALME` is "RMB").
+fn family(name: &str) -> &str {
+    if let Some((base, last)) = name.rsplit_once(' ') {
+        return if serial(last) { base } else { name };
+    }
+    match name.split_once('-') {
+        Some((prefix, _)) if name.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-') => prefix,
+        _ => name,
+    }
+}
+
 /// The name of a star system: its folder in capitals at the start where no star states it.
 fn title(folder: &str) -> String {
     let mut chars = folder.chars();
@@ -412,9 +436,10 @@ fn places_of(raw: &RawCatalog, goods: &[Good]) -> Places {
         }
         for (folder, names) in points {
             let count = names.len();
-            let mut written: Vec<String> = names.into_iter().take(MOST_NAMES).collect();
-            if count > MOST_NAMES {
-                written.push(format!("… +{}", count - MOST_NAMES));
+            let families: BTreeSet<&str> = names.iter().map(|name| family(name)).collect();
+            let mut written: Vec<String> = families.iter().take(MOST_NAMES).map(|name| (*name).to_string()).collect();
+            if families.len() > MOST_NAMES {
+                written.push(format!("… +{}", families.len() - MOST_NAMES));
             }
             places.push(Place {
                 name: written.join(JOIN),
@@ -550,6 +575,7 @@ pub fn file_text(stamp: &str, places: &Places) -> String {
     let data = Json::Object(vec![
         ("format".into(), Json::int(FORMAT)),
         ("stand".into(), Json::str(stamp)),
+        ("namen".into(), Json::int(NAMING)),
         ("orte".into(), Json::Array(place_rows)),
         ("mischungen".into(), Json::Object(compositions)),
         ("erze".into(), Json::Array(ores)),
@@ -561,6 +587,7 @@ pub fn file_text(stamp: &str, places: &Places) -> String {
 pub fn is_current(file: &str, stamp: &str) -> bool {
     let Ok(read) = jsonio::read_json(file) else { return false };
     read.get("stand").and_then(Json::as_str) == Some(stamp) && read.get("format") == Some(&Json::int(FORMAT))
+        && read.get("namen") == Some(&Json::int(NAMING))
 }
 
 /// Reads the places with `read` and writes `file` when it does not belong to the archive at `archive` as it is now.
@@ -848,6 +875,29 @@ mod tests {
                 ("Unnamed_Ore".to_string(), None),
             ]
         );
+    }
+
+    #[test]
+    fn alike_points_are_written_once() {
+        for (point, expected) in [
+            ("Cluster BGR-560", "Cluster"),
+            ("Mining Base #0YX-O7Z", "Mining Base"),
+            ("QV Breaker Station BRK-127", "QV Breaker Station"),
+            ("QV Breaker Station", "QV Breaker Station"),
+            ("RMB-ALME", "RMB"),
+            ("PYAM-SUPVISR-3-4", "PYAM"),
+            ("PYR1 L1", "PYR1 L1"),
+            ("HUR L4", "HUR L4"),
+            ("Akiro Cluster", "Akiro Cluster"),
+        ] {
+            assert_eq!(family(point), expected, "{point}");
+        }
+        let catalog = catalog()
+            .replace(r#""en": "MIC L4"}"#, r#""en": "Cluster ABC-123"}"#)
+            .replace(r#""en": "MIC L5"}"#, r#""en": "Cluster DEF-456"}"#);
+        let places = build(catalog.as_bytes(), &goods_of_forge()).unwrap();
+        let cluster = places.places.iter().find(|p| p.template == "HPP_Lagrange_A" && p.system == "Stanton").unwrap();
+        assert_eq!(cluster.name.matches("Cluster").count(), 1, "{}", cluster.name);
     }
 
     // ---- the file and its keeping

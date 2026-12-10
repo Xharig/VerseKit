@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS besuche (
   PRIMARY KEY (tag, kanal)
 );
 
--- Alter der meldenden Installationen in Tagen (0–30, 31 = älter), je Tag.
+-- Alter der meldenden Installationen in Tagen (vor 5.10.0: 0–30, 31 = älter;
+-- ab 5.10.0: 0–59, 60 = älter), je Tag.
 -- Ab VerseKit 5.2. Daraus: neue Installationen (Alter 0) und wer nach 7
 -- Tagen noch dabei ist (Alter 7). Keine Kennung, NICHT mit `tage` verknüpft.
 CREATE TABLE IF NOT EXISTS installationen_alter (
@@ -171,6 +172,21 @@ CREATE TABLE IF NOT EXISTS meldungen_pause (
   pause INTEGER NOT NULL,
   n     INTEGER NOT NULL,
   PRIMARY KEY (tag, pause)
+);
+
+-- Wiederkehr: je Starttag (Tag der Meldung minus Alter) und Fenster (w1 = Alter
+-- 1 bis 6, w2 = Alter 7 bis 13, m2 = Alter 30 bis 59 nur von Fassungen ab 5.10.0), wie viele Meldungen die ERSTE ihrer Installation
+-- im Fenster waren. Die Entscheidung fällt beim Schreiben aus Alter und Pause;
+-- gespeichert wird nur dieser Zähler, kein Alter und keine Pause. Schlüssel mit
+-- angehängtem x (w1x, w2x): Meldung im Fenster, aber ohne Pause (ältere Fassung),
+-- also nicht zu bestimmen; mit angehängtem a (w1a, w2a): jede Meldung im Fenster.
+-- Gilt erst ab dem Tag in `ablage` (Schlüssel
+-- rueckkehr_ab, vom Worker beim ersten Schreiben gesetzt): davor fehlen die Zähler.
+CREATE TABLE IF NOT EXISTS rueckkehr (
+  start   TEXT    NOT NULL,
+  fenster TEXT    NOT NULL,
+  n       INTEGER NOT NULL,
+  PRIMARY KEY (start, fenster)
 );
 
 -- Jede Meldung einmal, je Altersgruppe aus `alter` (neu 0 bis 6, dabei 7 bis 29,

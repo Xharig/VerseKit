@@ -43,6 +43,29 @@ use versekit_gamedata::values_store;
 use crate::color;
 use crate::widgets::{self, ButtonKind};
 
+/// The setting of the trade pages: buy and sell on space stations only, as a loaded Hull C cannot land.
+pub const STATIONS_SETTING: &str = "handel_nur_stationen";
+
+/// The switch "space stations only" of the trade pages and the line that says why it cannot work yet.
+/// `known`: does the price list say which terminals are on a station? Whether it was clicked.
+pub fn stations_switch(ui: &mut Ui, scheme: &Scheme, on: bool, known: bool) -> bool {
+    let text = versekit_core::language::t("s_rt_nur_stationen");
+    let unknown = versekit_core::language::t("s_rt_stationen_unbekannt");
+    let kind = if on { ButtonKind::Strong } else { ButtonKind::Normal };
+    // Switching off always works, so that a stored "on" is never stuck.
+    let reason = (!known && !on).then_some(unknown.as_str());
+    let button = widgets::Button::new(&text, kind, scheme).icon("orbit").blocked(reason);
+    let response = ui
+        .horizontal_wrapped(|row| row.add(button))
+        .inner
+        .on_hover_text(versekit_core::language::t("s_rt_nur_stationen_tip"));
+    if !known {
+        let line = if on { unknown } else { versekit_core::language::t("s_rt_stationen_erst_preise") };
+        quiet(ui, scheme, &line);
+    }
+    response.clicked()
+}
+
 /// Seconds since 1970 now.
 pub fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
@@ -67,7 +90,7 @@ pub fn age_text(seconds: Option<f64>) -> String {
 
 /// The name of the program for the requests to UEX.
 pub fn user_agent() -> String {
-    versekit_core::basetool::config::user_agent(env!("CARGO_PKG_VERSION"))
+    versekit_core::basetool::config::user_agent(versekit_core::edition::VERSION)
 }
 
 /// The paths for a job in another thread: a second set on the same host.

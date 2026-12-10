@@ -120,7 +120,7 @@ impl FileBlueprintHost {
     /// Basetool the way the collection does).
     pub fn new(paths: Arc<Paths>, catalog: Arc<dyn Catalog + Send + Sync>) -> FileBlueprintHost {
         let catalog = KeptCatalog { inner: catalog, kept: Mutex::new(None) };
-        FileBlueprintHost { paths, catalog, version: env!("CARGO_PKG_VERSION") }
+        FileBlueprintHost { paths, catalog, version: crate::edition::VERSION }
     }
 
     fn with_collection<R>(&self, work: impl FnOnce(&Collection) -> R) -> R {
@@ -303,21 +303,27 @@ impl BlueprintArea {
         }
     }
 
-    /// `bt` for every blueprint that has none yet, through `catalog/resolve`
-    /// (`_resolve`). What the Basetool does not know is asked again after a day.
+    /// The link (`guid`, else `bt`) for every blueprint that has none yet, and anew for the keys in `again`, through
+    /// `catalog/resolve` (`_resolve`). What the Basetool does not know is asked again after an hour. The links that
+    /// are a `guid` go into `guids`.
     fn resolve(
         conn: &crate::basetool::connection::Connection,
         local: &BTreeMap<String, LocalBlueprint>,
         state: &mut Map,
         now: f64,
+        again: &BTreeSet<String>,
+        guids: &mut BTreeSet<String>,
     ) -> Result<BTreeMap<String, String>, ApiError> {
         let mut cache = take_object(state, "resolved");
+        cache.retain(|(key, _)| !again.contains(key));
         let refs: Vec<(String, Value)> = local
             .iter()
             .filter(|(_, entry)| !plan_mod::NEVER_SENT.contains(&entry.source.as_str()))
             .map(|(key, entry)| (key.clone(), plan_mod::item_ref(&entry.name, entry.tag.as_deref())))
             .collect();
-        let found = feed::resolve_refs(conn, "BLUEPRINT", &refs, &mut cache, now);
+        let mut found_guids = Vec::new();
+        let found = feed::resolve_blueprint_refs(conn, &refs, &mut cache, now, &mut found_guids);
+        guids.extend(found_guids);
         put_object(state, "resolved", cache);
         Ok(found?.into_iter().collect())
     }
@@ -338,14 +344,41 @@ impl Area for BlueprintArea {
         let (mut server, stones, mut cursor, resync) = Self::pull(conn, pass.state)?;
 
         // 2) Compare.
-        let state_view = BlueprintState::from_map(pass.state);
         let collection = self.host.load();
         let own = (pass.own_account)();
         let foreign = self.foreign_only(own.as_deref(), pass.now);
         let local_all = plan_mod::local_blueprints(&collection, &self.host.tags());
-        let local = plan_mod::own_blueprints(&local_all, &foreign, &state_view.links);
-        let resolved = Self::resolve(conn, &local, pass.state, pass.now)?;
-        let plan = plan_mod::plan_sync(&local, &resolved, &server, &stones, &state_view, resync);
+        // Keys the collection gave anew (version 4 joins bracketed class codes) are taken over here, in the state of
+        // this very pass: a state written beside the pass would be written over at its end.
+        plan_mod::rekey_state(pass.state, &local_all.keys().cloned().collect());
+        let state_view = BlueprintState::from_map(pass.state);
+        let local =plan_mod::own_blueprints(&local_all, &foreign, &state_view.links);
+        let mut guids: BTreeSet<String> = texts(pass.state, "guids").into_iter().collect();
+        guids.extend(server.values().filter_map(|item| feed::guid_of(item.get("ref"))).map(str::to_string));
+        let mut checked: BTreeMap<String, f64> = match get(pass.state, "rechecked") {
+            Some(Value::Object(stamps)) => stamps
+                .iter()
+                .filter_map(|(k, v)| match v {
+                    Value::Float(at) => Some((k.clone(), *at)),
+                    Value::Int(at) => at.parse().ok().map(|at| (k.clone(), at)),
+                    _ => None,
+                })
+                .collect(),
+            _ => BTreeMap::new(),
+        };
+        let again = plan_mod::to_resolve_again(
+            &text_map(pass.state, "resolved"),
+            &stones,
+            &state_view,
+            &server,
+            &checked,
+            pass.now,
+            feed::RESOLVE_AGAIN,
+        );
+        checked.extend(again.iter().map(|key| (key.clone(), pass.now)));
+        let resolved = Self::resolve(conn, &local, pass.state, pass.now, &again, &mut guids)?;
+        let mut plan = plan_mod::plan_sync(&local, &resolved, &server, &stones, &state_view, resync);
+        plan.guids = guids.clone();
 
         // 3) Send.
         let mut counts = Map::new();
@@ -356,6 +389,8 @@ impl Area for BlueprintArea {
         // The keys of the sends the Basetool took: only their removals and overrides are done.
         let mut posted: BTreeSet<String> = BTreeSet::new();
         let mut refused: Vec<Value> = Vec::new();
+        // Added or brought back, and answered `unchanged`: the Basetool has it already, under another key.
+        let mut had_it: BTreeSet<String> = BTreeSet::new();
         let mut change_sets = plan_mod::sync_change_sets(&plan, &local);
         crate::basetool::pacing::clear_expired_wait(pass.state, pass.now);
         if crate::basetool::pacing::wait_until(pass.state, pass.now).is_some()
@@ -419,14 +454,21 @@ impl Area for BlueprintArea {
             failed.extend(read.unmatched.iter().cloned());
             failed.extend(read.ambiguous.iter().cloned());
             failed.extend(read.rejected.iter().map(|(k, _)| k.clone()));
-            failed.extend(same);
-            refused.extend(crate::basetool::area_support::refused_ops(change_set, targets, &failed));
             let ops: &[Value] = match change_set.get("ops") {
                 Some(Value::Array(ops)) => ops,
                 _ => &[],
             };
+            // `unchanged` on an add is no failure: it is resolved anew below. On a removal it stays one.
+            for (op, key) in ops.iter().zip(targets).filter(|(_, key)| same.contains(*key)) {
+                if op.get("op").and_then(Value::as_str) == Some("add") {
+                    had_it.insert(key.clone());
+                } else {
+                    failed.insert(key.clone());
+                }
+            }
+            refused.extend(crate::basetool::area_support::refused_ops(change_set, targets, &failed));
             for (op, key) in ops.iter().zip(targets) {
-                if failed.contains(key) {
+                if failed.contains(key) || had_it.contains(key) {
                     continue;
                 }
                 if op.get("op").and_then(Value::as_str) == Some("remove") {
@@ -437,6 +479,22 @@ impl Area for BlueprintArea {
                 } else {
                     added += 1;
                 }
+            }
+        }
+
+        // What the Basetool has already is resolved anew: its link there is the one to keep. A failing resolve
+        // leaves the links as they were, the pass goes on.
+        let mut relinked: BTreeMap<String, String> = BTreeMap::new();
+        if !had_it.is_empty() {
+            match Self::resolve(conn, &local, pass.state, pass.now, &had_it, &mut guids) {
+                Ok(fresh) => {
+                    for key in &had_it {
+                        if let Some(link) = fresh.get(key).filter(|link| plan.links.get(key) != Some(*link)) {
+                            relinked.insert(key.clone(), link.clone());
+                        }
+                    }
+                }
+                Err(error) => error.record("basetool_sync.resolve"),
             }
         }
 
@@ -458,6 +516,13 @@ impl Area for BlueprintArea {
         // 5) Take over here what came from there or was removed elsewhere.
         let mut changes: Vec<Change> = Vec::new();
         let mut new_links: BTreeMap<String, String> = plan.links.clone();
+        for (key, link) in &relinked {
+            new_links.insert(key.clone(), link.clone());
+            // A conflict follows its new link: it ends below when the link is over there.
+            if new_conflicts.contains_key(key) {
+                new_conflicts.insert(key.clone(), link.clone());
+            }
+        }
         let mut resolved_state = take_object(pass.state, "resolved");
         let mut taken: Vec<(String, String, Option<String>)> = Vec::new();
         for bt in &plan.local_add {
@@ -563,6 +628,17 @@ impl Area for BlueprintArea {
         map_set(pass.state, "pending_removals", text_array(pending.iter()));
         map_set(pass.state, "overrides", text_array(overrides.iter()));
         map_set(pass.state, "own_removed_keys", text_array(own_removed.iter()));
+        // The GUIDs among the links still in use, and when a key in conflict was last resolved anew.
+        let in_use: BTreeSet<String> =
+            text_map(pass.state, "resolved").into_values().chain(new_links.into_values()).collect();
+        map_set(pass.state, "guids", text_array(guids.intersection(&in_use)));
+        let still: BTreeSet<String> = text_map(pass.state, "conflicts").into_keys().collect();
+        let stamps: Map = checked
+            .iter()
+            .filter(|(key, _)| still.contains(*key))
+            .map(|(key, at)| (key.clone(), Value::Float(*at)))
+            .collect();
+        map_set(pass.state, "rechecked", Value::Object(stamps));
         // Removed here and released over there stays linked until it is really gone over there, or the next
         // pass would take it for new.
         let mut links_now = take_object(pass.state, "links");

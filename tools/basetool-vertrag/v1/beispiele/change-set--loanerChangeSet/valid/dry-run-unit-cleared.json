@@ -1,0 +1,12 @@
+{
+  "dryRun": true,
+  "ops": [
+    {
+      "op": "update",
+      "loanerId": "l-1",
+      "version": 3,
+      "orgUnit": null,
+      "orgUnitVersion": 2
+    }
+  ]
+}

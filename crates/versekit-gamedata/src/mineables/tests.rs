@@ -363,6 +363,15 @@ fn the_archive_is_read_when_it_has_changed_and_not_otherwise() {
     assert_eq!(reads.get(), 4);
 }
 
+#[test]
+fn a_reading_without_rocks_keeps_the_signatures_there_are() {
+    let (_archive, file, _folder) = archive_in("gamedata-signaturen-waechter");
+    write_signatures(&file, &rocks_of_the_forge(), None, None).expect("written");
+    let before = std::fs::read_to_string(&file).expect("file");
+    write_signatures(&file, &[], Some("5.0"), None).expect("refused");
+    assert_eq!(std::fs::read_to_string(&file).expect("file"), before);
+}
+
 fn crafter(history: Option<i64>, queues: &[(&str, Option<i64>, Option<i64>)]) -> Crafter {
     Crafter {
         guid: String::new(),

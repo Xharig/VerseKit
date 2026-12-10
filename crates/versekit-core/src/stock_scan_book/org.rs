@@ -307,7 +307,9 @@ impl UnitStock for OrgLink {
         let planned = match plan(&data, &unit_id, &own_ref, item, place, amount, None, force) {
             Err(UnitError::Unknown(name)) => {
                 let piece = item.measure == Measure::Pieces;
-                let found = orgstock::resolve_material(&self.conn, &name, None, piece)
+                let reference = crate::stock_journal::names::item_reference(&self.paths, &name, piece, None);
+                let known = reference.as_ref().map(|(kind, r)| (*kind, r));
+                let found = orgstock::resolve_material(&self.conn, &name, known, piece)
                     .map_err(|e| UnitError::Failed(e.code))?;
                 let bt = match found {
                     Resolved::One(found) => found.bt,

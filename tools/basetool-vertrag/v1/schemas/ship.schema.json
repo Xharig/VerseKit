@@ -86,6 +86,10 @@
       ],
       "description": "Whether the ship was pledged, bought in-game or is of unknown origin. A ship from a hangar import or with a pledge id always reads PLEDGE. The server always sends it; it stays optional in v1, which only grows."
     },
+    "typeStatus": {
+      "$ref": "item-ref.schema.json#/$defs/typeStatus",
+      "description": "The status of the ship's type. A ship of a concept type reads origin PLEDGE. The ship is in the feed again whenever its type's status changes. The server always sends it; it stays optional in v1, which only grows."
+    },
     "extensions": {
       "$ref": "extensions.schema.json"
     }

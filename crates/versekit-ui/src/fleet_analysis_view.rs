@@ -25,7 +25,7 @@
 //! The assignment of ships to loops is the assessment of the author of the
 //! Fleetmanifest (Maluh, MIT), not game data.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -46,8 +46,8 @@ use crate::{color, widgets};
 #[derive(Default)]
 pub struct FleetView {
     pub open: bool,
-    /// The places whose secondary roles are unfolded.
-    unfolded: HashSet<String>,
+    /// The height the content of each row of cards had when it was last drawn, by its first card.
+    heights: HashMap<String, f32>,
     cache: Option<(u64, Arc<Analysis>)>,
 }
 
@@ -61,6 +61,7 @@ fn fingerprint(entries: &[&Map]) -> u64 {
             hangar::field_text(entry, key).hash(&mut hasher);
         }
         hangar::melt_imported(entry).hash(&mut hasher);
+        (hangar::ccu_stored(entry), hangar::kept(entry)).hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -107,71 +108,150 @@ fn shown_date(iso: &str, lang: Lang) -> String {
 /// How a listed ship reads: its name, and "incl." where it only comes along
 /// with another ship.
 fn listed_text(list: &[Listed]) -> String {
-    let mark = t("s_fav_inkl_marke");
+    let (included, concept) = (t("s_fav_inkl_marke"), t("s_fav_konzept_marke"));
     list.iter()
-        .map(|l| if l.included { format!("{} ({mark})", l.name) } else { l.name.clone() })
+        .map(|l| {
+            let mut text = l.name.clone();
+            for (on, mark) in [(l.included, &included), (l.concept, &concept)] {
+                if on {
+                    text.push_str(&format!(" ({mark})"));
+                }
+            }
+            text
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-/// One place: the loop with its gap mark, the ships in a primary and planned
-/// role, and the secondary roles in a fold of their own.
-fn slot_row(
-    ui: &mut Ui,
-    scheme: &Scheme,
-    data: &fleet_analysis::Data,
-    result: &SlotResult,
-    unfolded: &mut HashSet<String>,
-) {
-    let lang = language::current();
-    let name = result.slot.lop(data).name(lang);
-    // The gap badge stands at the right edge, so it does not move with the name.
-    ui.horizontal(|line| {
-        line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |line| {
-            if result.gap() {
-                let badge = egui::Frame::new()
-                    .stroke(egui::Stroke::new(1.0, color(scheme.gold)))
-                    .corner_radius(crate::control_radius(scheme))
-                    .inner_margin(egui::Margin::symmetric(5, 1))
-                    .show(line, |b| {
-                        let text = RichText::new(t("s_fav_luecke")).small().color(color(scheme.gold));
-                        b.add(egui::Label::new(text).sense(egui::Sense::hover()))
-                    });
-                badge.inner.on_hover_text(t("s_fav_luecke_hinweis"));
-            }
-            line.with_layout(egui::Layout::left_to_right(egui::Align::Center), |line| {
-                line.add(egui::Label::new(name).wrap());
-            });
-        });
-    });
-    let tone = color(scheme.sub);
-    if !result.primary.is_empty() {
-        small(ui, &tf("s_fa_haupt", &[("namen", Arg::from(listed_text(&result.primary)))]), tone);
-    }
-    if !result.planned.is_empty() {
-        small(ui, &tf("s_fa_geplant", &[("namen", Arg::from(listed_text(&result.planned)))]), tone);
-    }
-    if !result.secondary.is_empty() {
-        let title = tf("s_fav_nebenrollen", &[("n", Arg::from(result.secondary.len()))]);
-        let key = result.slot.key(data);
-        let open = unfolded.contains(&key);
-        let shown = widgets::collapsing(&title).id_salt(("fleet-secondary", &key)).open(Some(open)).show(ui, |ui| {
-            small(ui, &listed_text(&result.secondary), tone);
-        });
-        if shown.header_response.clicked() && !unfolded.remove(&key) {
-            unfolded.insert(key);
-        }
+/// From this width the cards stand in two columns.
+const TWO_COLUMNS: f32 = 520.0;
+/// The room inside a card, around its content.
+const PAD: i8 = 12;
+const ICON: f32 = 18.0;
+
+/// The icon of a gameplay loop.
+fn loop_icon(id: &str) -> &'static str {
+    match id {
+        "fighter" => "crosshair",
+        "interdiction" => "radar",
+        "bomber" => "bomb",
+        "gunship" => "swords",
+        "capital" => "shield",
+        "dropship" => "door-open",
+        "cargo" => "package",
+        "vehicle-transport" => "truck",
+        "mining" => "pickaxe",
+        "refining" => "factory",
+        "salvage" => "recycle",
+        "construction" => "hammer",
+        "refuel" => "fuel",
+        "support" => "wrench",
+        "medical" => "heart-pulse",
+        "exploration" => "compass",
+        "recon" => "telescope",
+        "passenger" => "users",
+        "touring" => "bed",
+        "racing" => "flag",
+        "ground" => "car",
+        _ => "rocket",
     }
 }
 
-/// An archetype: its heading, the one line for the loops without a ship and
-/// the striped list of the others.
+/// A card of `width`, at least `height` high inside, with a title in `tone` behind its icon and framed in `frame`.
+/// Gives the height its content takes.
+fn titled_card(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    (width, height): (f32, f32),
+    (icon, title): (&str, &str),
+    (tone, frame): (versekit_core::theme::Color, versekit_core::theme::Color),
+    content: impl FnOnce(&mut Ui),
+) -> f32 {
+    let inner = width - 2.0 * f32::from(PAD) - 2.0;
+    let shown = ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+        egui::Frame::new()
+            .fill(color(scheme.surface))
+            .stroke(egui::Stroke::new(1.0, color(frame)))
+            .corner_radius(crate::control_radius(scheme))
+            .inner_margin(egui::Margin::same(PAD))
+            .show(ui, |ui| {
+                ui.set_width(inner);
+                let top = ui.cursor().min.y;
+                ui.horizontal_top(|line| {
+                    if let Some(image) = crate::icons::image(icon, tone, ICON) {
+                        line.add(image);
+                    }
+                    let font = crate::fonts::bold(egui::TextStyle::Body.resolve(line.style()).size);
+                    line.add(egui::Label::new(RichText::new(title).font(font).color(color(tone))).wrap());
+                });
+                content(ui);
+                let taken = ui.min_rect().bottom() - top;
+                ui.add_space((height - taken).max(0.0));
+                taken
+            })
+            .inner
+    });
+    shown.inner
+}
+
+/// The card of one place: the ships in a primary role, below them in grey those in a secondary or planned role.
+/// A place without a ship in a primary role is a gap and says so, framed and titled in the warning colour; the
+/// places of snubs and ground vehicles are never one.
+fn slot_card(ui: &mut Ui, scheme: &Scheme, data: &fleet_analysis::Data, result: &SlotResult, size: (f32, f32)) -> f32 {
+    let lop = result.slot.lop(data);
+    let gap = !result.slot.multi && result.primary.is_empty();
+    let colors = if gap { (scheme.gold, scheme.gold) } else { (scheme.accent, scheme.line) };
+    let title = lop.name(language::current());
+    titled_card(ui, scheme, size, (loop_icon(&lop.id), title), colors, |ui| {
+        if gap {
+            small(ui, &t("s_fav_luecke_karte"), color(scheme.gold));
+        } else if !result.primary.is_empty() {
+            let line = tf("s_fa_haupt", &[("namen", Arg::from(listed_text(&result.primary)))]);
+            small(ui, &line, color(scheme.fg));
+        }
+        for (key, list) in [("s_fav_neben", &result.secondary), ("s_fa_geplant", &result.planned)] {
+            if !list.is_empty() {
+                small(ui, &tf(key, &[("namen", Arg::from(listed_text(list)))]), color(scheme.sub));
+            }
+        }
+    })
+}
+
+/// The width of the cards and how many stand in a row.
+fn grid(ui: &Ui) -> (f32, usize) {
+    let width = ui.available_width() - crate::layout::SAFETY;
+    if width >= TWO_COLUMNS { (((width - GAP) / 2.0).floor(), 2) } else { (width, 1) }
+}
+
+/// The cards of one row side by side, all as tall as the tallest one was when last drawn.
+fn card_row(
+    ui: &mut Ui,
+    heights: &mut HashMap<String, f32>,
+    key: String,
+    count: usize,
+    mut card: impl FnMut(&mut Ui, usize, f32) -> f32,
+) {
+    let height = heights.get(&key).copied().unwrap_or(0.0);
+    let mut tallest = 0.0_f32;
+    ui.horizontal_top(|row| {
+        row.spacing_mut().item_spacing.x = GAP;
+        for at in 0..count {
+            tallest = tallest.max(card(row, at, height));
+        }
+    });
+    if (tallest - height).abs() > 0.5 {
+        heights.insert(key, tallest);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// An archetype: its heading, the one line for the loops without a ship and the cards of the others.
 fn archetype_section(
     ui: &mut Ui,
     scheme: &Scheme,
     analysis: &Analysis,
     archetype: Archetype,
-    unfolded: &mut HashSet<String>,
+    heights: &mut HashMap<String, f32>,
 ) {
     let data = fleet_analysis::data();
     let lang = language::current();
@@ -185,28 +265,60 @@ fn archetype_section(
         ui.add(egui::Label::new(RichText::new(line).small().color(color(scheme.gold))).wrap());
         ui.add_space(4.0);
     }
-    if filled.is_empty() {
-        return;
+    let (width, columns) = grid(ui);
+    for row in filled.chunks(columns) {
+        let key = format!("{}/{columns}", row[0].slot.key(data));
+        card_row(ui, heights, key, row.len(), |ui, at, height| {
+            slot_card(ui, scheme, data, row[at], (width, height))
+        });
+        ui.add_space(4.0);
     }
-    widgets::list_frame(ui, scheme, |list| {
-        list.set_width(list.available_width() - crate::layout::SAFETY);
-        for (k, result) in filled.iter().enumerate() {
-            let stripe = list.painter().add(egui::Shape::Noop);
-            let row = list.vertical(|cell| {
-                cell.set_width(cell.available_width());
-                cell.add_space(3.0);
-                slot_row(cell, scheme, data, result, unfolded);
-                cell.add_space(3.0);
-            });
-            if k % 2 == 1 {
-                list.painter().set(stripe, egui::Shape::rect_filled(row.response.rect, 0.0, color(scheme.bar)));
-            }
-        }
-    });
 }
 
-/// The body of the fold.
-fn body(ui: &mut Ui, scheme: &Scheme, analysis: &Analysis, entries: &[&Map], unfolded: &mut HashSet<String>) {
+/// The two cards under the groups: the snubs whose mothership is missing, and the numbers of the three switches.
+fn summary_cards(ui: &mut Ui, scheme: &Scheme, analysis: &Analysis, heights: &mut HashMap<String, f32>) {
+    let (width, columns) = grid(ui);
+    let colors = (scheme.accent, scheme.line);
+    let snubs = |ui: &mut Ui, height: f32| {
+        titled_card(ui, scheme, (width, height), ("rocket", &t("s_fav_snubs_titel")), colors, |ui| {
+            if analysis.orphan_snubs.is_empty() {
+                small(ui, &t("s_fav_snubs_keine"), color(scheme.sub));
+            }
+            for (snub, mothers) in &analysis.orphan_snubs {
+                let args = [("snub", Arg::from(snub.as_str())), ("mutter", Arg::from(mothers.join(" / ")))];
+                small(ui, &tf("s_fav_snub", &args), color(scheme.gold));
+            }
+        })
+    };
+    let numbers = |ui: &mut Ui, height: f32| {
+        titled_card(ui, scheme, (width, height), ("recycle", &t("s_fa_schmelz_titel")), colors, |ui| {
+            let m = analysis.melt;
+            for (key, n) in [("s_hgl_schmelzen", m.melt), ("s_hgl_ccu", m.ccu), ("s_hgl_behalten", m.kept)] {
+                widgets::reading(ui, RichText::new(format!("{}: {n}", t(key))).color(color(scheme.fg)));
+            }
+            small(ui, &t("s_fav_schmelz_hilfe"), color(scheme.sub));
+        })
+    };
+    ui.add_space(GAP);
+    if columns == 2 {
+        card_row(ui, heights, "summary".to_string(), 2, |ui, at, height| {
+            if at == 0 { snubs(ui, height) } else { numbers(ui, height) }
+        });
+    } else {
+        snubs(ui, 0.0);
+        ui.add_space(4.0);
+        numbers(ui, 0.0);
+    }
+}
+
+/// The body of the tab.
+fn body(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    analysis: &Analysis,
+    entries: &[&Map],
+    heights: &mut HashMap<String, f32>,
+) {
     let sub = color(scheme.sub);
     small(ui, &t("s_fav_text"), sub);
     if entries.is_empty() {
@@ -215,17 +327,9 @@ fn body(ui: &mut Ui, scheme: &Scheme, analysis: &Analysis, entries: &[&Map], unf
         return;
     }
     for archetype in Archetype::ALL {
-        archetype_section(ui, scheme, analysis, archetype, unfolded);
+        archetype_section(ui, scheme, analysis, archetype, heights);
     }
-    if !analysis.orphan_snubs.is_empty() {
-        ui.add_space(GAP);
-        ui.label(RichText::new(t("s_fav_snubs_titel")).strong());
-        for (snub, mothers) in &analysis.orphan_snubs {
-            let line =
-                tf("s_fav_snub", &[("snub", Arg::from(snub.as_str())), ("mutter", Arg::from(mothers.join(" / ")))]);
-            small(ui, &line, color(scheme.gold));
-        }
-    }
+    summary_cards(ui, scheme, analysis, heights);
     if !analysis.included.is_empty() {
         ui.add_space(GAP);
         ui.label(RichText::new(t("s_fav_inkl_titel")).strong());
@@ -240,21 +344,6 @@ fn body(ui: &mut Ui, scheme: &Scheme, analysis: &Analysis, entries: &[&Map], unf
             shown.on_hover_text(tf("s_fav_inkl_hinweis", &[("eltern", Arg::from(parents.as_str()))]));
         }
     }
-    ui.add_space(GAP);
-    ui.label(RichText::new(t("s_fa_schmelz_titel")).strong());
-    let m = analysis.melt;
-    let counts = tf(
-        "s_fav_schmelz",
-        &[
-            ("beides", Arg::from(m.both)),
-            ("nur_s", Arg::from(m.melt_only)),
-            ("nur_c", Arg::from(m.upgrade)),
-            ("keins", Arg::from(m.locked)),
-            ("offen", Arg::from(m.unknown)),
-        ],
-    );
-    ui.add(egui::Label::new(counts).wrap());
-    small(ui, &t("s_fav_schmelz_hilfe"), sub);
     if !analysis.unknown.is_empty() {
         ui.add_space(GAP);
         small(ui, &tf("s_fav_unbekannt", &[("namen", Arg::from(analysis.unknown.join(", ")))]), sub);
@@ -269,14 +358,13 @@ fn body(ui: &mut Ui, scheme: &Scheme, analysis: &Analysis, entries: &[&Map], unf
     }
 }
 
-/// The fleet analysis over the ship list: closed at first (the button "Fleet analysis" in the head card of the page
-/// opens it), built only while open.
+/// The fleet analysis, the second tab of the hangar page; built only while open.
 pub fn show(ui: &mut Ui, scheme: &Scheme, view: &mut FleetView, entries: &[&Map]) {
     if !view.open {
         return;
     }
     let analysis = view.analysis(entries);
-    body(ui, scheme, &analysis, entries, &mut view.unfolded);
+    body(ui, scheme, &analysis, entries, &mut view.heights);
 }
 
 #[cfg(test)]
@@ -348,39 +436,63 @@ mod tests {
         assert_eq!(shown_date("2026-13-01", Lang::En), "2026-13-01");
     }
 
-    #[test]
-    fn the_gap_badge_stands_at_the_same_edge_whatever_the_name() {
-        // The Cutlass Black is only a secondary fighter and a secondary
-        // transporter: two gaps with names of different length.
-        let _language = crate::language_lock();
-        let ctx = context();
-        let list = entries(r#"[{"name": "Cutlass Black", "herkunft": "pledge"}]"#);
-        let mut view = FleetView::with_open(true);
-        let gap = t("s_fav_luecke");
-        let mut edges: Vec<f64> = Vec::new();
+    /// The bounds of the nodes that read `wanted`.
+    fn bounds_of(ctx: &egui::Context, view: &mut FleetView, list: &[Map], width: f32, wanted: &str) -> Vec<egui::accesskit::Rect> {
+        let mut found = Vec::new();
         for _ in 0..4 {
             let refs: Vec<&Map> = list.iter().collect();
             let scheme = versekit_core::theme::current();
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 6000.0))),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 6000.0))),
                 ..Default::default()
             };
-            let mut output = ctx.run_ui(input, |ui| show(ui, scheme, &mut view, &refs));
+            let mut output = ctx.run_ui(input, |ui| show(ui, scheme, view, &refs));
             output.textures_delta.clear();
-            edges = output
-                .platform_output
-                .accesskit_update
-                .map(|u| {
-                    u.nodes
-                        .iter()
-                        .filter(|(_, n)| n.value() == Some(gap.as_str()) || n.label() == Some(gap.as_str()))
-                        .filter_map(|(_, n)| n.bounds().map(|b| b.x1))
-                        .collect()
-                })
-                .unwrap_or_default();
+            if let Some(update) = output.platform_output.accesskit_update {
+                found = update
+                    .nodes
+                    .iter()
+                    .filter(|(_, n)| n.value() == Some(wanted) || n.label() == Some(wanted))
+                    .filter_map(|(_, n)| n.bounds())
+                    .collect();
+            }
         }
-        assert!(edges.len() >= 2, "{edges:?}");
-        assert!(edges.iter().all(|x| (x - edges[0]).abs() < 0.5), "the badge moves with the name: {edges:?}");
+        found
+    }
+
+    /// The places stand as cards in two columns, one column in a narrow window; a place without a ship in a primary
+    /// role says that it is a gap.
+    #[test]
+    fn the_places_are_cards_in_two_columns_and_a_gap_says_so() {
+        // The Cutlass Black is only a secondary fighter and a secondary transporter and a primary cargo ship.
+        let _language = crate::language_lock();
+        let list = entries(r#"[{"name": "Cutlass Black", "herkunft": "pledge"}, {"name": "Carrack", "herkunft": "pledge"}]"#);
+        let data = fleet_analysis::data();
+        let lang = language::current();
+        let name = |id: &str| data.loops.iter().find(|l| l.id == id).expect(id).name(lang).to_string();
+        let ctx = context();
+        let mut view = FleetView::with_open(true);
+        let gap = t("s_fav_luecke_karte");
+        assert!(!bounds_of(&ctx, &mut view, &list, 900.0, &gap).is_empty(), "a gap is said");
+        let refs: Vec<&Map> = list.iter().collect();
+        let analysis = view.analysis(&refs);
+        let wide: Vec<egui::accesskit::Rect> = analysis
+            .slots
+            .iter()
+            .filter(|r| !r.empty() && r.slot.group == Archetype::Supply)
+            .take(2)
+            .map(|r| bounds_of(&ctx, &mut view, &list, 900.0, r.slot.lop(data).name(lang))[0])
+            .collect();
+        assert_eq!(wide.len(), 2, "two places of supply are covered, {}", name("cargo"));
+        assert!((wide[0].y0 - wide[1].y0).abs() < 1.0 && wide[1].x0 > wide[0].x0 + 300.0, "side by side: {wide:?}");
+        let narrow: Vec<egui::accesskit::Rect> = analysis
+            .slots
+            .iter()
+            .filter(|r| !r.empty() && r.slot.group == Archetype::Supply)
+            .take(2)
+            .map(|r| bounds_of(&ctx, &mut view, &list, 400.0, r.slot.lop(data).name(lang))[0])
+            .collect();
+        assert!(narrow[1].y0 > narrow[0].y1 && (narrow[0].x0 - narrow[1].x0).abs() < 1.0, "below: {narrow:?}");
     }
 
     #[test]
@@ -390,7 +502,7 @@ mod tests {
         let list = entries(HANGAR);
         let mut view = FleetView::default();
         let (texts, _) = settled(&ctx, &mut view, &list, 900.0);
-        assert!(texts.is_empty(), "the button that opens it stands in the head of the page: {texts:?}");
+        assert!(texts.is_empty(), "{texts:?}");
         assert!(view.cache.is_none(), "nothing is analysed while closed");
     }
 
@@ -424,21 +536,37 @@ mod tests {
         assert!(texts.iter().any(|x| x.contains("Mystery Boat")), "{texts:?}");
     }
 
+    /// An owned concept ship stands in the primary role, marked, and its card is no gap.
     #[test]
-    fn secondary_roles_stay_folded_until_unfolded() {
+    fn a_concept_ship_closes_the_gap_and_is_marked() {
+        let _language = crate::language_lock();
+        let ctx = context();
+        let list = entries(r#"[{"name": "Crucible", "herkunft": "pledge"}]"#);
+        let mut view = FleetView { open: true, ..FleetView::default() };
+        let (texts, _) = settled(&ctx, &mut view, &list, 900.0);
+        let name = format!("Crucible ({})", t("s_fav_konzept_marke"));
+        let line = tf("s_fa_haupt", &[("namen", Arg::from(name))]);
+        assert!(texts.contains(&line), "{line}: {texts:?}");
+        assert!(!texts.contains(&t("s_fav_luecke_karte")), "no gap: {texts:?}");
+        assert!(!texts.iter().any(|x| x.starts_with(&tf("s_fa_geplant", &[("namen", Arg::from(""))]))), "{texts:?}");
+    }
+
+    #[test]
+    fn a_secondary_role_stands_on_its_card() {
         let _language = crate::language_lock();
         let ctx = context();
         let list = entries(r#"[{"name": "Cutlass Black", "herkunft": "pledge"}]"#);
         let mut view = FleetView { open: true, ..FleetView::default() };
         let (texts, _) = settled(&ctx, &mut view, &list, 900.0);
-        let head = tf("s_fav_nebenrollen", &[("n", Arg::from(1usize))]);
-        assert!(texts.contains(&head), "{texts:?}");
-        // The ship stands as a primary cargo ship; as a fighter it is only
-        // in the fold, as the bare name.
-        assert!(!texts.iter().any(|x| x == "Cutlass Black"), "{texts:?}");
-        view.unfolded.insert("fighter".into());
-        let (texts, _) = settled(&ctx, &mut view, &list, 900.0);
-        assert!(texts.iter().any(|x| x == "Cutlass Black"), "{texts:?}");
+        let line = tf("s_fav_neben", &[("namen", Arg::from("Cutlass Black"))]);
+        assert!(texts.contains(&line), "{texts:?}");
+        // The two cards under the groups.
+        for key in ["s_fav_snubs_titel", "s_fav_snubs_keine", "s_fa_schmelz_titel"] {
+            assert!(texts.contains(&t(key)), "{key}: {texts:?}");
+        }
+        for key in ["s_hgl_schmelzen", "s_hgl_ccu", "s_hgl_behalten"] {
+            assert!(texts.contains(&format!("{}: 0", t(key))), "{key}: {texts:?}");
+        }
     }
 
     #[test]
@@ -458,8 +586,7 @@ mod tests {
         let refs_changed: Vec<&Map> = list.iter().collect();
         let second = view.analysis(&refs_changed);
         assert!(!Arc::ptr_eq(&first, &second));
-        assert_eq!(second.melt.upgrade, first.melt.upgrade + 1);
-        assert_eq!(second.melt.both, first.melt.both - 1);
+        assert_eq!(second.melt.melt, first.melt.melt - 1);
         // So do the name, the maker and the origin.
         for (key, value) in [("name", "Hammerhead"), ("hersteller", "Aegis"), ("herkunft", "ingame")] {
             let mut changed = list.clone();
@@ -491,12 +618,7 @@ mod tests {
                         let ctx = context();
                         crate::apply_size(&ctx, points);
                         let mut view = FleetView { open: true, ..FleetView::default() };
-                        // all secondary roles unfolded as well
                         let refs: Vec<&Map> = list.iter().collect();
-                        let all = view.analysis(&refs);
-                        for r in &all.slots {
-                            view.unfolded.insert(r.slot.key(fleet_analysis::data()));
-                        }
                         let over = with_language(lang, || {
                             let mut over = 0.0_f32;
                             for _ in 0..4 {

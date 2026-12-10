@@ -192,6 +192,30 @@ fn costly(taken: i64, time: i64, cost: Reward) -> Contract {
     Contract { time, taken, name: "Goods for the Getting".into(), cost: Some(cost), ..Contract::default() }
 }
 
+/// Three hand-ins the telemetry saw and the log did not, a fall without a booking and a check of the balance: the
+/// case of 07.12.2026, where the tiles showed one hand-in of three.
+#[test]
+fn changes_only_the_telemetry_shows_are_income_and_spending_in_the_totals() {
+    let window = Window { from: 100, to: 1_000 };
+    let account = [
+        line(150, Booking::ContractDone, 142_000.0),
+        line(200, Booking::TelemetryOther, 142_000.0),
+        line(300, Booking::TelemetryOther, 142_000.0),
+        line(400, Booking::TelemetryOther, -30_000.0),
+        line(500, Booking::TelemetryCheck, 900.0),
+        line(2_000, Booking::TelemetryOther, 142_000.0),
+    ];
+    let held = totals(&[], &[done(150, Some(exact(142_000)))], window).with_telemetry(&account, window);
+    assert_eq!((held.telemetry_in.count, held.telemetry_in.sum), (2, 284_000.0));
+    assert_eq!((held.telemetry_out.count, held.telemetry_out.sum), (1, 30_000.0));
+    assert_eq!(held.income(), 426_000.0, "the check is no income and the line outside the window is not counted");
+    assert_eq!(held.spent(), 30_000.0);
+    assert_eq!(held.result(), 396_000.0);
+    assert_eq!(held.contracts, 1, "the contracts count only what the log shows");
+    // Without the telemetry lines the totals are the ones of the log.
+    assert_eq!(totals(&[], &[done(150, Some(exact(142_000)))], window).income(), 142_000.0);
+}
+
 #[test]
 fn what_it_costs_to_take_a_contract_is_spending_and_never_income() {
     let contracts = [
@@ -232,6 +256,18 @@ fn a_contract_with_the_lowest_of_its_variants_is_income_and_named_approximate() 
     assert_eq!(held.income(), 100_000.0);
     assert_eq!(held.income_approx(), 30_000.0);
     assert!(!held.is_empty());
+}
+
+#[test]
+fn a_shared_contract_books_no_reward_and_is_listed() {
+    let contracts = [Contract { shared: true, ..done(150, Some(exact(25_000))) }];
+    let account = account_with(&[opening(10_000, 100)], &[], &contracts, &namer());
+    assert_eq!(
+        amounts(&account),
+        vec![(Booking::Opening, 10_000.0, 10_000.0), (Booking::ContractShared, 0.0, 10_000.0)]
+    );
+    let held = totals(&[], &contracts, Window { from: 0, to: 200 });
+    assert_eq!((held.contracts, held.contracts_priced, held.income()), (1, 0, 0.0));
 }
 
 #[test]
@@ -557,4 +593,20 @@ fn taking_the_last_count_back_returns_to_the_account_before() {
     let both = account(&[first, second], &[one.clone()], &namer());
     let back = account(&withdraw_last(&[first, second]), &[one], &namer());
     assert_eq!((both.balance(), back.balance()), (Some(2_000.0), Some(1_500.0)));
+}
+
+#[test]
+fn goods_bought_at_a_terminal_are_a_requested_spending_of_the_trade() {
+    let mut one = session(0);
+    one.purchases = vec![deal(200, 115_710.0, Proof::Requested, true)];
+    let namer = Namer { item: &|class, guid| (class.is_empty() && guid == "g").then(|| "Gold".to_string()), place: &|_| None };
+    let lines = bookings(std::slice::from_ref(&one), &[], &namer, 100);
+    assert_eq!(lines.len(), 1);
+    let line = &lines[0];
+    assert_eq!((line.kind, line.amount, line.requested), (Booking::GoodsBought, -115_710.0, true));
+    assert_eq!((line.what.as_deref(), line.quantity), (Some("Gold"), 1));
+    let held = totals(&[one], &[], Window { from: 100, to: 300 });
+    assert_eq!((held.trade_purchases.sum, held.trade_purchases.requested_count), (115_710.0, 1));
+    assert_eq!((held.shop_purchases.count, held.trade.count), (0, 0));
+    assert_eq!(held.spent(), 115_710.0);
 }

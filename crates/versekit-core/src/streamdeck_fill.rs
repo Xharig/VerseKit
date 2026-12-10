@@ -306,6 +306,9 @@ pub fn plan(
     hotkeys: &[Hotkey],
     keep_deleted: bool,
 ) -> Vec<Item> {
+    // Only the own lines the game takes: one in an `actionmap` the action left is no binding, and a key put in goes to
+    // the `actionmap` the factory setting names.
+    let own = &controls::counting(own, profile);
     let all = controls::view(View::All, own, profile);
     let set = key_set();
     let mut given: Vec<String> = Vec::new();

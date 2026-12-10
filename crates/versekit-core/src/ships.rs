@@ -105,7 +105,24 @@ impl UexShips {
     }
 
     fn find(&self, name: &str) -> Option<&UexShip> {
-        self.names.position(name).map(|i| &self.ships[i])
+        self.names.position(name).or_else(|| self.position_without_marks(name)).map(|i| &self.ships[i])
+    }
+
+    /// As [`ShipNames::position`] with the marks of the letters left off (`Hyün` finds `Hyūn`): the whole name, else
+    /// the one name that ends in the words asked for.
+    fn position_without_marks(&self, name: &str) -> Option<usize> {
+        let plain = |text: &str| text.trim().chars().map(plain_letter).collect::<String>();
+        let wanted = plain(name);
+        if wanted.is_empty() {
+            return None;
+        }
+        let names: Vec<String> = self.ships.iter().map(|s| plain(&s.name)).collect();
+        let one = |hits: Vec<usize>| (hits.len() == 1).then(|| hits[0]);
+        if let Some(hit) = names.iter().position(|n| *n == wanted) {
+            return Some(hit);
+        }
+        let ending = format!(" {wanted}");
+        one((0..names.len()).filter(|&i| names[i].ends_with(&ending)).collect())
     }
 
     /// `ships.knows`: does UEX list a ship of this name?
@@ -140,6 +157,61 @@ impl UexShips {
     pub fn is_concept(&self, name: &str) -> bool {
         self.find(name).is_some_and(|s| s.concept)
     }
+
+    /// [`UexShips::with_game_ships`] for the ships of the game data `game`: a ship the slots of which a listed name
+    /// finds ([`ErkulShips::entry`], by code, name and words) is listed already, whatever the spelling.
+    #[must_use]
+    pub fn with_ships_of(self, game: &ErkulShips) -> UexShips {
+        let found: HashSet<usize> = self
+            .ships
+            .iter()
+            .filter_map(|s| game.ident(ShipId { name: &s.name, maker: "", short: "", maker_short: "" }))
+            .collect();
+        let names: Vec<String> = game
+            .names()
+            .into_iter()
+            .enumerate()
+            .filter(|(at, _)| !found.contains(at) && ownable_class(&game.code_of(*at)))
+            .map(|(_, name)| name)
+            .collect();
+        self.with_game_ships(&names)
+    }
+
+    /// The list with the ships of the game data added that UEX does not know yet (`names`, as the game data write
+    /// them: maker and name). A ship counts as known where the letters of its name stand in the name of a ship of
+    /// the list or the other way round (`Aegis Dynamics Sabre Raven` for `Sabre Raven`), so a ship UEX lists under
+    /// another spelling is not added twice.
+    #[must_use]
+    pub fn with_game_ships(mut self, names: &[String]) -> UexShips {
+        let mut listed: Vec<String> = self.ships.iter().map(|s| erkul_slim(&s.name)).collect();
+        for name in names {
+            let own = erkul_slim(name);
+            if own.is_empty() || listed.iter().any(|l| l.contains(&own) || (l.len() >= 5 && own.contains(l.as_str()))) {
+                continue;
+            }
+            listed.push(own);
+            self.ships.push(UexShip { name: name.trim().to_string(), addon: false, concept: false });
+        }
+        self.names = ShipNames(self.ships.iter().map(|s| s.name.clone()).collect());
+        self
+    }
+}
+
+/// A ship name of the game data without the maker written twice: the game writes the maker's full name before a
+/// ship name that begins with the maker's brand (`Gatac Manufacture Gatac Hyun`, `Roberts Space Industries RSI
+/// Polaris`, `Consolidated Outland C.O. Nomad`). The brand is the first word of the maker or its initials; what
+/// begins with it is the name. A name without such a repeat stays.
+pub fn maker_once(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let plain = |word: &str| word.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    for at in 1..words.len() {
+        let brand = plain(words[at]);
+        let initials: String = words[..at].iter().filter_map(|w| plain(w).chars().next()).collect();
+        if !brand.is_empty() && (brand == plain(words[0]) || (initials.len() >= 2 && brand == initials)) {
+            return words[at..].join(" ");
+        }
+    }
+    words.join(" ")
 }
 
 // ------------------------------------------------------------ erkul
@@ -182,6 +254,25 @@ fn without_accents(text_: &str) -> String {
         }
     }
     out.to_lowercase()
+}
+
+/// Whether a class of the game's player ships is one a player can own. The game data already mark the ships of
+/// the computer apart; what is left are classes that are copies of a ship for a purpose of the game: the unmanned
+/// ones of missions, the one of the tutorial, the indestructible one, templates and test copies. Editions, rewards
+/// and the game's own `_GS` classes (the Hammerhead is one) stay.
+pub fn ownable_class(class: &str) -> bool {
+    let words: Vec<String> = class.to_ascii_lowercase().split('_').map(str::to_string).collect();
+    !words.iter().any(|w| matches!(w.as_str(), "unmanned" | "tutorial" | "indestructible" | "template" | "test" | "ai" | "npc"))
+}
+
+/// One letter in lower case without its mark (`Ü`, `ū` and `ü` become `u`), one for one, so that places in a text
+/// stay; a letter that unfolds into two stays as it is.
+pub fn plain_letter(c: char) -> char {
+    let low = c.to_lowercase().next().unwrap_or(c);
+    match fold_table().get(&c).or_else(|| fold_table().get(&low)) {
+        Some(to) if to.len() == 1 => to.chars().next().map_or(low, |t| t.to_ascii_lowercase()),
+        _ => low,
+    }
 }
 
 /// `erkul._slim`: letters and digits only, accents taken off.
@@ -413,6 +504,26 @@ impl ErkulShips {
         ErkulShips { version, ships, keys, codes, makers }
     }
 
+    /// The names of the ships as the file writes them (`name`: maker and name, the maker once, [`maker_once`]), a
+    /// ship without one by its code.
+    pub fn names(&self) -> Vec<String> {
+        self.ships
+            .iter()
+            .map(|(key, entry)| {
+                let name = text(entry, "name");
+                if name.is_empty() { key.clone() } else { maker_once(name) }
+            })
+            .collect()
+    }
+
+    /// The class name (`id`) of the ship at `at` of [`ErkulShips::names`], else its key.
+    fn code_of(&self, at: usize) -> String {
+        self.ships.get(at).map_or_else(String::new, |(key, entry)| {
+            let id = text(entry, "id");
+            if id.is_empty() { key.clone() } else { id.to_string() }
+        })
+    }
+
     /// The stored entry of a ship (`erkul.load()['schiffe'][ident]`), `None` when erkul does not know it.
     pub fn entry(&self, id: ShipId) -> Option<&Map> {
         Some(&self.ships[self.ident(id)?].1)
@@ -463,7 +574,20 @@ impl ErkulShips {
             }
         }
         // Word by word against the original codes (`id`).
-        search_wordwise(&self.codes, id.name, id.maker, maker_short).map(|c| c.index)
+        search_wordwise(&self.codes, id.name, id.maker, maker_short).map(|c| c.index).or_else(|| self.ident_by_name(id))
+    }
+
+    /// The ship whose own name in the file is the one asked for, with or without the maker: an edition or a reward
+    /// variant has a code no name leads to, but it is listed under the name the game gives it.
+    fn ident_by_name(&self, id: ShipId) -> Option<usize> {
+        let wanted = [erkul_slim(id.name), erkul_slim(&format!("{} {}", id.maker, id.name))];
+        if wanted[0].is_empty() {
+            return None;
+        }
+        self.ships.iter().position(|(_, entry)| {
+            let name = text(entry, "name");
+            !name.is_empty() && [erkul_slim(name), erkul_slim(&maker_once(name))].iter().any(|own| wanted.contains(own))
+        })
     }
 
     /// `erkul.slot_counts` summed: the number of slots, `None` when erkul
@@ -565,6 +689,117 @@ mod tests {
             })
             .collect();
         ErkulShips::from_parts("4.10".into(), ships, vec![("anvilaerospace".into(), "anvl".into())])
+    }
+
+    fn uex(names: &[&str]) -> UexShips {
+        let ships: Vec<UexShip> = names.iter().map(|n| UexShip { name: n.to_string(), ..UexShip::default() }).collect();
+        let list = ShipNames(ships.iter().map(|s| s.name.clone()).collect());
+        UexShips { ships, names: list }
+    }
+
+    #[test]
+    fn a_ship_of_the_game_data_that_uex_does_not_know_is_added_and_one_it_knows_is_not() {
+        let list = uex(&["Sabre Raven", "Origin 600i Explorer", "X1"]);
+        let game = vec![
+            "Gatac Hyün".to_string(),
+            "Aegis Dynamics Sabre Raven".to_string(),
+            "Origin 600i Explorer".to_string(),
+            "Xian Nox".to_string(),
+            "  ".to_string(),
+        ];
+        let added = list.with_game_ships(&game);
+        assert_eq!(added.all_names(), ["Gatac Hyün", "Origin 600i Explorer", "Sabre Raven", "X1", "Xian Nox"]);
+        assert!(added.knows("Gatac Hyün") && added.knows("Hyün"), "to be picked and found by its short name");
+        assert_eq!(added.manufacturer("Hyün"), "Gatac");
+        assert!(!added.is_concept("Gatac Hyün"));
+        // Without ships of the game data the list stays as it was.
+        assert_eq!(uex(&["A B"]).with_game_ships(&[]).all_names(), ["A B"]);
+    }
+
+    #[test]
+    fn a_ship_whose_slots_a_listed_name_finds_is_not_added_under_the_name_of_the_game() {
+        let entry = |name: &str, id: &str| vec![("name".to_string(), Value::str(name)), ("id".to_string(), Value::str(id))];
+        let ships = vec![
+            ("aegssabreraven".to_string(), entry("Aegis Dynamics Sabre Raven", "aegs_sabre_raven")),
+            ("gatahyun".to_string(), entry("Gatac Hyün", "gata_hyun")),
+        ];
+        let game = ErkulShips::from_parts("5".into(), ships, Vec::new());
+        let added = uex(&["Aegis Sabre Raven"]).with_ships_of(&game);
+        assert_eq!(added.all_names(), ["Aegis Sabre Raven", "Gatac Hyün"]);
+    }
+
+    #[test]
+    fn the_maker_written_twice_in_a_name_of_the_game_stands_once() {
+        for (game, shown) in [
+            ("Gatac Manufacture Gatac Hyun", "Gatac Hyun"),
+            ("Anvil Aerospace Anvil C8R Pisces Rescue", "Anvil C8R Pisces Rescue"),
+            ("Roberts Space Industries RSI Polaris", "RSI Polaris"),
+            ("Musashi Industrial & Starflight Concern MISC Starfarer", "MISC Starfarer"),
+            ("Consolidated Outland C.O. Nomad", "C.O. Nomad"),
+            ("Drake Interplanetary Cutlass Black PYAM Exec", "Drake Interplanetary Cutlass Black PYAM Exec"),
+            ("Gatac Manufacture Syulen", "Gatac Manufacture Syulen"),
+            ("Mole", "Mole"),
+        ] {
+            assert_eq!(maker_once(game), shown, "{game}");
+        }
+    }
+
+    #[test]
+    fn copies_of_ships_for_a_purpose_of_the_game_are_not_offered() {
+        for class in ["MISC_Hull_C_Unmanned", "ANVL_C8_Pisces_Tutorial", "ANVL_Valkyrie_Indestructible", "X_Template", "AEGS_Gladius_AI"] {
+            assert!(!ownable_class(class), "{class}");
+        }
+        for class in ["AEGS_Hammerhead_GS", "AEGS_Reclaimer_Showdown", "GAMA_Hyun", "ARGO_RAFT_Collector_Indust", "AIR_Ship"] {
+            assert!(ownable_class(class), "{class}");
+        }
+        let entry = |name: &str, id: &str| vec![("name".to_string(), Value::str(name)), ("id".to_string(), Value::str(id))];
+        let game = ErkulShips::from_parts(
+            "5".into(),
+            vec![("a".to_string(), entry("MISC Hull C", "MISC_Hull_C_Unmanned")), ("b".to_string(), entry("Gatac Hyūn", "GAMA_Hyun"))],
+            Vec::new(),
+        );
+        assert_eq!(uex(&[]).with_ships_of(&game).all_names(), ["Gatac Hyūn"]);
+    }
+
+    #[test]
+    fn an_edition_is_found_by_the_name_the_game_gives_it() {
+        let entry = |name: &str, id: &str, n: i64| {
+            vec![
+                ("name".to_string(), Value::str(name)),
+                ("id".to_string(), Value::str(id)),
+                ("plaetze".to_string(), Value::Array(vec![Value::Object(vec![("anzahl".to_string(), Value::int(n))])])),
+            ]
+        };
+        let game = ErkulShips::from_parts(
+            "5".into(),
+            vec![
+                ("drakcutlassblackshipshowdown".to_string(), entry("Drake Interplanetary Drake Cutlass 2949 Best In Show Edition", "DRAK_Cutlass_Black_ShipShowdown", 46)),
+                ("anvlhornetf7mk2collectormod".to_string(), entry("Anvil Aerospace Anvil F7 Hornet Mk Wikelo", "ANVL_Hornet_F7_Mk2_Collector_Mod", 42)),
+            ],
+            Vec::new(),
+        );
+        let count = |name| game.slot_count(ShipId { name, maker: "", short: "", maker_short: "" });
+        assert_eq!(count("Drake Cutlass 2949 Best In Show Edition"), Some(46));
+        assert_eq!(count("Anvil F7 Hornet Mk Wikelo"), Some(42));
+        assert_eq!(count("Anvil F7 Hornet Mk"), None);
+    }
+
+    #[test]
+    fn a_name_typed_with_other_marks_finds_the_listed_ship() {
+        let list = uex(&["Gatac Hyūn", "Gatac Syulen"]);
+        for typed in ["Hyün", "hyun", "Gatac Hyün", "Gatac Hyūn", "Hyūn"] {
+            assert_eq!(list.name_of(typed), Some("Gatac Hyūn"), "{typed}");
+        }
+        assert_eq!(list.name_of("Hyen"), None);
+        assert_eq!(list.manufacturer("Gatac Hyūn"), "");
+    }
+
+    #[test]
+    fn the_names_of_the_stored_ships_come_with_their_maker() {
+        let entry = |name: &str| vec![("name".to_string(), Value::str(name))];
+        let ships = vec![("gatachyun".to_string(), entry("Gatac Hyün")), ("nameless".to_string(), Vec::new())];
+        let stored = ErkulShips::from_parts("5".into(), ships, Vec::new());
+        assert_eq!(stored.names(), ["Gatac Hyün", "nameless"]);
     }
 
     #[test]

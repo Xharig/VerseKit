@@ -696,7 +696,7 @@ pub fn complete(data: &Map, catalog: &CatalogView, now: i64) -> Result<Value, St
 /// the bubble that other tools set as well
 /// (`<EM4>[BP]?</EM4>`, `<EM4>[150 Rep] [BP]*</EM4>`).
 static TITLE_MARKS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"{}|<EM4>[^<>]*\[(?:BP|Bauplan)[^\]]*\][^<>]*</EM4>", legacy::TITLE_BLOCK))
+    Regex::new(&format!(r"{}|<EM4>[^<>]*\[(?:BP|Bauplan)[^\]]*\][^<>]*</EM4>|{}", legacy::TITLE_BLOCK, legacy::TITLE_TIERS))
         .expect("fester Ausdruck")
 });
 
@@ -1061,6 +1061,9 @@ mod tests {
     #[test]
     fn titles_lose_their_marks_and_runs_merge() {
         assert_eq!(clean_title("Hilfe <EM4>[BP]?</EM4>  für  X"), "Hilfe für X");
+        assert_eq!(clean_title("Hilfe <EM4>[BP]</EM4> <EM4>(+200/400/800 Ruf)</EM4>"), "Hilfe");
+        assert_eq!(clean_title("Hilfe <EM4>[BP +200/400/800 XP]</EM4>"), "Hilfe");
+        assert_eq!(clean_title("Fracht <EM4>[+100 XP]</EM4>"), "Fracht");
         let block = legacy::TITLE_BLOCK.replace('\\', "").replace(".*?", "alt");
         assert_eq!(clean_title(&format!("{block}Titel")), "Titel");
         assert_eq!(clean_title("<EM4>[150 Rep] [Bauplan]*</EM4>Y"), "Y");

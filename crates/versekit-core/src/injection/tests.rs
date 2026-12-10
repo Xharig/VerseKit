@@ -296,6 +296,27 @@ fn own_ship_names_and_missing_ships_are_written_and_taken_back() {
     assert_eq!(fx.text(), game);
 }
 
+#[test]
+fn own_names_reach_the_game_file_in_english_characters_only() {
+    let game = "vehicle_NameGAMA_Hyun=Gatac Manufacture Gatac Hyun\nvehicle_NameAEGS_Gladius=Gladius\n";
+    let fx = Fixture::new("game-chars", "german_(germany)", game);
+    fx.data_file(
+        asop::FILE,
+        r#"{"format": 1, "namen": {"vehicle_NameGAMA_Hyun": {"name": "Gatac Hyün", "stern": false},
+            "vehicle_NameAEGS_Gladius": {"name": "Zwölf Äpfel", "stern": true}}}"#,
+    );
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &inputs(&[]), false);
+    let text = fx.text();
+    assert!(text.contains("vehicle_NameGAMA_Hyun=Gatac Hyun\n"), "{text}");
+    assert!(text.contains("vehicle_NameAEGS_Gladius=*Zwolf Apfel\n"), "{text}");
+    // Written again and taken back, the factory names are there again.
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &inputs(&[]), false);
+    assert_eq!(fx.text(), text);
+    remove_texts(&fx.paths, &fx.ini, "german_(germany)");
+    assert_eq!(fx.text(), game);
+    assert_eq!(asop::game_chars("Hyūn ß É 日"), "Hyun ss E ");
+}
+
 /// A file that already holds the own names when its notes start fresh: the factory names come from the stored
 /// original names, are noted again, and removing brings them back.
 #[test]
@@ -639,6 +660,29 @@ fn every_contract_with_known_terms_gets_a_block_and_it_goes_again() {
     assert_eq!(fx.text(), game);
 }
 
+/// A blueprint contract without a payout of its own names the base value of the terms as "ca."; one with a payout
+/// keeps its own.
+#[test]
+fn a_blueprint_block_without_payout_names_the_base_value() {
+    let block = |name: &str, mission: &str| {
+        let fx = Fixture::new(name, "german_(germany)", GAME);
+        let mut inputs = inputs(&[]);
+        inputs.missions = missions(mission);
+        inputs.reputation = reputation::Table {
+            terms: missions(r#"{"bounty_title_001": {"belohnung_ca": 34000}}"#),
+            terms_source: reputation::TERMS_FROM_GAME.into(),
+            ..reputation::Table::default()
+        };
+        apply_texts(&fx.paths, &fx.ini, "german_(germany)", &inputs, false);
+        fx.text().lines().find(|l| l.starts_with("Bounty_desc_001=")).unwrap_or_default().to_string()
+    };
+    let without = block("base-payout", &MISSIONS.replace(r#""uec": 70750, "#, ""));
+    assert!(without.contains("\\n# Belohnung: ca. 34.000 aUEC\\n"), "{without}");
+    let with = block("own-payout", MISSIONS);
+    assert!(with.contains("\\n# Belohnung: 70.750 aUEC\\n"), "{with}");
+    assert!(!with.contains("34.000"), "{with}");
+}
+
 /// Without the stored original texts, the form alone finds the contract block: it has no boxes, and it is ours.
 #[test]
 fn the_contract_block_is_found_by_its_form() {
@@ -949,4 +993,361 @@ item_Namevolt_lmg_energy_01_mag=Fresnel LMG Energiezelle (165 Schuss)\n";
     assert!(text.contains("\nitem_Nameksar_lmg_energy_01_mag=Verdict LMG Energiezelle (75 Schuss)\n"), "{text}");
     // No second magazine of the ballistic kind in this file: no word, no name.
     assert!(!text.contains("item_Nameglsn_shotgun_ballistic_01_mag"), "{text}");
+}
+
+/// A file with a contract that gives blueprints and one that gives none, and a table that knows the tiers of both.
+const TIER_GAME: &str = "Header=x\n\
+Bounty_title_001=Kopfgeld\n\
+Plain_title_001=Fracht\n\
+Loss_title_001=Verrat\n\
+Unknown_title_001=Rätsel\n\
+Many_title_001=Vielfach\n";
+
+fn tier_inputs() -> Inputs {
+    let mut inputs = inputs(&[]);
+    inputs.reputation = reputation::Table {
+        tiers: missions(
+            r#"{"bounty_title_001": [200, 400, 800], "plain_title_001": [50], "loss_title_001": [-50],
+                "many_title_001": [100, 200, 300, 400, 2400]}"#,
+        ),
+        ..reputation::Table::default()
+    };
+    inputs
+}
+
+/// Without the switch nothing is added; with it the tiers stand inside the mark of the title, inside the mark of the
+/// blueprints where there is one, and every run gives the same file.
+#[test]
+fn the_tiers_stand_behind_the_title_only_with_their_switch() {
+    let fx = Fixture::new("tiers-off", "german_(germany)", TIER_GAME);
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &tier_inputs(), false);
+    assert!(fx.text().contains("\nBounty_title_001=Kopfgeld <EM4>[BP 800 Rep]</EM4>\n"), "{}", fx.text());
+    assert!(!fx.text().contains(" XP"), "off by default: {}", fx.text());
+    assert!(!fx.paths.setting_bool(SETTING_TITLE_REWARD, false));
+
+    fx.paths.set_setting(SETTING_TITLE_REWARD, Value::Bool(true));
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &tier_inputs(), false);
+    let once = fx.text();
+    assert!(once.contains("\nBounty_title_001=Kopfgeld <EM4>[BP 800 Rep +200/400/800 XP]</EM4>\n"), "{once}");
+    assert!(once.contains("\nPlain_title_001=Fracht <EM4>[+50 XP]</EM4>\n"), "a contract without blueprints too: {once}");
+    assert!(once.contains("\nLoss_title_001=Verrat <EM4>[-50 XP]</EM4>\n"), "a loss keeps its sign: {once}");
+    assert!(once.contains("\nUnknown_title_001=Rätsel\n"), "a title without amounts stays: {once}");
+    assert!(once.contains("\nMany_title_001=Vielfach <EM4>[+100–2400 XP]</EM4>\n"), "many tiers say least and most: {once}");
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &tier_inputs(), false);
+    assert_eq!(fx.text(), once, "a second run changes nothing and nothing stacks");
+
+    // Off again: the next writing takes them out and leaves the mark of the blueprints.
+    fx.paths.set_setting(SETTING_TITLE_REWARD, Value::Bool(false));
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &tier_inputs(), false);
+    assert!(fx.text().contains("\nBounty_title_001=Kopfgeld <EM4>[BP 800 Rep]</EM4>\n"), "{}", fx.text());
+    assert!(!fx.text().contains(" XP"), "{}", fx.text());
+}
+
+/// A blueprint mark with `!` or `?` keeps them where they stand; a contract whose reputation threshold is not shown
+/// says only the reward: `[BP +200 XP]`.
+#[test]
+fn the_reward_stands_inside_the_mark_of_the_blueprints() {
+    let game = "Header=x\nWolf_title_001=Eins\nFox_title_001=Zwei\nOwl_title_001=Drei\n";
+    let mut inputs = inputs(&[]);
+    inputs.missions = missions(
+        r#"{"wolf": {"titel_key": "Wolf_title_001", "bp": ["Wolf"]},
+            "fox": {"titel_key": "Fox_title_001", "bp": ["Wolf"], "bpnote": "x", "rep": 2200, "rep_eindeutig": true},
+            "owl": {"titel_key": "Owl_title_001", "bp": ["Wolf"], "unsicher": ["Failed"]}}"#,
+    );
+    inputs.reputation = reputation::Table {
+        tiers: missions(r#"{"wolf_title_001": [200], "fox_title_001": [200], "owl_title_001": [100, 200]}"#),
+        ..Default::default()
+    };
+    let fx = Fixture::new("tiers-in-mark", "german_(germany)", game);
+    fx.paths.set_setting(SETTING_TITLE_REWARD, Value::Bool(true));
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &inputs, false);
+    let text = fx.text();
+    assert!(text.contains("\nWolf_title_001=Eins <EM4>[BP +200 XP]</EM4>\n"), "{text}");
+    assert!(text.contains("\nFox_title_001=Zwei <EM4>[BP! 2.200 Rep +200 XP]</EM4>\n"), "{text}");
+    assert!(text.contains("\nOwl_title_001=Drei <EM4>[BP +100/200 XP]?</EM4>\n"), "{text}");
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &inputs, false);
+    assert_eq!(fx.text(), text, "a second run changes nothing");
+    remove_texts(&fx.paths, &fx.ini, "german_(germany)");
+    assert_eq!(fx.text(), game);
+}
+
+/// A mark of the blueprints the game text carries itself takes the reward inside its brackets; taking the notes out
+/// gives it back as it was.
+#[test]
+fn a_mark_the_text_carries_takes_the_reward_inside() {
+    let game = "Header=x\nBounty_title_001=Kopfgeld <EM4>[BP]</EM4>\n";
+    let fx = Fixture::new("tiers-foreign-mark", "german_(germany)", game);
+    fx.paths.set_setting(SETTING_TITLE_REWARD, Value::Bool(true));
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &tier_inputs(), false);
+    assert!(fx.text().contains("\nBounty_title_001=Kopfgeld <EM4>[BP +200/400/800 XP]</EM4>\n"), "{}", fx.text());
+    remove_texts(&fx.paths, &fx.ini, "german_(germany)");
+    assert_eq!(fx.text(), game);
+}
+
+/// A file the version before 5.10.0 wrote, with the reward behind the title (`(+200 Ruf)`) and without the note of
+/// original texts: writing anew cuts the old form out and writes the new one once.
+#[test]
+fn the_old_form_of_the_reward_is_cut_out_when_writing_anew() {
+    let old = "Header=x\n\
+Bounty_title_001=Kopfgeld <EM4>[BP 800 Rep]</EM4> <EM4>(+200/400/800 Ruf)</EM4>\n\
+Plain_title_001=Fracht <EM4>(+50 Ruf)</EM4>\n\
+Loss_title_001=Verrat <EM4>(-50 Rep)</EM4>\n\
+Unknown_title_001=Rätsel\n\
+Many_title_001=Vielfach <EM4>(+100–2400 Ruf)</EM4>\n";
+    let fx = Fixture::new("tiers-old-form", "german_(germany)", old);
+    assert!(is_applied(&fx.ini), "the old form is ours");
+    fx.paths.set_setting(SETTING_TITLE_REWARD, Value::Bool(true));
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &tier_inputs(), false);
+    let text = fx.text();
+    assert!(text.contains("\nBounty_title_001=Kopfgeld <EM4>[BP 800 Rep +200/400/800 XP]</EM4>\n"), "{text}");
+    assert!(text.contains("\nPlain_title_001=Fracht <EM4>[+50 XP]</EM4>\n"), "{text}");
+    assert!(text.contains("\nLoss_title_001=Verrat <EM4>[-50 XP]</EM4>\n"), "{text}");
+    assert!(!text.contains("Ruf)") && !text.contains("Rep)"), "{text}");
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &tier_inputs(), false);
+    assert_eq!(fx.text(), text, "a second run changes nothing");
+    remove_texts(&fx.paths, &fx.ini, "german_(germany)");
+    assert_eq!(fx.text(), TIER_GAME);
+}
+
+/// Taking the notes out gives every title back to the character, with the tiers on or off.
+#[test]
+fn removing_gives_the_titles_back_to_the_character_with_their_tiers() {
+    let fx = Fixture::new("tiers-remove", "german_(germany)", TIER_GAME);
+    fx.paths.set_setting(SETTING_TITLE_REWARD, Value::Bool(true));
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &tier_inputs(), false);
+    assert!(fx.text().contains("+200/400/800 XP]"));
+    remove_texts(&fx.paths, &fx.ini, "german_(germany)");
+    assert_eq!(fx.text(), TIER_GAME);
+    assert!(!is_applied(&fx.ini));
+    assert!(load_origtext(&fx.paths).is_empty());
+}
+
+/// An English file says the reward as the game does, with `XP` as in German.
+#[test]
+fn the_reward_is_said_in_the_language_of_the_file() {
+    let fx = Fixture::new("tiers-english", "english", TIER_GAME);
+    fx.paths.set_setting(SETTING_TITLE_REWARD, Value::Bool(true));
+    apply_texts(&fx.paths, &fx.ini, "english", &tier_inputs(), false);
+    assert!(fx.text().contains("\nPlain_title_001=Fracht <EM4>[+50 XP]</EM4>\n"), "{}", fx.text());
+    assert!(fx.text().contains("\nBounty_title_001=Kopfgeld <EM4>[BP 800 Rep +200/400/800 XP]</EM4>\n"), "{}", fx.text());
+    remove_texts(&fx.paths, &fx.ini, "english");
+    assert_eq!(fx.text(), TIER_GAME);
+}
+
+/// A blueprint contract the table names no amounts for takes the gain of the catalog (`ruf`), as its description
+/// shows it; with the setting off nothing.
+#[test]
+fn a_title_without_amounts_in_the_table_takes_the_gain_of_the_catalog() {
+    let fx = Fixture::new("tiers-from-catalog", "german_(germany)", GAME);
+    fx.paths.set_setting(SETTING_TITLE_REWARD, Value::Bool(true));
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &inputs(&[]), false);
+    assert_eq!(line_of(&fx.text(), "Bounty_title_001"), "Bounty_title_001=Kopfgeld <EM4>[BP 800 Rep +150 XP]</EM4>");
+    fx.paths.set_setting(SETTING_TITLE_REWARD, Value::Bool(false));
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &inputs(&[]), false);
+    assert_eq!(line_of(&fx.text(), "Bounty_title_001"), "Bounty_title_001=Kopfgeld <EM4>[BP 800 Rep]</EM4>");
+    assert_eq!(reputation::gain_text(Some(&Value::int(0))), "");
+    assert_eq!(reputation::gain_text(Some(&Value::str("100"))), "");
+    assert_eq!(reputation::gain_text(None), "");
+}
+
+/// A table an older version wrote, without the tiers of the titles: the amount of the first row stands in.
+#[test]
+fn a_table_without_tiers_gives_the_amount_of_its_rows() {
+    let fx = Fixture::new("tiers-from-rows", "german_(germany)", TIER_GAME);
+    fx.paths.set_setting(SETTING_TITLE_REWARD, Value::Bool(true));
+    let mut inputs = tier_inputs();
+    inputs.reputation = reputation::Table {
+        contracts: missions(
+            r#"{"bounty_title_001": [{"wer": "Foxwell", "was": "Standing", "wieviel": 200}],
+                "plain_title_001": [{"wer": "Red Wind", "was": "Standing", "wieviel": [100, 400]}]}"#,
+        ),
+        ..reputation::Table::default()
+    };
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &inputs, false);
+    let text = fx.text();
+    assert!(text.contains("\nBounty_title_001=Kopfgeld <EM4>[BP 800 Rep +200 XP]</EM4>\n"), "{text}");
+    assert!(text.contains("\nPlain_title_001=Fracht <EM4>[+100–400 XP]</EM4>\n"), "{text}");
+}
+
+/// The note of original texts is lost: the form alone finds the addition, the tiers as well as the mark of the
+/// blueprints, and a title the game text carries keeps nothing of ours.
+#[test]
+fn the_tiers_are_cut_out_by_their_form_when_the_note_is_lost() {
+    use form::{Fallback, strip_form};
+    assert_eq!(strip_form("Kopfgeld <EM4>[BP 800 Rep +200/400/800 XP]</EM4>", Fallback::Full), "Kopfgeld");
+    assert_eq!(strip_form("Kopfgeld <EM4>[BP! +200 XP]?</EM4>", Fallback::Full), "Kopfgeld");
+    assert_eq!(strip_form("Fracht <EM4>[+50 XP]</EM4>", Fallback::Full), "Fracht");
+    assert_eq!(strip_form("Verrat <EM4>[-50 XP]</EM4>", Fallback::Full), "Verrat");
+    assert_eq!(strip_form("Vielfach <EM4>[+100–2400 XP]</EM4>", Fallback::Full), "Vielfach");
+    assert_eq!(strip_form("Fracht <EM4>[+50 XP]</EM4>", Fallback::Off), "Fracht <EM4>[+50 XP]</EM4>");
+    assert_eq!(strip_form("Kopfgeld <EM4>[BP 800 Rep]</EM4> <EM4>(+200/400/800 Ruf)</EM4>", Fallback::Full), "Kopfgeld");
+    assert_eq!(strip_form("Fracht <EM4>(+50 Ruf)</EM4>", Fallback::Full), "Fracht");
+    assert_eq!(strip_form("Fracht <EM4>(+50 Rep)</EM4>", Fallback::Full), "Fracht");
+    assert_eq!(strip_form("Verrat <EM4>(-50 Ruf)</EM4>", Fallback::Full), "Verrat");
+    assert_eq!(strip_form("Vielfach <EM4>(+100–2400 Ruf)</EM4>", Fallback::Full), "Vielfach");
+    assert_eq!(strip_form("Fracht <EM4>(+50 Ruf)</EM4>", Fallback::Off), "Fracht <EM4>(+50 Ruf)</EM4>");
+    assert_eq!(strip_form("Fracht <EM4>(hallo)</EM4>", Fallback::Full), "Fracht <EM4>(hallo)</EM4>", "only ours");
+}
+
+/// A frame title and description (one placeholder of the contractor), the texts the game puts into them, a text of
+/// the same family that is no frame, and a frame whose family has no contract of its own in the catalog.
+const FRAME_GAME: &str = "Foxwell_destroyprobe_M_name_001=Auftrag der Stufe Orange: Sicherheitsbedrohung beseitigen\n\
+Foxwell_destroyprobe_M_desc_001=Finde die Monitore.\n\
+destroyprobelegal_title=~mission(Contractor|DestroyProbeTitle)\n\
+destroyprobelegal_desc=~mission(Contractor|DestroyProbeDescription)\n\
+destroyprobelegal_desc_0001=Wir haben von ~mission(Contractor|DestroyProbeInformant) gehört.\n\
+blackbox_recover_title_E_001,P=~mission(Contractor|BlackBoxRecoverTitleEasy)\n\
+blackbox_recover_desc_E_001,P=~mission(Contractor|BlackBoxRecoverDescriptionEasy)\n";
+
+/// The contracts of [`FRAME_GAME`] as the catalog of the game data has them: the frame contract and the contract
+/// shown in its place with the same blueprints, and the blackbox frame alone.
+const FRAME_MISSIONS: &str = r#"{
+  "destroyprobelegal_title": {"bp": ["Antium Arms Maroon", "Antium Core Maroon"], "sicher": true, "chance": 1,
+    "rep": 0, "teilbar": true, "titel_key": "destroyprobelegal_title", "text_key": "destroyprobelegal_desc"},
+  "Foxwell_destroyprobe_M_name_001": {"bp": ["Antium Arms Maroon", "Antium Core Maroon"], "sicher": true,
+    "chance": 1, "rep": 0, "teilbar": true, "titel_key": "Foxwell_destroyprobe_M_name_001",
+    "text_key": "Foxwell_destroyprobe_M_desc_001"},
+  "blackbox_recover_title_E_001": {"bp": ["Aves Helmet"], "sicher": true, "chance": 1, "rep": 800,
+    "titel_key": "blackbox_recover_title_E_001", "text_key": "blackbox_recover_desc_E_001"}
+}"#;
+
+/// The text of `key` in `text`, with the text of `inserted` in place of its placeholder, as the game shows it.
+fn shown_with(text: &str, key: &str, inserted: &str) -> String {
+    let value = |key: &str| {
+        text.lines()
+            .find_map(|line| form::split_line(line).filter(|(k, _, _)| *k == key).map(|(_, _, v)| v.to_string()))
+            .expect("the line")
+    };
+    let frame = value(key);
+    let start = frame.find(form::FRAME_START).expect("a placeholder");
+    let end = start + frame[start..].find(')').expect("its end") + 1;
+    format!("{}{}{}", &frame[..start], value(inserted), &frame[end..])
+}
+
+fn frame_inputs(missions_json: &str) -> Inputs {
+    Inputs { missions: missions(missions_json), version: "5.0.0".into(), ..Inputs::default() }
+}
+
+const HEADING: &str = "MÖGLICHE BAUPLÄNE FÜR DIESEN MISSIONSTYP";
+
+/// What the game shows of the frame contract: one mark in the title, one block in the description.
+fn assert_shown_once(text: &str) {
+    let title = shown_with(text, "destroyprobelegal_title", "Foxwell_destroyprobe_M_name_001");
+    assert_eq!(form::TITLE_MARK.find_iter(&title).count(), 1, "{title}");
+    let description = shown_with(text, "destroyprobelegal_desc", "Foxwell_destroyprobe_M_desc_001");
+    assert_eq!(description.matches(HEADING).count(), 1, "{description}");
+}
+
+/// A frame whose family carries the notes gets none: the title shows one mark, the description one block. A text of
+/// the family that is no frame keeps its block, and a frame without a family keeps its notes.
+#[test]
+fn a_frame_gets_no_second_entry_where_the_text_put_into_it_has_one() {
+    let fx = Fixture::new("frame", "german_(germany)", FRAME_GAME);
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &frame_inputs(FRAME_MISSIONS), false);
+    let text = fx.text();
+    assert_shown_once(&text);
+    assert!(text.contains("\ndestroyprobelegal_title=~mission(Contractor|DestroyProbeTitle)\n"), "{text}");
+    assert!(text.contains("\ndestroyprobelegal_desc=~mission(Contractor|DestroyProbeDescription)\n"), "{text}");
+    assert!(line_of(&text, "destroyprobelegal_desc_0001").contains(HEADING), "a text of its own keeps its block");
+    assert!(form::has_title_mark(line_of(&text, "blackbox_recover_title_E_001,P")), "the only entry stays");
+    assert!(line_of(&text, "blackbox_recover_desc_E_001,P").contains(HEADING), "the only block stays");
+    remove_texts(&fx.paths, &fx.ini, "german_(germany)");
+    assert_eq!(fx.text(), FRAME_GAME);
+}
+
+/// The doubled entries an earlier writing left in a frame go when it writes again: with the note of original texts,
+/// and by their form where the note is lost.
+#[test]
+fn the_doubled_entries_of_a_frame_go_when_writing_again() {
+    // The frame contract alone, as an earlier writing marked it.
+    let alone = r#"{"destroyprobelegal_title": {"bp": ["Antium Arms Maroon", "Antium Core Maroon"], "sicher": true,
+        "chance": 1, "rep": 0, "titel_key": "destroyprobelegal_title", "text_key": "destroyprobelegal_desc"},
+      "Foxwell_destroyprobe_M_name_001": {"bp": ["Antium Arms Maroon", "Antium Core Maroon"], "sicher": true,
+        "chance": 1, "rep": 0, "titel_key": "Foxwell_destroyprobe_M_name_001",
+        "text_key": "Foxwell_destroyprobe_M_desc_001"}}"#;
+    for (name, lose_note) in [("frame-again", false), ("frame-again-lost", true)] {
+        let fx = Fixture::new(name, "german_(germany)", FRAME_GAME);
+        // The shown contract under a title without the family word: the frame has no family and gets notes.
+        let other = "Foxwell_other_M_name_001";
+        let earlier = alone.replace("Foxwell_destroyprobe_M_name_001", other);
+        fs::write(&fx.ini, format!("{other}=Anderer Auftrag\n{FRAME_GAME}")).unwrap();
+        apply_texts(&fx.paths, &fx.ini, "german_(germany)", &frame_inputs(&earlier), false);
+        let before = fx.text();
+        assert!(form::has_title_mark(line_of(&before, "destroyprobelegal_title")), "{before}");
+        assert!(line_of(&before, "destroyprobelegal_desc").contains(HEADING), "{before}");
+        if lose_note {
+            fs::remove_file(fx.paths.app_file(ORIGTEXT_FILE)).unwrap();
+        }
+        apply_texts(&fx.paths, &fx.ini, "german_(germany)", &frame_inputs(alone), false);
+        let text = fx.text();
+        assert_eq!(
+            line_of(&text, "destroyprobelegal_title"),
+            "destroyprobelegal_title=~mission(Contractor|DestroyProbeTitle)"
+        );
+        assert_eq!(
+            line_of(&text, "destroyprobelegal_desc"),
+            "destroyprobelegal_desc=~mission(Contractor|DestroyProbeDescription)"
+        );
+        assert_shown_once(&text);
+    }
+}
+
+/// A catalog that names the titles shown in place of a frame (`zeigt`) decides by them, not by the family word: a
+/// shown title without the word takes the notes, a family title the game does not show there leaves them to the frame.
+#[test]
+fn the_titles_the_catalog_names_as_shown_decide_over_the_family_word() {
+    let with_shown = |shown: &str| {
+        FRAME_MISSIONS.replace(
+            r#""titel_key": "destroyprobelegal_title","#,
+            &format!(r#""titel_key": "destroyprobelegal_title", "zeigt": ["{shown}"],"#),
+        )
+    };
+    let other = "Foxwell_other_M_name_001";
+    let game = format!("{other}=Anderer Auftrag\n{FRAME_GAME}");
+    let missions_with_other = with_shown(other).replace(
+        r#""blackbox_recover_title_E_001":"#,
+        &format!(
+            r#""{other}": {{"bp": ["Antium Arms Maroon"], "sicher": true, "chance": 1, "rep": 0, "titel_key": "{other}"}},
+  "blackbox_recover_title_E_001":"#
+        ),
+    );
+    let fx = Fixture::new("frame-shown", "german_(germany)", &game);
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &frame_inputs(&missions_with_other), false);
+    let text = fx.text();
+    let frame = line_of(&text, "destroyprobelegal_title");
+    assert_eq!(frame, "destroyprobelegal_title=~mission(Contractor|DestroyProbeTitle)");
+    assert!(form::has_title_mark(line_of(&text, other)), "{text}");
+
+    // The catalog shows a title the file does not hold: the frame keeps its notes, though the family word matches.
+    let fx = Fixture::new("frame-shown-missing", "german_(germany)", FRAME_GAME);
+    let gone = frame_inputs(&with_shown("Foxwell_gone_M_name_001"));
+    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &gone, false);
+    let text = fx.text();
+    assert!(form::has_title_mark(line_of(&text, "destroyprobelegal_title")), "{text}");
+    assert!(line_of(&text, "destroyprobelegal_desc").contains(HEADING), "{text}");
+}
+
+/// A frame description the terms of a contract name besides a description of its own gets no block; one the terms
+/// name alone keeps it.
+#[test]
+fn a_frame_description_of_the_terms_gets_no_block_beside_a_text_of_its_own() {
+    let game = format!(
+        "{GAME}HaulCargo_AtoB_desc=~mission(Contractor|HaulCargo_AtoB)\n\
+Covalex_HaulCargo_AtoB_desc_ToLevski=Bring es nach Levski.\n\
+prisonerbreak_desc=~mission(Contractor|PrisonerBreakDescription)\n"
+    );
+    let inputs = shared(
+        &[
+            ("Covalex_HaulCargo_AtoB_title", 45, "haulcargo_atob_desc"),
+            ("Covalex_HaulCargo_AtoB_title", 45, "covalex_haulcargo_atob_desc_tolevski"),
+            ("prisonerbreak_title", 15, "prisonerbreak_desc"),
+        ],
+        "{}",
+    );
+    let fx = Fixture::new("frame-terms", "english", &game);
+    apply_texts(&fx.paths, &fx.ini, "english", &inputs, false);
+    let text = fx.text();
+    assert_eq!(line_of(&text, "HaulCargo_AtoB_desc"), "HaulCargo_AtoB_desc=~mission(Contractor|HaulCargo_AtoB)");
+    assert!(line_of(&text, "Covalex_HaulCargo_AtoB_desc_ToLevski").contains("CONTRACT DETAILS"), "{text}");
+    assert!(line_of(&text, "prisonerbreak_desc").contains("CONTRACT DETAILS"), "the only block stays: {text}");
 }

@@ -29,6 +29,11 @@
 //!   button (`release_now`).
 //! * Once nothing is left to send (confirmed, or taken back here), the entry
 //!   goes.
+//! * The entry also goes as soon as the held change set shows to be through:
+//!   `ops` holds the `op_hash` of its operations, `targets` the amounts the
+//!   stock operations set. For the stock the stand over there says it
+//!   ([`confirmed`]); on the other routes none of the held operations is in
+//!   the plan any more.
 //!
 //! The confirmation address is a secret and lives in memory only, never in
 //! the state. After a restart there is no button for a running hold.
@@ -39,6 +44,7 @@ use std::sync::Mutex;
 use crate::basetool::config::Config;
 use crate::basetool::error::ApiError;
 use crate::basetool::jose::{ascii_only, sha256};
+use crate::basetool::scopes::ROUTE_STOCK;
 use crate::jsonio::{self, Map, Value, map_set};
 
 /// How long a confirmation address is valid.
@@ -165,10 +171,22 @@ pub fn hold(
 ) {
     let mut skip: Vec<String> = refused.iter().map(op_hash).collect();
     skip.sort();
+    let held_ops: Vec<Value> =
+        change_sets.iter().flat_map(|(set, _)| ops(set).iter().map(|op| Value::str(op_hash(op)))).collect();
+    let targets: Vec<Value> = change_sets
+        .iter()
+        .flat_map(|(set, keys)| ops(set).iter().zip(keys))
+        .filter_map(|(op, key)| {
+            let amount = op.get("quantity")?.get("amount")?;
+            Some(Value::Array(vec![Value::str(key), Value::Float(number(Some(amount)))]))
+        })
+        .collect();
     let entry = Value::Object(vec![
         ("until".into(), Value::Float(now + CONFIRM_LIFETIME)),
         ("skip".into(), Value::Array(skip.into_iter().map(Value::Str).collect())),
         ("fingerprint".into(), Value::str(fingerprint(change_sets, &[]))),
+        ("ops".into(), Value::Array(held_ops)),
+        ("targets".into(), Value::Array(targets)),
     ]);
     let mut routes = held(state).cloned().unwrap_or_default();
     map_set(&mut routes, route, entry);
@@ -207,6 +225,16 @@ pub fn may_send(
         clear_hold(state, confirmations, route);
         return true;
     }
+    // None of the held operations is wanted any more: the held change set went through (or is outdated as a whole).
+    let held_ops = texts(entry.get("ops"));
+    if route != ROUTE_STOCK && !held_ops.is_empty() {
+        let planned: HashSet<String> =
+            change_sets.iter().flat_map(|(set, _)| ops(set).iter().map(op_hash)).collect();
+        if !held_ops.iter().any(|h| planned.contains(h)) {
+            clear_hold(state, confirmations, route);
+            return true;
+        }
+    }
     if now < number(entry.get("until")) {
         return false;
     }
@@ -217,6 +245,40 @@ pub fn may_send(
         return true;
     }
     false
+}
+
+/// Ends the hold of `route` when the stand over there (`amount_there` per key) shows that the held change set went
+/// through: more than half of its amounts stand there (it goes through as a whole; single lots may have changed
+/// since). Gives those keys with their amounts, nothing while the hold goes on.
+pub fn confirmed(
+    state: &mut Map,
+    confirmations: &Confirmations,
+    route: &str,
+    amount_there: impl Fn(&str) -> f64,
+) -> Vec<(String, f64)> {
+    let Some(entry) = held(state).and_then(|h| h.iter().find(|(k, _)| k == route)).map(|(_, v)| v.clone()) else {
+        return Vec::new();
+    };
+    let Some(Value::Array(targets)) = entry.get("targets") else { return Vec::new() };
+    let arrived: Vec<(String, f64)> = targets
+        .iter()
+        .filter_map(|target| match target {
+            Value::Array(pair) => Some((pair.first()?.as_str()?.to_string(), number(pair.get(1)))),
+            _ => None,
+        })
+        .filter(|(key, amount)| (amount_there(key) - amount).abs() < 0.0005)
+        .collect();
+    if arrived.len() * 2 <= targets.len() {
+        return Vec::new();
+    }
+    clear_hold(state, confirmations, route);
+    arrived
+}
+
+/// Until when `route` is held, while that time still runs.
+pub fn held_until(state: &Map, route: &str, now: f64) -> Option<f64> {
+    let (_, entry) = held(state)?.iter().find(|(k, _)| k == route)?;
+    Some(number(entry.get("until"))).filter(|until| now < *until)
 }
 
 /// What is held right now: route → `pending` or `expired`.
@@ -258,6 +320,38 @@ mod tests {
         let whole = [set(vec![op("a", "1"), op("b", "2")])];
         let split = [set(vec![op("a", "3")]), set(vec![op("b", "4")])];
         assert_eq!(fingerprint(&whole, &[]), fingerprint(&split, &[]));
+    }
+
+    #[test]
+    fn a_hold_ends_as_soon_as_the_held_set_is_through() {
+        let mut state = Map::new();
+        let confirmations = Confirmations::default();
+        let none = HashSet::new();
+        let held = [set(vec![op("a", "1"), op("b", "2")])];
+        hold(&mut state, &confirmations, "/r", &held, None, &[], 1000.0);
+        // One of the held operations is still planned: it waits. None of them: it went through.
+        let some = [set(vec![op("b", "3"), op("c", "4")])];
+        assert!(!may_send(&mut state, &confirmations, "/r", &some, 1100.0, &none));
+        assert_eq!(held_until(&state, "/r", 1100.0), Some(1000.0 + CONFIRM_LIFETIME));
+        let new = [set(vec![op("c", "5")])];
+        assert!(may_send(&mut state, &confirmations, "/r", &new, 1100.0, &none));
+        assert_eq!(held_until(&state, "/r", 1100.0), None);
+        // The stock goes by the stand over there alone.
+        hold(&mut state, &confirmations, ROUTE_STOCK, &held, None, &[], 1000.0);
+        assert!(!may_send(&mut state, &confirmations, ROUTE_STOCK, &new, 1100.0, &none));
+        let with_amounts = |key: &str, amount: f64| {
+            let quantity = Value::Object(vec![("amount".into(), Value::Float(amount))]);
+            let op = Value::Object(vec![("key".into(), Value::str(key)), ("quantity".into(), quantity)]);
+            (Value::Object(vec![("ops".into(), Value::Array(vec![op]))]), vec![key.to_string()])
+        };
+        let stock = [with_amounts("a", 5.0), with_amounts("b", 0.0), with_amounts("c", 2.0)];
+        hold(&mut state, &confirmations, ROUTE_STOCK, &stock, None, &[], 1000.0);
+        // Only the emptied lot reads as it should: not through.
+        assert!(confirmed(&mut state, &confirmations, ROUTE_STOCK, |_| 0.0).is_empty());
+        assert!(held_until(&state, ROUTE_STOCK, 1100.0).is_some());
+        let arrived = confirmed(&mut state, &confirmations, ROUTE_STOCK, |key| if key == "a" { 5.0 } else { 0.0 });
+        assert_eq!(arrived, [("a".to_string(), 5.0), ("b".to_string(), 0.0)]);
+        assert_eq!(held_until(&state, ROUTE_STOCK, 1100.0), None);
     }
 
     #[test]

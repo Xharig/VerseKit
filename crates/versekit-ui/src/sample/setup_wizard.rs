@@ -1109,11 +1109,7 @@ impl SamplePage {
             ui.add_space(4.0);
             self.step_picture(ui, scheme, wizard, Step::Start);
         }
-        if self.autostart.possible() && !self.autostart.writable() {
-            // The test build shows the entry of the installed program and leaves it alone.
-            let name = t(if cfg!(windows) { "autostart_win" } else { "autostart_linux" });
-            Self::paragraph(ui, scheme, &format!("{name}: {}", super::autostart_shown(self.autostart_on)), true);
-        } else if self.autostart.possible() {
+        if self.autostart.possible() {
             let name = t(if cfg!(windows) { "autostart_win" } else { "autostart_linux" });
             let mut on = self.autostart_on;
             if Self::switch_row(ui, scheme, &name, &t("as_autostart_h"), &mut on) {

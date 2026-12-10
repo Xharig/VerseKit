@@ -179,7 +179,9 @@ impl Default for SalvageState {
 impl SalvageState {
     /// With own data: the ships of UEX, the shop prices and the wrecks of the data folder.
     pub fn with_files(paths: &Paths) -> SalvageState {
-        let ships = UexShips::load(&paths.app_file(versekit_core::ships::UEX_FILE));
+        let [game_ships, ..] = versekit_core::erkul_slots::ErkulData::files(paths);
+        let ships = UexShips::load(&paths.app_file(versekit_core::ships::UEX_FILE))
+            .with_ships_of(&ErkulShips::load(&game_ships));
         let entries = ships.choice_names();
         SalvageState {
             paths: Some(Paths::new(paths.host.clone())),
@@ -304,7 +306,8 @@ impl SalvageState {
             self.shown = Shown::Wreck { name, parts: sample_parts(), when: trade::now() };
             return;
         };
-        let version = ErkulShips::load(&paths.app_file(versekit_core::ships::ERKUL_FILE)).game_version().to_string();
+        // The version of the slots the wreck would be looked up with: those of the game data where there are some.
+        let version = versekit_core::erkul_slots::ErkulData::load(paths).ships.game_version().to_string();
         if let Some(wreck) = salvage::remembered(paths, &name, &version) {
             self.shown = Shown::Wreck { name, parts: wreck.parts, when: wreck.when };
             return;
@@ -436,8 +439,8 @@ impl SalvageState {
     }
 }
 
-/// The lookup itself, in the thread of the job: the loadout from erkul, the missing shop prices, and the
-/// wreck kept for next time; or why there is none.
+/// The lookup itself, in the thread of the job: the loadout from the game data, from erkul where those do not give
+/// it, the missing shop prices, and the wreck kept for next time; or why there is none.
 fn fetch(paths: &Paths, name: &str, maker: &str, version: &str) -> Result<Wreck, Missing> {
     let web = Web::new(&trade::user_agent(), std::time::Duration::from_secs(ERKUL_SECONDS), ERKUL_LIMIT);
     let feed = FnFeed(|path: &str| {
@@ -446,7 +449,16 @@ fn fetch(paths: &Paths, name: &str, maker: &str, version: &str) -> Result<Wreck,
         }
         web.get(&versekit_core::erkul_fetch::address(path)).ok()
     });
-    let (_, parts) = salvage::look_up(&feed, name, maker)?;
+    let [game_ships, game_parts, ..] = versekit_core::erkul_slots::ErkulData::files(paths);
+    let mut parts = salvage::game_loadout(
+        &ErkulShips::load(&game_ships),
+        &versekit_core::erkul_slots::ErkulParts::load(&game_parts),
+        name,
+        maker,
+    );
+    if parts.is_empty() {
+        parts = salvage::look_up(&feed, name, maker)?.1;
+    }
     // The prices of the parts that no shop list knows yet, one after the other.
     let mut book = Shops::load(paths);
     let mut catalog = Catalog::load(paths);

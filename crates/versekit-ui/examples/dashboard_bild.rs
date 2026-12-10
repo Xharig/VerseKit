@@ -133,6 +133,7 @@ fn main() -> eframe::Result {
         "hf_overlay",
         "hf_streamdeck",
         "s_reiter_streamdeck",
+        "s_reiter_touchportal",
         "hf_spieldaten",
         "hf_startprogramme",
         "hf_sichern",

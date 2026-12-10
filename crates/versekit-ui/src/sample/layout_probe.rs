@@ -24,11 +24,13 @@ const OUTSIDE_THE_SIDEBAR: [&str; 3] = ["hf_wasistneu", "hf_diagnose", super::AS
 
 /// The views that were pages of their own: the keys still name them (a pinned tile, an old link), and opening one
 /// shows the view on the page that took over.
-const VIEW_PAGES: [&str; 10] = [
+const VIEW_PAGES: [&str; 12] = [
     "hf_fortschritt",
     "hf_farmliste",
+    "hf_herstellverlauf",
     "hf_raffinerien",
     "hf_signatur",
+    "hf_tastaturkarte",
     "hf_routen",
     "hf_st_schiffe",
     "hf_st_auftraege",
@@ -39,10 +41,11 @@ const VIEW_PAGES: [&str; 10] = [
 
 /// The tabs of the pages of the settings after their first: each opens by the key of its part, so every tab is
 /// measured.
-const TAB_PAGES: [&str; 7] = [
+const TAB_PAGES: [&str; 8] = [
     super::SHOWING_PART,
     super::INFO_BAR_PART,
     "s_reiter_streamdeck",
+    "s_reiter_touchportal",
     "hf_startprogramme",
     "hf_sichern",
     "s_os_seite",

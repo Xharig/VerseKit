@@ -330,8 +330,8 @@ pub fn settings_page(
 }
 
 /// The widest a column of cards of setting rows gets: the rows ask for [`SETTINGS_CARD_WIDTH`], and a card much wider
-/// would leave empty room right of its controls.
-pub const SETTINGS_COLUMN_MAX: f32 = SETTINGS_CARD_WIDTH * 1.5;
+/// would leave empty room right of its controls: at this width the rows still fill more than two thirds of the card.
+pub const SETTINGS_COLUMN_MAX: f32 = SETTINGS_CARD_WIDTH * 1.4;
 
 /// How wide a page of `cards` cards of setting rows gets at most in a window `width` wide: its columns
 /// ([`card_columns`], never more than cards) of [`SETTINGS_COLUMN_MAX`] each, with the gaps between them.
@@ -603,6 +603,12 @@ pub fn restart_bar(ui: &mut Ui, scheme: &Scheme, texts: &UpdateTexts) -> Option<
 /// the later button (News).
 pub fn keys_bar(ui: &mut Ui, scheme: &Scheme, texts: &UpdateTexts) -> Option<UpdateChoice> {
     notice_bar(ui, scheme, "keyboard", texts)
+}
+
+/// The self-test after a patch found something: the same bar, with the way to the error report (Update) and the
+/// button that puts it away (News).
+pub fn selftest_bar(ui: &mut Ui, scheme: &Scheme, texts: &UpdateTexts) -> Option<UpdateChoice> {
+    notice_bar(ui, scheme, "triangle-alert", texts)
 }
 
 /// The bar of [`update_bar`] and [`restart_bar`]: icon, message, a strong

@@ -78,6 +78,10 @@ pub trait Host: Send + Sync {
     fn command(&self, command: &Command) -> Result<(), Refused>;
     /// The bindings of the game actions.
     fn bindings(&self) -> Value;
+    /// The own stock ([`streamdeck::stock_value`]); read only.
+    fn stock(&self) -> Value {
+        Value::Null
+    }
     /// What the host adds to the report of the connection (the device hint, the game actions on the keys).
     fn report(&self) -> Map<String, Value> {
         Map::new()
@@ -92,8 +96,11 @@ pub struct Server {
     guard: Mutex<Guard>,
     revision: Mutex<(u64, String)>,
     connections: AtomicUsize,
-    /// Seconds since the start of the server at the last request with the right key, plus one; 0 for none.
+    /// Milliseconds since the start of the server at the last question of the Stream Deck plugin for the state,
+    /// plus one; 0 for none.
     contact: AtomicU64,
+    /// The same of the Touch Portal plugin ([`streamdeck::PLUGIN_HEADER`]).
+    contact_touch_portal: AtomicU64,
     started: Instant,
 }
 
@@ -115,6 +122,7 @@ impl Server {
             revision: Mutex::new((0, String::new())),
             connections: AtomicUsize::new(0),
             contact: AtomicU64::new(0),
+            contact_touch_portal: AtomicU64::new(0),
             started: Instant::now(),
         })
     }
@@ -152,15 +160,28 @@ impl Server {
         self.guard().locked_until.is_some_and(|until| Instant::now() < until)
     }
 
-    /// How long ago the plugin asked last with the right key; `None` when it never did.
+    /// How long ago a plugin (of either program) asked last with the right key; `None` when none ever did.
     pub fn last_contact(&self) -> Option<Duration> {
-        let at = self.contact.load(Ordering::Relaxed);
+        [self.stream_deck_contact(), self.touch_portal_contact()].into_iter().flatten().min()
+    }
+
+    fn stream_deck_contact(&self) -> Option<Duration> {
+        self.ago(&self.contact)
+    }
+
+    fn touch_portal_contact(&self) -> Option<Duration> {
+        self.ago(&self.contact_touch_portal)
+    }
+
+    fn ago(&self, contact: &AtomicU64) -> Option<Duration> {
+        let at = contact.load(Ordering::Relaxed);
         (at > 0).then(|| self.started.elapsed().saturating_sub(Duration::from_millis(at - 1)))
     }
 
-    fn touch(&self) {
+    fn touch(&self, touch_portal: bool) {
         let at = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX - 1);
-        self.contact.store(at + 1, Ordering::Relaxed);
+        let contact = if touch_portal { &self.contact_touch_portal } else { &self.contact };
+        contact.store(at + 1, Ordering::Relaxed);
     }
 
     /// The state with its revision: the revision goes up when the content changed.
@@ -240,6 +261,8 @@ struct Head {
     authorization: Option<String>,
     content_length: Option<String>,
     chunked: bool,
+    /// The request names the Touch Portal plugin.
+    touch_portal: bool,
 }
 
 fn parse_head(text: &str) -> Option<Head> {
@@ -261,6 +284,9 @@ fn parse_head(text: &str) -> Option<Head> {
             "authorization" => head.authorization = Some(value),
             "content-length" => head.content_length = Some(value),
             "transfer-encoding" => head.chunked = true,
+            n if n.eq_ignore_ascii_case(streamdeck::PLUGIN_HEADER) => {
+                head.touch_portal = value == streamdeck::PLUGIN_TOUCH_PORTAL;
+            }
             _ => {}
         }
     }
@@ -389,13 +415,15 @@ fn answer(
     match (head.method.as_str(), head.path.as_str()) {
         ("GET", streamdeck::PATH_REPORT) => {
             let mut report = host.report();
-            report.insert("verbunden".into(), json!(server.last_contact().is_some_and(|ago| ago < CONNECTED)));
+            let connected = |ago: Option<Duration>| json!(ago.is_some_and(|ago| ago < CONNECTED));
+            report.insert("verbunden".into(), connected(server.stream_deck_contact()));
+            report.insert(streamdeck::REPORT_TOUCH_PORTAL.into(), connected(server.touch_portal_contact()));
             report.insert("fehlversuche".into(), json!(server.failures()));
             Answer { status: 200, body: Value::Object(report).to_string() }
         }
         ("GET", streamdeck::PATH_STATE) => {
             // Only the plugin asks for the state: its asking is the sign that it is there.
-            server.touch();
+            server.touch(head.touch_portal);
             let (rev, text) = server.stamped(host.state());
             if since(&head.query) == Some(rev) {
                 return Answer { status: 304, body: String::new() };
@@ -403,6 +431,7 @@ fn answer(
             Answer { status: 200, body: text }
         }
         ("GET", streamdeck::PATH_BINDINGS) => Answer { status: 200, body: host.bindings().to_string() },
+        ("GET", streamdeck::PATH_STOCK) => Answer { status: 200, body: host.stock().to_string() },
         ("POST", streamdeck::PATH_COMMAND) => {
             let length = match (&head.content_length, head.chunked) {
                 (_, true) | (None, _) => return Answer::error(411, "laenge"),
@@ -437,9 +466,14 @@ fn answer(
                 Err(refused) => Answer::error(refused.status, refused.code),
             }
         }
-        (_, streamdeck::PATH_STATE | streamdeck::PATH_BINDINGS | streamdeck::PATH_COMMAND | streamdeck::PATH_REPORT) => {
-            Answer::error(405, "methode")
-        }
+        (
+            _,
+            streamdeck::PATH_STATE
+            | streamdeck::PATH_BINDINGS
+            | streamdeck::PATH_STOCK
+            | streamdeck::PATH_COMMAND
+            | streamdeck::PATH_REPORT,
+        ) => Answer::error(405, "methode"),
         _ => Answer::error(404, "pfad"),
     }
 }
@@ -550,6 +584,26 @@ mod tests {
         assert!(server.last_contact().is_some());
         let (_, report) = get(port, "/v1/verbindung", Some(KEY));
         assert!(report.contains("\"verbunden\":true"), "{report}");
+    }
+
+    #[test]
+    fn the_report_tells_the_plugin_of_touch_portal_from_the_one_of_the_stream_deck() {
+        let (port, server, _) = start();
+        let named = format!(
+            "GET /v1/zustand HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {KEY}\r\n{}: {}\r\n\r\n",
+            streamdeck::PLUGIN_HEADER,
+            streamdeck::PLUGIN_TOUCH_PORTAL
+        );
+        assert_eq!(send(port, &named).0, 200);
+        let report = |port| {
+            let (_, text) = get(port, "/v1/verbindung", Some(KEY));
+            let report: Value = serde_json::from_str(&text).expect("json");
+            (report["verbunden"].as_bool(), report[streamdeck::REPORT_TOUCH_PORTAL].as_bool())
+        };
+        assert_eq!(report(port), (Some(false), Some(true)));
+        assert!(server.last_contact().is_some(), "held keys are watched for either plugin");
+        assert_eq!(get(port, "/v1/zustand", Some(KEY)).0, 200);
+        assert_eq!(report(port), (Some(true), Some(true)));
     }
 
     #[test]
@@ -673,6 +727,8 @@ mod tests {
         assert_eq!(get(port, "/v1/geheim", Some(KEY)).0, 404);
         assert_eq!(get(port, "/v1/befehl", Some(KEY)).0, 405);
         assert_eq!(get(port, "/v1/belegung", Some(KEY)).0, 200);
+        assert_eq!(get(port, "/v1/lager", Some(KEY)).0, 200);
+        assert_eq!(get(port, "/v1/lager", None).0, 401, "the stock only with the key");
     }
 
     #[test]

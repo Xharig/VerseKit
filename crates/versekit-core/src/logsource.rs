@@ -105,6 +105,9 @@ pub fn known_accounts(paths: &Paths) -> Vec<String> {
             }
         }
     }
+    for name in crate::account_stock::AccountStock::handles(paths) {
+        take(&name);
+    }
     found
 }
 
@@ -678,6 +681,9 @@ pub struct Report {
     pub unreadable: usize,
     /// Logs of another account.
     pub foreign: usize,
+    /// The finds of the logs of other accounts, with whom each log belongs to: the lists of those accounts
+    /// ([`crate::account_stock`]).
+    pub foreign_finds: Vec<(Identity, Vec<Find>)>,
 }
 
 /// Why reading all logs again ([`LogSource::read_all`]) did not run.
@@ -1121,7 +1127,9 @@ impl<'p> LogSource<'p> {
                 if !was_foreign || !counts_own(own.as_ref(), &self.identity_of_file(filename)) {
                     report.skipped += 1;
                     if was_foreign && !tallied.contains(&base) {
-                        tally.add(filename, &self.read_file(filename, pattern));
+                        let finds = self.read_file(filename, pattern);
+                        tally.add(filename, &finds);
+                        report.foreign_finds.push((self.identity_of_file(filename), finds));
                     }
                     continue;
                 }
@@ -1132,7 +1140,9 @@ impl<'p> LogSource<'p> {
             let account = identity.handle.clone();
             if !counts_own(own.as_ref(), &identity) {
                 report.foreign += 1;
-                tally.add(filename, &self.read_file(filename, pattern));
+                let finds = self.read_file(filename, pattern);
+                tally.add(filename, &finds);
+                report.foreign_finds.push((identity, finds));
                 state.remember(filename, account.as_deref());
                 continue;
             }
@@ -1149,9 +1159,12 @@ impl<'p> LogSource<'p> {
         // position would sit in the middle of the file and everything before
         // it would be lost.
         if let Some(active) = &active {
-            if !counts_own(own.as_ref(), &self.identity_of_file(active)) {
+            let identity = self.identity_of_file(active);
+            if !counts_own(own.as_ref(), &identity) {
                 report.foreign += 1;
-                tally.add(active, &self.read_file(active, pattern));
+                let finds = self.read_file(active, pattern);
+                tally.add(active, &finds);
+                report.foreign_finds.push((identity, finds));
             } else {
                 take(self.read_file(active, pattern), &mut found);
                 report.running = true;
@@ -1277,6 +1290,9 @@ pub struct LogTail<'s, 'p> {
     /// What tells the log read last from the one of another session ([`logread::Session`]).
     pub session: Option<logread::Session>,
     pub contracts: Option<Box<dyn ContractScan + 's>>,
+    /// The blueprints of the last section when the running log belongs to another account: they go to that
+    /// account's list, never to the collection. Set by [`new_names`](Self::new_names), cleared by the next call.
+    pub foreign: Vec<Find>,
 }
 
 impl<'s, 'p> LogTail<'s, 'p> {
@@ -1294,7 +1310,18 @@ impl<'s, 'p> LogTail<'s, 'p> {
             restarted: false,
             session: None,
             contracts: None,
+            foreign: Vec::new(),
         }
+    }
+
+    /// Whom the running log belongs to, as far as it tells.
+    pub fn identity(&self) -> Identity {
+        Identity { handle: self.account.clone(), id: self.account_id.clone() }
+    }
+
+    /// Does the running log belong to another account than the own one?
+    pub fn is_foreign(&self) -> bool {
+        !counts_own(self.src.own_identity(None).as_ref(), &self.identity())
     }
 
     fn locate(&mut self) -> Option<String> {
@@ -1337,6 +1364,7 @@ impl<'s, 'p> LogTail<'s, 'p> {
         self.last_text.clear();
         self.behind = false;
         self.restarted = false;
+        self.foreign.clear();
         let Some(path) = self.locate() else { return Vec::new() };
         let Some(size) = file_size(&path).map(i128::from) else { return Vec::new() };
         // ⚠ The size alone does not tell: a new log can be longer than the place the reader stood at already.
@@ -1384,16 +1412,16 @@ impl<'s, 'p> LogTail<'s, 'p> {
         if self.account_id.is_none() {
             self.account_id = account_id_from_text(&text);
         }
-        // Only the blueprints of a foreign account are suppressed, not the
-        // session's contracts. They are tallied.
-        let identity = Identity { handle: self.account.clone(), id: self.account_id.clone() };
-        if !counts_own(self.src.own_identity(None).as_ref(), &identity) {
+        // Only the blueprints of a foreign account are kept out of the collection, not the session's contracts.
+        // They are tallied and handed over in `foreign`.
+        if self.is_foreign() {
             let names = names_from_text(&text, &self.pattern, &self.src.sources);
             if !names.is_empty() {
                 let mut tally = TallyChanges::default();
                 tally.add(&path, &names);
                 tally.apply(self.src.paths);
             }
+            self.foreign = names;
             return Vec::new();
         }
         names_from_text(&text, &self.pattern, &self.src.sources)
@@ -2064,8 +2092,17 @@ mod tests {
         assert!(paths.set_setting(ACCOUNT_SETTING, Value::str("Spieler")));
         let src = LogSource::with_clock(&paths, Sources::default(), clock().1);
         assert_eq!(foreign_tally(&paths), ForeignTally::default());
-        let (finds, _) = src.read_backlog(&mut ReadState::open(&paths), &rx(), true, false);
+        let (finds, report) = src.read_backlog(&mut ReadState::open(&paths), &rx(), true, false);
         assert_eq!(names(&finds), ["Eigen"]);
+        // The finds of the other account come with whom they belong to, for its own list.
+        let [(whom, theirs)] = report.foreign_finds.as_slice() else { panic!("{:?}", report.foreign_finds) };
+        assert_eq!(whom.handle.as_deref(), Some("Zweit"));
+        assert_eq!(names(theirs), ["Fremd", "Noch eins"]);
+        // Reading everything again brings them again (the lists are built from it once); a known log does not.
+        let (_, again) = src.read_backlog(&mut ReadState::open(&paths), &rx(), true, false);
+        assert!(again.foreign_finds.is_empty(), "{:?}", again.foreign_finds);
+        let (_, all) = src.read_backlog(&mut ReadState::open(&paths), &rx(), false, false);
+        assert_eq!(all.foreign_finds.len(), 1);
         let at = crate::logtime::seconds("2026-10-01T12:00:00");
         assert_eq!(foreign_tally(&paths), ForeignTally { blueprints: 2, sessions: 1, last: at });
         let file = fs::read_to_string(paths.app_file(FOREIGN_FILE)).unwrap();
@@ -2080,6 +2117,9 @@ mod tests {
         assert!(tail.new_names().is_empty());
         lab.append(&bp("Dritt"));
         assert!(tail.new_names().is_empty());
+        assert_eq!(names(&tail.foreign), ["Dritt"], "handed over for the list of the other account");
+        assert!(tail.is_foreign());
+        assert_eq!(tail.identity().handle.as_deref(), Some("Zweit"));
         assert_eq!(foreign_tally(&paths).blueprints, 3);
         assert_eq!(foreign_tally(&paths).sessions, 1, "the running log began at the same moment: one session");
 

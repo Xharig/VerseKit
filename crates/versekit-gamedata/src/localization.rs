@@ -134,17 +134,26 @@ impl Localization {
     /// The text of `key`, with or without its leading `@`, ignoring ASCII
     /// case: in the language, else in English, with `\n` turned into line
     /// feeds. `None` for a placeholder key and for a key without a non-empty
-    /// text.
+    /// text. A text the game marks as untranslated counts as missing, so the English one stands in its place.
     pub fn get(&self, key: &str) -> Option<String> {
         let found = self.texts.lookup(key, self.language.reader(), Some(Language::English.reader()));
-        found.text().map(|text| decode_line_breaks(text).into_owned())
+        match found.text() {
+            Some(text) if is_untranslated(text) => self.english(key),
+            text => text.map(|text| decode_line_breaks(text).into_owned()),
+        }
     }
 
     /// The text of `key` in English only, as [`Localization::get`] returns it.
     pub fn english(&self, key: &str) -> Option<String> {
         let found = self.texts.lookup(key, Language::English.reader(), None);
-        found.text().map(|text| decode_line_breaks(text).into_owned())
+        found.text().filter(|text| !is_untranslated(text)).map(|text| decode_line_breaks(text).into_owned())
     }
+}
+
+/// Whether `text` is what the game writes where a text has no translation,
+/// `! GERMAN_(GERMANY) TRANSLATION NOT FOUND FOR LOCID: … !`.
+pub fn is_untranslated(text: &str) -> bool {
+    text.contains("TRANSLATION NOT FOUND")
 }
 
 fn decode(language: Language, bytes: &[u8]) -> Result<IniText<'_>, Error> {
@@ -159,4 +168,21 @@ fn index<'a>(language: Language, text: &'a IniText<'_>) -> Result<GlobalIni<'a>,
         entry: language.global_ini_path().to_string(),
         source: Box::new(source),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_the_game_marks_as_untranslated_gives_way_to_the_english_one() {
+        let english = "item_Namegun=Volt LMG\r\nitem_Nameboth=Both\r\nitem_Namenone=! TRANSLATION NOT FOUND FOR LOCID: x !\r\n";
+        let german = "item_Namegun=! GERMAN_(GERMANY) TRANSLATION NOT FOUND FOR LOCID: item_Namegun !\r\nitem_Nameboth=Beide\r\n\
+                      item_Namenone=! GERMAN_(GERMANY) TRANSLATION NOT FOUND FOR LOCID: x !\r\n";
+        let texts = Localization::from_files(Language::German, english.as_bytes(), Some(german.as_bytes())).expect("texts");
+        assert_eq!(texts.get("@item_Namegun").as_deref(), Some("Volt LMG"));
+        assert_eq!(texts.get("item_Nameboth").as_deref(), Some("Beide"));
+        assert_eq!(texts.get("item_Namenone"), None);
+        assert_eq!(texts.english("item_Namenone"), None);
+    }
 }

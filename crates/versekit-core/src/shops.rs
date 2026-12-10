@@ -54,6 +54,47 @@ pub const SOURCE_CATEGORIES: &str = "https://api.uexcorp.uk/2.0/categories";
 pub const SOURCE_ITEMS: &str = "https://api.uexcorp.uk/2.0/items?id_category=";
 pub const SOURCE_CATEGORY_PRICES: &str = "https://api.uexcorp.uk/2.0/items_prices?id_category=";
 pub const SOURCE_ATTRIBUTES: &str = "https://api.uexcorp.uk/2.0/items_attributes?id_category=";
+/// Size, class, grade and maker of the items as the game data state them (`versekit_gamedata::item_traits`), by
+/// record GUID. The `uuid` of UEX is that GUID: where the file knows the items of a group, UEX is not asked for
+/// their attributes.
+pub const ITEM_TRAITS_FILE: &str = "gegenstand-eigenschaften.json";
+/// The version of the layout of [`ITEM_TRAITS_FILE`].
+pub const ITEM_TRAITS_FORMAT: i64 = 1;
+
+/// What the game says about one item.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ItemTraits {
+    pub size: Option<i64>,
+    pub class: String,
+    pub grade: String,
+    pub maker: String,
+}
+
+/// The items of [`ITEM_TRAITS_FILE`] by GUID in lower case; empty without the file.
+pub fn read_item_traits(file: &str) -> std::collections::HashMap<String, ItemTraits> {
+    let Ok(root) = jsonio::read_json(file) else { return Default::default() };
+    if root.get("format") != Some(&Value::int(ITEM_TRAITS_FORMAT)) {
+        return Default::default();
+    }
+    root.get("teile")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(guid, x)| {
+            let traits = ItemTraits {
+                size: x.get("groesse").and_then(stock_fetch::py_int),
+                class: string_of(x.get("klasse")),
+                grade: string_of(x.get("guete")),
+                maker: string_of(x.get("hersteller")),
+            };
+            (guid.to_ascii_lowercase(), traits)
+        })
+        .collect()
+}
+
+/// The sections whose size the game data decide: parts of ships. The size of a helmet or a jacket says nothing.
+const SIZED_SECTIONS: [&str; 4] = ["Systems", "Vehicle Weapons", "Propulsion", "Utility"];
+
 /// The file of the shop prices.
 pub const CACHE: &str = "laeden.json";
 /// The file of the catalog.
@@ -762,8 +803,10 @@ pub fn build_catalog(
     let mut name_prices: OrderedMap<(Value, String)> = OrderedMap::new();
     let mut outlets: Vec<Outlet> = Vec::new();
     let mut outlet_index: std::collections::HashMap<Outlet, usize> = std::collections::HashMap::new();
+    let game = read_item_traits(&paths.app_file(ITEM_TRAITS_FILE));
     for (number, category) in chosen.iter().enumerate() {
         let section = string_of(category.get("section"));
+        let sized = SIZED_SECTIONS.contains(&section.as_str());
         let goods = GOODS_SECTIONS.contains(&section.as_str());
         let Some(category_id) = category.get("id").map(py_text) else { return false };
         // A group of goods asks for its prices first: where nobody sells anything, its list is not asked for.
@@ -821,9 +864,14 @@ pub fn build_catalog(
             }
             names.set(&key, ident.clone());
         }
-        // Class and grade of each part; the size here beats the one of the list. Goods have none of them.
+        // Class and grade of each part; the size here beats the one of the list. Goods have none of them. Where the
+        // game data know nearly all parts of the group, they say all of it and UEX is not asked.
         let mut traits: OrderedMap<Vec<(String, String)>> = OrderedMap::new();
-        let attributes = if goods {
+        let known = |ident: &str| id_to_uuid.get(ident).and_then(|uuid| game.get(&uuid.to_ascii_lowercase()));
+        let with_code = raw.iter().filter(|(ident, _)| id_to_uuid.get(ident).is_some()).count();
+        let in_game = raw.iter().filter(|(ident, _)| known(ident).is_some()).count();
+        let game_has_them = with_code > 0 && in_game * 10 >= with_code * 9;
+        let attributes = if goods || game_has_them {
             None
         } else {
             uex::fetch("shops.attributes", &format!("{SOURCE_ATTRIBUTES}{category_id}"), fetch)
@@ -853,6 +901,25 @@ pub fn build_catalog(
                     "Grade" => part.grade = value.clone(),
                     _ => part.size = value.clone(),
                 }
+            }
+        }
+        // What the game data say beats what UEX says.
+        for (ident, part) in &mut raw_parts {
+            let Some(found) = known(ident) else { continue };
+            if !found.maker.is_empty() {
+                part.maker = found.maker.clone();
+            }
+            if goods {
+                continue;
+            }
+            if let Some(size) = found.size.filter(|_| sized) {
+                part.size = size.to_string();
+            }
+            if !found.class.is_empty() {
+                part.class = found.class.clone();
+            }
+            if !found.grade.is_empty() {
+                part.grade = found.grade.clone();
             }
         }
         let price_rows = match goods_prices {
@@ -1323,6 +1390,57 @@ mod tests {
         assert_eq!(chain.outlet_named("CenterMass"), None, "the name alone names two");
         assert_eq!(chain.outlet_named("centermass · lorville"), Some(chain.outlets.len() - 1));
         assert!(chain.outlet_names().contains(&"CenterMass · Area18".to_string()), "{:?}", chain.outlet_names());
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Where the game data know the parts of a group, their size, class, grade and maker come from there and UEX is
+    /// not asked for the attributes; a group they do not know is still asked for. Made-up answers, no network.
+    #[test]
+    fn size_class_grade_and_maker_come_from_the_game_data_where_they_know_the_parts() {
+        let folder = std::env::temp_dir().join(format!("versekit-laeden-spieldaten-{}", crate::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let home = folder.to_string_lossy().into_owned();
+        let vars = [(crate::envvars::ENV_HOME, home.as_str()), (crate::envvars::ENV_NO_NET, "0")];
+        let paths = Paths::new(crate::paths::Host::new(crate::pypath::Flavor::native(), &vars, &home));
+        let file = paths.app_file(ITEM_TRAITS_FILE);
+        crate::jsonio::make_dirs(&std::path::Path::new(&file).parent().unwrap().to_string_lossy()).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"format": 1, "teile": {"u-frost": {"groesse": 2, "klasse": "Civilian", "guete": "B", "hersteller": "Game Maker"}}}"#,
+        )
+        .unwrap();
+        let asked = Mutex::new(Vec::<String>::new());
+        let answer = |url: &str| -> Result<Vec<u8>, crate::scmdb::FetchError> {
+            asked.lock().unwrap().push(url.to_string());
+            let data = if url == SOURCE_CATEGORIES {
+                r#"[{"id": 19, "section": "Systems", "name": "Coolers"}, {"id": 20, "section": "Systems", "name": "Radar"}]"#
+            } else if url == format!("{SOURCE_ITEMS}19") {
+                r#"[{"id": 10, "uuid": "U-Frost", "name": "Frostline", "company_name": "Wen", "size": "1"}]"#
+            } else if url == format!("{SOURCE_ITEMS}20") {
+                r#"[{"id": 11, "uuid": "u-unknown", "name": "Ping", "company_name": "Wen", "size": "1"}]"#
+            } else if url == format!("{SOURCE_CATEGORY_PRICES}19") {
+                r#"[{"id_item": 10, "price_buy": 500, "terminal_name": "Cool Corner", "city_name": "Area18"}]"#
+            } else if url == format!("{SOURCE_CATEGORY_PRICES}20") {
+                r#"[{"id_item": 11, "price_buy": 400, "terminal_name": "Cool Corner", "city_name": "Area18"}]"#
+            } else if url == format!("{SOURCE_ATTRIBUTES}20") {
+                r#"[{"id_item": 11, "attribute_name": "Class", "value": "Stealth"}]"#
+            } else if url.starts_with("https://api.uexcorp.uk/2.0/game_versions") {
+                return Err(crate::scmdb::FetchError::Missing);
+            } else {
+                panic!("asked for {url}");
+            };
+            Ok(format!(r#"{{"status": "ok", "data": {data}}}"#).into_bytes())
+        };
+        assert!(build_catalog(&paths, 1000.0, None, &answer, &mut |_, _| {}));
+        let items = Catalog::load(&paths).items();
+        let frost = items.iter().find(|i| i.name == "Frostline").expect("cooler");
+        assert_eq!(
+            (frost.size.as_str(), frost.class.as_str(), frost.grade.as_str(), frost.maker.as_str()),
+            ("2", "Civilian", "B", "Game Maker")
+        );
+        assert_eq!(items.iter().find(|i| i.name == "Ping").map(|i| i.class.as_str()), Some("Stealth"));
+        assert!(!asked.lock().unwrap().iter().any(|u| *u == format!("{SOURCE_ATTRIBUTES}19")));
         let _ = std::fs::remove_dir_all(folder);
     }
 

@@ -80,6 +80,17 @@ pub struct Http {
     /// not, every request fails at once instead of waiting up to [`TIMEOUT`] for the connection, so the keys of the
     /// deck never wait for a closed VerseKit.
     reachable: Option<Arc<AtomicBool>>,
+    /// The key file a run on a copy of the data leaves ([`streamdeck::test_key_file`]), looked at where the one of the
+    /// real data is not answered.
+    test: Option<String>,
+    /// What the plugin calls itself in [`streamdeck::PLUGIN_HEADER`]; the Stream Deck plugin names nothing.
+    name: Option<&'static str>,
+}
+
+/// The key file the plugin works with now: the one of the real data while it answers, else the one of a run on a copy
+/// of the data that answers ([`streamdeck::find_key_file`]).
+fn current_key(paths: &Paths, test: Option<&str>) -> Option<KeyFile> {
+    streamdeck::find_key_file(paths, test, |key| answers(Some(key)))
 }
 
 impl Http {
@@ -88,27 +99,49 @@ impl Http {
     pub fn watched(paths: Paths, make_paths: impl Fn() -> Paths + Send + 'static) -> Http {
         let reachable = Arc::new(AtomicBool::new(true));
         let flag = Arc::clone(&reachable);
+        let test = streamdeck::test_key_file();
+        let watched_test = test.clone();
         let started = std::thread::Builder::new().name("verse-wache".into()).spawn(move || {
             let paths = make_paths();
             loop {
-                flag.store(answers(streamdeck::read_key_file(&paths).as_ref()), Ordering::Relaxed);
+                flag.store(current_key(&paths, watched_test.as_deref()).is_some_and(|key| answers(Some(&key))), Ordering::Relaxed);
                 std::thread::sleep(WATCH_EVERY);
             }
         });
-        Http { paths, key: None, reachable: started.is_ok().then_some(reachable) }
+        Http { paths, key: None, reachable: started.is_ok().then_some(reachable), test, name: None }
     }
 
     /// An [`Http`] that holds `key` already and whose watch says `reachable`, for a check (no key file is read).
     #[cfg(test)]
     pub fn with_reachable(paths: Paths, key: KeyFile, reachable: Arc<AtomicBool>) -> Http {
-        Http { paths, key: Some(key), reachable: Some(reachable) }
+        Http { paths, key: Some(key), reachable: Some(reachable), test: None, name: None }
+    }
+
+    /// Names the plugin in every request. Used by the Touch Portal plugin, which includes this file.
+    #[allow(dead_code)]
+    #[must_use]
+    pub fn named(self, name: &'static str) -> Http {
+        Http { name: Some(name), ..self }
     }
 
     fn key(&mut self) -> Result<KeyFile, Missing> {
         if self.key.is_none() {
-            self.key = streamdeck::read_key_file(&self.paths);
+            self.key = current_key(&self.paths, self.test.as_deref());
         }
         self.key.clone().ok_or(Missing::NoKeyFile)
+    }
+
+    /// The own stock of VerseKit. Used by the Touch Portal plugin, which includes this file.
+    ///
+    /// # Errors
+    ///
+    /// [`Missing`].
+    #[allow(dead_code)]
+    pub fn stock(&mut self) -> Result<Value, Missing> {
+        match self.request("GET", streamdeck::PATH_STOCK, None)? {
+            (200, body) => serde_json::from_str(&body).map_err(|_| Missing::Broken),
+            (status, _) => Err(Missing::Refused(status)),
+        }
     }
 
     /// One request; the key file is read anew after a failure (VerseKit may have started again on another port).
@@ -118,7 +151,7 @@ impl Http {
         if self.reachable.as_ref().is_some_and(|flag| !flag.load(Ordering::Relaxed)) {
             return Err(Missing::Unreachable);
         }
-        let result = exchange(&key, method, path, body);
+        let result = exchange_as(self.name, &key, method, path, body);
         if matches!(result, Err(Missing::Unreachable) | Ok((401 | 429, _))) {
             self.key = None;
         }
@@ -136,7 +169,19 @@ fn answers(key: Option<&KeyFile>) -> bool {
 /// # Errors
 ///
 /// [`Missing::Unreachable`] or [`Missing::Broken`].
+#[cfg(test)]
 pub fn exchange(key: &KeyFile, method: &str, path: &str, body: Option<&str>) -> Result<(u16, String), Missing> {
+    exchange_as(None, key, method, path, body)
+}
+
+/// [`exchange`] of a plugin that names itself.
+fn exchange_as(
+    name: Option<&str>,
+    key: &KeyFile,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Result<(u16, String), Missing> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, key.port));
     let mut stream = TcpStream::connect_timeout(&address, TIMEOUT).map_err(|_| Missing::Unreachable)?;
     let _ = stream.set_read_timeout(Some(TIMEOUT));
@@ -145,6 +190,9 @@ pub fn exchange(key: &KeyFile, method: &str, path: &str, body: Option<&str>) -> 
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n",
         key.port, key.key
     );
+    if let Some(name) = name {
+        request.push_str(&format!("{}: {name}\r\n", streamdeck::PLUGIN_HEADER));
+    }
     if let Some(body) = body {
         request.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()));
     }
@@ -309,6 +357,31 @@ mod tests {
         assert!(reached, "the request reaches the port once the watch finds VerseKit");
         drop(listener);
         let _ = asking.join();
+    }
+
+    /// A plugin whose real data left no key file finds the run on a copy of the data by the file that run left apart,
+    /// and says „no VerseKit“ without it.
+    #[test]
+    fn the_plugin_finds_the_run_on_a_copy_of_the_data_by_the_file_it_left_apart() {
+        let folder = versekit_core::testdir::Dir::new("verse-testfassung");
+        let home = folder.path().join("echt").to_string_lossy().into_owned();
+        let host = versekit_core::paths::Host::new(
+            versekit_core::pypath::Flavor::native(),
+            &[("APPDATA", home.as_str()), ("XDG_CONFIG_HOME", home.as_str()), (versekit_core::envvars::ENV_HOME, home.as_str())],
+            &home,
+        );
+        let paths = Paths::new(host);
+        let apart = streamdeck::test_key_file_in(&folder.path().join("temp"));
+        let new_plugin = || Http { paths: Paths::new(paths.host.clone()), key: None, reachable: None, test: Some(apart.clone()), name: None };
+        assert_eq!(new_plugin().state(None), Err(Missing::NoKeyFile), "no run at all");
+        streamdeck::write_key_file_at(&apart, &real_server()).expect("file of the copy");
+        let state = new_plugin().state(None).expect("answer").expect("state");
+        assert_eq!(state.language(), versekit_core::language::Lang::En, "the plugin reaches the run on the copy");
+        // The folder of the real data stays untouched.
+        assert!(!std::path::Path::new(&streamdeck::key_file_path(&paths)).exists());
+        // Without the place for a copy the plugin does as before.
+        let mut plain = Http { test: None, ..new_plugin() };
+        assert_eq!(plain.state(None), Err(Missing::NoKeyFile));
     }
 
     #[test]

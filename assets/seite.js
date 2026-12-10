@@ -59,8 +59,8 @@ var GRUPPEN = [
   ]},
   {de:"Abbau & Bergung", en:"Mining & Salvage", eintraege:[
     {reiter:"bergbau", bild:"screenshot-bergbau.png", de:"Bergbau", en:"Mining",
-     bde:"Rohstoff eintippen und die Fundorte sehen, oder den Ort eintippen und sehen, was es dort gibt. Darunter deine Raffinerie-Aufträge, je Erz einklappbar, und die neun Verfahren mit Ausbeute, Tempo und Kosten aus den Spieldaten. Der Reiter „Raffinerien“ zeigt, was jede Raffinerie aus deinem Erz macht, Aufschlag und Abschlag je Material, der beste Ort grün. F9 liest das Raffinerie-Terminal im Spiel.",
-     ben:"Type a material to see where it is found, or type a location to see what is there. Below it your refinery jobs, each ore folds away, and the nine methods with yield, speed and cost from the game data. The tab “Refineries” shows what every refinery makes of your ore, bonus and penalty per material, the best place in green. F9 reads the refinery terminal in the game."},
+     bde:"Rohstoff eintippen und die Fundorte sehen, oder den Ort eintippen und sehen, was es dort gibt. Darunter deine Raffinerie-Aufträge, je Erz einklappbar, und die neun Verfahren mit Ausbeute, Tempo und Kosten aus den Spieldaten. Der Reiter „Raffinerien“ zeigt, was jede Raffinerie aus deinem Erz macht, Aufschlag und Abschlag je Material, der beste Ort grün. Mehrere Rohstoffe mit Komma („Lindinium, Savrilium“) zeigen die Orte, an denen alles zusammen vorkommt, mit einem System davor nur dort. Fundorte und Erze sind anklickbar und springen hin. Der Reiter „Signatur-Tabelle“ nennt den Signaturwert je Rohstoff für 1 bis 4 Brocken; den Wert aus dem Spiel eintippen zeigt, was vor dir liegt. F9 liest das Raffinerie-Terminal im Spiel.",
+     ben:"Type a material to see where it is found, or type a location to see what is there. Below it your refinery jobs, each ore folds away, and the nine methods with yield, speed and cost from the game data. The tab “Refineries” shows what every refinery makes of your ore, bonus and penalty per material, the best place in green. Several materials with commas (“Lindinium, Savrilium”) show the places where all of them occur, with a system in front only there. Locations and ores are links that jump to them. The tab “Signature table” gives the signature per material for 1 to 4 rocks; type the value from the game to see what is in front of you. F9 reads the refinery terminal in the game."},
     {reiter:"bergung", bild:"screenshot-bergung.png", de:"Zerlegen & Bergen", en:"Dismantle & Salvage",
      bde:"Was ein Wrack ab Werk an Bord hat, was die Teile im Laden wert sind und was der Fabricator beim Zerlegen zurückgibt.",
      ben:"What a wreck carries from the factory, what those parts are worth in a shop and what the fabricator gives back when you dismantle."}
@@ -124,8 +124,8 @@ var GRUPPEN = [
      bde:"Alles zum kleinen Fenster über dem Spiel auf drei Reitern: Inhalt, Sichtbarkeit und Verhalten (wann und wo es erscheint, wie durchsichtig es ist, ob Klicks durchgehen) und die Info-Leiste. Dazu die Spielwerte im Overlay und der Helm auf einer eigenen Karte.",
      ben:"Everything about the small window above the game on three tabs: content, visibility and behaviour (when and where it shows, how transparent it is, whether clicks pass through) and the info bar. Plus the game values in the overlay and the helmet on a card of its own."},
     {reiter:"streamdeck", bild:"screenshot-streamdeck.png", de:"Tasten & Stream Deck", en:"Keys & Stream Deck",
-     bde:"Zwei Reiter. „Tastenkürzel“ legt die Tasten fürs Overlay fest, zu Fuß auf den frei liegenden F-Tasten (etwa Alt+F12 fürs Overlay, F9 Raffinerie-Scan, F10 Bauplan-Scan). Im Reiter „Stream Deck“ installiert „Einrichten“ Plugin und Profil, „Eintragen“ legt fehlende Spieltasten mit einem Klick an, mit erprobten Tasten und Rückweg.",
-     ben:"Two tabs. “Shortcuts” sets the keys for the overlay, on the F keys that are free on foot (for example Alt+F12 for the overlay, F9 refinery scan, F10 blueprint scan). In the tab “Stream Deck” “Set up” installs plugin and profile, “Add keys” adds missing game keys in one click, with proven keys and a way back."},
+     bde:"Drei Reiter. „Tastenkürzel“ legt die Tasten fürs Overlay fest, zu Fuß auf den frei liegenden F-Tasten (etwa Alt+F12 fürs Overlay, F9 Raffinerie-Scan, F10 Bauplan-Scan). Im Reiter „Stream Deck“ installiert „Einrichten“ Plugin und Profil, „Eintragen“ legt fehlende Spieltasten mit einem Klick an, mit erprobten Tasten und Rückweg. Der Reiter „Touch Portal“ macht Tablet oder Handy zum Tastenfeld (nur Windows, Touch Portal Pro): ein Knopf legt Plugin, Symbole und vier fertige Seiten an, mit Live-Werten und Tasten, die Türen, Licht und Energie zeigen.",
+     ben:"Three tabs. “Shortcuts” sets the keys for the overlay, on the F keys that are free on foot (for example Alt+F12 for the overlay, F9 refinery scan, F10 blueprint scan). In the tab “Stream Deck” “Set up” installs plugin and profile, “Add keys” adds missing game keys in one click, with proven keys and a way back. The tab “Touch Portal” turns a tablet or phone into a key pad (Windows only, Touch Portal Pro): one button sets up plugin, icons and four ready pages, with live values and keys that show doors, lights and power."},
     {reiter:"ordner", bild:"screenshot-ordner.png", de:"Spiel & Daten", en:"Game & data",
      bde:"Drei Reiter: Wo Star Citizen liegt und wohin VerseKit deine Daten schreibt (beim Umziehen kommt alles mit), die Startprogramme, die mit dem Spiel starten, und Sichern & Zurücksetzen, auch ohne fremde Werkzeuge. Dazu die Module: Blende aus, was du nicht brauchst.",
      ben:"Three tabs: where Star Citizen lives and where VerseKit keeps your data (moving it takes everything along), the startup programs that start with the game, and Backup & reset, without any other tool. Plus the modules: hide what you do not need."},
@@ -147,8 +147,8 @@ var GRUPPEN = [
      bde:"Sitzt du richtig vor deinem Bildschirm? Breite mit einer Bankkarte messen, Abstand angeben, fertig. Auflösung und Sichtfeld trägst du wie im Spielmenü ein, VerseKit schreibt sie bei geschlossenem Spiel in die Einstellungsdatei, mit Sicherung.",
      ben:"Are you sitting right in front of your screen? Measure the width with a bank card, enter the distance, done. Enter resolution and field of view as in the game menu, VerseKit writes them into the settings file while the game is closed, with a backup."},
     {reiter:"joysticks", bild:"screenshot-joysticks.png", de:"Steuerung", en:"Controls",
-     bde:"Welcher Stick welche Nummer hat, ob alle verbunden sind, und was auf welcher Taste liegt.",
-     ben:"Which stick has which number, whether all are connected, and what is bound to which button."},
+     bde:"Welcher Stick welche Nummer hat, ob alle verbunden sind, und was auf welcher Taste liegt. Der Reiter „Tastaturkarte“ zeigt Tastatur, Ziffernblock und Maus in deinem Layout: grün umrandet, was beim Fliegen, zu Fuß, im Bergbau oder im Fahrzeug etwas tut, ein Klick nennt die Aktion mit einem Satz für Einsteiger.",
+     ben:"Which stick has which number, whether all are connected, and what is bound to which button. The tab “Keyboard map” shows keyboard, number pad and mouse in your layout: outlined in green is what does something in flight, on foot, mining or in a vehicle, and a click names the action with a sentence for beginners."},
     {reiter:"achsen", bild:"screenshot-achsen.png", de:"Achsen & Kurven", en:"Axes & curves",
      bde:"Je Gerät ein Reiter, links die Achsen, rechts die gewählte Achse mit großer Kurve. Totzone, Sättigung und Kurve stellst du je Achse ein und siehst, was im Spiel ankommt.",
      ben:"One tab per device, the axes on the left, the chosen axis with a large curve on the right. Set dead zone, saturation and curve per axis and see what reaches the game."}
@@ -775,8 +775,9 @@ beiEreignis("verlauf-leeren", "click", sucheLeeren);
 beiEreignis("verlauf-test", "change", verlaufZeigen);
 
 /* Click to enlarge: every img.zoom opens in a plain lightbox. Enter or Space
-   on the focused picture does the same; Escape, a click or the close button
-   shuts it and focus returns to the picture. No library, no inline code. */
+   on the focused picture does the same; Escape, a click, the close button or
+   the browser's back button shuts it and focus returns to the picture. No
+   library, no inline code. */
 var lbBox = null, lbBild = null, lbZu = null, lbZurueck = null;
 
 function zoomBeschriften(img){
@@ -826,10 +827,19 @@ function lightboxAuf(img){
   lbBild.alt = img.alt;
   lbBox.hidden = false;
   document.body.classList.add("lb-offen");
+  // An entry of its own in the history, so that "back" closes the picture and stays on the page.
+  history.pushState({lightbox: true}, "");
   lbZu.focus();
 }
 
+/* Closed by the visitor: the history entry of the picture goes with it. */
 function lightboxZu(){
+  if (!lbBox || lbBox.hidden) return;
+  lightboxWeg();
+  if (history.state && history.state.lightbox) history.back();
+}
+
+function lightboxWeg(){
   if (!lbBox || lbBox.hidden) return;
   lbBox.hidden = true;
   document.body.classList.remove("lb-offen");
@@ -843,6 +853,7 @@ function lightboxZu(){
     bilder[z].setAttribute("role", "button");
     zoomBeschriften(bilder[z]);
   }
+  window.addEventListener("popstate", lightboxWeg);
   document.addEventListener("click", function(event){
     var ziel = event.target.closest ? event.target.closest("img.zoom") : null;
     if (ziel) lightboxAuf(ziel);

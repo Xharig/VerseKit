@@ -66,7 +66,9 @@ use versekit_core::text::py_strip;
 use versekit_core::{patch_history, writeguard};
 
 use crate::corrections::{self, Correction};
-use crate::{ARCHIVE_NAME, Catalog, GameData, Item, Language, Source, SourceKind, scmdb, scmdb_catalog};
+use crate::{
+    ARCHIVE_NAME, Catalog, ContractEntry, GameData, Item, Language, Offered, Source, SourceKind, scmdb, scmdb_catalog,
+};
 
 /// The cache of the catalog built from the game data, in the subfolder `Intern`.
 pub const CACHE_FILE: &str = "katalog-spieldaten.json";
@@ -85,7 +87,13 @@ pub const CACHE_FILE: &str = "katalog-spieldaten.json";
 ///    (`auftraggeber`).
 /// 10: the regions of the contracts also name the places the location queries of the contracts lead to.
 /// 11: the catalog file lists the item name keys the English original lacks (`namen_fehlen`).
-pub const CACHE_FORMAT: i64 = 11;
+/// 12: what the game data state about a contract leads over scmdb, and the blueprints per system (`je_system`) and
+///    the levels without blueprints (`leer`, `stufen`) come from the game data.
+/// 13: the place of a way comes from the game data, scmdb's only where they place the contract in no known system.
+/// 14: a contract whose title the game fills with a text of the contractor names the titles shown in its place
+///     (`zeigt`).
+/// 15: a text the game marks as untranslated (`TRANSLATION NOT FOUND`) gives way to the English one.
+pub const CACHE_FORMAT: i64 = 15;
 
 /// The lock file beside the cache file that keeps two builds of the same catalog apart, in one process and between
 /// the main window and the overlay.
@@ -149,7 +157,7 @@ impl Runtime {
 
 impl Default for Runtime {
     fn default() -> Self {
-        Self::new(versekit_core::basetool::config::user_agent(env!("CARGO_PKG_VERSION")))
+        Self::new(versekit_core::basetool::config::user_agent(versekit_core::edition::VERSION))
     }
 }
 
@@ -390,10 +398,23 @@ pub fn catalog_behind_file(archive: Option<&Path>, cache_file: &str) -> bool {
         return false;
     }
     let stored = jsonio::read_json(cache_file).ok();
-    !stored
-        .as_ref()
-        .and_then(|data| data.get("quelle"))
-        .is_some_and(|source| same_archive(source, &stamp(Some(archive))))
+    reputation_behind(cache_file, true)
+        || !stored
+            .as_ref()
+            .and_then(|data| data.get("quelle"))
+            .is_some_and(|source| same_archive(source, &stamp(Some(archive))))
+}
+
+/// Whether the reputation table or the offers of Wikelo beside the cache file were written by an older version
+/// ([`reputation::behind_file`], [`crate::wikelo::behind_file`]): the catalog build writes them, so the catalog is built
+/// anew. With an archive (`with_archive`) a missing file of the offers counts as behind as well: the build reads them
+/// from the archive and always writes the file.
+fn reputation_behind(cache_file: &str, with_archive: bool) -> bool {
+    let table = Path::new(cache_file).with_file_name(reputation::CACHE_FILE);
+    let offers = Path::new(cache_file).with_file_name(crate::wikelo::CACHE_FILE);
+    reputation::behind_file(&table.to_string_lossy())
+        || crate::wikelo::behind_file(&offers.to_string_lossy())
+        || (with_archive && !offers.is_file())
 }
 
 /// The build of the installed game as the catalog names it (`4.10.3-live.13165946`, the name of the launcher), when the
@@ -526,6 +547,7 @@ fn start_in(
     let stored = jsonio::read_json(cache_file).ok();
     let source = stored.as_ref().and_then(|data| data.get("quelle"));
     if is_current(source, &stamp, archive.is_some(), &*supply, now)
+        && !reputation_behind(cache_file, archive.is_some())
         && let Some(catalog) = stored.as_ref().and_then(non_empty)
     {
         return Start { catalog: Some(corrected(paths, catalog)), rebuild: None };
@@ -643,11 +665,13 @@ impl Rebuild {
         built
     }
 
-    /// The catalog of the cache file when it is up to date for the archive as it is now.
+    /// The catalog of the cache file when it is up to date for the archive as it is now, the reputation table beside
+    /// it included.
     fn done_meanwhile(&self, paths: &Paths) -> Option<CatalogCache> {
         let stamp = stamp(self.archive.as_deref().filter(|path| path.is_file()));
         let stored = jsonio::read_json(&self.cache_file).ok()?;
-        let current = is_current(stored.get("quelle"), &stamp, self.archive.is_some(), &*self.supply, now());
+        let current = is_current(stored.get("quelle"), &stamp, self.archive.is_some(), &*self.supply, now())
+            && !reputation_behind(&self.cache_file, self.archive.as_deref().is_some_and(Path::is_file));
         current.then(|| non_empty(&stored)).flatten().map(|catalog| corrected(paths, catalog))
     }
 
@@ -954,7 +978,8 @@ pub(crate) fn note_difference(label: &str, key: &str, detail: &str) {
 /// read from the archive (`own`) when that worked, checked against scmdb's table of the same build (`theirs`), whose
 /// differences go to the error log as notes; scmdb's table alone when the archive gave nothing. The regions come from the
 /// star map of the archive, scmdb's table (else the stored one of the same build) adding titles the archive does not
-/// place ([`own_regions_first`]). Nothing is written when neither has a contract (4.12
+/// place ([`own_regions_first`]). When neither has a contract, nothing is written but a stored table of an older
+/// format, kept as it is in this one (4.12
 /// `refresh`).
 fn keep_reputation(
     paths: &Paths,
@@ -983,10 +1008,11 @@ fn keep_reputation(
                 }
             }
             let stored = reputation::load(paths);
-            // Without scmdb's table now, the base payouts kept from the same build stay.
+            // Without scmdb's table now, the last known base payout of each title stays, also after a new build:
+            // the game data hold no computed amount, and it is shown as "ca.".
             let their_terms = match &theirs {
-                Some(theirs) => Some(theirs.terms.clone()),
-                None => (stored.version == build).then(|| stored.terms.clone()),
+                Some(theirs) => theirs.terms.clone(),
+                None => stored.terms,
             };
             let (their_regions, fingerprint) = match theirs {
                 Some(theirs) => (theirs.regions, theirs.fingerprint),
@@ -999,15 +1025,20 @@ fn keep_reputation(
                 regions: own_regions_first(read.regions, their_regions),
                 fingerprint,
                 // A payout the game computes has no amount in its data: scmdb's base value stands in as "at least".
-                terms: match &their_terms {
-                    Some(theirs) => versekit_core::injection::terms::with_base_rewards(read.terms, theirs),
-                    None => read.terms,
-                },
+                terms: versekit_core::injection::terms::with_base_rewards(read.terms, &their_terms),
                 terms_source: reputation::TERMS_FROM_GAME.to_string(),
+                tiers: read.tiers,
             }
         }
         (None, Some(theirs)) => theirs,
-        (None, None) => return,
+        // The stored table stays; written again in this format, so that a table an older version wrote does not
+        // count as behind at every start ([`reputation::behind_file`]).
+        (None, None) => {
+            if !reputation::behind_file(&paths.app_file(reputation::CACHE_FILE)) {
+                return;
+            }
+            reputation::load(paths)
+        }
     };
     reputation::save(paths, &table);
 }
@@ -1124,6 +1155,7 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
     let mut own_reputation = None;
     let mut own_stats = Map::new();
     let mut own_names = Map::new();
+    let mut own_wikelo = None;
     progress::step(Step::Texts);
     let read = game.and_then(Result::ok).map(|game| {
         let catalog = game.localization(Language::English).and_then(|texts| {
@@ -1148,6 +1180,7 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
                 ));
             own_stats = stats;
             own_names = names;
+            own_wikelo = game.wikelo(version.as_deref().unwrap_or_default()).map_err(|error| versekit_core::errors::record("list.wikelo", &error)).ok();
             Ok(catalog)
         });
         if let Err(error) = &catalog {
@@ -1167,6 +1200,17 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
     };
     progress::step(Step::Save);
     keep_reputation(paths, own_reputation, their_reputation, version.as_deref().unwrap_or_default());
+    // With an archive but without a reading an empty file is still written (a file that holds offers stays): it says
+    // the build was made, so the next start does not build the catalog again for it.
+    match &own_wikelo {
+        Some(offers) => {
+            crate::wikelo::save(paths, offers);
+        }
+        None if archive.is_some_and(Path::is_file) => {
+            crate::wikelo::save(paths, &crate::wikelo::Wikelo::default());
+        }
+        None => {}
+    }
     let trouble = fixes_error.filter(|_| their_catalog.is_none()).or(their_error);
     let own = read.as_ref().and_then(|read| read.as_ref().ok()).filter(|catalog| !catalog.blueprints.is_empty());
     if let Some(error) = trouble.filter(|_| !supply.is_off() && wanted.is_some()) {
@@ -1178,7 +1222,8 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
     let scmdb_build = their_catalog.as_ref().filter(|_| !fixes_missing).and(wanted.clone());
     let mut catalog = match own {
         Some(game) => {
-            let full = from_game(game, version.as_deref().unwrap_or_default(), their_catalog.as_ref());
+            let mut full = from_game(game, version.as_deref().unwrap_or_default(), their_catalog.as_ref());
+            keep_base_rewards(&mut full, game, &reputation::load(paths).terms);
             if let Some(theirs) = &their_catalog {
                 let check = cross_check(&full, theirs);
                 if check.differences() > 0 {
@@ -1415,7 +1460,7 @@ pub fn from_game(game: &Catalog, game_version: &str, theirs: Option<&CatalogCach
         }
         let key = name_key(name);
         let old = before.get(key.as_str()).copied();
-        let ways = blueprint.sources.iter().filter(|s| s.kind == SourceKind::Contract).map(|s| way(s, old));
+        let ways = blueprint.sources.iter().filter(|s| s.kind == SourceKind::Contract).map(|s| way(s, old, game));
         // Two records of the same name are one entry, as in 4.12.
         if let Some(&i) = index.get(&key) {
             entries[i].ways.extend(ways);
@@ -1505,9 +1550,8 @@ fn missions(game: &Catalog, theirs: Option<&CatalogCache>) -> Vec<Mission> {
     let reward_of = |source: &Source| {
         source.reward_uec.or_else(|| rewards.get(&(source.title.as_str(), way_faction(source).as_str())).copied())
     };
-    // What scmdb knows of a contract text beyond that (chance, reputation,
-    // reward, rank per blueprint, systems), found by the text key without
-    // `@` in lower case.
+    // What scmdb knows of a contract text, found by the text key without
+    // `@` in lower case: it fills only what the game data do not state.
     let extras: HashMap<String, &Map> = theirs
         .iter()
         .flat_map(|c| &c.missions)
@@ -1518,6 +1562,8 @@ fn missions(game: &Catalog, theirs: Option<&CatalogCache>) -> Vec<Mission> {
     // (taken from the contractor, `Source::shown`), whose mission holds only the blueprints of the contracts that
     // show it. Each with the key as the data spell it and the description the notes go into.
     let mut groups: BTreeMap<String, Vec<Variant<'_>>> = BTreeMap::new();
+    // By the title key a contract names in lower case: the title keys the game shows in its place (`zeigt`).
+    let mut shown_for: HashMap<String, BTreeSet<String>> = HashMap::new();
     for blueprint in &game.blueprints {
         let name = blueprint.name.shown().trim();
         if name.is_empty() || name == blueprint.class_name {
@@ -1530,6 +1576,13 @@ fn missions(game: &Catalog, theirs: Option<&CatalogCache>) -> Vec<Mission> {
             // A shown title takes the description shown in place of the named one; the named description keeps the
             // notes of the named title.
             let shown_description = source.shown.description.first().map(|key| key.trim_start_matches('@'));
+            let shown_titles = source
+                .shown
+                .title
+                .iter()
+                .map(|key| key.trim_start_matches('@'))
+                .filter(|key| !key.is_empty() && !key.eq_ignore_ascii_case(named));
+            shown_for.entry(named.to_lowercase()).or_default().extend(shown_titles.map(str::to_string));
             let titles = std::iter::once((named, source.description_key.as_deref())).chain(
                 source
                     .shown
@@ -1554,6 +1607,19 @@ fn missions(game: &Catalog, theirs: Option<&CatalogCache>) -> Vec<Mission> {
             }
         }
     }
+    // Every released entry under each title it is shown with, and the names of the blueprints by their GUID.
+    let mut listed: HashMap<&str, Vec<&ContractEntry>> = HashMap::new();
+    for entry in &game.entries {
+        for title in &entry.titles {
+            listed.entry(title).or_default().push(entry);
+        }
+    }
+    let names_of: HashMap<&str, &str> = game
+        .blueprints
+        .iter()
+        .filter(|b| !b.name.shown().trim().is_empty() && b.name.shown().trim() != b.class_name)
+        .map(|b| (b.guid.as_str(), b.name.shown().trim()))
+        .collect();
     let mut found: Vec<Mission> = groups
         .into_values()
         .filter_map(|variants| {
@@ -1565,17 +1631,14 @@ fn missions(game: &Catalog, theirs: Option<&CatalogCache>) -> Vec<Mission> {
             let mut ordered: Vec<(&String, &String)> = all.into_iter().collect();
             ordered.sort_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)));
             let key = easiest.key;
-            // Not sure only when no variant gives its blueprints on completion; then the results they come at.
-            let mut extra = with_text_keys(
-                extras.get(&key.to_lowercase()).map(|extra| (*extra).clone()).unwrap_or_default(),
-                key,
-                easiest.description,
-            );
-            // The ranks, where scmdb's details do not name them (without its catalog): as its file gives them
-            // (`contract_info::missions_of`), from the easiest variant (`rep`, `rang`), per blueprint the rank of the
-            // easiest variant that gives it where the variants need different reputation and that tells
-            // blueprints apart (`ab`), and that every variant needs the same (`rep_eindeutig`).
-            if !extras.contains_key(&key.to_lowercase()) {
+            let mut extra = extras.get(&key.to_lowercase()).map(|extra| (*extra).clone()).unwrap_or_default();
+            // From the game data, in the form scmdb's file gives them (`contract_info::missions_of`): the values of
+            // the easiest variant (`rep`, `rang`), per blueprint the rank of the easiest variant that gives it where
+            // the variants need different reputation and that tells blueprints apart (`ab`), and that every variant
+            // needs the same (`rep_eindeutig`). What is worked out of all variants stands alone, also where it is
+            // absent; a single value scmdb names stays where the data state none.
+            {
+                extra.retain(|(name, _)| name != "ab" && name != "rep_eindeutig");
                 let ease = |v: &Variant<'_>| {
                     (v.source.min_reputation.unwrap_or(1_000_000_000), std::cmp::Reverse(reward_of(v.source).unwrap_or(0)))
                 };
@@ -1586,21 +1649,25 @@ fn missions(game: &Catalog, theirs: Option<&CatalogCache>) -> Vec<Mission> {
                 // states one; the payout and the reputation gain of the easiest variant where the data state them.
                 let chances: Vec<f64> = variants.iter().flat_map(|v| &v.chances).map(|c| c.unwrap_or(0.0)).collect();
                 if !chances.is_empty() {
-                    extra.push(("sicher".into(), Value::Bool(chances.contains(&1.0))));
+                    jsonio::map_set(&mut extra, "sicher", Value::Bool(chances.contains(&1.0)));
                     let best = chances.iter().copied().fold(0.0_f64, f64::max);
-                    extra.push(("chance".into(), if best > 0.0 { Value::Float(best) } else { Value::int(0) }));
+                    let best = if best > 0.0 { Value::Float(best) } else { Value::int(0) };
+                    jsonio::map_set(&mut extra, "chance", best);
                 }
                 if let Some(rep) = easiest.source.min_reputation {
-                    extra.push(("rep".into(), Value::int(rep)));
+                    jsonio::map_set(&mut extra, "rep", Value::int(rep));
                 }
-                if let Some(uec) = reward_of(easiest.source) {
-                    extra.push(("uec".into(), Value::int(uec)));
+                // A fixed reward of the data leads; a computed one is not in them, so scmdb's base value of the
+                // contract stays, else the highest of its ways.
+                let named = extra.iter().any(|(name, _)| name == "uec");
+                if let Some(uec) = easiest.source.reward_uec.or_else(|| reward_of(easiest.source).filter(|_| !named)) {
+                    jsonio::map_set(&mut extra, "uec", Value::int(uec));
                 }
                 if let Some(gain) = easiest.source.reputation_gain {
-                    extra.push(("ruf".into(), Value::int(gain)));
+                    jsonio::map_set(&mut extra, "ruf", Value::int(gain));
                 }
                 if let Some(rank) = rank_of(easiest) {
-                    extra.push(("rang".into(), Value::str(rank)));
+                    jsonio::map_set(&mut extra, "rang", Value::str(rank));
                 }
                 let reputations: BTreeSet<Option<i64>> = variants.iter().map(|v| v.source.min_reputation).collect();
                 if reputations.len() > 1 {
@@ -1624,6 +1691,19 @@ fn missions(game: &Catalog, theirs: Option<&CatalogCache>) -> Vec<Mission> {
                 } else {
                     extra.push(("rep_eindeutig".into(), Value::Bool(true)));
                 }
+            }
+            // The blueprints per system and the levels without blueprints come from the contract entries of the game
+            // data where they list the title, also where that leaves them out; scmdb's only stay for a title they do
+            // not list.
+            if let Some(entries) = listed.get(key.to_lowercase().as_str()) {
+                extra.retain(|(name, _)| !matches!(name.as_str(), "je_system" | "leer" | "stufen"));
+                extra.extend(levels_of(entries, game, &names_of));
+            }
+            let mut extra = with_text_keys(extra, key, easiest.description);
+            // A title the game fills with a text of the contractor names the titles it shows in its place.
+            extra.retain(|(name, _)| name != catalog_cache::SHOWN_TITLES);
+            if let Some(shown) = shown_for.get(&key.to_lowercase()).filter(|shown| !shown.is_empty()) {
+                extra.push((catalog_cache::SHOWN_TITLES.into(), Value::Array(shown.iter().map(Value::str).collect())));
             }
             if variants.iter().all(|v| !v.source.uncertain.is_empty()) {
                 let at: BTreeSet<&str> =
@@ -1673,6 +1753,101 @@ fn missions(game: &Catalog, theirs: Option<&CatalogCache>) -> Vec<Mission> {
     rest.sort_by_key(|m| m.key.to_lowercase());
     ordered.extend(rest);
     ordered
+}
+
+/// What all entries of one title say together: the blueprints per star system (`je_system`), where the systems give
+/// different ones and every entry with blueprints names its systems, and how many contracts give none (`leer` of
+/// `stufen`), where some do. A contract and its sub contracts count as one.
+fn levels_of(entries: &[&ContractEntry], game: &Catalog, names: &HashMap<&str, &str>) -> Map {
+    let named: Vec<(&ContractEntry, BTreeSet<&str>)> = entries
+        .iter()
+        .map(|entry| (*entry, entry.blueprints.iter().filter_map(|guid| names.get(guid.as_str()).copied()).collect()))
+        .collect();
+    let with: Vec<&(&ContractEntry, BTreeSet<&str>)> = named.iter().filter(|(_, names)| !names.is_empty()).collect();
+    let mut out = Map::new();
+    if with.is_empty() {
+        return out;
+    }
+    // The places the entry lists itself; else where its location queries lead.
+    let systems_of = |entry: &'_ ContractEntry| -> Vec<String> {
+        if entry.systems.is_empty() {
+            game.offered.get(&entry.key).map(|o| o.systems.iter().cloned().collect()).unwrap_or_default()
+        } else {
+            entry.systems.clone()
+        }
+    };
+    // Each contract with its standing, its systems, its reputation amounts and whether it gives blueprints.
+    #[derive(Default)]
+    struct Contract<'a> {
+        standing: Option<&'a str>,
+        systems: BTreeSet<String>,
+        gains: BTreeSet<&'a [Option<i64>]>,
+        gives: bool,
+    }
+    let mut contracts: BTreeMap<&str, Contract<'_>> = BTreeMap::new();
+    for (entry, blueprints) in &named {
+        let contract = contracts.entry(entry.key.split('|').next().unwrap_or_default()).or_default();
+        contract.standing = contract.standing.or(entry.standing.as_deref());
+        contract.systems.extend(systems_of(entry));
+        contract.gains.insert(&entry.gains);
+        contract.gives |= !blueprints.is_empty();
+    }
+    // A level is what the player tells apart in a system: the standing it asks for and the reputation it gives there,
+    // however many regions of the system have a contract of their own for it. A contract without a standing is a
+    // level of its own. A contract the data place in no system belongs to the levels of its standing and reputation
+    // in the systems where there are such; only without them it is a level of its own.
+    // Standing, own id, system and reputation amounts of a level.
+    type Level<'a> = (&'a str, &'a str, String, BTreeSet<&'a [Option<i64>]>);
+    let mut levels: BTreeMap<Level<'_>, bool> = BTreeMap::new();
+    let mut unplaced = Vec::new();
+    for (id, contract) in contracts {
+        let (standing, own) = contract.standing.map_or(("", id), |standing| (standing, ""));
+        if contract.systems.is_empty() {
+            unplaced.push((standing, own, contract.gains, contract.gives));
+            continue;
+        }
+        for system in contract.systems {
+            *levels.entry((standing, own, system, contract.gains.clone())).or_insert(false) |= contract.gives;
+        }
+    }
+    for (standing, own, gains, gives) in unplaced {
+        let mut joined = false;
+        for (key, level_gives) in levels.iter_mut() {
+            if key.0 == standing && key.1 == own && key.3 == gains {
+                *level_gives |= gives;
+                joined = true;
+            }
+        }
+        if !joined {
+            *levels.entry((standing, own, String::new(), gains)).or_insert(false) |= gives;
+        }
+    }
+    let mut per_system: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    let mut every_entry_placed = true;
+    for (entry, blueprints) in &with {
+        let systems = systems_of(entry);
+        if systems.is_empty() {
+            every_entry_placed = false;
+        }
+        for system in systems {
+            per_system.entry(system).or_default().extend(blueprints.iter().copied());
+        }
+    }
+    let lists: BTreeSet<&BTreeSet<&str>> = per_system.values().collect();
+    if every_entry_placed && per_system.len() > 1 && lists.len() > 1 {
+        let mut systems: Vec<&str> = per_system.keys().map(String::as_str).collect();
+        systems.sort_by_key(|system| crate::contract_info::system_sort_key(system));
+        let list = |system: &str| Value::Array(per_system[system].iter().map(|name| Value::str(*name)).collect());
+        let by_system = systems.into_iter().map(|system| (system.to_string(), list(system))).collect();
+        out.push(("je_system".into(), Value::Object(by_system)));
+    }
+    let empty = levels.values().filter(|gives| !**gives).count();
+    if empty > 0 {
+        let count = |n: usize| Value::int(i64::try_from(n).unwrap_or(i64::MAX));
+        out.push(("leer".into(), count(empty)));
+        out.push(("stufen".into(), count(levels.len())));
+    }
+    out
 }
 
 /// What scmdb knows of a contract (`extra`) with the text keys the notes in the game texts are written into
@@ -1782,9 +1957,38 @@ pub(crate) fn similarity(a: &[u8], b: &[u8]) -> f64 {
     if total == 0 { 1.0 } else { 2.0 * matched(a, b) as f64 / total as f64 }
 }
 
+/// Gives every way of `list` without a reward the last known base value of its contract (`belohnung_ca` in `terms`,
+/// the terms of the reputation table, by the title key of the contract): the lowest of the contracts of that title
+/// and faction, and none where one of them has no such value or a fixed payout.
+pub fn keep_base_rewards(list: &mut CatalogCache, game: &Catalog, terms: &Map) {
+    let base = |source: &Source| {
+        let entry = versekit_core::injection::terms::entry_for(terms, source.mission.key.as_deref()?)?;
+        if entry.iter().any(|(name, _)| name == "belohnung") {
+            return None;
+        }
+        let (_, value) = entry.iter().find(|(name, _)| name == versekit_core::injection::terms::REWARD_BASE)?;
+        match value {
+            Value::Int(text) => text.parse::<i64>().ok().filter(|amount| *amount > 0),
+            _ => None,
+        }
+    };
+    let mut known: HashMap<(String, String), Option<i64>> = HashMap::new();
+    for source in game.blueprints.iter().flat_map(|b| &b.sources).filter(|s| s.kind == SourceKind::Contract) {
+        let amount = base(source);
+        known
+            .entry((source.title.clone(), way_faction(source)))
+            .and_modify(|before| *before = before.zip(amount).map(|(a, b)| a.min(b)))
+            .or_insert(amount);
+    }
+    for way in list.blueprints.iter_mut().flat_map(|b| &mut b.ways).filter(|w| w.reward.is_none()) {
+        way.reward_base = known.get(&(way.contract.clone(), way.faction.clone())).copied().flatten();
+    }
+}
+
 /// One way from a contract source; what the game data lacks is taken from
-/// the same contract in the entry `old` of scmdb's catalog.
-fn way(source: &Source, old: Option<&ListBlueprint>) -> Way {
+/// the same contract in the entry `old` of scmdb's catalog. `game` tells where
+/// each contract entry is offered ([`Catalog::offered_at`], [`Catalog::offered`]).
+fn way(source: &Source, old: Option<&ListBlueprint>, game: &Catalog) -> Way {
     let contract = source.title.clone();
     // Without a faction text the contractor's text stands in.
     let faction = way_faction(source);
@@ -1806,16 +2010,20 @@ fn way(source: &Source, old: Option<&ListBlueprint>) -> Way {
         // From scmdb where the game data states no fixed reward (most
         // contracts compute it in the game).
         reward: source.reward_uec.or_else(|| same.and_then(|w| w.reward)),
+        reward_base: None,
         // From scmdb where the game data states no reputation gain.
         reputation_gain: source.reputation_gain.or_else(|| same.and_then(|w| w.reputation_gain)),
         rank: source.rank.as_ref().map(|r| r.shown().to_string()).filter(|r| !r.is_empty()),
         rank_reputation: source.min_reputation,
-        // From scmdb: the places by system with planets first. A contract
-        // scmdb does not know gets the places as the data lists them.
-        place: match same {
-            Some(w) => w.place.clone(),
-            None => places(source),
-        },
+        // The systems and planets the game data offer the contract at; where they offer it in no known system,
+        // scmdb's places, else where its location queries lead, else the places as the data list them.
+        place: game
+            .offered_at
+            .get(&source.entry)
+            .and_then(offered_place)
+            .or_else(|| same.and_then(|w| w.place.clone()))
+            .or_else(|| game.offered.get(&source.entry).and_then(offered_place))
+            .or_else(|| places(source)),
         contract,
         faction,
     }
@@ -1833,7 +2041,28 @@ fn shown_names(texts: &[crate::Text]) -> Vec<String> {
     names
 }
 
-/// Where a contract scmdb does not know is taken, as the game data list it: its systems in front, then the places.
+/// Where a contract entry is taken, as the game data offer it ([`Offered`]): its systems (Stanton, Pyro, Nyx, then the
+/// others), then the planets its places lie at system by system, at most [`PLACES_PER_CONTRACT`] and the rest counted.
+/// `None` where it is offered in no known system.
+fn offered_place(offered: &Offered) -> Option<Place> {
+    let mut systems: Vec<&str> = offered.systems.iter().map(String::as_str).collect();
+    if systems.is_empty() {
+        return None;
+    }
+    systems.sort_by_key(|system| crate::contract_info::system_sort_key(system));
+    let mut names: Vec<String> = Vec::new();
+    for planet in systems.iter().filter_map(|system| offered.planets.get(*system)).flatten() {
+        if !names.contains(planet) {
+            names.push(planet.clone());
+        }
+    }
+    let more = names.len().saturating_sub(PLACES_PER_CONTRACT);
+    names.truncate(PLACES_PER_CONTRACT);
+    Some(Place { system: systems.join(", "), places: names, more: i64::try_from(more).unwrap_or(i64::MAX) })
+}
+
+/// Where a contract is taken that neither the game data place in a known system nor scmdb knows, as the data list its
+/// places: its systems in front, then the places.
 fn places(source: &Source) -> Option<Place> {
     let systems = shown_names(&source.systems);
     let mut names = shown_names(&source.places);
@@ -2033,6 +2262,7 @@ mod tests {
         Source {
             kind: SourceKind::Contract,
             id: title.to_string(),
+            entry: title.to_string(),
             record_path: String::new(),
             mission: text(title),
             title: title.to_string(),
@@ -2387,7 +2617,8 @@ mod tests {
         assert_eq!(ways[0].reward, Some(113000));
         assert_eq!(ways[0].kind, "Bounty Hunter", "the mission type of the data comes first");
         assert_eq!(ways[1].kind, "Bounty Hunter", "without one scmdb's catalog stands in");
-        assert_eq!(ways[1].place, None, "a way 4.12 knows takes its place, also none");
+        let listed = ways[1].place.as_ref().map(|p| p.places.clone());
+        assert_eq!(listed, Some(vec!["Hurston".to_string()]), "where scmdb names no place, the data's place stands");
     }
 
     /// A supply with the network on that is never asked.
@@ -2462,6 +2693,42 @@ mod tests {
         // Nothing to show but a blank place: no place at all.
         let only_blank = Source { systems: Vec::new(), places: vec![blank], ..source };
         assert_eq!(places(&only_blank), None);
+    }
+
+    /// Where the game data offer a contract entry in a known system, the way takes the systems (Stanton, Pyro, Nyx)
+    /// and their planets from them, at most four and the rest counted, also where scmdb knows the contract; scmdb's
+    /// place only stands in where they place it nowhere.
+    #[test]
+    fn the_place_of_a_way_comes_from_where_the_game_data_offer_the_contract() {
+        let source = contract("Haul", "Covalex", Some(0), None);
+        let theirs_place = Place { system: "Stanton".into(), places: vec!["Aberdeen".into()], more: 0 };
+        let old = ListBlueprint {
+            ways: vec![Way {
+                contract: "Haul".into(),
+                faction: "Covalex".into(),
+                place: Some(theirs_place.clone()),
+                ..Way::default()
+            }],
+            ..ListBlueprint::default()
+        };
+        let mut offered = Offered::default();
+        for (system, planets) in [("Nyx", &["Nyx I"][..]), ("Stanton", &["Hurston", "ArcCorp", "Crusader", "microTech"])] {
+            offered.systems.insert(system.into());
+            offered.planets.insert(system.into(), planets.iter().map(|p| (*p).to_string()).collect());
+        }
+        let by_entry: HashMap<String, Offered> = [("Haul".to_string(), offered)].into_iter().collect();
+        let at = Catalog { offered_at: by_entry.clone(), ..Catalog::default() };
+        let place = way(&source, Some(&old), &at).place.expect("a place");
+        assert_eq!(place.system, "Stanton, Nyx", "Stanton before Nyx");
+        assert_eq!(place.places, ["ArcCorp", "Crusader", "Hurston", "microTech"], "the planets of Stanton first");
+        assert_eq!(place.more, 1, "Nyx I is counted");
+        // Offered nowhere by the game data: scmdb's place, else where its location queries lead, else the places the
+        // data list.
+        let led_to = Catalog { offered: by_entry, ..Catalog::default() };
+        assert_eq!(way(&source, Some(&old), &led_to).place, Some(theirs_place));
+        assert_eq!(way(&source, None, &led_to).place.map(|p| p.system), Some("Stanton, Nyx".to_string()));
+        let listed = way(&source, None, &Catalog::default()).place.expect("the listed place");
+        assert_eq!(listed.places, ["Hurston"]);
     }
 
     /// A supply whose catalog comes while the launcher writes the archive: asking for it changes the file.
@@ -2618,7 +2885,14 @@ mod tests {
         assert!(catalog_behind_file(Some(&archive), &cache), "the layout before the update");
         write_cache(&cache, &stamp_in(Some(&archive), CACHE_FORMAT), &keyed(&["Alpha"], "4.10.2-live.1"), &Map::new())
             .unwrap();
+        assert!(catalog_behind_file(Some(&archive), &cache), "the offers of Wikelo are missing beside the catalog");
+        assert!(!catalog_behind_file(None, &cache), "without an archive they are not read anew");
+        let offers = dir.join(crate::wikelo::CACHE_FILE);
+        fs::write(&offers, format!("{{\"format\": {}}}", crate::wikelo::FORMAT)).unwrap();
         assert!(!catalog_behind_file(Some(&archive), &cache), "built from this archive in this layout");
+        fs::remove_file(&offers).unwrap();
+        assert!(catalog_behind_file(Some(&archive), &cache), "the file of the offers was taken away");
+        fs::write(&offers, format!("{{\"format\": {}}}", crate::wikelo::FORMAT)).unwrap();
         fs::write(&archive, b"patched p4k").unwrap();
         assert!(catalog_behind_file(Some(&archive), &cache), "a patch");
         let _ = fs::remove_dir_all(dir);
@@ -2676,6 +2950,7 @@ mod tests {
         }
         // The layout of today: current, nothing to build.
         write_cache(&cache, &stamp_in(Some(&archive), CACHE_FORMAT), &named, &Map::new()).unwrap();
+        offers_beside(&cache);
         for spelling in &spellings {
             let start = start_catalog_archive(&paths, Some(Path::new(spelling)), &cache, Arc::new(Offline));
             assert!(start.catalog.is_some() && start.rebuild.is_none(), "{spelling}");
@@ -2708,6 +2983,7 @@ mod tests {
             let start = start_catalog_archive(&paths, Some(asked_with), &cache, Arc::new(Offline));
             assert!(start.catalog.is_some(), "the list is not empty: {built_from:?} asked with {asked_with:?}");
             write_cache(&cache, &stamp_in(Some(built_from), CACHE_FORMAT), &named, &Map::new()).unwrap();
+            offers_beside(&cache);
             let start = start_catalog_archive(&paths, Some(asked_with), &cache, Arc::new(Offline));
             assert!(start.catalog.is_some() && start.rebuild.is_none(), "current: {built_from:?} asked with {asked_with:?}");
         }
@@ -2758,6 +3034,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(300));
                 let fresh = keyed(&["Alpha", "Beta"], "4.10.2-live.2");
                 write_cache(&cache, &stamp_in(Some(&archive), CACHE_FORMAT), &fresh, &Map::new()).unwrap();
+                offers_beside(&cache);
                 drop(other);
                 let _ = written.send(());
             })
@@ -2800,6 +3077,7 @@ mod tests {
         // A catalog of the same archive stands in: taken at once.
         write_cache(&cache, &stamp_in(Some(&archive), CACHE_FORMAT), &keyed(&["Alpha"], "4.10.2-live.1"), &Map::new())
             .unwrap();
+        offers_beside(&cache);
         assert_eq!(list_catalog_now(&paths).map(|c| c.blueprints.len()), Some(1));
         let _ = fs::remove_dir_all(dir);
     }
@@ -2938,6 +3216,12 @@ mod tests {
         assert!(remember_unwritten(&format!("{file}-2"), &stamp, &catalog), "another file has its own");
     }
 
+    /// The file of the offers of Wikelo a build writes beside the catalog, empty.
+    fn offers_beside(cache: &str) {
+        let file = Path::new(cache).with_file_name(crate::wikelo::CACHE_FILE);
+        fs::write(file, format!("{{\"format\": {}}}", crate::wikelo::FORMAT)).unwrap();
+    }
+
     fn keyed(names: &[&str], version: &str) -> CatalogCache {
         let blueprints = names
             .iter()
@@ -3009,6 +3293,73 @@ mod tests {
     }
 
     #[test]
+    fn the_levels_and_the_blueprints_per_system_come_from_the_contract_entries() {
+        let mut hunt = contract("Hunt", "F", Some(0), None);
+        hunt.mission = Text { key: Some("@Hunt_Title".into()), text: Some("Hunt".into()) };
+        let mut one = blueprint("One", vec![hunt.clone()], &["P"]);
+        let mut two = blueprint("Two", vec![hunt], &["P"]);
+        (one.guid, two.guid) = ("1".into(), "2".into());
+        let entry = |key: &str, blueprint: Option<&str>, system: &str| ContractEntry {
+            key: key.into(),
+            titles: vec!["hunt_title".into()],
+            blueprints: blueprint.map(str::to_string).into_iter().collect(),
+            systems: vec![system.into()],
+            standing: None,
+            gains: Vec::new(),
+        };
+        let ranked = |key: &str, gain: i64| ContractEntry {
+            standing: Some("rank0".into()),
+            gains: vec![Some(gain)],
+            ..entry(key, None, "Pyro")
+        };
+        let unplaced = |key: &str, gain: i64| ContractEntry { systems: Vec::new(), ..ranked(key, gain) };
+        // Two contracts give blueprints, one of them in two entries; two without a standing give none. Two regions of
+        // one standing and reputation are one level without blueprints, a harder one of that standing is another. A
+        // contract placed nowhere joins the level of its standing and reputation, and is one of its own where there
+        // is none.
+        let entries = vec![
+            ranked("e|", 100),
+            ranked("f|", 100),
+            ranked("g|", 250),
+            unplaced("h|", 100),
+            unplaced("k|", 999),
+            entry("a|", Some("1"), "Stanton"),
+            entry("a|sub", Some("1"), "Stanton"),
+            entry("b|", Some("2"), "Pyro"),
+            entry("c|", None, "Stanton"),
+            entry("c|sub", None, "Stanton"),
+            entry("d|", None, "Pyro"),
+        ];
+        let game = Catalog { blueprints: vec![one, two], entries, ..Catalog::default() };
+        let found = missions(&game, None);
+        let get = |name: &str| found[0].extra.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        let list = |name: &str| Value::Array(vec![Value::str(name)]);
+        assert_eq!(
+            get("je_system"),
+            Some(Value::Object(vec![("Stanton".into(), list("One")), ("Pyro".into(), list("Two"))]))
+        );
+        assert_eq!((get("leer"), get("stufen")), (Some(Value::int(5)), Some(Value::int(7))));
+        // Where scmdb knows the contract too, the game data lead.
+        let theirs = CatalogCache {
+            missions: vec![Mission {
+                key: "hunt_title".into(),
+                extra: vec![("leer".into(), Value::int(1)), ("stufen".into(), Value::int(9))],
+                ..Mission::default()
+            }],
+            ..CatalogCache::default()
+        };
+        let with = missions(&game, Some(&theirs));
+        let got = |name: &str| with[0].extra.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        assert_eq!((got("leer"), got("stufen")), (Some(Value::int(5)), Some(Value::int(7))));
+        assert_eq!(got("je_system"), get("je_system"));
+        // A title the game data do not list keeps scmdb's.
+        let unlisted = Catalog { entries: Vec::new(), ..game.clone() };
+        let with = missions(&unlisted, Some(&theirs));
+        let got = |name: &str| with[0].extra.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        assert_eq!((got("leer"), got("stufen")), (Some(Value::int(1)), Some(Value::int(9))));
+    }
+
+    #[test]
     fn the_details_scmdb_knows_of_a_contract_text_are_attached_by_its_key() {
         let mut hunt = contract("Hunt", "F", Some(0), Some(10));
         hunt.mission = Text { key: Some("@Hunt_Title".into()), text: Some("Hunt".into()) };
@@ -3038,7 +3389,20 @@ mod tests {
         };
         let found = missions(&game, Some(&theirs));
         let extra = |key: &str| found.iter().find(|m| m.key == key).map(|m| m.extra.clone());
-        assert_eq!(extra("Hunt_Title"), Some(details), "scmdb's details stay as they are");
+        // What the data state leads (`sicher`, the ranks); what they do not state stays as scmdb has it (`ruf`, the
+        // text keys).
+        let merged: Map = vec![
+            ("sicher".into(), Value::Bool(false)),
+            ("chance".into(), Value::int(0)),
+            ("rep".into(), Value::int(0)),
+            ("rang".into(), Value::str("Rank")),
+            ("uec".into(), Value::int(10)),
+            ("ruf".into(), Value::int(150)),
+            ("rep_eindeutig".into(), Value::Bool(true)),
+            ("titel_key".into(), Value::str("hunt_TITLE")),
+            ("text_key".into(), Value::str("hunt_DESC_scmdb")),
+        ];
+        assert_eq!(extra("Hunt_Title"), Some(merged));
         // No scmdb contract of that text: the game data name the title, the description where they have one, and the
         // rank of the easiest variant (`contract` needs `Rank` at 0).
         // In the order of the catalog file: the ranks before the text keys.
@@ -3129,6 +3493,12 @@ mod tests {
             wanted,
             "the description it shows, not the one it names (that one has the notes of the named title)"
         );
+        // The named title says which titles the game shows in its place; a shown title says none.
+        let named = of("recovery_title");
+        let shown = named.extra.iter().find(|(k, _)| k == catalog_cache::SHOWN_TITLES).map(|(_, v)| v.clone());
+        let expected = ["BitZeros_RecoverItem_Generic_Title_001", "DeadSaints_RecoverItem_Generic_Title_001"];
+        assert_eq!(shown, Some(Value::Array(expected.iter().map(|k| Value::str(*k)).collect())));
+        assert!(!bitzeros.extra.iter().any(|(k, _)| k == catalog_cache::SHOWN_TITLES));
         assert_eq!(found.len(), 3);
         // The game data win over scmdb's entry of the shown title.
         let theirs = CatalogCache {
@@ -3360,6 +3730,75 @@ mod tests {
 
     /// The cross-check of the reputation names a title whose rows differ and one only scmdb has; a title only the
     /// game data have, and rows in another order, are no difference.
+    /// A new build without scmdb's file keeps the last known base payout of a title, which counts as "ca."; a fixed
+    /// payout of the game data and a title without a known value stay as they are.
+    #[test]
+    fn a_new_build_without_scmdb_keeps_the_last_base_payout() {
+        let table = |json: &str| jsonio::loads(json).unwrap().as_object().unwrap().clone();
+        let dir = std::env::temp_dir().join(format!("versekit-basiswert-{}", versekit_core::testdir::run_tag()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let root = dir.to_string_lossy().into_owned();
+        let host = versekit_core::paths::Host::new(
+            versekit_core::pypath::Flavor::native(),
+            &[(versekit_core::envvars::ENV_HOME, root.as_str())],
+            &root,
+        );
+        let paths = Paths::new(host);
+        let old = reputation::Table {
+            version: "1-live.1".into(),
+            terms: table(r#"{"computed_title": {"belohnung_ca": 34000}, "fixed_title": {"belohnung_ca": 100}}"#),
+            ..reputation::Table::default()
+        };
+        assert!(reputation::save(&paths, &old));
+        for build in ["1-live.2", "1-live.3"] {
+            let own = crate::contract_reputation::Contracts {
+                parties: Map::new(),
+                terms: table(r#"{"computed_title": {}, "fixed_title": {"belohnung": 9000}, "new_title": {}}"#),
+                regions: Map::new(),
+                tiers: Map::new(),
+            };
+            keep_reputation(&paths, Some(Ok(own)), None, build);
+            let kept = reputation::load(&paths);
+            assert_eq!(kept.version, build);
+            assert_eq!(
+                jsonio::dumps(&Value::Object(kept.terms), None, false),
+                r#"{"computed_title": {"belohnung_ca": 34000}, "fixed_title": {"belohnung": 9000}, "new_title": {}}"#
+            );
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A way without a reward gets the kept base value of its contract and keeps it in the catalog file; a fixed
+    /// reward stays, and a contract without a kept value stays without.
+    #[test]
+    fn a_way_without_a_reward_gets_the_kept_base_value() {
+        let keyed = |title: &str, reward: Option<i64>| {
+            let mut source = contract(title, "F", None, reward);
+            source.mission.key = Some(format!("@{title}_Title"));
+            source
+        };
+        let sources = vec![keyed("Computed", None), keyed("Fixed", Some(9000)), keyed("Unknown", None)];
+        let game = Catalog { blueprints: vec![blueprint("Alpha", sources, &[])], ..Catalog::default() };
+        let terms = jsonio::loads(r#"{"computed_title": {"belohnung_ca": 34000}, "fixed_title": {"belohnung_ca": 100}}"#)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .clone();
+        let mut list = from_game(&game, "1-live.2", None);
+        keep_base_rewards(&mut list, &game, &terms);
+        let read = catalog_cache::parse(&catalog_cache::to_value(&list));
+        for list in [&list, &read] {
+            let mut ways: Vec<_> =
+                list.blueprints[0].ways.iter().map(|w| (w.contract.as_str(), w.reward, w.reward_base)).collect();
+            ways.sort();
+            assert_eq!(
+                ways,
+                [("Computed", None, Some(34_000)), ("Fixed", Some(9000), None), ("Unknown", None, None)]
+            );
+        }
+    }
+
     #[test]
     fn the_cross_check_of_the_reputation_names_only_what_tells_a_fault() {
         let table = |json: &str| jsonio::loads(json).unwrap().as_object().unwrap().clone();

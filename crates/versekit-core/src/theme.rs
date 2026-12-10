@@ -151,6 +151,20 @@ pub const BRAND_GREEN: Color = Color::hex("#9ce430");
 
 /// Contrast text needs after WCAG 2.x (what [`Scheme::red_text`] reaches).
 const RED_TEXT_CONTRAST: f64 = 4.5;
+/// Contrast muted text reaches on every ground with "Kontrast verstärken" (WCAG 2.x, level AAA for text).
+pub const STRONG_TEXT_CONTRAST: f64 = 7.0;
+/// Contrast borders reach on every ground with "Kontrast verstärken" (WCAG for parts that are no text).
+pub const STRONG_LINE_CONTRAST: f64 = 3.0;
+
+/// `color` mixed towards white just far enough that it reaches `need` on each of `grounds`; white if nothing does.
+fn lifted(color: Color, grounds: &[Color], need: f64) -> Color {
+    let white = Color { r: 255, g: 255, b: 255 };
+    (0..=100)
+        .map(|step| color.mix(white, f64::from(step) / 100.0))
+        .find(|c| grounds.iter().all(|ground| c.contrast(*ground) >= need))
+        .unwrap_or(white)
+}
+
 /// How far the border of a search line goes from the field to the accent.
 const SEARCH_BORDER_SHARE: f64 = 0.75;
 /// How far the ground of a search line goes from the field to white.
@@ -315,6 +329,19 @@ impl Scheme {
         if self.upper_headings { text.to_uppercase() } else { text.to_string() }
     }
 
+    /// The scheme with stronger contrast ("Kontrast verstärken"): muted text reaches [`STRONG_TEXT_CONTRAST`], borders
+    /// of boxes and controls and the grip of the scroll bar [`STRONG_LINE_CONTRAST`] on every ground, each lightened
+    /// only as far as needed. Accent, good color and warnings stay as they are, so the brand green stays the one green.
+    pub fn strengthened(&self) -> Scheme {
+        let grounds = [self.bg, self.surface, self.bar, self.field, self.control()];
+        let mut s = self.clone();
+        s.sub = lifted(self.sub, &grounds, STRONG_TEXT_CONTRAST);
+        s.line = lifted(self.line, &grounds, STRONG_LINE_CONTRAST);
+        s.control_border = Some(lifted(self.control_border(), &grounds, STRONG_LINE_CONTRAST));
+        s.scroll_grip = lifted(self.scroll_grip, &[self.scroll_groove, self.bg], STRONG_LINE_CONTRAST);
+        s
+    }
+
     /// Color of an icon in a given state.
     pub fn icon(&self, tint: IconTint) -> Color {
         match tint {
@@ -336,6 +363,17 @@ pub enum IconTint {
 /// House color of the Profit Basetool, for buttons that lead there; the same
 /// in every scheme.
 pub const KRT_ORANGE: Color = Color::hex("#e77e23");
+
+/// The colors of the value classes of the mining signatures (legendary, epic, rare, uncommon, common, asteroid), the
+/// same in every scheme: apart in lightness and hue also for the colour blind, and the class stands as a word too.
+pub const VALUE_CLASS_COLORS: [Color; 6] = [
+    Color::hex("#e69f00"),
+    Color::hex("#cc79a7"),
+    Color::hex("#56b4e9"),
+    BRAND_GREEN,
+    Color::hex("#9aa1ab"),
+    Color::hex("#d55e00"),
+];
 
 /// Setting that stores the scheme.
 pub const SETTING: &str = "farbschema";
@@ -534,19 +572,82 @@ thread_local! {
     static THREAD_SCHEME: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The scheme in use. Decided once from the settings.
+/// The scheme in use, strengthened while "Kontrast verstärken" is on. Decided once from the settings.
 pub fn current() -> &'static Scheme {
-    if let Some(scheme) = THREAD_SCHEME.with(std::cell::Cell::get).checked_sub(1).and_then(|i| SCHEMES.get(i)) {
-        return scheme;
+    let index = current_index();
+    if high_contrast() { &STRENGTHENED[index] } else { &SCHEMES[index] }
+}
+
+/// Where the scheme in use stands in `SCHEMES`.
+fn current_index() -> usize {
+    if let Some(index) = THREAD_SCHEME.with(std::cell::Cell::get).checked_sub(1).filter(|i| *i < SCHEMES.len()) {
+        return index;
     }
     match CURRENT.load(Ordering::Relaxed) {
         0 => {
             let scheme = choice_of(&crate::paths::global().settings());
             set_current(scheme.id);
-            scheme
+            SCHEMES.iter().position(|s| s.id == scheme.id).unwrap_or(0)
         }
-        n => SCHEMES.get(n - 1).unwrap_or_else(default_scheme),
+        n if n <= SCHEMES.len() => n - 1,
+        _ => 0,
     }
+}
+
+/// All schemes strengthened ([`Scheme::strengthened`]), in the order of `SCHEMES`.
+static STRENGTHENED: std::sync::LazyLock<Vec<Scheme>> =
+    std::sync::LazyLock::new(|| SCHEMES.iter().map(Scheme::strengthened).collect());
+
+/// Setting that stores whether "Kontrast verstärken" is on.
+pub const CONTRAST_SETTING: &str = "kontrast_verstaerken";
+
+/// 0 = not decided yet, 1 = off, 2 = on.
+static CONTRAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+thread_local! {
+    /// "Kontrast verstärken" only for this thread (0 = none, 1 = off, 2 = on), like [`THREAD_SCHEME`].
+    static THREAD_CONTRAST: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether "Kontrast verstärken" is stored as on in `settings`.
+pub fn contrast_of(settings: &Map) -> bool {
+    settings.iter().any(|(k, v)| k == CONTRAST_SETTING && *v == Value::Bool(true))
+}
+
+/// Whether "Kontrast verstärken" is on. Decided once from the settings.
+pub fn high_contrast() -> bool {
+    match THREAD_CONTRAST.with(std::cell::Cell::get) {
+        1 => return false,
+        2 => return true,
+        // A thread with a scheme of its own draws as that scheme is, unless it switched the contrast itself.
+        _ if THREAD_SCHEME.with(std::cell::Cell::get) != 0 => return false,
+        _ => {}
+    }
+    match CONTRAST.load(Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => {
+            let on = contrast_of(&crate::paths::global().settings());
+            CONTRAST.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+            on
+        }
+    }
+}
+
+/// Switches "Kontrast verstärken" for this run, at once. A thread with a scheme or a contrast of its own (a check,
+/// never the program) switches only its own.
+pub fn set_high_contrast(on: bool) {
+    let own = THREAD_CONTRAST.with(std::cell::Cell::get) != 0 || THREAD_SCHEME.with(std::cell::Cell::get) != 0;
+    if own {
+        set_thread_high_contrast(on);
+    } else {
+        CONTRAST.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+    }
+}
+
+/// Switches "Kontrast verstärken" for this thread only.
+pub fn set_thread_high_contrast(on: bool) {
+    THREAD_CONTRAST.with(|c| c.set(if on { 2 } else { 1 }));
 }
 
 /// Switches the scheme for this run, at once. Returns `false` for an unknown
@@ -604,6 +705,51 @@ mod tests {
         .join()
         .expect("thread");
         assert_eq!(current().id, own, "this thread keeps its own scheme");
+    }
+
+    /// "Kontrast verstärken": in every scheme muted text reads at 7:1 and borders stand at 3:1 on every ground, the
+    /// accent, the good color and the warnings stay; the brand green of the original stays its one green.
+    #[test]
+    fn stronger_contrast_sets_text_and_borders_apart() {
+        for plain in schemes() {
+            let s = plain.strengthened();
+            let grounds = [s.bg, s.surface, s.bar, s.field, s.control()];
+            for ground in grounds {
+                let text = s.sub.contrast(ground);
+                assert!(text >= STRONG_TEXT_CONTRAST, "{}: sub {} at {text:.2}:1 on {}", s.id, s.sub.to_hex(), ground.to_hex());
+                for (name, edge) in [("line", s.line), ("control_border", s.control_border())] {
+                    let c = edge.contrast(ground);
+                    assert!(c >= STRONG_LINE_CONTRAST, "{}: {name} {} at {c:.2}:1 on {}", s.id, edge.to_hex(), ground.to_hex());
+                }
+            }
+            assert!(s.scroll_grip.contrast(s.scroll_groove) >= STRONG_LINE_CONTRAST, "{}", s.id);
+            assert!(s.sub.contrast(s.surface) >= plain.sub.contrast(plain.surface), "{}: never weaker", s.id);
+            assert_eq!((s.id, s.accent, s.good, s.warnings(), s.fg), (plain.id, plain.accent, plain.good, plain.warnings(), plain.fg));
+        }
+        let original = by_id("original").expect("original").strengthened();
+        assert_eq!((original.accent, original.good), (BRAND_GREEN, BRAND_GREEN));
+    }
+
+    #[test]
+    fn stronger_contrast_is_switched_per_thread() {
+        assert!(set_thread_current("original"));
+        set_thread_high_contrast(false);
+        let plain = current().clone();
+        set_high_contrast(true);
+        assert!(high_contrast());
+        assert_eq!(current(), &plain.strengthened(), "the strengthened original");
+        assert_eq!(current().id, "original");
+        std::thread::spawn(|| {
+            assert!(set_thread_current("original"));
+            assert!(!high_contrast(), "another thread with a scheme of its own draws it plain");
+        })
+        .join()
+        .expect("thread");
+        set_high_contrast(false);
+        assert_eq!(current(), &plain);
+        let with = |v: Value| vec![(CONTRAST_SETTING.to_string(), v)];
+        assert!(contrast_of(&with(Value::Bool(true))));
+        assert!(!contrast_of(&with(Value::Bool(false))) && !contrast_of(&Vec::new()) && !contrast_of(&with(Value::int(1))));
     }
 
     #[test]

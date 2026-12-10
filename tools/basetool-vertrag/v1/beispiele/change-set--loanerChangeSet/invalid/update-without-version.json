@@ -1,0 +1,9 @@
+{
+  "ops": [
+    {
+      "op": "update",
+      "loanerId": "l-1",
+      "fitted": true
+    }
+  ]
+}

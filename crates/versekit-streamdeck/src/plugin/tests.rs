@@ -263,7 +263,7 @@ fn without_verse_kit_the_game_actions_press_the_kept_keys_and_show_their_german_
     assert_eq!(plugin.look(&plugin.keys["O"].clone()).badge.expect("badge").word, "Kein VerseKit");
     // A plugin started anew without VerseKit has the kept keys and their language.
     let mut again = Plugin::new("PLUGIN", Vec::new());
-    again.table = crate::table::Table::load(Some(&file));
+    again.table = crate::table::Table::load(Some(&file), None);
     again.local = Some(keys.clone());
     again.poll(&mut verse);
     again.on_event(&appear("G", Action::GameAction, json!({"aktion": "v_toggle_guns_mode"})), &mut verse);
@@ -673,7 +673,7 @@ fn the_switch_to_show_the_keys_is_kept_and_holds_without_verse_kit_also_after_a_
     assert!(badge(&plugin).is_some_and(|k| k.contains("4")), "without VerseKit: {:?}", badge(&plugin));
     // The plugin starts anew while VerseKit is away: the line stays as the switch was last.
     let mut again = Plugin::new("PLUGIN", Vec::new());
-    again.table = crate::table::Table::load(Some(&file));
+    again.table = crate::table::Table::load(Some(&file), None);
     again.table_file = Some(file.clone());
     again.local = Some(keys);
     again.poll(&mut verse);
@@ -683,7 +683,7 @@ fn the_switch_to_show_the_keys_is_kept_and_holds_without_verse_kit_also_after_a_
     verse.away = false;
     verse.set(streamdeck::FIELD_KEYS_SHOWN, json!(false));
     again.poll(&mut verse);
-    assert!(!crate::table::Table::load(Some(&file)).keys_shown, "off is kept");
+    assert!(!crate::table::Table::load(Some(&file), None).keys_shown, "off is kept");
     let _ = std::fs::remove_dir_all(folder);
 }
 
@@ -740,6 +740,58 @@ fn a_game_action_is_blocked_while_verse_kit_runs_as_admin_and_the_key_says_why()
     let out = plugin.on_event(&json!({"event": "keyDown", "context": "K1"}), &mut verse);
     assert_eq!(events(&out, "showAlert").len(), 1);
     assert!(without(&verse.commands).is_empty(), "the rights block it: no page of the keys");
+}
+
+#[test]
+fn the_inspector_of_a_game_key_tells_the_way_out_where_the_rights_block_the_keys() {
+    for (lang, blocked, word) in [
+        ("de", "spiel_admin", "ohne „Als Administrator ausführen“"),
+        ("de", "admin", "Starte VerseKit ohne"),
+        ("en", "spiel_admin", "without \"Run as administrator\""),
+        ("en", "admin", "start VerseKit without"),
+    ] {
+        let (mut plugin, mut verse) = ready();
+        verse.set("sprache", json!(lang));
+        plugin.poll(&mut verse);
+        plugin.on_event(&appear("K1", Action::GameAction, json!({"aktion": "v_lights"})), &mut verse);
+        plugin.on_event(&appear("O1", Action::Overlay, json!({})), &mut verse);
+        let hint = |plugin: &mut Plugin, verse: &mut FakeVerse, context: &str| -> String {
+            let out = plugin.on_event(&json!({"event": "propertyInspectorDidAppear", "context": context}), verse);
+            events(&out, "sendToPropertyInspector")[0]["payload"]["rechte"].as_str().unwrap_or("?").to_string()
+        };
+        assert_eq!(hint(&mut plugin, &mut verse, "K1"), "", "{lang} {blocked}: nothing blocks yet");
+        verse.set("spielaktion", json!({"gesperrt": blocked}));
+        plugin.poll(&mut verse);
+        let said = hint(&mut plugin, &mut verse, "K1");
+        assert!(said.contains(word), "{lang} {blocked}: {said}");
+        assert_eq!(hint(&mut plugin, &mut verse, "O1"), "", "{lang} {blocked}: a key that needs no game key says nothing");
+    }
+}
+
+#[test]
+fn a_long_name_of_the_game_gives_way_to_the_short_name_of_the_profiles_in_both_languages() {
+    for (lang, long, short) in [
+        ("de", "Anzahl scharfer Raketen erhöhen", "Raketen +"),
+        ("de", "Anzahl scharfer Raketen", "Raketen +"),
+        ("en", "Increase the number of armed missiles", "Missiles +"),
+    ] {
+        let (mut plugin, mut verse) = ready();
+        verse.set("sprache", json!(lang));
+        verse.bindings = json!({"aktionen": [
+            {"id": "v_weapon_increase_max_missiles", "art": "tastatur", "taste": "F", "name": long, "gruppe": "Waffen"},
+            {"id": "v_lights", "art": "tastatur", "taste": "F", "name": "Licht", "gruppe": "Schiff"},
+            {"id": "v_nothing_short", "art": "tastatur", "taste": "F", "name": long, "gruppe": "Schiff"}
+        ]});
+        verse.set("belegung_stand", json!("b"));
+        plugin.poll(&mut verse);
+        for (context, action) in [("K1", "v_weapon_increase_max_missiles"), ("K2", "v_lights"), ("K3", "v_nothing_short")] {
+            plugin.on_event(&appear(context, Action::GameAction, json!({"aktion": action})), &mut verse);
+        }
+        let label = |context: &str| plugin.look(&plugin.keys[context].clone()).label;
+        assert_eq!(label("K1"), short, "{lang}: the long name does not stand large, the short one does");
+        assert_eq!(label("K2"), "Licht", "{lang}: a name that fits stays");
+        assert_eq!(label("K3"), long, "{lang}: no short name: the key picture shrinks it");
+    }
 }
 
 #[test]

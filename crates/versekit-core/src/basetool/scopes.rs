@@ -53,6 +53,17 @@ pub const SCOPES_BANK: &[&str] = &["exchange.bank.read"];
 pub const SCOPES_BANK_REQUEST: &[&str] = &["exchange.bank.request"];
 pub const SCOPES_BANK_QUEUE: &[&str] = &["exchange.bank.queue"];
 
+/// The job orders, only to be read. Not one of [`AREAS`]: nothing of them runs with the sync. The Basetool released
+/// the read (live since 2026-11-26); the writes are not built and not offered. On from the start, see [`default_on`].
+pub const SCOPES_JOBORDERS: &[&str] = &["exchange.joborders.read"];
+pub const SETTING_JOBORDERS: &str = "basetool_auftraege";
+
+/// What a switch holds while the member has never touched it: off for everything, except the two read functions the
+/// Basetool released (job orders, loaners). A member who switched one off keeps it off.
+pub fn default_on(setting: &str) -> bool {
+    setting == SETTING_JOBORDERS || setting == crate::basetool::loaners::SETTING_LOANERS
+}
+
 /// Switches in the settings.
 pub const SETTING_BLUEPRINTS: &str = "basetool_bauplaene";
 pub const SETTING_STOCK: &str = "basetool_lager";
@@ -97,7 +108,7 @@ pub trait Switches {
 
 impl Switches for crate::paths::Paths {
     fn on(&self, setting: &str) -> bool {
-        self.setting_bool(setting, false)
+        self.setting_bool(setting, default_on(setting))
     }
 }
 
@@ -161,6 +172,9 @@ pub fn wanted_scopes(switches: &dyn Switches) -> Vec<String> {
     }
     for scopes in optional_scopes(switches) {
         add(&mut out, scopes);
+    }
+    if switches.on(SETTING_JOBORDERS) {
+        add(&mut out, SCOPES_JOBORDERS);
     }
     out
 }

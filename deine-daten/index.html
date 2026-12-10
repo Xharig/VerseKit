@@ -28,7 +28,7 @@
 <link rel="preload" href="../assets/schrift/xharig-sans-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../assets/schrift/xharig-sans-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../assets/basis.css?v=2">
-<link rel="stylesheet" href="../assets/seite.css?v=13">
+<link rel="stylesheet" href="../assets/seite.css?v=14">
 </head>
 <body>
 
@@ -134,13 +134,12 @@
     <dl class="weg-zeilen">
       <div class="zeile">
         <dt data-de="Liest" data-en="Reads">Liest</dt>
-        <dd data-de="Die lokale Telemetrie, die Star Citizen auf deinem Rechner anbietet, zum Beispiel Kontostand, Gesundheit, Hunger, Durst und Tempo. VerseKit holt sie nur von 127.0.0.1, also vom eigenen PC, und nur solange „Spieltelemetrie lesen“ an ist (Spiel › Spiel). VerseKit liest nur und schreibt nichts ins Spiel."
-            data-en="The local telemetry that Star Citizen offers on your computer, for example balance, health, hunger, thirst and speed. VerseKit fetches it from 127.0.0.1 only, that is from your own PC, and only while “Spieltelemetrie lesen” (read game telemetry) is on (Game › Game). VerseKit only reads and writes nothing into the game.">Die lokale Telemetrie, die Star Citizen auf deinem Rechner anbietet, zum Beispiel Kontostand, Gesundheit, Hunger, Durst und Tempo. VerseKit holt sie nur von 127.0.0.1, also vom eigenen PC, und nur solange „Spieltelemetrie lesen“ an ist (Spiel › Spiel). VerseKit liest nur und schreibt nichts ins Spiel.</dd>
+        <dd data-de="Die lokale Telemetrie, die Star Citizen auf deinem Rechner anbietet, zum Beispiel Kontostand, Gesundheit, Hunger, Durst und Tempo. VerseKit holt sie nur von 127.0.0.1, also vom eigenen PC, und nur solange „Spieltelemetrie lesen“ an ist (Einstellungen › Spiel &amp; Daten). VerseKit liest nur und schreibt nichts ins Spiel."
+            data-en="The local telemetry that Star Citizen offers on your computer, for example balance, health, hunger, thirst and speed. VerseKit fetches it from 127.0.0.1 only, that is from your own PC, and only while “Spieltelemetrie lesen” (read game telemetry) is on (Settings › Game &amp; data). VerseKit only reads and writes nothing into the game.">Die lokale Telemetrie, die Star Citizen auf deinem Rechner anbietet, zum Beispiel Kontostand, Gesundheit, Hunger, Durst und Tempo. VerseKit holt sie nur von 127.0.0.1, also vom eigenen PC, und nur solange „Spieltelemetrie lesen“ an ist (Einstellungen › Spiel &amp; Daten). VerseKit liest nur und schreibt nichts ins Spiel.</dd>
       </div>
       <div class="zeile">
         <dt data-de="Schalter" data-en="Switch">Schalter</dt>
-        <dd data-de="Auf LIVE gibt es die Telemetrie ab 4.10.2 nur, wenn eine Benutzer-Umgebungsvariable (GRPC_CLIENT_SERVER_ENABLED) gesetzt ist. Das tut der Schalter in VerseKit; danach den RSI Launcher neu starten. Schaltest du die Telemetrie aus, nimmt VerseKit die Variable wieder weg."
-            data-en="On LIVE the telemetry exists from 4.10.2 only when a user environment variable (GRPC_CLIENT_SERVER_ENABLED) is set. The switch in VerseKit does that; then restart the RSI Launcher. If you turn the telemetry off, VerseKit removes the variable again.">Auf LIVE gibt es die Telemetrie ab 4.10.2 nur, wenn eine Benutzer-Umgebungsvariable (GRPC_CLIENT_SERVER_ENABLED) gesetzt ist. Das tut der Schalter in VerseKit; danach den RSI Launcher neu starten. Schaltest du die Telemetrie aus, nimmt VerseKit die Variable wieder weg.</dd>
+        <dd><span data-de="Auf LIVE gibt es die Telemetrie ab 4.10.2 nur, wenn eine Benutzer-Umgebungsvariable (GRPC_CLIENT_SERVER_ENABLED) gesetzt ist. Unter Windows tut das der Schalter in VerseKit; danach den RSI Launcher neu starten. Schaltest du die Telemetrie aus, nimmt VerseKit die Variable wieder weg." data-en="On LIVE the telemetry exists from 4.10.2 only when a user environment variable (GRPC_CLIENT_SERVER_ENABLED) is set. On Windows the switch in VerseKit does that; then restart the RSI Launcher. If you turn the telemetry off, VerseKit removes the variable again.">Auf LIVE gibt es die Telemetrie ab 4.10.2 nur, wenn eine Benutzer-Umgebungsvariable (GRPC_CLIENT_SERVER_ENABLED) gesetzt ist. Unter Windows tut das der Schalter in VerseKit; danach den RSI Launcher neu starten. Schaltest du die Telemetrie aus, nimmt VerseKit die Variable wieder weg.</span> <span data-de="Unter Linux setzt du die Variable selbst, siehe" data-en="On Linux you set the variable yourself, see">Unter Linux setzt du die Variable selbst, siehe</span> <a href="../fragen/#linux" data-de="„Linux: Fehlerbehebung“" data-en="“Linux troubleshooting”">„Linux: Fehlerbehebung“</a>.</dd>
       </div>
       <div class="zeile">
         <dt data-de="Speichert" data-en="Keeps">Speichert</dt>
@@ -333,8 +332,8 @@
           data-en="which pages you opened and how often, by which way (sidebar, jump, overlay, program start, menu filter), after how many clicks, and which page you left again after a few seconds and where to">welche Seiten du geöffnet hast und wie oft, auf welchem Weg (Seitenleiste, Sprung, Overlay, Programmstart, Menüfilter), nach wie vielen Klicks, und welche Seite du nach wenigen Sekunden wieder verlassen hast und wohin</li>
       <li data-de="wie oft du in Mein Lager von Hand, aus einer Raffinerie-Ausbeute oder mit dem Raffinerie-Scanner eingetragen hast, die Galerie „Was ist neu“ geöffnet und daraus eine Seite geöffnet hast, und den Menüfilter benutzt hast und er nichts fand"
           data-en="how often you added entries in My Inventory by hand, from a refinery yield or with the refinery scanner, opened the “What's new” gallery and a page from it, and used the menu filter and it found nothing">wie oft du in Mein Lager von Hand, aus einer Raffinerie-Ausbeute oder mit dem Raffinerie-Scanner eingetragen hast, die Galerie „Was ist neu“ geöffnet und daraus eine Seite geöffnet hast, und den Menüfilter benutzt hast und er nichts fand</li>
-      <li data-de="das Alter der Installation in ganzen Tagen, höchstens 31, nie das Datum"
-          data-en="the age of the installation in whole days, at most 31, never the date">das Alter der Installation in ganzen Tagen, höchstens 31, nie das Datum</li>
+      <li data-de="das Alter der Installation in ganzen Tagen, höchstens 60, nie das Datum"
+          data-en="the age of the installation in whole days, at most 60, never the date">das Alter der Installation in ganzen Tagen, höchstens 60, nie das Datum</li>
     </ul>
     <dl class="weg-zeilen">
       <div class="zeile">
@@ -695,7 +694,7 @@
   </div>
 </footer>
 
-<script src="../assets/seite.js?v=17"></script>
+<script src="../assets/seite.js?v=18"></script>
 <script src="../assets/besuch.js?v=1"></script>
 
 </body>

@@ -647,15 +647,149 @@ fn the_writing_of_a_count_box_is_drawn_dark_on_white() {
     assert_eq!(strip_count("41"), None);
 }
 
+/// A card whose name holds a number (`M6A Cannon`) not read sure lists every sibling that differs only in that
+/// number, nearest to the line read first, a digit the recognition mistakes (6 for 8 or 3) counting less.
+#[test]
+fn a_name_with_a_number_lists_its_siblings_nearest_first() {
+    let mut set = Names::new();
+    for name in [
+        "M3A Cannon",
+        "M4A Cannon",
+        "M5A Cannon",
+        "M6A Cannon",
+        "M7A Cannon",
+        "M8A Cannon",
+        "M5A Defense Cannon",
+        "Titanium",
+    ] {
+        set.add(Entry { name: name.into(), ..Entry::default() });
+    }
+    let asked = |certainty, name: Option<&str>, candidates: &[&str]| CardOutcome {
+        certainty,
+        name: name.map(str::to_string),
+        candidates: candidates.iter().map(|c| c.to_string()).collect(),
+        lines: vec!["M6A Cannon (Bal)".into(), "Capacity 3".into()],
+        ..CardOutcome::nothing()
+    };
+    // The recognition gave 8 and 3: the siblings come in, the one written on the card first, then the mistakable
+    // ones, then the rest; a name of another shape (`M5A Defense Cannon`) stays out.
+    let mut question = asked(Certainty::Unclear, None, &["M8A Cannon", "M3A Cannon"]);
+    widen_candidates(&mut question, &set);
+    assert_eq!(
+        question.candidates,
+        ["M6A Cannon", "M8A Cannon", "M3A Cannon", "M5A Cannon", "M4A Cannon", "M7A Cannon"],
+        "{:?}",
+        question.candidates
+    );
+    // A name given (a likely hit) stays a candidate and its siblings follow.
+    let mut likely = asked(Certainty::Likely, Some("M8A Cannon"), &["M8A Cannon"]);
+    widen_candidates(&mut likely, &set);
+    assert!(likely.candidates.contains(&"M6A Cannon".to_string()) && likely.candidates.contains(&"M8A Cannon".to_string()));
+    // Read sure, nothing read, or no number in the name: nothing changes.
+    for (certainty, name, listed) in [
+        (Certainty::Sure, Some("M8A Cannon"), vec!["M8A Cannon"]),
+        (Certainty::None, None, vec![]),
+        (Certainty::Unclear, None, vec!["Titanium", "Agricium"]),
+    ] {
+        let mut same = asked(certainty, name, &listed);
+        let before = same.clone();
+        widen_candidates(&mut same, &set);
+        assert_eq!(same, before, "{certainty:?}");
+    }
+}
+
+/// A roman numeral is a number too: `Deadbolt III Cannon` read as `Deadbolt I Cannon` lists every numeral of the
+/// name, the nearest first; the ammunition line of a card is no count of pieces.
+#[test]
+fn a_roman_numeral_lists_its_siblings_and_the_ammunition_is_no_count() {
+    let mut set = Names::new();
+    for name in [
+        "Deadbolt I Cannon",
+        "Deadbolt II Cannon",
+        "Deadbolt III Cannon",
+        "Deadbolt IV Cannon",
+        "Deadbolt V Cannon",
+        "Deadbolt Cannon Mount",
+        "Titanium",
+    ] {
+        set.add(Entry { name: name.into(), ..Entry::default() });
+    }
+    let mut question = CardOutcome {
+        certainty: Certainty::Unclear,
+        candidates: vec!["Deadbolt I Cannon".into(), "Deadbolt V Cannon".into()],
+        lines: vec!["Deadbolt I Cannon".into(), "Munitionsanzahl: 387/0".into()],
+        ..CardOutcome::nothing()
+    };
+    widen_candidates(&mut question, &set);
+    assert_eq!(
+        question.candidates,
+        ["Deadbolt I Cannon", "Deadbolt II Cannon", "Deadbolt III Cannon", "Deadbolt V Cannon", "Deadbolt IV Cannon"],
+        "{:?}",
+        question.candidates
+    );
+    // The line of ammunition (`387/0`) gives no count in any of the ways a count is read.
+    assert!(is_ammo_line("Munitionsanzahl: 387/0"));
+    for text in ["387/0", "Munitionsanzahl: 387/0", "387 / 0", "387/0 x"] {
+        assert_eq!(count_of(text), None, "{text}");
+        assert_eq!(strip_count(text), None, "{text}");
+        assert_eq!(stack_strip_count(text), None, "{text}");
+    }
+    let card = |text: &str| Word::new(text, 100.0, 100.0, 120.0, 16.0);
+    assert_eq!(count_at(&[card("387/0"), card("Munitionsanzahl:")], (90.0, 130.0), 1440.0), None);
+}
+
+/// The same card on a screen of 5120 by 1440 (32:9) with the pointer far right: found and read as on 3600 wide.
+#[test]
+fn a_card_on_a_super_ultrawide_screen_is_read_as_on_a_wide_one() {
+    let (dx, dy) = (691.0, 161.0);
+    let card: Area = (CARD.0 + 691, CARD.1 + 161, CARD.2, CARD.3);
+    let mut picture = ground(5120, 1440);
+    outline(&mut picture, card, 2, BORDER);
+    let mut ocr = Fake {
+        card: vec![
+            word("Sovereign", 2760.0 + dx, 696.0 + dy),
+            word("IP-10", 2860.0 + dx, 696.0 + dy),
+            word("(Mil/1/B)", 2920.0 + dx, 696.0 + dy),
+            word("Auf", 2770.0 + dx, 725.0 + dy),
+            word("dich", 2810.0 + dx, 725.0 + dy),
+            word("registriert", 2860.0 + dx, 725.0 + dy),
+        ],
+        count: vec![word("x1", 2810.0 + dx, 540.0 + dy), word("x2", 3060.0 + dx, 540.0 + dy)],
+        jobs: Vec::new(),
+    };
+    let texts = GameTexts::parse("item_NameSovereign_IP10=Sovereign IP-10\n");
+    let outcome = read_card(&picture, (3431, 837), &mut ocr, &names(), Some(&texts)).expect("read");
+    assert!(outcome.miss.is_none(), "{:?}", outcome.miss.map(|m| m.why));
+    assert_eq!(outcome.name.as_deref(), Some("Sovereign IP-10"));
+    assert!(outcome.frame.is_some_and(|f| close(f, card)));
+}
+
 #[test]
 fn without_a_card_nothing_is_read() {
     let picture = ground(3600, 1440);
     let mut ocr = Fake { card: vec![word("Titanium", 10.0, 10.0)], count: Vec::new(), jobs: Vec::new() };
     let outcome = read_card(&picture, (2740, 676), &mut ocr, &names(), None).expect("read");
-    assert_eq!(outcome, CardOutcome::nothing());
+    // The miss says why and keeps the part of the screen the search looked at, as a picture of limited width.
+    let miss = outcome.miss.clone().expect("a miss");
+    assert_eq!(miss.why, "keine_karte");
+    assert!(miss.picture.expect("the picture of the search").starts_with(b"\x89PNG"));
+    assert_eq!(CardOutcome { miss: None, ..outcome }, CardOutcome::nothing());
     // Without a frame only the part around the pointer is read, for the writing of a card, at every enlargement.
     assert_eq!(ocr.jobs.len(), WRITING_SCALES.len());
     assert!(ocr.jobs.iter().all(|job| job.area == search_area((2740, 676), (3600, 1440))));
+}
+
+/// A frame whose writing gives no name is a miss too: it says so and keeps the picture of the search.
+#[test]
+fn a_frame_without_a_known_name_is_a_miss_with_its_picture() {
+    let mut picture = ground(3600, 1440);
+    outline(&mut picture, CARD, 2, BORDER);
+    let mut ocr = Fake { card: vec![word("Qqqqq", 10.0, 10.0)], count: Vec::new(), jobs: Vec::new() };
+    let outcome = read_card(&picture, (2740, 676), &mut ocr, &names(), None).expect("read");
+    assert_eq!(outcome.certainty, Certainty::None);
+    let miss = outcome.miss.expect("a miss");
+    assert_eq!(miss.why, "name_nicht_erkannt");
+    assert!(miss.picture.expect("the picture of the search").starts_with(b"\x89PNG"));
 }
 
 // ------------------------------------------------------------ The faint card of the inventory terminal

@@ -56,7 +56,8 @@ pub const FILE: &str = "seitennutzung.json";
 /// The UTC day the installation was first seen, `YYYY-MM-DD`; only the days since go out, never this day.
 pub const INSTALLED_SETTING: &str = "installiert_am";
 /// The most days the report names: older installations send this (the receiver takes 0 to this).
-pub const MAX_AGE: i64 = 31;
+/// Versions before 5.10.0 stopped at 31; the higher bound lets days 30 to 59 arrive exactly.
+pub const MAX_AGE: i64 = 60;
 /// How often the background looks whether a report is due (`CHECK_EVERY`).
 pub const CHECK_EVERY: Duration = Duration::from_secs(3600);
 /// The next try after a failed one (`RETRY_AFTER`).
@@ -142,7 +143,7 @@ fn known_action(key: &str) -> bool {
 /// by the view it shows: `bergung` for a wreck, `zerlegen` for the calculation of a part.
 /// `statistik_auswertung` stays in the list: the receiver knows it, and the counts under it are added to
 /// `statistik` by [`ALIASES`].
-pub const PAGES: [&str; 71] = [
+pub const PAGES: [&str; 72] = [
     "uebersicht",
     "liste",
     "fortschritt",
@@ -215,6 +216,7 @@ pub const PAGES: [&str; 71] = [
     "bank",
     "statistik_flugbuch",
     "streamdeck",
+    "wikelo",
 ];
 
 /// A page that is left within these seconds is a miss (`MISS_SECONDS`).
@@ -317,7 +319,6 @@ pub struct Facts {
     pub overlay: String,
     pub autostart: bool,
     pub update: bool,
-    pub view: String,
     pub tiles_off: Vec<String>,
     /// Whole days since the installation, at most [`MAX_AGE`].
     pub age: Option<i64>,
@@ -468,14 +469,14 @@ pub fn facts(paths: &Paths, ui: &str) -> Facts {
         overlay,
         autostart: autostart_on(&paths.host),
         update: paths.setting_bool("update_pruefen", true) && paths.setting_bool("update_automatisch", true),
-        view: if paths.setting("ansicht").as_deref() == Some("karten") { "karten" } else { "reiter" }.into(),
         tiles_off,
         age: Some(age(paths, std::time::SystemTime::now())),
     }
 }
 
-/// Exactly what goes out, in the order of 4.12 (`usage_ping.payload`), with the age of the installation in whole
-/// days after the tiles and never the day itself.
+/// Exactly what goes out, in the order of 4.12 (`usage_ping.payload`) without the view of the main window (`view`,
+/// gone with the cards and tabs), with the age of the installation in whole days after the tiles and never the day
+/// itself.
 pub fn payload(version: &str, facts: &Facts, counts: &Map) -> Map {
     let strings = |items: &[String]| Value::Array(items.iter().map(Value::str).collect());
     let mut out: Map = vec![
@@ -488,7 +489,6 @@ pub fn payload(version: &str, facts: &Facts, counts: &Map) -> Map {
         ("overlay".into(), Value::str(&facts.overlay)),
         ("autostart".into(), Value::Bool(facts.autostart)),
         ("update".into(), Value::Bool(facts.update)),
-        ("view".into(), Value::str(&facts.view)),
         ("tiles_off".into(), strings(&facts.tiles_off)),
     ];
     if let Some(days) = facts.age {

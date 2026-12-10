@@ -88,7 +88,7 @@ pub const ONE_AREA_SETTING: &str = "uebersicht_ein_bereich";
 
 /// The pages that can be pinned: (page name of 4.12, text key of its name in
 /// v5) (`cards.PAGES`).
-pub const PAGES: [(&str, &str); 46] = [
+pub const PAGES: [(&str, &str); 50] = [
     ("liste", "hf_liste"),
     ("fortschritt", "hf_fortschritt"),
     ("auftragslog", "hf_auftragslog"),
@@ -98,7 +98,9 @@ pub const PAGES: [(&str, &str); 46] = [
     ("contested", "hf_contested"),
     ("herstellung", "hf_herstellung"),
     ("farmliste", "hf_farmliste"),
+    ("herstellverlauf", "hf_herstellverlauf"),
     ("bedarf", "hf_bedarf"),
+    ("wikelo", "hf_wikelo"),
     ("staffellager", "hf_staffellager"),
     ("meinlager", "hf_meinlager"),
     ("bergbau", "hf_bergbau"),
@@ -110,6 +112,7 @@ pub const PAGES: [(&str, &str); 46] = [
     ("routen", "hf_routen"),
     ("finanzen", "hf_finanzen"),
     ("bank", "hf_bank"),
+    ("auftraege_bt", "hf_auftraege_bt"),
     ("statistik","hf_st_uebersicht"),
     ("statistik_schiffe", "hf_st_schiffe"),
     ("statistik_auftraege", "hf_st_auftraege"),
@@ -127,6 +130,7 @@ pub const PAGES: [(&str, &str); 46] = [
     ("grafik", "hf_grafik"),
     ("blickwinkel", "hf_blickwinkel"),
     ("joysticks", "hf_joysticks"),
+    ("tastaturkarte", "hf_tastaturkarte"),
     ("achsen", "hf_achsen"),
     ("patchaenderungen", "hf_patchaenderungen"),
     ("serverstatus", "hf_serverstatus"),

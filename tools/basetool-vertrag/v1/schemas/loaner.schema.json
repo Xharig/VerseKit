@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ingest.profit-base.online/exchange/v1/schemas/loaner.schema.json",
+  "title": "Loaner",
+  "description": "A loaner the member holds because one of their own ships of a concept type grants it. The Basetool keeps it: it is never a ship of the ship feed and carries no name, insurance, origin or purchase data.",
+  "type": "object",
+  "properties": {
+    "loanerId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Opaque identifier of the held loaner, issued by the Basetool. A loaner that ends and is granted again gets a new id. Clients store and echo it, never parse it."
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "shipType": {
+      "$ref": "item-ref.schema.json",
+      "description": "The loaner's type, always a flight-ready game type."
+    },
+    "grantedBy": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "item-ref.schema.json"
+      },
+      "description": "The distinct types of the member's own ships that grant this loaner, sorted by name; never a ship id or a ship's name. The loaner is in the feed again whenever this list changes."
+    },
+    "location": {
+      "$ref": "location-ref.schema.json"
+    },
+    "fitted": {
+      "type": "boolean"
+    },
+    "orgUnit": {
+      "$ref": "org-unit.schema.json",
+      "description": "The org unit the loaner belongs to; absent when it belongs to none."
+    },
+    "orgUnitVersion": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The counter of the loaner's org unit, separate from version: a change of the unit moves it, an edit of the other fields does not."
+    },
+    "hidden": {
+      "type": "boolean",
+      "description": "Whether the member or an administrator hid the loaner. A hidden loaner stays in the feed; hiding and showing bring it into the feed again."
+    }
+  },
+  "required": [
+    "loanerId",
+    "version",
+    "shipType",
+    "grantedBy",
+    "fitted",
+    "orgUnitVersion",
+    "hidden"
+  ]
+}

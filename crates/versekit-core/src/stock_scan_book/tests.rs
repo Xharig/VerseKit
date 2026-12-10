@@ -179,6 +179,57 @@ impl UnitStock for Pool {
     }
 }
 
+/// A stock of a unit that refuses every booking with the given reasons.
+struct Refusing(Vec<String>);
+
+impl UnitStock for Refusing {
+    fn set(&self, _: &ScannedItem, _: &str, _: Option<f64>, _: bool) -> Result<Option<f64>, UnitError> {
+        Err(UnitError::Refused(self.0.clone()))
+    }
+}
+
+/// A booking the Basetool refuses says why: an unknown place by its name, another reason by its words; nothing is
+/// booked and the notice is no more the blind "failed".
+#[test]
+fn a_refused_booking_names_the_reason_and_an_unknown_place_by_its_name() {
+    let dir = Dir::new("lagerscan-abgelehnt");
+    let paths = paths_in(&dir);
+    let scan_logged = |code: &str, place: &str| {
+        let refuser = Refusing(vec![code.to_string()]);
+        let ctx = Run { place: Some(place.into()), ..context(&paths, Target::Unit, Some(&refuser), 1) };
+        crate::errors::captured(|| run(&ctx, Reading::Sure(pieces("Parallax", 5.0))))
+    };
+    let scan = |code: &str, place: &str| scan_logged(code, place).0;
+    // A refusal in words is a note of the error log (no new error), a code without words stays an error.
+    let (_, caught) = scan_logged("LOCATION_UNKNOWN", "QV Logistics Station");
+    assert!(
+        caught.iter().any(|c| c.note && c.label == "stock_scan_book.einheit" && c.text.contains("LOCATION_UNKNOWN")),
+        "{caught:?}"
+    );
+    assert!(caught.iter().all(|c| c.note), "no error among them: {caught:?}");
+    let (_, caught) = scan_logged("SOMETHING_NEW", "Orison");
+    assert!(caught.iter().any(|c| !c.note && c.label == "stock_scan_book.einheit"), "{caught:?}");
+    let outcome = scan("LOCATION_UNKNOWN", "QV Logistics Station");
+    assert_eq!(
+        outcome,
+        Outcome::Refused { target: Target::Unit, place: "QV Logistics Station".into(), reasons: vec!["LOCATION_UNKNOWN".into()] }
+    );
+    assert_eq!(
+        outcome.notice_in(Lang::De).detail,
+        "Das Basetool kennt den Ort „QV Logistics Station“ nicht. Nichts gebucht."
+    );
+    assert_eq!(
+        outcome.notice_in(Lang::En).detail,
+        "The Basetool does not know the location \"QV Logistics Station\". Nothing booked."
+    );
+    // Another reason by its sentence, a code without words by the code.
+    let wait = scan("INSUFFICIENT_STOCK", "Orison").notice_in(Lang::De).detail;
+    assert!(wait.contains(&language::t_in(Lang::De, "s_ml_r_zu_wenig")) && !wait.contains("QV"), "{wait}");
+    let odd = scan("SOMETHING_NEW", "Orison").notice_in(Lang::De).detail;
+    assert!(odd.contains("SOMETHING_NEW") && odd.ends_with("Nichts gebucht."), "{odd}");
+    assert!(!outcome.notice_in(Lang::De).detail.contains(&language::t_in(Lang::De, "s_lsc_fehler")));
+}
+
 /// A scan sets the amount at the place; the amount that lay there is replaced, never added to.
 #[test]
 fn a_scan_sets_the_amount_and_never_adds() {
@@ -521,6 +572,7 @@ fn every_notice_names_its_stock() {
         Outcome::NoRight,
         Outcome::UnknownInUnit("Parallax".into()),
         Outcome::Failed(Target::Own),
+        Outcome::Refused { target: Target::Unit, place: "Orison".into(), reasons: vec!["LOCATION_UNKNOWN".into()] },
         Outcome::Counted(Target::Unit, "FR-76".into()),
     ];
     for lang in Lang::ALL {

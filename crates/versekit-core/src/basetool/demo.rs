@@ -1349,7 +1349,12 @@ mod tests {
         assert!(sync.connection().connected());
         assert_eq!(
             world.demo.granted(),
-            Some(vec!["exchange.orgstock.read".into(), "exchange.orgstock.details".into()])
+            // The job orders are read from the start, so their right is asked for with the others.
+            Some(vec![
+                "exchange.orgstock.read".into(),
+                "exchange.orgstock.details".into(),
+                "exchange.joborders.read".into()
+            ])
         );
         sync.pass_now().expect("pass");
         assert!(sync.area_visible(SETTING_ORGSTOCK), "switch, right and connection");

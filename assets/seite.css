@@ -161,6 +161,8 @@
 .faq-gruppe{font-size:28px;margin:64px 0 8px}
 .faq-gruppe:first-child{margin-top:0}
 .faq-untergruppe{font-size:17px;margin:32px 0 6px;color:var(--text)}
+/* A link into an answer keeps the question above it in view. */
+.faq p[id]{scroll-margin-top:90px}
 .checkliste{color:var(--leise);font-size:16px;margin:0 0 6px;padding-left:22px;max-width:46em}
 .checkliste li{margin-bottom:6px}
 
@@ -334,6 +336,17 @@
 .sd-tasten td:first-child{white-space:normal;width:auto}
 .sd-tasten td:last-child{width:1%;white-space:nowrap}
 .sd-tasten kbd{display:inline-block}
+/* Feature tables on the start page: the same columns in every group. */
+#funktionen table{table-layout:fixed;width:100%}
+#funktionen th,#funktionen td{overflow-wrap:break-word;hyphens:auto}
+#funktionen th:nth-child(1){width:24%}
+#funktionen th:nth-child(n+3){width:96px;white-space:nowrap;hyphens:manual;overflow-wrap:normal}
+#funktionen td:last-child{width:auto;white-space:normal}
+@media (max-width:640px){
+  #funktionen th:nth-child(1){width:28%}
+  #funktionen th:nth-child(n+3){width:64px}
+  #funktionen th,#funktionen td{font-size:12.5px;padding:8px 4px}
+}
 /* Device choice: one radio button per device, the panel of the chosen one
    shows. Browsers without :has() show every panel. */
 .geraete-wahl{border:0;margin:24px 0 0;padding:0;min-width:0}

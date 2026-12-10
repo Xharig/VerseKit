@@ -56,13 +56,14 @@ pub struct CacheFile {
 }
 
 /// Every cache a stand is made from. The one place that lists the areas: a new area is added here.
-pub const CACHES: [CacheFile; 6] = [
+pub const CACHES: [CacheFile; 7] = [
     CacheFile { file: "katalog-spieldaten.json", area: "katalog", wrapper: None },
     CacheFile { file: "werte-spieldaten.json", area: "werte", wrapper: Some("values") },
     CacheFile { file: "spiel-schiffe.json", area: "schiffe", wrapper: None },
     CacheFile { file: "spiel-teile.json", area: "teile", wrapper: None },
     CacheFile { file: "auftragsruf.json", area: "auftragsruf", wrapper: None },
     CacheFile { file: "rufstufen.json", area: "rufstufen", wrapper: None },
+    CacheFile { file: "wikelo-spieldaten.json", area: "wikelo", wrapper: None },
 ];
 
 /// What describes the file, not the game: left out of the areas.

@@ -805,7 +805,7 @@ test('Vorbedingung: das Alter der Installation wird je Tag und Alter gezählt (e
   }
   const day = new Date().toISOString().slice(0, 10);
   assert.deepEqual(rows(e.DB.db, 'installationen_alter'),
-    [{ tag: day, tage: 0, n: 2 }, { tag: day, tage: 7, n: 1 }, { tag: day, tage: 31, n: 1 }]);
+    [{ tag: day, tage: 0, n: 2 }, { tag: day, tage: 7, n: 1 }, { tag: day, tage: 60, n: 1 }]);
   assert.equal(e.DB.db.prepare('SELECT SUM(n) AS n FROM tage').get().n, 4);
 });
 
@@ -1399,9 +1399,13 @@ test('Vorbedingung: eine Meldung ab 5.9 landet in den sechs neuen Tabellen (echt
   // Eine zweite Meldung zählt dazu; die Installation zählt weiter genau einmal je Meldung.
   await worker.fetch(ping({ ...V59, alter: 30, pause: 0 }), e);
   assert.deepEqual(table(e, 'meldungen_gruppe'), [['neu', 1], ['treu', 1]]);
-  assert.equal(e.DB.db.prepare("SELECT SUM(n) AS n FROM ereignisse WHERE ereignis = 'overlay_gezeigt'").get().n, 8);
+  // Die Gruppe „treu“ reicht bis zum höchsten gemeldeten Alter.
+  await worker.fetch(ping({ ...V59, alter: 45, pause: 0 }), e);
+  await worker.fetch(ping({ ...V59, alter: 60, pause: 0 }), e);
+  assert.deepEqual(table(e, 'meldungen_gruppe'), [['neu', 1], ['treu', 3]]);
+  assert.equal(e.DB.db.prepare("SELECT SUM(n) AS n FROM ereignisse WHERE ereignis = 'overlay_gezeigt'").get().n, 16);
   assert.equal(e.DB.db.prepare("SELECT n FROM einrichtung WHERE schritt = '_basis'").get().n, 1, 'Alter 30 zählt nicht zur Einrichtung');
-  assert.equal(e.DB.db.prepare('SELECT SUM(n) AS n FROM tage').get().n, 2);
+  assert.equal(e.DB.db.prepare('SELECT SUM(n) AS n FROM tage').get().n, 4);
 });
 
 test('ältere Meldungen bleiben gültig: Pause fehlt, Funktionen kommen aus Seiten und Handlungen', async () => {
@@ -1509,14 +1513,14 @@ test('die Übersicht bekommt die neuen Tabellen samt Vorzeitraum, das Alter für
     // Tag 100 liegt vor dem Vorzeitraum und vor den 12 Wochen der Funktionen.
     for (const n of [10, 50, 100]) e.DB.db.exec(`INSERT INTO ${t} (tag, ${a}, n) VALUES ('${day(n)}', ${b}, 1)`);
   }
-  for (const n of [55, 70]) e.DB.db.exec(`INSERT INTO installationen_alter VALUES ('${day(n)}', 0, 1)`);
+  for (const n of [55, 80, 100]) e.DB.db.exec(`INSERT INTO installationen_alter VALUES ('${day(n)}', 0, 1)`);
   e.DB.db.exec(`INSERT INTO tage VALUES ('${day(50)}', '5.9.0', 'linux', 'DE', 1), ('${day(70)}', '5.9.0', 'linux', 'DE', 1)`);
   globalThis.fetch = async () => new Response('[]');
   const d = await (await worker.fetch(statsReq('/daten?tage=30', await token({ email: MAIL })), { ...e, ERLAUBTE_MAIL: MAIL }, undefined, verify)).json();
   assert.equal(d.zeitraum, 30);
   for (const t of NEW_TABLES) assert.equal(d[t].length, 2, t + ': Zeitraum und Vorzeitraum, nicht davor');
   assert.equal(d.tage.length, 1, 'Tage auch im Vorzeitraum');
-  assert.deepEqual(d.alter.map((r) => r.tag), [day(55)], 'Alter: Zeitraum plus 31 Tage');
+  assert.deepEqual(d.alter.map((r) => r.tag).sort(), [day(80), day(55)].sort(), 'Alter: Zeitraum plus 60 Tage (Tag 59 der ältesten Startwoche), nicht weiter');
   const j = await (await worker.fetch(statsReq('/export', await token({ email: undefined, common_name: 'abc.access' })), e, undefined, verify)).json();
   for (const t of NEW_TABLES) assert.equal((j[t] || []).length, 3, 'Sicherung: ' + t);
 });
@@ -1634,6 +1638,16 @@ test('Update-Annahme: Anteil auf der neuesten fertigen Version oder neuer; Tage 
   assert.deepEqual([median([4, 1, 3]), median([4, 2]), median([])], [3, 3, null]);
 });
 
+test('zwei Releases am selben Tag: die höhere Version gilt als neueste', () => {
+  // GitHub-Reihenfolge: das neuere Release zuerst.
+  const marks = releaseMarks(
+    [{ tag: 'v5.9.0', am: '2026-11-01T11:01:00Z', vorab: false }, { tag: 'v5.8.2', am: '2026-11-01T00:30:00Z', vorab: false }], []);
+  assert.deepEqual(marks.map((m) => m.tag), ['v5.8.2', 'v5.9.0']);
+  const t = [{ tag: '2026-11-01', version: '5.8.2', n: 8 }, { tag: '2026-11-01', version: '5.9.0', n: 2 }];
+  assert.deepEqual(adoption(t, marks, ['2026-11-01']), [{ tag: '2026-11-01', version: 'v5.9.0', anteil: 0.2 }]);
+  assert.equal(daysToShare(t, marks, HEUTE, 0.8)[0].tag, 'v5.9.0');
+});
+
 test('Stolpersteine: Klartext, größte zuerst, höchstens fünf, Einrichtungsschritte ohne Zeile zählen voll', () => {
   const x = {
     fehlgriffe: [{ tag: '2026-11-01', von: 'lager', nach: 'liste', n: 7 }, { tag: '2026-09-01', von: 'lager', nach: 'liste', n: 500 }],
@@ -1653,3 +1667,358 @@ test('Stolpersteine: Klartext, größte zuerst, höchstens fünf, Einrichtungssc
   assert.deepEqual(stumbles({}, W0, names, 5), [], 'ohne Daten nichts');
 });
 
+
+
+// ---------------------------------------------------------------- Zwei Fehler der Übersicht (07.12.2026)
+
+import { pauseStart, distinctSpan, distinctBoth, versionShares, topVersion } from './erfolg.js';
+
+test('verschiedene Nutzer: gezählt wird ab dem ersten Tag mit Pause-Daten, nicht über ein Fenster davor', () => {
+  const T = '2026-12-07';
+  const p = [{ tag: '2026-12-01', pause: -1, n: 50 }, { tag: '2026-12-02', pause: -1, n: 40 }, { tag: '2026-12-02', pause: -2, n: 3 },
+    { tag: '2026-12-03', pause: 4, n: 30 }, { tag: '2026-12-03', pause: 1, n: 10 }, { tag: '2026-12-05', pause: 0, n: 5 }];
+  assert.equal(pauseStart(p), '2026-12-02', 'der erste Tag mit dem Feld, nicht der erste Tag der Tabelle');
+  // Vorher: 7 Tage zählten 33, 30 Tage nur 3, weil die erste Meldung der meisten im November ohne Feld lag.
+  assert.equal(distinctUsers(p, lastDays(T, 7)).nutzer, 33);
+  assert.equal(distinctUsers(p, lastDays(T, 30)).nutzer, 3, 'der alte Fehler: ein Fenster vor dem Feld');
+  const { w7, w30 } = distinctBoth(p, T);
+  assert.deepEqual([w7.nutzer, w30.nutzer], [43, 43], '33 gezählt, aber am 02.12. meldeten sich 43: nie darunter');
+  assert.deepEqual([w30.ab, w30.tage, w30.voll, w30.vollAb], ['2026-12-02', 5, false, '2027-01-01']);
+  assert.deepEqual([w7.ab, w7.tage, w7.voll, w7.vollAb], ['2026-12-02', 5, false, '2026-12-09']);
+  assert.deepEqual([w30.mit, w30.alle], [48, 88], 'Anteil der Fassungen mit dem Feld nur über die gezählten Tage');
+});
+
+test('verschiedene Nutzer: ohne Pause-Daten oder vor dem ersten Tag steht „noch nicht berechenbar“', () => {
+  assert.equal(distinctSpan([], '2026-12-07', 7).ab, null);
+  assert.equal(distinctSpan([{ tag: '2026-12-01', pause: -1, n: 9 }], '2026-12-07', 7).ab, null, 'nur ältere Fassungen');
+  assert.equal(distinctSpan([{ tag: '2026-12-20', pause: 1, n: 1 }], '2026-12-07', 7).ab, null, 'Feld erst nach dem Fenster');
+});
+
+test('verschiedene Nutzer: ist ein Fenster abgedeckt, ist 30 Tage nie kleiner als 7 Tage', () => {
+  const T = '2027-01-10';
+  const p = [{ tag: '2026-12-02', pause: -2, n: 1 },
+    { tag: '2026-12-15', pause: -1, n: 5 },     // erst eine ältere Fassung ohne Feld
+    { tag: '2027-01-08', pause: 24, n: 5 }];     // dieselben 5, jetzt mit Feld: letzte Meldung am 15.12.
+  const w7 = distinctSpan(p, T, 7), w30 = distinctSpan(p, T, 30);
+  assert.deepEqual([w7.voll, w30.voll], [true, true]);
+  assert.equal(w7.nutzer, 5, 'im kleinen Fenster ist die Meldung vom 08.01. die erste');
+  assert.equal(w30.nutzer, 5, 'roh zählt die Meldung davor nicht, aber nie unter dem höchsten Tageswert (5)');
+  const both = distinctBoth(p, T);
+  assert.ok(both.w30.nutzer >= both.w7.nutzer, 'das größere Fenster enthält das kleinere');
+  assert.equal(both.w30.nutzer, 5);
+  // Zufällige Reihen: die Bedingung hält immer.
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const all = spanDays('2026-12-02', '2027-02-20');
+  for (let k = 0; k < 200; k++) {
+    const rows = [];
+    for (let i = 0; i < 12; i++) rows.push({ tag: all[rnd(all.length)], pause: [-1, -2, 0, 1, 3, 9, 30, 92][rnd(8)], n: 1 + rnd(5) });
+    const r = distinctBoth(rows, '2027-02-21');
+    assert.ok(r.w30.nutzer >= r.w7.nutzer);
+  }
+});
+
+test('Anteile je Funktion sagen, ab welchem Tag sie zählen und ob der Zeitraum ganz abgedeckt ist', () => {
+  const g = [{ tag: '2026-12-02', gruppe: 'treu', n: 10 }, { tag: '2026-12-05', gruppe: 'treu', n: 10 }];
+  const days = lastDays('2026-12-07', 30);
+  const s = featureShares([], g, days);
+  assert.deepEqual([s.ab, s.tage, s.voll, s.basis], ['2026-12-02', 5, false, 20]);
+  const ganz = featureShares([], g, lastDays('2026-12-07', 4));
+  assert.equal(ganz.voll, true, 'alle vier Tage liegen nach dem Start');
+  const leer = featureShares([], [], days);
+  assert.deepEqual([leer.ab, leer.tage, leer.voll], [null, 0, false]);
+});
+
+test('Meldungen je Version: größte zuerst, mit Anteil der letzten 7 Tage und Tag der Veröffentlichung', () => {
+  const T = '2026-12-07';
+  const tage = [];
+  for (const t of lastDays(T, 30)) tage.push({ tag: t, version: '5.7.0', system: 'windows', land: 'DE', n: 10 });
+  for (const t of lastDays(T, 5)) tage.push({ tag: t, version: '5.9.0', system: 'windows', land: 'DE', n: 40 });
+  const v = versionShares(tage, lastDays(T, 30), lastDays(T, 7), [{ tag: 'v5.9.0', am: '2026-12-02' }]);
+  assert.deepEqual(v.map((x) => x.version), ['5.7.0', '5.9.0'], 'nach Meldungen, nicht nach Versionsnummer');
+  assert.equal(Math.round(v[1].anteil * 100), 40, '5.9.0: 200 von 500 Meldungen, weil nur 5 von 30 Tagen');
+  assert.equal(Math.round(v[1].anteil7 * 100), 74, 'in den letzten 7 Tagen: 200 von 270');
+  assert.deepEqual([v[1].seit, v[0].seit], ['2026-12-02', null]);
+  assert.deepEqual(versionShares([], lastDays(T, 30), lastDays(T, 7), []), []);
+  assert.equal(topVersion(tage, '2026-12-06').version, '5.9.0');
+  assert.equal(topVersion(tage, '2026-01-01'), null);
+});
+
+
+test('die Seite benutzt die Korrekturen: Nutzerzeile, Überschrift je Version, Vergleich nur bei vollem Vorzeitraum', () => {
+  const js = readFileSync(new URL('./client.js', import.meta.url), 'utf8');
+  assert.match(js, /function running\([^)]*\) \{[^]*?userLine\(b, d\);/, 'running zeigt die Nutzerzeile');
+  assert.ok(js.includes("card('Meldungen je Version', 'halb')"), 'Überschrift je Version');
+  assert.ok(!js.includes('Versionen im Zeitraum (Anteil der Meldungen)'), 'alte Überschrift');
+  assert.ok(js.includes('before.voll && before.basis'), 'kein Vergleich mit einem halb gezählten Vorzeitraum');
+  assert.ok(js.includes('if (now.voll && !before.voll)') && js.includes('Gezählt wird erst seit'), 'Hinweise zur Abdeckung');
+});
+
+test('verschiedene Nutzer: Update mitten im Fenster, die Zahl bleibt weg und liegt nie unter dem Tageshöchstwert', () => {
+  const T = '2026-12-20';
+  const win = spanDays('2026-12-13', '2026-12-19');
+  const rows = [];
+  // Seit 05.12. kommen Meldungen mit dem Feld, damit das Fenster voll abgedeckt ist.
+  rows.push({ tag: '2026-12-05', pause: -2, n: 1 });
+  for (const t of win) {
+    // 4 Installationen melden täglich mit dem Feld (Pause 1), 6 melden erst ohne Feld
+    // und wechseln am 15.12.: ihre erste Meldung mit Feld hat Pause 1 bei Index 2.
+    rows.push({ tag: t, pause: 1, n: 4 });
+    if (t < '2026-12-15') rows.push({ tag: t, pause: -1, n: 6 });
+    else rows.push({ tag: t, pause: 1, n: 6 });
+  }
+  const w7 = distinctSpan(rows, T, 7);
+  assert.equal(w7.voll, true, 'das Fenster ist voll abgedeckt');
+  assert.ok(w7.ohne > 0.05, 'zwei Tage ohne Feld bei 6 von 10 Installationen: ' + w7.ohne);
+  assert.equal(w7.bereit, false, 'darum keine Zahl');
+  assert.ok(w7.nutzer >= 10, 'und wenn man sie doch liest: nie unter dem Tageswert (10), war ' + w7.nutzer);
+  assert.equal(Math.round(w7.schnitt), 10, 'Tagesschnitt für den Satz ohne Zahl');
+  // Tragen alle das Feld, gibt es die Zahl.
+  const ok = [];
+  for (const t of win) ok.push({ tag: t, pause: 1, n: 10 });
+  ok.push({ tag: '2026-12-13', pause: -2, n: 0 });
+  const w = distinctSpan(ok, T, 7);
+  assert.deepEqual([w.bereit, w.nutzer], [true, 10]);
+});
+
+test('verschiedene Nutzer: die Zahl liegt in zufälligen Reihen nie unter dem Tageshöchstwert im Fenster', () => {
+  let seed = 11;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const all = spanDays('2026-12-02', '2027-02-20');
+  for (let k = 0; k < 200; k++) {
+    const rows = [];
+    for (let i = 0; i < 14; i++) rows.push({ tag: all[rnd(all.length)], pause: [-1, -2, 0, 1, 3, 9, 30][rnd(7)], n: 1 + rnd(6) });
+    for (const n of [7, 30]) {
+      const w = distinctSpan(rows, '2027-02-21', n);
+      const days = lastDays('2027-02-21', n).filter((t) => w.ab !== null && t >= w.ab);
+      const top = Math.max(0, ...days.map((t) => rows.filter((r) => r.tag === t).reduce((s, r) => s + r.n, 0)));
+      assert.ok(w.nutzer >= top, `n=${n}: ${w.nutzer} < ${top}`);
+    }
+  }
+});
+
+test('die Zeile ohne Zahl nennt den Tagesschnitt und frühestens-ab-Datum', () => {
+  const js = readFileSync(new URL('./client.js', import.meta.url), 'utf8');
+  assert.ok(js.includes("noch nicht berechenbar (frühestens ab ' + short(w7.vollAb)"), 'Satz ohne Zahl');
+  assert.ok(js.includes('Pro Tag sind es im Schnitt'), 'Tagesschnitt');
+  assert.ok(js.includes('if (!w7.bereit)'), 'ohne volle Abdeckung keine Zahl');
+});
+
+test('verschiedene Nutzer: ein noch nicht volles Fenster ist nie bereit, auch wenn alle das Feld tragen', () => {
+  const rows = [{ tag: '2026-12-05', pause: 1, n: 10 }, { tag: '2026-12-06', pause: 1, n: 10 }];
+  const w = distinctSpan(rows, '2026-12-07', 7);
+  assert.deepEqual([w.voll, w.ohne, w.bereit], [false, 0, false], 'nur 2 von 7 Tagen gezählt');
+});
+
+import { returnKeys } from './pages.js';
+import { comebackCount, comebackSpan, comebackTable } from './erfolg.js';
+
+test('Wiederkehr: Wochenendspieler (Start Sa, wieder Sa+7) zählt in Woche 2', () => {
+  // Alter 7, Pause 7: die Meldung davor war am Starttag (Alter 0), also vor dem Fenster.
+  assert.deepEqual(returnKeys(7, 7), ['w2a', 'w2']);
+});
+
+test('Wiederkehr: zwei Meldungen in Woche 2 zählen einmal', () => {
+  // Alter 7 nach Pause 7 ist die erste; Alter 9 nach Pause 2 hat Alter 7 davor, liegt also schon im Fenster.
+  assert.ok(returnKeys(7, 7).includes('w2'));
+  assert.ok(!returnKeys(9, 2).includes('w2'), 'die zweite zählt nicht');
+  assert.ok(returnKeys(9, 2).includes('w2a'), 'sie zählt aber als Meldung im Fenster');
+  assert.ok(!returnKeys(13, 1).includes('w2'));
+});
+
+test('Wiederkehr: wer nur in Woche 1 meldet, zählt nicht in Woche 2', () => {
+  assert.deepEqual(returnKeys(3, 3), ['w1a', 'w1']);
+  assert.ok(![1, 2, 3, 4, 5, 6].some((k) => returnKeys(k, k).includes('w2')));
+  assert.deepEqual(returnKeys(0, -2), [], 'der Starttag selbst ist kein Fenster');
+  assert.deepEqual(returnKeys(14, 1), [], 'Tag 14 ist schon außerhalb');
+});
+
+test('Wiederkehr: Tag 6 und Tag 9 gespielt zählt in Woche 2 (die alte Zahl verlor so jemanden)', () => {
+  assert.ok(returnKeys(6, 6).includes('w1'));
+  assert.ok(returnKeys(9, 3).includes('w2'), 'Alter 9, davor Alter 6 (vor Tag 7)');
+  assert.ok(!returnKeys(9, 3).includes('w1'));
+});
+
+test('Wiederkehr: ohne Pause (ältere Fassung) wird nur als „nicht zu bestimmen“ gezählt', () => {
+  assert.deepEqual(returnKeys(8, -1), ['w2a', 'w2x']);
+  assert.deepEqual(returnKeys(8, -2), ['w2a', 'w2'], 'allererste Meldung überhaupt: die erste im Fenster');
+});
+
+test('Wiederkehr: der Worker schreibt nur einen Zähler je Starttag und Fenster, ohne Kennung (echtes SQLite)', async () => {
+  const e = { ...env(), DB: realD1() };
+  const day = new Date().toISOString().slice(0, 10);
+  const start = dayBefore(day, 7);
+  assert.equal((await worker.fetch(ping({ ...V59, alter: 7, pause: 7 }), e)).status, 204);
+  assert.equal((await worker.fetch(ping({ ...V59, alter: 9, pause: 2 }), e)).status, 204);
+  const got = rows(e.DB.db, 'rueckkehr');
+  assert.deepEqual(got.filter((r) => r.start === start).map((r) => [r.fenster, r.n]), [['w2', 1], ['w2a', 1]],
+    'Alter 7 zählt als erste (w2) und als Meldung im Fenster (w2a)');
+  assert.deepEqual(got.filter((r) => r.start === dayBefore(day, 9)).map((r) => [r.fenster, r.n]), [['w2a', 1]],
+    'Alter 9 nach Pause 2 ist nicht die erste, nur eine Meldung im Fenster; anderer Starttag');
+  const cols = e.DB.db.prepare('PRAGMA table_info(rueckkehr)').all().map((c) => c.name);
+  assert.deepEqual(cols, ['start', 'fenster', 'n'], 'weder Alter noch Pause noch Kennung');
+  const ab = e.DB.db.prepare("SELECT inhalt FROM ablage WHERE schluessel = 'rueckkehr_ab'").get();
+  assert.equal(JSON.parse(ab.inhalt), day, 'der erste Schreibtag wird festgehalten');
+});
+
+test('Wiederkehr: Grenze des Fensters, die Meldung davor am Tag 6 oder am Tag 7', () => {
+  assert.ok(returnKeys(8, 2).includes('w2'), 'davor Alter 6: vor dem Fenster, also die erste');
+  assert.ok(!returnKeys(8, 1).includes('w2'), 'davor Alter 7: schon im Fenster, also nicht die erste');
+  assert.ok(returnKeys(1, 1).includes('w1') && !returnKeys(2, 1).includes('w1'), 'Fenster 1 genauso');
+});
+
+test('Wiederkehr: zwei Installationen mit demselben Starttag zählen zusammen n = 2 (echtes SQLite)', async () => {
+  const e = { ...env(), DB: realD1() };
+  const day = new Date().toISOString().slice(0, 10);
+  for (let i = 0; i < 2; i++) assert.equal((await worker.fetch(ping({ ...V59, alter: 7, pause: 7 }), e)).status, 204);
+  const got = rows(e.DB.db, 'rueckkehr').filter((r) => r.start === dayBefore(day, 7));
+  assert.deepEqual(got.map((r) => [r.fenster, r.n]), [['w2', 2], ['w2a', 2]]);
+});
+
+import { modernSince } from './erfolg.js';
+
+test('Monat 2: nur Meldungen ab 5.10.0 zählen, Alter 30 bis 59, die Grenze k - p < 30', () => {
+  assert.deepEqual(returnKeys(35, 35, true), ['m2a', 'm2']);
+  assert.deepEqual(returnKeys(35, 35, false), [], 'Fassung vor 5.10.0: gar nicht, ihr Alter 31 hieße „31 oder älter“');
+  assert.ok(!returnKeys(40, 10, true).includes('m2'), 'davor Alter 30: schon im Fenster');
+  assert.ok(returnKeys(40, 11, true).includes('m2'), 'davor Alter 29: vor dem Fenster');
+  assert.deepEqual(returnKeys(29, 29, true).filter((k) => k.startsWith('m2')), [], 'Alter 29 ist nicht mehr Woche 4 des Monats 2');
+  assert.deepEqual(returnKeys(60, 60, true).filter((k) => k.startsWith('m2')), [], '60 heißt „60 oder älter“, außerhalb von 30 bis 59');
+  assert.ok(returnKeys(59, 59, true).includes('m2'), 'Tag 59 ist das letzte');
+});
+
+test('Alter bis 60: der Worker nimmt es von jeder Fassung an, Monat 2 schreibt nur ab 5.10.0 (echtes SQLite)', async () => {
+  const e = { ...env(), DB: realD1() };
+  const day = new Date().toISOString().slice(0, 10);
+  assert.equal((await worker.fetch(ping({ ...V59, v: '5.10.0', alter: 40, pause: 40 }), e)).status, 204);
+  assert.equal((await worker.fetch(ping({ ...V59, v: '5.9.0', alter: 40, pause: 40 }), e)).status, 204, 'ältere Fassung, gleiches Alter');
+  assert.equal((await worker.fetch(ping({ ...V59, v: '5.9.0', alter: 31, pause: 31 }), e)).status, 204, 'ältere Fassung bis 31 wie bisher');
+  assert.equal((await worker.fetch(ping({ ...V59, v: '5.10.0-rc1', alter: 60, pause: 60 }), e)).status, 204, 'Vorabfassung, höchstes Alter');
+  assert.equal((await worker.fetch(ping({ ...V59, v: '5.10.0', alter: 61 }), e)).status, 400, 'über 60: abgelehnt');
+  assert.deepEqual(rows(e.DB.db, 'rueckkehr').filter((r) => r.start === dayBefore(day, 40)).map((r) => [r.fenster, r.n]),
+    [['m2', 1], ['m2a', 1]], 'nur die Meldung von 5.10.0');
+  assert.deepEqual(rows(e.DB.db, 'installationen_alter').map((r) => [r.tage, r.n]).sort((a, b) => a[0] - b[0]),
+    [[31, 1], [40, 2], [60, 1]], 'das Alter selbst zählt von allen Fassungen');
+});
+
+test('Monat 2: ab wann überwiegen Fassungen ab 5.10.0 (95 % je Tag, bis gestern)', () => {
+  const t = (tag, version, n) => ({ tag, version, n });
+  const rows2 = [t('2026-12-01', '5.9.0', 10), t('2026-12-02', '5.10.0', 96), t('2026-12-02', '5.9.0', 4),
+    t('2026-12-03', '5.10.0', 97), t('2026-12-03', '5.9.0', 3), t('2026-12-04', '5.10.0-rc1', 20), t('2026-12-05', '5.10.0', 5)];
+  assert.equal(modernSince(rows2, '2026-12-06', '5.10.0-rc0', 0.95), '2026-12-02', 'der 01.12. liegt davor');
+  assert.equal(modernSince(rows2, '2026-12-05', '5.10.0-rc0', 0.95), '2026-12-02', 'heute zählt nie mit');
+  const dip = [...rows2, t('2026-12-06', '5.9.0', 50), t('2026-12-06', '5.10.0', 50)];
+  assert.equal(modernSince(dip, '2026-12-07', '5.10.0-rc0', 0.95), null, 'gestern unter 95 %');
+  assert.equal(modernSince([], '2026-12-07', '5.10.0-rc0', 0.95), null);
+});
+
+test('Monat 2: die Tabelle zählt nur Starttage, deren Fenster ganz nach 5.10.0 liegt und vorbei ist', () => {
+  const ages = [{ tag: '2026-10-05', tage: 0, n: 10 }, { tag: '2026-08-10', tage: 0, n: 10 }, { tag: '2026-10-25', tage: 0, n: 10 }];
+  const rows2 = [{ start: '2026-10-05', fenster: 'm2', n: 3 }, { start: '2026-10-05', fenster: 'm2a', n: 3 },
+    { start: '2026-08-10', fenster: 'm2', n: 9 }, { start: '2026-10-25', fenster: 'm2', n: 9 }];
+  const days = spanDays('2026-10-05', '2026-10-11');
+  const t = comebackTable(rows2, ages, '2026-09-01', days, '2026-12-08', '2026-09-20');
+  assert.equal(t[0].m2.anteil, 0.3);
+  assert.equal(comebackTable(rows2, ages, '2026-09-01', days, '2026-12-08', null)[0].m2, null, 'ohne Anteil der neuen Fassung keine Zahl');
+  const early = comebackTable(rows2, ages, '2026-09-01', spanDays('2026-08-10', '2026-08-16'), '2026-12-08', '2026-09-20');
+  assert.equal(early[0].m2, null, 'Fenster 09.09. bis 08.10. liegt vor dem 20.09.');
+  const late = comebackTable(rows2, ages, '2026-09-01', spanDays('2026-10-25', '2026-10-31'), '2026-12-08', '2026-09-20');
+  assert.equal(late[0].m2, null, 'Fenster bis 23.12. ist noch nicht vorbei');
+});
+
+test('Wiederkehr: ohne die Tabelle zählt die Meldung trotzdem', async () => {
+  const e = { ...env(), DB: realD1() };
+  e.DB.db.exec('DROP TABLE rueckkehr');
+  assert.equal((await worker.fetch(ping({ ...V59, alter: 7, pause: 7 }), e)).status, 204);
+  assert.equal(e.DB.db.prepare('SELECT SUM(n) AS n FROM tage').get().n, 1);
+});
+
+test('Wiederkehr: Anteil nur über Starttage, deren Fenster ganz nach dem Beginn der Zähler liegt und vorbei ist', () => {
+  const HEUTE2 = '2026-11-20', AB = '2026-11-01';
+  const ages = [{ tag: '2026-10-20', tage: 0, n: 50 }, { tag: '2026-11-03', tage: 0, n: 10 }, { tag: '2026-11-10', tage: 0, n: 8 }];
+  const rows2 = [{ start: '2026-10-20', fenster: 'w2', n: 40 }, { start: '2026-10-20', fenster: 'w2a', n: 40 },
+    { start: '2026-11-03', fenster: 'w2', n: 4 }, { start: '2026-11-03', fenster: 'w2a', n: 6 },
+    { start: '2026-11-10', fenster: 'w2', n: 5 }, { start: '2026-11-10', fenster: 'w2a', n: 5 }];
+  const starts = ['2026-10-20', '2026-11-03', '2026-11-10'];
+  const c = comebackCount(rows2, ages, AB, HEUTE2, starts, 'w2', 7, 13);
+  // 20.10. liegt vor dem Beginn (Fenster ab 27.10. < 01.11.), 10.11. ist erst am 23.11. vorbei: nur der 03.11. zählt.
+  assert.deepEqual([c.tage, c.neu, c.n, c.anteil, c.teil], [1, 10, 4, 0.4, true]);
+});
+
+test('Wiederkehr: ohne Zähler oder ohne zählbaren Starttag gibt es keine Zahl, mit ab-Datum', () => {
+  const ages = [{ tag: '2026-11-03', tage: 0, n: 10 }];
+  const none = comebackSpan([], ages, null, '2026-11-20', spanDays('2026-11-14', '2026-11-19'), 'w2');
+  assert.equal(none.jetzt.anteil, null);
+  assert.equal(none.jetzt.grund, 'keine');
+  assert.equal(none.ab, null);
+  const early = comebackSpan([], ages, '2026-11-18', '2026-11-20', spanDays('2026-11-14', '2026-11-19'), 'w2');
+  assert.equal(early.jetzt.anteil, null);
+  assert.equal(early.ab, '2026-11-25', 'erster Starttag ist der 18.11. minus 7 = 11.11., seine Woche 2 endet am 24.11., also ab 25.11.');
+});
+
+test('Wiederkehr: fehlt bei mehr als 5 % der Meldungen im Fenster die Pause, gibt es keine Zahl', () => {
+  const ages = [{ tag: '2026-11-03', tage: 0, n: 10 }];
+  const base = [{ start: '2026-11-03', fenster: 'w2', n: 4 }, { start: '2026-11-03', fenster: 'w2a', n: 20 }];
+  const ok = comebackCount([...base, { start: '2026-11-03', fenster: 'w2x', n: 1 }], ages, '2026-11-01', '2026-11-20', ['2026-11-03'], 'w2', 7, 13);
+  assert.equal(ok.grund, null, '5 %: noch genug');
+  const bad = comebackCount([...base, { start: '2026-11-03', fenster: 'w2x', n: 2 }], ages, '2026-11-01', '2026-11-20', ['2026-11-03'], 'w2', 7, 13);
+  assert.equal(bad.anteil, null);
+  assert.equal(bad.grund, 'ohne');
+});
+
+test('Wiederkehr: die Kachel nimmt die letzten Starttage mit vorbeigegangener Woche 2, der Anteil nie über 100 %', () => {
+  const ages = [{ tag: '2026-11-06', tage: 0, n: 3 }];
+  const rows2 = [{ start: '2026-11-06', fenster: 'w2', n: 9 }, { start: '2026-11-06', fenster: 'w2a', n: 9 }];
+  const s = comebackSpan(rows2, ages, '2026-10-01', '2026-11-20', spanDays('2026-11-14', '2026-11-19'), 'w2');
+  assert.equal(s.bis, '2026-11-06', 'heute 20.11. minus 14 Tage');
+  assert.equal(s.von, '2026-11-01');
+  assert.equal(s.jetzt.anteil, 1);
+});
+
+test('Wiederkehr: Tabelle je Startwoche, noch nicht zählbare Wochen sind leer', () => {
+  const ages = [{ tag: '2026-11-03', tage: 0, n: 10 }, { tag: '2026-11-10', tage: 0, n: 8 }];
+  const rows2 = [{ start: '2026-11-03', fenster: 'w2', n: 5 }, { start: '2026-11-03', fenster: 'w2a', n: 5 }];
+  const t = comebackTable(rows2, ages, '2026-11-01', spanDays('2026-11-02', '2026-11-16'), '2026-11-20');
+  const w = t.find((r) => r.ab === '2026-11-02');
+  assert.equal(w.w2.anteil, 0.5);
+  assert.equal(t.find((r) => r.ab === '2026-11-09').w2, null, 'Woche 2 des 10.11. ist am 23.11. vorbei');
+});
+
+test('Beschriftung: „1 Tag“ statt „1 Tage“, beide Tagesschnitte sagen, worauf sie sich beziehen', () => {
+  const js = readFileSync(new URL('./client.js', import.meta.url), 'utf8');
+  const line = js.split('\n').find((l) => l.startsWith('const dayWord'));
+  assert.ok(line, 'dayWord fehlt');
+  const dayWord = new Function(line.replace('const dayWord =', 'return') + '')();
+  assert.deepEqual([dayWord(1), dayWord(2), dayWord(0)], ['1 Tag', '2 Tage', '0 Tage']);
+  assert.ok(!js.includes("' Tage)'"), 'keine feste Mehrzahl mehr');
+  assert.ok(js.includes('gerechnet über den ganzen Zeitraum'), 'Schnitt der Kachel');
+  assert.ok(js.includes('nicht über den ganzen Zeitraum'), 'Schnitt der Nutzerzeile');
+});
+
+test('Bleiben sie?: Hauptzahl „kam in Woche 2 wieder“, alte Zahl klein als „genau am Tag 7“, Monat 2 nicht messbar', () => {
+  const js = readFileSync(new URL('./client.js', import.meta.url), 'utf8');
+  assert.ok(js.includes('kamen in Woche 2'), 'Hauptzahl');
+  assert.ok(js.includes("'Genau am Tag 7: '"), 'alte Zahl daneben');
+  assert.ok(js.includes('Monat 2 (Tag 30 bis 59)') && js.includes("'ab 5.10.0'"), 'Monat 2 wartet auf 5.10.0');
+  assert.ok(js.includes('noch nicht berechenbar'), 'wartet auf Zähler');
+});
+
+test('die Übersicht bekommt die Wiederkehr-Zähler und den ersten Schreibtag, die Sicherung auch', async () => {
+  const e = { ...env0(), DB: realD1(), SERVICE_ID: 'abc.access' };
+  const day = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  e.DB.db.exec(`INSERT INTO rueckkehr VALUES ('${day(20)}', 'w2', 3)`);
+  e.DB.db.exec(`INSERT INTO ablage VALUES ('rueckkehr_ab', '"${day(30)}"', 1)`);
+  globalThis.fetch = async () => new Response('[]');
+  const d = await (await worker.fetch(statsReq('/daten?tage=30', await token({ email: MAIL })), { ...e, ERLAUBTE_MAIL: MAIL }, undefined, verify)).json();
+  assert.deepEqual(d.rueckkehr.map((r) => [r.fenster, r.n]), [['w2', 3]]);
+  assert.equal(d.rueckkehr_ab, day(30));
+  const j = await (await worker.fetch(statsReq('/export', await token({ email: undefined, common_name: 'abc.access' })), e, undefined, verify)).json();
+  assert.equal(j.rueckkehr.length, 1, 'Sicherung');
+});
+
+test('die Zeile ohne Zahl sagt den Tagesschnitt an beiden Stellen', () => {
+  const js = readFileSync(new URL('./client.js', import.meta.url), 'utf8');
+  const fn = js.slice(js.indexOf('function userLine('), js.indexOf('\n}\n', js.indexOf('function userLine(')));
+  assert.equal(fn.split('Pro Tag sind es im Schnitt').length - 1, 2, 'ohne Zahl und beim 30-Tage-Rest');
+  assert.ok(fn.indexOf('if (!w7.bereit)') > 0 && fn.indexOf('if (!w7.bereit)') < fn.indexOf('mindestens'), 'die Zahl kommt erst nach der Prüfung');
+});

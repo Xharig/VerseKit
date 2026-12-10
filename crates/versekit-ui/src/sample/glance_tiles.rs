@@ -314,7 +314,7 @@ impl StatusLook {
         };
         if due && !self.busy.swap(true, Ordering::AcqRel) {
             let (busy, own) = (self.busy.clone(), paths.working_copy());
-            let agent = versekit_core::basetool::config::user_agent(env!("CARGO_PKG_VERSION"));
+            let agent = versekit_core::basetool::config::user_agent(versekit_core::edition::VERSION);
             let started = std::thread::Builder::new().name("uebersicht-serverstatus".into()).spawn_with_language(move || {
                 let web = net::Web::new(&agent, std::time::Duration::from_secs(15), 1 << 20);
                 serverstatus::refresh(&own, &web, now);
@@ -729,7 +729,7 @@ impl SamplePage {
             details.push(basetool);
             tones.push(if linked { Tone::Good } else { Tone::Plain });
         }
-        let own_version = env!("CARGO_PKG_VERSION");
+        let own_version = versekit_core::edition::VERSION;
         let on_offer = self.update_name();
         let newer = !on_offer.is_empty() && versekit_core::version::is_newer(&on_offer, own_version);
         details.push(if newer {

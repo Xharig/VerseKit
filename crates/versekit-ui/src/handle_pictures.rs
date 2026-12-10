@@ -171,10 +171,14 @@ impl Pictures {
                 // A picture on its way shows the spinner in its box; one that will not come keeps the quiet box.
                 if self.is_waiting(url) {
                     let side = (size * 0.45).max(8.0);
-                    egui::Spinner::new()
-                        .size(side)
-                        .color(color(scheme.accent))
-                        .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(side)));
+                    let place = Rect::from_center_size(rect.center(), Vec2::splat(side));
+                    if versekit_core::motion::reduced() {
+                        if let Some(image) = crate::icons::image(crate::widgets::STILL_SPINNER_ICON, scheme.accent, side) {
+                            image.paint_at(ui, place);
+                        }
+                    } else {
+                        egui::Spinner::new().size(side).color(color(scheme.accent)).paint_at(ui, place);
+                    }
                 }
             }
         }

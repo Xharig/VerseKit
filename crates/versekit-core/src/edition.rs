@@ -28,6 +28,15 @@ use std::path::{Path, PathBuf};
 /// Whether this program was built as the test build.
 pub const IS_TEST_BUILD: bool = cfg!(feature = "test-build");
 
+/// The version this program calls itself, everywhere it names one (`build.rs`).
+pub const VERSION: &str = env!("VERSEKIT_VERSION");
+
+/// Whether `own` is the version of this test build, which stands for the coming release: the updater treats it like a
+/// finished version that lies below that release.
+pub fn is_coming_version(own: &str) -> bool {
+    IS_TEST_BUILD && own == VERSION
+}
+
 /// Whether this is the build of the developer (the test build): the one question every part asks. Only the feature
 /// `test-build` at compile time makes it true; no setting and no environment variable can.
 pub const fn developer_build() -> bool {

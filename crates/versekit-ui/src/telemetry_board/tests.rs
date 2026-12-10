@@ -72,6 +72,40 @@ fn frame(ctx: &egui::Context, board: &mut TelemetryBoard, events: Vec<egui::Even
         .collect()
 }
 
+/// The page of the overview as a picture, with the sample body: kept where `VERSEKIT_PICTURES` names a folder.
+#[test]
+fn the_page_in_pictures() {
+    use crate::test_picture::{dark_and_light, frame, keep};
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    for scheme in dark_and_light() {
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        crate::apply(&ctx, scheme);
+        let mut board = TelemetryBoard::sample();
+        let words = texts();
+        let large = t("s_ke_gross");
+        let tile_texts = TileTexts {
+            unpin: &words[0],
+            swap: &words[1],
+            size: &words[2],
+            hide: &words[3],
+            hidden: &words[4],
+            keys: &words[5],
+            sizes: [&words[6], &words[7], &words[8], &large],
+        };
+        let image = frame(&ctx, scheme, egui::vec2(1000.0, 900.0), 1.0, |ui| {
+            board.show_settings(ui, scheme);
+            board.show(ui, scheme, &tile_texts);
+        });
+        let bright = image.pixels().filter(|p| p.0[..3] != image.get_pixel(0, 0).0[..3]).count();
+        assert!(bright > 5_000, "{}: the page is drawn ({bright} pixels differ from the ground)", scheme.id);
+        if let Some(path) = keep(&image, &format!("telemetrie-seite-{}.png", scheme.id)) {
+            eprintln!("picture: {}", path.display());
+        }
+    }
+}
+
 fn click(at: egui::Pos2) -> Vec<egui::Event> {
     let press = |pressed| egui::Event::PointerButton {
         pos: at,
@@ -789,4 +823,35 @@ fn while_the_game_is_silent_every_tile_stands_and_one_can_be_taken_off_the_prese
         }
     }
     assert_eq!(board.board.presets[0].tiles.len(), before - 1, "one tile less on the preset");
+}
+
+/// Where the game refuses, the board says so and offers the field; the paste button asks the window for the clipboard,
+/// what comes is stored at once and never shown, and Delete takes it away again.
+#[test]
+fn a_refusal_offers_the_field_and_a_pasted_passphrase_is_stored_and_never_shown() {
+    use versekit_core::basetool::secrets::{MemorySecrets, SecretStore};
+    use versekit_core::telemetry::passphrase::SECRET;
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let (mut board, _folder) = quiet_board("telemetrie-kennwort-karte", Link::WrongPassphrase);
+    let store = Arc::new(MemorySecrets::default());
+    board.key.store = Some(Arc::clone(&store));
+    let ctx = context();
+    let mut nodes = Vec::new();
+    for _ in 0..3 {
+        nodes = frame(&ctx, &mut board, Vec::new());
+    }
+    assert!(has_text(&nodes, &t("tm_status_kennwort_falsch")), "{nodes:?}");
+    assert!(has_text(&nodes, &t("tm_kennwort_gilt_keins")));
+    let paste = find(&nodes, Role::Button, &t("tm_kennwort_einfuegen")).expect("the paste button");
+    frame(&ctx, &mut board, click(paste));
+    nodes = frame(&ctx, &mut board, vec![egui::Event::Paste("made-up-passphrase\n".into())]);
+    nodes.extend(frame(&ctx, &mut board, Vec::new()));
+    assert_eq!(store.load(SECRET).expect("store").as_deref(), Some("made-up-passphrase"));
+    assert!(!has_text(&nodes, "made-up"), "never shown: {nodes:?}");
+    let nodes = frame(&ctx, &mut board, Vec::new());
+    assert!(has_text(&nodes, &t("tm_kennwort_gilt_eingefuegt")), "{nodes:?}");
+    let delete = find(&nodes, Role::Button, &t("tm_kennwort_loeschen")).expect("the delete button");
+    frame(&ctx, &mut board, click(delete));
+    assert_eq!(store.load(SECRET).expect("store"), None);
 }

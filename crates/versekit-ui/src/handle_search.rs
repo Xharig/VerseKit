@@ -110,6 +110,12 @@ fn cell(ui: &mut Ui, width: f32, height: f32, add: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// The width of the right column of a head `width` wide: its share, and never less than the marks it holds.
+fn right_column(width: f32, gap: f32) -> f32 {
+    let marks = Stance::ALL.len() as f32 * (MARK_SIZE + gap) - gap;
+    (width * RIGHT_SHARE).floor().max(marks)
+}
+
 /// The icon of a stance.
 pub fn stance_icon(stance: Stance) -> &'static str {
     match stance {
@@ -230,7 +236,7 @@ impl HandleSearch {
     pub fn with_files(paths: &Paths) -> HandleSearch {
         #[cfg(not(test))]
         let net: Option<Arc<dyn Net>> = {
-            let agent = versekit_core::basetool::config::user_agent(env!("CARGO_PKG_VERSION"));
+            let agent = versekit_core::basetool::config::user_agent(versekit_core::edition::VERSION);
             Some(Arc::new(versekit_core::net::Web::new(&agent, std::time::Duration::from_secs(10), 2 * 1024 * 1024)))
         };
         // The tests of this crate never ask the network.
@@ -908,7 +914,7 @@ impl HandleSearch {
         }
     }
 
-    /// The card of an organization (its head, the link to its page, its marks and its members) or the
+    /// The card of an organization (its head with its marks, the link to its page and its members) or the
     /// organizations of the name searched, a click opening one.
     fn org_card(&mut self, ui: &mut Ui, scheme: &Scheme, shown: &OrgShown) {
         self.limit_card(ui);
@@ -931,10 +937,6 @@ impl HandleSearch {
             if widgets::external_link(ui, scheme, &t("s_hq_org_seite")).clicked() {
                 (self.open_url)(&page::org_url(&sid));
             }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(t("s_hq_org_markieren")).small().color(color(scheme.sub)));
-                self.marks(ui, scheme, Kind::Org, &sid);
-            });
             if self.members_in_card && self.members.is_some() {
                 ui.add(egui::Separator::default().spacing(6.0));
                 self.members(ui, scheme, false);
@@ -953,7 +955,8 @@ impl HandleSearch {
     }
 
     /// The logo of an organization, beside it its name in the colour of its stance, its SID and what it asks of its
-    /// members; on the right how many it has and what it does. The text takes at most `width` with the logo.
+    /// members; on the right its marks, how many it has and what it does. The text takes at most `width` with the
+    /// logo.
     fn org_head(&mut self, ui: &mut Ui, scheme: &Scheme, org: &Org, width: f32) {
         let stance = self.relations.of(Kind::Org, &org.sid);
         let tone = stance.map_or(scheme.fg, |s| stance_color(scheme, s));
@@ -963,20 +966,13 @@ impl HandleSearch {
         self.pictures.show(ui, scheme, &org.logo, LOGO_SIZE);
         let gap = ui.spacing().item_spacing.x;
         let width = (width - LOGO_SIZE - gap).max(1.0);
-        let right = (width * RIGHT_SHARE).floor();
+        let right = right_column(width, gap);
         let middle = (width - right - gap).max(1.0);
         ui.allocate_ui_with_layout(vec2(middle, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(middle);
             ui.spacing_mut().item_spacing.y = 1.0;
-            ui.horizontal_wrapped(|ui| {
-                if let Some(stance) = stance
-                    && let Some(image) = crate::icons::image(stance_icon(stance), tone, MARK_SIZE)
-                {
-                    ui.add(image);
-                }
-                let name = if org.name.is_empty() { &org.sid } else { &org.name };
-                ui.label(RichText::new(name).font(big.clone()).color(color(tone)));
-            });
+            let name = if org.name.is_empty() { &org.sid } else { &org.name };
+            ui.label(RichText::new(name).font(big.clone()).color(color(tone)));
             ui.label(RichText::new(tf("s_hq_sid", &[("sid", Arg::Text(org.sid.clone()))])).font(bold.clone()));
             if !org.commitment.is_empty() {
                 ui.label(&org.commitment);
@@ -985,6 +981,9 @@ impl HandleSearch {
         ui.allocate_ui_with_layout(vec2(right, 0.0), Layout::top_down(Align::Max), |ui| {
             ui.set_width(right);
             ui.spacing_mut().item_spacing.y = 1.0;
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                self.marks(ui, scheme, Kind::Org, &org.sid);
+            });
             if let Some(members) = org.members {
                 ui.label(RichText::new(tf("s_hq_mitglieder", &[("n", Arg::Int(members as i64))])).font(bold.clone()));
             }
@@ -1036,13 +1035,15 @@ impl HandleSearch {
         self.pictures.show(ui, scheme, &profile.image, AVATAR_SIZE);
         let gap = ui.spacing().item_spacing.x;
         let width = (width - AVATAR_SIZE - gap).max(1.0);
-        let right = (width * RIGHT_SHARE).floor();
+        let right = right_column(width, gap);
         let middle = (width - right - gap).max(1.0);
         ui.allocate_ui_with_layout(vec2(middle, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(middle);
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.horizontal_wrapped(|ui| {
-                if let Some((stance, _, _)) = &stance
+                // A mark of the handle itself shows in its marks; the sign beside the name is for one of its
+                // organizations.
+                if let Some((stance, Kind::Org, _)) = &stance
                     && let Some(image) = crate::icons::image(stance_icon(*stance), tone, MARK_SIZE)
                 {
                     ui.add(image);
@@ -1074,6 +1075,9 @@ impl HandleSearch {
         ui.allocate_ui_with_layout(vec2(right, 0.0), Layout::top_down(Align::Max), |ui| {
             ui.set_width(right);
             ui.spacing_mut().item_spacing.y = 1.0;
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                self.marks(ui, scheme, Kind::Handle, &profile.handle);
+            });
             if !profile.record.is_empty() {
                 ui.label(RichText::new(&profile.record).font(big.clone()));
             }
@@ -1083,7 +1087,7 @@ impl HandleSearch {
         });
     }
 
-    /// The organizations, the age of the data, the links and the marks.
+    /// The organizations, the age of the data and the link to the profile.
     fn body(&mut self, ui: &mut Ui, scheme: &Scheme, found: &Found) {
         let orgs = &found.card.orgs;
         let line = |ui: &mut Ui| {
@@ -1118,11 +1122,6 @@ impl HandleSearch {
         if widgets::external_link(ui, scheme, &t("s_hq_profil")).clicked() {
             (self.open_url)(&found.card.url());
         }
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(t("s_hq_handle_markieren")).small().color(color(scheme.sub)));
-            let handle = found.card.profile.handle.clone();
-            self.marks(ui, scheme, Kind::Handle, &handle);
-        });
     }
 
     /// One organization: its logo, beside it the name, the SID, the rank and the rank stars; on the right its marks
@@ -1349,10 +1348,15 @@ impl HandleSearch {
     }
 
     /// The four marks of a stance for `name`; the one set in its colour. A click sets that stance, on the one
-    /// set it takes it away.
+    /// set it takes it away. They stand friendly to hostile from left to right, also in a layout that runs from
+    /// the right.
     pub fn marks(&mut self, ui: &mut Ui, scheme: &Scheme, kind: Kind, name: &str) {
         let set = self.relations.of(kind, name);
-        for stance in Stance::ALL {
+        let mut order = Stance::ALL;
+        if ui.layout().prefer_right_to_left() {
+            order.reverse();
+        }
+        for stance in order {
             let on = set == Some(stance);
             let tone = if on { stance_color(scheme, stance) } else { scheme.sub };
             let meaning = if on {
@@ -1544,11 +1548,16 @@ impl HandleSearch {
         // A list of another marking tool comes as TOML.
         let lists = t("s_hq_listen_filter");
         let readable: file_dialog::Filters = &[(lists.as_str(), &["json", "toml"])];
-        if ui.add(widgets::Button::new(&export, ButtonKind::Normal, scheme)).clicked() && self.export.is_none() {
+        // While a dialog is open both wait, with the reason: a click would otherwise do nothing.
+        let open_word = t("s_hgl_dialog_offen");
+        let open = (self.export.is_some() || self.import.is_some()).then_some(open_word.as_str());
+        let button = widgets::Button::new(&export, ButtonKind::Normal, scheme).blocked(open);
+        if ui.add(button).clicked() && self.export.is_none() {
             let pending = file_dialog::save_file(ui.ctx(), &export, filters, None, "versekit-beziehungen.json");
             self.export = Some((pending, self.relations.export_text()));
         }
-        if ui.add(widgets::Button::new(&import, ButtonKind::Normal, scheme)).clicked() && self.import.is_none() {
+        let button = widgets::Button::new(&import, ButtonKind::Normal, scheme).blocked(open);
+        if ui.add(button).clicked() && self.import.is_none() {
             self.import = Some(file_dialog::open_file(ui.ctx(), &import, readable, None));
         }
     }
@@ -1841,6 +1850,71 @@ pub(crate) mod tests {
             nodes.iter().find(|(role, label, _)| *role == Role::Link && *label == t("s_hq_profil")).expect("link");
         frame(&ctx, &mut search, click(link.2), egui::Modifiers::NONE);
         assert!(OPENED.lock().map(|l| l.iter().any(|u| u.ends_with("/citizens/Musterpilot"))).unwrap_or(false));
+    }
+
+    /// The marks of the handle and of its organization stand friendly first and hostile last, and those of the
+    /// handle stand beside its name.
+    #[test]
+    fn the_marks_run_from_friendly_to_hostile_and_those_of_the_handle_stand_by_its_name() {
+        let _lang = german();
+        let dir = versekit_core::testdir::Dir::new("handle-suche-marken");
+        let mut search = search_with_site(&dir);
+        let ctx = context();
+        search.search(&ctx, "Musterpilot", false);
+        settle(&ctx, &mut search);
+        frame(&ctx, &mut search, Vec::new(), egui::Modifiers::NONE);
+        let nodes = frame(&ctx, &mut search, Vec::new(), egui::Modifiers::NONE);
+        let marks = |key: &str| -> Vec<egui::Pos2> {
+            Stance::ALL
+                .iter()
+                .map(|stance| {
+                    let meaning =
+                        tf(key, &[("haltung", Arg::Text(t(stance.label()))), ("org", Arg::Text("TEST".into()))]);
+                    let found = nodes.iter().find(|(role, label, _)| *role == Role::CheckBox && *label == meaning);
+                    found.unwrap_or_else(|| panic!("{meaning}: {nodes:?}")).2
+                })
+                .collect()
+        };
+        let (handle, org) = (marks("s_hq_handle_als"), marks("s_hq_org_als"));
+        for row in [&handle, &org] {
+            assert!(row.windows(2).all(|pair| pair[0].x < pair[1].x), "friendly left, hostile right: {row:?}");
+        }
+        // The field holds the handle too: the name of the card is the label.
+        let name = nodes.iter().find(|(role, label, _)| *role == Role::Label && label == "Musterpilot").expect("name");
+        assert!((handle[0].y - name.2.y).abs() < 12.0 && handle[0].x > name.2.x, "{handle:?} {name:?}");
+        assert!(handle[0].y < org[0].y, "{handle:?} {org:?}");
+    }
+
+    /// A mark of the handle shows in its marks alone; the sign beside the name stands for the mark of one of its
+    /// organizations.
+    #[test]
+    fn the_sign_beside_the_name_stands_only_for_a_mark_of_an_organization() {
+        let _lang = german();
+        let dir = versekit_core::testdir::Dir::new("handle-suche-zeichen");
+        let mut search = search_with_site(&dir);
+        let ctx = context();
+        search.search(&ctx, "Musterpilot", false);
+        settle(&ctx, &mut search);
+        let scheme = versekit_core::theme::current();
+        let signs = |search: &mut HandleSearch| {
+            let mut output = egui::FullOutput::default();
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 800.0))),
+                    ..Default::default()
+                };
+                output = ctx.run_ui(input, |ui| search.card(ui, scheme));
+                output.textures_delta.clear();
+            }
+            boxes(&output.shapes, MARK_SIZE).1
+        };
+        let unmarked = signs(&mut search);
+        assert!(unmarked >= 2 * Stance::ALL.len(), "the marks are drawn: {unmarked}");
+        search.mark(Kind::Handle, "Musterpilot", Stance::Friendly);
+        assert_eq!(signs(&mut search), unmarked, "no second sign for the own mark");
+        search.mark(Kind::Handle, "Musterpilot", Stance::Friendly);
+        search.mark(Kind::Org, "TEST", Stance::Hostile);
+        assert_eq!(signs(&mut search), unmarked + 1, "the sign of the organization");
     }
 
     const RICH_PROFILE: &str = r#"<p class="entry citizen-record"><span class="label">UEE Citizen Record</span>
@@ -2239,6 +2313,22 @@ pub(crate) mod tests {
         let count = tf("s_hq_mitglieder", &[("n", Arg::Int(40))]);
         assert!(has("Testgeschwader") && has(&sid) && has(&count) && has("Regular") && has("Security"), "{nodes:?}");
         assert!(has("Orgmitglied"), "the member in the card: {nodes:?}");
+        // Its marks stand beside the name, friendly to hostile from left to right, above the link.
+        let places: Vec<egui::Pos2> = Stance::ALL
+            .iter()
+            .map(|stance| {
+                let meaning = tf(
+                    "s_hq_org_als",
+                    &[("haltung", Arg::Text(t(stance.label()))), ("org", Arg::Text("ORGKARTE".into()))],
+                );
+                nodes.iter().find(|(r, l, _)| *r == Role::CheckBox && *l == meaning).expect("a mark").2
+            })
+            .collect();
+        assert!(places.windows(2).all(|pair| pair[0].x < pair[1].x), "{places:?}");
+        let name = nodes.iter().find(|(r, l, _)| *r == Role::Label && l == "Testgeschwader").expect("name").2;
+        let page_link = nodes.iter().find(|(r, l, _)| *r == Role::Link && *l == t("s_hq_org_seite")).expect("link").2;
+        assert!((places[0].y - name.y).abs() < 12.0 && places[0].x > name.x, "{places:?} {name:?}");
+        assert!(places[0].y < page_link.y, "{places:?} {page_link:?}");
         // Its marks set the stance of the organization.
         let meaning =
             tf("s_hq_org_als", &[("haltung", Arg::Text(t("s_hq_feindlich"))), ("org", Arg::Text("ORGKARTE".into()))]);
@@ -2511,7 +2601,6 @@ pub(crate) mod tests {
             "s_hq_org_als",
             "s_hq_markierung_weg",
             "s_hq_markiert",
-            "s_hq_handle_markieren",
             "s_hq_export",
             "s_hq_import",
             "s_hq_export_ok",
@@ -2543,7 +2632,6 @@ pub(crate) mod tests {
             "s_hq_verlauf",
             "s_hq_nichts_gefunden",
             "s_hq_org_seite",
-            "s_hq_org_markieren",
             "s_hq_auswahl",
             "s_hq_auswahl_klick",
             "s_hqm_auf",

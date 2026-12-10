@@ -80,6 +80,8 @@ pub mod refinery_sync;
 pub mod schedule;
 pub mod scopes;
 pub mod secrets;
+pub mod joborders;
+pub mod loaners;
 pub mod ship_area;
 pub mod ship_sync;
 pub mod state;

@@ -48,6 +48,11 @@ try {
     $plugins = Join-Path $Target 'streamdeck'
     & (Join-Path $PSScriptRoot 'streamdeck_paket.ps1') -Target $plugins | Out-Null
     Copy-Item -Force (Join-Path $plugins 'VerseKit.streamDeckPlugin') (Join-Path $Target 'release')
+    $touch = Join-Path $Target 'touchportal'
+    & (Join-Path $PSScriptRoot 'touchportal_paket.ps1') -Target $touch | Out-Null
+    Copy-Item -Force (Join-Path $touch 'VerseKit.tpp'), (Join-Path $touch 'VerseKit-Icons.tpi'), (Join-Path $touch 'VerseKit-Seiten-*.tpz2') (Join-Path $Target 'release')
+    # The Hangar-Exporter for Firefox beside the program, as the installer puts it.
+    & (Join-Path $repo 'packaging\hangar-exporter.ps1') -Out (Join-Path $Target 'release\erweiterung') | Out-Null
 }
 finally {
     Pop-Location

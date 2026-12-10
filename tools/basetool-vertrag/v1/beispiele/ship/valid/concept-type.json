@@ -1,0 +1,14 @@
+{
+  "shipId": "s-8",
+  "version": 1,
+  "shipType": {
+    "bt": "st-javelin",
+    "name": "Aegis Javelin"
+  },
+  "insurance": {
+    "kind": "LTI"
+  },
+  "origin": "PLEDGE",
+  "typeStatus": "CONCEPT_SHIP",
+  "fitted": false
+}

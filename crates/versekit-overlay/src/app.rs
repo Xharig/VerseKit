@@ -160,6 +160,26 @@ pub struct HiddenNote {
 
 /// How long a started main program has to mark its window.
 const MAIN_STARTING: Duration = Duration::from_secs(10);
+
+/// How long after a second start the main window is given the front once it shows.
+const FRONT_WAIT: Duration = Duration::from_secs(15);
+
+/// What a frame does about the front a second start asked for.
+#[derive(Debug, PartialEq, Eq)]
+enum Front {
+    Wait,
+    Give(isize),
+    Drop,
+}
+
+/// The front for the main window `shown` (none while it is not on a screen yet), `waited` after the second start.
+fn front_step(waited: Duration, shown: Option<isize>) -> Front {
+    match shown {
+        _ if waited > FRONT_WAIT => Front::Drop,
+        Some(window) => Front::Give(window),
+        None => Front::Wait,
+    }
+}
 /// How long a page asked for waits for the main window that is being started.
 const PAGE_WAIT: Duration = Duration::from_secs(60);
 /// How often the game and the location are looked at.
@@ -179,8 +199,10 @@ const GAME_SWITCH_EVERY: Duration = Duration::from_secs(10);
 #[derive(Default)]
 pub struct EarnedToday {
     pub shown: Option<versekit_ui::earned_today::Earned>,
+    /// The balance of the account of the finance page, as last worked out.
+    pub account: Option<f64>,
     asked: Option<Instant>,
-    pending: Option<Receiver<Option<versekit_ui::earned_today::Earned>>>,
+    pending: Option<Receiver<versekit_ui::earned_today::Money>>,
 }
 /// A frame at least this often: pointer, click-through and the timers.
 const TICK: Duration = Duration::from_millis(120);
@@ -527,6 +549,8 @@ pub struct OverlayApp {
     /// The reader of the game telemetry, while the dashboard is on; it asks this switch before each connection.
     telemetry: Option<versekit_core::telemetry::Reader>,
     telemetry_allowed: Arc<AtomicBool>,
+    /// When a message of the telemetry draws a picture: shared with the thread of the reader.
+    telemetry_pace: Arc<Mutex<crate::telemetry_pace::Pace>>,
     /// How many messages the Stream Deck was given the values of: new ones only after new messages.
     telemetry_told: Option<u64>,
     /// The seat of the player from the telemetry, for the page of the Stream Deck.
@@ -567,6 +591,8 @@ pub struct OverlayApp {
     pending_page: Option<(Signal, Instant)>,
     /// A page a key of the Stream Deck asked for while the main window was not there yet, by its key.
     pending_key: Option<(String, Instant)>,
+    /// A second start asked for the main window, at this time: it gets the front once it shows.
+    front_wanted: Option<Instant>,
     /// The interface of the Stream Deck, once its setting was on.
     deck: Option<crate::streamdeck_host::Deck>,
     /// What the interface needs to start, until it starts.
@@ -597,10 +623,11 @@ pub struct OverlayApp {
     pub nudged: Vec<(i32, i32)>,
 }
 
-/// Does the interface of the Stream Deck run: switched on, on the own data of a real start, never in the self-check
-/// (`--probe`), so the real plugin never meets a test overlay and no window of the Stream Deck program comes up.
-pub fn deck_wanted(on: bool, probe: bool, real: bool, other_data: bool) -> bool {
-    on && !probe && real && !other_data
+/// Does the interface of the Stream Deck run: switched on, in a real start (on the own data or on a copy of the data,
+/// which leaves its key file apart from the real one, `Deck::start`), never in the self-check (`--probe`), so no
+/// window of the Stream Deck program comes up.
+pub fn deck_wanted(on: bool, probe: bool, real: bool) -> bool {
+    on && !probe && real
 }
 
 /// The probe of Windows and the one of X11; on macOS a placeholder type.
@@ -985,6 +1012,17 @@ impl OverlayApp {
         if data.iter().any(|(k, _)| k == theme::SETTING) && theme::set_current(theme::choice_of(&data).id) {
             versekit_ui::apply(ctx, theme::current());
         }
+        // Stronger contrast and reduced motion follow the main window at once.
+        let contrast = theme::contrast_of(&data);
+        if contrast != theme::high_contrast() {
+            theme::set_high_contrast(contrast);
+            versekit_ui::apply(ctx, theme::current());
+        }
+        let still = versekit_core::motion::choice_of(&data, versekit_core::motion::system_reduces());
+        if still != versekit_core::motion::reduced() {
+            versekit_core::motion::set_reduced(still);
+            versekit_ui::apply_motion(ctx, still);
+        }
         language::set_language(language::choice_of(&data));
         self.points = font_size::font_points(&data, &paths.host);
         self.apply_zoom(ctx);
@@ -1068,7 +1106,7 @@ impl OverlayApp {
         };
         let setup = versekit_core::scmdb_bridge::Setup {
             host: paths.host.clone(),
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            version: versekit_core::edition::VERSION.to_string(),
             namer: Box::new(|paths: &Paths| {
                 let catalog = versekit_gamedata::list::list_catalog_offline(paths);
                 let known = versekit_core::collection::Known::new(
@@ -1157,6 +1195,14 @@ impl OverlayApp {
         if event == Event::Scanner {
             self.scanner_line_until = now + self.popup_seconds();
         }
+    }
+
+    /// A status line the player caused (a key, a button of the bar, the tray): the line, and a folded or waiting
+    /// overlay opens for the time of a find, so it is seen.
+    pub(crate) fn tell(&mut self, message: impl Into<Message>) {
+        self.status = message.into();
+        let now = self.now();
+        self.vis.found(now, self.popup_seconds());
     }
 
     /// How long the notice of an armistice zone stays, and how long it opens a folded overlay: the time the player set
@@ -1277,7 +1323,7 @@ impl OverlayApp {
         // How a start went: a reason is shown and noted, as in 4.12.
         while let Ok(result) = self.launch_rx.try_recv() {
             if let Err(reason) = result {
-                self.status = Phrase::new("s_sp_start_nein").with("0", reason.as_str()).into();
+                self.tell(Phrase::new("s_sp_start_nein").with("0", reason.as_str()));
                 versekit_core::errors::record("overlay.spiel_starten", &reason);
             }
         }
@@ -1513,7 +1559,7 @@ impl OverlayApp {
     /// happens, and nothing is said.
     fn toggle_anti_afk_by_key(&mut self) {
         if let Some(on) = self.afk.toggle() {
-            self.status = Afk::said(on).into();
+            self.tell(Afk::said(on));
             self.key_pressed(true);
         }
     }
@@ -1529,7 +1575,7 @@ impl OverlayApp {
     /// stay), said in the status line, with the click of the sounds when they are on.
     fn clear_by_key(&mut self) {
         self.rows.clear();
-        self.status = Phrase::new("ov_geleert").into();
+        self.tell(Phrase::new("ov_geleert"));
         self.key_pressed(true);
     }
 
@@ -1537,7 +1583,7 @@ impl OverlayApp {
     /// the small window opens), said in the status line, with the click of the sounds when they are on.
     fn learn_by_key(&mut self) {
         self.learn_scanner();
-        self.status = Phrase::new("ov_anlernen_offen").into();
+        self.tell(Phrase::new("ov_anlernen_offen"));
         self.key_pressed(true);
     }
 
@@ -1585,7 +1631,7 @@ impl OverlayApp {
     /// window opens on the page about the update instead.
     pub fn update_now(&mut self) {
         if self.args.probe.is_none() && crate::ask_update_now() {
-            self.status = Phrase::new("ov_update_holt").into();
+            self.tell(Phrase::new("ov_update_holt"));
         } else {
             self.open_main(Signal::OpenAbout);
         }
@@ -1714,7 +1760,7 @@ impl OverlayApp {
                 };
                 let counter = self.counter.as_deref();
                 self.tray =
-                    Some(crate::tray::Tray::start(shell, &language::t("hf_titel"), env!("CARGO_PKG_VERSION"), counter));
+                    Some(crate::tray::Tray::start(shell, &language::t("hf_titel"), versekit_core::edition::VERSION, counter));
                 // Counter check: the icon takes the guard of the focus away.
                 if counter == Some("symbol_fokus") {
                     crate::win::install(self.hwnd, false, true, true);
@@ -1790,7 +1836,7 @@ impl OverlayApp {
         if self.args.probe.is_some() {
             self.opened.push(url.to_string());
         } else if !versekit_core::browser::open_in_browser(url) {
-            self.status = Phrase::new("s_ub_auf_nein").with("0", url).into();
+            self.tell(Phrase::new("s_ub_auf_nein").with("0", url));
         }
     }
 
@@ -2047,7 +2093,7 @@ impl OverlayApp {
             Action::Launch => self.launch_game(),
             Action::Extra(afk::ID) => {
                 if let Some(on) = self.afk.toggle() {
-                    self.status = Afk::said(on).into();
+                    self.tell(Afk::said(on));
                 }
             }
             Action::Extra(BELL) => self.open_main(Signal::OpenAbout),
@@ -2056,8 +2102,8 @@ impl OverlayApp {
             // An extra without a task does nothing (the placeholders of the self-check).
             Action::Extra(_) => {}
             Action::Rescan => match &self.asks {
-                Some(asks) if asks.send(Ask::Rescan).is_ok() => self.status = Phrase::new("ov_liest").into(),
-                _ => self.status = Phrase::new("s_be_neu_kein").into(),
+                Some(asks) if asks.send(Ask::Rescan).is_ok() => self.tell(Phrase::new("ov_liest")),
+                _ => self.tell(Phrase::new("s_be_neu_kein")),
             },
         }
     }
@@ -2158,7 +2204,8 @@ impl OverlayApp {
     /// The interface of the Stream Deck as its setting says: started the first time it is on (only on the own data,
     /// never in the self-check), on or off afterwards; the state it shows, and what its keys asked of the overlay.
     fn follow_deck(&mut self, now: f64) {
-        let wanted = deck_wanted(self.settings.streamdeck, self.args.probe.is_some(), self.args.real, self.args.data.is_some());
+        let wanted =
+            deck_wanted(self.settings.streamdeck, self.args.probe.is_some(), self.args.real || self.args.data.is_some());
         if wanted
             && self.deck.is_none()
             && let (Some(paths), Some(parts)) = (&self.paths, self.deck_parts.take())
@@ -2246,6 +2293,9 @@ impl OverlayApp {
             self.away_hints.push(text.clone());
         }
         self.rows.push(Row::Hint { text: Message::Plain(text.clone()), contract: None }, self.settings.rows);
+        // The player pressed the key: a folded or waiting overlay opens for a while, so the row is seen.
+        let now = self.now();
+        self.vis.found(now, self.popup_seconds());
         Some(text)
     }
 
@@ -2257,6 +2307,24 @@ impl OverlayApp {
             self.rows.remove_hints(|text| matches!(text, Message::Plain(text) if *text == old));
         }
         self.refinery_hint = self.scan_notice_row(notice);
+    }
+
+    /// Gives the main window the front and the keyboard after a second start ([`front_step`]), on whatever screen it
+    /// lies.
+    fn follow_front(&mut self, ctx: &egui::Context) {
+        let Some(asked) = self.front_wanted else { return };
+        let shown = window_signal::find(Role::Main).filter(|&hwnd| window_signal::is_shown(hwnd));
+        match front_step(asked.elapsed(), shown) {
+            Front::Wait => ctx.request_repaint_after(Duration::from_millis(100)),
+            Front::Give(_hwnd) => {
+                self.front_wanted = None;
+                #[cfg(windows)]
+                if self.args.probe.is_none() {
+                    crate::win::give_front(_hwnd);
+                }
+            }
+            Front::Drop => self.front_wanted = None,
+        }
     }
 
     pub fn open_main(&mut self, signal: Signal) {
@@ -2285,7 +2353,7 @@ impl OverlayApp {
         let preview = if given.is_none() { main_program() } else { None };
         let chosen = main_command(given, &self.args.main_args, self.args.data.as_deref(), preview, folder.as_deref());
         let Some((program, args)) = chosen else {
-            self.status = Phrase::new("ov_uebersicht_fehlt").into();
+            self.tell(Phrase::new("ov_uebersicht_fehlt"));
             return;
         };
         // The probe is taken out of `self` while it runs a step: the switch decides.
@@ -2306,8 +2374,12 @@ impl OverlayApp {
             Ok(child) => {
                 self.started_main = Some(Instant::now());
                 self.main_child = Some(child);
+                self.tell(Phrase::new("ov_haupt_startet"));
             }
-            Err(_) => self.status = Phrase::new("ov_uebersicht_fehlt").into(),
+            Err(e) => {
+                versekit_core::errors::record("overlay.hauptfenster", &e);
+                self.tell(Phrase::new("ov_uebersicht_fehlt"));
+            }
         }
     }
 
@@ -2373,7 +2445,7 @@ impl OverlayApp {
             return;
         }
         let Some(paths) = self.paths.as_ref().map(Paths::working_copy) else { return };
-        self.status = Phrase::new("s_sp_start_lauft").into();
+        self.tell(Phrase::new("s_sp_start_lauft"));
         let (spawner, sender) = (Arc::clone(&self.spawner), self.launch_tx.clone());
         versekit_core::language::spawn_with_language(move || {
             let _ = sender.send(game_start::start_game(&paths, &spawner));
@@ -2465,7 +2537,7 @@ impl OverlayApp {
             if self.scanner.show_frame(theme::current()) {
                 ctx.request_repaint_after(Duration::from_secs_f64(scanner::FRAME_SHOW_S + 0.3));
             } else {
-                self.status = Phrase::new("ov_rahmen_kein_spiel").into();
+                self.tell(Phrase::new("ov_rahmen_kein_spiel"));
             }
         }
         // The info bar shows the reading itself: the window of the scanner then stays closed, unless the player
@@ -2511,7 +2583,7 @@ impl OverlayApp {
         let on = !self.settings.click_through;
         self.settings.click_through = on;
         self.store(keys::CLICK_THROUGH, Value::Bool(on));
-        self.status = Phrase::new(if on { "ov_v_schloss_zu" } else { "ov_schloss_offen" }).into();
+        self.tell(Phrase::new(if on { "ov_v_schloss_zu" } else { "ov_schloss_offen" }));
     }
 
     /// The sounds of the overlay on or off, as the setting of the overlay page.
@@ -2525,7 +2597,7 @@ impl OverlayApp {
         let on = !self.settings.scanner;
         self.settings.scanner = on;
         self.store(versekit_core::signature_watch::SETTING, Value::Bool(on));
-        self.status = Scanner::said(on).into();
+        self.tell(Scanner::said(on));
     }
 
     /// The teaching: the scanner goes on with it (without a running watch there is no picture to teach from), and
@@ -2630,7 +2702,9 @@ impl OverlayApp {
         // A second start asked for the main window (counter check: it is passed over).
         if self.overview_asked.swap(false, Ordering::Relaxed) && self.counter.as_deref() != Some("zweiter_start") {
             self.act(&ctx, Action::Overview);
+            self.front_wanted = Some(Instant::now());
         }
+        self.follow_front(&ctx);
         self.measure_default(ui);
         if language::current() != self.title_lang {
             self.title_lang = language::current();
@@ -2667,7 +2741,9 @@ impl OverlayApp {
         // The refinery jobs, then the jobs of the fabricator, in the same lines under the contracts.
         // The windows of the parts follow the settings; their content is drawn with the overlay's.
         let panes = self.settings.panes.clone();
-        let (dashboard, mut telemetry_lines, heading) = self.dashboard(&ctx);
+        let (dashboard, telemetry_lines, heading) = self.dashboard(&ctx);
+        // Earned today and the balance of the log need no telemetry.
+        let mut telemetry_lines = self.money_lines(telemetry_lines, Instant::now());
         // The helmet reminder stands with the warnings of the telemetry, but comes from the log: without the telemetry
         // it is the only line.
         if let Some(alarm) = self.helmet_alarm(&ctx) {
@@ -2825,9 +2901,6 @@ impl OverlayApp {
         }
         if out.unhide {
             self.unhide_contract();
-        }
-        if out.hide_earned {
-            self.hide_earned();
         }
         // The overlay only shows the bank; a click on its line opens the bank page of the main window.
         if out.open_bank {
@@ -2990,7 +3063,8 @@ impl OverlayApp {
         if let Some(pending) = &self.earned.pending {
             match pending.try_recv() {
                 Ok(found) => {
-                    self.earned.shown = found;
+                    self.earned.shown = found.earned;
+                    self.earned.account = found.account;
                     self.earned.pending = None;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => self.earned.pending = None,
@@ -3010,11 +3084,26 @@ impl OverlayApp {
         self.earned.shown.clone()
     }
 
-    /// The player hid the line "earned today": it stays away, also at the next start, until the switch turns it on.
-    pub fn hide_earned(&mut self) {
-        self.settings.earned_today = false;
-        self.earned = EarnedToday::default();
-        self.store(keys::SHOW_EARNED_TODAY, Value::Bool(false));
+    /// The lines that need no telemetry, put on the lines the telemetry gave (`None` while it reads nothing): "earned
+    /// today" while its switch is on, and while the telemetry gives no balance the balance of the finance page marked
+    /// "according to the log" (only with the switch of the balance and once the player entered a balance there).
+    fn money_lines(&mut self, lines: Option<view::TelemetryLines>, now: Instant) -> Option<view::TelemetryLines> {
+        let (want_earned, want_balance) =
+            (self.settings.earned_today, self.settings.sections.contains(Section::Balance));
+        if !want_earned && !want_balance {
+            return lines;
+        }
+        let earned = self.earned_today(now);
+        let account = self.earned.account;
+        let mut lines = lines.unwrap_or_default();
+        if want_earned && lines.earned.is_none() {
+            lines.earned = earned;
+        }
+        if want_balance && lines.balance.is_none() {
+            lines.balance_log = account
+                .map(|balance| versekit_ui::earned_today::account_line(balance, language::current(), versekit_core::streamer::active()));
+        }
+        (lines != view::TelemetryLines::default()).then_some(lines)
     }
 
     /// Whether a line of the telemetry (balance, warnings) is switched on and the game runs: only then the lines read
@@ -3097,12 +3186,43 @@ impl OverlayApp {
             return (None, None, None);
         }
         self.telemetry_allowed.store(self.settings.telemetry_on, Ordering::Relaxed);
+        let shown = crate::telemetry_pace::Shown {
+            board: self
+                .settings
+                .panes
+                .dashboard
+                .then(|| (self.settings.telemetry_board.clone(), self.settings.telemetry_tab)),
+            limits: self.settings.warnings,
+            compass,
+            balance: lines_wanted && self.settings.sections.contains(Section::Balance),
+            every: deck.is_some(),
+        };
+        {
+            let mut pace = self.telemetry_pace.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if pace.shown != shown {
+                pace.shown = shown;
+            }
+        }
         let allowed = Arc::clone(&self.telemetry_allowed);
-        let wake = ctx.clone();
+        let (wake, paced, pace) = (ctx.clone(), ctx.clone(), Arc::clone(&self.telemetry_pace));
+        // The self-check writes nothing into the game.
+        let key_paths = self.paths.as_ref().filter(|_| self.probe.is_none());
         let reader = self.telemetry.get_or_insert_with(|| {
-            versekit_core::telemetry::Reader::start(
+            let own = key_paths.map(|paths| Paths::new(paths.host.clone()));
+            let key = own.map(versekit_core::telemetry::passphrase_of);
+            versekit_core::telemetry::Reader::start_watching(
+                move || key.as_ref().map(|offer| offer()).unwrap_or_default(),
                 move || allowed.load(Ordering::Relaxed),
                 move || wake.request_repaint(),
+                // Each message draws a picture only when something shown looks different (`telemetry_pace`).
+                move |state, now| {
+                    use crate::telemetry_pace::Wake;
+                    match pace.lock().unwrap_or_else(std::sync::PoisonError::into_inner).news(state, now) {
+                        Wake::Not => {}
+                        Wake::Now => paced.request_repaint(),
+                        Wake::After(after) => paced.request_repaint_after(after),
+                    }
+                },
             )
         });
         let (state, link) = reader.snapshot();
@@ -3145,6 +3265,7 @@ impl OverlayApp {
             &self.settings.warnings,
             self.settings.tile_names,
         );
+        dashboard.rows = self.settings.dash_rows;
         // From 5.0: while the switch of the game is off, the waiting board says where to turn it on.
         if link == versekit_core::telemetry::Link::Waiting {
             let switch = self.game_switch(Instant::now());
@@ -3274,6 +3395,7 @@ impl eframe::App for OverlayApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.telemetry_pace.lock().unwrap_or_else(std::sync::PoisonError::into_inner).painted(Instant::now());
         self.frame(ui);
     }
 
@@ -3725,6 +3847,7 @@ impl OverlayApp {
             pane_windows: Vec::new(),
             telemetry: None,
             telemetry_allowed: Arc::new(AtomicBool::new(false)),
+            telemetry_pace: Arc::default(),
             telemetry_told: None,
             seat_watch: Default::default(),
             seat_preset_taken: false,
@@ -3746,6 +3869,7 @@ impl OverlayApp {
             started_main: None,
             pending_page: None,
             pending_key: None,
+            front_wanted: None,
             deck: None,
             deck_parts: p.deck,
             deck_snapshot: Arc::default(),
@@ -3845,6 +3969,7 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
             versekit_ui::install(&cc.egui_ctx);
             let _ = crate::CONTEXT.set(cc.egui_ctx.clone());
             versekit_ui::apply(&cc.egui_ctx, theme::current());
+            versekit_ui::apply_motion(&cc.egui_ctx, versekit_core::motion::reduced());
             versekit_ui::apply_window_size(&cc.egui_ctx, points, size_percent);
             cc.egui_ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnTop));
             let hwnd = hwnd_of(cc);
@@ -3955,7 +4080,7 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
                 let ctx = cc.egui_ctx.clone();
                 let start = watcher::Start {
                     host: paths.host.clone(),
-                    version: env!("CARGO_PKG_VERSION"),
+                    version: versekit_core::edition::VERSION,
                     guard: guard.clone(),
                     counter_write: args.counter.as_deref() == Some("schreiben"),
                     archive: args.archive.clone(),
@@ -4415,11 +4540,10 @@ mod tests {
 
     #[test]
     fn the_stream_deck_interface_never_runs_in_the_self_check() {
-        assert!(deck_wanted(true, false, true, false), "on, a real start on the own data");
-        assert!(!deck_wanted(true, true, true, false), "--probe: never, the plugin must not meet a test overlay");
-        assert!(!deck_wanted(true, false, false, false), "no real start");
-        assert!(!deck_wanted(true, false, true, true), "other data");
-        assert!(!deck_wanted(false, false, true, false), "switched off");
+        assert!(deck_wanted(true, false, true), "on, a real start (also on a copy of the data)");
+        assert!(!deck_wanted(true, true, true), "--probe: never, the plugin must not meet a test overlay");
+        assert!(!deck_wanted(true, false, false), "no real start");
+        assert!(!deck_wanted(false, false, true), "switched off");
     }
 
     #[test]
@@ -6190,23 +6314,89 @@ mod tests {
         let _ = std::fs::remove_dir_all(&fresh);
     }
 
-    /// The button of the line "earned today" hides it for good: the switch goes off, also in the settings for the
-    /// next start, and the line of the telemetry carries it no more.
+    /// Switched off and on again in the settings: the line is back without a restart, with nought
+    /// while nothing was booked today.
     #[test]
-    fn the_line_earned_today_is_hidden_for_good_by_its_button() {
-        let root = scratch("heute-verdient");
+    fn the_switch_brings_the_line_earned_today_back_also_without_a_booking() {
+        let root = scratch("heute-verdient-zurueck");
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
         let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
         let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
-        let reading = Paths::new(paths.host.clone());
-        // Written in the frame thread, as the test of the folded overlay does.
+        let settings_window = Paths::for_copy(paths.host.clone(), &root.to_string_lossy()).expect("a copy");
         let args = Args { counter: Some("im_bildfaden".into()), ..Args::default() };
         let mut bench = bench(args, true, Some(paths));
-        assert!(bench.app.settings.earned_today, "on from the start");
-        bench.app.earned.shown = Some(versekit_ui::earned_today::Earned { net: 1_000, posts: Vec::new() });
-        bench.app.hide_earned();
-        assert!(!bench.app.settings.earned_today && bench.app.earned.shown.is_none());
-        assert!(!versekit_core::overlay::Settings::read(&reading).earned_today, "kept for the next start");
+        let app = &mut bench.app;
+        let ctx = egui::Context::default();
+        // The working out runs in a thread of its own: ask until it has answered.
+        let line = |app: &mut OverlayApp| {
+            let end = Instant::now() + Duration::from_secs(20);
+            loop {
+                let found = app.money_lines(None, Instant::now()).and_then(|lines| lines.earned);
+                if found.is_some() || (app.earned.pending.is_none() && app.earned.asked.is_some()) || Instant::now() > end {
+                    return found;
+                }
+                std::thread::yield_now();
+            }
+        };
+        assert_eq!(line(app).map(|earned| earned.net), Some(0), "switch on, nothing booked: the line stands");
+        // The switch in the settings window writes the file and tells the overlay: off, then on again.
+        assert!(settings_window.set_setting(keys::SHOW_EARNED_TODAY, Value::Bool(false)));
+        app.settings_told.store(true, Ordering::Relaxed);
+        app.refresh_settings(&ctx);
+        assert!(app.money_lines(None, Instant::now()).and_then(|lines| lines.earned).is_none(), "off");
+        assert!(settings_window.set_setting(keys::SHOW_EARNED_TODAY, Value::Bool(true)));
+        app.settings_told.store(true, Ordering::Relaxed);
+        app.refresh_settings(&ctx);
+        assert!(app.settings.earned_today, "the switch is read again");
+        assert_eq!(line(app).map(|earned| earned.net), Some(0), "the line is back without a restart");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Earned today and the balance of the log stand without telemetry; the live balance of the telemetry wins, and
+    /// each line follows its own switch and the balance only stands once one was entered.
+    #[test]
+    fn earned_today_and_the_balance_of_the_log_stand_without_telemetry_and_the_live_balance_wins() {
+        let root = scratch("geld-ohne-telemetrie");
+        std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
+        let args = Args { counter: Some("im_bildfaden".into()), ..Args::default() };
+        let mut bench = bench(args, true, Some(paths));
+        let app = &mut bench.app;
+        let now = Instant::now();
+        app.settings.sections = app.settings.sections.with(Section::Balance, true);
+        app.earned.shown = Some(versekit_ui::earned_today::Earned { net: 1_000, posts: Vec::new() });
+        // Worked out just now: no new working out replaces the made-up values below.
+        app.earned.asked = Some(now);
+        let line = |balance: f64| versekit_ui::earned_today::account_line(balance, language::current(), false);
+
+        // No balance entered: earned today alone, no balance line.
+        let lines = app.money_lines(None, now).expect("earned today without telemetry");
+        assert_eq!(lines.earned.as_ref().map(|earned| earned.net), Some(1_000));
+        assert!(lines.balance_log.is_none(), "no balance entered: nothing to show");
+
+        // A balance entered: the line of the log, marked as such.
+        app.earned.account = Some(1_250_000.0);
+        let lines = app.money_lines(None, now).expect("lines");
+        assert_eq!(lines.balance_log, Some(line(1_250_000.0)));
+        assert!(lines.balance.is_none());
+
+        // The telemetry gives its balance: the live one stands alone.
+        let live = view::TelemetryLines { balance: Some("live".into()), ..Default::default() };
+        let lines = app.money_lines(Some(live), now).expect("lines");
+        assert_eq!((lines.balance.as_deref(), lines.balance_log.as_ref()), (Some("live"), None));
+        assert!(lines.earned.is_some());
+
+        // The switches: the balance off takes its line away, earned today off takes that one.
+        app.settings.sections = app.settings.sections.with(Section::Balance, false);
+        let lines = app.money_lines(None, now).expect("lines");
+        assert!(lines.balance_log.is_none() && lines.earned.is_some());
+        app.settings.sections = app.settings.sections.with(Section::Balance, true);
+        app.settings.earned_today = false;
+        let lines = app.money_lines(None, now).expect("lines");
+        assert!(lines.earned.is_none() && lines.balance_log.is_some());
+        app.settings.sections = app.settings.sections.with(Section::Balance, false);
+        assert!(app.money_lines(None, now).is_none(), "both off: no lines");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -6256,6 +6446,23 @@ mod tests {
             let now = off.app.now();
             assert_eq!(off.app.vis.shown(now), Shown::Strip, "{event:?} not chosen: stays a strip");
         }
+    }
+
+    /// What the player caused by a key, a button or the tray is seen: the waiting strip opens with the status line,
+    /// whatever events the player chose. A scan notice that becomes a hint row (no game in front) opens it too.
+    #[test]
+    fn what_the_player_caused_opens_the_waiting_strip() {
+        let mut bench = popup_bench(versekit_core::overlay::Events::default());
+        let now = bench.app.now();
+        assert_eq!(bench.app.vis.shown(now), Shown::Strip, "waiting at first");
+        bench.app.clear_by_key();
+        let now = bench.app.now();
+        assert_eq!(bench.app.vis.shown(now), Shown::Open, "the clearing is said and seen");
+        assert!(matches!(&bench.app.status, Message::Phrase(p) if p.key == "ov_geleert"));
+        let mut quiet = popup_bench(versekit_core::overlay::Events::default());
+        quiet.app.show_scan_notice(&crate::picture::Outcome::Failed.notice());
+        let now = quiet.app.now();
+        assert_eq!(quiet.app.vis.shown(now), Shown::Open, "the notice as a row is seen");
     }
 
     /// A warning of the telemetry opens the waiting strip once per fall below its threshold, only where the player
@@ -6747,5 +6954,21 @@ mod tests {
             DestroyWindow(first as _);
             DestroyWindow(second as _);
         }
+    }
+}
+
+#[cfg(test)]
+mod second_start_tests {
+    use super::*;
+
+    /// A second start gives the main window the front and the keyboard as soon as it shows (hidden or minimized
+    /// windows come up first), and gives up after a while, so that no later opening takes the front out of the blue.
+    #[test]
+    fn a_second_start_gives_the_main_window_the_front_once_it_shows() {
+        let soon = Duration::from_millis(50);
+        assert_eq!(front_step(soon, None), Front::Wait);
+        assert_eq!(front_step(soon, Some(7)), Front::Give(7));
+        assert_eq!(front_step(FRONT_WAIT + soon, None), Front::Drop);
+        assert_eq!(front_step(FRONT_WAIT + soon, Some(7)), Front::Drop);
     }
 }

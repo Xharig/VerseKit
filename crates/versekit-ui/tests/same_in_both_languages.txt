@@ -4,6 +4,18 @@
 # An entry the code no longer has must go (tests/standards.rs finds it).
 # A line with `{}` or `{name}` stands for a text with something filled in there.
 
+# Words the crafting search reads as typed input in either language, never shown.
+größe
+grösse
+
+# Names from the game: offers, rewards and demands of the made-up trader of the preview of the page Wikelo.
+Mod Courier Special
+Courier Special
+Favor Exchange
+Wikelo Favor
+Orbital Positioning Comp-Board
+Carinite
+
 # Names from the game: items of the made-up org of the preview, as blueprints and goods.
 P4-AR Rifle
 Venture Arms

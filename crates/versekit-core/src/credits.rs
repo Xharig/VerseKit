@@ -173,7 +173,7 @@ const fn person(
 }
 
 /// Everyone named on the page, in the order of the page.
-pub const PEOPLE: [Person; 53] = [
+pub const PEOPLE: [Person; 54] = [
     person("Haldjas", "pr0", &["s_dkv_haldjas_idee"], &["s_dkv_haldjas_bugs"]),
     person("rurudotorg", "SC4M", &["s_dkv_rurudotorg_idee"], &["s_dkv_rurudotorg_bugs", "s_dkv_rurudotorg_bugs2"]),
     person("Morkhan", "KRT", &["s_dkv_morkhan_idee"], &["s_dk_morkhan_bugs", "s_dkv_morkhan_bugs2", "s_dkv_morkhan_bugs3"]),
@@ -307,6 +307,7 @@ pub const PEOPLE: [Person; 53] = [
     person("Explosivo-GT", "KRT", &["s_dkv_explosivo_idee"], &[]),
     person("Chapnagarach", "KRT", &[], &["s_dkv_chapnagarach_bugs"]),
     person("Shanus86", "", &[], &["s_dkv_shanus86_bugs"]),
+    person("rabbiteatter", "", &[], &["s_dkv_rabbiteatter_bugs"]),
 ];
 
 /// The notice for the trademark and fan content, as the fan kit asks: its

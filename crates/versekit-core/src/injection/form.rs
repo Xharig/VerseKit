@@ -86,9 +86,30 @@ fn compile(pattern: &str) -> Regex {
 pub static MARK: LazyLock<Regex> =
     LazyLock::new(|| compile(&format!("{}.*?{}", regex::escape(OPEN), regex::escape(CLOSE))));
 
-/// `injection.COUNTING_TITLE`: a title form only this tool wrote.
-pub static COUNTING_TITLE: LazyLock<Regex> =
-    LazyLock::new(|| compile(&format!(r"<EM4>\[(?:BP|Bauplan)(?:{PY_SPACE}+\d+/\d+|!)\]</EM4>")));
+/// `injection.COUNTING_TITLE`: a title form only this tool wrote; also the reputation reward, inside the mark of the
+/// blueprints or alone ([`crate::legacy::TITLE_TIERS`]).
+pub static COUNTING_TITLE: LazyLock<Regex> = LazyLock::new(|| {
+    compile(&format!(
+        r"<EM4>\[(?:BP|Bauplan)(?:{s}+\d+/\d+|!)\]</EM4>|<EM4>\[(?:BP|Bauplan)[^\]<>]*{reward}\]\??</EM4>|{tiers}",
+        s = PY_SPACE,
+        reward = TITLE_REWARD,
+        tiers = crate::legacy::TITLE_TIERS
+    ))
+});
+
+/// The reputation reward inside the mark of the blueprints (` +200/400/800 XP`), as a pattern.
+const TITLE_REWARD: &str = r" [+\-][0-9/+\-–]+ XP";
+
+/// `text` with ` +200 XP` (`part`) inside the brackets of the mark of the blueprints it ends with (`[BP]` becomes
+/// `[BP +200 XP]`); `None` where it does not end with one.
+pub fn reward_into_mark(text: &str, part: &str) -> Option<String> {
+    let hit = TITLE_MARK.find_iter(text).last()?;
+    if !crate::text::py_strip(&text[hit.end()..]).is_empty() {
+        return None;
+    }
+    let close = hit.start() + text[hit.start()..hit.end()].rfind(']')?;
+    Some(format!("{}{part}{}", &text[..close], &text[close..]))
+}
 
 /// `injection.TITLE_MARK`: a blueprint mark at a title, by whoever.
 pub static TITLE_MARK: LazyLock<Regex> = LazyLock::new(|| compile(r"<EM4>[^<>]*\[(?:BP|Bauplan)[^\]]*\][^<>]*</EM4>"));
@@ -106,8 +127,10 @@ pub static UNMARKED_BLOCK: LazyLock<Regex> = LazyLock::new(|| compile(&format!("
 /// `injection.UNMARKED`: the title addition or a block, without marks.
 pub static UNMARKED: LazyLock<Regex> = LazyLock::new(|| {
     compile(&format!(
-        r"(?s)(?:{s}*<EM4>\[(?:BP|Bauplan)(?:{s}+\d+/\d+)?!?(?: [\d.,]+ Rep)?\]\??</EM4>{s}*$|{tail})",
+        r"(?s)(?:{s}*(?:<EM4>\[(?:BP|Bauplan)(?:{s}+\d+/\d+)?!?(?: [\d.,]+ Rep)?(?:{reward})?\]\??</EM4>(?:{s}*{tiers})?|{tiers}){s}*$|{tail})",
         s = PY_SPACE,
+        reward = TITLE_REWARD,
+        tiers = crate::legacy::TITLE_TIERS,
         tail = block_tail()
     ))
 });
@@ -240,6 +263,34 @@ pub fn stem(key: &str) -> String {
     String::new()
 }
 
+/// The beginning of a placeholder the game fills with a text of the contractor.
+pub const FRAME_START: &str = "~mission(Contractor|";
+
+/// The token of a frame: a text that is no more than one placeholder `~mission(Contractor|Token)` (spaces around it
+/// aside), into which the game puts a text of the contractor. `None` for any other text.
+pub fn frame_token(text: &str) -> Option<&str> {
+    let token = crate::text::py_strip(text).strip_prefix(FRAME_START)?.strip_suffix(')')?;
+    (!token.is_empty() && !token.contains(['(', ')', '~', '|'])).then_some(token)
+}
+
+/// The contract type a frame token names: its first two words in lower case (`DestroyProbeTitle` → `destroyprobe`,
+/// `BlackBoxRecoverTitleEasy` → `blackbox`, `HaulCargo_AtoB` → `haulcargo`).
+pub fn family_word(token: &str) -> String {
+    let mut words: Vec<String> = vec![String::new()];
+    for c in token.chars() {
+        let starts = c == '_' || c.is_whitespace() || c.is_uppercase();
+        if starts && words.last().is_some_and(|word| !word.is_empty()) {
+            words.push(String::new());
+        }
+        if c.is_alphanumeric()
+            && let Some(word) = words.last_mut()
+        {
+            word.extend(c.to_lowercase());
+        }
+    }
+    words.into_iter().filter(|word| !word.is_empty()).take(2).collect()
+}
+
 /// `injection._name_with_detail`.
 pub fn name_with_detail(text: &str, tag: &str) -> String {
     if FOREIGN_TAG.is_match(text) {
@@ -292,6 +343,26 @@ mod tests {
     fn our_block_goes_before_a_foreign_appendix() {
         assert_eq!(append_block("Text\\n\\n--- STATS ---\\nA", "\\nB"), "Text\\nB\\n\\n--- STATS ---\\nA");
         assert_eq!(append_block("Text", "\\nB"), "Text\\nB");
+    }
+
+    #[test]
+    fn a_frame_is_one_placeholder_of_the_contractor() {
+        assert_eq!(frame_token("~mission(Contractor|DestroyProbeTitle)"), Some("DestroyProbeTitle"));
+        assert_eq!(frame_token(" ~mission(Contractor|HaulCargo_AtoB) "), Some("HaulCargo_AtoB"));
+        assert_eq!(frame_token("~mission(Contractor|DestroyProbeTitle) <EM4>[BP]</EM4>"), None);
+        assert_eq!(frame_token("Go to ~mission(Contractor|Place)"), None);
+        assert_eq!(frame_token("~mission(Title)"), None);
+        assert_eq!(frame_token("~mission(Contractor|A)~mission(Contractor|B)"), None);
+    }
+
+    #[test]
+    fn the_family_word_is_the_first_two_words_of_the_token() {
+        assert_eq!(family_word("DestroyProbeTitle"), "destroyprobe");
+        assert_eq!(family_word("BlackBoxRecoverTitleEasy"), "blackbox");
+        assert_eq!(family_word("RecoverItemTitle"), "recoveritem");
+        assert_eq!(family_word("HaulCargo_AtoB"), "haulcargo");
+        assert_eq!(family_word("Title"), "title");
+        assert_eq!(family_word(""), "");
     }
 
     #[test]

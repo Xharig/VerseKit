@@ -102,7 +102,6 @@ fn plain_facts() -> Facts {
         overlay: "immer".into(),
         autostart: true,
         update: true,
-        view: "reiter".into(),
         tiles_off: vec!["spielzeit".into()],
         age: Some(3),
     }
@@ -288,7 +287,7 @@ fn check(text: &str, lists: &Lists) -> Result<(), (u16, String)> {
     if get("tiles_off").is_some_and(|v| !unique_strings(v, lists.tiles.len(), &|s| lists.tiles.contains(s))) {
         return bad("tiles_off");
     }
-    if get("alter").is_some_and(|v| !matches!(v, Value::Int(n) if n.parse::<i64>().is_ok_and(|n| (0..=31).contains(&n)))) {
+    if get("alter").is_some_and(|v| !matches!(v, Value::Int(n) if n.parse::<i64>().is_ok_and(|n| (0..=60).contains(&n)))) {
         return bad("alter");
     }
     let is_count = |v: &Value| matches!(v, Value::Int(n) if n.parse::<i64>().is_ok_and(|n| (1..=9999).contains(&n)));
@@ -496,8 +495,8 @@ fn the_lists_match_the_receiver() {
     assert_eq!(lists.setup_steps, SETUP_STEPS.iter().map(|s| s.to_string()).collect(), "the setup steps of 5.9");
     assert_eq!(lists.window_steps, WINDOW_STEPS.iter().map(|s| s.to_string()).collect(), "the window steps of 5.9");
     assert_eq!(lists.window_steps.len(), 5, "quoted keys as `'1_5'` are read too");
-    assert_eq!(lists.pages.len(), 74);
-    for new in ["signatur", "finanzen", "bank", "statistik_flugbuch", "streamdeck"] {
+    assert_eq!(lists.pages.len(), 75);
+    for new in ["signatur", "finanzen", "bank", "statistik_flugbuch", "streamdeck", "wikelo"] {
         assert!(PAGES.contains(&new) && lists.pages.contains(new), "{new} is counted and taken");
     }
     assert!(PAGES.contains(&"handlesuche") && lists.pages.contains("handlesuche"), "the handle search is counted");
@@ -606,8 +605,8 @@ fn the_facts_come_from_the_settings() {
     let s = Setup::new("facts", &[], "5.0.0");
     let f = facts(s.paths(), "DE-de");
     assert_eq!(
-        (f.ui.as_str(), f.rc, f.overlay.as_str(), f.update, f.view.as_str()),
-        ("de", false, "immer", true, "reiter")
+        (f.ui.as_str(), f.rc, f.overlay.as_str(), f.update),
+        ("de", false, "immer", true)
     );
     assert_eq!(
         f.mods,
@@ -623,11 +622,13 @@ fn the_facts_come_from_the_settings() {
     .unwrap();
     let f = facts(s.paths(), "1x");
     assert_eq!(
-        (f.ui.as_str(), f.rc, f.overlay.as_str(), f.update, f.view.as_str()),
-        ("xx", true, "popup", false, "karten")
+        (f.ui.as_str(), f.rc, f.overlay.as_str(), f.update),
+        ("xx", true, "popup", false)
     );
     assert!(!f.mods.contains(&"schiffe".to_string()), "a switched-off module is not named: {:?}", f.mods);
     assert_eq!(f.tiles_off, vec!["funde", "rechner"]);
+    let sent = payload("5.0.0", &f, &Map::new());
+    assert!(!sent.iter().any(|(k, _)| k == "view"), "the view of the main window is gone and not sent");
     std::fs::write(s.root.join("einstellungen.json"), "{\"overlay_modus\": \"gross\"}").unwrap();
     assert_eq!(facts(s.paths(), "en").overlay, "immer", "an unknown mode goes out as the default");
 }
@@ -642,7 +643,7 @@ fn the_report_is_written_as_python_writes_it() {
         text,
         "{\"v\": \"5.0.0\", \"os\": \"windows\", \"ui\": \"de\", \"game\": \"de\", \"rc\": false, \
          \"mods\": [\"basetool\", \"schiffe\"], \"overlay\": \"immer\", \"autostart\": true, \"update\": true, \
-         \"view\": \"reiter\", \"tiles_off\": [\"spielzeit\"], \"alter\": 3, \"tr\": \"dymerz_de\", \"pages\": {\"hangar\": 1, \"liste\": 2}, \
+         \"tiles_off\": [\"spielzeit\"], \"alter\": 3, \"tr\": \"dymerz_de\", \"pages\": {\"hangar\": 1, \"liste\": 2}, \
          \"entry\": {\"liste\": {\"seitenleiste\": 1, \"start\": 1}}, \"clicks\": {\"liste\": {\"2\": 1, \"10\": 1}}, \
          \"misses\": {}, \"actions\": {\"lager_sync\": 3}}"
     );
@@ -667,7 +668,6 @@ fn the_report_holds_no_more_than_the_known_fields() {
             "overlay",
             "autostart",
             "update",
-            "view",
             "tiles_off",
             "alter",
             "tr",
@@ -977,7 +977,7 @@ fn once_a_day_the_report_goes_out_and_the_counters_are_emptied() {
         one.body,
         "{\"v\": \"5.0.0\", \"os\": \"windows\", \"ui\": \"de\", \"game\": \"de\", \"rc\": false, \
          \"mods\": [\"basetool\", \"schiffe\"], \"overlay\": \"immer\", \"autostart\": true, \"update\": true, \
-         \"view\": \"reiter\", \"tiles_off\": [\"spielzeit\"], \"alter\": 3, \"tr\": \"dymerz_de\", \"pages\": {\"uebersicht\": 1}, \
+         \"tiles_off\": [\"spielzeit\"], \"alter\": 3, \"tr\": \"dymerz_de\", \"pages\": {\"uebersicht\": 1}, \
          \"entry\": {\"uebersicht\": {\"start\": 1}}, \"clicks\": {\"uebersicht\": {\"0\": 1}}, \"misses\": {}, \
          \"actions\": {\"galerie_offen\": 1}, \"funktionen\": {}, \"einrichtung\": [], \"fenster\": {\"unter_1\": 1}}",
         "the first report names no pause"
@@ -1251,7 +1251,7 @@ fn a_date_is_read_and_written_back_the_same() {
 }
 
 #[test]
-fn the_age_counts_whole_days_since_the_installation_and_stops_at_31() {
+fn the_age_counts_whole_days_since_the_installation_and_stops_at_60() {
     let s = Setup::new("alter-zaehlt", &[], "5.1.4");
     assert!(s.paths().set_setting(INSTALLED_SETTING, Value::str("2026-10-20")));
     for (today, days) in [
@@ -1260,13 +1260,15 @@ fn the_age_counts_whole_days_since_the_installation_and_stops_at_31() {
         ("2026-11-06", 17),
         ("2026-11-19", 30),
         ("2026-11-20", 31),
-        ("2026-11-21", 31),
-        ("2027-06-01", 31),
+        ("2026-12-18", 59),
+        ("2026-12-19", 60),
+        ("2026-12-20", 60),
+        ("2027-06-01", 60),
         ("2026-10-01", 0),
     ] {
         assert_eq!(age(s.paths(), noon_of(today)), days, "on {today}");
     }
-    assert_eq!(MAX_AGE, 31);
+    assert_eq!(MAX_AGE, 60);
     // The receiver takes the same upper bound.
     let worker = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/nutzung-worker/worker.js"),
@@ -1331,7 +1333,7 @@ fn the_report_names_the_days_and_never_the_date() {
     let f = facts(old.paths(), "de");
     assert_eq!(send_if_due(&transport(), &old.usage, &f, &today), Sent::Sent);
     let body = receiver.seen()[1].body.clone();
-    assert_eq!(jsonio::loads(&body).unwrap().get("alter"), Some(&Value::int(31)));
+    assert_eq!(jsonio::loads(&body).unwrap().get("alter"), Some(&Value::int(60)));
     assert!(!body.contains(&long_ago), "{body}");
     assert_eq!(check(&body, &worker_lists()), Ok(()));
 }

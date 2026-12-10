@@ -39,6 +39,9 @@ pub const UNCERTAIN: &str = "unsicher";
 pub struct Words {
     pub short: &'static str,
     pub rep_short: &'static str,
+    /// Said behind the reputation reward in the title, as the game says it, so that it is not taken for the
+    /// threshold: `[BP +200 XP]`.
+    pub reward: &'static str,
     pub heading: &'static str,
     pub chance: &'static str,
     pub rep_min: &'static str,
@@ -106,6 +109,7 @@ pub struct Words {
 pub const GERMAN: Words = Words {
     short: "BP",
     rep_short: "Rep",
+    reward: "XP",
     heading: "MÖGLICHE BAUPLÄNE FÜR DIESEN MISSIONSTYP",
     chance: "Chance auf Bauplan",
     rep_min: "Min. Reputation",
@@ -162,6 +166,7 @@ pub const GERMAN: Words = Words {
 pub const ENGLISH: Words = Words {
     short: "BP",
     rep_short: "Rep",
+    reward: "XP",
     heading: "POSSIBLE BLUEPRINTS FOR THIS MISSION TYPE",
     chance: "Blueprint chance",
     rep_min: "Min. reputation",
@@ -325,10 +330,26 @@ fn rep_part(entry: &Map, words: &Words) -> String {
 /// `injection._title_suffix`: `[BP]`, `[BP!]`, `[BP 10.000 Rep]`; `[BP]?` where the blueprints come only at
 /// another result than the completion ([`UNCERTAIN`]).
 pub fn title_suffix(entry: &Map, words: &Words) -> String {
+    title_suffix_with(entry, words, "")
+}
+
+/// [`title_suffix`] with the reputation reward inside the brackets (`tiers` as
+/// [`super::reputation::tiers_text`] says them): `[BP +200 XP]`, `[BP! +200/400/800 XP]`, `[BP 2.200 Rep +200 XP]?`.
+pub fn title_suffix_with(entry: &Map, words: &Words, tiers: &str) -> String {
     let note = get(entry, "bpnote").and_then(Value::as_str).unwrap_or("");
     let bang = if crate::text::py_strip(note).is_empty() { "" } else { "!" };
     let unsure = if uncertain_results(entry, words).is_empty() { "" } else { "?" };
-    format!(" <EM4>[{}{bang}{}]{unsure}</EM4>", words.short, rep_part(entry, words))
+    format!(" <EM4>[{}{bang}{}{}]{unsure}</EM4>", words.short, rep_part(entry, words), reward_part(tiers, words))
+}
+
+/// The reputation reward of a title without a mark of the blueprints: ` <EM4>[+100 XP]</EM4>`; empty without tiers.
+pub fn reward_suffix(tiers: &str, words: &Words) -> String {
+    if tiers.is_empty() { String::new() } else { format!(" <EM4>[{}]</EM4>", reward_part(tiers, words).trim_start()) }
+}
+
+/// ` +200 XP` inside the brackets of the title, or empty.
+pub fn reward_part(tiers: &str, words: &Words) -> String {
+    if tiers.is_empty() { String::new() } else { format!(" {tiers} {}", words.reward) }
 }
 
 /// The results of [`UNCERTAIN`] in the words of the language, in stored order; empty for a contract whose
@@ -370,6 +391,8 @@ pub struct BlockContext<'a> {
     pub region_line: String,
     /// The terms the block does not name otherwise (see [`super::terms::lines`]).
     pub terms_lines: Vec<String>,
+    /// The payout line of the terms (see [`super::terms::base_payout`]), written where the entry states no `uec`.
+    pub base_payout: Vec<String>,
     /// The last line: where the notes come from (`terms_from_game` or `terms_from_scmdb` of [`Words`]).
     pub source: &'a str,
 }
@@ -413,6 +436,8 @@ pub fn build_block(entry: &Map, ctx: &BlockContext<'_>) -> String {
     }
     if truthy(get(entry, "uec")) {
         z.push(format!("# {}: {} aUEC", words.payout, digits_of(get(entry, "uec"), words)));
+    } else {
+        z.extend(ctx.base_payout.iter().cloned());
     }
     if truthy(get(entry, "ruf")) {
         z.push(blue(&format!("# {}: {} XP", words.gain, digits_of(get(entry, "ruf"), words))));
@@ -503,6 +528,24 @@ mod tests {
         assert_eq!(title_suffix(&entry(r#"{"rep": 10000, "rep_eindeutig": true}"#), &off), " <EM4>[BP]</EM4>");
     }
 
+    /// The reputation reward stands inside the brackets, behind the threshold; `!` and `?` keep their place; `XP` in
+    /// either language.
+    #[test]
+    fn the_reward_stands_inside_the_brackets() {
+        let de = words_for("german_(germany)", true);
+        let en = words_for("english", true);
+        let with = |json: &str, words: &Words, tiers: &str| title_suffix_with(&entry(json), words, tiers);
+        assert_eq!(with("{}", &de, "+200"), " <EM4>[BP +200 XP]</EM4>");
+        assert_eq!(with("{}", &en, "+200/400/800"), " <EM4>[BP +200/400/800 XP]</EM4>");
+        assert_eq!(with(r#"{"rep": 2200, "rep_eindeutig": true}"#, &de, "+200"), " <EM4>[BP 2.200 Rep +200 XP]</EM4>");
+        assert_eq!(with(r#"{"bpnote": "x"}"#, &de, "+100–2400"), " <EM4>[BP! +100–2400 XP]</EM4>");
+        assert_eq!(with(r#"{"bp": ["Wolf"], "unsicher": ["Failed"]}"#, &de, "+200"), " <EM4>[BP +200 XP]?</EM4>");
+        assert_eq!(with("{}", &de, ""), " <EM4>[BP]</EM4>");
+        assert_eq!(reward_suffix("+100", &de), " <EM4>[+100 XP]</EM4>");
+        assert_eq!(reward_suffix("-50", &en), " <EM4>[-50 XP]</EM4>");
+        assert_eq!(reward_suffix("", &de), "");
+    }
+
     /// Blueprints that come only at another result than the completion: `[BP]?` and a line that says why, for any
     /// such result, in the language of the file.
     #[test]
@@ -521,6 +564,7 @@ mod tests {
                 reputation_line: String::new(),
                 region_line: String::new(),
                 terms_lines: Vec::new(),
+                base_payout: Vec::new(),
                 source: words.terms_from_game,
             };
             build_block(entry, &ctx).split("\\n").nth(6).unwrap_or_default().to_string()
@@ -562,6 +606,7 @@ mod tests {
             reputation_line: String::new(),
             region_line: String::new(),
             terms_lines: Vec::new(),
+            base_payout: Vec::new(),
             source: w.terms_from_game,
         };
         let block = build_block(&e, &ctx);

@@ -1,0 +1,17 @@
+{
+  "dryRun": false,
+  "applied": 2,
+  "unchanged": 0,
+  "notApplied": 1,
+  "results": [
+    {
+      "index": 2,
+      "opId": "r3",
+      "result": "rejected",
+      "reason": "IS_LOANER"
+    }
+  ],
+  "detachedFromMissions": 1,
+  "loanersAdded": 1,
+  "loanersRemoved": 2
+}

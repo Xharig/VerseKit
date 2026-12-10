@@ -174,9 +174,31 @@ fn fit_of(value: Option<&Value>) -> Option<Fit> {
     })
 }
 
+/// The name of a part as it is shown: a name of the game as it stands, a class name (`cargo_shipmining_pod_hyun`, no
+/// blank, words joined by underscores) as words (`Cargo Shipmining Pod Hyun`). The game gives a new part no text
+/// for a while, and the class name stands in its place in the stored files; no player reads a class name.
+pub fn readable_part_name(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() || name.contains(char::is_whitespace) || !name.contains('_') {
+        return name.to_string();
+    }
+    let words: Vec<String> = name
+        .split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            if w.chars().any(char::is_uppercase) {
+                return w.to_string();
+            }
+            let mut chars = w.chars();
+            chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+        })
+        .collect();
+    if words.is_empty() { name.to_string() } else { words.join(" ") }
+}
+
 fn pair_of(value: Option<&Value>) -> Option<(String, String)> {
     let map = value?.as_object().filter(|m| !m.is_empty())?;
-    Some((text(map, "ref").to_string(), text(map, "name").to_string()))
+    Some((text(map, "ref").to_string(), readable_part_name(text(map, "name"))))
 }
 
 impl SlotInfo {
@@ -228,7 +250,7 @@ impl ErkulParts {
                 };
                 parts.push(Part {
                     reference: reference.clone(),
-                    name: text(raw, "name").to_string(),
+                    name: readable_part_name(text(raw, "name")),
                     kind: text(raw, "typ").to_string(),
                     subkind: text(raw, "untertyp").to_string(),
                     size: py_int(get(raw, "groesse")),
@@ -928,6 +950,19 @@ impl SlotTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_class_name_is_shown_as_words_and_a_name_of_the_game_as_it_stands() {
+        assert_eq!(readable_part_name("cargo_shipmining_pod_hyun"), "Cargo Shipmining Pod Hyun");
+        assert_eq!(readable_part_name("  MRCK_S03_Foo_bar "), "MRCK S03 Foo Bar");
+        for named in ["Rieger-C3", "Helix I Mining Laser", "M5A Cannon", "Pod", "", "TMSB-5 (game)", "my_part with blank"] {
+            assert_eq!(readable_part_name(named), named, "{named:?}");
+        }
+        assert_eq!(readable_part_name("__"), "__", "nothing to make words of");
+        // Stored files written before the class names were told as words are read as words.
+        let stock = crate::jsonio::loads(r#"{"ref": "g1", "name": "cargo_shipmining_pod_hyun"}"#).expect("json");
+        assert_eq!(pair_of(Some(&stock)), Some(("g1".to_string(), "Cargo Shipmining Pod Hyun".to_string())));
+    }
 
     #[test]
     fn the_parts_of_the_game_data_come_first_and_erkul_adds_the_ones_they_lack() {

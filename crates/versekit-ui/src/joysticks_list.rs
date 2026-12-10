@@ -223,7 +223,54 @@ fn load_names(paths: &Paths, lang: Lang, key: String) -> Names {
     Names { key, profile, labels: shown, groups }
 }
 
+impl Names {
+    /// Names given as they are (the tests: no archive of the game).
+    #[cfg(test)]
+    pub(crate) fn fixed(profile: Profile, labels: OrderedMap<Label>, groups: OrderedMap<Label>) -> Names {
+        Names { key: "fixed".into(), profile, labels, groups }
+    }
+
+    /// The sources the names were read from: a new text means new names.
+    pub(crate) fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The factory setting of the game.
+    pub(crate) fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
+    /// The plain name of an action, where the game has one.
+    pub(crate) fn label(&self, action: &str) -> Option<&Label> {
+        self.labels.get(action)
+    }
+
+    /// The plain name of an `actionmap`, where the game has one.
+    pub(crate) fn group(&self, map: &str) -> Option<&Label> {
+        self.groups.get(map)
+    }
+}
+
 impl ListState {
+    /// The names for another view of the page (the keyboard map): read as for the table, `None` while they are on
+    /// their way.
+    pub(crate) fn names_for(&mut self, ui: &Ui, paths: &Paths) -> Option<Arc<Names>> {
+        self.poll(ui, paths);
+        self.names.clone()
+    }
+
+    /// The table shows the action `action` called `name`: its name stands in the search, every other filter is let
+    /// go, and the binding the game uses is shown.
+    pub(crate) fn focus_action(&mut self, action: &str, name: &str) {
+        self.shown = Shown::Game;
+        self.group.clear();
+        self.only_favorites = false;
+        self.only_own = false;
+        self.only_free = false;
+        self.closed.clear();
+        self.search = if name.is_empty() { action.to_string() } else { name.to_string() };
+        self.built = None;
+    }
     /// A table with the names given (the tests: no archive of the game); they are not read again.
     #[cfg(test)]
     pub(crate) fn with_names(profile: Profile, labels: OrderedMap<Label>, groups: OrderedMap<Label>) -> ListState {

@@ -31,6 +31,7 @@
 //! The values come from the game data (`versekit_gamedata::values_store`):
 //! the ones read last are shown at once, new ones are read in a thread.
 
+mod history;
 mod list;
 mod plan;
 
@@ -55,6 +56,7 @@ use versekit_core::raw_prices::{BUY_QUALITY, RawPrices};
 use versekit_core::ships::{ERKUL_FILE, ErkulShips};
 use versekit_core::stock::{self, py_round};
 use versekit_core::stock_data::StockData;
+use versekit_core::stock_deductions::{self, Deduction};
 use versekit_core::stock_use::{self, Ingredient, Order};
 use versekit_core::theme::{Color, Scheme};
 use versekit_gamedata::craft_book::{self, CraftBook, CraftItem, Have};
@@ -296,6 +298,8 @@ pub struct CraftingState {
     erkul_seen: [Option<SystemTime>; 4],
     /// The plan: every part the farm list counts, and how often each item is planned.
     plan: plan::Plan,
+    /// What "Deduct from stock" took, to take it back.
+    history: history::History,
     looked_at: f64,
     prices: RawPrices,
     pub search: String,
@@ -453,6 +457,7 @@ impl CraftingState {
             erkul: ErkulData::default(),
             erkul_seen: [None; 4],
             plan: plan::Plan::default(),
+            history: history::History::default(),
             looked_at: f64::NEG_INFINITY,
             prices: RawPrices::default(),
             search: String::new(),
@@ -600,6 +605,8 @@ impl CraftingState {
     /// The page is entered again: it starts without filters and choice, but
     /// only when something was set.
     pub fn enter(&mut self) {
+        // Read the history anew; an old failure is no longer said.
+        self.history = history::History::default();
         // A ship to filter by needs no recipes yet: the filter stands until they are there.
         if let Some(ship) = self.jump_ship.take() {
             self.reset();
@@ -726,7 +733,7 @@ impl CraftingState {
         let lock = versekit_core::writeguard::state();
         let started = std::thread::Builder::new().name("raw-prices".into()).spawn_with_language(move || {
             versekit_core::writeguard::adopt(&lock);
-            let agent = versekit_core::basetool::config::user_agent(env!("CARGO_PKG_VERSION"));
+            let agent = versekit_core::basetool::config::user_agent(versekit_core::edition::VERSION);
             let outcome = versekit_core::stock_fetch::update_prices(&own, &agent);
             let _ = sender.send(matches!(outcome, versekit_core::stock_fetch::Outcome::Fresh));
         });
@@ -1045,6 +1052,14 @@ impl Columns {
         } else {
             Columns::One
         }
+    }
+}
+
+/// Draws the tab "History": what was deducted, to take a wrong click back.
+pub fn show_history(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState) {
+    // The recipe data say what is counted in pieces; without them nothing is put back.
+    if state.values_or_wait(ui, scheme).is_some() {
+        history::show(ui, scheme, state);
     }
 }
 
@@ -1780,7 +1795,7 @@ fn craft(state: &mut CraftingState, item: &CraftItem, ingredients: &[Ingredient]
     let now = parts_now(ingredients, &detail);
     // Reading, taking out and writing the stock is one step under the lock of the stock files: the sync must
     // not write them in between. `None` where nothing is missing but the file could not be written.
-    let outcome: Result<(), Option<Vec<(String, f64)>>> = {
+    let outcome: Result<Vec<stock_deductions::Taken>, Option<Vec<(String, f64)>>> = {
         let _lock = stock::lock();
         // The stock is read fresh, as 4.12 does: what another page wrote a moment
         // ago must not be lost by writing the copy of the memory back.
@@ -1788,6 +1803,7 @@ fn craft(state: &mut CraftingState, item: &CraftItem, ingredients: &[Ingredient]
             Some(file) => stock::load(&file, "materials.load"),
             None => state.stock.clone(),
         };
+        let before = work.clone();
         let mut missing: Vec<(String, f64)> = Vec::new();
         for (material, lots) in &now {
             let short = quality_mix::take(&mut work, material, lots, count);
@@ -1795,13 +1811,14 @@ fn craft(state: &mut CraftingState, item: &CraftItem, ingredients: &[Ingredient]
                 missing.push((material.clone(), py_round(short, 6)));
             }
         }
+        let taken = stock_deductions::taken(&before, &work);
         work.retain(|entry| stock_use::amount_of(entry) > 1e-9);
         if !missing.is_empty() {
             Err(Some(missing))
         } else if state.stock_file().is_none_or(|file| stock::save(&file, &work, "materials.save")) {
             state.stock = work;
             state.stock_version += 1;
-            Ok(())
+            Ok(taken)
         } else {
             Err(None)
         }
@@ -1809,15 +1826,29 @@ fn craft(state: &mut CraftingState, item: &CraftItem, ingredients: &[Ingredient]
     let feedback = match outcome {
         Err(Some(missing)) => Feedback::Missing(missing),
         Err(None) => Feedback::NotSaved,
-        Ok(()) => {
+        Ok(taken) => {
             if let Some(paths) = &state.paths {
+                let mut lowered = None;
                 let file = paths.app_file(NOTES_FILE);
                 let _lock = hangar::lock();
                 let mut held = hangar::load_held(&file);
-                if notepad::crafted(&mut held.data, &item.name, count) {
-                    hangar::save_held(&file, &mut held);
+                let note = notepad::find(&held.data, &item.name);
+                if notepad::crafted(&mut held.data, &item.name, count) && hangar::save_held(&file, &mut held).ok() {
+                    // What the click took off the note, to give it back with the goods.
+                    lowered = note.map(|note| notepad::Note { count: note.count.min(count), ..note });
                 }
                 state.notes = held.data;
+                let deduction = Deduction {
+                    id: 0,
+                    at: now_seconds(),
+                    blueprint: item.name.clone(),
+                    count,
+                    taken,
+                    note: lowered,
+                    undone: false,
+                };
+                stock_deductions::record(paths, deduction);
+                state.history.entries = None;
             }
             Feedback::Deducted(count)
         }
@@ -1831,6 +1862,11 @@ fn craft(state: &mut CraftingState, item: &CraftItem, ingredients: &[Ingredient]
     }
     // The stock changed: the qualities follow it.
     refresh_qualities(state, ingredients, Refill::Follow);
+}
+
+/// The time now in seconds since 1970.
+fn now_seconds() -> i64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64)
 }
 
 fn add_note(state: &mut CraftingState, item: &CraftItem) {
@@ -2540,6 +2576,27 @@ mod tests {
     use super::list::{self, Line as ListLine};
     use super::*;
 
+    /// The parts the player planned in Crafting have one word: „vorgemerkt“ in German, „planned“ in English, never
+    /// „geplant“ or „on the (farming) list“ beside them.
+    #[test]
+    fn the_planned_parts_have_one_word_in_each_language() {
+        use versekit_core::language::{Lang, text_in};
+        let keys = [
+            "s_fg_pl_titel", "s_fg_pl_titel_eins", "s_fg_pl_titel_leer", "s_fg_pl_weniger_null", "s_fg_pl_farm_zeile",
+            "s_fg_pl_farm_zeile_eins", "s_fg_pl_leer", "s_fg_pl_geplant", "s_fg_pl_zahl", "s_fg_pl_zahl_schiffe",
+            "s_fg_pl_filter", "s_fg_pl_filter_tip", "s_fg_pl_vorgemerkt_n", "s_mz_knopf", "s_mz_drauf", "s_mz_titel",
+            "s_mz_leer", "s_bp_farm_merken", "s_bp_farm_drauf", "s_fl_kopf", "s_fl_nichts_geplant", "s_kt_plan_zahl",
+            "s_kt_plan_leer", "s_p9_vorgemerkt", "s_p9_kopf_eins",
+        ];
+        for key in keys {
+            let german = text_in(Lang::De, key).expect(key).to_lowercase();
+            let english = text_in(Lang::En, key).expect(key).to_lowercase();
+            assert!(!german.contains("geplant"), "{key}: {german}");
+            assert!(!english.contains("on the list") && !english.contains("on your list"), "{key}: {english}");
+            assert!(!english.contains("farming list"), "{key}: {english}");
+        }
+    }
+
     #[test]
     fn a_long_menu_stays_inside_the_window_and_scrolls() {
         let ctx = egui::Context::default();
@@ -2669,6 +2726,8 @@ mod tests {
         nodes: Vec<(egui::accesskit::Role, String, Rect)>,
         /// The last jump the page asked for.
         asked: Option<Action>,
+        /// The tab "History" is drawn.
+        history: bool,
     }
 
     impl Bench {
@@ -2685,6 +2744,7 @@ mod tests {
                 texts: Vec::new(),
                 nodes: Vec::new(),
                 asked: None,
+                history: false,
             }
         }
 
@@ -2698,8 +2758,11 @@ mod tests {
             };
             let scheme = versekit_core::theme::current();
             let (page, have, catalog, asked) = (&mut self.page, &self.have, &self.catalog, &mut self.asked);
+            let history = self.history;
             let mut output = self.ctx.run_ui(input, |ui| {
-                if let Some(action) = show_page(ui, scheme, page, &Shared { have, catalog }) {
+                if history {
+                    show_history(ui, scheme, page);
+                } else if let Some(action) = show_page(ui, scheme, page, &Shared { have, catalog }) {
                     *asked = Some(action);
                 }
             });
@@ -2902,6 +2965,82 @@ mod tests {
         assert!(has(&shown, "Arc Shield"), "{shown:?}");
         page.search = "xyz".into();
         assert!(frame(&ctx, &mut page, &[], 1300.0).contains(&t("s_he_nichts")));
+    }
+
+    #[test]
+    fn the_hint_of_the_search_field_stands_whole() {
+        let _language = crate::language_lock();
+        for language in [Choice::De, Choice::En] {
+            set_thread_language(language);
+            let hint = t("s_pl_herstellung");
+            for width in [260.0, 380.0, 640.0, 900.0, 1300.0] {
+                let mut page = state("size-hint", STOCK);
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 2000.0))),
+                    ..Default::default()
+                };
+                let scheme = versekit_core::theme::current();
+                let (have, catalog) = (HashSet::new(), CatalogCache::default());
+                let ctx = context();
+                let mut output = ctx.run_ui(input, |ui| {
+                    show_page(ui, scheme, &mut page, &Shared { have: &have, catalog: &catalog });
+                });
+                output.textures_delta.clear();
+                let found = output.shapes.iter().find_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text) if text.galley.text() == hint => {
+                        Some((clipped.clip_rect, text.pos, text.galley.clone()))
+                    }
+                    _ => None,
+                });
+                let (clip, pos, galley) = found.unwrap_or_else(|| panic!("{width}: no hint"));
+                assert!(!galley.elided && galley.rows.len() == 1, "{language:?} {width}: {hint:?} is cut");
+                let right = pos.x + galley.size().x;
+                assert!(right <= clip.max.x + 0.5, "{language:?} {width}: {right} past {clip:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_size_in_the_search_finds_only_that_size() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let mut page = state("size-search", STOCK);
+        frame(&context(), &mut page, &[], 1300.0);
+        let n = page.book.items.len();
+        page.sizes = vec![None; n];
+        page.sizes[..3].copy_from_slice(&[Some(1), Some(3), Some(3)]);
+        let marks = vec![Have::No; n];
+        let mut hits = |text: &str| {
+            page.search = text.into();
+            let mut shown = list::matching(&mut page, &marks).0;
+            shown.sort_unstable();
+            shown
+        };
+        for text in ["S3", "s3", "Size 3", "Größe 3", "GRÖSSE 3", " größe  3 "] {
+            assert_eq!(hits(text), [1, 2], "{text}");
+        }
+        assert_eq!(hits("S1"), [0]);
+        // An item without a size is in no size search; two sizes cannot both be met.
+        assert!(hits("S0").is_empty() && hits("S9").is_empty() && hits("S1 S3").is_empty());
+        // Size and words: both have to fit.
+        let name = |i: usize| page.book.items[i].name.to_lowercase();
+        let (first, second) = (name(0), name(1));
+        let mut hits = |text: &str| {
+            page.search = text.into();
+            list::matching(&mut page, &marks).0
+        };
+        assert_eq!(hits(&format!("S3 {second}")), [1]);
+        assert_eq!(hits(&format!("{second} size 3")), [1]);
+        assert!(hits(&format!("S3 {first}")).is_empty());
+        assert!(hits("S3 xyz").is_empty());
+    }
+
+    #[test]
+    fn only_a_size_word_with_a_number_is_a_size() {
+        assert_eq!(list::split_sizes("s3 laser"), (vec![3], "laser".to_string()));
+        for text in ["size", "größe x", "s", "s+3", "s3a", "arbor  mh1"] {
+            assert_eq!(list::split_sizes(text), (Vec::new(), text.to_string()), "{text}");
+        }
     }
 
     /// Counter-probe of the maker search: the maker is what finds the item.
@@ -3785,6 +3924,80 @@ mod tests {
         };
         assert_eq!(amount("Copper"), 4.0, "the crate of the sync is kept: {after:?}");
         assert!((amount("Iron") - 1.5).abs() < 1e-9, "the deduction is kept: {after:?}");
+    }
+
+    /// "Deduct from stock", then "Undo" in "Recently deducted": the old stock and the old note are back, the entry
+    /// can be taken back once and is still there after a restart.
+    #[test]
+    fn a_deduction_is_listed_and_undone_once_also_after_a_restart() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let mut bench = Bench::new("verlauf", RICH, 900.0);
+        let file = bench.page.stock_file().unwrap();
+        let before = stock::load(&file, "test");
+        bench.page.open = Some(bench.index_of("Frostline"));
+        let item = bench.page.book.items[bench.index_of("Frostline")].clone();
+        bench.page.edit_notes(|data| {
+            notepad::add(data, &item.name, "", 3);
+        });
+        bench.click_button(&t("s_lg_bauen"));
+        assert_ne!(stock::load(&file, "test"), before);
+        assert_eq!(notepad::count_of_item(&bench.page.notes, &item.name), 2);
+
+        // A restart: a new page on the same files.
+        let paths = bench.page.paths.take().unwrap();
+        bench.page = CraftingState { paths: Some(paths), ..CraftingState::default() };
+        bench.page.reload_stock();
+        bench.page.reload_notes();
+        bench.history = true;
+        let shown = bench.frame();
+        assert!(has(&shown, &tf("s_lg_verlauf", &[("0", Arg::from(1_i64))])), "{shown:?}");
+        assert!(has(&shown, "Iron: 0,5 SCU · Q 700 · Levski"), "{shown:?}");
+        let word = t("s_lg_verlauf_zurueck");
+        let shown = bench.click_text(&word);
+        assert_eq!(stock::load(&file, "test"), before);
+        assert_eq!(notepad::count_of_item(&bench.page.notes, &item.name), 3);
+        assert!(has(&shown, &t("s_lg_verlauf_erledigt")), "{shown:?}");
+        assert!(!has(&shown, &word), "only once: {shown:?}");
+    }
+
+    /// The tab "History" with long names: nothing sticks out of the window, in narrow and wide ones, in both
+    /// languages.
+    #[test]
+    fn the_filled_history_stays_inside_the_window() {
+        let _language = crate::language_lock();
+        let long = "Sehr langer Name eines Bauplans mit vielen Wörtern und Zusätzen";
+        for width in [380.0, 900.0, 2560.0] {
+            for language in [Choice::De, Choice::En] {
+                set_thread_language(language);
+                let mut bench = Bench::new("verlauf-breit", RICH, width);
+                bench.history = true;
+                let entry = entries(&format!(
+                    r#"[{{"material":"{long}","menge":2.0,"qualitaet":700,"ort":"{long}","gestohlen":true}}]"#
+                ));
+                let mut after = entry.clone();
+                if let Value::Object(map) = &mut after[0] {
+                    versekit_core::jsonio::map_set(map, "menge", Value::Float(0.5));
+                }
+                let deduction = Deduction {
+                    id: 0,
+                    at: 1_800_000_000,
+                    blueprint: long.into(),
+                    count: 99,
+                    taken: stock_deductions::taken(&entry, &after),
+                    note: None,
+                    undone: false,
+                };
+                assert!(stock_deductions::record(bench.page.paths.as_ref().unwrap(), deduction));
+                bench.frame();
+                let shown = bench.frame();
+                assert!(has(&shown, &t("s_lg_verlauf_zurueck")), "{width}: {shown:?}");
+                for (text, rect) in &bench.texts {
+                    assert!(rect.min.x >= -0.5 && rect.max.x <= width + 0.5, "{width}: {text} {rect:?}");
+                }
+            }
+        }
+        set_thread_language(Choice::De);
     }
 
     #[test]

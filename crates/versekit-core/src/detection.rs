@@ -121,7 +121,7 @@ pub fn all_blueprints(paths: &Paths) -> bool {
 /// The collection as the window reads and writes it.
 fn with_collection<R>(paths: &Paths, work: impl FnOnce(&Collection) -> R) -> R {
     let names = BackRoute { paths, archive: &NoArchive };
-    let exports = FileExports { paths, version: env!("CARGO_PKG_VERSION"), clock: export::now_unix };
+    let exports = FileExports { paths, version: crate::edition::VERSION, clock: export::now_unix };
     let collection =
         Collection { paths, catalog: &NoCatalog, names: &names, exports: &exports, clock: collection::now_text };
     work(&collection)

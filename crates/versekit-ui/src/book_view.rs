@@ -56,12 +56,38 @@ pub struct Ledger {
     pub spawned: Vec<Option<String>>,
     /// For each change without a booking the ship brought out that probably explains it (an index of `spawned`).
     pub probable: Vec<Option<usize>>,
+    /// The starts of the sessions of the game (the first stamp of each log) and the time in the game: what the
+    /// tabs of the page count with. Without them the connections of the telemetry are the sessions.
+    pub starts: Vec<i64>,
+    pub spans: Vec<(i64, i64)>,
 }
 
 impl Ledger {
     pub fn new(book: Book, bookings: Vec<Entry>) -> Ledger {
         let reasons = profit::explain(&book.changes, &bookings);
-        Ledger { book, bookings, reasons, spawned: Vec::new(), probable: Vec::new() }
+        Ledger { book, bookings, reasons, spawned: Vec::new(), probable: Vec::new(), starts: Vec::new(), spans: Vec::new() }
+    }
+
+    /// The sessions and the time in the game of the page.
+    pub fn with_log(mut self, starts: Vec<i64>, spans: Vec<(i64, i64)>) -> Ledger {
+        self.starts = starts;
+        self.spans = spans;
+        self
+    }
+
+    /// The time in the game within `window`: the same the tiles of the page say; the time with a balance read
+    /// where the page has no play time.
+    pub fn play(&self, window: Window) -> i64 {
+        if self.spans.is_empty() {
+            profit::profit(&self.book, window.from, window.to).active
+        } else {
+            versekit_core::finance::play_seconds(&self.spans, window)
+        }
+    }
+
+    /// The sessions of the table, the newest first.
+    pub fn sessions(&self) -> Vec<profit::LogSession> {
+        profit::per_log_session(&self.book, &self.starts, &self.spans)
     }
 
     /// The moments of the changes downwards without a booking at `now`: the logs written then are worth reading
@@ -82,6 +108,13 @@ impl Ledger {
     pub fn shows(&self) -> bool {
         !self.book.changes.is_empty() || self.book.sessions.iter().any(|s| s.balance_start.is_some())
     }
+}
+
+/// The local time of day (hours and minutes) of a moment.
+fn clock(seconds: i64) -> String {
+    versekit_core::formats::local_time(seconds)
+        .map(|t| versekit_core::formats::strftime_shown("%H:%M", &t))
+        .unwrap_or_default()
 }
 
 fn plain(text: String) -> Cell {
@@ -106,7 +139,8 @@ pub fn ledger_section(
     section(ui, scheme, &t("tb_f_titel"), "");
     small(ui, scheme, &t("tb_f_lead"));
     ui.add_space(GAP);
-    let money_of = profit::profit(book, window.from, window.to);
+    let mut money_of = profit::profit(book, window.from, window.to);
+    money_of.active = ledger.play(window);
     let last = book.sessions.iter().rev().find_map(|s| s.balance_end.map(|b| (b, s.end)));
     let mut cards = Vec::new();
     if let Some((balance, at)) = last {
@@ -128,18 +162,19 @@ pub fn ledger_section(
     cards.push(tile(t("tb_f_stunde"), money_of.per_hour().map_or_else(|| NONE.to_string(), signed), below));
     let wide = ui.available_width() >= cards.len() as f32 * TILE_MIN + (cards.len() as f32 - 1.0) * GAP;
     tiles(ui, scheme, &cards, if wide { cards.len() } else { 2 });
-    let sessions: Vec<_> = profit::per_session(book)
-        .into_iter()
-        .filter(|(start, _, _)| window.contains(*start))
-        .take(SESSIONS)
-        .collect();
+    let sessions: Vec<_> = ledger.sessions().into_iter().filter(|s| window.contains(s.start)).take(SESSIONS).collect();
     if !sessions.is_empty() {
         section(ui, scheme, &t("tb_f_sitzungen"), "");
         let rows: Vec<Vec<Cell>> = sessions
             .iter()
-            .map(|(start, _, p)| {
+            .map(|session| {
+                let p = &session.profit;
+                let mut begin = format!("{}\n{}: {}", moment(lang, session.start), t("tb_k_spielzeit"), playtime::as_text(p.active));
+                if let Some(from) = session.late() {
+                    begin += &format!("\n{}", tf("tb_k_ab_gelesen", &[("0", Arg::from(clock(from)))]));
+                }
                 vec![
-                    plain(format!("{}\n{}: {}", moment(lang, *start), t("tb_k_spielzeit"), playtime::as_text(p.active))),
+                    plain(begin),
                     plain(signed(p.net() as f64)),
                     plain(p.per_hour().map_or_else(|| NONE.to_string(), signed)),
                 ]
@@ -295,6 +330,7 @@ pub fn flight_section(
     book: &Book,
     name_of: &dyn Fn(&str) -> String,
     only_destroyed: &mut bool,
+    window: Option<versekit_core::finance::Window>,
 ) -> Option<String> {
     if book.ships.is_empty() && book.deaths.is_empty() {
         return None;
@@ -322,6 +358,10 @@ pub fn flight_section(
             if s.last > 0 {
                 parts.push(format!("{}: {}", t("tb_k_zuletzt"), moment(lang, s.last)));
             }
+            // The times and counts of a ship are kept as sums only: they stay as they are in a period.
+            if window.is_some() {
+                parts.push(t("s_zr_nur_gesamt"));
+            }
             small(ui, scheme, &parts.join("  ·  "));
             ui.add_space(4.0);
         }
@@ -335,11 +375,12 @@ pub fn flight_section(
             .deaths
             .iter()
             .rev()
+            .filter(|d| window.is_none_or(|w| w.contains(d.at)))
             .filter(|d| !*only_destroyed || killer_text(d, name_of).is_some())
             .take(30)
             .collect();
         if deaths.is_empty() {
-            small(ui, scheme, &t("tb_v_nur_leer"));
+            small(ui, scheme, &t(if window.is_some() && !*only_destroyed { "s_zr_nichts" } else { "tb_v_nur_leer" }));
         } else {
             let (rows, links): (Vec<Vec<Cell>>, Vec<Option<CellLink>>) = deaths
                 .iter()

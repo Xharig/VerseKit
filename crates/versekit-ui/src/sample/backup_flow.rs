@@ -289,6 +289,18 @@ impl SamplePage {
         self.store.is_some() && !self.backup.locked && matches!(self.backup.phase, Phase::Idle)
     }
 
+    /// Why the buttons of a backup wait now, while one is under way: a dialog of the system is open, or the backup
+    /// runs or asks. `None` while a backup may be begun, and without real data (the page then shows nothing to do).
+    fn backup_busy(&self) -> Option<String> {
+        if self.store.is_none() || self.backup_free() {
+            return None;
+        }
+        Some(match self.backup.phase {
+            Phase::Saving(_) | Phase::Opening(_) => t("s_hgl_dialog_offen"),
+            _ => t("sich_arbeitet"),
+        })
+    }
+
     /// Opens the choice "create or restore a backup" (the button in the foot of the window).
     pub(super) fn open_backup(&mut self) {
         if self.backup_free() {
@@ -323,10 +335,14 @@ impl SamplePage {
         ui.add_space(6.0);
         let (mut write, mut read) = (false, false);
         let (write_label, read_label) = (t("sich_schreiben"), t("sich_lesen"));
+        let busy = self.backup_busy();
         ui.horizontal_wrapped(|row| {
-            let button = widgets::Button::new(&write_label, ButtonKind::Strong, scheme).icon("download");
+            let button =
+                widgets::Button::new(&write_label, ButtonKind::Strong, scheme).icon("download").blocked(busy.as_deref());
             write = row.add(button).clicked();
-            let button = widgets::Button::new(&read_label, ButtonKind::Normal, scheme).icon("archive-restore");
+            let button = widgets::Button::new(&read_label, ButtonKind::Normal, scheme)
+                .icon("archive-restore")
+                .blocked(busy.as_deref());
             read = row.add(button).clicked();
         });
         if write {
@@ -362,8 +378,9 @@ impl SamplePage {
         ui.add(egui::Label::new(RichText::new(t("sich_auto_hinweis")).small().color(color(scheme.sub))).wrap());
         ui.add_space(4.0);
         let folder = backup_auto::folder(paths);
+        let busy = self.backup_busy();
         let read = ui
-            .add(widgets::Button::new(&t("sich_auto_lesen"), ButtonKind::Normal, scheme).icon("clock"))
+            .add(widgets::Button::new(&t("sich_auto_lesen"), ButtonKind::Normal, scheme).icon("clock").blocked(busy.as_deref()))
             .clicked();
         if read && self.backup_free() {
             let start = std::path::Path::new(&folder).is_dir().then_some(folder.as_str());
@@ -423,7 +440,7 @@ impl SamplePage {
                 None => self.backup.phase = Phase::Saving(pending),
                 Some(None) => {}
                 Some(Some(path)) => {
-                    let (target, version) = (with_suffix(path), env!("CARGO_PKG_VERSION"));
+                    let (target, version) = (with_suffix(path), versekit_core::edition::VERSION);
                     let on = target.clone();
                     let progress = Arc::new(backup::Progress::default());
                     let counted = Arc::clone(&progress);
@@ -529,7 +546,7 @@ impl SamplePage {
             }
             None => {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().color(color(scheme.accent)));
+                    widgets::spinner(ui, scheme, None);
                     ui.add(egui::Label::new(t(label)).wrap());
                 });
             }
@@ -1612,8 +1629,15 @@ mod tests {
         bench.click(&language::t("sich_lesen"));
         bench.settle();
         assert!(matches!(bench.page.backup.phase, Phase::Opening(_)), "the dialog of the file, without the choice first");
+        // While that dialog is open both buttons wait, with the reason: a second click opens no second dialog.
+        assert_eq!(bench.page.backup_busy(), Some(language::t("s_hgl_dialog_offen")));
+        bench.click(&language::t("sich_schreiben"));
+        bench.settle();
+        assert!(matches!(bench.page.backup.phase, Phase::Opening(_)), "still the first dialog");
         assert_eq!(file_dialog::stand_in::stop(), ["open"]);
         assert!(bench.page.page_key() == "hf_spieldaten", "the page with the part of the backup stays");
+        bench.page.backup.phase = Phase::Idle;
+        assert_eq!(bench.page.backup_busy(), None, "free again");
         let _ = std::fs::remove_dir_all(folder);
     }
 

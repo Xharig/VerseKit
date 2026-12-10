@@ -22,6 +22,8 @@
 //! ⚠ The own change wins only on the kind of device it was made on: a stick binding of the player leaves the
 //! factory key on the keyboard. ⚠ An own keyboard line with an empty input is a deleted binding: the action has
 //! no key then, whatever the factory says, and [`Resolved::deleted`] says so (keys are never added over it).
+//! ⚠ An own line in an `actionmap` where the factory setting of the channel does not have the action is no binding
+//! ([`crate::controls::counting`]): the game does not take it, and the group of the action is then the factory's.
 
 use crate::anti_afk_key::{self, Key};
 use crate::controls::{self, Profile, Source, View};
@@ -86,6 +88,8 @@ pub fn qualified<'a>(name: &'a str, profile: &Profile) -> (Option<&'a str>, &'a 
 /// ⚠ A qualified name ([`qualified`]) takes the own lines of the action only from its `actionmap`; the factory keys
 /// are those of the action, which the factory setting keeps once per name. The group is that `actionmap`.
 pub fn resolve(action: &str, own: &[(String, Vec<Binding>)], profile: &Profile) -> Resolved {
+    // A line in an `actionmap` where the game does not have the action (any more) is no binding.
+    let own = &controls::counting(own, profile);
     let (map, plain) = qualified(action, profile);
     let Some(map) = map else { return resolve_in(action, &controls::view(View::All, own, profile), own, profile) };
     let here: Vec<(String, Vec<Binding>)> = own
@@ -156,6 +160,7 @@ fn resolve_in(action: &str, all: &controls::Devices, own: &[(String, Vec<Binding
 /// Every action the game names (it has a `UILabel`) and every action the player bound, how each is pressed, in
 /// the order of the factory setting.
 pub fn resolve_all(own: &[(String, Vec<Binding>)], profile: &Profile) -> Vec<Resolved> {
+    let own = &controls::counting(own, profile);
     let all = controls::view(View::All, own, profile);
     let mut names: Vec<String> = profile
         .labels
@@ -214,7 +219,7 @@ mod tests {
         let profile = Profile::from_xml(
             r#"<ActionMaps>
               <actionmap name="spaceship_view" UILabel="@v"><action name="v_view_zoom_in" UILabel="@z"/></actionmap>
-              <actionmap name="vehicle_general" UILabel="@g"><action name="v_view_zoom_in" UILabel="@z"/></actionmap>
+              <actionmap name="vehicle_general" UILabel="@g"><action name="v_view_zoom_in" UILabel="@z"/><action name="v_starmap" UILabel="@s"/></actionmap>
               <actionmap name="spaceship_hud" UILabel="@h"><action name="v_starmap" UILabel="@s" keyboard="f2"/></actionmap>
             </ActionMaps>"#,
         )

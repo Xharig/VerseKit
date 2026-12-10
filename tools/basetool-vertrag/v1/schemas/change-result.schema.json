@@ -83,7 +83,18 @@
     },
     "detachedFromMissions": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "description": "Ship change sets: the mission units the batch's removals detached the ships from, those its changes to a concept type released and those the loaners the batch ended left. Loaner change sets: the mission units the batch's hides released. 0 in a dry run."
+    },
+    "loanersAdded": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Ship change sets: the loaners the member newly holds because of the batch; 0 in a dry run."
+    },
+    "loanersRemoved": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Ship change sets: the loaners the member no longer holds because of the batch; 0 in a dry run."
     },
     "offersReduced": {
       "type": "integer",

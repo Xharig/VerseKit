@@ -415,6 +415,8 @@ fn the_installer_waits_for_this_process_and_reports_to_the_files_of_the_data_fol
     let folder = dir.path().join("Programm");
     let job = setup_job(&paths, &downloaded, &folder.join("VerseKit.exe"), dir.path());
     assert_eq!(job.wait_for.first(), Some(&std::process::id()), "this process first");
+    // The test build installs into the installation players get: this machine knows none.
+    let folder = if crate::edition::IS_TEST_BUILD { PathBuf::new() } else { folder };
     assert_eq!((job.setup, job.target_dir), (setup, folder));
     assert_eq!(job.log, PathBuf::from(paths.app_file(LOG_FILE)));
     assert_eq!(job.result, PathBuf::from(paths.app_file(RESULT_FILE)));
@@ -449,6 +451,8 @@ fn setup_case(name: &str, content: &[u8]) -> (Dir, Paths, SetupJob) {
     fs::write(&program, b"alt").unwrap();
     let downloaded = updater::Downloaded { checksum: updater::checksum_of(&setup).unwrap(), path: setup };
     let job = setup_job(&paths, &downloaded, &program, dir.path());
+    // The cases are about running the installer: into the program folder, whichever build checks.
+    let job = SetupJob { target_dir: program.parent().unwrap().to_path_buf(), ..job };
     (dir, paths, job)
 }
 
@@ -937,4 +941,38 @@ fn a_new_version_that_started_ends_the_pause() {
     write_result(&paths, 1).unwrap();
     assert_eq!(evaluate(&paths, "5.0.1", now).map(|o| o.kind), Some(Kind::Failed));
     assert!(download_pause_left(&paths, "v5.0.2", now).is_some());
+}
+
+/// An update of the test build goes into the folder of the installation players get: the one the registry names,
+/// else the default of the installer; never into the folder of the test build. The build players get installs over
+/// itself.
+#[test]
+fn an_update_of_the_test_build_goes_into_the_installation_players_get() {
+    let dir = Dir::new("update-ziel");
+    let own = dir.path().join("VerseKit-Testfassung").join("release");
+    let program = own.join("versekit.exe");
+    let live = dir.path().join("Programs").join("Frueherer Ordner");
+    let appdata = dir.path().join("AppData").join("Local");
+    let local = appdata.to_string_lossy().into_owned();
+    let default = appdata.join("Programs").join("VerseKit");
+    assert_eq!(live_folder(&program, std::slice::from_ref(&live), Some(&local)), live, "with an installation");
+    assert_eq!(live_folder(&program, &[], Some(&local)), default, "without one");
+    // An entry that names the folder of the test build is passed over.
+    assert_eq!(live_folder(&program, &[own.clone(), live.clone()], Some(&local)), live);
+    assert_eq!(live_folder(&program, std::slice::from_ref(&own), Some(&local)), default);
+    // Nothing known: no folder, the installer takes its own choice.
+    assert_eq!(live_folder(&program, &[], None), PathBuf::new());
+    let host = Host::new(Flavor::native(), &[("LOCALAPPDATA", &local)], &local);
+    let paths = Paths::new(host);
+    assert_eq!(target_folder(true, &paths, &program), default);
+    assert_eq!(target_folder(false, &paths, &program), own);
+}
+
+/// Without a folder the installer is given none: it takes the folder of the installation it knows, else its default.
+#[test]
+fn without_a_target_folder_the_installer_is_told_none() {
+    let job = SetupJob::default();
+    assert!(!setup_arguments(&job).contains("/DIR="), "{}", setup_arguments(&job));
+    let job = SetupJob { target_dir: PathBuf::from("C:/P/VerseKit"), ..job };
+    assert!(setup_arguments(&job).contains("/DIR=\"C:/P/VerseKit\" /LOG="), "{}", setup_arguments(&job));
 }

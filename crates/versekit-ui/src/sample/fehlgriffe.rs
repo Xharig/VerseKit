@@ -201,6 +201,31 @@ fn the_crafting_page_and_what_to_farm_are_two_tabs_of_one_page() {
     assert!(!bench.page.craft_farm);
 }
 
+/// The history of what was deducted is the third tab of the crafting page, with a key of its own for the pin.
+#[test]
+fn the_history_is_the_third_tab_of_the_crafting_page() {
+    let _language = crate::language_lock();
+    let mut page = super::SamplePage::preview();
+    page.go_to("hf_herstellung");
+    let mut bench = Bench::new(page);
+    bench.settle();
+    click_tab(&mut bench, &t("hf_herstellverlauf"));
+    let shown = bench.settle();
+    assert_eq!(bench.page.page_key(), "hf_herstellung");
+    assert!(shown.iter().any(|(text, _)| *text == t("s_lg_verlauf_leer")), "{shown:?}");
+    assert_eq!(bench.page.pin_key(), "hf_herstellverlauf", "the pin pins the tab, not the crafting page");
+    click_tab(&mut bench, &t("hf_farmliste"));
+    bench.settle();
+    assert!(bench.page.craft_farm);
+    assert_eq!(bench.page.pin_key(), "hf_herstellung");
+    bench.page.go_to("hf_herstellverlauf");
+    let shown = bench.settle();
+    assert!(shown.iter().any(|(text, _)| *text == t("s_lg_verlauf_leer")), "{shown:?}");
+    click_tab(&mut bench, &t("hf_herstellung"));
+    let shown = bench.settle();
+    assert!(!shown.iter().any(|(text, _)| *text == t("s_lg_verlauf_leer")), "{shown:?}");
+}
+
 #[test]
 fn the_mining_page_and_the_refineries_are_two_tabs_of_one_page() {
     let _language = crate::language_lock();
@@ -359,10 +384,10 @@ fn the_page_of_the_detection_has_the_accounts_the_interval_and_the_logs_under_it
     let mut seen = Seen::new(page);
     let texts = seen.settle();
     assert_eq!(seen.page.page_key(), "hf_spieldaten");
-    for key in ["s_er_acc", "s_er_satz", "s_takt", "s_be_neu", "s_be_reset"] {
+    for key in ["s_er_acc", "s_er_satz", "s_takt", "s_be_neu", "s_be_reset", "s_er_kat", "s_er_kat_jetzt"] {
         assert!(shows(&texts, &t(key)), "{key}: {texts:?}");
     }
-    for key in ["s_er_alle", "s_lj_schalter", "s_er_kat"] {
+    for key in ["s_er_alle", "s_lj_schalter"] {
         assert!(!shows(&texts, &t(key)), "{key} stands on its own page: {texts:?}");
     }
     let _ = std::fs::remove_dir_all(dir);

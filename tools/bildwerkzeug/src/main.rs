@@ -195,10 +195,10 @@ fn throwaway(set_up: bool) -> (std::path::PathBuf, versekit_core::paths::Paths) 
     use versekit_core::envvars::{ENV_HOME, ENV_NO_NET};
     use versekit_core::paths::{ENV_INSTALL_DIR, Host, Paths};
     // The picture shows the game folder in the field: a path in the home folder would show the name of the
-    // user. The folder lies in the root of the system drive instead (a plain `StarCitizen\LIVE` under it), and
-    // falls back to the temporary folder where that is not allowed.
+    // user. The folder lies in the root of the drive the tool runs from instead (a plain `StarCitizen\LIVE`
+    // under it), and falls back to the temporary folder where that is not allowed.
     let name = format!("vk-bilder-{}", std::process::id());
-    let root = std::env::var("SystemDrive").map(|d| std::path::PathBuf::from(format!("{d}\\"))).ok();
+    let root = install::own_drive_root();
     let mut dir = root.unwrap_or_else(std::env::temp_dir).join(&name);
     let mut live = dir.join("StarCitizen").join("LIVE");
     if std::fs::create_dir_all(&live).is_err() {
@@ -444,6 +444,61 @@ fn website_pictures(dir: &str, english: bool, only: Option<&str>) {
     }
 }
 
+/// The pictures of the telemetry on the overview, in the window model with the game running: `telemetrie-uebersicht`
+/// (whole window, preset "Generell"), `telemetrie-anpassen` (tab "Anpassen"), `telemetrie-flug` (preset with the
+/// board of lamps) and `telemetrie-start`, the section "Spieltelemetrie" cut out of the first. Saved as
+/// `<name>.png` (`-en` in English), 1400 × 860 pixels except the cut.
+fn telemetry_pictures(dir: &str, english: bool) {
+    const SIZE: egui::Vec2 = vec2(1400.0, 860.0);
+    for (name, customize, preset) in
+        [("telemetrie-uebersicht", false, 0), ("telemetrie-anpassen", true, 0), ("telemetrie-flug", false, 1)]
+    {
+        let mut page = SamplePage::preview_still();
+        page.use_own_frame(true);
+        page.show_overview(customize, true, preset);
+        let mut installed = false;
+        let harness = Harness::builder()
+            .with_size(SIZE)
+            .with_pixels_per_point(SCALE)
+            .with_max_steps(50)
+            .with_accessibility_check(false)
+            .wgpu()
+            .build_ui(move |ui| {
+                if !installed {
+                    versekit_ui::install(ui.ctx());
+                    installed = true;
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                page.show(ui);
+            });
+        let mut s = Shots { dir: dir.to_string(), harness };
+        s.steps(12);
+        s.harness.remove_cursor();
+        s.steps(3);
+        let image = (0..5)
+            .find_map(|_| {
+                s.harness.render().ok().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                    None
+                })
+            })
+            .expect("render");
+        let small = image::imageops::resize(&image, 1400, 860, image::imageops::FilterType::Lanczos3);
+        let end = if english { "-en" } else { "" };
+        let file = format!("{}/{name}{end}.png", s.dir);
+        small.save(&file).expect("Bild speichern");
+        println!("gespeichert: {file}");
+        if name == "telemetrie-uebersicht" {
+            // The section of the start page: from the heading "Spieltelemetrie" to the hint line below the cards.
+            let cut = image::imageops::crop_imm(&small, 240, 170, 1140, 488).to_image();
+            let file = format!("{}/telemetrie-start{end}.png", s.dir);
+            cut.save(&file).expect("Bild speichern");
+            println!("gespeichert: {file}");
+        }
+    }
+}
+
 /// What a page gets done before its picture, so that it shows what it is for: a search typed into its field.
 fn touch(name: &str, english: bool, s: &mut Shots) {
     if name == "signatur" {
@@ -467,7 +522,12 @@ fn touch(name: &str, english: bool, s: &mut Shots) {
             modifiers: egui::Modifiers::NONE,
         });
         s.steps(12);
-        s.hover(pos2(500.0, 640.0));
+        // The pointer rests on the picture of 15,360 (the caption lies below it): its bin shows.
+        match s.named("15,360").into_iter().chain(s.texts("15,360")).next() {
+            Some(caption) => s.hover(pos2(caption.center().x, caption.min.y - 28.0)),
+            // The caption is no node of its own: the place of the second picture in the scrolled page.
+            None => s.hover(pos2(485.0, 555.0)),
+        }
         s.steps(8);
         return;
     }
@@ -1226,6 +1286,10 @@ fn overlay_picture(dir: &str, english: bool) {
     overlay_picture_as(dir, english, true, false);
 }
 
+/// The pictures of the two views of the dashboard: 0 off, 1 in the overlay, 2 pulled out, 3 pulled out under the
+/// pointer; plus 10 for the view with rows.
+static DASHBOARD_PICTURE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 /// The overlay window; `tabbed` draws it with the tabs on the tab "Dashboard", a warning of the telemetry above the
 /// tabs and the small tiles of the sample values; `compass` (a check picture) adds the compass band above the tabs
 /// and tiles of the ranges and of the compass.
@@ -1295,7 +1359,10 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
     .map(|(icon, hint, tone)| Extra { action: Action::Extra(icon), icon, meaning: t(hint), id: icon, tone })
     .collect();
     let width = DEFAULT_WIDTH as f32;
+    let picture = DASHBOARD_PICTURE.load(std::sync::atomic::Ordering::Relaxed);
+    let (kind, as_rows) = (picture % 10, picture >= 10);
     let height = if compass { HEIGHT + 200.0 } else if tabbed { HEIGHT + 60.0 } else { HEIGHT };
+    let height = if kind >= 2 { 220.0 } else if kind == 1 { height + 40.0 } else { height };
     let size = vec2(width + 2.0 * MARGIN, height + 2.0 * MARGIN);
     let tabs = [Pane::Blueprints, Pane::Contracts, Pane::Dashboard, Pane::Logs, Pane::Other];
     // A tile as the overlay reads it: the value written short, the ring in the colour of its level or its scale.
@@ -1310,11 +1377,12 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
             lamps: None,
         }
     };
+    let amount = if english { "1.28M" } else { "1,28M" };
     let balance =
-        overlay::DashTile { icon: "wallet", name: t("tm_w_konto"), value: "1,28M".into(), gauge: None, lamps: None };
+        overlay::DashTile { icon: "wallet", name: t("tm_w_konto"), value: amount.into(), gauge: None, lamps: None };
     let mut tiles = vec![tile("gesundheit", 0.86), tile("durst", 0.18), tile("hunger", 0.58), tile("sauerstoff", 0.94)];
     if compass {
-        tiles.extend([tile("gesundheit", 0.25), tile("durst", 0.07), tile("druck", 1.0), tile("schwerkraft", 0.3)]);
+        tiles.extend([tile("puls", 92.0), tile("schilde", 0.74), tile("druck", 1.0), tile("schwerkraft", 0.3)]);
         tiles.extend([tile("koerpertemperatur", 36.8), tile("aussentemperatur", -60.0), tile("kompass", 332.1)]);
     }
     tiles.push(balance);
@@ -1323,7 +1391,8 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
         chosen: 0,
         tiles,
         waiting: None,
-        names: true,
+        names: kind == 0,
+        rows: as_rows,
     };
     let mut alarms =
         vec![overlay::Alarm { icon: "glass-water", text: tf("ov_warn_durst", &[("0", Arg::from("18 %"))]), severe: false }];
@@ -1332,7 +1401,7 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
         let text = versekit_core::helmet::text_in(versekit_core::language::current());
         alarms.push(overlay::Alarm { icon: versekit_core::helmet::ICON, text, severe: false });
     }
-    let lines = overlay::TelemetryLines { balance: None, earned: None, alarms };
+    let lines = overlay::TelemetryLines { balance: None, balance_log: None, earned: None, alarms };
     let mut installed = false;
     let mut harness = Harness::builder()
         .with_size(size)
@@ -1403,10 +1472,18 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
             let at = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(width, height));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
             child.set_clip_rect(at);
-            overlay::show(&mut child, &view);
+            if kind >= 2 {
+                overlay::show_alone(&mut child, &view, Pane::Dashboard);
+            } else {
+                overlay::show(&mut child, &view);
+            }
         });
     harness.run_steps(12);
-    harness.remove_cursor();
+    if kind == 3 {
+        harness.hover_at(pos2(MARGIN + width / 2.0, MARGIN + height / 2.0));
+    } else {
+        harness.remove_cursor();
+    }
     harness.run_steps(3);
     let image = (0..5)
         .find_map(|_| {
@@ -1428,6 +1505,15 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
         if tabbed && !compass { "-dashboard" } else { "" },
         if english { "-en" } else { "" }
     );
+    let file = match kind {
+        0 => file,
+        _ => format!(
+            "{dir}/dashboard-{}{}{}.png",
+            if as_rows { "zeilen" } else { "ringe" },
+            ["", "", "-herausgezogen", "-herausgezogen-zeiger"][kind as usize],
+            if english { "-en" } else { "" }
+        ),
+    };
     image.save(&file).expect("Bild speichern");
     println!("gespeichert: {file}");
 }
@@ -1788,6 +1874,11 @@ fn main() {
         return;
     }
 
+    if what == "telemetrie" {
+        telemetry_pictures(&dir, english);
+        return;
+    }
+
     if what == "verbunden" {
         connected_pictures(&dir, english, arg(4).as_deref());
         return;
@@ -1837,6 +1928,14 @@ fn main() {
         return;
     }
 
+    if what == "dashboardansicht" {
+        for picture in [1, 2, 3, 11, 12, 13] {
+            DASHBOARD_PICTURE.store(picture, std::sync::atomic::Ordering::Relaxed);
+            overlay_picture_as(&dir, english, true, false);
+        }
+        return;
+    }
+
     if what == "kompass" {
         overlay_picture_as(&dir, english, true, true);
         return;
@@ -1849,6 +1948,19 @@ fn main() {
 
     if what == "uebersichtsreiter" {
         overview_tabs_pictures(&dir, english);
+        return;
+    }
+
+    if what == "wikelo" {
+        // The tabs of the page Wikelo and its card on the overview, `pruefbild-wikelo-<name>[-en].png`.
+        let end = if english { "-en" } else { "" };
+        for (name, tab, pinned) in [("angebote", 0, false), ("neu", 1, false), ("bedarf", 2, false), ("karte", 0, true)] {
+            let mut page = SamplePage::preview_still();
+            page.show_wikelo(tab, pinned);
+            let mut s = Shots { dir: dir.clone(), harness: harness(page, vec2(1226.0, if pinned { 1900.0 } else { 900.0 })) };
+            s.steps(12);
+            s.snap(&format!("pruefbild-wikelo-{name}{end}"), None);
+        }
         return;
     }
 

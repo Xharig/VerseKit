@@ -2923,6 +2923,49 @@ mod tests {
         remove_bench("bereiche");
     }
 
+    /// The slots of the Gatac Hyün as the game data give them: a mining head with two modules, two salvage heads with
+    /// a scraper module each, and an ore pod the game has no text for (its class name stands in the stored file).
+    const HYUN_SLOTS: &str = r#",
+        {"pfad": "mining/head", "art": "WeaponMining", "groesse": 2, "werk": {"ref": "helix1", "name": "Helix I Mining Laser"}},
+        {"pfad": "mining/head/m1", "art": "MiningModifier", "groesse": 1, "werk": {"ref": "rieger", "name": "Rieger-C3"}},
+        {"pfad": "mining/head/m2", "art": "MiningModifier", "groesse": 1, "werk": {"ref": "rieger", "name": "Rieger-C3"}},
+        {"pfad": "salvage_left/head", "art": "SalvageHead", "groesse": 1, "werk": {"ref": "baler", "name": "Baler Salvage Head"}},
+        {"pfad": "salvage_left/head/m1", "art": "SalvageModifier", "groesse": 1, "werk": {"ref": "abrade", "name": "Abrade Scraper Module"}},
+        {"pfad": "salvage_right/head", "art": "SalvageHead", "groesse": 1, "werk": {"ref": "baler", "name": "Baler Salvage Head"}},
+        {"pfad": "salvage_right/head/m1", "art": "SalvageModifier", "groesse": 1, "werk": {"ref": "abrade", "name": "Abrade Scraper Module"}},
+        {"pfad": "pod_1", "art": "Container", "groesse": 1, "werk": {"ref": "hyunpod", "name": "cargo_shipmining_pod_hyun"}}"#;
+
+    #[test]
+    fn salvage_has_an_area_of_its_own_and_a_part_the_game_has_no_text_for_is_never_shown_by_its_class_name() {
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let stores = Stores::load(&folder_with("hyun", HYUN_SLOTS));
+        let ship = entry(r#"{"name": "Test Ship", "hersteller": "", "kurz": "test_ship", "belegung": {}}"#);
+        let mut state = EquipmentState::default();
+        let shown = drawn(&stores, &ship, &mut state);
+        let at = |text: &str| shown.iter().position(|s| s == text).unwrap_or_else(|| panic!("{text:?} is not drawn: {shown:?}"));
+        let (mining, salvage, cargo) = (at("Bergbau"), at("Bergung"), at("Fracht"));
+        assert!(mining < salvage && salvage < cargo, "mining, salvage, cargo in this order: {shown:?}");
+        assert!(!shown.iter().any(|s| s == "Sonstiges"), "the salvage heads are no \"other\": {shown:?}");
+        let (head, modules) = (at("Bergungskopf 1 S1"), shown.iter().position(|s| s.contains("Bergungs-Modul")).expect("modules"));
+        assert!(salvage < head && head < cargo && modules > salvage, "{shown:?}");
+        assert!(!shown.iter().any(|s| s.contains("cargo_shipmining")), "no class name on the screen: {shown:?}");
+        remove_bench("hyun");
+    }
+
+    #[test]
+    fn the_areas_of_salvage_kinds_and_their_edge_differ_from_mining_and_weapons() {
+        use blocks::{Area, area_of, edge_color};
+        for kind in ["SalvageHead", "SalvageModifier", "TractorBeam", "TowingBeam"] {
+            assert_eq!(area_of(kind), Area::Salvage, "{kind}");
+        }
+        assert_eq!(area_of("MiningModifier"), Area::Mining);
+        for scheme in versekit_core::theme::schemes() {
+            assert_ne!(edge_color(scheme, Area::Salvage), edge_color(scheme, Area::Mining), "{}", scheme.id);
+            assert_ne!(edge_color(scheme, Area::Salvage), edge_color(scheme, Area::Weapons), "{}", scheme.id);
+        }
+    }
+
     #[test]
     fn many_alike_slots_stand_in_a_grid_four_in_a_row_and_a_few_in_lines() {
         let _language = crate::language_lock();

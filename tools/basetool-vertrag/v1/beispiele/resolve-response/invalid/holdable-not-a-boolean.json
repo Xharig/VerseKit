@@ -1,0 +1,14 @@
+{
+  "results": [
+    {
+      "index": 0,
+      "status": "resolved",
+      "ref": {
+        "bt": "st-javelin",
+        "name": "Aegis Javelin",
+        "holdable": "yes",
+        "typeStatus": "CONCEPT_SHIP"
+      }
+    }
+  ]
+}

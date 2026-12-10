@@ -72,7 +72,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CURSOR_SHOWING, CURSORINFO, CreateWindowExW, DestroyWindow, GWL_EXSTYLE, GetClientRect, GetCursorInfo,
     GetForegroundWindow, GetLayeredWindowAttributes, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
     HTCLIENT, HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, MA_NOACTIVATE, MB_ICONEXCLAMATION, MB_OK,
-    MB_SETFOREGROUND, MessageBoxW, PostMessageW, RI_KEY_BREAK, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW, PostMessageW, RI_KEY_BREAK, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes,
     SetWindowLongPtrW, SetWindowPos, WM_ACTIVATE, WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN,
     WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_STYLECHANGED, WM_STYLECHANGING, WS_EX_LAYERED,
@@ -752,12 +752,15 @@ pub fn game_process() -> Option<bool> {
     versekit_core::game_start::game_process()
 }
 
+/// The look of a message to the player.
+const TELL_STYLE: u32 = MB_OK | MB_ICONEXCLAMATION | MB_SETFOREGROUND | MB_TOPMOST;
+
 /// Shows a message box of the system without an owner window and waits until the player closes it.
 pub fn message_box(title: &str, text: &str) {
     let (title, text) = (wide(title), wide(text));
     // SAFETY: both texts are NUL-terminated and live for the call; no owner window.
     unsafe {
-        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONEXCLAMATION | MB_SETFOREGROUND)
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), TELL_STYLE)
     };
 }
 
@@ -1349,5 +1352,16 @@ mod tests {
     #[test]
     fn the_process_list_can_be_read() {
         assert!(game_process().is_some());
+    }
+}
+
+#[cfg(test)]
+mod tell_tests {
+    /// A message such as "the other build runs" lies above every window, also when the program that tells it has no
+    /// right to the front.
+    #[test]
+    fn a_message_to_the_player_lies_on_top() {
+        let top = windows_sys::Win32::UI::WindowsAndMessaging::MB_TOPMOST;
+        assert_eq!(super::TELL_STYLE & top, top);
     }
 }

@@ -15,17 +15,25 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Reads the game telemetry on this computer for a few seconds and prints every value of the catalog that came.
+//! Reads the game telemetry on this computer for a few seconds and prints every value of the catalog that came, then
+//! every field `telemetry.proto` does not name ("Unbekannte Felder"): its path of field numbers and its last value.
+//! ⚠ An unknown field may hold a name or a place: read the output before passing it on.
 //!
 //! `cargo run -p versekit-core --example telemetrie_probe [seconds]`
 
 use std::time::{Duration, Instant};
 
-use versekit_core::telemetry::{catalog, Reader};
+use versekit_core::paths::{Host, Paths};
+use versekit_core::telemetry::{catalog, passphrase, Reader};
 
 fn main() {
     let seconds: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(5);
-    let reader = Reader::start(|| true, || {});
+    let reader = Reader::start(
+        || passphrase::Offer { passphrase: passphrase::read(&Paths::new(Host::current()), None) },
+        || true,
+        || {},
+    );
+    reader.collect_unknown();
     std::thread::sleep(Duration::from_secs(seconds));
     let (state, link) = reader.snapshot();
     let now = Instant::now();
@@ -38,4 +46,9 @@ fn main() {
         }
     }
     println!("{shown} of {} values came", catalog::CATALOG.len());
+    let unknown = state.unknown();
+    println!("\n== Unbekannte Felder ({}) ==", unknown.len());
+    for (path, value) in unknown {
+        println!("{path:<20} {value}");
+    }
 }

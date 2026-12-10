@@ -17,7 +17,8 @@
 
 //! Where the error report goes and in what shape (`report_target.py` and the
 //! second half of `report.py`): the address, the body of the request, the
-//! images and the prefilled issue form. The report is not saved as a file.
+//! images and the prefilled issue form. The report is saved as a file only on a click, as one ZIP for the
+//! support ([`archive`]).
 //!
 //! ⚠ Nothing leaves by itself. The pieces here are called by a click on a
 //! button, after the player ticked the box, and with the text the player saw.
@@ -31,7 +32,7 @@ use crate::basetool::http::{Request, Transport};
 use crate::browser;
 use crate::language::{Lang, t_in};
 use crate::paths::Host;
-use crate::redact::RELAY;
+use crate::redact::{RELAY, Redactor};
 use crate::text::py_strip;
 
 /// The largest request the relay takes.
@@ -419,6 +420,44 @@ pub fn image_files(images: &[(Vec<u8>, ImageKind)]) -> Vec<Attachment> {
         .collect()
 }
 
+// ---------------------------------------------------------------- Archive
+
+/// The name of the archive of a report: `versekit-problemanalyse-2026-10-21-0905.zip`.
+pub fn archive_name(stamp: &str) -> String {
+    format!("versekit-problemanalyse-{stamp}.zip")
+}
+
+/// The report as one ZIP for the support: the report file ([`file_name`]) with `text` and the attachments, the same
+/// files [`submit`] sends. `text` goes through `redactor` once more, so no key, token, path or name of the player is
+/// in the file even where the caller built the text without it. `None` when the text cannot be redacted or the
+/// archive cannot be built.
+pub fn archive(text: &str, stamp: &str, attachments: &[Attachment], redactor: &Redactor) -> Option<Vec<u8>> {
+    let text = redactor.redact(text);
+    if text == crate::redact::REDACT_FAILED {
+        return None;
+    }
+    let mut builder = crate::zip::Builder::new(crate::jsonio::local_time());
+    builder.add(&file_name(stamp), text.as_bytes()).ok()?;
+    for attachment in attachments {
+        builder.add(&attachment.name, &attachment.data).ok()?;
+    }
+    builder.finish().ok()
+}
+
+/// Writes the archive to `target` without ever leaving it half written: a temporary file beside it, then rename.
+///
+/// # Errors
+///
+/// When the temporary file cannot be written or renamed; the target then stays as it was.
+pub fn save_archive(target: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let temp = crate::jsonio::temp_name(target);
+    let result = crate::jsonio::write_new(&temp, bytes).and_then(|()| crate::jsonio::replace_file(&temp, target));
+    if result.is_err() {
+        let _ = crate::jsonio::remove_file(&temp);
+    }
+    result
+}
+
 // ---------------------------------------------------------------- Issue and file
 
 /// `urllib.parse.quote_plus`: letters, digits and `_.-~` stay, a space is
@@ -518,6 +557,32 @@ mod tests {
         assert_eq!(body, expected);
         assert_eq!(head_line(""), "**Fehlerbericht** · ?");
         assert_eq!(head_line("5.0.0"), "**Fehlerbericht** · 5.0.0");
+    }
+
+    /// The files of an archive by name, with their content.
+    fn unpacked(data: &[u8]) -> Vec<(String, Vec<u8>)> {
+        crate::zip::entries(data)
+            .expect("an archive")
+            .iter()
+            .map(|entry| (entry.name.clone(), crate::zip::read(data, entry).expect("readable")))
+            .collect()
+    }
+
+    /// The archive for the support holds the report and the images, and the report holds no path of the player.
+    #[test]
+    fn the_archive_holds_the_redacted_report_and_the_images() {
+        let paths = crate::paths::Paths::new(Host::new(Flavor::Posix, &[("HOME", "/home/spieler")], "/"));
+        let redactor = Redactor::new(&paths);
+        let images = vec![Attachment { name: "bild-1.png".into(), data: vec![1, 2, 3], mime: "image/png".into() }];
+        let text = "Fehler in /home/spieler/Spiele/global.ini";
+        let data = archive(text, "2026-12-07-0300", &images, &redactor).expect("an archive");
+        let files = unpacked(&data);
+        let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["bericht-2026-12-07-0300.txt", "bild-1.png"]);
+        let report = String::from_utf8(files[0].1.clone()).unwrap();
+        assert!(report.starts_with("Fehler in ") && !report.contains("spieler"), "{report}");
+        assert_eq!(files[1].1, [1, 2, 3]);
+        assert_eq!(archive_name("2026-12-07-0300"), "versekit-problemanalyse-2026-12-07-0300.zip");
     }
 
     struct Recording {

@@ -399,6 +399,7 @@ fn candidate(contract: &Value, merged: &Value, fixes: &Fixes) -> Candidate {
             kind: non_empty(contract.get("missionType")).unwrap_or_default(),
             faction: faction.clone().unwrap_or_default(),
             reward: int_of(contract.get("rewardUEC")),
+            reward_base: None,
             reputation_gain: reputation_gain(contract, rewards),
             rank: rank.and_then(|rank| non_empty(rank.get("name"))),
             rank_reputation: rank.and_then(|rank| int_of(rank.get("minReputation"))),

@@ -108,6 +108,10 @@ struct Message {
 pub struct SellingState {
     paths: Option<Arc<Paths>>,
     data: Selling,
+    /// The whole price list while `data` holds the space stations only.
+    full: Option<Selling>,
+    /// Buy and sell on space stations only (setting [`trade::STATIONS_SETTING`], shared with the routes page).
+    stations_only: bool,
     cargo: Vec<Value>,
     stock: StockData,
     /// The mining data: the key of a good goes through its aliases.
@@ -145,6 +149,8 @@ impl Default for SellingState {
         SellingState {
             paths: None,
             data: Selling::default(),
+            full: None,
+            stations_only: false,
             cargo: Vec::new(),
             stock: StockData::default(),
             mining: MiningData::default(),
@@ -185,6 +191,7 @@ impl SellingState {
         state.view = if paths.setting(SETTING_VIEW).as_deref() == Some("route") { View::Route } else { View::Places };
         state.top = if paths.setting(SETTING_TOP).as_deref() == Some("bergbau") { Top::Mining } else { Top::All };
         state.cscu = paths.setting(SETTING_UNIT).as_deref() == Some("cscu");
+        state.stations_only = paths.setting_bool(trade::STATIONS_SETTING, false);
         state.reload();
         state
     }
@@ -281,7 +288,8 @@ impl SellingState {
             self.seen = [modified(&files[0]), modified(&files[1])];
         }
         self.data = Selling::load(&paths);
-        self.version += 1;
+        self.full = None;
+        self.narrow();
         self.cargo = stock::load(&paths.app_file(TRADE_FILE), "trade_cargo.load");
         self.stock = StockData::load(|name| paths.app_file(name));
         self.mining = MiningData::load(&paths.app_file(MINING_FILE));
@@ -289,6 +297,34 @@ impl SellingState {
         self.sizes = selling::piece_sizes(&paths);
         self.live = stock_fetch::live_build(&paths);
         self.wait_checked = f64::NEG_INFINITY;
+    }
+
+    /// Does the price list say which terminals are on a space station?
+    fn knows_stations(&self) -> bool {
+        self.full.as_ref().unwrap_or(&self.data).knows_stations()
+    }
+
+    /// Makes `data` what the switch asks for. A price list that does not say which terminals are stations
+    /// narrows nothing: the page says so instead of showing an empty list.
+    fn narrow(&mut self) {
+        if let Some(full) = self.full.take() {
+            self.data = full;
+        }
+        if self.stations_only && self.data.knows_stations() {
+            let narrowed = self.data.on_stations();
+            self.route.keep_only(&narrowed.station_terminals());
+            self.full = Some(std::mem::replace(&mut self.data, narrowed));
+        }
+        self.version += 1;
+    }
+
+    /// Space stations only, on or off: kept as a setting.
+    pub(crate) fn set_stations_only(&mut self, on: bool) {
+        if let Some(paths) = &self.paths {
+            paths.set_setting(trade::STATIONS_SETTING, Value::Bool(on));
+        }
+        self.stations_only = on;
+        self.narrow();
     }
 
     /// The seconds the update button is locked, asked of the file once a second.
@@ -310,6 +346,13 @@ impl SellingState {
         if let Some(cscu) = cscu {
             self.change_unit(cscu);
         }
+        let stations = self.paths.as_ref().map(|paths| paths.setting_bool(trade::STATIONS_SETTING, false));
+        if let Some(on) = stations
+            && on != self.stations_only
+        {
+            self.stations_only = on;
+            self.narrow();
+        }
         if let Some(files) = self.files()
             && self.seen != [modified(&files[0]), modified(&files[1])]
         {
@@ -330,7 +373,10 @@ impl SellingState {
             Update::Done => ("s_vk_geholt", "check"),
             Update::Locked => ("s_hd_gesperrt", "clock"),
             Update::Off => ("s_vk_kein_netz_aus", "shield-alert"),
-            Update::Network | Update::Empty | Update::NotSaved => ("s_vk_fehler", "shield-alert"),
+            // Each way it failed says its own cause; the last state stays in all of them.
+            Update::Network => ("s_vk_fehler", "shield-alert"),
+            Update::Empty => ("s_vk_fehler_leer", "shield-alert"),
+            Update::NotSaved => ("s_vk_fehler_speichern", "shield-alert"),
         };
         self.message = Some(Message { text: t(key), icon, since: Some(ui.input(|i| i.time)) });
         self.reload();
@@ -566,6 +612,10 @@ fn head(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState) {
             state.buy_good = None;
             state.search.clear();
         }
+    }
+    ui.add_space(4.0);
+    if trade::stations_switch(ui, scheme, state.stations_only, state.knows_stations()) {
+        state.set_stations_only(!state.stations_only);
     }
     ui.add_space(4.0);
     let now = state.now();
@@ -1311,6 +1361,47 @@ mod tests {
             let text = trade::plain(lang, 34_000_000.0 * sum);
             assert!(!shown.iter().any(|s| s.contains(&text)), "no sum {text} in {shown:?}");
         }
+    }
+
+    /// "Space stations only" takes the ground out of the places, the buying list and the route, keeps it
+    /// remembered across pages, and brings everything back when switched off.
+    #[test]
+    fn the_switch_for_space_stations_narrows_selling_and_the_route_and_is_remembered() {
+        let dir = versekit_core::testdir::Dir::new("verkauf-stationen");
+        let data = dir.path().to_string_lossy().into_owned();
+        let vars = [("VERSEKIT_HOME", data.as_str())];
+        let paths = Paths::new(versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &vars, "/"));
+        let text = r#"{"terminals":{"1":{"n":"City","s":"Stanton","r":0},"2":{"n":"Station","s":"Stanton","r":1}},
+            "waren":{"Iron":[{"t":"1","n":"City","p":900,"d":1,"k":"","z":3},{"t":"2","n":"Station","p":50,"d":1,"k":"","z":3}],
+                     "Gold":[{"t":"1","n":"City","p":700,"d":1,"k":"","z":3}]},
+            "kaeufe":{"Iron":[{"t":"1","n":"City","p":10,"d":1,"k":"","z":3}]}}"#;
+        let mut state = SellingState::with_files(&paths);
+        assert!(!state.stations_only, "off until switched on");
+        state.data = Selling::from_value(&versekit_core::jsonio::loads(text).expect("json"));
+        let terminals = |state: &SellingState| {
+            let goods = ["Iron".to_string(), "Gold".to_string()];
+            state.data.places_for(&goods, false, 2.0).into_iter().map(|p| p.terminal).collect::<Vec<_>>()
+        };
+        assert_eq!(terminals(&state), ["City", "Station"]);
+
+        state.set_stations_only(true);
+        assert_eq!(terminals(&state), ["Station"]);
+        assert!(state.data.buy_places("Iron", false, 2.0).is_empty(), "no buying in a city");
+        let query = versekit_core::sell_route::Query {
+            items: vec![("Iron".to_string(), 1.0), ("Gold".to_string(), 1.0)],
+            max_stops: 3,
+            ..Default::default()
+        };
+        let route = versekit_core::sell_route::plan(&state.data, &query, &Default::default());
+        assert_eq!(route.stops.iter().map(|s| s.terminal.as_str()).collect::<Vec<_>>(), ["2"]);
+        assert_eq!(route.unsold, [("Gold".to_string(), 1.0)], "what only a city takes is named as unsold");
+
+        assert!(SellingState::with_files(&paths).stations_only, "remembered");
+        assert!(crate::routes_page::RoutesState::with_files(&paths).stations_only(), "one switch for both pages");
+
+        state.set_stations_only(false);
+        assert_eq!(terminals(&state), ["City", "Station"]);
+        assert!(!SellingState::with_files(&paths).stations_only);
     }
 
     #[test]

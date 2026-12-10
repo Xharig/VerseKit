@@ -136,6 +136,29 @@ pub(super) fn passes(state: &mut CraftingState, index: usize, mark: Have) -> boo
     }
 }
 
+/// Takes the sizes out of the search text ("s3", "size 3", "größe 3"): the sizes and the words that are left.
+/// The text has to be in lower case.
+pub(super) fn split_sizes(text: &str) -> (Vec<i64>, String) {
+    let number = |word: &str| word.parse::<i64>().ok().filter(|_| word.bytes().all(|b| b.is_ascii_digit()));
+    let mut sizes = Vec::new();
+    let mut rest = Vec::new();
+    let mut words = text.split_whitespace().peekable();
+    while let Some(word) = words.next() {
+        if let Some(size) = word.strip_prefix('s').and_then(number) {
+            sizes.push(size);
+        } else if matches!(word, "size" | "größe" | "grösse")
+            && let Some(size) = words.peek().and_then(|next| number(next))
+        {
+            sizes.push(size);
+            words.next();
+        } else {
+            rest.push(word);
+        }
+    }
+    let rest = if sizes.is_empty() { text.to_string() } else { rest.join(" ") };
+    (sizes, rest)
+}
+
 /// Whether the search text finds the item: its name, its maker, its kind, the
 /// names of its category and subcategory, or a material of its recipe.
 pub(super) fn found(
@@ -158,8 +181,10 @@ pub(super) fn found(
 /// search names.
 pub(super) fn matching(state: &mut CraftingState, marks: &[Have]) -> (Vec<usize>, Vec<MaterialHit>) {
     let text = state.search.trim().to_lowercase();
+    // A size in the text has to be the size of the item; the words left over are searched as always.
+    let (wanted, rest) = split_sizes(&text);
     // The search also finds the ingredient: all blueprints that need it.
-    let material_hits: Vec<MaterialHit> = if text.is_empty() { Vec::new() } else { state.by_material(&text).to_vec() };
+    let material_hits: Vec<MaterialHit> = if rest.is_empty() { Vec::new() } else { state.by_material(&rest).to_vec() };
     let from_material: std::collections::HashSet<&str> =
         material_hits.iter().flat_map(|(_, names)| names.iter().map(String::as_str)).collect();
     let mut shown = Vec::new();
@@ -167,7 +192,11 @@ pub(super) fn matching(state: &mut CraftingState, marks: &[Have]) -> (Vec<usize>
         if !passes(state, index, *mark) {
             continue;
         }
-        if found(&state.book.items[index], state.places[index], &state.names, &text, &from_material) {
+        let item = &state.book.items[index];
+        let size = state.sizes.get(index).copied().flatten();
+        let sized = wanted.iter().all(|w| size == Some(*w));
+        // A full name finds its item even where it reads like a size (the jump from another page).
+        if sized && found(item, state.places[index], &state.names, &rest, &from_material) || lower(&item.name) == text {
             shown.push(index);
         }
     }

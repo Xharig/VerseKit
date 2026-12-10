@@ -173,6 +173,8 @@ pub struct FlightState {
     selected: Option<i64>,
     /// How many sessions stand.
     showing: usize,
+    /// The period of the statistics: only its sessions stand; none for all.
+    pub(crate) window: Option<versekit_core::finance::Window>,
     /// Only the deaths with someone who destroyed the ship.
     only_destroyed: bool,
     /// The handle whose link was clicked: the window opens the handle search with it.
@@ -205,6 +207,7 @@ impl FlightState {
             opened_first: false,
             selected: None,
             showing: SESSIONS_AT_ONCE,
+            window: None,
             only_destroyed: false,
             handle_jump: None,
             search: String::new(),
@@ -610,7 +613,11 @@ fn draw(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState) -> Option<String>
             state.showing += SESSIONS_AT_ONCE;
         }
     }
-    let chosen = state.selected.filter(|start| view.session(*start).is_some()).or_else(|| view.briefs.first().map(|b| b.start));
+    let inside = |start: i64| state.window.is_none_or(|w| w.contains(start));
+    let chosen = state
+        .selected
+        .filter(|start| view.session(*start).is_some() && inside(*start))
+        .or_else(|| view.briefs.iter().map(|b| b.start).find(|start| inside(*start)));
     if let Some(start) = chosen {
         ui.add_space(GAP);
         widgets::card(ui, scheme, |ui| export(ui, scheme, state, &view, start, lang));
@@ -618,8 +625,10 @@ fn draw(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState) -> Option<String>
     if !view.telemetry.ships.is_empty() || !view.telemetry.deaths.is_empty() {
         ui.add_space(GAP);
         let mut only_destroyed = state.only_destroyed;
+        let window = state.window;
         let clicked = widgets::card(ui, scheme, |ui| {
-            book_view::flight_section(ui, scheme, &view.telemetry, &|class| view.book.ship_name(class), &mut only_destroyed)
+            let name = |class: &str| view.book.ship_name(class);
+            book_view::flight_section(ui, scheme, &view.telemetry, &name, &mut only_destroyed, window)
         })
         .inner;
         if only_destroyed != state.only_destroyed {
@@ -637,7 +646,8 @@ fn draw(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState) -> Option<String>
 fn listed_sessions(state: &mut FlightState, view: &View, lang: Lang) -> Vec<i64> {
     let searching = !state.search.trim().is_empty();
     let mut listed = Vec::new();
-    for brief in &view.briefs {
+    let window = state.window;
+    for brief in view.briefs.iter().filter(|b| window.is_none_or(|w| w.contains(b.start))) {
         if !searching || state.filtered(view, brief.start, lang).is_some_and(|f| !f.entries.is_empty()) {
             listed.push(brief.start);
         }
@@ -670,7 +680,8 @@ fn controls(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, 
     widgets::search_field(ui, &mut state.search, &t("s_flb_suche"), scheme, width).on_hover_text(t("s_flb_suche_tip"));
     if none_listed {
         ui.add_space(4.0);
-        small(ui, scheme, &t("s_flb_kein_treffer"));
+        let outside = state.window.is_some_and(|w| !view.briefs.iter().any(|b| w.contains(b.start)));
+        small(ui, scheme, &t(if outside { "s_zr_nichts" } else { "s_flb_kein_treffer" }));
     }
 }
 
@@ -902,7 +913,7 @@ impl FlightState {
         let paths = Paths::new(host.clone());
         let start = versekit_core::export::FileExports {
             paths: &paths,
-            version: env!("CARGO_PKG_VERSION"),
+            version: versekit_core::edition::VERSION,
             clock: versekit_core::export::now_unix,
         }
         .folder();

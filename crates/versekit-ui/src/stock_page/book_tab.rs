@@ -30,6 +30,7 @@ use versekit_core::language::{self, Arg, t, tf};
 use versekit_core::overlay;
 use versekit_core::paths::Paths;
 use versekit_core::scan_notice::Target;
+use versekit_core::stock;
 use versekit_core::stock_scan_book::org::OrgLink;
 use versekit_core::stock_scan_book::{self, Journal, Scan, UndoError, UnitStock, What};
 use versekit_core::theme::Scheme;
@@ -54,7 +55,7 @@ const LOOK_SECONDS: f64 = 1.0;
 #[derive(Clone, Debug, PartialEq)]
 enum Work {
     /// Answers the question at the index (oldest first) with an item, or with none.
-    Answer(usize, Option<String>),
+    Answer(usize, Option<String>, Option<f64>),
     /// Takes scan `id` back.
     Undo(i64),
     /// Makes the booking that waits at the index, taking what is set aside for orders.
@@ -79,6 +80,17 @@ pub(super) struct BookTab {
     unit: Option<Arc<OrgLink>>,
     working: Option<Receiver<Done>>,
     note: Option<Done>,
+    /// The pick that waits for its amount.
+    asking: Option<Asking>,
+}
+
+/// A pick of a question whose amount was not read: the question (its place in the list and its time), the item
+/// picked and what the amount field says.
+struct Asking {
+    index: usize,
+    at: i64,
+    name: String,
+    typed: String,
 }
 
 impl Default for BookTab {
@@ -91,6 +103,7 @@ impl Default for BookTab {
             unit: None,
             working: None,
             note: None,
+            asking: None,
         }
     }
 }
@@ -154,7 +167,7 @@ impl BookTab {
         let Some(paths) = self.paths.as_ref().map(Paths::working_copy) else { return };
         let into_unit = match &work {
             Work::Undo(id) => self.journal.scans.iter().find(|s| s.id == *id).map(|s| s.target),
-            Work::Answer(index, _) => self.journal.questions.get(*index).map(|q| q.target),
+            Work::Answer(index, ..) => self.journal.questions.get(*index).map(|q| q.target),
             Work::Confirm(_) => Some(Target::Unit),
             Work::DropConfirm(_) => None,
         } == Some(Target::Unit);
@@ -182,7 +195,7 @@ impl BookTab {
 fn execute(paths: &Paths, unit: Option<&dyn UnitStock>, work: &Work) -> Done {
     let now = versekit_core::export::now_unix();
     match work {
-        Work::Answer(index, chosen) => match stock_scan_book::answer(paths, unit, *index, chosen.as_deref(), now) {
+        Work::Answer(index, chosen, typed) => match stock_scan_book::answer_with(paths, unit, *index, chosen.as_deref(), *typed, now) {
             Some(outcome) => {
                 let notice = outcome.notice_in(language::current());
                 let good = matches!(
@@ -397,6 +410,7 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, tab: &mut BookTab) {
         } else {
             ui.label(RichText::new(t("s_lsc_frage_text")).color(color(scheme.sub)));
             ui.add_space(4.0);
+            let mut asking = tab.asking.take();
             egui::Grid::new("lager-fragen").num_columns(6).striped(true).spacing([14.0, 8.0]).show(ui, |grid| {
                 for key in ["s_lsc_sp_zeit", "s_lsc_sp_ziel", "s_lsc_sp_bild", "s_lsc_sp_gelesen", "s_lsc_sp_ort", "s_lsc_sp_wahl"]
                 {
@@ -420,25 +434,55 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, tab: &mut BookTab) {
                     }
                     grid.vertical(|cell| {
                         cell.set_max_width(READ_COLUMN);
-                        let read = stock_scan_book::amount_in(language::current(), &asked.item);
+                        // An amount the scan did not read (0) is no number: it shows as a question mark.
+                        let read = if asked.item.quantity > 0.0 {
+                            stock_scan_book::amount_in(language::current(), &asked.item)
+                        } else {
+                            "?".to_string()
+                        };
                         let text = if asked.item.name.is_empty() { read } else { format!("{read} {}", asked.item.name) };
                         words_cell(cell, &text, Some(color(scheme.sub)));
                     });
                     words_cell(grid, &asked.place, Some(color(scheme.sub)));
                     grid.vertical(|cell| {
+                        if let Some(open) = asking.as_mut().filter(|a| a.index == i && a.at == asked.at) {
+                            let label = cell.label(tf("s_lsc_menge_frage", &[("0", Arg::from(open.name.as_str()))]));
+                            cell.add(egui::TextEdit::singleline(&mut open.typed).desired_width(90.0)).labelled_by(label.id);
+                            let amount = stock::parse_number(&open.typed)
+                                .filter(|a| stock_scan_book::usable_amount(asked.item.measure, *a));
+                            let missing = t("s_lsc_menge_fehlt");
+                            let word = t("s_lsc_menge_buchen");
+                            let book = widgets::Button::new(&word, ButtonKind::Normal, scheme)
+                                .icon("check")
+                                .blocked(amount.is_none().then_some(missing.as_str()));
+                            if cell.add(book).clicked() && amount.is_some() {
+                                work = Some(Work::Answer(i, Some(open.name.clone()), amount));
+                            }
+                            let word = t("s_lsc_menge_abbrechen");
+                            let cancel = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("x");
+                            if cell.add(cancel).clicked() || work.is_some() {
+                                asking = None;
+                            }
+                            return;
+                        }
                         for name in &asked.candidates {
                             if cell.add(widgets::Button::new(name, ButtonKind::Normal, scheme)).clicked() {
-                                work = Some(Work::Answer(i, Some(name.clone())));
+                                if asked.item.quantity > 0.0 {
+                                    work = Some(Work::Answer(i, Some(name.clone()), None));
+                                } else {
+                                    asking = Some(Asking { index: i, at: asked.at, name: name.clone(), typed: String::new() });
+                                }
                             }
                         }
                         let word = t("s_lsc_keiner_davon");
                         if cell.add(widgets::Button::new(&word, ButtonKind::Normal, scheme)).clicked() {
-                            work = Some(Work::Answer(i, None));
+                            work = Some(Work::Answer(i, None, None));
                         }
                     });
                     grid.end_row();
                 }
             });
+            tab.asking = asking;
             ui.add_space(6.0);
             let word = t("s_lsc_alle_verwerfen");
             discard = ui.add(widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("x")).clicked();
@@ -508,7 +552,6 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, tab: &mut BookTab) {
 mod tests {
     use egui_kittest::kittest::Queryable;
     use versekit_core::scan_notice::Target;
-    use versekit_core::stock;
     use versekit_core::stock_scan_book::{Measure, Reading, Run, ScannedItem};
     use versekit_core::testdir::Dir;
 
@@ -719,6 +762,46 @@ mod tests {
         assert_eq!(stock::number_of(&entries[0], "menge"), 4.0);
         assert!(has(&harness, "Keine offenen Rückfragen"), "the question is gone");
         assert!(has(&harness, "Mein Lager"), "and the booking stands in the list");
+    }
+
+    /// A question without a read amount asks for it: nothing books without one, cancelling leaves the question, and
+    /// the typed amount is booked.
+    #[test]
+    fn a_question_without_an_amount_asks_for_it_and_cancelling_keeps_it() {
+        let dir = Dir::new("lagerscan-reiter-menge");
+        let paths = paths_in(&dir);
+        language::set_thread_language(language::Choice::De);
+        let item = ScannedItem::new("Parallx", 0.0, Measure::Pieces, None);
+        let context = Run { paths: &paths, target: Target::Own, place: Some("Orison".into()), place_since: None, unit: None, now: 1 };
+        let unsure = Reading::Unsure { item, candidates: vec!["Parallax".into()], picture: None };
+        stock_scan_book::run(&context, unsure);
+        // The core keeps the question where no usable amount comes with the pick.
+        for typed in [None, Some(0.0), Some(1.5)] {
+            let outcome = stock_scan_book::answer_with(&paths, None, 0, Some("Parallax"), typed, 2);
+            assert!(matches!(outcome, Some(stock_scan_book::Outcome::Nothing(_))), "{typed:?}");
+            assert_eq!(Journal::load(&paths).questions.len(), 1, "{typed:?}");
+        }
+        let mut harness = harness(open_tab(&paths));
+        harness.get_by_label("Parallax").click();
+        harness.run_steps(3);
+        assert!(has(&harness, "Menge für Parallax"));
+        assert!(harness.state().asking.as_ref().is_some_and(|a| a.typed.is_empty()), "the field starts empty");
+        harness.get_by_label("Buchen").click();
+        harness.run_steps(3);
+        assert!(harness.state().working.is_none() && harness.state().asking.is_some(), "nothing books without an amount");
+        harness.get_by_label("Abbrechen").click();
+        harness.run_steps(3);
+        assert!(harness.state().asking.is_none());
+        assert_eq!(harness.state().journal.questions.len(), 1, "cancelling keeps the question");
+        harness.get_by_label("Parallax").click();
+        harness.run_steps(3);
+        harness.state_mut().asking.as_mut().expect("asking").typed = "7".into();
+        harness.run_steps(2);
+        harness.get_by_label("Buchen").click();
+        finish_work(&mut harness);
+        let entries = stock::load(&paths.app_file(stock::TRADE_FILE), "test");
+        assert_eq!(stock::number_of(&entries[0], "menge"), 7.0);
+        assert!(harness.state().journal.questions.is_empty());
     }
 
     /// A scan into the stock of the unit is told as such, in its own name, and its button needs the setting and the

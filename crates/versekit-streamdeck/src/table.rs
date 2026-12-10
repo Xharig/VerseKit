@@ -27,7 +27,7 @@ use versekit_core::controls::Timing;
 use versekit_core::language::Lang;
 
 /// The factory keys of the game actions of the shipped profiles: `aktionen` → `{eingabe, halten}`.
-const FACTORY: &str = include_str!("../../../streamdeck-plugin/werkstasten.json");
+const FACTORY: &str = versekit_core::streamdeck::BUILT_IN_GAME_KEYS;
 
 /// One game action as the plugin presses it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +83,26 @@ impl Table {
         table
     }
 
+    /// The factory keys as VerseKit read them from the game data ([`versekit_core::streamdeck::GAME_KEYS_FILE`]), with
+    /// the built in holding times where the plugin brings one. An action the game binds no longer has no key. Without
+    /// such a file, or with one that has far fewer keys than the plugin brings, the built in keys.
+    pub fn factory_of(game: Option<&std::path::Path>) -> Table {
+        let built_in = Table::factory();
+        let Some(mut table) = game.and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| Table::parse(&t)) else {
+            return built_in;
+        };
+        if versekit_core::list_guard::too_few(table.entries.len(), built_in.entries.len()) {
+            return built_in;
+        }
+        for (id, hand) in &built_in.entries {
+            if let Some(entry) = table.entries.get_mut(id) {
+                entry.timing = hand.timing;
+            }
+        }
+        table.from_verse = false;
+        table
+    }
+
     pub fn to_text(&self) -> String {
         let entries: serde_json::Map<String, Value> = self
             .entries
@@ -125,9 +145,12 @@ impl Table {
         })
     }
 
-    /// The table of the file `path`; the factory keys where there is none or it cannot be read.
-    pub fn load(path: Option<&std::path::Path>) -> Table {
-        path.and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| Table::parse(&t)).unwrap_or_else(Table::factory)
+    /// The table of the file `path`; the factory keys ([`Table::factory_of`] the file `game`) where there is none or
+    /// it cannot be read.
+    pub fn load(path: Option<&std::path::Path>, game: Option<&std::path::Path>) -> Table {
+        path.and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| Table::parse(&t))
+            .unwrap_or_else(|| Table::factory_of(game))
     }
 
     /// Keeps the table in the file `path` (whole or not at all).
@@ -163,9 +186,35 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("versekit-sd-tabelle-{}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("folder");
         let file = folder.join("streamdeck_tasten.json");
-        assert_eq!(Table::load(Some(&file)), factory, "no file: the factory keys");
+        assert_eq!(Table::load(Some(&file), None), factory, "no file: the factory keys");
         table.save(&file);
-        assert_eq!(Table::load(Some(&file)), table, "the kept table");
+        assert_eq!(Table::load(Some(&file), None), table, "the kept table");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn the_keys_of_the_game_data_win_and_the_holding_times_stay() {
+        let folder = std::env::temp_dir().join(format!("versekit-sd-werk-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let file = folder.join("streamdeck_werk.json");
+        let built_in = Table::factory();
+        assert_eq!(built_in.get("reload").map(|e| e.timing), Some(Timing::Within(250)));
+        // The game: reload moved to another key, a new action, and one the game binds no longer.
+        let mut entries: serde_json::Map<String, Value> = built_in
+            .entries
+            .keys()
+            .filter(|id| id.as_str() != "crouch")
+            .map(|id| (id.clone(), json!({"eingabe": "f9", "halten": "folgen", "karte": "player"})))
+            .collect();
+        entries.insert("v_new_action".into(), json!({"eingabe": "f10", "halten": "mindestens:500", "karte": "x"}));
+        std::fs::write(&file, json!({"fassung": 1, "stand": "m", "aktionen": entries}).to_string()).expect("file");
+        let table = Table::factory_of(Some(&file));
+        assert_eq!(table.get("reload").map(|e| (e.input.as_str(), e.timing)), Some(("f9", Timing::Within(250))));
+        assert_eq!(table.get("v_new_action").map(|e| e.timing), Some(Timing::AtLeast(500)), "new: as the game says");
+        assert_eq!(table.get("crouch"), None, "the game binds it no longer");
+        // Far fewer keys than the plugin brings: the built in ones.
+        std::fs::write(&file, r#"{"fassung":1,"aktionen":{"reload":{"eingabe":"f9"}}}"#).expect("file");
+        assert_eq!(Table::factory_of(Some(&file)), built_in);
         let _ = std::fs::remove_dir_all(folder);
     }
 }

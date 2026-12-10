@@ -103,6 +103,7 @@ pub fn page_icon(page: &str) -> &'static str {
         "hf_st_uebersicht" => "chart-no-axes-combined",
         "hf_allgemein" => "settings",
         "hf_contested" => "timer",
+        "hf_wikelo" => "handshake",
         _ => "panel-left",
     }
 }
@@ -1352,7 +1353,7 @@ impl Plugin {
                 }),
             };
             if let Some(name) = name {
-                look.label = name;
+                look.label = self.fitted_name(first, name);
             }
         }
         let blocked = actions.iter().find_map(|a| self.game_block(a));
@@ -1391,6 +1392,20 @@ impl Plugin {
                 }
             }
         }
+    }
+
+    /// The name a game action key shows: the long name of the game where it stands whole on the key
+    /// ([`crate::paint::stands_whole`]), else the short name of the profiles where that stands whole; a long name
+    /// without a short one stays and is shrunk or cut by the key picture.
+    fn fitted_name(&self, action: &str, long: String) -> String {
+        if crate::paint::stands_whole(&long) {
+            return long;
+        }
+        let lang = self.lang();
+        versekit_core::streamdeck::short_name(action, lang)
+            .map(|short| versekit_core::streamdeck::written(short, lang))
+            .filter(|short| crate::paint::stands_whole(short))
+            .unwrap_or(long)
     }
 
     /// Do these game actions all move the faces of the shield, while the ship the player sits in has a bubble shield?
@@ -1884,6 +1899,20 @@ impl Plugin {
         Vec::new()
     }
 
+    /// What the inspector of a game action key says where the rights of VerseKit or of the game keep the keys of the
+    /// deck from the game, with the way out; empty otherwise.
+    fn rights_hint(&self, key: &Key) -> String {
+        if !matches!(key.action, Action::GameAction | Action::Emote) {
+            return String::new();
+        }
+        let state = self.state.as_ref().filter(|_| self.missing.is_none());
+        match state.and_then(|s| s.get("spielaktion")).and_then(|v| v["gesperrt"].as_str()) {
+            Some("admin") => self.t("sd_pi_rechte_admin"),
+            Some("spiel_admin") => self.t("sd_pi_rechte_spiel"),
+            _ => String::new(),
+        }
+    }
+
     /// What the property inspector of a key needs: the texts, the pages, the game actions.
     fn inspector(&self, context: &str) -> Vec<Value> {
         let Some(key) = self.keys.get(context) else { return Vec::new() };
@@ -1975,6 +2004,7 @@ impl Plugin {
             "anzeige_auto": chosen.iter().find_map(|a| streamdeck::auto_value(a))
                 .and_then(catalog::entry).map(|e| e.name_in(lang)),
             "farben": self.colour_choices(),
+            "rechte": self.rights_hint(key),
         });
         vec![json!({"event": "sendToPropertyInspector", "context": context, "action": key.action.uuid(), "payload": payload})]
     }

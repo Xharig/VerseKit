@@ -84,7 +84,7 @@ If your prefix lies elsewhere, enter the folder of the game in the assistant or 
 
 **Shortcut.** On X11 it works everywhere. On Wayland no program can claim a key for the whole desktop; VerseKit runs through XWayland there, and the key works while the game is in front. To have it work everywhere, *Settings → Overlay* shows a ready command below the shortcut that you put on a shortcut of your own in the system (KDE Plasma: *System Settings → Keyboard → Shortcuts → Add New → Command or Script*). If VerseKit is already running, the command opens the main window instead of starting VerseKit a second time.
 
-**Windows only:** the icon in the tray next to the clock, the signature and the refinery scanner, and Anti-AFK. The settings say so where it matters.
+**Windows only:** the icon in the tray next to the clock, the blueprint, refinery and inventory scans, reading FPS and player count, Touch Portal, the Stream Deck plugin and Anti-AFK. The signature scanner also runs under X11. The settings say so where it matters.
 
 ### Waiting for specific items
 
@@ -112,6 +112,105 @@ A pattern entry has a **title** of your choice (it shows up later in the message
 You don't need this by hand: for one particular blueprint the star in the list is enough.
 
 </details>
+
+## Translating the game
+
+Under **Game settings → Translation** you choose which text file Star Citizen reads, set apart for every installed channel (LIVE, HOTFIX, PTU). HOTFIX and PTU can follow the main installation.
+
+- **Luftwerft:** German, English, French, Italian, Spanish, Bavarian (for fun), Dutch and Portuguese (Portugal, Brazil), for LIVE and PTU. New languages on Luftwerft's list appear by themselves.
+- **Dymerz:** German, French, Italian, Spanish, Portuguese (Brazil) and Turkish, for LIVE and HOTFIX.
+- **StarStrings** (MrKraken): tidied English, for LIVE and PTU.
+- **English from the game**, **No translation** or your **own address** (zip or `global.ini`, `https://` only, 80 MiB at most).
+
+VerseKit fetches new versions by itself. Up to three earlier text files are kept, **Bring back the previous text file** restores them. Changes take effect at the next game start. With **No translation** there are no VerseKit details in the game either.
+
+## Details in the game texts
+
+Under **Game settings → Game → Game texts** VerseKit writes into the game's texts, each part can be switched off:
+
+- **Contract texts:** `[BP]` in the title, if wanted with the needed reputation and, if you switch on “Reputation reward in contract title” (off until you do), behind it the reputation the contract brings such as “(+200/400/800 Rep)”, in the description the blueprints with a box for what you own, plus rank, chance, reputation, reward, cooldown and whether it can be shared or repeated.
+- **Items:** class, size and grade next to the name, below the description blueprint, crafting and stock stats.
+- **Ranks:** the reputation thresholds.
+
+**Remove again** restores the original lines character for character.
+
+## Trade data from UEX
+
+Prices, terminals, trade routes, ships and shop lists come from [UEX Corp](https://uexcorp.space) (`api.uexcorp.uk`). No account is needed.
+
+| Data | How often |
+|---|---|
+| Commodity prices, buying and selling, ships | once a day |
+| Trade routes | every 6 hours |
+| Shop catalogue, goods catalogue, places | per game build |
+
+Without a network the old data stays. Under **Settings → Connections → Services** you can enter an optional **UEX token** of your own (**Get a token at UEX**, create an app there and copy the bearer token). It is kept in the system's secret store only, never in settings, backup or report, and is sent to `api.uexcorp.uk` only.
+
+## Streamer mode
+
+**Settings → General → Privacy → Streamer mode**, off by default. VerseKit then shows “[Redacted]” in its windows, the overlay and system messages instead of player name, account, unit and org members, folders and paths, e-mail addresses, codes and IDs, and also balance and finance figures. The head bar says “Streamer mode on”.
+
+It only affects what VerseKit shows: copy buttons and files keep the plain text, the game itself and the keys of Stream Deck and Touch Portal stay as they are.
+
+## Mining: signature table
+
+*Mining → Signature table* lists the scanner value of every raw material for 1 to 4 chunks, by group: ores, asteroid types, vehicle mining (ROC), hand mining (FPS) and salvage. A click on a column head sorts. “–” means there are never that many chunks of it.
+
+The search takes a name or the value seen in the game; a value shows the raw material and the number of chunks, also more than four. It allows a deviation of at most 0.05 % (±4 at 8,540); `~8540` searches with 10 %.
+
+The values are those the signature search and the mining scanner use (game data and mining data). For salvage, and for ROC and FPS without game data read, a fixed value built into VerseKit applies.
+
+## Touch Portal
+
+Game actions on buttons of [Touch Portal](https://www.touch-portal.com/) (tablet or phone as a button deck), Windows only for now. Plug-ins need **Touch Portal Pro**.
+
+Set it up under *Settings › Keys & Stream Deck* on the tab **Touch Portal**. VerseKit and its overlay must be running.
+
+1. Best quit Touch Portal, then press **Set up in Touch Portal**. VerseKit puts the plugin, the icon pack and the pages **VerseKit Ship**, **VerseKit Power**, **VerseKit Doors & lights** and **VerseKit** into Touch Portal and switches the **interface for the plugin** on (the same switch as on the tab *Stream Deck*). Without Touch Portal installed, a button leads to its website instead; if it was never started, start it once. After the setup and the restart of Touch Portal, your start page *(main)* shows the button **VerseKit**. It leads to the **VerseKit start page** (page *VerseKit*), from there you reach every VerseKit page and with **Main** return to *(main)*; every other page has a button **VerseKit** back to the start page. All actions (game actions, VerseKit actions as on the Stream Deck, emotes) are listed under **VerseKit** when you edit a button, so you set things up as you like.
+2. Start Touch Portal again and confirm that it may trust the plug-in. **Status** on the tab then says “Connected: the plugin is asking.”
+3. Another click (after an update) replaces the VerseKit files and pages, also your changes to them. Other pages stay as they are. On your start page *(main)* the setup puts a button **VerseKit** into the first free place; places in use stay as they are, and the page as it was lies beside it as `(main).tml.versekit-sicherung`. If no place is free, the tab says so and you add the button yourself. By hand it works too: wrench › *Import plug-in...* (`VerseKit.tpp`), *Import Icon Pack...* (`VerseKit-Icons.tpi`) and the pages from `VerseKit-Seiten-en.tpz2`; all files lie in the program folder (`%LOCALAPPDATA%\Programs\VerseKit`).
+4. When editing a button, the actions are listed under **VerseKit**, sorted into groups. Under *On Hold* the game key stays pressed as long as you hold the button.
+5. Dangerous actions (eject, all power off) exist under *On Hold* only; they reach the game after being held for 1 second.
+
+You can put the state **VerseKit connected** (`yes` / `no`) on a button. Without VerseKit running the buttons do nothing. If the game has no key for an action, VerseKit opens its page “Keys & Stream Deck”.
+### State on the buttons
+
+The buttons of the ready made pages show what is going on in the game through the **On Event** tab of the button: doors, door locks, lights and the power of weapons, shields and engines change title and colour (open/closed, on/off). You build your own buttons the same way: tab *On Event*, block *When VerseKit state is/changes to …*, in it *Change title to* (with `${value:…}` for the value). Every switch has an event (*When VerseKit … is*). The states are in the group **Switches** (words like `open`/`closed`, `on`/`off`, independent of the language) and in the groups of the telemetry. Doors and locks are one value for all doors of the ship; the telemetry knows no single door. The telemetry runs in the game (LIVE 4.10); it is off in the 5.0 PTU, then the buttons show “–”.
+
+### Operating VerseKit itself
+
+The group **VerseKit** holds the actions of the Stream Deck keys: overlay, main window, reading the refinery, scanning a blueprint, my stock and the unit stock, handle search, game picture, mining scanner, click-through, sounds, anti-AFK, bindings folder, refinery jobs, executive hangar, balance, contract, ship and **Open page** (you pick the page from the list). The ready made page **VerseKit** has the most important ones. What the keys of the Stream Deck show is available as states (group *VerseKit*), such as overlay on/off, refinery jobs or readiness.
+
+### Live values
+
+The plugin provides states you can show in the text of a button: ship name, number and title of the contract with its objective and step, and all telemetry values (balance, shields, fuel, quantum, power, warnings and more). Values with a share also come as a percentage. What is not delivered at the moment shows “–”. Telemetry needs a game version that sends it, and telemetry switched on in VerseKit.
+
+**Power:** The game delivers only *on* or *off* per system, no distribution of power between weapons, shields and engines. So you can show what is switched on; switching is done with the game actions of the group **Power**.
+
+**Symbols that change:** For doors, door lock and the power systems there are picture states (group *Pictures*). Add the action *Visuals › Change Visuals By Plug-in State* to the button and choose the picture state as its symbol.
+
+### Searching your stock
+
+Put the action **Stock: search item** (group *My stock*) on a button and enter the name or a part of it. After pressing, item, total amount and places are in the three states of the group *Stock* and are refreshed. The plugin only reads the stock, it changes nothing.
+
+### Icon pack
+
+The icon pack `VerseKit-Icons.tpi` (set up with the rest) holds one symbol in the VerseKit colour for every game action.
+
+
+## Trade routes
+
+The switch “Space stations only” at the top limits start, destination, single
+trips, chains and “Search everywhere” to terminals that UEX places on a space
+station, for example for a Hull C that cannot land when loaded. This includes the
+Lagrange stations, the gateways, the orbital stations and GrimHEX. Cities (also
+Levski), outposts and ground bases do not count. The switch does not check whether
+a station has a cargo deck for the ship. The setting is remembered, also after
+“Reset”.
+
+It is the same switch on the page “Selling”: there it applies to the places to
+sell and buy, the best prices and the selling route. A good that no station takes
+is named by the route as unsold.
 
 ## Settings
 

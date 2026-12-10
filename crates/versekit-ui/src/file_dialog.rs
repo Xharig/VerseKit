@@ -121,13 +121,37 @@ fn run(
     pick: impl FnOnce() -> Answer + Send + 'static,
 ) -> Pending {
     let pending = Pending::default();
-    let (slot, ctx) = (Arc::clone(&pending.0), ctx.clone());
+    let (slot, waking) = (Arc::clone(&pending.0), ctx.clone());
     let started = std::thread::Builder::new().name("dateidialog".into()).spawn_with_language(move || {
         let answer = helpers::ask_desktop(&helpers, origin).unwrap_or_else(pick);
+        note(&waking, &answer);
         *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
-        ctx.request_repaint();
+        waking.request_repaint();
     });
-    if started.is_ok() { pending } else { Pending::ended(Answer::Failed) }
+    if started.is_ok() {
+        pending
+    } else {
+        note(ctx, &Answer::Failed);
+        Pending::ended(Answer::Failed)
+    }
+}
+
+/// Where a context keeps that a dialog could not be shown, until the window says so.
+fn failure_id() -> egui::Id {
+    egui::Id::unique("versekit-dateidialog-gescheitert")
+}
+
+/// A dialog that could not be shown is kept in its context, so the window says so whatever page asked for it: a
+/// page that only asks for the path sees it like a cancel.
+fn note(ctx: &egui::Context, answer: &Answer) {
+    if *answer == Answer::Failed {
+        ctx.data_mut(|d| d.insert_temp(failure_id(), true));
+    }
+}
+
+/// Whether a dialog could not be shown since the last call, once.
+pub fn take_failure(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.remove_temp::<bool>(failure_id())).unwrap_or(false)
 }
 
 /// A test must never open a system dialog (it would land on the screen of whoever runs it): while a test has
@@ -217,5 +241,18 @@ mod tests {
         assert_eq!(Pending::answered(None).take(), Some(None));
         assert_eq!(picked(None), Answer::Cancelled, "the dialog of the system closed without a choice");
         assert_eq!(picked(Some("/a/b.zip".into())), Answer::Chosen("/a/b.zip".into()));
+    }
+
+    /// A dialog that could not be shown is kept for the window once; a cancel or a choice is not.
+    #[test]
+    fn a_failed_dialog_is_kept_for_the_window_once() {
+        let ctx = egui::Context::default();
+        assert!(!take_failure(&ctx));
+        note(&ctx, &Answer::Cancelled);
+        note(&ctx, &Answer::Chosen("a".into()));
+        assert!(!take_failure(&ctx), "a cancel or a choice is no failure");
+        note(&ctx, &Answer::Failed);
+        assert!(take_failure(&ctx));
+        assert!(!take_failure(&ctx), "said once");
     }
 }

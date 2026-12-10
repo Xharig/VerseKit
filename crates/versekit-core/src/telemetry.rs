@@ -18,8 +18,8 @@
 //! The game telemetry of Star Citizen (from 5.0): the game serves a gRPC stream on this computer, VerseKit reads it.
 //!
 //! Rules of this module: it connects only to `127.0.0.1`, calls only `TelemetryStream` (the other methods of the
-//! service are not in `telemetry/telemetry.proto` and cannot be called), switches nothing in the game, sends no
-//! value anywhere, and a missing server is the normal state, not an error: nothing is logged or reported then.
+//! service are not in `telemetry/telemetry.proto` and cannot be called), switches nothing in the game, writes into
+//! it only a missing passphrase ([`passphrase`]), sends no value anywhere, and a missing server is the normal state, not an error: nothing is logged or reported then.
 
 pub mod biometrics;
 pub mod board;
@@ -28,7 +28,9 @@ pub mod compass;
 pub mod game_switch;
 pub mod http2;
 pub mod look;
+pub mod passphrase;
 pub mod sample;
+pub mod unknown;
 pub mod variable;
 pub mod warnings;
 pub mod wire;
@@ -40,6 +42,7 @@ use std::time::{Duration, Instant};
 
 use crate::paths::Paths;
 use catalog::{Entry, GaugePart, Reading, Source};
+use passphrase::{Keeper, Offer, Passphrase};
 use wire::Raw;
 
 /// The setting "Spieltelemetrie": VerseKit reads the stream when the game serves it.
@@ -68,6 +71,9 @@ pub struct State {
     events: [u32; 7],
     last_event: Option<u8>,
     messages: u64,
+    /// The fields `telemetry.proto` does not name, with the last value of each, where they are collected
+    /// ([`Reader::collect_unknown`]).
+    unknown: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl State {
@@ -83,6 +89,9 @@ impl State {
                 3 | 4 | 6 | 7 | 8 => self.groups[number as usize] = Some((bytes.to_vec(), now)),
                 _ => {}
             }
+        }
+        if let Some(unknown) = &mut self.unknown {
+            unknown.extend(unknown::fields_of(message));
         }
         self.messages += 1;
         true
@@ -103,6 +112,11 @@ impl State {
                 self.last_event = Some(slot as u8);
             }
         }
+    }
+
+    /// The unknown fields seen so far: path of field numbers and last value; empty where none are collected.
+    pub fn unknown(&self) -> Vec<(&str, &str)> {
+        self.unknown.iter().flatten().map(|(path, value)| (path.as_str(), value.as_str())).collect()
     }
 
     /// How many messages came.
@@ -303,15 +317,26 @@ pub enum Link {
     Waiting,
     /// Connected; messages come.
     Reading,
+    /// The game asks for a passphrase and there is none.
+    NoPassphrase,
+    /// The game refuses the passphrase sent.
+    WrongPassphrase,
 }
 
 impl Link {
+    /// Whether nothing comes yet and the reader goes on trying.
+    pub fn looks_again(self) -> bool {
+        !matches!(self, Link::Off | Link::Reading)
+    }
+
     /// The text key of the state, for the pages.
     pub fn text_key(self) -> &'static str {
         match self {
             Link::Off => "tm_status_aus",
             Link::Waiting => "tm_status_wartet",
             Link::Reading => "tm_status_liest",
+            Link::NoPassphrase => "tm_status_kennwort_fehlt",
+            Link::WrongPassphrase => "tm_status_kennwort_falsch",
         }
     }
 }
@@ -330,6 +355,18 @@ const READ_WAIT: Duration = Duration::from_millis(500);
 /// The shortest time between two wake calls, so the stream does not redraw the window twenty times a second.
 const WAKE_EVERY: Duration = Duration::from_millis(200);
 
+/// What a reader started with [`Reader::start_watching`] calls after every message: the values and when it came.
+type Watch = dyn Fn(&State, Instant) + Send;
+
+/// Gives the passphrase of the game, asked anew before each try to connect.
+type Key = dyn Fn() -> Offer + Send;
+
+/// The source of the passphrase for a [`Reader`]: the pasted one or the channel VerseKit follows ([`Keeper`]).
+pub fn passphrase_of(paths: Paths) -> impl Fn() -> Offer + Send + 'static {
+    let keeper = Keeper::new(paths);
+    move || keeper.offer()
+}
+
 /// Reads the stream in a thread of its own while it lives.
 pub struct Reader {
     shared: Arc<Mutex<Shared>>,
@@ -338,26 +375,51 @@ pub struct Reader {
 
 impl Reader {
     /// Starts reading. `allowed` is asked before each connection (the setting), `wake` is called when new values
-    /// came, at most five times a second.
+    /// came, at most five times a second, `key` before each try for the passphrase ([`passphrase_of`]).
     pub fn start(
+        key: impl Fn() -> Offer + Send + 'static,
         allowed: impl Fn() -> bool + Send + 'static,
         wake: impl Fn() + Send + 'static,
     ) -> Reader {
-        Reader::start_at(ADDRESS, allowed, wake)
+        Reader::spawn(ADDRESS, Box::new(key), allowed, wake, None)
     }
 
-    /// [`Reader::start`] against another address on this computer, for the tests.
+    /// Like [`Reader::start`], but `wake` is called only when the link changes, and `watch` gets the values after
+    /// every message with the time it came; it decides itself whether the window is drawn again.
+    pub fn start_watching(
+        key: impl Fn() -> Offer + Send + 'static,
+        allowed: impl Fn() -> bool + Send + 'static,
+        wake: impl Fn() + Send + 'static,
+        watch: impl Fn(&State, Instant) + Send + 'static,
+    ) -> Reader {
+        Reader::spawn(ADDRESS, Box::new(key), allowed, wake, Some(Box::new(watch)))
+    }
+
+    /// [`Reader::start`] against another address on this computer and without a passphrase, for the tests.
+    #[cfg(test)]
     fn start_at(
         address: SocketAddr,
         allowed: impl Fn() -> bool + Send + 'static,
         wake: impl Fn() + Send + 'static,
     ) -> Reader {
+        Reader::spawn(address, Box::new(Offer::default), allowed, wake, None)
+    }
+
+    fn spawn(
+        address: SocketAddr,
+        key: Box<Key>,
+        allowed: impl Fn() -> bool + Send + 'static,
+        wake: impl Fn() + Send + 'static,
+        watch: Option<Box<Watch>>,
+    ) -> Reader {
         let shared = Arc::new(Mutex::new(Shared { state: State::default(), link: Link::Waiting }));
         let stop = Arc::new(AtomicBool::new(false));
         let (own, halt) = (Arc::clone(&shared), Arc::clone(&stop));
-        let _ = std::thread::Builder::new()
-            .name("telemetrie".into())
-            .spawn(move || run(address, &own, &halt, &allowed, &wake));
+        let guard = crate::writeguard::state();
+        let _ = std::thread::Builder::new().name("telemetrie".into()).spawn(move || {
+            crate::writeguard::adopt(&guard);
+            run(address, &own, &halt, &*key, &allowed, &wake, watch.as_deref());
+        });
         Reader { shared, stop }
     }
 
@@ -379,6 +441,13 @@ impl Reader {
         Reader {
             shared: Arc::new(Mutex::new(Shared { state, link: Link::Reading })),
             stop: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    /// From now on the fields `telemetry.proto` does not name are kept ([`State::unknown`]), for the probe.
+    pub fn collect_unknown(&self) {
+        if let Ok(mut shared) = self.shared.lock() {
+            shared.state.unknown.get_or_insert_default();
         }
     }
 
@@ -415,7 +484,8 @@ fn set_link(shared: &Mutex<Shared>, link: Link) {
     if let Ok(mut s) = shared.lock() {
         s.link = link;
         if link != Link::Reading {
-            s.state = State::default();
+            // What the probe collected stays when the connection ends.
+            s.state = State { unknown: s.state.unknown.take(), ..State::default() };
         }
     }
 }
@@ -438,29 +508,43 @@ fn tell(shared: &Mutex<Shared>, told: &mut Link, link: Link, wake: &dyn Fn()) {
     }
 }
 
-/// Reads one connection until it ends; whether any message came.
+/// How one connection went.
+struct Outcome {
+    /// Whether any message came.
+    any: bool,
+    /// Set where the game refused the call.
+    refused: Option<Link>,
+}
+
+/// Reads one connection until it ends.
 fn read_one<L: std::io::Read + std::io::Write>(
     link: &mut L,
+    passphrase: Option<&Passphrase>,
     shared: &Mutex<Shared>,
     stop: &AtomicBool,
     allowed: &dyn Fn() -> bool,
     wake: &dyn Fn(),
-) -> bool {
+    watch: Option<&Watch>,
+) -> Outcome {
     let mut last_wake: Option<Instant> = None;
     let mut last_ask = Instant::now();
     let mut still = true;
     let mut any = false;
-    let _ = http2::call(
+    let end = http2::call(
         link,
         &format!("127.0.0.1:{PORT}"),
+        passphrase,
         &mut |message| {
             let now = Instant::now();
             if let Ok(mut s) = shared.lock() {
                 s.state.take(message, now);
                 s.link = Link::Reading;
+                if let Some(watch) = watch {
+                    watch(&s.state, now);
+                }
             }
             any = true;
-            if last_wake.is_none_or(|at| now.duration_since(at) >= WAKE_EVERY) {
+            if watch.is_none() && last_wake.is_none_or(|at| now.duration_since(at) >= WAKE_EVERY) {
                 last_wake = Some(now);
                 wake();
             }
@@ -472,10 +556,20 @@ fn read_one<L: std::io::Read + std::io::Write>(
         },
         &|| !stop.load(Ordering::Relaxed) && allowed(),
     );
-    any
+    let refused = matches!(end, Ok(http2::End::Unauthenticated))
+        .then(|| if passphrase.is_some() { Link::WrongPassphrase } else { Link::NoPassphrase });
+    Outcome { any, refused }
 }
 
-fn run(address: SocketAddr, shared: &Mutex<Shared>, stop: &AtomicBool, allowed: &dyn Fn() -> bool, wake: &dyn Fn()) {
+fn run(
+    address: SocketAddr,
+    shared: &Mutex<Shared>,
+    stop: &AtomicBool,
+    key: &Key,
+    allowed: &dyn Fn() -> bool,
+    wake: &dyn Fn(),
+    watch: Option<&Watch>,
+) {
     let mut told = Link::Waiting;
     while !stop.load(Ordering::Relaxed) {
         if !allowed() {
@@ -483,6 +577,8 @@ fn run(address: SocketAddr, shared: &Mutex<Shared>, stop: &AtomicBool, allowed: 
             pause(stop, Duration::from_secs(1));
             continue;
         }
+        // Anew before each connection: after a refusal or a lost connection a new one of the game counts at once.
+        let offer = key();
         let Ok(mut link) = TcpStream::connect_timeout(&address, CONNECT) else {
             tell(shared, &mut told, Link::Waiting, wake);
             pause(stop, RETRY);
@@ -490,14 +586,15 @@ fn run(address: SocketAddr, shared: &Mutex<Shared>, stop: &AtomicBool, allowed: 
         };
         let _ = link.set_nodelay(true);
         let _ = link.set_read_timeout(Some(READ_WAIT));
-        if read_one(&mut link, shared, stop, allowed, wake) {
+        let outcome = read_one(&mut link, offer.passphrase.as_ref(), shared, stop, allowed, wake, watch);
+        if outcome.any {
             told = Link::Reading;
         }
         // Turned off while connected: the state says so at once.
         if !allowed() {
             continue;
         }
-        tell(shared, &mut told, Link::Waiting, wake);
+        tell(shared, &mut told, outcome.refused.unwrap_or(Link::Waiting), wake);
         pause(stop, RETRY);
     }
 }

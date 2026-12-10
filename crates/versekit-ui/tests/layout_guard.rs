@@ -263,6 +263,8 @@ fn is_control(role: Role) -> bool {
 
 fn frame_of(harness: &mut Harness<'_, Probe>, window: Vec2) -> Frame {
     harness.set_size(window);
+    // The cards of the frames before (a scroll by the wheel runs some) are not on the screen of this one.
+    drawn_cards::take();
     harness.step();
     let (cards, floating) = drawn_cards::take_split();
     let cards: Vec<(Rect, Rect)> = cards.into_iter().map(|(card, clip)| (card, card.intersect(clip))).collect();
@@ -352,8 +354,7 @@ fn cut_off(frame: &Frame) -> Vec<String> {
         } else if let Some(card) = owner(&frame.cards, node.rect)
             && wide(node.rect, card)
         {
-            found.push(format!("Bedienelement über dem Rand der Karte: {} {:?} in {card:?}", describe(), node.rect));
-        }
+            found.push(format!("Bedienelement über dem Rand der Karte: {} {:?} in {card:?}", describe(), node.rect));        }
     }
     found
 }
@@ -436,7 +437,7 @@ fn crooked(cards: &[Rect]) -> Vec<String> {
 
 /// The pages of the settings, by the keys that open them and each of their tabs: their cards one below the other in
 /// a column are of one width.
-const SETTINGS_PAGES: [&str; 13] = [
+const SETTINGS_PAGES: [&str; 14] = [
     "hf_allgemein",
     "hf_toene",
     "hf_overlay",
@@ -444,6 +445,7 @@ const SETTINGS_PAGES: [&str; 13] = [
     "s_reiter_infoleiste",
     "hf_streamdeck",
     "s_reiter_streamdeck",
+        "s_reiter_touchportal",
     "hf_spieldaten",
     "hf_startprogramme",
     "hf_sichern",
@@ -1482,6 +1484,87 @@ fn the_check_measures_the_part_of_a_picture_in_its_frame() {
     assert_eq!(map_of(&found).map(|map| map.rect), Some(card(100.0, 150.0, 500.0, 350.0)), "the biggest, no symbol");
 }
 
+/// The window of the checks of the passes.
+const PASS_WINDOW: Vec2 = vec2(800.0, 600.0);
+
+/// The cards the check takes of one frame that egui draws in two passes, the first thrown away as on a page that
+/// scrolls on: in the first pass the card stands `shift` lower than in the second. Each card with its seen part.
+fn cards_of_two_passes(shift: f32) -> Vec<(Rect, Rect)> {
+    let ctx = egui::Context::default();
+    versekit_ui::install(&ctx);
+    let scheme = theme::by_id("krt").expect("the scheme");
+    drawn_cards::record(true);
+    drawn_cards::take_split();
+    let input =
+        egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, PASS_WINDOW)), ..Default::default() };
+    let _ = ctx.run_ui(input, |ui| {
+        if ui.ctx().current_pass_index() == 0 {
+            ui.add_space(shift);
+            ui.ctx().request_discard("the check of the passes");
+        }
+        ui.scope(|ui| {
+            ui.set_max_width(400.0);
+            versekit_ui::widgets::card(ui, scheme, |ui| {
+                ui.allocate_space(vec2(300.0, 100.0));
+            });
+        });
+    });
+    let (cards, _) = drawn_cards::take_split();
+    drawn_cards::record(false);
+    cards.into_iter().map(|(card, clip)| (card, card.intersect(clip))).collect()
+}
+
+/// A frame of `cards` with one label at `control`.
+fn frame_with_label(cards: Vec<(Rect, Rect)>, control: Rect) -> Frame {
+    Frame {
+        cards,
+        floating: Vec::new(),
+        lines: Vec::new(),
+        nodes: vec![Node { id: 1, role: Role::Label, name: "Hinweis".to_string(), rect: control }],
+        pictures: Vec::new(),
+        window: Rect::from_min_size(Pos2::ZERO, PASS_WINDOW),
+        overflow: 0.0,
+    }
+}
+
+#[test]
+fn the_check_measures_the_cards_of_the_pass_that_is_shown_only() {
+    let shift = 150.0;
+    let cards = cards_of_two_passes(shift);
+    // The frame was drawn twice: the card stands where the second pass put it.
+    let shown = cards.first().expect("the card of the shown pass").0;
+    assert!(shown.top() < shift / 2.0, "the card of the shown pass, not of the first one: {cards:?}");
+    // A label below the card, wider than it, where the card of the thrown away pass stood: nothing is over a card.
+    let below = Rect::from_min_max(egui::pos2(shown.left(), shown.bottom() + 40.0), egui::pos2(700.0, shown.bottom() + 68.0));
+    let found = cut_off(&frame_with_label(cards, below));
+    assert!(found.is_empty(), "a card of a pass that is never seen: {found:?}");
+}
+
+#[test]
+fn the_check_sees_a_control_over_a_card_of_the_pass_that_is_shown() {
+    let cards = cards_of_two_passes(150.0);
+    let shown = cards.first().expect("the card of the shown pass").0;
+    // A label in the card of the shown pass that reaches over its right edge.
+    let over = Rect::from_min_max(egui::pos2(shown.left() + 12.0, shown.top() + 20.0), egui::pos2(700.0, shown.top() + 48.0));
+    let found = cut_off(&frame_with_label(cards, over));
+    assert!(found.iter().any(|f| f.contains("über dem Rand der Karte")), "{found:?}");
+}
+
+#[test]
+fn the_check_measures_the_cards_of_its_own_frame_only() {
+    let mut harness = harness("");
+    settle(&mut harness, 1, smallest_window());
+    // Frames that run before the measured one, as the wheel runs them after a scroll.
+    for _ in 0..3 {
+        harness.step();
+    }
+    let frame = frame_of(&mut harness, smallest_window());
+    harness.step();
+    let (one, _) = drawn_cards::take_split();
+    assert!(!one.is_empty(), "the overview draws cards");
+    assert_eq!(frame.cards.len(), one.len(), "the cards of one frame, not of the frames before it");
+}
+
 #[test]
 fn the_check_sees_a_control_over_the_window_and_a_shortened_line() {
     let page = card(0.0, 0.0, 400.0, 300.0);
@@ -1869,11 +1952,7 @@ const LEAST_FILL: f32 = 0.65;
 const FILL_FROM_WIDTH: f32 = 320.0;
 
 /// Pages that keep a rule apart, each with its reason. A page here whose findings are gone has to leave the list.
-const RULE_EXCEPTIONS: [(&str, &str); 25] = [
-    // Cards one below the other fill the whole width of their column, also a card alone: in a wide window the short
-    // cards of these tabs run empty to the right. Which of the two rules gives way is open.
-    ("s_reiter_streamdeck", "breite Fenster: Plugin und Fehlende Tasten über volle Spaltenbreite (Regel gleiche Breite)"),
-    ("s_dienste", "breite Fenster: Karte Dienste allein über volle Breite (Regel gleiche Breite)"),
+const RULE_EXCEPTIONS: [(&str, &str); 22] = [
     // The tab of the signature scanner has the tabs only with data: in the sample window its key shows the mining page.
     ("hf_signatur", "zeigt im Beispielfenster die Bergbau-Seite, Umbau ausstehend wie dort"),
     // Pages whose rebuild on the building blocks comes in 5.1.4 after this change (a session of its own): each leaves
@@ -1883,7 +1962,6 @@ const RULE_EXCEPTIONS: [(&str, &str); 25] = [
     ("hf_bergung", "Umbau ausstehend: Karte über volle Breite"),
     ("hf_einkaufsliste", "Umbau ausstehend: Karten über volle Breite"),
     ("hf_contested", "Umbau ausstehend: Karten über volle Breite"),
-    ("hf_allgemein", "Umbau ausstehend: Accounts und Bestand über volle Breite"),
     // The pages made of parts carry the findings of the pages they are made of: Spielkanäle schmal, Module in einer
     // Spalte bei 1280, Startprogramme und Sicherung über volle Breite, Basetool mit Verbindung und Datenschutz.
     ("hf_spieldaten", "Umbau ausstehend: Teile Installation & Pfade (Spielkanäle schmal) und Module"),
@@ -1910,15 +1988,17 @@ const RULE_EXCEPTIONS: [(&str, &str); 25] = [
 /// Cards that run empty to the right: the content (lines and controls seen in the card) ends before
 /// [`LEAST_FILL`] of its width.
 fn empty_cards(cards: &[(Rect, Rect)], lines: &[Rect], nodes: &[Rect], pictures: &[Rect]) -> Vec<String> {
-    empty_cards_named(cards, lines, nodes, pictures, &[])
+    empty_cards_named(cards, lines, nodes, pictures, &[], &[])
 }
 
-/// [`empty_cards`] that names each card found by the topmost of `texts` in it (its title).
+/// [`empty_cards`] that names each card found by the topmost of `texts` in it (its title), and leaves out the cards
+/// that are `boards` themselves.
 fn empty_cards_named(
     cards: &[(Rect, Rect)],
     lines: &[Rect],
     nodes: &[Rect],
     pictures: &[Rect],
+    boards: &[Rect],
     texts: &[(Rect, String)],
 ) -> Vec<String> {
     let mut found = Vec::new();
@@ -1928,6 +2008,11 @@ fn empty_cards_named(
         }
         // A card with a picture area is an editor: it may take the whole width (its pictures are checked apart).
         if pictures.iter().any(|picture| card.contains(picture.center())) {
+            continue;
+        }
+        // The card of a board of tiles (the telemetry on the overview): its free cells are room the tiles are dragged
+        // into and grown over. Only the card that is the board itself, not a card around it.
+        if boards.iter().any(|board| (board.min - card.min).length() < 1.0 && (board.max - card.max).length() < 1.0) {
             continue;
         }
         // The content of the whole card, also of the part below the edge of the window: a card cut by it is not empty.
@@ -2109,11 +2194,13 @@ fn every_page_keeps_the_rules_of_cards_hints_and_choices() {
                 drawn_cards::take_choices();
                 drawn_cards::take_rows();
                 drawn_cards::take_pictures();
+                drawn_cards::take_boards();
                 drawn_cards::take_bare_rows();
                 let frame = frame_of(&mut harness, window);
                 let (hints, choices, rows) =
                     (drawn_cards::take_hints(), drawn_cards::take_choices(), drawn_cards::take_rows());
                 let (pictures, bare) = (drawn_cards::take_pictures(), drawn_cards::take_bare_rows());
+                let boards = drawn_cards::take_boards();
                 // The real page that only shows the placeholder of the sample says nothing of the page.
                 if real && frame.lines.iter().any(|l| l.text == placeholder) {
                     continue;
@@ -2128,7 +2215,7 @@ fn every_page_keeps_the_rules_of_cards_hints_and_choices() {
                     .chain(frame.cards.iter().map(|(card, seen)| card.intersect(*seen)))
                     .collect();
                 let texts: Vec<(Rect, String)> = frame.lines.iter().map(|l| (l.rect, l.text.clone())).collect();
-                let mut found = empty_cards_named(&frame.cards, &lines, &nodes, &pictures, &texts);
+                let mut found = empty_cards_named(&frame.cards, &lines, &nodes, &pictures, &boards, &texts);
                 found.extend(small_pictures(&pictures));
                 found.extend(bare_rows(&bare));
                 let page_cards: Vec<Rect> = frame.cards.iter().map(|(card, _)| *card).collect();
@@ -2196,6 +2283,15 @@ fn the_rules_of_every_page_see_an_empty_card_a_hint_under_a_row_and_a_doubled_ch
     assert!(empty_cards(&[(seen, seen)], &lines, &[], &[card(10.0, 40.0, 600.0, 90.0)]).is_empty());
     assert!(small_pictures(&[card(10.0, 40.0, 600.0, 90.0)]).is_empty());
     assert_eq!(small_pictures(&[card(10.0, 40.0, 400.0, 90.0)]).len(), 1, "a picture too small to see");
+    // The card that is a board of tiles may stand partly empty; another empty card beside it, or a card around the
+    // board, is still found.
+    let other = card(0.0, 200.0, 1000.0, 300.0);
+    let other_lines = [card(10.0, 210.0, 400.0, 230.0)];
+    let around = card(-20.0, -20.0, 1020.0, 120.0);
+    let all_lines: Vec<Rect> = lines.iter().chain(&other_lines).copied().collect();
+    assert!(empty_cards_named(&[(seen, seen)], &lines, &[], &[], &[seen], &[]).is_empty(), "the board itself");
+    assert_eq!(empty_cards_named(&[(seen, seen), (other, other)], &all_lines, &[], &[], &[seen], &[]).len(), 1);
+    assert_eq!(empty_cards_named(&[(around, around)], &lines, &[], &[], &[seen], &[]).len(), 1, "a card around it");
     // Two columns: the left ends 600 lower, and its second card (100 tall) would fit under the right one.
     let uneven = [
         card(0.0, 0.0, 400.0, 300.0),

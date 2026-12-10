@@ -68,6 +68,16 @@
 #ifndef StreamDeckPlugin
   #define StreamDeckPlugin "..\target\streamdeck\VerseKit.streamDeckPlugin"
 #endif
+; The Touch Portal plugin (tools\touchportal_paket.ps1 writes it).
+#ifndef TouchPortalPlugin
+  #define TouchPortalPlugin "..\target\touchportal\VerseKit.tpp"
+#endif
+#ifndef TouchPortalPages
+  #define TouchPortalPages "..\target\touchportal\VerseKit-Seiten-*.tpz2"
+#endif
+#ifndef TouchPortalIcons
+  #define TouchPortalIcons "..\target\touchportal\VerseKit-Icons.tpi"
+#endif
 #ifndef OutputName
   #define OutputName "VerseKit-Setup"
 #endif
@@ -181,6 +191,16 @@ Source: "{#ExtensionDir}\*"; DestDir: "{app}\erweiterung"; Flags: ignoreversion
 Source: "{#StreamDeckPlugin}"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 #else
 Source: "{#StreamDeckPlugin}"; DestDir: "{app}"; Flags: ignoreversion
+#endif
+; The Touch Portal plugin, put into Touch Portal by VerseKit or imported by hand from {app}; as above, a check setup may lack it.
+#ifdef TestRun
+Source: "{#TouchPortalPlugin}"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#TouchPortalIcons}"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#TouchPortalPages}"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+#else
+Source: "{#TouchPortalPlugin}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#TouchPortalIcons}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#TouchPortalPages}"; DestDir: "{app}"; Flags: ignoreversion
 #endif
 
 ; Removed before the new files come: an older Hangar-Exporter, and the shortcuts of the earlier product names.

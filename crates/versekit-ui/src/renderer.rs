@@ -399,7 +399,7 @@ pub fn run_native(
     match lost::after_run(lost::LOSS.guard(|| eframe::run_native(app_name, options, watched)), &lost::LOSS) {
         Ok(result) => result,
         Err(text) => lost::restart(&text).map_err(|error| {
-            let version = env!("CARGO_PKG_VERSION");
+            let version = versekit_core::edition::VERSION;
             let paths = versekit_core::diagnostics::current().map_or_else(versekit_core::paths::global, |(p, _)| p);
             let lines = [text, error];
             let head = versekit_core::diagnostics::GRAPHICS_WINDOW;

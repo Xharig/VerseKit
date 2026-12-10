@@ -225,7 +225,8 @@ export function weeklyActive(sums, today) {
 
 // Fertige Versionen mit Datum für die Markierungen in den Kurven, aus den
 // GitHub-Zahlen und dem Mitschreiben (gelöschte eingeschlossen), jede Version
-// einmal, älteste zuerst. Vorabversionen (-rc) zählen nicht.
+// einmal, älteste zuerst, am selben Tag nach Version. Vorabversionen (-rc)
+// zählen nicht.
 export function releaseMarks(downloads, bestand) {
   const seen = {};
   for (const r of downloads) if (!r.vorab && r.am) seen[r.tag] = String(r.am).slice(0, 10);
@@ -235,7 +236,7 @@ export function releaseMarks(downloads, bestand) {
     if (am) seen[b.version] = String(am).slice(0, 10);
   }
   return Object.keys(seen).map((tag) => ({ tag, am: seen[tag] }))
-    .sort((a, b) => (a.am < b.am ? -1 : a.am > b.am ? 1 : 0));
+    .sort((a, b) => (a.am < b.am ? -1 : a.am > b.am ? 1 : cmpVersion(a.tag, b.tag)));
 }
 
 // Versionen vergleichen ('v5.9.0', '5.10.1-rc2'): negativ, 0 oder positiv.
@@ -269,13 +270,66 @@ export function distinctUsers(pauses, days) {
   return { nutzer, mit, alle };
 }
 
+// e2) Erster Tag, an dem Meldungen das Feld `pause` trugen (Fassungen ab 5.8.2,
+// Pause nicht -1), oder null. Davor kann niemand als „erste Meldung im Fenster“
+// erkannt werden: die Zählung beginnt frühestens an diesem Tag.
+export function pauseStart(pauses) {
+  let first = null;
+  for (const r of pauses) if (r.pause !== -1 && r.n > 0 && (first === null || r.tag < first)) first = r.tag;
+  return first;
+}
+
+// e3) Verschiedene Nutzer in den letzten `n` vollen Tagen, aber nur ab dem
+// ersten Tag mit Pause-Daten. Ein Fenster, das weiter zurückreicht, wird dort
+// abgeschnitten (sonst zählt nur, wer länger als das ganze Fenster fehlte).
+// Gibt { nutzer, mit, alle, ab, tage, voll, vollAb } zurück: ab = erster
+// gezählter Tag (null ohne Daten), tage = gezählte Tage, voll = alle `n` Tage
+// abgedeckt, vollAb = ab welchem heutigen Tag das Fenster voll ist, ohne = Anteil
+// der Meldungen ohne das Feld, schnitt = Meldungen je Tag, bereit = die Zahl darf
+// gezeigt werden (Fenster voll und höchstens 5 % ohne Feld). Wer in der Mitte
+// des Fensters auf eine Fassung mit dem Feld wechselt, wird nie gezählt (seine Pause
+// ist kürzer als die Tage seit Fensterbeginn); darum ist die Zahl nur dann glaubhaft,
+// wenn fast alle Meldungen das Feld tragen. Sie liegt nie unter dem höchsten Tageswert.
+export function distinctSpan(pauses, today, n) {
+  const first = pauseStart(pauses);
+  const days = lastDays(today, n).filter((t) => first !== null && t >= first);
+  const vollAb = first === null ? null : dayBefore(first, -n);
+  if (!days.length) return { nutzer: 0, mit: 0, alle: 0, ab: null, tage: 0, voll: false, vollAb, ohne: 1, schnitt: 0, bereit: false };
+  const u = distinctUsers(pauses, days);
+  const perDay = {};
+  for (const r of pauses) if (days.indexOf(r.tag) >= 0) perDay[r.tag] = (perDay[r.tag] || 0) + r.n;
+  const top = Math.max(0, ...days.map((t) => perDay[t] || 0));
+  const ohne = u.alle ? (u.alle - u.mit) / u.alle : 1;
+  const voll = days.length === n;
+  return { nutzer: Math.max(u.nutzer, top), mit: u.mit, alle: u.alle, ab: days[0], tage: days.length, voll, vollAb,
+    ohne, schnitt: u.alle / days.length, bereit: voll && ohne <= 0.05 };
+}
+
+// e4) Die Fenster 7 und 30 Tage zusammen. Beide Zahlen sind Untergrenzen (wer
+// zuerst mit einer älteren Fassung meldete, fehlt), das größere Fenster enthält
+// aber das kleinere: sein Wert ist nie kleiner als der des kleineren.
+export function distinctBoth(pauses, today) {
+  const w7 = distinctSpan(pauses, today, 7), w30 = distinctSpan(pauses, today, 30);
+  if (w30.nutzer < w7.nutzer) w30.nutzer = w7.nutzer;
+  return { w7, w30 };
+}
+
 // f) Anteil der Meldungen je Funktion im Zeitraum (`fn` = funktionen_nutzer
 // [{ tag, funktion, gruppe, n }], `groups` = meldungen_gruppe [{ tag, gruppe, n }]).
 // Grundmenge sind alle Meldungen, auch ältere Fassungen. Gibt { basis,
-// gruppen: { g: basis }, je: { f: { n, anteil, gruppen: { g: n } } } } zurück.
+// gruppen: { g: basis }, je: { f: { n, anteil, gruppen: { g: n } } }, ab, tage,
+// voll } zurück: Die Tabellen gibt es erst seit einem bestimmten Tag; ab = erster
+// Tag des Zeitraums mit Zahlen (null ohne), tage = Tage mit Zahlen, voll = der
+// ganze Zeitraum ist abgedeckt.
 export function featureShares(fn, groups, days) {
   const set = new Set(days);
-  const out = { basis: 0, gruppen: Object.create(null), je: Object.create(null) };
+  const out = { basis: 0, gruppen: Object.create(null), je: Object.create(null), ab: null, tage: 0, voll: false };
+  let first = null;
+  for (const r of groups) if (r.n > 0 && (first === null || r.tag < first)) first = r.tag;
+  if (first !== null) {
+    const used = days.filter((t) => t >= first);
+    out.tage = used.length; out.ab = used.length ? used[0] : null; out.voll = used.length === days.length;
+  }
   for (const r of groups) if (set.has(r.tag)) { out.basis += r.n; out.gruppen[r.gruppe] = (out.gruppen[r.gruppe] || 0) + r.n; }
   for (const r of fn) {
     if (!set.has(r.tag)) continue;
@@ -328,6 +382,89 @@ export function cohortTable(ages, days, today) {
       row.schritte[k] = ok.length && fresh ? { anteil: Math.min(1, kept / fresh), n: kept, neu: fresh, teil: ok.length < starts.length } : null;
     }
     out.push(row);
+  }
+  return out.reverse();
+}
+
+// g2) Kam wieder: von den Neuen eines Starttags, wie viele in einem Fenster nach
+// dem Start (`key` w1 = Alter 1 bis 6, w2 = Alter 7 bis 13, `lo`/`hi` dieselben
+// Grenzen) mindestens einmal gemeldet haben. `rows` = [{ start, fenster, n }] aus
+// `rueckkehr` (je Installation und Fenster nur die erste Meldung), `ab` = erster
+// Tag, ab dem es diese Zähler gibt (null = noch nie geschrieben). Gezählt werden
+// nur Starttage, deren Fenster ganz ab `ab` liegt und schon vorbei ist, sonst
+// fehlen Meldungen. Fehlt bei mehr als 5 % der Meldungen im Fenster die Pause
+// (Fassungen vor 5.8.2), gibt es keinen Anteil: wer so meldet, ist nicht zu erkennen.
+// grund: 'keine' = kein Starttag zählbar, 'ohne' = zu viele Meldungen ohne Pause.
+export function comebackCount(rows, ages, ab, today, starts, key, lo, hi) {
+  const sum = {}, fresh = {};
+  for (const r of rows) sum[r.start + '|' + r.fenster] = (sum[r.start + '|' + r.fenster] || 0) + r.n;
+  for (const r of ages) if (r.tage === 0) fresh[r.tag] = (fresh[r.tag] || 0) + r.n;
+  const from = ab === null ? null : dayBefore(ab, lo);
+  let tage = 0, neu = 0, kept = 0, x = 0, all = 0;
+  for (const t of starts) {
+    if (from === null || t < from || dayBefore(t, -hi) >= today) continue;
+    tage++; neu += fresh[t] || 0; kept += sum[t + '|' + key] || 0;
+    x += sum[t + '|' + key + 'x'] || 0; all += sum[t + '|' + key + 'a'] || 0;
+  }
+  const ohne = all ? x / all : 0;
+  const grund = !tage || !neu ? 'keine' : ohne > 0.05 ? 'ohne' : null;
+  return { tage, von: starts.length, neu, n: kept, ohne, grund,
+           anteil: grund === null ? Math.min(1, kept / neu) : null, teil: tage < starts.length };
+}
+
+// g3) Die Kachel: „kam in Woche 2 (key w2) oder Woche 1 (w1) wieder“ für die
+// letzten `days.length` Starttage, deren Fenster schon vorbei ist, dazu die ebenso
+// vielen davor. Nicht die Neuen des gewählten Zeitraums: von denen ist das Fenster
+// meist noch nicht zu Ende. `ab` = erster Tag, an dem überhaupt eine Zahl möglich
+// ist (null ohne Zähler). von/bis = die Starttage der Zahl.
+export function comebackSpan(rows, ages, ab, today, days, key) {
+  const lo = key === 'w1' ? 1 : 7, hi = key === 'w1' ? 6 : 13;
+  const end = dayBefore(today, hi + 1), len = days.length;
+  const now = spanDays(dayBefore(end, len - 1), end);
+  const before = spanDays(dayBefore(end, 2 * len - 1), dayBefore(end, len));
+  return { jetzt: comebackCount(rows, ages, ab, today, now, key, lo, hi),
+           vorher: comebackCount(rows, ages, ab, today, before, key, lo, hi),
+           von: now[0], bis: end, ab: ab === null ? null : dayBefore(ab, lo - hi - 1) };
+}
+
+// g3b) Ab wann Meldungen von Fassungen ab `ver` (zum Beispiel '5.10.0-rc0') den
+// Rest verdrängt haben: der erste Tag, ab dem bis gestern jeder Tag mindestens den
+// Anteil `min` (0 bis 1) seiner Meldungen von solchen Fassungen hat. `tage` =
+// [{ tag, version, n }]. null, wenn gestern noch nicht reicht oder es keine Tage gibt.
+// Monat 2 (Alter 30 bis 59) kennt nur diese Fassungen; solange viele ältere
+// Fassungen im Fenster melden, fehlen ihre Installationen in der Zahl.
+export function modernSince(tage, today, ver, min) {
+  const tot = {}, mod = {};
+  for (const r of tage) {
+    tot[r.tag] = (tot[r.tag] || 0) + r.n;
+    if (cmpVersion(r.version, ver) >= 0) mod[r.tag] = (mod[r.tag] || 0) + r.n;
+  }
+  const list = Object.keys(tot).filter((t) => t < today).sort();
+  let from = null;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if ((mod[list[i]] || 0) / tot[list[i]] < min) break;
+    from = list[i];
+  }
+  return from;
+}
+
+// g4) Wie g), je Startwoche, aber mit Woche 1, Woche 2 und Monat 2 (kam wieder).
+// Jede Zelle ist das Ergebnis von comebackCount über die Starttage der Woche,
+// oder null, wenn noch kein Starttag der Woche zählbar ist. Neueste Woche zuerst.
+// `modern` = Ergebnis von modernSince (null = es gibt noch keinen solchen Tag):
+// Monat 2 zählt erst, wenn sein Fenster ganz ab diesem Tag liegt.
+export function comebackTable(rows, ages, ab, days, today, modern) {
+  const first = firstAge(ages);
+  if (first === null) return [];
+  const last = dayBefore(today, 1);
+  const abM2 = ab === null || modern === null || modern === undefined ? null : (modern > ab ? modern : ab);
+  const out = [];
+  for (let start = monday(days[0]); start <= days[days.length - 1]; start = dayBefore(start, -7)) {
+    const starts = [];
+    for (let i = 0; i < 7; i++) { const t = dayBefore(start, -i); if (t >= first && t <= last) starts.push(t); }
+    if (!starts.length) continue;
+    const cell = (key, lo, hi, from) => { const c = comebackCount(rows, ages, from, today, starts, key, lo, hi); return c.tage ? c : null; };
+    out.push({ ab: start, w1: cell('w1', 1, 6, ab), w2: cell('w2', 7, 13, ab), m2: cell('m2', 30, 59, abM2) });
   }
   return out.reverse();
 }
@@ -435,8 +572,39 @@ export function stumbles(x, days, names, max) {
   return out.sort((a, b) => b.n - a.n || (a.titel < b.titel ? -1 : a.titel > b.titel ? 1 : 0)).slice(0, max);
 }
 
+// k) Meldungen je Version im Zeitraum (`tage` = [{ tag, version, n }], `days`
+// der Zeitraum, `recent` die letzten Tage zum Vergleich, `marks` = releaseMarks).
+// Anteil = Meldungen der Version geteilt durch alle Meldungen im Zeitraum, also
+// nach Tagen gewichtet: eine Version, die nur 5 von 30 Tagen draußen war, kann
+// nicht mehr als diese 5 Tage tragen. anteil7 = derselbe Anteil nur über
+// `recent`, seit = Tag der Veröffentlichung (null, wenn unbekannt). Größte
+// zuerst, bei Gleichstand die neuere Version.
+export function versionShares(tage, days, recent, marks) {
+  const set = new Set(days), set2 = new Set(recent);
+  const n = Object.create(null), n2 = Object.create(null);
+  let all = 0, all2 = 0;
+  for (const r of tage) {
+    if (set.has(r.tag)) { n[r.version] = (n[r.version] || 0) + r.n; all += r.n; }
+    if (set2.has(r.tag)) { n2[r.version] = (n2[r.version] || 0) + r.n; all2 += r.n; }
+  }
+  const since = Object.create(null);
+  for (const m of marks) since[String(m.tag).replace(/^v/, '')] = m.am;
+  return Object.keys(n).map((v) => ({ version: v, n: n[v], anteil: all ? n[v] / all : null,
+    anteil7: all2 ? (n2[v] || 0) / all2 : null, seit: since[v] || null }))
+    .sort((a, b) => (b.n - a.n) || cmpVersion(b.version, a.version));
+}
+
+// l) Die meistgenutzte Version an einem Tag: { version, anteil } oder null.
+export function topVersion(tage, day) {
+  const m = Object.create(null);
+  let all = 0;
+  for (const r of tage) if (r.tag === day) { m[r.version] = (m[r.version] || 0) + r.n; all += r.n; }
+  const best = Object.keys(m).reduce((a, v) => (a === null || m[v] > m[a] || (m[v] === m[a] && cmpVersion(v, a) > 0) ? v : a), null);
+  return best === null ? null : { version: best, anteil: m[best] / all };
+}
+
 // Alle Funktionen, in der Reihenfolge, in der client.js sie einsetzt.
 export const ERFOLG = [dayBefore, spanDays, lastDays, prevSpan, weekDays, monday, trend, activeSpan, firstAge,
   newSpan, newSince, staySpan, downloadsSpan, sumDays, firstData, topChannel, channelList, weeklyActive,
-  releaseMarks, cmpVersion, distinctUsers, featureShares, featureWeekly, cohortTable, perDayVersion,
-  shareAtLeast, adoption, daysToShare, median, stumbles];
+  releaseMarks, cmpVersion, distinctUsers, pauseStart, distinctSpan, distinctBoth, featureShares, featureWeekly,
+  cohortTable, comebackCount, comebackSpan, modernSince, comebackTable, perDayVersion, shareAtLeast, adoption, daysToShare, median, stumbles, versionShares, topVersion];

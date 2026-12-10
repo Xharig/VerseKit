@@ -35,6 +35,8 @@ pub mod keys {
     /// The small tiles of the dashboard name their value (off from the start: ring and value, the name on hover). A
     /// key of its own, so a stored "on" under the former key `overlay_dashboard_namen` no longer counts.
     pub const TILE_NAMES: &str = "overlay_dashboard_kachelnamen";
+    /// The dashboard shows each value in a row with its name (from the start: [`super::DASH_ROWS_FROM_THE_START`]).
+    pub const DASH_ROWS: &str = "overlay_dashboard_zeilen";
     /// The tab chosen last.
     pub const CHOSEN: &str = "overlay_reiter_gewaehlt";
 }
@@ -135,6 +137,9 @@ impl Window {
 /// Whether the overlay shows its parts as tabs for a player who never chose (new installations): on. A player whose
 /// settings hold the choice keeps it, on or off.
 pub const TABS_FROM_THE_START: bool = true;
+
+/// The view of the dashboard for a player who never chose: `false` the small tiles with rings, `true` the rows.
+pub const DASH_ROWS_FROM_THE_START: bool = false;
 
 /// The smallest window of a part, in pixels.
 pub const MIN_SIZE: (i32, i32) = (180, 90);

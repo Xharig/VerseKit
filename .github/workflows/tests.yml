@@ -1,0 +1,51 @@
+# The tests of the crates that need no window, for the badge in the README: every push to main and every pull
+# request. No secret is used (p4kx, which cargo resolves with the workspace, is public), so it runs for forks too.
+#
+# Rules of this file as in release.yml: actions pinned to a commit, the job only reads the repository, no ${{ }}
+# inside `run:`.
+
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  RUST_VERSION: '1.100.0'
+  CARGO_TERM_COLOR: never
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+
+      - name: Rust
+        run: |
+          rustup toolchain install "$env:RUST_VERSION" --profile minimal
+          rustup default "$env:RUST_VERSION"
+          rustc --version
+
+      # One step per crate, so that a red run names the crate.
+      - name: Core
+        run: cargo test --locked -p versekit-core
+
+      - name: Game data without a key
+        run: cargo test --locked -p versekit-gamedata --test no_key
+
+      - name: App
+        run: cargo test --locked -p versekit-app
+
+      - name: Stream Deck plugin
+        run: cargo test --locked -p versekit-streamdeck
+
+      - name: Touch Portal plugin
+        run: cargo test --locked -p versekit-touchportal
+
+      - name: Org server
+        run: cargo test --locked -p versekit-orgserver

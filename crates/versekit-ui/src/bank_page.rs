@@ -566,6 +566,16 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut BankState) {
     if state.link.as_ref().is_some_and(|l| l.store.disabled()) {
         widgets::reading(ui, RichText::new(t("s_btv_f_bank_aus")).color(color(scheme.gold)));
     }
+    if let Some(link) = &state.link
+        && let Some(status) = link.sync.status().get().1
+        && let Some(code) = versekit_core::basetool::overview::refusal(
+            &status,
+            "bank",
+            versekit_core::basetool::scopes::SETTING_BANK,
+        )
+    {
+        crate::basetool_page::refusal_note(ui, scheme, &link.sync, &code, false);
+    }
     let Some(data) = state.data.clone() else {
         widgets::empty_state(ui, scheme, "landmark", &t("s_bank_noch_nichts"));
         return;
@@ -645,7 +655,7 @@ fn history(ui: &mut Ui, scheme: &Scheme, history: Option<&History>, reading: boo
     let Some(history) = history else {
         if reading {
             ui.horizontal(|row| {
-                row.add(egui::Spinner::new().color(color(scheme.accent)));
+                widgets::spinner(row, scheme, None);
                 row.label(sub(scheme, t("s_bank_liest")));
             });
         }

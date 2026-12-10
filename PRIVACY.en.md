@@ -96,14 +96,16 @@ sticks. Nothing of it is sent otherwise.
 ### Game telemetry
 
 The game offers local telemetry on your PC (for example balance, health,
-speed). VerseKit reads it over 127.0.0.1 while "Spieltelemetrie lesen" (read
-game telemetry) is on (Game › Game, on by default). It only reads. Nothing of
+speed). VerseKit reads it over 127.0.0.1 while "Read game telemetry"
+is on (Settings › Game & data, on by default). It only reads. Nothing of
 it is uploaded or sent to us or to third parties. What VerseKit keeps from it
 (account history, flight log, sessions) is stored on your PC in the file
 `telemetriebuch.json`. To turn the telemetry on, VerseKit sets the user
 environment variable `GRPC_CLIENT_SERVER_ENABLED` on Windows. If you turn the
 telemetry off, VerseKit removes it again. If you delete `telemetriebuch.json`,
-the book is empty.
+the book is empty. If the game asks for a passphrase, VerseKit sends it to
+127.0.0.1 only. A passphrase you paste is kept in your system's store of secrets;
+backups and error reports do not contain it.
 
 ## What is fetched from the internet
 
@@ -156,7 +158,6 @@ Once a day VerseKit sends exactly these details to `nutzung-versekit.xharig.com`
 | how the overlay runs | always visible / only on new blueprints |
 | whether VerseKit starts with your computer | yes / no |
 | the update switch from settings of older versions (no effect in VerseKit 5) | yes / no |
-| which view the main window has (always the same in VerseKit 5) | tabs |
 | which tiles of the start page you have hidden | Play time, Computer … |
 | which pages of the main window you opened, how often | Blueprint catalogue 12×, Shops 3× |
 | how a page was opened | sidebar, jump, overlay, program start, menu filter |
@@ -165,7 +166,7 @@ Once a day VerseKit sends exactly these details to `nutzung-versekit.xharig.com`
 | how often you added to My Inventory by hand, from a refinery yield or with the refinery scanner | added by hand: 2× |
 | how often you opened the "What's new" gallery and opened a page from it | gallery opened: 1× |
 | how often you used the menu filter and how often it found nothing, never the word searched for | used: 4×, no match: 1× |
-| the age of the installation in whole days, without an ID (from 31 days always 31) | 3 days |
+| the age of the installation in whole days, without an ID (from 60 days always 60) | 3 days |
 | how many whole days have passed since your last report, never the date (92 or more is sent as 92; missing on the very first report) | 3 days |
 | how often something happened outside the pages: overlay shown, Stream Deck key pressed, blueprint or contract recognised in the game, signature or refinery screen read, translation installed, only the count | blueprint recognised: 4× |
 | which first steps are done: game folder found, game read along once, first event recognised | game folder, game read |
@@ -211,6 +212,9 @@ The report is on by default. Under Settings › General › Privacy you switch o
 "Count usage" (key `nutzung_melden`); then nothing is sent and nothing more is
 counted, and VerseKit deletes the counters so far at the next counting attempt.
 `VERSEKIT_NO_NET=1` stops it as well.
+
+The same section of the settings holds the switch "Note about a star on
+GitHub". The note shows one single time and sends nothing.
 
 ## Downloads from the website
 
@@ -335,6 +339,14 @@ them (place, method, times, status, goods and, if entered there, costs and
 proceeds). VerseKit takes over orders created in the Basetool so the overlay
 reports them.
 
+**Loaners and job orders:** With the switch *Read job orders* (on by default,
+needs an extra permission in the Basetool) VerseKit reads your job orders from
+the Basetool on the page *Job orders (Basetool)*. They stay in memory only,
+never in a file, a backup, a log or the diagnosis. The loaners the Basetool
+gives you come with the hangar sync and are kept in the state file; the switch
+*Show loaners* (on by default) shows them in My hangar. Both are only read,
+nothing is written.
+
 **Cartel Bank:** Only with its own switch *Show the Cartel Bank*. VerseKit reads the
 accounts you may view in the Basetool (name, number, kind, unit, balance,
 target balance, change and curve of the last 30 days, whether and up to which
@@ -411,6 +423,12 @@ like an imported file, and it stays on your computer. If a delivery removes a
 ship, VerseKit first writes `hangar.bak.json`. What the add-on itself does is
 governed by its own privacy policy in the
 [Hangar-Exporter repository](https://github.com/Drachennarr/Hangar-Exporter-Releases).
+
+## Touch Portal
+
+The plugin for Touch Portal (Windows only) talks on your own computer only
+(`127.0.0.1`), to Touch Portal and to VerseKit, and sends nothing outside. How
+Touch Portal itself is connected to your tablet or phone is up to Touch Portal.
 
 ## scmdb.net
 

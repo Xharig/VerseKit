@@ -36,6 +36,7 @@ use crate::legacy;
 use crate::net::{FetchError, Net};
 use crate::paths::Paths;
 use crate::text::{py_isspace, py_strip};
+use crate::edition::is_coming_version;
 use crate::version::{is_newer, is_prerelease, parts, prerelease_number};
 use crate::{errors, jsonio};
 
@@ -52,7 +53,7 @@ pub const TEST_API: &str = "https://api.github.com/repos/Xharig/VerseKit-Testfas
 /// Where an own version asks for releases: a test version at the test versions and at the main repository, so
 /// that the finished version reaches it too; every other version only at the main repository.
 pub fn sources(own: &str) -> &'static [&'static str] {
-    if is_prerelease(own) { &[TEST_API, API] } else { &[API] }
+    if is_prerelease(own) && !is_coming_version(own) { &[TEST_API, API] } else { &[API] }
 }
 /// The page with all releases, for fetching by hand.
 pub const PAGE: &str = "https://github.com/Xharig/VerseKit/releases";
@@ -324,7 +325,7 @@ fn check_with(net: &dyn Net, paths: &Paths, own: &str, force: bool, at: f64, qui
     if beta_on && !offline && let Err(error) = crate::beta::refresh(net, paths, false) {
         errors::note("updater.beta_refresh", &error);
     }
-    let with_prerelease = is_prerelease(own) || paths.setting_bool(PRERELEASE_SETTING, false);
+    let with_prerelease = with_prereleases(own, paths.setting_bool(PRERELEASE_SETTING, false));
     checked.offer = with_beta(paths, own, best_newer(&cache.releases, own, with_prerelease).cloned());
     checked
 }
@@ -332,7 +333,7 @@ fn check_with(net: &dyn Net, paths: &Paths, own: &str, force: bool, at: f64, qui
 /// The remembered release newer than `own` that is offered, without asking GitHub (the update button asks this
 /// often; the same choice as [`check`]).
 pub fn known_newer(paths: &Paths, own: &str) -> Option<Release> {
-    let with_prerelease = is_prerelease(own) || paths.setting_bool(PRERELEASE_SETTING, false);
+    let with_prerelease = with_prereleases(own, paths.setting_bool(PRERELEASE_SETTING, false));
     with_beta(paths, own, best_newer(&cache_read(paths).releases, own, with_prerelease).cloned())
 }
 
@@ -343,6 +344,12 @@ fn with_beta(paths: &Paths, own: &str, offer: Option<Release>) -> Option<Release
         Some(beta) if offer.as_ref().is_none_or(|o| is_newer(&beta.version, &o.version)) => Some(beta),
         _ => offer,
     }
+}
+
+/// Whether pre-releases are offered to the version `own`: to a pre-release and where the player `asked` for them;
+/// never to the test build, which takes finished versions only.
+pub fn with_prereleases(own: &str, asked: bool) -> bool {
+    !is_coming_version(own) && (is_prerelease(own) || asked)
 }
 
 /// The highest release newer than `own`; pre-releases only `with_prerelease`. ⚠ The highest, not the first:
@@ -431,7 +438,7 @@ pub fn own_appimage(appimage: Option<&str>) -> Option<PathBuf> {
 pub fn packaging(appimage: Option<&str>, own_version: &str) -> Packaging {
     if own_appimage(appimage).is_some() {
         Packaging::AppImage
-    } else if own_version.contains("-dev") || cfg!(not(windows)) {
+    } else if (own_version.contains("-dev") && !is_coming_version(own_version)) || cfg!(not(windows)) {
         Packaging::Source
     } else {
         Packaging::Exe

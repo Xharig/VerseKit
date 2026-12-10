@@ -55,8 +55,12 @@ use crate::phrases::{EnglishNames, unresolved_key};
 use crate::text::{py_isspace, py_strip};
 
 /// File format version. 3: `name_key` also normalizes the language of the
-/// quantity label; older collections are migrated on load.
-pub const FILE_VERSION: i64 = 3;
+/// quantity label. 4: `name_key` drops a bracketed class code in front of the
+/// name (`[CIV-S3-A] Kragen`). Older collections are migrated on load.
+pub const FILE_VERSION: i64 = 4;
+
+/// The copy of the collection kept before the migration to version 4 joins entries, written once.
+pub const VERSION_BACKUP: &str = "bestand.vor-version-4.json";
 
 /// Ranking of the sources: an entry is only upgraded, never downgraded.
 ///
@@ -323,49 +327,53 @@ fn version_below(version: Option<&Value>) -> Option<bool> {
 
 /// Run stored keys through `name_key` again.
 ///
-/// ⚠ Older collections carry keys with a class suffix (`xl-1 (mil/2/a)`) or a
-/// quantity word; the list would not find them. If two old keys map to the
-/// same new one, the older find wins; without a time, the higher rank wins.
-/// True if a key changed.
+/// ⚠ Older collections carry keys with a class suffix (`xl-1 (mil/2/a)`), a
+/// quantity word or a bracketed class code (`[civ-s3-a] kragen`); the list
+/// would not find them. If two old keys map to the same new one, they become
+/// one entry: see [`renew_keys_joining`]. True if a key changed.
 pub fn renew_keys(data: &mut Map) -> bool {
+    renew_keys_joining(data).0
+}
+
+/// [`renew_keys`], and how many entries became one with another. The joined entry keeps the entry already under
+/// the new key (else the first), with the older time and the higher source by [`RANK`] of the two, and every
+/// field only the other has.
+pub fn renew_keys_joining(data: &mut Map) -> (bool, usize) {
     let old: Map = match get(data, "bauplaene") {
         Some(Value::Object(map)) => map.clone(),
         _ => Map::new(),
     };
     let mut fresh_map = Map::new();
     let mut changed = false;
+    let mut joined = 0;
     for (key, entry) in old {
         let entry = if matches!(entry, Value::Object(_)) { entry } else { Value::Object(Map::new()) };
         let fresh = name_key(&field_or(&entry, "name", &key));
-        if fresh != key {
+        let settled = fresh == key;
+        if !settled {
             changed = true;
         }
         let Some(present) = get_mut(&mut fresh_map, &fresh) else {
             fresh_map.push((fresh, entry));
             continue;
         };
-        // Merge the duplicate
-        let old_time = field(present, "zeit").filter(|v| truthy(v)).map(py_str).unwrap_or_default();
-        let new_time = field(&entry, "zeit").filter(|v| truthy(v)).map(py_str).unwrap_or_default();
-        if !new_time.is_empty() && (old_time.is_empty() || new_time < old_time) {
-            let mut entry = entry;
-            if let Value::Object(map) = &mut entry
-                && get(map, "quelle").is_none()
-            {
-                map.push(("quelle".into(), field(present, "quelle").cloned().unwrap_or(Value::Null)));
-            }
-            *present = entry;
-        } else if rank(field(&entry, "quelle")) > rank(field(present, "quelle")) {
-            let source = field(&entry, "quelle").cloned().unwrap_or(Value::Null);
-            if let Value::Object(map) = present {
-                map_set(map, "quelle", source);
+        joined += 1;
+        let (mut base, other) = if settled { (entry, present.clone()) } else { (present.clone(), entry) };
+        take_older_time(&mut base, &other);
+        take_higher_source(&mut base, &other);
+        if let (Value::Object(map), Value::Object(theirs)) = (&mut base, &other) {
+            for (name, value) in theirs {
+                if get(map, name).is_none() {
+                    map.push((name.clone(), value.clone()));
+                }
             }
         }
+        *present = base;
     }
     if changed {
         map_set(data, "bauplaene", Value::Object(fresh_map));
     }
-    changed
+    (changed, joined)
 }
 
 /// Is a name in the collection still the raw text key of the game (`@Nozzle_FuelGiver_GRIN_NozzleSecure_Name`)?
@@ -521,9 +529,24 @@ impl Collection<'_> {
             };
             data = fresh;
             if version_below(get(&data, "version")) == Some(true) {
-                let changed = renew_keys(&mut data);
+                let before = data.clone();
+                let (changed, joined) = renew_keys_joining(&mut data);
                 map_set(&mut data, "version", Value::int(FILE_VERSION));
-                if changed {
+                // Entries that become one: the collection as it was is kept beside it first, and the joined ones
+                // were counted twice, not lost. Where the copy or the collection cannot be written, nothing
+                // changes, and the next load tries again.
+                if joined > 0 {
+                    if let Err(e) = self.keep_before_version(&before) {
+                        errors::record("collection.load", &e);
+                        return self.heal_stored(before);
+                    }
+                    if !self.save(&mut data) {
+                        return self.heal_stored(before);
+                    }
+                    let text = format!("{joined} entries joined on the way to version {FILE_VERSION}");
+                    errors::note("collection.load", &text);
+                    self.lower_high_water(joined);
+                } else if changed {
                     self.save(&mut data);
                 }
             }
@@ -872,6 +895,20 @@ impl Collection<'_> {
         fixed
     }
 
+    /// Keeps the collection as it was before the migration to [`FILE_VERSION`] beside the collection file
+    /// ([`VERSION_BACKUP`]); a copy that is there already stays, it holds the older state.
+    fn keep_before_version(&self, before: &Map) -> io::Result<()> {
+        let flavor = self.paths.host.flavor;
+        let folder = flavor.dirname(&self.path());
+        let target = flavor.join(&folder, VERSION_BACKUP);
+        if crate::paths::is_file(&target) {
+            return Ok(());
+        }
+        jsonio::make_dirs(&folder)?;
+        let text = jsonio::dumps(&Value::Object(before.clone()), Some(1), false);
+        jsonio::write_text_atomic(&target, &text, jsonio::Newline::Keep)
+    }
+
     /// Keeps the collection as it was before a merge beside the collection file; the path of the copy.
     fn keep_before_merge(&self, before: &Map) -> io::Result<String> {
         let flavor = self.paths.host.flavor;
@@ -1045,9 +1082,9 @@ mod tests {
         let bp = blueprints(&data);
         let keys: Vec<&str> = bp.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["xl-1", "mag (16)", "kaputt"]);
-        // The older find replaces the first one but keeps its position.
-        assert_eq!(field(&bp[0].1, "zeit"), Some(&Value::str("2026-08-01 10:00:00")));
-        // Without its own source, the older entry inherits that of the existing one.
+        // The entry under the new key stays, with the older time and the higher source, at the first position.
+        assert_eq!(bp[0].1, entry("XL-1", "log", "2026-08-01 10:00:00"));
+        // The older time comes over, the source of the existing entry stays.
         assert_eq!(field(&bp[1].1, "quelle"), Some(&Value::str("log")));
         assert_eq!(bp[2].1, Value::Object(Map::new()));
     }
@@ -1067,7 +1104,8 @@ mod tests {
     #[test]
     fn version_compare() {
         assert_eq!(version_below(None), Some(true));
-        assert_eq!(version_below(Some(&Value::int(3))), Some(false));
+        assert_eq!(version_below(Some(&Value::int(4))), Some(false));
+        assert_eq!(version_below(Some(&Value::int(3))), Some(true), "version 3 joins the bracketed class codes");
         assert_eq!(version_below(Some(&Value::int(2))), Some(true));
         assert_eq!(version_below(Some(&Value::Int("-99999999999999999999999999999999999999999".into()))), Some(true));
         assert_eq!(version_below(Some(&Value::Int("99999999999999999999999999999999999999999".into()))), Some(false));
@@ -1175,7 +1213,7 @@ mod tests {
         assert_eq!(keys(&data).into_iter().collect::<Vec<_>>(), ["xl-1"]);
         assert_eq!(*exports.0.borrow(), 1);
         let written = fs::read_to_string(c.path()).unwrap();
-        assert!(written.contains("\"version\": 3"), "{written}");
+        assert!(written.contains(&format!("\"version\": {FILE_VERSION}")), "{written}");
         // Already migrated: no second write.
         c.load();
         assert_eq!(*exports.0.borrow(), 1);
@@ -1183,11 +1221,94 @@ mod tests {
         let plain = data_with(vec![("xl-1", entry("XL-1", "log", "t"))]);
         fs::write(c.path(), jsonio::dumps(&Value::Object(plain), Some(1), false)).unwrap();
         let data = c.load();
-        assert_eq!(get(&data, "version"), Some(&Value::int(3)));
+        assert_eq!(get(&data, "version"), Some(&Value::int(FILE_VERSION)));
         assert_eq!(*exports.0.borrow(), 1);
         // `bauplaene` is not an object: empty.
         fs::write(c.path(), "{\"bauplaene\": []}").unwrap();
         assert_eq!(c.load(), c.empty());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    /// A collection of version 3 from before the GUID fix of the Basetool sync: blueprints found under a bracketed
+    /// class code, and the same blueprints a second time from the Basetool under their catalogue name. The Arbor
+    /// MHV is one blueprint for its two items (`_S0`, `_SV`); Helix I, Helix II and a bracket that is no class code
+    /// are blueprints of their own.
+    const OLD_DOUBLES: &str = r#"{"version": 3, "stand": "2026-11-20 10:00:00", "bauplaene": {
+        "[civ-s3-a] kragen": {"name": "[CIV-S3-A] Kragen", "quelle": "log", "zeit": "2026-09-30 12:00:00"},
+        "kragen": {"name": "Kragen", "quelle": "basetool", "zeit": "2026-10-02 08:00:00", "notiz": "behalten"},
+        "[min-s0-a] arbor mhv mining laser":
+            {"name": "[MIN-S0-A] Arbor MHV Mining Laser", "quelle": "nachlese", "zeit": "2026-10-05 20:00:00"},
+        "arbor mhv mining laser":
+            {"name": "Arbor MHV Mining Laser", "quelle": "basetool", "zeit": "2026-09-01 09:00:00"},
+        "helix ii mining laser": {"name": "Helix II Mining Laser", "quelle": "log", "zeit": "2026-10-01 10:00:00"},
+        "[min-s1-a] helix i mining laser":
+            {"name": "[MIN-S1-A] Helix I Mining Laser", "quelle": "log", "zeit": "2026-10-03 10:00:00"},
+        "[prototype] helm": {"name": "[Prototype] Helm", "quelle": "log", "zeit": "2026-09-01 10:00:00"},
+        "helm": {"name": "Helm", "quelle": "hand", "zeit": "2026-09-02 10:00:00"}}}"#;
+
+    #[test]
+    fn version_four_joins_a_bracketed_class_code_with_the_catalogue_name_and_loses_nothing() {
+        let home = scratch("version-vier");
+        let paths = paths_in(&home);
+        let names = Names(Vec::new());
+        let exports = Counting::default();
+        let c = Collection { paths: &paths, catalog: &NoCatalog, names: &names, exports: &exports, clock: fixed };
+        fs::write(c.path(), OLD_DOUBLES).unwrap();
+        c.write_high_water(8, Value::str(paths.app_folder())).unwrap();
+        let data = c.load();
+        let wanted = ["[prototype] helm", "arbor mhv mining laser", "helix i mining laser", "helix ii mining laser"];
+        let mut wanted: BTreeSet<String> = wanted.iter().map(|k| k.to_string()).collect();
+        wanted.extend(["helm".to_string(), "kragen".to_string()]);
+        assert_eq!(keys(&data), wanted);
+        // The earliest time, the higher source and every field stay; the name is the catalogue's.
+        let kragen = entry_of(&data, "kragen").expect("Kragen");
+        assert_eq!(field(kragen, "name"), Some(&Value::str("Kragen")));
+        assert_eq!(field(kragen, "quelle"), Some(&Value::str("log")));
+        assert_eq!(field(kragen, "zeit"), Some(&Value::str("2026-09-30 12:00:00")));
+        assert_eq!(field(kragen, "notiz"), Some(&Value::str("behalten")));
+        assert_eq!(
+            entry_of(&data, "arbor mhv mining laser"),
+            Some(&entry("Arbor MHV Mining Laser", "nachlese", "2026-09-01 09:00:00"))
+        );
+        assert_eq!(entry_of(&data, "helm"), Some(&entry("Helm", "hand", "2026-09-02 10:00:00")));
+        // Written as version 4, the old state kept beside it, the mark lowered by the two joined.
+        let written = fs::read_to_string(c.path()).unwrap();
+        assert!(written.contains("\"version\": 4") && !written.contains("[civ-s3-a]"), "{written}");
+        let kept = fs::read_to_string(Flavor::native().join(&Flavor::native().dirname(&c.path()), VERSION_BACKUP));
+        assert!(kept.expect("the copy before the migration").contains("[civ-s3-a] kragen"));
+        assert_eq!(c.check_shrinkage(&data), None, "joined entries are no loss");
+        assert!(fs::read_to_string(c.high_water_file()).unwrap().contains("\"bauplaene\": 6"));
+        // A second load changes nothing more.
+        let writes = *exports.0.borrow();
+        assert_eq!(keys(&c.load()), keys(&data));
+        assert_eq!(*exports.0.borrow(), writes);
+        assert_eq!(fs::read_to_string(c.path()).unwrap(), written);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    /// A collection that cannot be written stays as it is, and so does the mark: the next load joins it.
+    #[cfg(windows)]
+    #[test]
+    fn a_collection_that_cannot_be_written_is_joined_by_the_next_load() {
+        let home = scratch("version-vier-schreibschutz");
+        let paths = paths_in(&home);
+        let names = Names(Vec::new());
+        let c = Collection { paths: &paths, catalog: &NoCatalog, names: &names, exports: &NoExports, clock: fixed };
+        fs::write(c.path(), OLD_DOUBLES).unwrap();
+        c.write_high_water(8, Value::Null).unwrap();
+        let read_only = |on: bool| {
+            let mut permissions = fs::metadata(c.path()).unwrap().permissions();
+            permissions.set_readonly(on);
+            fs::set_permissions(c.path(), permissions).unwrap();
+        };
+        read_only(true);
+        let data = c.load();
+        assert_eq!(count(&data), 8, "nothing joined in memory either");
+        assert_eq!(fs::read_to_string(c.path()).unwrap(), OLD_DOUBLES);
+        assert!(fs::read_to_string(c.high_water_file()).unwrap().contains("\"bauplaene\": 8"));
+        read_only(false);
+        assert_eq!(count(&c.load()), 6);
+        assert!(fs::read_to_string(c.high_water_file()).unwrap().contains("\"bauplaene\": 6"), "lowered once");
         let _ = fs::remove_dir_all(&home);
     }
 
@@ -1310,7 +1431,7 @@ mod tests {
         writer.join().unwrap();
         assert!(keys(&data).contains("zz-9"), "the entry written while it waited is lost: {:?}", keys(&data));
         let written = fs::read_to_string(&path).unwrap();
-        assert!(written.contains("zz-9") && written.contains("\"version\": 3"), "{written}");
+        assert!(written.contains("zz-9") && written.contains(&format!("\"version\": {FILE_VERSION}")), "{written}");
         let _ = fs::remove_dir_all(&home);
     }
 

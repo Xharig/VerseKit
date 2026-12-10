@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
+use versekit_core::account_stock::AccountStock;
 use versekit_core::armistice;
 use versekit_core::catalog_cache::{self, CatalogCache};
 use versekit_core::catalog_watch::{Item, Watch};
@@ -42,7 +43,7 @@ use versekit_core::graphics_apply;
 use versekit_core::jsonio::{self, Map};
 use versekit_core::language::{self, Arg, Phrase};
 use versekit_core::live_contracts::{Check, Line, Live, Out, Section, SectionScan, StartLog, hidden_load};
-use versekit_core::logscan::Extra;
+use versekit_core::logscan::{Extra, Find, Identity};
 use versekit_core::logsource::{ContractScan, Gap, LogSource, LogTail, ReadState};
 use versekit_core::mission_log::{ContractBlueprints, ini_files};
 use versekit_core::mission_scan::MissionScan;
@@ -218,6 +219,8 @@ struct Run<'p> {
     wake: Box<dyn Fn() + Send>,
     /// A sentence went into the status line this round: it stands until the next one, the count waits.
     said: bool,
+    /// The account the running log belongs to when it is not the own one: the count follows its list.
+    live: Option<Identity>,
 }
 
 impl Run<'_> {
@@ -315,9 +318,52 @@ impl Run<'_> {
 
     fn status(&self, log_found: bool) -> Message {
         let key = if log_found { "ov_status" } else { "ov_status_ohne_log" };
-        Phrase::new(key).with("0", collection::count(&self.data)).with("1", clock()).into()
+        let count = match &self.live {
+            Some(identity) => AccountStock::load(self.paths).find(identity).map_or(0, |a| a.count()),
+            None => collection::count(&self.data),
+        };
+        Phrase::new(key).with("0", count).with("1", clock()).into()
+    }
+
+    /// Takes the finds of other accounts into their lists (`bestand-konten.json`), never into the collection. With
+    /// `rows` (read while the game runs) each blueprint new to its account shows as a row with sound and opening.
+    /// How many came in.
+    fn take_foreign(&mut self, finds: &[(Identity, Vec<Find>)], source: &str, rows: bool) -> usize {
+        if finds.iter().all(|(_, names)| names.is_empty()) {
+            return 0;
+        }
+        // The window may tick a blueprint of another account: read, change and write as one step.
+        let _lock = versekit_core::jsonio::lock_saves();
+        let mut stock = AccountStock::load(self.paths);
+        let mut added = Vec::new();
+        for (identity, names) in finds {
+            for (name, extra) in names {
+                if stock.add(&self.collection, identity, name, source, None) {
+                    added.push((name.clone(), extra.clone()));
+                }
+            }
+        }
+        if added.is_empty() {
+            return 0;
+        }
+        if let Err(e) = stock.save(self.paths) {
+            errors::record("watcher.konten_bestand", &e);
+            self.tell(News::Row(Row::Hint { text: Phrase::new("ov_bestand_fehler").into(), contract: None }));
+            return 0;
+        }
+        if rows {
+            for (name, extra) in &added {
+                let row = self.found_row(name, extra.as_ref(), false);
+                self.tell(News::Row(row));
+            }
+            self.tell(News::Found);
+        }
+        added.len()
     }
 }
+
+/// The setting that says the lists of the other accounts were built from all kept logs once.
+const ACCOUNT_LISTS_BUILT: &str = "konten_bestand_gelesen";
 
 /// The running contracts of the thread: what is open, the catalog behind
 /// their lines and the place the log reader leaves each section in.
@@ -381,7 +427,7 @@ impl Contracts {
         }
         self.start_next = Some(now + START_RETRY_EVERY);
         if let Some(log) = self.reset(run) {
-            shards.whole(run, log.lines());
+            shards.whole(run, log.lines(), log.ship(), Helmets::of(&log));
             if let Some(handle) = log.handle() {
                 run.tell(News::OwnHandle(handle));
             }
@@ -480,6 +526,21 @@ struct Helmets {
 }
 
 impl Helmets {
+    /// The state and the player as the whole running log gives them. Without a login in the log the player stays.
+    fn of(log: &StartLog) -> Helmets {
+        Helmets { helmet: log.helmet().clone(), own: log.handle() }
+    }
+
+    /// Takes over the state of the whole running log. Tells the window when the state changed.
+    fn replace(&mut self, run: &Run, whole: Helmets) {
+        let before = self.helmet.worn();
+        self.helmet = whole.helmet;
+        self.own = whole.own.or_else(|| self.own.take());
+        if self.helmet.worn() != before {
+            run.tell(News::Helmet(self.helmet.worn()));
+        }
+    }
+
     /// Takes `text`; `fresh` begins a new log (nothing of the old one holds). Tells the window when the state changed.
     fn take(&mut self, run: &Run, text: &str, fresh: bool) {
         if let Some(handle) = versekit_core::logscan::account_from_text(text) {
@@ -500,14 +561,15 @@ impl Helmets {
 const RECOVER_EVERY: Duration = Duration::from_secs(30);
 
 impl Shards {
-    /// The whole running log: the joins of its session.
-    fn whole(&mut self, run: &Run, log: &str) {
+    /// The whole running log: the joins of its session, and the last ship and the helmet as read from all of its lines
+    /// (`log` holds only those kept for the contracts).
+    fn whole(&mut self, run: &Run, log: &str, ship: Option<&str>, helmets: Helmets) {
         self.0.clear();
         self.0.take(log);
         run.tell(News::Shard(self.0.clone()));
-        self.2 = flugbuch::last_ship_in(log);
+        self.2 = ship.map(str::to_string);
         self.tell_ship(run);
-        self.3.take(run, log, true);
+        self.3.replace(run, helmets);
     }
 
     /// Tells the window the readable name of the last ship, or that there is none.
@@ -938,6 +1000,10 @@ pub fn keep_signatures(paths: Paths, guard: writeguard::State) {
         versekit_gamedata::place_names::keep(&paths);
         versekit_gamedata::commodity_names::keep(&paths);
         versekit_gamedata::places::keep(&paths);
+        versekit_gamedata::control_profile::keep_deck_keys(&paths);
+        // The bindings of the actions a patch moves are kept from the files of the installed channels, before the
+        // patch drops them.
+        versekit_gamedata::control_profile::carry_sources(&paths);
     });
     if let Err(error) = started {
         errors::record("signatures.thread", &error);
@@ -985,7 +1051,7 @@ pub(crate) fn keep_stock_once(
 pub fn keep_stock(paths: Paths, guard: writeguard::State, news: Sender<News>, wake: impl Fn() + Send + 'static) {
     let started = std::thread::Builder::new().name("lagerlisten".into()).spawn_with_language(move || {
         writeguard::adopt(&guard);
-        let user_agent = versekit_core::basetool::config::user_agent(env!("CARGO_PKG_VERSION"));
+        let user_agent = versekit_core::basetool::config::user_agent(versekit_core::edition::VERSION);
         let fetch = versekit_core::stock_fetch::live_fetcher(&user_agent);
         loop {
             let refused = keep_stock_once(&paths, std::time::SystemTime::now(), &fetch);
@@ -1179,6 +1245,7 @@ fn run(
         news,
         wake,
         said: false,
+        live: None,
     };
 
     run.stamp = run.file_stamp();
@@ -1210,8 +1277,14 @@ fn run(
 
     // Read back what came while nothing ran: quietly, the number in the status.
     let mut state = ReadState::open(paths);
-    let (finds, report) = source.read_backlog(&mut state, &run.pattern, true, true);
+    // Once: all kept logs, the known ones too, so the other accounts get their lists from what was read before.
+    let built = paths.setting_bool(ACCOUNT_LISTS_BUILT, false);
+    let (finds, report) = source.read_backlog(&mut state, &run.pattern, built, true);
     let added = run.take_caught_up(&finds);
+    run.take_foreign(&report.foreign_finds, "nachlese", false);
+    if !built {
+        paths.set_setting(ACCOUNT_LISTS_BUILT, versekit_core::jsonio::Value::Bool(true));
+    }
     if !added.is_empty() {
         run.tell(News::Status(Phrase::new("nachgelesen").with("0", added.len()).with("1", report.files).into()));
     }
@@ -1232,11 +1305,12 @@ fn run(
     }
     let mut shards = Shards::default();
     if let Some(log) = contracts.at_start(&run) {
-        shards.whole(&run, log.lines());
+        shards.whole(&run, log.lines(), log.ship(), Helmets::of(&log));
         if let Some(handle) = log.handle() {
             run.tell(News::OwnHandle(handle));
         }
     }
+    run.live = tail.is_foreign().then(|| tail.identity());
     run.tell(News::Status(run.status(tail.path.is_some())));
     let denied = writeguard::take_denied();
     let mut zones = Zones::new(paths);
@@ -1305,6 +1379,12 @@ fn run(
                 run.save();
             }
         }
+        // A find of another account goes to its list, shows and counts there.
+        let foreign = std::mem::take(&mut tail.foreign);
+        if !foreign.is_empty() {
+            run.take_foreign(&[(tail.identity(), foreign)], "log", true);
+        }
+        run.live = tail.is_foreign().then(|| tail.identity());
         // A block was read and the log goes on: the next look comes at once, not after the interval.
         if tail.behind {
             next = Instant::now();
@@ -1409,6 +1489,7 @@ fn rescan(run: &mut Run, source: &LogSource, contracts: &mut Contracts, shards: 
         }
     };
     let added = run.take_caught_up(&finds);
+    run.take_foreign(&report.foreign_finds, "nachlese", false);
     // ⚠ The mission log belongs to it: a kept contract is never read again otherwise, so a better reading would
     // reach only the contracts to come. A failure here leaves the blueprints, which are saved already.
     let judged = MissionScan::new(source).reassess(run.paths.game_folder().as_deref(), None);
@@ -1433,7 +1514,7 @@ fn rescan(run: &mut Run, source: &LogSource, contracts: &mut Contracts, shards: 
     result.save(run.paths);
     // And the state of the contracts with it: dropped, then read again from the log; the shard from the same text.
     if let Some(log) = contracts.reset(run) {
-        shards.whole(run, log.lines());
+        shards.whole(run, log.lines(), log.ship(), Helmets::of(&log));
     }
 }
 
@@ -1637,6 +1718,7 @@ mod tests {
             news,
             wake: Box::new(|| {}),
             said: false,
+            live: None,
         };
         run.stamp = run.file_stamp();
         assert!(run.collection.add(&mut run.data, "Alpha Rifle", "log", None));
@@ -1683,6 +1765,7 @@ mod tests {
             news,
             wake: Box::new(|| {}),
             said: false,
+            live: None,
         };
         run.stamp = run.file_stamp();
         // The thread reads the logs (seconds); meanwhile the window ticks a blueprint off.
@@ -1697,6 +1780,61 @@ mod tests {
         for name in ["Beta Helmet", "Gamma Pistol"] {
             assert!(names_now.iter().any(|n| n == name), "{name} is missing: {names_now:?}");
         }
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// A find of another account in the running log: it shows and sounds, counts in that account's list while that
+    /// account plays, and never goes into the collection of the own one.
+    #[test]
+    fn a_find_of_the_second_account_shows_counts_there_and_stays_out_of_the_collection() {
+        let (home, paths) = home("zweitkonto");
+        let names = BackRoute { paths: &paths, archive: &NoArchive };
+        let collection = Collection {
+            paths: &paths,
+            catalog: &collection::NoCatalog,
+            names: &names,
+            exports: &collection::NoExports,
+            clock: collection::now_text,
+        };
+        let (news, told) = std::sync::mpsc::channel();
+        let data = collection.load();
+        let mut run = Run {
+            paths: &paths,
+            collection,
+            data,
+            stamp: None,
+            seen: HashSet::new(),
+            meta: HashMap::new(),
+            pattern: regex::Regex::new("x").expect("pattern"),
+            news,
+            wake: Box::new(|| {}),
+            said: false,
+            live: None,
+        };
+        let second = Identity { handle: Some("Zweitkonto".into()), id: Some("4711".into()) };
+        let finds = vec![("Gamma Pistol".to_string(), None), ("Beta Helmet".to_string(), None)];
+        assert_eq!(run.take_foreign(&[(second.clone(), finds.clone())], "log", true), 2);
+        let rows: Vec<String> = told
+            .try_iter()
+            .filter_map(|n| match n {
+                News::Row(Row::Found { name, .. }) => Some(name),
+                News::Found => Some("<auf>".into()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows, ["Gamma Pistol", "Beta Helmet", "<auf>"]);
+        assert_eq!(run.take_foreign(&[(second.clone(), finds)], "log", true), 0, "known: no second row");
+        assert!(told.try_iter().next().is_none());
+        // The count follows the account that plays.
+        let count = |run: &Run| match run.status(true) {
+            Message::Phrase(p) => p.args.iter().find(|(k, _)| k == "0").map(|(_, v)| format!("{v:?}")),
+            _ => None,
+        };
+        let own = count(&run);
+        run.live = Some(second);
+        assert_ne!(count(&run), own);
+        assert!(count(&run).is_some_and(|c| c.contains('2')), "{:?}", count(&run));
+        assert_eq!(collection::count(&run.collection.load()), 0, "the collection of the own account stays empty");
         let _ = std::fs::remove_dir_all(home);
     }
 
@@ -1965,6 +2103,7 @@ mod tests {
             news,
             wake: Box::new(|| {}),
             said: false,
+            live: None,
         };
         let mut periodic = Periodic::new(Duration::from_secs(60));
         let changes =
@@ -2027,6 +2166,7 @@ mod tests {
             news,
             wake: Box::new(|| {}),
             said: false,
+            live: None,
         };
         let mut periodic = Periodic::new(Duration::from_secs(3600));
         periodic.refinery_next = Instant::now();
@@ -2072,6 +2212,7 @@ mod tests {
             news,
             wake: Box::new(|| {}),
             said: false,
+            live: None,
         };
         let file = paths.app_file(catalog_cache::CACHE_FILE);
         let write_catalog = |version: &str, names: &[&str]| {
@@ -2282,6 +2423,7 @@ mod tests {
             news,
             wake: Box::new(|| {}),
             said: false,
+            live: None,
         };
         let mut tail = LogTail::new(&source, ReadState::open(&paths), pattern);
         let mut contracts = Contracts::new(&paths, &mut tail);
@@ -2373,6 +2515,7 @@ mod tests {
             news,
             wake: Box::new(|| {}),
             said: false,
+            live: None,
         };
         let mut tail = LogTail::new(&source, ReadState::open(&paths), pattern);
         let mut contracts = Contracts::new(&paths, &mut tail);
@@ -2439,6 +2582,7 @@ mod tests {
             news,
             wake: Box::new(|| {}),
             said: false,
+            live: None,
         };
         let mut tail = LogTail::new(&source, ReadState::open(&paths), pattern);
         let mut contracts = Contracts::new(&paths, &mut tail);
@@ -2455,7 +2599,7 @@ mod tests {
         };
         let mut shards = Shards::default();
         let log = contracts.at_start(&run).expect("the running log");
-        shards.whole(&run, log.lines());
+        shards.whole(&run, log.lines(), log.ship(), Helmets::of(&log));
         assert_eq!(said(&told), [vec![first.to_string()]]);
         // The same join once more and a new one: the line follows, each join once.
         let second = "pub_euw1b_33334444_2";
@@ -2503,7 +2647,7 @@ mod tests {
         assert!(ships(&told).is_empty(), "the same ship is not told again");
         shards.section(&run, "nothing\n", true);
         assert_eq!(ships(&told), [None], "a new log: no ship yet");
-        shards.whole(&run, seat);
+        shards.whole(&run, seat, flugbuch::last_ship_in(seat).as_deref(), Helmets::default());
         shards.ended(&run);
         assert_eq!(ships(&told), [Some("AEGS Sabre".to_string()), None]);
         // The helmet: told when it changes, from the same sections; a new log and the end make it unknown.
@@ -2531,7 +2675,9 @@ mod tests {
         assert_eq!(helmets(&told), [Worn::On, off], "each change once");
         shards.section(&run, "nothing\n", true);
         assert_eq!(helmets(&told), [Worn::Unknown], "a new log");
-        shards.whole(&run, &helmet("Armor_Helmet"));
+        let mut worn = Helmets::default();
+        worn.helmet.take(&helmet("Armor_Helmet"), None, 0);
+        shards.whole(&run, "", None, worn);
         shards.ended(&run);
         assert_eq!(helmets(&told), [Worn::On, Worn::Unknown], "the whole log, then the end of the game");
         let _ = std::fs::remove_dir_all(home);
@@ -2564,8 +2710,72 @@ mod tests {
                 news,
                 wake: Box::new(|| {}),
                 said: false,
+                live: None,
             };
         };
+    }
+
+    /// The overlay started after the helmet was put on: the line stands in the running log only. Taken to the hook
+    /// at the belt later, the helmet is off.
+    #[test]
+    fn a_helmet_put_on_before_the_overlay_started_is_off_after_it_goes_to_the_hook() {
+        use versekit_core::helmet::Worn;
+        let (dir, paths) = home("helm-start");
+        let sc = format!("{dir}/StarCitizen/LIVE");
+        std::fs::create_dir_all(&sc).expect("game folder");
+        let line = |at: &str, item: &str, number: &str, port: &str| {
+            format!(
+                "<2026-12-09T{at}Z> [Notice] <AttachmentReceived> Player[Testpilot] Attachment[{item}_{number}, {item}, \
+                 {number}] Status[persistent] Port[{port}] Elapsed[98.318184] [Team_CoreGameplayFeatures][Inventory]\n"
+            )
+        };
+        let (helmet, number) = ("rrs_specialist_heavy_helmet_03_01_01", "100000000002");
+        let before = format!(
+            "<2026-12-09T22:35:44.190Z> [Notice] <Legacy login response> [CIG-net] User Login Success - \
+             Handle[Testpilot] - Time[1] [Team_GameServices][Login]\n{}{}",
+            line("22:36:56.071", "body_01_noMagicPocket", "100000000001", "Body_ItemPort"),
+            line("22:36:56.072", helmet, number, "Armor_Helmet"),
+        );
+        std::fs::write(format!("{sc}/Game.log"), &before).expect("log");
+        shard_run!(paths, run, told, source);
+        let log = StartLog::read(&format!("{sc}/Game.log")).expect("the running log");
+        let mut shards = Shards::default();
+        shards.whole(&run, log.lines(), log.ship(), Helmets::of(&log));
+        shards.section(&run, &line("23:20:44.528", helmet, number, "helmethook_attach"), false);
+        let helmets: Vec<Worn> = told
+            .try_iter()
+            .filter_map(|news| match news {
+                News::Helmet(worn) => Some(worn),
+                _ => None,
+            })
+            .collect();
+        let since = versekit_core::logtime::seconds("2026-12-09T23:20:44").expect("stamp");
+        assert_eq!(helmets, [Worn::On, Worn::Off { since }]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The overlay started in the middle of the session: the seat line stands in the running log only.
+    #[test]
+    fn the_ship_taken_before_the_overlay_started_is_told_at_its_start() {
+        let (dir, paths) = home("schiff-start");
+        let sc = format!("{dir}/StarCitizen/LIVE");
+        std::fs::create_dir_all(&sc).expect("game folder");
+        let seat = "<2026-12-09T22:40:00.000Z> <Vehicle Control Flow> CreateDriver: Local client node [5] granted \
+                    control token for 'AEGS_Sabre_100000000003' [9]\n";
+        std::fs::write(format!("{sc}/Game.log"), format!("{seat}nothing\n")).expect("log");
+        shard_run!(paths, run, told, source);
+        let log = StartLog::read(&format!("{sc}/Game.log")).expect("the running log");
+        let mut shards = Shards::default();
+        shards.whole(&run, log.lines(), log.ship(), Helmets::of(&log));
+        let ships: Vec<Option<String>> = told
+            .try_iter()
+            .filter_map(|news| match news {
+                News::Ship(ship) => Some(ship),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ships, [Some("AEGS Sabre".to_string())]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn join_line(time: &str, id: &str) -> String {
@@ -2750,6 +2960,7 @@ mod tests {
             news,
             wake: Box::new(|| {}),
             said: false,
+            live: None,
         };
         let mut tail = LogTail::new(&source, ReadState::open(&paths), pattern);
         let mut contracts = Contracts::new(&paths, &mut tail);
@@ -2815,6 +3026,7 @@ mod tests {
             news,
             wake: Box::new(|| {}),
             said: false,
+            live: None,
         };
         let mut tail = LogTail::new(&source, ReadState::open(&paths), pattern);
         let mut contracts = Contracts::new(&paths, &mut tail);

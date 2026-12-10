@@ -373,6 +373,59 @@ fn the_graphics_page_holds_long_texts_at_every_size_scheme_and_language() {
     assert!(findings.is_empty(), "{} findings: {:#?}", findings.len(), &findings[..findings.len().min(12)]);
 }
 
+/// The tab "Tastaturkarte" of the page Steuerung on real data: its pin pins the tab by a key of its own, it draws in
+/// the smallest window in both languages without sticking out, and that key opens the page at the tab.
+#[test]
+fn the_keyboard_map_is_a_tab_of_the_controls_with_a_pin_of_its_own() {
+    let _language = crate::language_lock();
+    language::set_thread_language(language::Choice::De);
+    let dir = folder("tastaturkarte");
+    let game = dir.join("LIVE");
+    let profile = game.join("USER").join("Client").join("0").join("Profiles").join("default");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::write(
+        profile.join("actionmaps.xml"),
+        concat!(
+            "<ActionMaps><ActionProfiles><actionmap name=\"spaceship_quantum\">",
+            "<action name=\"v_toggle_quantum_mode\"><rebind input=\"kb1_b\"/></action>",
+            "</actionmap></ActionProfiles></ActionMaps>"
+        ),
+    )
+    .unwrap();
+    let game = game.to_string_lossy().into_owned();
+    let vars = [(versekit_core::paths::ENV_INSTALL_DIR, game.as_str())];
+    let (mut page, page_dir) = real_page("tastaturkarte", "", &vars);
+    page.joysticks = crate::joysticks_page::JoystickState::with_source(Vec::new);
+    page.go_to("hf_joysticks");
+    assert_eq!(page.pin_key(), "hf_joysticks", "the first tab pins the page");
+    page.joysticks.tab = crate::joysticks_page::Tab::KeyMap;
+    assert_eq!(page.pin_key(), "hf_tastaturkarte", "the pin pins the tab");
+    let (width, height) = font_size::min_window(font_size::POINTS_RANGE.0);
+    let needed = [language::t("s_tk_waehle")];
+    if !wait_until_drawn(&mut page, width, 2000.0, &needed) {
+        let texts = draw(&mut page, width, 2000.0).1;
+        panic!("the map never came: {texts:?}");
+    }
+    for choice in [language::Choice::De, language::Choice::En] {
+        language::set_thread_language(choice);
+        let (overflow, texts) = draw(&mut page, width, height.max(2000.0));
+        assert!(overflow <= 0.5, "{choice:?}: {overflow:.0} too wide");
+        for key in ["s_tk_lead", "s_tk_fliegen", "s_tk_ebene_alt", "s_tk_waehle"] {
+            assert!(shows(&texts, &language::t(key)), "{choice:?}: {key} is not drawn: {texts:?}");
+        }
+    }
+    language::set_thread_language(language::Choice::De);
+    page.joysticks.tab = crate::joysticks_page::Tab::Bindings;
+    page.go_to("hf_tastaturkarte");
+    page.follow_removed_page(0.0);
+    assert_eq!(page.page_key(), "hf_joysticks");
+    assert_eq!(page.joysticks.tab, crate::joysticks_page::Tab::KeyMap, "the key opens the tab");
+    assert_eq!(versekit_core::navigation::moved("hf_tastaturkarte"), "hf_joysticks");
+    assert_eq!(versekit_core::overview::page_key("tastaturkarte"), Some("hf_tastaturkarte"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&page_dir);
+}
+
 /// The page Steuerung with sticks whose names are far longer than any real one, in the log, the binding and the
 /// system, in the two cases with advice (a swap; two missing): at every size, scheme and language, at the
 /// smallest and at a very wide window, nothing sticks out to the right, the long name, the states and the advice
@@ -482,6 +535,100 @@ fn the_controls_page_holds_long_names_at_every_size_scheme_and_language() {
     }
     theme::set_current("original");
     language::set_thread_language(language::Choice::De);
+    assert!(findings.is_empty(), "{} findings: {:#?}", findings.len(), &findings[..findings.len().min(12)]);
+}
+
+/// The page Wikelo with titles, rewards and demands far longer than any real one, in the three tabs: at every size,
+/// scheme and language, at the smallest window of the size and at a very wide one, nothing sticks out to the right,
+/// and the long title, the long reward and the long demand are drawn.
+#[test]
+fn the_wikelo_page_holds_long_titles_at_every_size_scheme_and_language() {
+    if crate::skip_unless_full_run() {
+        return;
+    }
+    use versekit_gamedata::wikelo::{Blueprint, Demand, Offer, Reward, RewardSet, Text, Thing};
+    use versekit_gamedata::wikelo_stock::{Need, Stock};
+    let _language = crate::language_lock();
+    let long = "x".repeat(150);
+    let words = "Sehr langer Titel mit vielen Wörtern ".repeat(5);
+    let text = |en: &str| Text { en: en.to_string(), de: en.to_string() };
+    let thing = |name: &str, path: &str| Thing { class: format!("class_{}", name.len()), name: text(name), path: path.to_string() };
+    let offers: Vec<Offer> = (0..12)
+        .map(|n| Offer {
+            key: format!("lang-{n}"),
+            debug_name: format!("Long_{n}"),
+            handler: "Wikelo".into(),
+            title: if n % 2 == 0 { text(&format!("Titel {long} {n}")) } else { text(&format!("{words}{n}")) },
+            description: text(&words),
+            kind: if n % 3 == 0 { "ship" } else { "swap" }.into(),
+            rewards: vec![RewardSet {
+                weight: None,
+                items: vec![Reward { thing: thing(&format!("{long}-reward"), "entities/spaceships/x"), amount: 2 }],
+            }],
+            blueprints: vec![Blueprint {
+                class: "bp_craft_long".into(),
+                guid: String::new(),
+                pool: String::new(),
+                name: Some(text(&format!("{long}-blueprint"))),
+            }],
+            demands: vec![
+                Demand { thing: thing(&format!("{long}-demand"), "entities/scitem/x"), amount: Some(3), scu: None },
+                Demand { thing: thing(&format!("{words}-ore"), "goods/x"), amount: None, scu: Some((1, 4)) },
+            ],
+            reputation: Some(100),
+            once: n % 2 == 0,
+            ..Offer::default()
+        })
+        .collect();
+    let mut need = Need::default();
+    need.set("lang-0", 2);
+    need.set("lang-1", 1);
+    let mut findings = Vec::new();
+    let (mut page, page_dir) = real_page("wikelo-lang", "", &[]);
+    page.wikelo = crate::wikelo_page::WikeloState::of(offers, Stock::default(), need);
+    page.go_to("hf_wikelo");
+    // (tab, the offer chosen, what must be drawn there)
+    let tabs: [(usize, Option<&str>, &str); 3] =
+        [(0, Some("lang-0"), ""), (1, None, "s_wik_tab_neu"), (2, None, "s_wik_tab_bedarf")];
+    for scheme in theme::schemes() {
+        theme::set_thread_current(scheme.id);
+        for points in crate::test_sizes() {
+            page.size = points;
+            for wide in [false, true] {
+                let (width, _) = font_size::min_window(points);
+                let (width, height) = if wide { (1800.0, 4000.0) } else { (width, 4000.0) };
+                for english in [false, true] {
+                    let choice = if english { language::Choice::En } else { language::Choice::De };
+                    language::set_thread_language(choice);
+                    for (tab, chosen, key) in &tabs {
+                        let drawn = if key.is_empty() { long.clone() } else { language::t(key) };
+                        page.wikelo.open_tab(*tab, *chosen);
+                        let mut shown = (0.0, Vec::new());
+                        for _ in 0..3 {
+                            shown = draw(&mut page, width, height);
+                        }
+                        let (overflow, texts) = shown;
+                        let which = format!("tab {tab} {:?} {} Größe {points} breit {wide} englisch {english}", chosen, scheme.id);
+                        if overflow > 0.5 {
+                            let right: Vec<_> = texts.iter().filter(|(_, at)| at.x > width * 0.4).collect();
+                            findings.push(format!("{which}: {overflow:.0} zu breit, width {width}, right {right:?}"));
+                        }
+                        assert!(shows(&texts, &language::t("s_wik_lead")), "{which}: the lead is not drawn");
+                        assert!(shows(&texts, &drawn.chars().take(40).collect::<String>()), "{which}: {drawn} is not drawn: {texts:?}");
+                        // The title of the offer is unique (the names of reward, demand and blueprint start differently),
+                        // and stands on the detail card and on the need page.
+                        if *tab != 1 {
+                            let title = format!("Titel {long}");
+                            assert!(shows(&texts, &title.chars().take(40).collect::<String>()), "{which}: the title is not drawn: {texts:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    theme::set_current("original");
+    language::set_thread_language(language::Choice::De);
+    let _ = std::fs::remove_dir_all(page_dir);
     assert!(findings.is_empty(), "{} findings: {:#?}", findings.len(), &findings[..findings.len().min(12)]);
 }
 
@@ -1052,50 +1199,6 @@ fn the_switch_of_the_start_with_the_system_is_the_entry_and_says_what_the_entry_
     let texts = look(&mut page, "hf_allgemein");
     assert!(shows(&texts, &language::t("s_nicht_moegl")), "{texts:?}");
     assert!(!page.use_copy_autostart(std::path::Path::new("/opt/v"), None), "the user's own data are no copy");
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-/// ⚠⚠ The test build shows the start with the system of the installed program and changes nothing: the row says
-/// the state and why, no switch; a click that came through anyway leaves the entry as it was.
-#[test]
-fn the_test_build_shows_the_start_with_the_system_and_leaves_it_alone() {
-    use versekit_core::autostart::{self, Memory, NAME};
-    let _language = crate::language_lock();
-    language::set_thread_language(language::Choice::De);
-    let (mut page, dir) = real_page("autostart-testbau", "{}\n", &[]);
-    let installed = "\"C:\\Programs\\VerseKit\\versekit.exe\" \"--systemstart\"";
-    let shared = std::rc::Rc::new(Memory::with(NAME, installed));
-    struct Seen(std::rc::Rc<Memory>);
-    impl autostart::Store for Seen {
-        fn possible(&self) -> bool {
-            true
-        }
-        fn get(&self, name: &str) -> Option<String> {
-            autostart::Store::get(self.0.as_ref(), name)
-        }
-        fn put(&self, name: &str, command: &str) -> Result<(), String> {
-            autostart::Store::put(self.0.as_ref(), name, command)
-        }
-        fn remove(&self, name: &str) -> Result<(), String> {
-            autostart::Store::remove(self.0.as_ref(), name)
-        }
-    }
-    let test = "\"C:\\Users\\x\\VerseKit-Testfassung\\release\\versekit.exe\"".to_string();
-    page.use_autostart(autostart::for_build(true, Box::new(Seen(std::rc::Rc::clone(&shared)))), test);
-    assert!(page.autostart_on, "it shows the entry of the installed program");
-    let texts = look(&mut page, "hf_allgemein");
-    let said = language::tf("s_autostart_nur_anzeige", &[("0", language::Arg::from(language::t("e_an").as_str()))]);
-    assert!(shows(&texts, &said), "the state and the reason instead of a switch: {texts:?}");
-    for wanted in [false, true] {
-        page.change_autostart(wanted);
-    }
-    let entry = autostart::Store::get(shared.as_ref(), NAME);
-    assert_eq!(entry.as_deref(), Some(installed), "the entry stays: {:?}", shared.entries());
-    assert!(page.autostart_on);
-    // The build players get: the switch, no such line.
-    page.use_autostart(autostart::for_build(false, Box::new(Memory::with(NAME, installed))), String::new());
-    let texts = look(&mut page, "hf_allgemein");
-    assert!(!shows(&texts, &said), "{texts:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

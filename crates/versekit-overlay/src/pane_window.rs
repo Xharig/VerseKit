@@ -17,7 +17,8 @@
 
 //! A tab of the overlay pulled out into a window of its own: a further viewport of the same egui context, like the
 //! info bar. It never takes the keyboard (the guard of the overlay is hooked into it once it is found), stays on top,
-//! moves by its head, resizes by its grip and goes back into the tabs by its button or when dropped onto the overlay.
+//! has no head, moves by its ground, resizes by its grip and goes back into the tabs by its button (shown under the
+//! pointer) or when dropped onto the overlay.
 
 use std::time::{Duration, Instant};
 

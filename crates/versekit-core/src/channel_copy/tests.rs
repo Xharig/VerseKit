@@ -164,3 +164,32 @@ fn a_part_the_source_does_not_have_is_named_and_the_same_folder_and_no_choice_ar
     assert!(read(&format!("{}/user.cfg", w.ptu)).contains("sys_maxfps = 90"));
     assert!(!Path::new(&format!("{}/USER", w.ptu)).exists());
 }
+
+/// The doors bound in 4.x, in the group 5.0 no longer reads them from.
+const DOORS: &str = "<ActionMaps>\n <ActionProfiles profileName=\"default\">\n  <actionmap name=\"spaceship_general\">\n   <action name=\"v_toggle_all_doors\">\n    <rebind input=\"kb1_lalt+o\"/>\n   </action>\n  </actionmap>\n </ActionProfiles>\n</ActionMaps>\n";
+
+/// The factory setting of 5.0: the doors in the seat group.
+fn profile_5_0() -> controls::Profile {
+    controls::Profile::from_xml(
+        "<ActionMaps><actionmap name=\"spaceship_general\"><action name=\"v_eject\" UILabel=\"@e\"/></actionmap>\
+         <actionmap name=\"seat_general\"><action name=\"v_toggle_all_doors\" UILabel=\"@d\"/></actionmap></ActionMaps>",
+    )
+    .expect("profile")
+}
+
+#[test]
+fn copied_controls_move_the_doors_to_the_group_of_the_target() {
+    let w = world("tueren", 7200);
+    put(&format!("{}/USER/Client/0/Profiles/default/actionmaps.xml", w.live), DOORS);
+    let report = copy_into(&w.paths, &w.live, &w.ptu, &[Part::Controls], Some(&profile_5_0())).expect("copied");
+    assert_eq!(report.written(), 1, "{report:?}");
+    let target = read(&format!("{}/USER/Client/0/Profiles/default/actionmaps.xml", w.ptu));
+    assert!(target.contains("seat_general") && target.contains("kb1_lalt+o"), "{target}");
+    assert!(!target.contains("spaceship_general"), "{target}");
+    // The source keeps its lines; without a profile of the target the file goes over as it is.
+    assert_eq!(read(&format!("{}/USER/Client/0/Profiles/default/actionmaps.xml", w.live)), DOORS);
+    let plain = world("tueren-ohne", 7200);
+    put(&format!("{}/USER/Client/0/Profiles/default/actionmaps.xml", plain.live), DOORS);
+    copy(&plain.paths, &plain.live, &plain.ptu, &[Part::Controls]).expect("copied");
+    assert_eq!(read(&format!("{}/USER/Client/0/Profiles/default/actionmaps.xml", plain.ptu)), DOORS);
+}

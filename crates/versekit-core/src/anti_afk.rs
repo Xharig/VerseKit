@@ -1228,6 +1228,19 @@ pub fn self_elevated() -> Option<bool> {
     }
 }
 
+/// Does a process of the game run with administrator rights, whichever window is in front? `None` where that cannot
+/// be told (no game process, one that cannot be asked, no Windows).
+pub fn game_process_elevated() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        windows_system::game_process_elevated()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 #[cfg(not(windows))]
 impl Platform for System {
     fn supported(&self) -> bool {
@@ -1432,6 +1445,49 @@ mod windows_system {
     pub(super) fn self_elevated() -> Option<bool> {
         // SAFETY: the pseudo handle of this process needs no closing.
         elevated(unsafe { GetCurrentProcess() })
+    }
+
+    /// Does a process of the game's program run with administrator rights, in the foreground or not? `None` where
+    /// the process list cannot be read or no process of the game can be asked; `Some(false)` where every one that
+    /// can be asked runs without.
+    pub(super) fn game_process_elevated() -> Option<bool> {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+        };
+        // SAFETY: a snapshot handle that is closed below.
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snapshot == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        // SAFETY: an all-zero entry is a valid empty one; its size is set as the call wants.
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut found: Option<bool> = None;
+        // SAFETY: `entry` carries its size; the snapshot is valid until closed.
+        let mut more = unsafe { Process32FirstW(snapshot, &raw mut entry) } != 0;
+        while more {
+            let end = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+            if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case(GAME_EXE) {
+                // SAFETY: asks for a handle with the least rights; closed below.
+                let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID) };
+                if !handle.is_null() {
+                    let this = elevated(handle);
+                    // SAFETY: the handle was opened above.
+                    unsafe { CloseHandle(handle) };
+                    found = match (found, this) {
+                        (Some(true), _) | (_, Some(true)) => Some(true),
+                        (_, Some(false)) | (Some(false), None) => Some(false),
+                        (None, None) => None,
+                    };
+                }
+            }
+            // SAFETY: as above.
+            more = unsafe { Process32NextW(snapshot, &raw mut entry) } != 0;
+        }
+        // SAFETY: the handle from above, closed once.
+        unsafe { CloseHandle(snapshot) };
+        found
     }
 
     fn send(events: &[KeyEvent]) -> Result<(), SendError> {

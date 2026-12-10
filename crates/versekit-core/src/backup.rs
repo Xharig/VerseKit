@@ -65,15 +65,20 @@ pub const LAST_SETTING: &str = "letzte_sicherung";
 ///
 /// ⚠ In doubt something does NOT belong here. A backup too large costs seconds, one too small costs the
 /// inventory.
-pub const RELOADABLE: [&str; 21] = [
+pub const RELOADABLE: [&str; 24] = [
     // v5: the two caches built from the `Data.p4k` (the catalog of the blueprint list and the values of the crafting
     // page). They are rebuilt from the game at the next start, are megabytes large and belong to the game folder of
     // the old computer, so they do not go into a backup, and an older backup that holds them does not bring them back.
     "Intern/katalog-spieldaten.json",
     "Intern/werte-spieldaten.json",
+    // The offers of the trader Wikelo, read from the game data with the catalog.
+    "Intern/wikelo-spieldaten.json",
     // The reward and the buy-in per contract title, made of the language files and the catalog; stamped with them
     // and made again where they differ.
     "Intern/auftrag-belohnungen.json",
+    // What the self-test of the last build of this computer found.
+    "Intern/selbsttest.json",
+    "Intern/selbsttest-dateien.json",
     // v5: what the overlay tells the main window about anti-AFK. A state of the running program, never a
     // setting: a backup that took it along would bring a "on" back to a program that has it off.
     "Intern/anti-afk.json",
@@ -643,6 +648,13 @@ fn write_marked_within(
             };
             let is_settings = SETTINGS_NAMES.contains(&name.rsplit('/').next().unwrap_or(name).to_lowercase().as_str());
             let content = if is_settings { without_beta_code(content) } else { content };
+            // The passphrase of the telemetry stays on this computer; the game makes its own.
+            let game_file = name.starts_with(CONTROLS).then(|| name.rsplit('/').next().unwrap_or(name).to_lowercase());
+            let content = match game_file.as_deref() {
+                Some(GAME_SETTINGS_NAME) => crate::telemetry::passphrase::without_in(content),
+                Some(crate::usercfg::FILE) => crate::telemetry::passphrase::without_in_cfg(content),
+                _ => content,
+            };
             archive.add(name, &content).map_err(|e| Refusal::failed(e.to_string()))?;
             count += 1;
         }
@@ -2679,5 +2691,47 @@ mod tests {
         fs::write(&file, b"{kaputt").unwrap();
         assert!(!running(&paths, now));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_backup_leaves_out_the_passphrase_of_the_telemetry_and_the_game_file_keeps_it() {
+        let root = std::env::temp_dir().join(format!("versekit-sicherung-kennwort-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let host = crate::paths::Host::current().contained(&root.to_string_lossy());
+        let paths = Paths::new(host);
+        let data = Path::new(&paths.app_folder()).join("Bestand");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("bauplaene.json"), "{}").unwrap();
+        let profile = root.join("attributes.xml");
+        let text = "<Attributes>\n <Attr name=\"GameTelemetryPassphrase\" value=\"open-sesame\"/>\n <Attr name=\"FOV\" value=\"90\"/>\n</Attributes>\n";
+        fs::write(&profile, text).unwrap();
+        let full = profile.to_string_lossy().into_owned();
+        let cfg = root.join("user.cfg");
+        fs::write(&cfg, "server.game.telemetry.passphrase = open-sesame\r\nFOV = 1\r\n").unwrap();
+        let mut bindings: Vec<Binding> = ["Steuerung/attributes.xml", "Steuerung/Kanaele/PTU/attributes.xml"]
+            .map(|name| Binding { full: full.clone(), name: name.to_string() })
+            .into();
+        bindings.push(Binding { full: cfg.to_string_lossy().into_owned(), name: "Steuerung/Kanaele/PTU/user.cfg".into() });
+        let target = root.join("sicherung.zip").to_string_lossy().into_owned();
+        // The one pasted into VerseKit lies in the store of secrets, outside what a backup takes.
+        let pasted = crate::telemetry::passphrase::Passphrase::new("pasted-open-sesame").unwrap();
+        let secrets = crate::basetool::secrets::SystemSecrets::from_host(&paths.host);
+        crate::telemetry::passphrase::save(&paths, &secrets, &pasted).unwrap();
+        write(&paths, &target, "5.10.0", &bindings).unwrap();
+        let archive = fs::read(&target).unwrap();
+        assert!(zip::entries(&archive).unwrap().iter().all(|e| !e.name.contains("telemetry-passphrase")));
+        let mut seen = 0;
+        for entry in zip::entries(&archive).unwrap() {
+            let content = String::from_utf8_lossy(&zip::read(&archive, &entry).unwrap()).into_owned();
+            assert!(!content.contains("sesame"), "{}", entry.name);
+            if entry.name.starts_with(CONTROLS) {
+                assert!(content.contains("FOV"), "{content}");
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 3);
+        assert_eq!(fs::read_to_string(&profile).unwrap(), text);
+        let _ = fs::remove_dir_all(&root);
     }
 }

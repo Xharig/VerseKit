@@ -236,6 +236,115 @@ fn the_sums_count_the_sale_from_the_ship_in_full_and_name_it_and_transfers_are_n
     assert_eq!(overflow, 0.0);
 }
 
+/// The seconds as the game writes them in its log (UTC, no fraction).
+fn utc_stamp(seconds: i64) -> String {
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}", rest / 3600, rest / 60 % 60, rest % 60)
+}
+
+/// The case of 07.12.2026: the same contract handed in three times while the game runs (a mission id of its own
+/// each time, abandoned runs between), the balance rising by the same amount each time. The mission log of the data
+/// folder knows nothing of it: the page brings it up to date from the running log, every hand-in counts, and the
+/// tiles say what the account says.
+#[test]
+fn every_hand_in_of_one_title_counts_in_the_tiles_the_sources_and_the_account_alike() {
+    set_thread_language(Choice::De);
+    let (dir, paths) = world("abgaben");
+    let now = now_seconds();
+    let title = "Recover Vanduul Corpses <EM4>[BP]</EM4>";
+    let notice = |at: i64, phrase: &str, id: &str| {
+        format!(
+            "<{}.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"{phrase}: {title}: \" [1] MissionId: [{id}], ObjectiveId: []\n",
+            utc_stamp(at)
+        )
+    };
+    let end = |at: i64, id: &str, kind: &str| {
+        format!(
+            "<{}.000Z> [Notice] <EndMission> Ending mission for player. MissionId[{id}] Player[Xharig] CompletionType[{kind}] Reason[Mission Ended]\n{}",
+            utc_stamp(at),
+            notice(at, "Auftrag abgeschlossen", id)
+        )
+    };
+    let hand_ins = [now - 3600, now - 2400, now - 1200];
+    let mut text = format!("<{}.000Z> start OnClientSpawned\n", utc_stamp(now - 4000));
+    for (i, at) in hand_ins.iter().enumerate() {
+        let id = format!("m{i}");
+        text += &notice(at - 30, "Auftrag angenommen", &id);
+        text += &end(*at, &id, "Complete");
+        // An abandoned run in between.
+        let gone = format!("a{i}");
+        text += &notice(at + 60, "Auftrag angenommen", &gone);
+        text += &end(at + 61, &gone, "Abandon");
+    }
+    std::fs::write(dir.path().join("LIVE").join("Game.log"), text).unwrap();
+    // The balance of the telemetry before and after each hand-in.
+    let count = finance::Count {
+        time: now - 4000,
+        balance: 1_000_000,
+        logged: None,
+        unseen: None,
+        requested: 0.0,
+        telemetry: true,
+    };
+    assert!(finance::save_counts(&paths, &[count]));
+    let steps: Vec<telemetry::Step> = hand_ins
+        .iter()
+        .enumerate()
+        .map(|(i, at)| {
+            let before = 1_000_000 + 142_000 * i as i64;
+            telemetry::Step { from: *at, to: *at, before, after: before + 142_000 }
+        })
+        .collect();
+    assert!(telemetry::save_steps(&paths, &steps));
+    let mut state = FinanceState::of(&paths);
+    draw(&mut state, 1000.0);
+    state.wait();
+    state.period = Period::Week;
+    let (shown, overflow) = draw(&mut state, 1000.0);
+    assert_eq!(overflow, 0.0);
+    // The log has three hand-ins and no amount of the catalog: the tiles take the three rises of the telemetry.
+    assert!(has(&shown, "3 Aufträge abgeschlossen"), "{shown:?}");
+    assert_eq!(after(&shown, "Einnahmen"), de(426_000.0), "{shown:?}");
+    assert!(has(&shown, "Sonstiges (Telemetrie)"), "{shown:?}");
+    // The account stands at the balance of the telemetry: the same money.
+    assert!(has(&shown, &de(1_426_000.0)), "{shown:?}");
+}
+
+/// The page loads the sessions of the game from the play time file and hands them to the account history: its table
+/// begins the session at the start of the log although the balance was read later.
+#[test]
+fn the_loaded_page_begins_the_sessions_of_the_account_history_at_the_start_of_the_log() {
+    use versekit_core::jsonio::Value;
+    use versekit_core::telemetry_book::{Book, Change, Session};
+    set_thread_language(Choice::De);
+    let (_dir, paths) = world("sitzung-logstart");
+    let (start, late, end) = (1_800_000_000, 1_800_001_800, 1_800_007_000);
+    let mut played = vec![(
+        "sitzungen".to_string(),
+        Value::Array(vec![Value::Object(vec![("von".into(), Value::int(start)), ("bis".into(), Value::int(end))])]),
+    )];
+    assert!(versekit_core::playtime::save(&paths, &mut played));
+    let book = Book {
+        sessions: vec![Session { start: late, end, balance_start: Some(1_000), balance_end: Some(2_000), active: vec![(late, end)] }],
+        changes: vec![Change { at: late + 60, from: 1_000, to: 2_000, session: late, gap: false }],
+        ..Book::default()
+    };
+    assert!(versekit_core::telemetry_book::save(&paths, &book));
+    let data = Data::load(&paths);
+    let session = data.ledger.sessions().into_iter().next().expect("a session");
+    assert_eq!((session.start, session.profit.active), (start, end - start));
+    assert_eq!(session.late(), Some(late));
+}
+
 /// The sales of the period by good and by place (formerly on the statistics) stand under the sources: grouped from
 /// the same sales the income adds up, so a table says the same sum as the sales of the tile; a sale outside the
 /// period is not in it, and a period without a sale has no table.
@@ -420,6 +529,38 @@ fn the_statement_has_the_newest_line_first_with_time_name_sign_and_the_balance_a
     // Amount with its sign and the balance after, e.g. -5 000 and 3 515 000 after the purchase.
     assert!(has(&shown, &de(-5_000.0)) && has(&shown, &de(3_515_000.0)), "{shown:?}");
     assert!(has(&shown, &format!("+{}", de(40_000.0))), "{shown:?}");
+}
+
+#[test]
+fn a_requested_purchase_of_goods_is_named_a_buy_request_and_a_sale_a_sell_request() {
+    set_thread_language(Choice::De);
+    let (_dir, paths) = world("kaufanfrage");
+    let now = now_seconds();
+    let deal = |time: i64| {
+        format!(
+            r#"{{"zeit": {time}, "klasse": "", "guid": "g", "menge": 4, "preis": 100.0, "ort": "", "laden": "SCShop", "nachweis": "angefragt"}}"#
+        )
+    };
+    write(
+        &paths,
+        "lagerjournal.json",
+        &format!(
+            r#"{{"format": {format}, "sitzungen": {{"{start}": {{"von": {start}, "bis": {end}, "kaeufe": [{buy}], "verkaeufe": [{sold}], "bewegungen": [], "ueberweisungen": []}}}}, "gelesen": {{}}}}"#,
+            format = versekit_core::stock_journal::FORMAT,
+            start = now - 4000,
+            end = now - 60,
+            buy = deal(now - 3000),
+            sold = deal(now - 2000),
+        ),
+    );
+    assert!(finance::save_counts(&paths, &[finance::count(None, 1_000_000, now - 3500, &[])]));
+    let mut state = FinanceState::of(&paths);
+    draw(&mut state, 1000.0);
+    state.wait();
+    let (shown, _) = draw(&mut state, 1000.0);
+    let marked = |part: &str| shown.iter().filter(|t| t.contains(part)).count();
+    assert_eq!((marked("nur als Kaufanfrage im Log"), marked("nur als Verkaufsanfrage im Log")), (1, 1), "{shown:?}");
+    assert!(has(&shown, "gekauft (4 SCU)"), "{shown:?}");
 }
 
 #[test]
@@ -644,4 +785,77 @@ fn the_english_page_has_its_own_words() {
         assert!(has(&shown, part), "{part}: {shown:?}");
     }
     assert!(!has(&shown, "Nach Quelle") && !has(&shown, "Kontoauszug"), "{shown:?}");
+}
+
+/// A balance of the stream that stood, with no change before it.
+fn stands(balance: i64) -> versekit_core::finance::telemetry::Change {
+    versekit_core::finance::telemetry::Change { balance, step: None }
+}
+
+/// A contract handed in while the game runs is in the mission log by the time its balance is entered: the entering
+/// reads the running log first, so the mission log of the data folder (which did not know it) explains the change.
+#[test]
+fn entering_the_balance_brings_the_mission_log_up_to_date_first() {
+    set_thread_language(Choice::De);
+    let (_dir, paths) = world("konto-telemetrie-nachlese");
+    let now = now_seconds();
+    let title = "Recover Vanduul Corpses <EM4>[BP]</EM4>";
+    let notice = |at: i64, phrase: &str| {
+        format!(
+            "<{}.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"{phrase}: {title}: \" [1] MissionId: [m0], ObjectiveId: []\n",
+            utc_stamp(at)
+        )
+    };
+    let text = format!(
+        "<{}.000Z> start OnClientSpawned\n{}<{}.000Z> [Notice] <EndMission> Ending mission for player. MissionId[m0] Player[Xharig] CompletionType[Complete] Reason[Mission Ended]\n{}",
+        utc_stamp(now - 4000),
+        notice(now - 1230, "Auftrag angenommen"),
+        utc_stamp(now - 1200),
+        notice(now - 1200, "Auftrag abgeschlossen"),
+    );
+    let log = std::path::Path::new(&paths.game_folder().expect("game")).join("Game.log");
+    std::fs::write(&log, text).expect("log");
+    assert!(finance::save_counts(&paths, &[finance::count(None, 1_000_000, now - 4000, &[])]));
+    let completed = |paths: &Paths| {
+        versekit_core::mission_log::load(paths)
+            .iter()
+            .map(versekit_core::mission_log::Mission::of)
+            .filter(|mission| mission.state == versekit_core::mission_log::COMPLETED)
+            .count()
+    };
+    assert_eq!(completed(&paths), 0, "the mission log knows nothing of the hand-in yet");
+    crate::finance_telemetry::enter(&paths, stands(1_142_000), now);
+    assert_eq!(completed(&paths), 1, "the hand-in is in the mission log after the balance was entered");
+}
+
+#[test]
+fn the_balance_of_the_telemetry_is_entered_listed_and_switched_off() {
+    set_thread_language(Choice::De);
+    let (_dir, paths) = world("konto-telemetrie");
+    let now = now_seconds();
+    journal(&paths, now);
+    assert!(finance::save_counts(&paths, &[finance::count(None, 2_000_000, now - 5000, &[])]));
+    let log = std::path::Path::new(&paths.game_folder().expect("game")).join("Game.log");
+    std::fs::write(&log, "").expect("log");
+    // The journal explains up to 3 540 000: nothing to enter.
+    assert!(!crate::finance_telemetry::enter(&paths, stands(3_540_000), now));
+    assert!(crate::finance_telemetry::enter(&paths, stands(3_000_000), now));
+    let mut state = FinanceState::of(&paths);
+    draw(&mut state, 1000.0);
+    state.wait();
+    let (shown, _) = draw(&mut state, 1000.0);
+    assert!(has(&shown, "Abgleich (Telemetrie)"), "{shown:?}");
+    assert!(has(&shown, "Kontostand aus der Telemetrie übernehmen"), "{shown:?}");
+    // A log nobody writes: the balance belongs to another channel or to no running game.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(&log).expect("log").set_modified(old).expect("age");
+    assert!(!crate::finance_telemetry::enter(&paths, stands(1_000), now));
+    // With a line: writing nothing into an empty file leaves its time as it was.
+    std::fs::write(&log, "x\n").expect("log");
+    let fresh = std::fs::metadata(&log).and_then(|m| m.modified()).expect("time").elapsed().unwrap_or_default();
+    assert!(fresh.as_secs() < 60, "the log is written again");
+    assert!(state.start(Job::Adopt(false), &egui::Context::default(), 0.0));
+    state.wait();
+    assert!(!crate::finance_telemetry::enter(&paths, stands(1_000), now), "switched off");
+    assert_eq!(finance::counts(&paths).len(), 2);
 }
