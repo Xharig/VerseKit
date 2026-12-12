@@ -9,7 +9,6 @@
 <sub>Windows · Linux · kostenlos · ohne Konto, ohne Cloud</sub>
 
 [![Version](https://img.shields.io/github/v/release/Xharig/VerseKit?include_prereleases&label=Version&color=9ce430&labelColor=161c28)](https://github.com/Xharig/VerseKit/releases)
-[![Tests](https://github.com/Xharig/VerseKit/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Xharig/VerseKit/actions/workflows/tests.yml)
 [![Heruntergeladen](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FXharig%2FVerseKit%2Fzaehler%2Fdownloads.json&label=Heruntergeladen&color=9ce430&labelColor=161c28)](https://github.com/Xharig/VerseKit/releases)
 [![Webseite](https://img.shields.io/badge/Webseite-Rundgang%20ansehen-9ce430?labelColor=161c28)](https://versekit.xharig.com/)
 [![Lizenz](https://img.shields.io/badge/Lizenz-GPL--3.0-9ce430?labelColor=161c28)](LICENSE)
