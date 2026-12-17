@@ -206,6 +206,11 @@ MISC Starlancer TAC
 
 # Lines of the error log, written as 4.12 writes them: the report is for the developer, no page shows them.
 Code {code}: {said}
+Keys not written: Star Citizen is running
+Keys not written: Star Citizen ended a moment ago and its Game.log is still fresh
+Keys not written: a Game.log was written lately and the process list cannot be read
+Keys not written: it cannot be told whether Star Citizen is running
+Keys not written: Star Citizen still counted as running a moment ago
 
 # The made-up player and organization of the handle page sample, written as the RSI site writes them (names, the
 # date of joining): data of the site, the same in both languages.

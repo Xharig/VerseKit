@@ -597,10 +597,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut SalvageState, craftin
     if look {
         state.submit(ui.ctx(), crafting);
     }
-    if state.asking.is_some() {
-        ui.add_space(crate::layout::GAP);
-        forget_question(ui, scheme, state);
-    }
+    forget_question(ui, scheme, state);
     ui.add_space(8.0);
     if state.looking() {
         widgets::loading(ui, scheme, &t("s_wr_hole"));
@@ -609,33 +606,30 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut SalvageState, craftin
     results(ui, scheme, state, crafting);
 }
 
-/// The question before the wrecks are forgotten, on the page.
+/// The question before the wrecks are forgotten: a window in the middle.
 fn forget_question(ui: &mut Ui, scheme: &Scheme, state: &mut SalvageState) {
     let Some(count) = state.asking else { return };
     let question =
         if count == 1 { t("s_wr_vergessen_frage_1") } else { tf("s_wr_vergessen_frage", &[("0", Arg::from(count))]) };
-    widgets::card(ui, scheme, |card| {
-        widgets::card_title(card, scheme, &t("s_wr_vergessen"));
-        card.label(question);
-        card.horizontal_wrapped(|row| {
-            if row.add(widgets::Button::new(&t("s_wr_vergessen_ja"), ButtonKind::Danger, scheme)).clicked() {
-                state.asking = None;
-                state.forget_shown();
-                let Some(paths) = &state.paths else { return };
-                state.said = Some(match salvage::forget(paths) {
-                    Ok(1) => (t("s_wr_vergessen_ok_1"), false),
-                    Ok(n) => (tf("s_wr_vergessen_ok", &[("0", Arg::from(n))]), false),
-                    Err(error) => {
-                        versekit_core::errors::record("salvage.save", &error);
-                        (t("m_b_nicht_gespeichert"), true)
-                    }
-                });
-            }
-            if row.add(widgets::Button::new(&t("e_abbrechen"), ButtonKind::Normal, scheme)).clicked() {
-                state.asking = None;
-            }
-        });
-    });
+    let (title, yes) = (t("s_wr_vergessen"), t("s_wr_vergessen_ja"));
+    let ctx = ui.ctx();
+    match widgets::question_dialog_with(ctx, scheme, "bergung-vergessen", &title, &question, true, &yes, None) {
+        Some(true) => {
+            state.asking = None;
+            state.forget_shown();
+            let Some(paths) = &state.paths else { return };
+            state.said = Some(match salvage::forget(paths) {
+                Ok(1) => (t("s_wr_vergessen_ok_1"), false),
+                Ok(n) => (tf("s_wr_vergessen_ok", &[("0", Arg::from(n))]), false),
+                Err(error) => {
+                    versekit_core::errors::record("salvage.save", &error);
+                    (t("m_b_nicht_gespeichert"), true)
+                }
+            });
+        }
+        Some(false) => state.asking = None,
+        None => {}
+    }
 }
 
 /// The result in a scroll area of its own: the wreck or the calculation of a part, or, before any, the
@@ -757,7 +751,7 @@ fn wreck(
                             open = Some(part.name.clone());
                         }
                     } else {
-                        line.label(&part.name);
+                        crate::links::name_link_text(line, &[crate::links::Kind::Item], &part.name, RichText::new(&part.name), None);
                     }
                     line.label(sub(scheme, marks.join("  ·  ")));
                     line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |right| match price {
@@ -1317,6 +1311,31 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(!state.looking() && state.shown == Shown::Nothing, "{:?}", state.shown);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn forgetting_the_wrecks_asks_in_a_window() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        use versekit_core::paths::Host;
+        use versekit_core::pypath::Flavor;
+        let dir = std::env::temp_dir().join(format!("versekit-bergung-frage-{}", versekit_core::testdir::run_tag()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let home = dir.to_string_lossy().into_owned();
+        let paths = Paths::new(Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, &home)], &home));
+        salvage::remember(
+            &paths,
+            Wreck { name: "Drake Cutlass Black".into(), parts: sample_parts(), when: 1.0, version: String::new() },
+        )
+        .expect("kept");
+        let scheme = versekit_core::theme::current();
+        let mut crafting = CraftingState::default();
+        let add = |ui: &mut Ui, state: &mut SalvageState| show_page(ui, scheme, state, &mut crafting);
+        let state = SalvageState::with_files(&paths);
+        let (trigger, yes) = (t("s_wr_vergessen"), t("s_wr_vergessen_ja"));
+        crate::question_check::asks_in_a_window_with("Wracks vergessen", state, add, &[], &trigger, true, &yes);
+        assert_eq!(salvage::load(&paths).len(), 1, "Esc keeps the wreck");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -46,6 +46,8 @@ pub struct Snapshot {
     pub mining_scanner: bool,
     pub click_through: bool,
     pub sounds: bool,
+    /// The memos over the game are shown over the game.
+    pub sticky_notes: bool,
     /// The game runs.
     pub game_runs: bool,
     /// The watch of the log found the running log; `None` while it has not looked yet.
@@ -65,6 +67,8 @@ pub enum Order {
     ClickThrough,
     /// The sounds of the overlay switched over.
     Sounds,
+    /// The memos over the game shown or hidden, as their hotkey does.
+    StickyNotes,
     /// The plugin file beside VerseKit opened in the Stream Deck program, which installs it over the older plugin
     /// (asking or not). The overlay waits with it while the game runs.
     PluginFile(String),
@@ -321,13 +325,16 @@ impl DeckHost {
         })
     }
 
-    /// Why game actions cannot be pressed now: VerseKit or only the game with administrator rights
-    /// ([`streamdeck::rights_block`]); the game counts whichever window is in front.
+    /// Why game actions cannot be pressed now: on Linux no right to send keys ([`versekit_core::anti_afk::key_block`]),
+    /// else VerseKit or only the game with administrator rights ([`streamdeck::rights_block`]); the game counts
+    /// whichever window is in front.
     fn blocked(&self) -> Option<&'static str> {
-        streamdeck::rights_block(
-            versekit_core::anti_afk::self_elevated(),
-            versekit_core::anti_afk::game_process_elevated(),
-        )
+        versekit_core::anti_afk::key_block().or_else(|| {
+            streamdeck::rights_block(
+                versekit_core::anti_afk::self_elevated(),
+                versekit_core::anti_afk::game_process_elevated(),
+            )
+        })
     }
 
     fn send(&self, pick: impl Fn(&Senders) -> &Sender<()>) -> Result<(), Refused> {
@@ -379,7 +386,11 @@ impl DeckHost {
             return Ok(());
         }
         if let Some(why) = self.blocked() {
-            return Err(Refused { status: 409, code: if why == "admin" { "admin" } else { "spiel_admin" } });
+            let code = match why {
+                "admin" | versekit_core::linux_keys::BLOCK => why,
+                _ => "spiel_admin",
+            };
+            return Err(Refused { status: 409, code });
         }
         let (how, timing) = {
             let bindings = lock(&self.bindings);
@@ -506,6 +517,7 @@ impl Host for DeckHost {
         map.insert("mining_scanner".into(), json!({"an": snapshot.mining_scanner}));
         map.insert("durchklick".into(), json!({"an": snapshot.click_through}));
         map.insert("toene".into(), json!({"an": snapshot.sounds}));
+        map.insert("haftzettel".into(), json!({"an": snapshot.sticky_notes}));
         map.insert("raffinerie".into(), self.refinery());
         map.insert("contested".into(), self.contested());
         map.insert("konto".into(), Value::Null);
@@ -549,6 +561,7 @@ impl Host for DeckHost {
             Command::MiningScanner => self.send(|s| &s.mining_scanner),
             Command::ClickThrough => self.order(Order::ClickThrough),
             Command::Sounds => self.order(Order::Sounds),
+            Command::StickyNotes => self.order(Order::StickyNotes),
             Command::Blueprint => self.send(|s| &s.blueprint),
             Command::Stock => self.send(|s| &s.stock),
             Command::UnitStock => self.send(|s| &s.unit_stock),
@@ -867,6 +880,19 @@ mod tests {
         assert_eq!((state["durchklick"]["an"].as_bool(), state["toene"]["an"].as_bool()), (Some(true), Some(false)));
     }
 
+    /// The memos over the game are an order of the overlay (no hotkey channel: the overlay shows and hides its own windows),
+    /// and their state goes to the plugin.
+    #[test]
+    fn the_sticky_notes_go_to_the_overlay_and_their_state_to_the_plugin() {
+        let (host, presses, orders, _) = host();
+        assert_eq!(host.state()["haftzettel"]["an"].as_bool(), Some(false), "off until the overlay says otherwise");
+        host.command(&Command::StickyNotes).expect("sent");
+        assert_eq!(orders.try_iter().collect::<Vec<_>>(), vec![Order::StickyNotes]);
+        assert!(presses.try_recv().is_err(), "no hotkey channel");
+        *lock(&host.snapshot) = Snapshot { sticky_notes: true, ..Snapshot::default() };
+        assert_eq!(host.state()["haftzettel"]["an"].as_bool(), Some(true));
+    }
+
     #[test]
     fn an_older_plugin_gets_the_newer_file_opened_once_per_version() {
         let (host, _, orders, _) = host();
@@ -888,6 +914,17 @@ mod tests {
         // Without a plugin file beside VerseKit: nothing.
         host.offer_newer_plugin("5.7.0.100", None).expect("none");
         assert!(orders.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_choice_to_show_the_keys_on_all_keys_reaches_the_plugin() {
+        let (host, _, _, _) = host();
+        let shown = || host.state()[streamdeck::FIELD_KEYS_SHOWN].clone();
+        assert_eq!(shown(), json!(false), "off unless the player switches it on");
+        host.paths.set_setting(streamdeck::SETTING_KEYS_SHOWN, versekit_core::jsonio::Value::Bool(true));
+        assert_eq!(shown(), json!(true));
+        host.paths.set_setting(streamdeck::SETTING_KEYS_SHOWN, versekit_core::jsonio::Value::Bool(false));
+        assert_eq!(shown(), json!(false));
     }
 
     #[test]

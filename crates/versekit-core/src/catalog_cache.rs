@@ -111,6 +111,8 @@ pub struct Blueprint {
     pub recipe_tag: String,
     pub recipe_subtype: String,
     pub recipe_kind: String,
+    /// A rank nobody can reach, where every contract that gives the blueprint asks for one (`rang_weg`).
+    pub rank_gone: Option<String>,
 }
 
 /// A contract as the catalog keeps it for blueprints (`missionen`).
@@ -273,6 +275,7 @@ pub fn parse(root: &Value) -> CatalogCache {
                 recipe_tag: text(entry.get("rezept_tag")).unwrap_or_default(),
                 recipe_subtype: text(entry.get("rezept_unterart")).unwrap_or_default(),
                 recipe_kind: text(entry.get("rezept_art")).unwrap_or_default(),
+                rank_gone: text(entry.get("rang_weg")),
             })
             .collect(),
         _ => Vec::new(),
@@ -359,6 +362,7 @@ pub fn to_value(catalog: &CatalogCache) -> Value {
             put_text(&mut map, "rezept_tag", Some(&b.recipe_tag));
             put_text(&mut map, "rezept_unterart", Some(&b.recipe_subtype));
             put_text(&mut map, "rezept_art", Some(&b.recipe_kind));
+            put_text(&mut map, "rang_weg", b.rank_gone.as_deref());
             (b.key.clone(), Value::Object(map))
         })
         .collect();
@@ -414,6 +418,37 @@ pub fn load_current(paths: &Paths) -> Option<CatalogCache> {
     let mut catalog = parse(&data);
     crate::overrides::Overrides::load(paths).apply(&mut catalog);
     (!catalog.blueprints.is_empty()).then_some(catalog)
+}
+
+/// Size and time of a file, `None` without one.
+type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
+
+fn stamp(path: &str) -> Stamp {
+    std::fs::metadata(path).ok().map(|meta| (meta.len(), meta.modified().ok()))
+}
+
+/// The catalog [`load_current_shared`] read last: the catalog file and the corrections file with their stamps, and
+/// the catalog while somebody still holds it.
+type Shared = Option<((String, Stamp, String, Stamp), std::sync::Weak<CatalogCache>)>;
+
+static SHARED: std::sync::Mutex<Shared> = std::sync::Mutex::new(None);
+
+/// [`load_current`], read once for every caller that asks while another still holds the catalog read before: the
+/// files are the same and unchanged, so the same catalog is handed on. Nothing is kept once nobody holds it.
+pub fn load_current_shared(paths: &Paths) -> Option<std::sync::Arc<CatalogCache>> {
+    let file = current_file(paths);
+    let corrections = crate::overrides::file(paths);
+    let key = (file.clone(), stamp(&file), corrections.clone(), stamp(&corrections));
+    let mut shared = SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((known, held)) = shared.as_ref()
+        && *known == key
+        && let Some(catalog) = held.upgrade()
+    {
+        return Some(catalog);
+    }
+    let catalog = std::sync::Arc::new(load_current(paths)?);
+    *shared = Some((key, std::sync::Arc::downgrade(&catalog)));
+    Some(catalog)
 }
 
 /// The grade as a letter: 1 = A … 4 = D.
@@ -521,5 +556,31 @@ mod tests {
         let written = to_value(&catalog);
         let bp = written.get("missionen").and_then(|m| m.get("m")).and_then(|m| m.get("bp")).unwrap();
         assert_eq!(bp, &Value::Array(vec![Value::str("CQ7 Rifle"), Value::str("Cinch Scraper")]));
+    }
+
+    #[test]
+    fn the_shared_catalog_is_read_once_while_held_and_again_after_a_change() {
+        use crate::paths::Host;
+        use crate::pypath::Flavor;
+        let folder = crate::testdir::Dir::new("katalog-geteilt");
+        let text = folder.path().to_string_lossy().into_owned();
+        let paths = Paths::new(Host::new(Flavor::native(), &[(crate::envvars::ENV_HOME, &text)], &text));
+        let write = |names: &[&str]| {
+            let entries: Vec<String> =
+                names.iter().map(|n| format!(r#""{}": {{"n": "{n}", "a": "Cooler", "s": 1, "g": 1}}"#, n.to_lowercase())).collect();
+            let body = format!(r#"{{"version": "4.3.1-live", "bauplaene": {{{}}}}}"#, entries.join(", "));
+            std::fs::write(current_file(&paths), body).unwrap();
+        };
+        write(&["Arctic"]);
+        let first = load_current_shared(&paths).expect("a catalog");
+        let second = load_current_shared(&paths).expect("a catalog");
+        assert!(std::sync::Arc::ptr_eq(&first, &second), "read once while held");
+        // Another length: the file changed, whatever its time says.
+        write(&["Arctic", "Bravo"]);
+        let third = load_current_shared(&paths).expect("a catalog");
+        assert_eq!(third.blueprints.len(), 2, "read again after a change");
+        drop((first, second, third));
+        let fourth = load_current_shared(&paths).expect("a catalog");
+        assert_eq!(fourth.blueprints.len(), 2, "read again once nobody held it");
     }
 }

@@ -103,6 +103,12 @@ impl DetectionState {
         }
     }
 
+    /// Whether the logs are being read in their thread (the page shows "reading" until they are).
+    #[cfg(test)]
+    pub(crate) fn reading(&self) -> bool {
+        matches!(self.foreign, Foreign::Searching(_))
+    }
+
     /// The settings were read again: the page reads its values again at the next frame.
     pub fn invalidate(&mut self) {
         self.loaded = false;
@@ -423,7 +429,7 @@ fn poll_foreign(ui: &mut Ui, state: &mut DetectionState, paths: &Paths) {
 
 /// The block "Baupläne anderer Accounts".
 fn foreign_block(ui: &mut Ui, scheme: &Scheme, state: &mut DetectionState, paths: &Paths) {
-    let (mut ask, mut cancel, mut confirm) = (false, false, false);
+    let mut ask = false;
     block(ui, scheme, &t("s_er_fremd"), &t("s_er_fremd_h"), |ui| match &state.foreign {
         Foreign::Searching(_) => {
             widgets::loading(ui, scheme, &t("s_er_fremd_sucht"));
@@ -437,7 +443,8 @@ fn foreign_block(ui: &mut Ui, scheme: &Scheme, state: &mut DetectionState, paths
         Foreign::Failed => {
             ui.label(RichText::new(t("s_er_fremd_fehler")).color(color(scheme.yellow)));
         }
-        Foreign::Found(names) => {
+        // While the question is asked the offer stays below its window.
+        Foreign::Found(names) | Foreign::Asking(names) => {
             let line = tf(
                 "s_er_fremd_n",
                 &[("0", Arg::from(names.len() as i64)), ("1", Arg::from(preview(names, NAMED_IN_LINE).as_str()))],
@@ -446,27 +453,32 @@ fn foreign_block(ui: &mut Ui, scheme: &Scheme, state: &mut DetectionState, paths
             ui.add_space(6.0);
             ask = ui.add(widgets::Button::new(&t("s_er_fremd_weg"), ButtonKind::Danger, scheme)).clicked();
         }
-        // The question stands in the row, no window of its own.
+    });
+    let answer = match &state.foreign {
         Foreign::Asking(names) => {
-            let question = tf(
+            let text = tf(
                 "s_er_fremd_frage",
                 &[("0", Arg::from(names.len() as i64)), ("1", Arg::from(listing(names, NAMED_IN_QUESTION).as_str()))],
             );
-            ui.label(question);
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                cancel = ui.add(widgets::Button::new(&t("abbrechen"), ButtonKind::Normal, scheme)).clicked();
-                confirm = ui.add(widgets::Button::new(&t("s_mlg_bestaetigen"), ButtonKind::Danger, scheme)).clicked();
-            });
+            widgets::question_dialog(ui.ctx(), scheme, "bauplaene-fremd", &t("s_er_fremd"), &text, true)
         }
-    });
-    if ask && let Foreign::Found(names) = std::mem::replace(&mut state.foreign, Foreign::Clean) {
+        _ => None,
+    };
+    // The button works only while nothing is asked; the matches keep every other state as it is.
+    if ask
+        && matches!(state.foreign, Foreign::Found(_))
+        && let Foreign::Found(names) = std::mem::replace(&mut state.foreign, Foreign::Clean)
+    {
         state.foreign = Foreign::Asking(names);
     }
-    if cancel && let Foreign::Asking(names) = std::mem::replace(&mut state.foreign, Foreign::Clean) {
+    if answer == Some(false)
+        && let Foreign::Asking(names) = std::mem::replace(&mut state.foreign, Foreign::Clean)
+    {
         state.foreign = Foreign::Found(names);
     }
-    if confirm && let Foreign::Asking(names) = std::mem::replace(&mut state.foreign, Foreign::Clean) {
+    if answer == Some(true)
+        && let Foreign::Asking(names) = std::mem::replace(&mut state.foreign, Foreign::Clean)
+    {
         let (sender, receiver) = mpsc::channel();
         let copy = paths.working_copy();
         versekit_core::language::spawn_with_language(move || {
@@ -726,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn foreign_blueprints_are_offered_asked_in_the_row_and_only_after_the_yes_taken_out() {
+    fn foreign_blueprints_are_offered_asked_in_a_window_and_only_after_the_yes_taken_out() {
         let _language = setup();
         let (home, paths) = world("fremd");
         assert!(paths.set_setting(ACCOUNT_SETTING, Value::str("Alice")));
@@ -740,7 +752,7 @@ mod tests {
         let texts = bench.until(|texts| shows(texts, "Other Pistol"));
         assert!(shows(&texts, "1 Baupläne"), "{texts:?}");
         assert!(shows(&texts, &t("s_er_fremd_weg")));
-        // The question stands in the row; cancelling takes nothing out.
+        // The question is a window; cancelling takes nothing out.
         bench.click(&t("s_er_fremd_weg"));
         let texts = bench.settle();
         assert!(shows(&texts, "Aus dem Bestand entfernen?") && shows(&texts, "· Other Pistol"), "{texts:?}");
@@ -849,6 +861,27 @@ mod tests {
             });
             assert_eq!(said, Some(expected));
         }
+        let _ = std::fs::remove_dir_all(&bench.home);
+    }
+
+    /// The question before the blueprints of other accounts are taken out is a window.
+    #[test]
+    fn the_question_of_the_foreign_blueprints_is_a_window() {
+        let _language = setup();
+        let (home, paths) = world("fremd-fenster");
+        assert!(paths.set_setting(ACCOUNT_SETTING, Value::str("Alice")));
+        with_collection(&paths, |collection| {
+            let mut stock = collection.load();
+            assert!(collection.add(&mut stock, "Other Pistol", "log", None));
+            assert!(collection.save(&mut stock));
+        });
+        let mut bench = Bench::new(home, paths);
+        bench.until(|texts| shows(texts, "Other Pistol"));
+        let scheme = theme::by_id("original").expect("original");
+        let state = std::mem::replace(&mut bench.state, DetectionState::with_build(built));
+        let add = |ui: &mut Ui, state: &mut DetectionState| foreign_block(ui, scheme, state, &bench.paths);
+        crate::question_check::asks_in_a_window("Bauplaene fremd", state, add, &[], &t("s_er_fremd_weg"), true);
+        assert!(with_collection(&bench.paths, |c| collection::contains(&c.load(), "Other Pistol")));
         let _ = std::fs::remove_dir_all(&bench.home);
     }
 }

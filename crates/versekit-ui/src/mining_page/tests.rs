@@ -222,9 +222,12 @@ mod tests {
         assert!(!shown.contains(&t("s_bg_raff_alle")), "{shown:?}");
         let (shown, _) = mining(&context(), &mut state, 900.0);
         assert!(!shown.contains(&tf("s_bg_raff_spanne", &[("0", Arg::from(12))])), "{shown:?}");
-        // A name without a match stands in the search and opens nothing.
+        // A place opens its row, as a link on its name asks.
         state.jump_to("Daymar");
-        assert_eq!((state.search.as_str(), state.open.as_deref()), ("Daymar", None));
+        assert_eq!((state.search.as_str(), state.open.as_deref()), ("Daymar", Some("ort:Daymar")));
+        // A name without a match stands in the search and opens nothing.
+        state.jump_to("Nowhere");
+        assert_eq!((state.search.as_str(), state.open.as_deref()), ("Nowhere", None));
     }
 
     /// The header of the shut refinery list under Quantanium: the best station of the sample data.

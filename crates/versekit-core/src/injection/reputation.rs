@@ -31,9 +31,9 @@ use crate::paths::Paths;
 
 pub const CACHE_FILE: &str = "auftragsruf.json";
 /// From 2 with regions, from 3 with the terms of every contract (`angaben`), from 4 written by a build that keeps the
-/// tiers of every title (`stufen`); a table of format 1 counts as empty, one of format 2 or 3 counts until the catalog
-/// is built anew ([`behind_file`]).
-pub const FORMAT: i64 = 4;
+/// tiers of every title (`stufen`), from 5 with the ranks nobody can reach any more (`rang_weg`); a table of format 1
+/// counts as empty, one of format 2 to 4 counts until the catalog is built anew ([`behind_file`]).
+pub const FORMAT: i64 = 5;
 /// The oldest format that is still read.
 const OLDEST_FORMAT: i64 = 2;
 
@@ -539,7 +539,7 @@ mod tests {
             std::fs::write(&file, format!(r#"{{"format": {format}, "version": "x", "auftraege": {{}}}}"#)).unwrap();
             behind_file(&file_text)
         };
-        assert!(with("2") && with("3"));
+        assert!(with("2") && with("3") && with("4"));
         assert!(!with(&FORMAT.to_string()));
         assert!(!with("1"), "counted as empty");
         std::fs::write(&file, "{kaputt").unwrap();

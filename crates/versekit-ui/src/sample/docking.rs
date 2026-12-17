@@ -49,6 +49,12 @@ impl SamplePage {
         self.page = page.to_string();
     }
 
+    /// Whether a part of the page still reads in a thread of its own, so that its height can change.
+    #[cfg(test)]
+    pub(super) fn reads_pending(&self) -> bool {
+        self.detection.reading()
+    }
+
     /// The key of the open page (empty on the overview).
     pub fn page_key(&self) -> &str {
         &self.page
@@ -61,9 +67,24 @@ impl SamplePage {
         if self.store.is_none() {
             return;
         }
-        self.contracts = contract_log::LogData::load(&paths);
-        self.contracts.rescan(None);
-        self.stats = crate::statistics_page::StatsState::of(&paths);
+        let contracts = contract_log::LogData::load(&paths);
+        contracts.rescan(None);
+        let stats = crate::statistics_page::StatsState::of(&paths);
+        self.use_paths_with(paths, contracts, stats);
+    }
+
+    /// [`Self::use_paths`] with the contracts and the statistics read already (in a thread of their own).
+    pub(super) fn use_paths_with(
+        &mut self,
+        paths: Paths,
+        contracts: contract_log::LogData,
+        stats: crate::statistics_page::StatsState,
+    ) {
+        if self.store.is_none() {
+            return;
+        }
+        self.contracts = contracts;
+        self.stats = stats;
         // The sync reads and writes its files in the folder of the window: it follows. A connection
         // an embedding program gave the storage stays as it is.
         if !self.storage_given {

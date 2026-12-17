@@ -441,7 +441,11 @@ fn material_line(
                 let lacks = short.contains(&lower(ingredient.material.trim()));
                 let tone = if lacks { scheme.gold } else { scheme.accent };
                 let text = format!("{} {}", ingredient.material, super::g(versekit_core::stock::py_round(needed, 4)));
-                row.label(RichText::new(tf("s_mz_braucht", &[("0", Arg::from(text))])).small().color(color(tone)));
+                let mut shown = RichText::new(tf("s_mz_braucht", &[("0", Arg::from(text))])).small();
+                if lacks {
+                    shown = shown.color(color(tone));
+                }
+                crate::links::name_link_text(row, &[crate::links::Kind::Ore], &ingredient.material, shown, Some(color(tone)));
             }
         }
     });

@@ -78,7 +78,7 @@ const ORIGTEXT_STEM: &str = "injektion-urtext";
 /// The setting „Rufschwelle im Auftragstitel“.
 pub const SETTING_TITLE_REP: &str = "ruf_im_titel";
 /// The setting „Ruf-Belohnung im Auftragstitel“: in the mark of the title, the reputation the contract brings, by tier
-/// (`[BP +200/400/800 XP]`, `[+100 XP]` without blueprints). Off unless chosen.
+/// (`[BP +200/400/800 XP]`, `[+100 XP]` without blueprints). On unless switched off.
 pub const SETTING_TITLE_REWARD: &str = "ruf_belohnung_im_titel";
 /// The setting „Angaben am Gegenstand“.
 pub const SETTING_DETAILS: &str = "angaben_am_gegenstand";
@@ -760,7 +760,7 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
     let table = &inputs.reputation;
     // The reputation reward of a title as its mark says it (`+200/400/800`), or nothing (off, taking out, or a title
     // whose amounts the table does not know).
-    let tiers_on = !remove_only && paths.setting_bool(SETTING_TITLE_REWARD, false);
+    let tiers_on = !remove_only && paths.setting_bool(SETTING_TITLE_REWARD, true);
     let tiers_of = |key: &str| -> String { if tiers_on { reputation::tiers_text(table, key) } else { String::new() } };
     let terms_of =|title: &str, skip_known: bool| {
         terms::entry_for(&table.terms, title).map(|e| terms::lines(e, &words, skip_known)).unwrap_or_default()

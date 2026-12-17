@@ -190,6 +190,75 @@ fn a_comparison_runs_from_the_stand_before_not_from_any_other_channel() {
     assert_eq!(comparison.from.build, "4.10.0-live.200");
 }
 
+/// Caches built from the LIVE archive, met by a rebuild for PTU around a change of the channel, are kept as the stand
+/// of LIVE: as one of PTU they were the base the self-test held the next PTU build against (12.12.2026, a stand
+/// `PTU_4.10.3-live…`).
+#[test]
+fn the_base_takes_the_channel_of_the_archive_the_caches_were_built_from() {
+    let dir = versekit_core::testdir::fresh("stand-basis-kanal");
+    let host = host_in(&dir);
+    let paths = Paths::new(host.clone());
+    write_caches(&dir, "4.10.3-live.300", 10, 3);
+    let live = archive_of(&dir, "LIVE").to_string_lossy().into_owned();
+    let catalog = format!(
+        r#"{{"quelle": {{"archiv": {}, "archiv_stand": {{"groesse": "7"}}}}, "version": "4.10.3-live.300",
+        "bauplaene": {{"bp1": {{"n": "Alpha", "s": 1}}}}}}"#,
+        jsonio::dumps(&Value::str(&live), None, false)
+    );
+    fs::write(cache_file(&dir), catalog).unwrap();
+
+    assert!(keep_base(&host, &archive_of(&dir, "PTU"), &cache_file(&dir)), "the base is kept");
+    let listed = stands::list(&paths);
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].channel.as_str(), listed[0].build.as_str()), ("LIVE", "4.10.3-live.300"), "not as PTU");
+    assert!(!keep_base(&host, &archive_of(&dir, "PTU"), &cache_file(&dir)), "LIVE has it already");
+}
+
+/// A stand of a reading has the same areas of the reputation as the stand of the cache file the catalog build
+/// writes: the tiers included. Without them the self-test said of the PTU build of 12.12.2026 that
+/// `auftragsruf.stufen` had 0 instead of 736 entries.
+#[test]
+fn a_reading_keeps_the_tiers_of_the_reputation_as_the_cache_does() {
+    use versekit_core::injection::reputation;
+    let dir = versekit_core::testdir::fresh("stand-ruf-stufen");
+    let paths = Paths::new(host_in(&dir));
+    let object = |json: &str| jsonio::loads(json).unwrap().as_object().unwrap().clone();
+    let read = crate::contract_reputation::Contracts {
+        parties: object(r#"{"t": [{"wer": "HH", "was": "Standing", "wieviel": [200, 800]}]}"#),
+        terms: object(r#"{"t": {"warte": 5}}"#),
+        regions: object(r#"{"t": "Stanton"}"#),
+        tiers: object(r#"{"t": [200, 400, 800]}"#),
+        ..Default::default()
+    };
+    let table = reputation::Table {
+        version: "5.0.0-ptu.1".into(),
+        contracts: read.parties.clone(),
+        regions: read.regions.clone(),
+        terms: read.terms.clone(),
+        tiers: read.tiers.clone(),
+        ..Default::default()
+    };
+    assert!(reputation::save(&paths, &table));
+    let file = paths.app_file(reputation::CACHE_FILE);
+    let cached = stand_of_caches(Path::new(&file).parent().unwrap(), "PTU", "5.0.0-ptu.1");
+    let cached: BTreeMap<&String, &stands::Area> =
+        cached.areas.iter().filter(|(name, _)| name.starts_with("auftragsruf.")).collect();
+
+    let mut reading = BTreeMap::new();
+    stands::add_areas(cache("auftragsruf"), &reputation_root(read.clone()), &mut reading);
+    assert_eq!(reading.iter().collect::<BTreeMap<_, _>>(), cached, "the same areas, the tiers included");
+    assert_eq!(reading["auftragsruf.stufen"].entries.len(), 1);
+
+    // A reading without tiers writes none, as the cache file does not.
+    let mut without = BTreeMap::new();
+    stands::add_areas(
+        cache("auftragsruf"),
+        &reputation_root(crate::contract_reputation::Contracts { tiers: Map::new(), ..read }),
+        &mut without,
+    );
+    assert!(!without.contains_key("auftragsruf.stufen"));
+}
+
 #[cfg(not(feature = "test-build"))]
 #[test]
 fn the_user_build_makes_no_stand_of_a_channel_it_does_not_know() {

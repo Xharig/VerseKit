@@ -9,7 +9,7 @@
 
 export const PAGES = {
   uebersicht: ['Start', 'Übersicht'],
-  liste: ['Baupläne', 'Bauplan-Liste'],
+  liste: ['Baupläne', 'Bauplan-Katalog'],
   fortschritt: ['Baupläne', 'Bauplan-Fortschritt'],
   auftragslog: ['Baupläne', 'Aufträge & Protokoll'],
   // Die Kennung `erkennung` zählt alle Fassungen zusammen.
@@ -134,7 +134,7 @@ export const ACTIONS = {
 // Die Kacheln der Startseite (`overview.TILES`) — für das Merkmal der
 // ausgeblendeten Kacheln. Andere Kennungen lehnt der Worker ab.
 export const TILES = {
-  spiel: 'Spiel', standort: 'Standort', bauplaene: 'Baupläne',
+  spiel: 'Spiel', standort: 'Standort', besucht: 'In dieser Sitzung besucht',bauplaene: 'Baupläne',
   uebersetzung: 'Übersetzung', spielzeit: 'Spielzeit', rechner: 'Rechner',
   dienste: 'Dienste', raffinerie: 'Raffinerie', lager: 'Lager',
   auftraege: 'Aufträge', neu_patch: 'Neu im Patch', merkliste: 'Merkliste',

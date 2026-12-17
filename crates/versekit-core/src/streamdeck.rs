@@ -1255,6 +1255,8 @@ pub enum Action {
     ClickThrough,
     /// The sounds of the overlay on and off; shows their state.
     Sounds,
+    /// The memos over the game on and off, as their hotkey and their button in the bar; shows their state.
+    StickyNotes,
     /// A dial that shows the running contracts: turning goes through them, a press opens the contract log.
     Objective,
     /// A dial that shows whether all is ready: the game runs, the log is found, the keys of the deck are bound; a
@@ -1275,7 +1277,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 26] = [
+    pub const ALL: [Action; 27] = [
         Action::Overlay,
         Action::Main,
         Action::RefineryScan,
@@ -1295,6 +1297,7 @@ impl Action {
         Action::MiningScanner,
         Action::ClickThrough,
         Action::Sounds,
+        Action::StickyNotes,
         Action::Objective,
         Action::Status,
         Action::Ship,
@@ -1326,6 +1329,7 @@ impl Action {
             Action::MiningScanner => "mining_scanner",
             Action::ClickThrough => "durchklick",
             Action::Sounds => "toene",
+            Action::StickyNotes => "haftzettel",
             Action::Objective => "auftrag",
             Action::Status => "status",
             Action::Ship => "schiff",
@@ -1372,6 +1376,7 @@ impl Action {
             Action::MiningScanner => "pickaxe",
             Action::ClickThrough => "lock",
             Action::Sounds => "volume-2",
+            Action::StickyNotes => "sticky-note",
             Action::Objective => "clipboard-list",
             Action::Status => "activity",
             Action::Ship => "rocket",
@@ -1659,6 +1664,8 @@ pub enum Command {
     ClickThrough,
     /// The sounds of the overlay switched over.
     Sounds,
+    /// The memos over the game shown or hidden, the way of their hotkey.
+    StickyNotes,
     /// A page of the main window.
     Page(String),
     /// A game action pressed or released, by its name in the `actionmaps.xml`.
@@ -1689,6 +1696,7 @@ impl Command {
             Command::MiningScanner => "mining_scanner".into(),
             Command::ClickThrough => "durchklick".into(),
             Command::Sounds => "toene".into(),
+            Command::StickyNotes => "haftzettel".into(),
             Command::Page(_) => "seite".into(),
             // A press and its release are one press: only the press counts.
             Command::GameAction { action, phase: Phase::Down } => format!("spielaktion:{action}"),
@@ -1764,6 +1772,7 @@ pub fn parse_command(body: &[u8]) -> Result<Command, Refusal> {
         "mining_scanner" => Command::MiningScanner,
         "durchklick" => Command::ClickThrough,
         "toene" => Command::Sounds,
+        "haftzettel" => Command::StickyNotes,
         "belegungsordner" => Command::BindingsFolder,
         "seite" => {
             let page = map.get("seite").and_then(Value::as_str).ok_or(Refusal::Page)?;
@@ -2079,6 +2088,7 @@ mod tests {
             Command::MiningScanner,
             Command::ClickThrough,
             Command::Sounds,
+            Command::StickyNotes,
             Command::Page("hf_bergbau".into()),
             Command::GameAction { action: "v_toggle_mining_laser_type".into(), phase: Phase::Down },
             Command::GameAction { action: "v_toggle_mining_laser_type".into(), phase: Phase::Up },
@@ -2474,6 +2484,7 @@ mod tests {
             grey: false,
             count: 1,
             complete: false,
+            bounty: None,
         };
         let value = contracts_value(&[
             line("Fracht", &["Fracht abholen bei Everus Harbour", "Abliefern"], Some((1, 3))),

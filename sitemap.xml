@@ -85,4 +85,16 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://versekit.xharig.com/en/streamdeck/"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://versekit.xharig.com/en/streamdeck/"/>
   </url>
+  <url>
+    <loc>https://versekit.xharig.com/touchportal/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://versekit.xharig.com/touchportal/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://versekit.xharig.com/en/touchportal/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://versekit.xharig.com/en/touchportal/"/>
+  </url>
+  <url>
+    <loc>https://versekit.xharig.com/en/touchportal/</loc>
+    <xhtml:link rel="alternate" hreflang="de" href="https://versekit.xharig.com/touchportal/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://versekit.xharig.com/en/touchportal/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://versekit.xharig.com/en/touchportal/"/>
+  </url>
 </urlset>

@@ -135,6 +135,7 @@ fn vehicle(of_5_0: bool) -> Writer {
         .message(9, power);
     if of_5_0 {
         state = state
+            .message(13, quantum_travel())
             .message(10, Writer::new().float(1, 1.0).packed_floats(2, &[1.0]))
             .float(11, 0.98)
             .message(12, Writer::new().int(1, 2).flag(2, true));
@@ -154,6 +155,64 @@ fn weapons() -> Writer {
         .message(5, Writer::new().int(1, 2).int(2, 5))
 }
 
+/// The unix milliseconds the sample contract ends at: far enough ahead that its time never runs out in a test.
+pub const CONTRACT_END: i64 = 4_102_444_800_000;
+
+fn place(id: &str, name: &str) -> Writer {
+    Writer::new().text(1, id).text(2, name)
+}
+
+/// What 5.0 adds to `ActorState`: the mode of the seat, the place, the tracked contract, the CrimeStat and the name.
+fn actor_of_5_0() -> Writer {
+    let location = Writer::new()
+        .message(1, place("stanton", "Stanton"))
+        .message(1, place("hurston", "Hurston"))
+        .message(1, place("lorville", "Lorville"))
+        .message(2, place("hurston_dynamics", "Hurston Dynamics"))
+        .flag(3, true);
+    let details = Writer::new()
+        .text(1, "contract-1")
+        .text(2, "Cargo run")
+        .text(3, "Covalex")
+        .message(4, Writer::new().text(1, "Deliver the boxes"))
+        .int(5, 2)
+        .int(6, 5)
+        .int(7, CONTRACT_END);
+    Writer::new()
+        .int(5, 2)
+        .message(6, location)
+        .message(7, Writer::new().int(1, 3).message(2, details))
+        .int(8, 1)
+        .text(9, "Pilot_Example")
+}
+
+/// The quantum travel of 5.0 on the way.
+fn quantum_travel() -> Writer {
+    let mut distance = Vec::new();
+    distance.push((6u8 << 3) | 1);
+    distance.extend_from_slice(&12_500_000.0_f64.to_bits().to_le_bytes());
+    Writer::new().int(1, 4).float(2, 1.0).float(3, 0.5).message(4, place("crusader", "Crusader")).float(5, 95.0).raw(&distance)
+}
+
+/// The game group of 5.0 with its numbers of performance and network.
+fn game_frame() -> Writer {
+    let vram = Writer::new().int(1, 7_800).int(2, 12_000);
+    let network = Writer::new().float(1, 38.5).float(2, 0.4).int(3, 480_000).int(4, 96_000);
+    let server = Writer::new().float(1, 28.0).float(2, 30.0).float(3, 90.0).int(4, 2);
+    let debug = Writer::new()
+        .float(1, 61.0)
+        .float(2, 16.4)
+        .float(3, 9.1)
+        .float(4, 7.2)
+        .float(5, 12.3)
+        .message(6, vram)
+        .message(7, network)
+        .message(8, server)
+        .text(10, "shard-0001")
+        .text(11, "eu_sample_1");
+    Writer::new().int(1, 3).flag(2, false).text(3, "SC_Default").message(5, debug)
+}
+
 /// In the pilot seat of a fighter, in flight, as the PTU of 5.0 sends it.
 pub fn flying() -> Vec<Vec<u8>> {
     flying_as(true)
@@ -165,13 +224,26 @@ pub fn flying_live() -> Vec<Vec<u8>> {
 }
 
 fn flying_as(of_5_0: bool) -> Vec<Vec<u8>> {
-    vec![
-        Writer::new()
-            .message(3, vehicle(of_5_0))
-            .message(4, weapons())
-            .message(6, actor(3, "ANVL_Lightning_F8_SCItem_Seat_Pilot_100000000006", 92.0, 100.0))
-            .finish(),
-    ]
+    let seat = "ANVL_Lightning_F8_SCItem_Seat_Pilot_100000000006";
+    let mut message = Writer::new();
+    if of_5_0 {
+        message = message.message(1, Writer::new().int(1, 1).int(2, 1_790_000_000_000));
+    }
+    message = message.message(3, vehicle(of_5_0)).message(4, weapons());
+    let mut who = actor(3, seat, 92.0, 100.0);
+    if of_5_0 {
+        // A second `state` message of the actor: protobuf puts the fields of both together.
+        let state = Writer::new().int(1, 3).text(3, seat).int(4, BALANCE).append(actor_of_5_0());
+        who = Writer::new()
+            .message(1, vitals(100.0, 92.0))
+            .message(2, state)
+            .message(3, Writer::new().float(1, 21.0).flag(3, true));
+    }
+    message = message.message(6, who);
+    if of_5_0 {
+        message = message.message(9, game_frame());
+    }
+    vec![message.finish()]
 }
 
 /// Seated with `crew_role` set (2 gunner) in a vehicle of `kind` (`VehicleState.type`: 1 ship, 2 ground vehicle), or

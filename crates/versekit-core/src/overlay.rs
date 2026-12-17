@@ -94,6 +94,9 @@ pub const DEFAULT_CLEAR_HOTKEY: &str = "";
 /// The hotkey that opens the teaching of the signature scanner has no default either: empty, [`Shortcut::Learn`]
 /// reads it as "none".
 pub const DEFAULT_LEARN_HOTKEY: &str = "";
+/// The hotkey that shows and hides the memos over the game has no default either: empty, [`Shortcut::Sticky`] reads it as
+/// "none".
+pub const DEFAULT_STICKY_HOTKEY: &str = "";
 
 /// The first version whose hotkeys without a setting lie on the F keys.
 pub const F_KEYS_FROM: &str = "5.4.3";
@@ -185,6 +188,12 @@ pub mod keys {
     /// off). It has no default key: without [`HOTKEY_LEARN`] it holds nothing.
     pub const HOTKEY_LEARN_ON: &str = "hotkey_anlernen_an";
     pub const HOTKEY_LEARN: &str = "hotkey_anlernen";
+    /// The hotkey that shows and hides the memos over the game is registered (only a literal `false` switches it off). It
+    /// has no default key: without [`HOTKEY_STICKY`] it holds nothing.
+    pub const HOTKEY_STICKY_ON: &str = "hotkey_haftzettel_an";
+    pub const HOTKEY_STICKY: &str = "hotkey_haftzettel";
+    /// The memos over the game are shown over the game (off until set).
+    pub const STICKY_SHOWN: &str = "haftzettel_sichtbar";
     /// The player books as a logistician of the unit ("Als Logistiker buchen" under Connection & sync): the scan
     /// into the stock of the unit is allowed.
     pub const LOGISTICIAN: &str = crate::basetool::scopes::SETTING_ORGSTOCK_WRITE;
@@ -251,6 +260,8 @@ pub mod keys {
     pub const SHOW_WORKBENCH: &str = "overlay_zeige_werkbank";
     /// The notice that an armistice zone was left or entered.
     pub const SHOW_ARMISTICE: &str = "overlay_zeige_schutzzone";
+    /// The question about the channel of the game (on unless switched off).
+    pub const SHOW_CHANNEL: &str = "overlay_zeige_kanalfrage";
     /// The balance lines of the Cartel Bank in the open overlay (off without the key).
     pub const SHOW_BANK: &str = "overlay_zeige_kartellbank";
     /// The countdowns of the contracts that ended in this session.
@@ -261,6 +272,8 @@ pub mod keys {
     /// balance; on without the key. Not one of the [`super::Section`]s: the overlay hides it with its own button, and
     /// the row of the settings page that turns it on again is still to come.
     pub const SHOW_EARNED_TODAY: &str = "overlay_zeige_heute_verdient";
+    /// The count of the kills under a standing bounty contract.
+    pub const SHOW_BOUNTY: &str = "overlay_zeige_abschuesse";
     /// The warning line for hunger and thirst from the game telemetry.
     pub const SHOW_NEEDS: &str = "overlay_zeige_hunger_durst";
     /// The warning line for low health from the game telemetry.
@@ -881,10 +894,12 @@ pub enum Section {
     Needs,
     /// The warning that the health fell below the threshold, from the game telemetry, above the tabs.
     Health,
+    /// The question whether to follow another channel of the game that is running, and back to LIVE after it.
+    Channel,
 }
 
 impl Section {
-    pub const ALL: [Section; 12] = [
+    pub const ALL: [Section; 13] = [
         Section::Shard,
         Section::Location,
         Section::Contracts,
@@ -897,6 +912,7 @@ impl Section {
         Section::Balance,
         Section::Needs,
         Section::Health,
+        Section::Channel,
     ];
 
     /// Whether the part shows while the settings hold no switch for it.
@@ -914,6 +930,7 @@ impl Section {
             Section::Workbench => keys::SHOW_WORKBENCH,
             Section::Update => keys::SHOW_UPDATE,
             Section::Armistice => keys::SHOW_ARMISTICE,
+            Section::Channel => keys::SHOW_CHANNEL,
             Section::Bank => keys::SHOW_BANK,
             Section::Cooldowns => keys::SHOW_COOLDOWNS,
             Section::Balance => keys::SHOW_BALANCE,
@@ -1074,7 +1091,7 @@ fn literal_false(paths: &Paths, key: &str) -> bool {
     paths.settings().iter().any(|(k, v)| k == key && *v == Value::Bool(false))
 }
 
-/// The twelve shortcuts of the overlay in the order they came. A later one never takes the key of an earlier one: one
+/// The shortcuts of the overlay in the order they came. A later one never takes the key of an earlier one: one
 /// press would do both (5.2.1: the overlay and the picture of the game on Alt+Umschalt+B).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shortcut {
@@ -1098,10 +1115,12 @@ pub enum Shortcut {
     Clear,
     /// Opens the teaching of the signature scanner, as its button in the bar does. No default key.
     Learn,
+    /// Shows and hides the memos over the game, as their button in the bar does. No default key.
+    Sticky,
 }
 
 /// How many shortcuts there are.
-pub const SHORTCUTS: usize = 12;
+pub const SHORTCUTS: usize = 13;
 
 impl Shortcut {
     pub const ALL: [Shortcut; SHORTCUTS] = [
@@ -1117,6 +1136,7 @@ impl Shortcut {
         Shortcut::Scanner,
         Shortcut::Clear,
         Shortcut::Learn,
+        Shortcut::Sticky,
     ];
 
     /// Its name in the start trail, where it holds the key another one wanted.
@@ -1134,6 +1154,7 @@ impl Shortcut {
             Shortcut::Scanner => "Scanner-Hotkey",
             Shortcut::Clear => "Leeren-Hotkey",
             Shortcut::Learn => "Anlern-Hotkey",
+            Shortcut::Sticky => "Haftzettel-Hotkey",
         }
     }
 
@@ -1153,6 +1174,7 @@ impl Shortcut {
             Shortcut::Scanner => "s_hk_kurz_scanner",
             Shortcut::Clear => "s_hk_kurz_leeren",
             Shortcut::Learn => "s_hk_kurz_anlernen",
+            Shortcut::Sticky => "s_hk_kurz_haftzettel",
         }
     }
 
@@ -1171,6 +1193,7 @@ impl Shortcut {
             Shortcut::Scanner => (keys::HOTKEY_SCANNER, DEFAULT_SCANNER_HOTKEY, keys::HOTKEY_SCANNER_ON),
             Shortcut::Clear => (keys::HOTKEY_CLEAR, DEFAULT_CLEAR_HOTKEY, keys::HOTKEY_CLEAR_ON),
             Shortcut::Learn => (keys::HOTKEY_LEARN, DEFAULT_LEARN_HOTKEY, keys::HOTKEY_LEARN_ON),
+            Shortcut::Sticky => (keys::HOTKEY_STICKY, DEFAULT_STICKY_HOTKEY, keys::HOTKEY_STICKY_ON),
         }
     }
 }
@@ -1218,6 +1241,7 @@ impl HotkeyChoice {
             true,
             // The teaching shows pictures of the scanner: only where the screen can be read.
             crate::screen_grab::supported(),
+            true,
         ];
         let read = Shortcut::ALL.map(|shortcut| {
             let (key, default, switch) = shortcut.setting();
@@ -1277,40 +1301,47 @@ impl HotkeyChoice {
 
     /// The hotkey of the stock scan into the own stock, [`DEFAULT_STOCK_HOTKEY`] where none is set.
     pub fn read_stock(paths: &Paths) -> HotkeyChoice {
-        let [.., stock, _, _, _, _, _] = HotkeyChoice::read_all(paths);
+        let [.., stock, _, _, _, _, _, _] = HotkeyChoice::read_all(paths);
         stock
     }
 
     /// The hotkey of the stock scan into the stock of the unit, [`DEFAULT_UNIT_STOCK_HOTKEY`] where none is set.
     pub fn read_unit_stock(paths: &Paths) -> HotkeyChoice {
-        let [.., unit_stock, _, _, _, _] = HotkeyChoice::read_all(paths);
+        let [.., unit_stock, _, _, _, _, _] = HotkeyChoice::read_all(paths);
         unit_stock
     }
 
     /// The hotkey that switches Anti-AFK on and off: [`HotkeyChoice::Off`] where none is set (it has no default).
     pub fn read_anti_afk(paths: &Paths) -> HotkeyChoice {
-        let [.., anti_afk, _, _, _] = HotkeyChoice::read_all(paths);
+        let [.., anti_afk, _, _, _, _] = HotkeyChoice::read_all(paths);
         anti_afk
     }
 
     /// The hotkey that switches the signature scanner on and off: [`HotkeyChoice::Off`] where none is set (it has no
     /// default).
     pub fn read_scanner(paths: &Paths) -> HotkeyChoice {
-        let [.., scanner, _, _] = HotkeyChoice::read_all(paths);
+        let [.., scanner, _, _, _] = HotkeyChoice::read_all(paths);
         scanner
     }
 
     /// The hotkey that clears the rows of the overlay: [`HotkeyChoice::Off`] where none is set (it has no default).
     pub fn read_clear(paths: &Paths) -> HotkeyChoice {
-        let [.., clear, _] = HotkeyChoice::read_all(paths);
+        let [.., clear, _, _] = HotkeyChoice::read_all(paths);
         clear
     }
 
     /// The hotkey that opens the teaching of the signature scanner: [`HotkeyChoice::Off`] where none is set (it has
     /// no default).
     pub fn read_learn(paths: &Paths) -> HotkeyChoice {
-        let [.., learn] = HotkeyChoice::read_all(paths);
+        let [.., learn, _] = HotkeyChoice::read_all(paths);
         learn
+    }
+
+    /// The hotkey that shows and hides the memos over the game: [`HotkeyChoice::Off`] where none is set (it has no
+    /// default).
+    pub fn read_sticky(paths: &Paths) -> HotkeyChoice {
+        let [.., sticky] = HotkeyChoice::read_all(paths);
+        sticky
     }
 
     /// The combination that is registered; none where it is off, wrong or taken.
@@ -1433,6 +1464,17 @@ pub fn learn_hotkey_on(paths: &Paths) -> bool {
     !literal_false(paths, keys::HOTKEY_LEARN_ON)
 }
 
+/// Whether the hotkey that shows and hides the memos over the game is to be registered: off only by a literal `false`
+/// (`hotkey_haftzettel_an`). Without a key set ([`keys::HOTKEY_STICKY`]) it holds nothing either way.
+pub fn sticky_hotkey_on(paths: &Paths) -> bool {
+    !literal_false(paths, keys::HOTKEY_STICKY_ON)
+}
+
+/// Whether the memos over the game are shown over the game (`haftzettel_sichtbar`, off until set).
+pub fn sticky_shown(paths: &Paths) -> bool {
+    paths.setting_bool(keys::STICKY_SHOWN, false)
+}
+
 /// Whether the player books as a logistician of the unit (`basetool_staffellager_buchen`): only then the stock of
 /// the unit takes a scan.
 pub fn is_logistician(paths: &Paths) -> bool {
@@ -1517,6 +1559,12 @@ pub fn learn_hotkey_trail(choice: &HotkeyChoice, registered: Result<(), String>)
     trail_line(name, choice, registered)
 }
 
+/// The line of the start trail about the hotkey that shows and hides the memos over the game, in the way of
+/// [`hotkey_trail`].
+pub fn sticky_hotkey_trail(choice: &HotkeyChoice, registered: Result<(), String>) -> String {
+    trail_line(Shortcut::Sticky.trail_name(), choice, registered)
+}
+
 /// The lines of the start trail about the hotkeys, as 4.12 writes them (`hotkey_anmelden`, `hotkey_scan_anmelden`):
 /// each hotkey with what came of its registration (`registered`, the reason where the system did not take it).
 /// `scan` is `None` where the refinery scan cannot read at all: then 4.12 says nothing of it.
@@ -1575,6 +1623,10 @@ pub struct Settings {
     pub clear_hotkey: Option<Hotkey>,
     /// The hotkey that opens the teaching of the signature scanner; none until the player sets one.
     pub learn_hotkey: Option<Hotkey>,
+    /// The hotkey that shows and hides the memos over the game; none until the player sets one.
+    pub sticky_hotkey: Option<Hotkey>,
+    /// The memos over the game are shown over the game.
+    pub sticky_shown: bool,
     pub layout: Layout,
     pub sound: bool,
     /// The volume of every sound in percent.
@@ -1626,6 +1678,8 @@ pub struct Settings {
     pub sections: Sections,
     /// The line "earned today" under the balance ([`keys::SHOW_EARNED_TODAY`]); on until the player hides it.
     pub earned_today: bool,
+    /// The count under a standing bounty contract ([`keys::SHOW_BOUNTY`]); on until the player hides it.
+    pub bounty_line: bool,
     /// The tabs of the overlay and the parts standing in windows of their own.
     pub panes: crate::overlay_tabs::Panes,
     /// The game telemetry is read (the setting of the game page), its presets and the one the overlay shows.
@@ -1664,6 +1718,8 @@ impl Default for Settings {
             scanner_hotkey: None,
             clear_hotkey: None,
             learn_hotkey: None,
+            sticky_hotkey: None,
+            sticky_shown: false,
             layout: Layout::default(),
             sound: true,
             volume: crate::sound::VOLUME_DEFAULT,
@@ -1691,6 +1747,7 @@ impl Default for Settings {
             events: Events::default(),
             sections: Sections::default(),
             earned_today: true,
+            bounty_line: true,
             panes: crate::overlay_tabs::Panes::default(),
             telemetry_on: true,
             telemetry_board: crate::telemetry::board::Board::shipped(),
@@ -1730,6 +1787,7 @@ impl Settings {
             scanner_hotkey,
             clear_hotkey,
             learn_hotkey,
+            sticky_hotkey,
         ] = HotkeyChoice::read_all(paths).map(|c| c.hotkey());
         // The overlay follows the clock of the main window the next time it reads its settings.
         crate::formats::apply_clock(paths);
@@ -1749,6 +1807,8 @@ impl Settings {
             scanner_hotkey,
             clear_hotkey,
             learn_hotkey,
+            sticky_hotkey,
+            sticky_shown: sticky_shown(paths),
             layout: Layout {
                 corner: Corner::from_setting(corner.as_deref()),
                 bar: BarSide::from_settings(bar.as_deref(), corner.as_deref()),
@@ -1779,6 +1839,7 @@ impl Settings {
             events: Events::read(paths),
             sections: Sections::read(paths),
             earned_today: paths.setting_bool(keys::SHOW_EARNED_TODAY, true),
+            bounty_line: paths.setting_bool(keys::SHOW_BOUNTY, true),
             panes: crate::overlay_tabs::Panes::read(paths),
             telemetry_on: crate::telemetry::enabled(paths),
             telemetry_board: crate::telemetry::board::Board::read(paths),
@@ -2964,7 +3025,7 @@ mod tests {
         assert_eq!(Shortcut::AntiAfk.trail_name(), "Anti-AFK-Hotkey");
         assert_eq!(Shortcut::AntiAfk.short_key(), "s_hk_kurz_antiafk");
         assert_eq!(Shortcut::ALL.len(), SHORTCUTS);
-        assert_eq!(Shortcut::ALL[SHORTCUTS - 4], Shortcut::AntiAfk);
+        assert_eq!(Shortcut::ALL[SHORTCUTS - 5], Shortcut::AntiAfk);
         // A key the player set: registered, and the trail says so (where the system can press keys).
         paths.set_setting(keys::HOTKEY_ANTI_AFK, Value::str("Alt+F9"));
         let h = Hotkey::parse("Alt+F9").unwrap();
@@ -3020,7 +3081,7 @@ mod tests {
         assert_eq!(HotkeyChoice::read_scanner(&paths), HotkeyChoice::Off, "on, but without a key");
         assert_eq!(Shortcut::Scanner.trail_name(), "Scanner-Hotkey");
         assert_eq!(Shortcut::Scanner.short_key(), "s_hk_kurz_scanner");
-        assert_eq!(Shortcut::ALL[SHORTCUTS - 3], Shortcut::Scanner);
+        assert_eq!(Shortcut::ALL[SHORTCUTS - 4], Shortcut::Scanner);
         // F22 without a modifier, as the key of the Stream Deck sends it.
         paths.set_setting(keys::HOTKEY_SCANNER, Value::str("F22"));
         let f22 = Hotkey::parse("F22").expect("F22 is a hotkey by itself");
@@ -3069,7 +3130,7 @@ mod tests {
         assert_eq!(HotkeyChoice::read_clear(&paths), HotkeyChoice::Off, "on, but without a key");
         assert_eq!(Shortcut::Clear.trail_name(), "Leeren-Hotkey");
         assert_eq!(Shortcut::Clear.short_key(), "s_hk_kurz_leeren");
-        assert_eq!(Shortcut::ALL[SHORTCUTS - 2], Shortcut::Clear);
+        assert_eq!(Shortcut::ALL[SHORTCUTS - 3], Shortcut::Clear);
         paths.set_setting(keys::HOTKEY_CLEAR, Value::str("F23"));
         let f23 = Hotkey::parse("F23").expect("F23 is a hotkey by itself");
         assert_eq!(HotkeyChoice::read_clear(&paths), HotkeyChoice::Combination(f23));
@@ -3109,7 +3170,7 @@ mod tests {
         assert!(DEFAULT_LEARN_HOTKEY.is_empty());
         assert_eq!(Shortcut::Learn.trail_name(), "Anlern-Hotkey");
         assert_eq!(Shortcut::Learn.short_key(), "s_hk_kurz_anlernen");
-        assert_eq!(Shortcut::ALL[SHORTCUTS - 1], Shortcut::Learn);
+        assert_eq!(Shortcut::ALL[SHORTCUTS - 2], Shortcut::Learn);
         paths.set_setting(keys::HOTKEY_LEARN, Value::str("F24"));
         let f24 = Hotkey::parse("F24").expect("F24 is a hotkey by itself");
         assert_eq!(HotkeyChoice::read_learn(&paths), HotkeyChoice::Combination(f24));
@@ -3131,6 +3192,48 @@ mod tests {
         assert!(!learn_hotkey_on(&paths));
         assert_eq!(HotkeyChoice::read_learn(&paths), HotkeyChoice::Off);
         assert_eq!(Settings::read(&paths).learn_hotkey, None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The hotkey of the memos over the game has no default either: it holds only a key the player set, it is the last
+    /// shortcut, it never takes the key of an earlier one, and a literal `false` turns it off. The notes are shown
+    /// where the setting says on.
+    #[test]
+    fn the_hotkey_of_the_sticky_notes_has_no_default_and_holds_only_a_key_the_player_set() {
+        let (paths, dir) = events_paths("haftzettel-taste");
+        assert_eq!(HotkeyChoice::read_sticky(&paths), HotkeyChoice::Off, "no default key");
+        assert_eq!(Settings::read(&paths).sticky_hotkey, None);
+        assert_eq!(Settings::default().sticky_hotkey, None);
+        assert!(DEFAULT_STICKY_HOTKEY.is_empty());
+        assert_eq!(Shortcut::Sticky.trail_name(), "Haftzettel-Hotkey");
+        assert_eq!(Shortcut::Sticky.short_key(), "s_hk_kurz_haftzettel");
+        assert_eq!(Shortcut::ALL[SHORTCUTS - 1], Shortcut::Sticky);
+        paths.set_setting(keys::HOTKEY_STICKY, Value::str("F22"));
+        let f22 = Hotkey::parse("F22").expect("F22 is a hotkey by itself");
+        assert_eq!(HotkeyChoice::read_sticky(&paths), HotkeyChoice::Combination(f22));
+        assert_eq!(Settings::read(&paths).sticky_hotkey, Some(f22));
+        assert!(sticky_hotkey_on(&paths));
+        assert_eq!(
+            sticky_hotkey_trail(&HotkeyChoice::read_sticky(&paths), Ok(())),
+            "Haftzettel-Hotkey: F22 angemeldet (ok)"
+        );
+        // A key an earlier shortcut holds is not given twice.
+        paths.set_setting(keys::HOTKEY_CLEAR, Value::str("F22"));
+        assert_eq!(HotkeyChoice::read_sticky(&paths), HotkeyChoice::Taken(f22, Shortcut::Clear));
+        assert_eq!(Settings::read(&paths).sticky_hotkey, None);
+        // Switched off by a literal `false`: it holds nothing.
+        paths.set_setting(keys::HOTKEY_CLEAR, Value::str("F23"));
+        paths.set_setting(keys::HOTKEY_STICKY_ON, Value::Bool(false));
+        assert!(!sticky_hotkey_on(&paths));
+        assert_eq!(HotkeyChoice::read_sticky(&paths), HotkeyChoice::Off);
+        // The notes show where the setting says on.
+        assert!(!sticky_shown(&paths) && !Settings::read(&paths).sticky_shown);
+        paths.set_setting(keys::STICKY_SHOWN, Value::str("ja"));
+        assert!(sticky_shown(&paths), "read as every switch of the settings is");
+        paths.set_setting(keys::STICKY_SHOWN, Value::str("nein"));
+        assert!(!sticky_shown(&paths));
+        paths.set_setting(keys::STICKY_SHOWN, Value::Bool(true));
+        assert!(sticky_shown(&paths) && Settings::read(&paths).sticky_shown);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -3216,7 +3319,7 @@ mod tests {
         read[1] = (HotkeyChoice::Combination(f9), false);
         read[2] = (HotkeyChoice::Combination(f9), false);
         assert_eq!(resolve(read.clone(), [true; SHORTCUTS])[2], HotkeyChoice::Taken(f9, Shortcut::Scan));
-        assert_eq!(resolve(read, [true, false, true, true, true, true, true, true, true, true, true, true])[2], HotkeyChoice::Combination(f9));
+        assert_eq!(resolve(read, [true, false, true, true, true, true, true, true, true, true, true, true, true])[2], HotkeyChoice::Combination(f9));
         let spares: Vec<Hotkey> = SPARE_HOTKEYS.iter().filter_map(|s| Hotkey::parse(s)).collect();
         assert_eq!(spares.len(), SPARE_HOTKEYS.len());
         assert!(fresh.iter().filter_map(HotkeyChoice::hotkey).all(|h| !spares.contains(&h)));

@@ -732,6 +732,39 @@ pub(in crate::sample) mod tests {
         STARTED.with(|list| list.borrow().clone())
     }
 
+    /// The most frames a click waits for the page to rest before the press, and the most it follows a page that moves.
+    const MOST_FRAMES_TO_REST: u32 = 60;
+    const MOST_SHIFTS: u32 = 5;
+    /// The x of the left edge of the page: what stands left of it is the menu.
+    const MENU_WIDTH: f32 = 200.0;
+
+    /// How far the texts around `at` (within 400 points) moved from the frame `seen` to the frame `now`: the
+    /// middle of the moves of the texts that stand once in both. `None` when no text is left to compare.
+    fn moved_around(seen: &[(String, Pos2)], now: &[(String, Pos2)], at: Pos2) -> Option<egui::Vec2> {
+        let once = |texts: &[(String, Pos2)], text: &str| -> Option<Pos2> {
+            let mut same = texts.iter().filter(|(t, _)| t == text);
+            let first = same.next()?;
+            same.next().is_none().then_some(first.1)
+        };
+        let (mut dx, mut dy) = (Vec::new(), Vec::new());
+        // The menu on the left stands still while the page moves: only the texts of the same side count.
+        let side = |p: Pos2| p.x >= MENU_WIDTH;
+        for (text, _) in seen.iter().filter(|(_, p)| (*p - at).length() < 400.0 && side(*p) == side(at)) {
+            if let (Some(a), Some(b)) = (once(seen, text), once(now, text)) {
+                dx.push(b.x - a.x);
+                dy.push(b.y - a.y);
+            }
+        }
+        if dx.is_empty() {
+            return None;
+        }
+        let middle = |v: &mut Vec<f32>| {
+            v.sort_by(f32::total_cmp);
+            v[v.len() / 2]
+        };
+        Some(egui::vec2(middle(&mut dx), middle(&mut dy)))
+    }
+
     /// A window without a screen: frames with input, the texts drawn with their places.
     pub(in crate::sample) struct Bench {
         ctx: egui::Context,
@@ -741,13 +774,22 @@ pub(in crate::sample) mod tests {
         pub(in crate::sample) time: Option<f64>,
         /// The height of the window in points.
         pub(in crate::sample) height: f32,
+        /// The texts of the last frame.
+        shown: Vec<(String, Pos2)>,
     }
 
     impl Bench {
         pub(in crate::sample) fn new(page: SamplePage) -> Bench {
             let ctx = egui::Context::default();
             crate::install(&ctx);
-            Bench { ctx, page, closed: false, time: None, height: font_size::BASE_MIN_SIZE.1.max(900.0) }
+            Bench {
+                ctx,
+                page,
+                closed: false,
+                time: None,
+                height: font_size::BASE_MIN_SIZE.1.max(900.0),
+                shown: Vec::new(),
+            }
         }
 
         pub(in crate::sample) fn frame(&mut self, events: Vec<Event>) -> Vec<(String, Pos2)> {
@@ -779,6 +821,7 @@ pub(in crate::sample) mod tests {
             {
                 self.closed = true;
             }
+            self.shown.clone_from(&texts);
             texts
         }
 
@@ -793,11 +836,23 @@ pub(in crate::sample) mod tests {
             output.textures_delta.clear();
         }
 
-        /// A few frames so that the page has settled.
+        /// A few frames so that the page has settled. A page that reads in a thread of its own draws a
+        /// line of "reading" meanwhile and another height after it: the frames wait for the end of the
+        /// reading, then settle again.
         pub(in crate::sample) fn settle(&mut self) -> Vec<(String, Pos2)> {
             let mut texts = Vec::new();
             for _ in 0..4 {
                 texts = self.frame(Vec::new());
+            }
+            if self.page.reads_pending() {
+                let ended = crate::wait_for(|| {
+                    self.frame(Vec::new());
+                    !self.page.reads_pending()
+                });
+                assert!(ended, "the reading of the page did not end on {}", self.page.page_key());
+                for _ in 0..4 {
+                    texts = self.frame(Vec::new());
+                }
             }
             texts
         }
@@ -819,11 +874,32 @@ pub(in crate::sample) mod tests {
         }
 
         /// Where the `nth` text that reads `label` stands, counted from the top.
+        /// The place of the text in one frame, and the frames after it until it has not moved for a while:
+        /// a page that scrolls to a part and grows above it takes a few frames more than it is read for.
         fn place(&mut self, label: &str, nth: usize) -> Pos2 {
-            let texts = self.settle();
-            let mut found: Vec<Pos2> = texts.iter().filter(|(text, _)| text == label).map(|(_, at)| *at).collect();
-            found.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
-            *found.get(nth).unwrap_or_else(|| {
+            fn find(texts: &[(String, Pos2)], label: &str, nth: usize) -> Option<Pos2> {
+                let mut found: Vec<Pos2> = texts.iter().filter(|(text, _)| text == label).map(|(_, at)| *at).collect();
+                found.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+                found.get(nth).copied()
+            }
+            const STILL_FRAMES: u32 = 8;
+            const MOST_FRAMES: u32 = 300;
+            let mut texts = self.settle();
+            let mut at = find(&texts, label, nth);
+            let (mut still, mut frames) = (0, 0);
+            while still < STILL_FRAMES && frames < MOST_FRAMES {
+                texts = self.frame(Vec::new());
+                let now = find(&texts, label, nth);
+                let same = match (at, now) {
+                    (Some(a), Some(b)) => (a.x - b.x).abs() < 1.5 && (a.y - b.y).abs() < 1.5,
+                    (None, None) => true,
+                    _ => false,
+                };
+                still = if same { still + 1 } else { 0 };
+                at = now;
+                frames += 1;
+            }
+            at.unwrap_or_else(|| {
                 let shown: Vec<&str> = texts.iter().map(|(text, _)| text.as_str()).collect();
                 panic!("{label} #{nth} is not on the page {}: {shown:?}", self.page.page_key())
             })
@@ -831,17 +907,52 @@ pub(in crate::sample) mod tests {
 
         /// A click as a person makes it: the pointer comes, presses, lets go.
         pub(in crate::sample) fn click_at(&mut self, at: Pos2) {
-            let at = at + egui::vec2(3.0, 3.0);
+            // The page as the place `at` was taken from it.
+            let seen = self.shown.clone();
+            let base = at + egui::vec2(3.0, 3.0);
+            let (mut at, mut by) = (base, egui::Vec2::ZERO);
+            // The page can have moved since: the pointer follows what stands around it.
+            for _ in 0..MOST_SHIFTS {
+                self.frame(vec![Event::PointerMoved(at)]);
+                let now = self.rest();
+                let moved = moved_around(&seen, &now, base).unwrap_or(egui::Vec2::ZERO);
+                if (moved - by).length() < 1.0 {
+                    break;
+                }
+                by = moved;
+                at = base + by;
+            }
             let button = |pressed| Event::PointerButton {
                 pos: at,
                 button: egui::PointerButton::Primary,
                 pressed,
                 modifiers: egui::Modifiers::NONE,
             };
-            self.frame(vec![Event::PointerMoved(at)]);
             self.frame(vec![button(true)]);
             self.frame(vec![button(false)]);
             self.frame(Vec::new());
+        }
+
+        /// Frames until two in a row stand alike (above the foot bar), and the last of them. The page can stand
+        /// a frame in another place when the pointer comes, and a press goes by the place of the frame before it.
+        fn rest(&mut self) -> Vec<(String, Pos2)> {
+            fn body(texts: &[(String, Pos2)]) -> Vec<(&str, i32, i32)> {
+                texts
+                    .iter()
+                    .filter(|(_, p)| p.y < 850.0)
+                    .map(|(t, p)| (t.as_str(), p.x.round() as i32, p.y.round() as i32))
+                    .collect()
+            }
+            let mut last = self.frame(Vec::new());
+            for _ in 0..MOST_FRAMES_TO_REST {
+                let now = self.frame(Vec::new());
+                let alike = body(&now) == body(&last);
+                last = now;
+                if alike {
+                    break;
+                }
+            }
+            last
         }
 
         pub(in crate::sample) fn click(&mut self, label: &str) {
@@ -878,6 +989,24 @@ pub(in crate::sample) mod tests {
                     Some(egui::Rect::from_min_max(min, max))
                 })
                 .collect()
+        }
+
+        /// The name a screen reader says for the control that has the keyboard, from one frame.
+        pub(in crate::sample) fn focused_name(&mut self) -> Option<String> {
+            self.ctx.enable_accesskit();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1300.0, self.height))),
+                time: self.time,
+                ..Default::default()
+            };
+            let page = &mut self.page;
+            let mut output = self.ctx.run_ui(input, |ui| {
+                page.show(ui);
+            });
+            output.textures_delta.clear();
+            let update = output.platform_output.accesskit_update?;
+            let (_, node) = update.nodes.iter().find(|(id, _)| *id == update.focus)?;
+            node.label().map(str::to_string)
         }
 
         pub(in crate::sample) fn notice(&self) -> Option<String> {
@@ -1126,10 +1255,10 @@ pub(in crate::sample) mod tests {
         Ok(())
     }
 
-    /// The usage report is on from the factory, its switch is on the page General in the group Privacy and is
-    /// stored under the key of 4.12, so that an old choice counts.
+    /// The usage report is off until the player agreed, its switch is on the page General in the group Privacy and
+    /// is stored under the key of 4.12, so that an old "off" counts; switching it on is an agreement.
     #[test]
-    fn the_usage_switch_is_on_from_the_factory_stands_in_privacy_and_is_stored() {
+    fn the_usage_switch_is_off_until_agreed_stands_in_privacy_and_is_stored() {
         let _language = crate::language_lock();
         let (mut page, dir) = real_page("nutzung-schalter", "{\n  \"nutzung_melden\": false\n}\n", &[]);
         // An old choice of 4.12 is read.
@@ -1665,7 +1794,7 @@ pub(in crate::sample) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The shortcuts stand on the page of keys and Stream Deck, all twelve in a card of their own beside the cards of
+    /// The shortcuts stand on the page of keys and Stream Deck, all of them in a card of their own beside the cards of
     /// the Stream Deck; the overlay page shows none of them.
     #[test]
     fn the_shortcuts_stand_on_the_page_of_keys_and_stream_deck_in_a_card_of_their_own() {
@@ -1675,7 +1804,7 @@ pub(in crate::sample) mod tests {
         bench.height = 2400.0;
         let shown = |texts: &[(String, Pos2)], key: &str| texts.iter().any(|(t, _)| *t == language::t(key));
         let rows: Vec<&str> = super::super::SHORTCUT_ROWS.1.iter().map(|(name, ..)| *name).collect();
-        assert_eq!(rows.len(), versekit_core::overlay::SHORTCUTS, "all twelve shortcuts");
+        assert_eq!(rows.len(), versekit_core::overlay::SHORTCUTS, "all the shortcuts");
         bench.page.go_to("hf_streamdeck");
         let texts = bench.settle();
         for row in &rows {
@@ -2316,7 +2445,7 @@ pub(in crate::sample) mod tests {
         use versekit_core::jsonio::{self, Value};
         use versekit_core::usage::PageUsage;
         let _language = crate::language_lock();
-        let settings = r#"{"karten_angeheftet": ["hangar"], "startseite_zuerst": "karten"}"#;
+        let settings = r#"{"nutzung_melden": true, "nutzung_gefragt": true, "karten_angeheftet": ["hangar"], "startseite_zuerst": "karten"}"#;
         let (mut page, dir) = start_page_in("nutzung", settings, &[]);
         assert!(page.usage.is_some(), "real data count");
         // Counting needs the network allowed; nothing here sends.
@@ -2384,7 +2513,7 @@ pub(in crate::sample) mod tests {
         use versekit_core::jsonio::{self, Value};
         use versekit_core::usage::PageUsage;
         let _language = crate::language_lock();
-        let (mut page, dir) = start_page_in("nutzung-bereich", "", &[]);
+        let (mut page, dir) = start_page_in("nutzung-bereich", r#"{"nutzung_melden": true, "nutzung_gefragt": true}"#, &[]);
         let host = || super::super::real_data::host_in(&dir, &[(versekit_core::envvars::ENV_NO_NET, "0")]);
         let counter = std::sync::Arc::new(PageUsage::new(Paths::new(host()), "5.0.0"));
         page.usage = Some(std::sync::Arc::clone(&counter));
@@ -2408,7 +2537,7 @@ pub(in crate::sample) mod tests {
         use versekit_core::jsonio::{self, Value};
         use versekit_core::usage::PageUsage;
         let _language = crate::language_lock();
-        let (mut page, dir) = start_page_in("suche-zaehlen", "", &[]);
+        let (mut page, dir) = start_page_in("suche-zaehlen", r#"{"nutzung_melden": true, "nutzung_gefragt": true}"#, &[]);
         let host = || super::super::real_data::host_in(&dir, &[(versekit_core::envvars::ENV_NO_NET, "0")]);
         let counter = std::sync::Arc::new(PageUsage::new(Paths::new(host()), "5.0.0"));
         page.usage = Some(std::sync::Arc::clone(&counter));
@@ -2445,7 +2574,7 @@ pub(in crate::sample) mod tests {
         use versekit_core::usage::PageUsage;
         let _language = crate::language_lock();
         // Pinned under both old names: one card.
-        let settings = r#"{"karten_angeheftet": ["zerlegen", "bergung"], "startseite_zuerst": "karten"}"#;
+        let settings = r#"{"nutzung_melden": true, "nutzung_gefragt": true, "karten_angeheftet": ["zerlegen", "bergung"], "startseite_zuerst": "karten"}"#;
         let (mut page, dir) = start_page_in("zerlegen-bergen", settings, &[]);
         let host = || super::super::real_data::host_in(&dir, &[(versekit_core::envvars::ENV_NO_NET, "0")]);
         let counter = std::sync::Arc::new(PageUsage::new(Paths::new(host()), "5.0.0"));
@@ -3606,6 +3735,8 @@ pub(in crate::sample) mod tests {
         assert_eq!(keys, ["hf_st_uebersicht"]);
         // A stored last page, a pinned tile or a jump with the old key opens the merged page, which has the buttons.
         let mut bench = preview();
+        // The overview is long (figures, hazards, jurisdictions, the heat map): tall enough to see all of it at once.
+        bench.height = 3000.0;
         bench.page.stats_tab = 2;
         bench.page.go_to("hf_st_auswertung");
         let texts = bench.settle();
@@ -3615,6 +3746,15 @@ pub(in crate::sample) mod tests {
             let name = language::t(key);
             assert!(texts.iter().any(|(text, _)| *text == name), "{name} on the merged page");
         }
+        // In a window of the least height the buttons are not in view at first, but the wheel brings them there.
+        let mut low = preview();
+        low.page.go_to("hf_st_uebersicht");
+        let first = low.settle();
+        let name = language::t("s_sa_jetzt");
+        assert!(!first.iter().any(|(text, _)| *text == name), "below the fold in a low window");
+        low.scroll_to_foot();
+        let foot = low.settle();
+        assert!(foot.iter().any(|(text, _)| *text == name), "{name} within reach by scrolling");
         // Counter-check: another page named is left alone.
         let mut other = preview();
         other.page.go_to("hf_bergung");

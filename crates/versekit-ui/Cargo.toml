@@ -30,6 +30,8 @@ log = "0.4"
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+# The reports of one test (`errors::captured`).
+versekit-core = { workspace = true, features = ["test-hilfen"] }
 egui_kittest.workspace = true
 versekit-orgserver.workspace = true
 
@@ -41,4 +43,5 @@ windows-sys = { workspace = true, features = [
     "Win32_System_Threading",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_ProcessStatus",
+    "Wdk_System_Threading",
 ] }

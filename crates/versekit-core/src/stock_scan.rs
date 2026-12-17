@@ -1171,6 +1171,15 @@ pub fn match_name(text: &str, names: &Names) -> Reading {
             reading = Reading { text: text.to_string(), ..again };
         }
     }
+    // The line as the name was found in it: the closing quote the recognition read as an `n` put back.
+    let mut seen = text.to_string();
+    if reading.certainty < Certainty::Sure
+        && let Some((mended, again)) = mend_closing_quote(text, names)
+    {
+        reading = Reading { text: text.to_string(), ..again };
+        seen = mended;
+    }
+    let text = seen.as_str();
     // A short name found inside a much longer line (`Sawbuck` in `16BR2 “Sawbuck” Repeater`, a card whose left edge
     // was cut off: `SW16BR2 “Sawbuck” Repeater`) leaves most of the line unexplained: it is in question.
     if reading.certainty == Certainty::Sure
@@ -1188,6 +1197,35 @@ pub fn match_name(text: &str, names: &Names) -> Reading {
         }
     }
     reading
+}
+
+/// The signs the recognition may read for a quote of the name, as the game writes them.
+const QUOTES: [char; 6] = ['"', '“', '”', '„', '«', '»'];
+
+/// A line with an opening quote and no closing one whose closing quote the recognition read as an `n` at the end of
+/// a word (`Pyro RYT "Black Cherryn Multi-Tool` of `Pyro RYT "Black Cherry" Multi-Tool`): the line with that word
+/// written without the `n` and a quote behind it, and the reading of it. Only a hit that is the name of the catalog
+/// exactly (or with mistakable characters) and sure counts, so a name that really ends in `n` stays as it is.
+fn mend_closing_quote(line: &str, names: &Names) -> Option<(String, Reading)> {
+    let opening = line.rfind(|c| QUOTES.contains(&c))?;
+    if line.chars().filter(|c| QUOTES.contains(c)).count() % 2 == 0 {
+        return None;
+    }
+    let after = opening + line[opening..].chars().next()?.len_utf8();
+    let mut at = after;
+    for word in line[after..].split_inclusive(char::is_whitespace) {
+        let start = at;
+        at += word.len();
+        let word = word.trim_end();
+        let Some(stem) = word.strip_suffix('n').filter(|stem| !stem.is_empty()) else { continue };
+        let end = start + word.len();
+        let mended = format!("{}{stem}\"{}", &line[..start], &line[end..]);
+        let reading = match_name_as_read(&mended, names);
+        if reading.certainty == Certainty::Sure && matches!(reading.how, How::Exact | How::Lookalike) {
+            return Some((mended, reading));
+        }
+    }
+    None
 }
 
 /// The words in quotes in a line (`"Balefire"`, `“Sawbuck”`), plain, each at least three letters long.
@@ -2098,6 +2136,8 @@ pub struct CardOutcome {
     pub quantity_read: bool,
     /// The lines of the card as read, for a bug report.
     pub lines: Vec<String>,
+    /// Every reading of the card that gave lines, for the question: what each read and how sure its name was.
+    pub passes: Vec<crate::stock_scan_book::NamePass>,
     /// The frame of the card on the screen.
     pub frame: Option<Area>,
     /// The tile under the pointer on the screen, where its frame was found.
@@ -2122,6 +2162,7 @@ impl CardOutcome {
             kind: CardKind::Item,
             quantity_read: false,
             lines: Vec::new(),
+            passes: Vec::new(),
             frame: None,
             tile_rect: None,
             tile_print: None,
@@ -2240,9 +2281,28 @@ pub fn combine(
         kind,
         quantity_read: quantity.is_some(),
         lines: readings.first().map(|r| r.lines.clone()).unwrap_or_default(),
+        passes: readings.iter().filter(|r| !r.lines.is_empty()).map(name_pass_of).collect(),
         frame: None,
         tile_rect: None,
         tile_print: None,
+    }
+}
+
+/// The most lines of a pass kept with a question.
+const PASS_LINES: usize = 8;
+
+/// One reading of the card as a note for the question: its lines, how sure the name was and the name it gave.
+fn name_pass_of(reading: &CardReading) -> crate::stock_scan_book::NamePass {
+    crate::stock_scan_book::NamePass {
+        lines: reading.lines.iter().take(PASS_LINES).cloned().collect(),
+        certainty: match reading.reading.certainty {
+            Certainty::None => "keine",
+            Certainty::Unclear => "unklar",
+            Certainty::Likely => "wahrscheinlich",
+            Certainty::Sure => "sicher",
+        }
+        .to_string(),
+        name: reading.reading.name.clone().unwrap_or_default(),
     }
 }
 
@@ -2967,6 +3027,7 @@ impl CardOutcome {
         let item = ScannedItem {
             tile_rect: self.tile_rect,
             tile_print: self.tile_print.as_ref().map(TilePrint::to_bytes),
+            passes: self.passes.clone(),
             ..ScannedItem::new(&name, self.quantity, measure, self.quality)
         };
         if self.certainty == Certainty::Sure && self.name.is_some() && self.quantity_read {

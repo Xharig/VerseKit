@@ -200,6 +200,11 @@ fn install(world: &World<'_>, release: &updater::Release, automatic: bool) -> Ro
             }
             Round::Sleep(auto_update::CHECK_INTERVAL)
         }
+        // A file that is not from the release workflow: the player hears it, also after an automatic update.
+        Done::Refused(said) => {
+            (world.tell)(Tell::Said(said));
+            Round::Sleep(auto_update::CHECK_INTERVAL)
+        }
     }
 }
 
@@ -327,7 +332,7 @@ pub(crate) fn at_exit(ending: &Ending<'_>) -> AtExit {
                     return AtExit::Nothing;
                 }
                 // The sentence for the player may name the program file: the log keeps to its own lines above.
-                Done::Stopped(_) => {
+                Done::Stopped(_) | Done::Refused(_) => {
                     note(format!("{version} not installed at the end"));
                     return AtExit::Nothing;
                 }

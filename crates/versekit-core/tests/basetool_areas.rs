@@ -382,8 +382,6 @@ fn start_blueprints_never_go_out_and_default_ones_are_never_removed_over_there()
     assert_eq!(removals, 0, "a start blueprint is never sent for removal");
 }
 
-/// Sets or lifts the read-only mark of a file (the write of the sync into it then fails on Windows).
-#[cfg(windows)]
 /// The five blueprints of issue 17: key of the collection, name of the collection, name of the Basetool, the GUID
 /// the Basetool moved it onto.
 const MOVED: [(&str, &str, &str, &str); 5] = [
@@ -598,6 +596,8 @@ fn a_blueprint_with_a_guid_goes_out_under_its_guid() {
     assert_eq!(link_of(&b.state(), key).as_deref(), Some(guid));
 }
 
+/// Sets or lifts the read-only mark of a file (the write of the sync into it then fails on Windows).
+#[cfg(windows)]
 fn read_only(path: &str, on: bool) {
     let mut permissions = std::fs::metadata(path).expect("file").permissions();
     permissions.set_readonly(on);

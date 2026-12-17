@@ -233,6 +233,27 @@
 .version .test{font-size:12px;font-weight:700;color:var(--leise);border:1px solid var(--linie-hell);border-radius:4px;padding:1px 8px}
 .version .inhalt{padding:0 0 20px 32px;font-size:16px}
 .version .inhalt h3{margin:18px 0 6px;font-size:15px;color:var(--neon)}
+.version summary .kurz{flex-basis:100%;padding-left:32px;color:var(--leise);font-size:15px}
+.version[open] summary .kurz{display:none}
+/* One card per change, the stripe at the left names its kind. */
+.version .punkt{--art:var(--neon);display:block;margin:8px 0;background:var(--flaeche);border:1px solid var(--linie);
+  border-left:4px solid var(--art);border-radius:var(--rund);overflow-wrap:anywhere}
+.version .punkt.bess{--art:#4aa3d8}
+.version .punkt.fix{--art:#ff7a1a}
+.version div.punkt,.version details.punkt>summary{padding:10px 14px 10px 38px}
+.version details.punkt>summary{display:block;position:relative;cursor:pointer;list-style:none}
+.version details.punkt>summary::-webkit-details-marker{display:none}
+.version details.punkt>summary::before{content:"";position:absolute;left:12px;top:13px;width:16px;height:16px;background:var(--leise);
+  -webkit-mask:url(symbole/chevron-right.svg) center/contain no-repeat;mask:url(symbole/chevron-right.svg) center/contain no-repeat;transform:none}
+.version details.punkt[open]>summary::before{transform:rotate(90deg)}
+.version details.punkt>summary:hover{background:var(--hover)}
+.version details.punkt>summary:hover::before{background:var(--neon)}
+.version .punkt .name{display:block;color:var(--text)}
+.version .punkt .satz{display:block}
+.version .punkt .rest{padding:0 14px 10px 38px}
+.version .punkt .rest p{margin:0}
+/* On a phone the cards take the whole width. */
+@media (max-width:640px){.version .inhalt,.version summary .kurz{padding-left:0}}
 .version .inhalt ul{margin:0;padding-left:20px}
 .version .inhalt li{margin:6px 0}
 .version .inhalt p{margin:8px 0}
@@ -240,6 +261,14 @@
 .version .vorspann{color:var(--text);border-left:2px solid var(--neon);padding-left:14px;margin:4px 0 6px}
 .version .kasten{border:1px solid var(--linie);border-radius:var(--rund);padding:4px 14px;margin:10px 0;background:var(--feld)}
 .verlauf-mehr{margin-top:20px}
+.verlauf-filter{display:flex;flex-wrap:wrap;gap:8px;flex-basis:100%}
+.verlauf-filter button{min-height:44px;padding:8px 16px;font:inherit;font-size:15px;color:var(--text);background:var(--feld);
+  border:1px solid var(--linie-hell);border-radius:var(--rund);cursor:pointer}
+.verlauf-filter button:hover{background:var(--hover);border-color:var(--neon)}
+.verlauf-filter button[aria-pressed=true]{color:var(--neon);border-color:var(--neon);box-shadow:inset 0 0 0 1px var(--neon)}
+#verlauf[data-filter=neu] [data-art]:not([data-art=neu]),#verlauf[data-filter=neu] .punkt:not(.neu),
+#verlauf[data-filter=bess] [data-art]:not([data-art=bess]),#verlauf[data-filter=bess] .punkt:not(.bess),
+#verlauf[data-filter=fix] [data-art]:not([data-art=fix]),#verlauf[data-filter=fix] .punkt:not(.fix){display:none}
 
 /* ---------- Closing download ---------- */
 .los{padding:72px 0 96px}
@@ -257,16 +286,23 @@
   .weiter li:nth-child(3){padding-left:0;border-left:0}
   .weiter li:nth-child(n+3){border-top:1px solid var(--linie)}
 }
-/* Header links stay on one line. Up to 1080 px there is no room for
-   "Your data" next to "Stream Deck" (measured: 36 px short at 1024); the
-   menu, the footer and "Is it safe?" still lead to it. */
+/* Header links stay on one line and the name keeps its width. Up to 1080 px
+   there is no room for "Your data" (the menu, the footer and "Is it safe?"
+   still lead to it), up to 960 px the links move closer together. */
 .kopf nav a.weg{white-space:nowrap}
+.kopf .marke{flex:none}
 @media (max-width:1080px){
   .kopf nav a.weg-breit{display:none}
 }
-/* Just above the phone menu (861 to 910 px) one line is 6 px too wide. */
-@media (max-width:910px){
-  .kopf nav a.weg{white-space:normal}
+@media (max-width:960px){
+  .kopf nav{gap:10px}
+  .kopf nav a.alle{padding-left:10px}
+}
+/* Just above the phone menu (861 to 900 px). */
+@media (max-width:900px){
+  .kopf nav{gap:8px}
+  .kopf nav a.alle{padding-left:8px}
+  .kopf nav a.kopf-laden{padding-left:8px;padding-right:8px}
 }
 @media (max-width:860px){
   .gross,.gross.andersrum{grid-template-columns:minmax(0,1fr);gap:24px}
@@ -413,3 +449,22 @@ img.zoom:focus-visible{outline:2px solid var(--neon);outline-offset:3px}
 .lightbox-zu:focus-visible{outline:2px solid var(--neon);outline-offset:2px}
 .lightbox-zu .ic{width:22px;height:22px}
 body.lb-offen{overflow:hidden}
+
+/* Header entry "Devices": a drop-down with Stream Deck and Touch Portal. Without
+   script (details/summary), on narrow screens both stand in the menu. */
+.kopf nav details.geraete{position:relative}
+.geraete summary{
+  list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px;
+  color:var(--leise);font-size:15px;white-space:nowrap;
+}
+.geraete summary::-webkit-details-marker{display:none}
+.geraete summary::after{content:"";width:14px;height:14px;background:currentColor;
+  -webkit-mask:url(symbole/chevron-right.svg) center/contain no-repeat;mask:url(symbole/chevron-right.svg) center/contain no-repeat;
+  transform:rotate(90deg)}
+.geraete[open] summary::after{transform:rotate(-90deg)}
+.geraete summary:hover{color:var(--neon)}
+.geraete.aktiv summary{color:var(--text);font-weight:700;box-shadow:inset 0 -2px 0 var(--neon);padding:4px 0}
+.geraete .menue-liste{right:auto;left:0}
+@media (max-width:860px){
+  .kopf nav details.geraete{display:none}
+}

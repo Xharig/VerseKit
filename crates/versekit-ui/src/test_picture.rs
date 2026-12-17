@@ -36,16 +36,16 @@ impl TestRenderer for Atlas {
         let mut textures = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (id, patch) in delta.set.iter().flat_map(|(id, patches)| patches.iter().map(move |patch| (id, patch))) {
             let egui::ImageData::Color(image) = &patch.image;
-            let [width, height] = image.size;
+            let [width, height] = image.resolution();
             match patch.pos {
                 None => {
-                    textures.insert(*id, ([width, height], image.pixels.clone()));
+                    textures.insert(*id, ([width, height], image.pixels().to_vec()));
                 }
                 Some([x, y]) => {
                     if let Some(([whole, _], pixels)) = textures.get_mut(id) {
                         for row in 0..height {
                             for column in 0..width {
-                                pixels[(y + row) * *whole + x + column] = image.pixels[row * width + column];
+                                pixels[(y + row) * *whole + x + column] = image.pixels()[row * width + column];
                             }
                         }
                     }

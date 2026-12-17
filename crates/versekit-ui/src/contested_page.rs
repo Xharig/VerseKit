@@ -612,7 +612,7 @@ fn maps_card(ui: &mut Ui, scheme: &Scheme, state: &mut ContestedState) {
             let picture = egui::Image::from_texture(egui::load::SizedTexture::from_handle(texture))
                 .alt_text(name.as_str())
                 .fit_to_original_size(1.0);
-            let (frame, picture_size) = (outer.size(), texture.size_vec2());
+            let (frame, picture_size) = (outer.size(), texture.resolution_vec2());
             let zoom = map_zoom_range(frame, picture_size);
             let view = &mut state.scenes[chosen];
             *view = constrain_view(*view, frame, picture_size);
@@ -1323,11 +1323,11 @@ mod tests {
                 .into_dimensions()
                 .expect("size");
         let whole = decode_map(small.bytes, 4096).expect("decodes");
-        assert_eq!(whole.size, [width as usize, height as usize], "as it is where it fits");
+        assert_eq!(whole.resolution(), [width as usize, height as usize], "as it is where it fits");
         let smaller = decode_map(small.bytes, 500).expect("decodes");
-        assert!(smaller.size[0].max(smaller.size[1]) <= 500, "{:?}", smaller.size);
+        assert!(smaller.resolution()[0].max(smaller.resolution()[1]) <= 500, "{:?}", smaller.resolution());
         let proportion = |size: [usize; 2]| size[0] as f32 / size[1] as f32;
-        assert!((proportion(smaller.size) - proportion(whole.size)).abs() < 0.01, "{:?}", smaller.size);
+        assert!((proportion(smaller.resolution()) - proportion(whole.resolution())).abs() < 0.01, "{:?}", smaller.resolution());
         assert!(decode_map(b"no picture", 4096).is_err(), "a file that is none is told, not a crash");
         // The big map of the page of the Contested Zones lies over what a card may hold in one texture.
         let (big, _) = image::ImageReader::with_format(std::io::Cursor::new(MAPS[0].bytes), image::ImageFormat::WebP)
@@ -1348,7 +1348,7 @@ mod tests {
             waited += 1;
             assert!(waited < 3000, "the map did not come");
         }
-        let texture_size = state.map_tex.as_ref().map(|(_, texture)| texture.size()).expect("texture");
+        let texture_size = state.map_tex.as_ref().map(|(_, texture)| texture.resolution()).expect("texture");
         assert!(texture_size[0].max(texture_size[1]) <= ctx.input(|i| i.max_texture_side), "{texture_size:?}");
         // The other tab: the old texture goes at once, the new one comes.
         state.map = 4;
@@ -1498,7 +1498,7 @@ mod tests {
             waited += 1;
             assert!(waited < 3000, "the map {map} did not come");
         }
-        let picture = state.map_tex.as_ref().map(|(_, texture)| texture.size_vec2()).expect("texture");
+        let picture = state.map_tex.as_ref().map(|(_, texture)| texture.resolution_vec2()).expect("texture");
         drive(ctx, state, Vec::new());
         let centre = state.map_frame.center();
         drive(ctx, state, vec![egui::Event::PointerMoved(centre)]);

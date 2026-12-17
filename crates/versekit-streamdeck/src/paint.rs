@@ -516,7 +516,7 @@ fn symbol_at(pixmap: &mut Pixmap, icon: &str, colour: Color, size: f32, x: f32, 
         colour.to_hex(),
         icon_body(icon)
     );
-    let Ok(tree) = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()) else { return };
+    let Ok(tree) = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default()) else { return };
     let scale = size / 24.0;
     let left = x - size / 2.0;
     let transform = Transform::from_row(scale, 0.0, 0.0, scale, left, middle - size / 2.0);

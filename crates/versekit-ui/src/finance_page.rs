@@ -146,6 +146,7 @@ impl Data {
             sales,
             movements: Vec::new(),
             transfers,
+            awards: Vec::new(),
         };
         let sessions = vec![
             session(
@@ -259,6 +260,16 @@ fn account_of(
     let item = |class: &str, guid: &str| items.item(class, guid).name().map(str::to_string);
     let place = |number: &str| places.place(number).name().map(str::to_string);
     finance::account_real(counts, steps, sessions, contracts, &finance::Namer { item: &item, place: &place })
+}
+
+/// The balance of the account the page shows (the Game.log after a balance was entered, the telemetry of the game
+/// for what it saw last); `None` while none is known. Reads the same files as [`Data::load`], without the book.
+pub fn balance_of(paths: &Paths) -> Option<f64> {
+    let journal_off = !stock_journal::enabled(paths);
+    let sessions = if journal_off { Vec::new() } else { stock_journal::sessions(&stock_journal::load(paths)) };
+    let (items, places) = (Items::load(paths), Places::load(paths));
+    let counts = finance::counts(paths);
+    account_of(&counts, &telemetry::steps(paths), &sessions, &contracts_of(paths), &items, &places).balance()
 }
 
 /// The contracts completed in the mission log, each with the reward the catalog states for its title.
@@ -869,6 +880,10 @@ fn sources(ui: &mut Ui, now: &Totals) {
         ],
         vec![plain(t("s_fi_q_auftraege")), plain(contracts_in), plain(contracts_out), plain(count(now.contracts))],
     ];
+    if now.bounties.count > 0 {
+        let sum = plain(money(now.bounties.sum));
+        rows.push(vec![plain(t("s_fi_q_praemien")), sum, dash(), plain(count(now.bounties.count))]);
+    }
     // The changes of the balance only the telemetry shows: a row of their own, so the sources add up to the tiles.
     if now.telemetry_in.count + now.telemetry_out.count > 0 {
         let side = |flow: &finance::Flow| if flow.count == 0 { dash() } else { plain(money(flow.sum)) };
@@ -1022,10 +1037,12 @@ pub fn booking_text(entry: &Entry) -> String {
         Booking::Opening => t("s_fi_b_start"),
         Booking::Check => t("s_fi_b_abgleich"),
         Booking::TelemetryOpening => t("s_fi_b_start_tm"),
+        Booking::Bounty if entry.quantity > 1 => tf("s_fi_b_praemie_tag", &[("0", Arg::from(entry.quantity))]),
         Booking::TelemetryCheck => t("s_fi_b_abgleich_tm"),
         Booking::TelemetryOther => t("s_fi_b_sonstiges_tm"),
         Booking::TransferIn => t("s_fi_b_ue_ein"),
         Booking::TransferOut => t("s_fi_b_ue_aus"),
+        Booking::Bounty => t("s_fi_b_praemie"),
         Booking::ContractDone => match &entry.what {
             Some(name) => tf("s_fi_b_auftrag", &[("0", Arg::from(name.clone()))]),
             None => t("s_fi_b_auftrag_ohne_name"),

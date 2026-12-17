@@ -656,6 +656,13 @@ impl MiningData {
         self.places.is_empty()
     }
 
+    /// Every word a raw material with places goes by, as [`norm_material`] writes it.
+    pub fn ore_words(&self) -> std::collections::HashSet<String> {
+        let ores: std::collections::HashSet<String> = self.ores.iter().map(|ore| self.material_key(&ore.name)).collect();
+        let other = self.aliases.iter().filter(|(_, of)| ores.contains(*of)).map(|(word, _)| word.clone());
+        self.ores.iter().map(|ore| norm_material(&ore.name)).chain(other).collect()
+    }
+
     /// The comparable key of a raw material across the three names it goes
     /// by (`Pressurized Ice`, `Ice (Raw)`, `Raw Ice`).
     pub fn material_key(&self, name: &str) -> String {

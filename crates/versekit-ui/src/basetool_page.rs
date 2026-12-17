@@ -191,6 +191,7 @@ impl Wire {
         let conn = Arc::new(
             Connection::new(config, transport, secrets, keys, version, clock.clone())
                 .with_test_lock(locked)
+                .with_channel_gate(paths.sync_gate())
                 .with_kept_key(versekit_core::testmode::basetool_keeps_key(&paths))
                 .with_write_budget(budget)
                 .with_journal(versekit_core::basetool::guard::Journal::from_env(&paths)),
@@ -737,6 +738,9 @@ fn connection_card(
             small(ui, &t("s_btv_override"), scheme.yellow);
         }
         let conn = wire.sync.connection();
+        if conn.paused() {
+            small(ui, &t("s_btv_testkanal"), scheme.yellow);
+        }
         if conn.test_locked() {
             small(ui, &t("s_btv_testbetrieb"), scheme.yellow);
         } else if conn.key_kept() {

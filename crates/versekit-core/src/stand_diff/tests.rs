@@ -306,6 +306,37 @@ fn a_reader_of_another_version_compares_common_fields_only() {
     assert!(same.rows.iter().any(|r| r.fate == Fate::Gone) && same.rows.iter().any(|r| r.fate == Fate::New));
 }
 
+/// After a change of the reader, raw and readable names of the same thing are one row and no change; a real rename
+/// stays one, and with the same reader the writing counts as before.
+#[test]
+fn a_new_writing_of_a_new_reader_is_no_change() {
+    let parts = |reader: &str, names: [&str; 3]| {
+        stand_of(
+            reader,
+            &[(
+                "teile.teile",
+                vec![
+                    ("a", entry(&[("name", text(names[0])), ("slot", text(names[0]))])),
+                    ("b", entry(&[("name", text(names[1]))])),
+                    ("c", entry(&[("name", text(names[2])), ("hp", Leaf::Int(1))])),
+                ],
+            )],
+        )
+    };
+    let old = parts("reader-1", ["RSI_Ursa_CargoGrid_Rear", "ugf_cargo_slot_a", "Old Gun"]);
+    let new = parts("reader-2", ["RSI Ursa CargoGrid Rear", "Ugf Cargo Slot A", "New Gun"]);
+    let cmp = compare(&old, &new);
+    let rewritten: Vec<_> = cmp.rows.iter().filter(|r| r.respelled).collect();
+    assert_eq!(rewritten.len(), 1, "one row for all of them: {:?}", cmp.rows);
+    assert_eq!((rewritten[0].count, rewritten[0].changes.len()), (2, 0));
+    assert_eq!(rewritten[0].class(), Class::LooksDifferent);
+    assert_eq!(cmp.counts[0].changed, 1, "only the real rename counts");
+    assert_eq!(cmp.rows.len(), 2);
+    let same = compare(&old, &Stand { reader: "reader-1".into(), ..new });
+    assert_eq!(same.counts[0].changed, 3, "with the same reader the writing is a change of the game");
+    assert!(same.rows.iter().all(|r| !r.respelled));
+}
+
 #[test]
 fn the_eigen_file_is_read_by_the_old_page_code() {
     let (paths, dir) = paths_in("eigen-file");

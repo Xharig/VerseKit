@@ -1628,6 +1628,84 @@ mod tests {
         assert_eq!(names, ["Hornet"]);
     }
 
+    /// Every ship of both stored files: where the number of slots or what fits differs between erkul's file alone and
+    /// the list of the pages ([`ErkulShips::merged`]). On real data:`VERSEKIT_MESSORDNER=<data folder> cargo test --release -p versekit-core
+    /// the_slots_of_the_game_data_against_erkul -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads the stored slot files of VERSEKIT_MESSORDNER"]
+    fn the_slots_of_the_game_data_against_erkul() {
+        let Ok(folder) = std::env::var("VERSEKIT_MESSORDNER") else { return };
+        let load = |name: &str| ErkulShips::load(&format!("{folder}/{name}"));
+        let (game, erkul) = (load(GAME_SHIPS_FILE), load(crate::ships::ERKUL_FILE));
+        let keys = |name: &str| -> Vec<String> {
+            let text = std::fs::read_to_string(format!("{folder}/{name}")).unwrap_or_default();
+            let root = crate::jsonio::loads(&text).unwrap_or(Value::Null);
+            let ships = root.as_object().and_then(|root| get(root, "schiffe")).and_then(Value::as_object);
+            ships.map(|ships| ships.iter().map(|(key, _)| key.clone()).collect()).unwrap_or_default()
+        };
+        let (game_keys, erkul_keys) = (keys(GAME_SHIPS_FILE), keys(crate::ships::ERKUL_FILE));
+        let id = |key: &'static str| ShipId { name: "", maker: "", short: key, maker_short: "" };
+        let sizes = |entry: &Map| -> Vec<(String, i64, i64)> {
+            let mut counted = slot_counts(entry);
+            counted.retain(|(kind, size, _)| INTERESTING.contains(&kind.as_str()) && *size > 0);
+            counted.sort();
+            counted
+        };
+        let merged = ErkulShips::merged(load(GAME_SHIPS_FILE), load(crate::ships::ERKUL_FILE));
+        println!("game data {} ships ({}), erkul {} ships ({})", game_keys.len(), game.game_version(), erkul_keys.len(), erkul.game_version());
+        let (mut same, mut differ) = (0, 0);
+        for key in &erkul_keys {
+            let key: &'static str = key.clone().leak();
+            let (Some(old), Some(new)) = (erkul.entry(id(key)), merged.entry(id(key))) else {
+                println!("- {key}: not in the game data");
+                continue;
+            };
+            let mut lines = Vec::new();
+            let (before, after) = (erkul.slot_count(id(key)), merged.slot_count(id(key)));
+            if before != after {
+                lines.push(format!("slots {before:?} -> {after:?}"));
+            }
+            let (old, new) = (sizes(old), sizes(new));
+            let mut kinds: Vec<(String, i64)> = old.iter().chain(&new).map(|(k, s, _)| (k.clone(), *s)).collect();
+            kinds.sort();
+            kinds.dedup();
+            for (kind, size) in kinds {
+                let number = |list: &[(String, i64, i64)]| {
+                    list.iter().filter(|(k, s, _)| *k == kind && *s == size).map(|(_, _, n)| *n).sum::<i64>()
+                };
+                if number(&old) != number(&new) {
+                    lines.push(format!("{kind} S{size} {} -> {}", number(&old), number(&new)));
+                }
+            }
+            if lines.is_empty() {
+                same += 1;
+            } else {
+                differ += 1;
+                println!("- {key}: {}", lines.join("; "));
+            }
+        }
+        println!("{same} the same, {differ} differ");
+        let new_ones = game_keys.iter().filter(|key| !erkul_keys.contains(key));
+        let (mut with, mut without) = (0, Vec::new());
+        for key in new_ones {
+            let key: &'static str = key.clone().leak();
+            match game.entry(id(key)).map(&sizes) {
+                Some(counted) if !counted.is_empty() => with += 1,
+                _ => without.push(key),
+            }
+        }
+        println!("only in the game data: {with} ships with slots, {} without: {}", without.len(), without.join(", "));
+        // The sizes the merged list takes over from erkul into a ship of the game data.
+        let changed: Vec<&String> = game_keys
+            .iter()
+            .filter(|key| {
+                let key: &'static str = key.as_str().to_string().leak();
+                game.entry(id(key)).map(&sizes) != merged.entry(id(key)).map(&sizes)
+            })
+            .collect();
+        println!("counts changed by what erkul fills in: {changed:?}");
+    }
+
     #[test]
     fn only_the_kinds_of_4_12_get_an_answer() {
         assert_eq!(INTERESTING.len(), 26);

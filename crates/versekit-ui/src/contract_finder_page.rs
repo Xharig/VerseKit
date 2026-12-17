@@ -276,6 +276,7 @@ fn sample_finder() -> Finder {
             systems: vec!["Stanton".into()],
             rank: rank("Contractor", 2200),
             rank_max: rank("Elite Contractor", 95250),
+            rank_gone: None,
             blueprints: Some(vec!["Halcyon Rifle".into(), "Halcyon Rifle Magazine".into()]),
         },
         Contract {
@@ -392,7 +393,10 @@ pub fn facts(contract: &Contract) -> Vec<String> {
         Some(names) if names.is_empty() => t("s_af_keine"),
         Some(names) => names.join(", "),
     };
-    let rank = contract.rank.as_ref().map_or_else(unknown, |rank| rank_text(rank, contract.rank_max.as_ref()));
+    let rank = match &contract.rank_gone {
+        Some(gone) => tf("s_af_rang_weg", &[("rang", Arg::from(gone.as_str()))]),
+        None => contract.rank.as_ref().map_or_else(unknown, |rank| rank_text(rank, contract.rank_max.as_ref())),
+    };
     vec![gains, cooldown, shareable, contract.region.clone().unwrap_or_else(unknown), rank, blueprints]
 }
 
@@ -496,7 +500,7 @@ fn row(ui: &mut Ui, scheme: &Scheme, contract: &Contract, least: &[f32]) {
             0 => {
                 match &contract.title {
                     Some(title) => {
-                        cell.add(egui::Label::new(RichText::new(title).strong()).wrap());
+                        crate::links::name_link_text(cell, &[crate::links::Kind::Contract], title, RichText::new(title).strong(), None);
                     }
                     None => {
                         // An identifier, not words: it may break anywhere.

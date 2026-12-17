@@ -118,7 +118,7 @@ impl HttpTransport {
         let tls = ureq::tls::TlsConfig::builder()
             .provider(ureq::tls::TlsProvider::Rustls)
             .root_certs(roots)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .unversioned_rustls_crypto_provider(Arc::new(crate::net::tls_provider()))
             .build();
         let agent = |proxy: bool| {
             let builder = ureq::Agent::config_builder()

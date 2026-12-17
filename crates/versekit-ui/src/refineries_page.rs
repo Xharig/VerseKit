@@ -77,6 +77,15 @@ fn cell(ui: &mut Ui, (width, height): (f32, f32), lift: f32, side: Align, text: 
     ui.interact(rect, placed.id.with("cell"), egui::Sense::hover())
 }
 
+/// The cell of a raw material: its name as the link to its page.
+fn name_cell(ui: &mut Ui, (width, height): (f32, f32), lift: f32, name: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+    let room = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.max.y - lift));
+    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(room).layout(Layout::bottom_up(Align::Min)));
+    inner.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    crate::links::name_link(&mut inner, crate::links::Kind::Ore, name);
+}
+
 /// Draws the page.
 pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) {
     state.follow(ui);
@@ -126,8 +135,7 @@ fn table(ui: &mut Ui, scheme: &Scheme, columns: &[Column], rows: &[refining::Row
             for (k, item) in rows.iter().enumerate() {
                 stripe_row(left, scheme, k, |cells| {
                     // As large as the values beside it: the names are read from a distance too.
-                    let name = RichText::new(&item.material);
-                    cell(cells, (material_width, row), lift, Align::Min, name);
+                    name_cell(cells, (material_width, row), lift, &item.material);
                 });
             }
         });

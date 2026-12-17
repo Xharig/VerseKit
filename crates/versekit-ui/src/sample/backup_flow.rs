@@ -972,9 +972,9 @@ mod tests {
         // The work counts its files.
         let other = Arc::clone(&progress);
         let paths_folder = folder.join("zaehlen");
-        std::fs::create_dir_all(paths_folder.join("Bestand")).unwrap();
+        std::fs::create_dir_all(paths_folder.join("Bauplaene")).unwrap();
         for name in ["a", "b", "c", "d", "e"] {
-            std::fs::write(paths_folder.join("Bestand").join(format!("{name}.json")), "[]").unwrap();
+            std::fs::write(paths_folder.join("Bauplaene").join(format!("{name}.json")), "[]").unwrap();
         }
         let host = host_in(&paths_folder, &[]);
         let target = folder.join("zaehlen.zip").to_string_lossy().into_owned();
@@ -991,8 +991,8 @@ mod tests {
     fn a_backup_is_written_where_the_player_picked_with_the_ending_and_told_in_the_line() {
         let _language = crate::language_lock();
         let (page, folder, data) = backup_page("sicherung-schreiben");
-        std::fs::create_dir_all(data.join("Bestand")).unwrap();
-        std::fs::write(data.join("Bestand").join("x.json"), "[1]").unwrap();
+        std::fs::create_dir_all(data.join("Bauplaene")).unwrap();
+        std::fs::write(data.join("Bauplaene").join("x.json"), "[1]").unwrap();
         let mut bench = Bench::new(page);
         bench.page.backup.phase =
             Phase::Saving(Pending::answered(Some(folder.join("meine").to_string_lossy().into_owned())));
@@ -1003,7 +1003,7 @@ mod tests {
         let bytes = std::fs::read(&target).unwrap();
         let names: Vec<String> =
             versekit_core::zip::entries(&bytes).unwrap().into_iter().map(|entry| entry.name).collect();
-        assert!(names.contains(&"Bestand/x.json".to_string()), "{names:?}");
+        assert!(names.contains(&"Bauplaene/x.json".to_string()), "{names:?}");
         assert_eq!(found.count, names.len() - 1, "the attachment is not counted");
         let said = bench.page.pin_notice.as_ref().map(|(_, text)| text.clone()).unwrap_or_default();
         assert!(said.contains("meine.zip") && said.contains(&found.count.to_string()), "{said}");
@@ -1020,8 +1020,8 @@ mod tests {
     fn a_backup_with_a_file_left_out_is_told_as_a_warning_with_the_name() {
         let _language = crate::language_lock();
         let (page, folder, data) = backup_page("sicherung-ausgelassen");
-        std::fs::create_dir_all(data.join("Bestand")).unwrap();
-        std::fs::write(data.join("Bestand").join("x.json"), "[1]").unwrap();
+        std::fs::create_dir_all(data.join("Bauplaene")).unwrap();
+        std::fs::write(data.join("Bauplaene").join("x.json"), "[1]").unwrap();
         // A file over the limit of the reader; a hole in the file system, nothing is read of it.
         std::fs::create_dir_all(data.join("Intern")).unwrap();
         let big = std::fs::File::create(data.join("Intern").join("riesig.json")).unwrap();
@@ -1066,22 +1066,22 @@ mod tests {
     fn a_backup_is_restored_only_when_the_player_says_yes_and_the_state_of_before_is_put_aside() {
         let _language = crate::language_lock();
         let (page, folder, data) = backup_page("sicherung-einspielen");
-        std::fs::create_dir_all(data.join("Bestand")).unwrap();
-        std::fs::write(data.join("Bestand").join("x.json"), "alt").unwrap();
+        std::fs::create_dir_all(data.join("Bauplaene")).unwrap();
+        std::fs::write(data.join("Bauplaene").join("x.json"), "alt").unwrap();
         let zip = folder.join("stand.zip").to_string_lossy().into_owned();
         assert!(backup::write(&page.store.as_ref().unwrap().paths, &zip, "5.0", &[]).is_ok());
-        std::fs::write(data.join("Bestand").join("x.json"), "neu").unwrap();
+        std::fs::write(data.join("Bauplaene").join("x.json"), "neu").unwrap();
         let mut bench = Bench::new(page);
         bench.page.backup.phase = Phase::Opening(Pending::answered(Some(zip.clone())));
         let texts = finish_until_asked(&mut bench);
         // The question names the date and the number of files, and the file is still the new one.
         assert!(shows(&texts, &language::t("s_mu_rest_einspielen")), "{texts:?}");
         assert!(shows(&texts, &language::t("abbrechen")));
-        assert_eq!(std::fs::read_to_string(data.join("Bestand").join("x.json")).unwrap(), "neu");
+        assert_eq!(std::fs::read_to_string(data.join("Bauplaene").join("x.json")).unwrap(), "neu");
         // No: nothing happens.
         bench.click(&language::t("abbrechen"));
         finish(&mut bench);
-        assert_eq!(std::fs::read_to_string(data.join("Bestand").join("x.json")).unwrap(), "neu");
+        assert_eq!(std::fs::read_to_string(data.join("Bauplaene").join("x.json")).unwrap(), "neu");
         assert!(files_named(&folder, "VerseKit-vorher").is_empty());
         assert!(!bench.page.take_restart());
         // Yes: the old state is back, the new one lies aside, and the program is asked to start anew.
@@ -1089,7 +1089,7 @@ mod tests {
         finish_until_asked(&mut bench);
         bench.click(&language::t("s_mu_rest_einspielen"));
         finish(&mut bench);
-        assert_eq!(std::fs::read_to_string(data.join("Bestand").join("x.json")).unwrap(), "alt");
+        assert_eq!(std::fs::read_to_string(data.join("Bauplaene").join("x.json")).unwrap(), "alt");
         let aside = files_named(&folder, "VerseKit-vorher");
         assert_eq!(aside.len(), 1, "{aside:?}");
         assert!(bench.page.take_restart(), "the program starts anew");
@@ -1441,8 +1441,8 @@ mod tests {
     fn a_backup_made_from_the_page_takes_the_controls_of_the_game_folder_along() {
         let _language = crate::language_lock();
         let (page, folder, data, _game) = controls_page("sicherung-steuerung", "a", 7200);
-        std::fs::create_dir_all(data.join("Bestand")).unwrap();
-        std::fs::write(data.join("Bestand").join("x.json"), "[1]").unwrap();
+        std::fs::create_dir_all(data.join("Bauplaene")).unwrap();
+        std::fs::write(data.join("Bauplaene").join("x.json"), "[1]").unwrap();
         let mut bench = Bench::new(page);
         // The clock of the window stands still, so the line is still there when it is read (see above).
         bench.time = Some(1000.0);
@@ -1576,7 +1576,7 @@ mod tests {
             &only_active,
             archive_of(&[
                 ("Steuerung/actionmaps.xml", xml("aktiv-quelle").as_bytes()),
-                ("Bestand/x.json", b"[1]"),
+                ("Bauplaene/x.json", b"[1]"),
                 (backup::INFO_FILE, info.as_bytes()),
             ]),
         )
@@ -1584,7 +1584,7 @@ mod tests {
         let no_controls = folder.join("ohne.zip");
         std::fs::write(
             &no_controls,
-            archive_of(&[("Bestand/x.json", b"[2]"), (backup::INFO_FILE, info.as_bytes())]),
+            archive_of(&[("Bauplaene/x.json", b"[2]"), (backup::INFO_FILE, info.as_bytes())]),
         )
         .unwrap();
         let mut bench = Bench::new(page);

@@ -59,9 +59,11 @@ pub static CONTRACT_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
     compile(&format!("<EM4>(?:{})</EM4>", CONTRACT_HEADINGS.map(regex::escape).join("|")))
 });
 
-/// The heading of a block of stock values as written, which only this tool writes.
+/// The heading of a block of stock values as written, which only this tool writes: plain after its own line break,
+/// or inside the emphasis tags earlier versions wrote around it (the item window of the game shows them raw).
 pub static STATS_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
-    compile(&format!("<EM4>(?:{})</EM4>", super::item_stats::HEADINGS.map(regex::escape).join("|")))
+    let headings = super::item_stats::HEADINGS.map(regex::escape).join("|");
+    compile(&format!(r"<EM4>(?:{headings})</EM4>|\\n(?:{headings})(?:\\n|$)"))
 });
 
 /// Whether a piece holds what marks a block as ours: a box, or the heading of a contract block or of a block of
@@ -73,6 +75,9 @@ pub fn is_ours(text: &str) -> bool {
 /// The box before a blueprint the player has, and before one he lacks.
 pub const BOX_HAVE: &str = "<EM4>[x]</EM4>";
 pub const BOX_MISSING: &str = "[  ]";
+/// The box of a blueprint the player has in the description of an item: plain, as the item window of the game does
+/// not read emphasis tags.
+pub const BOX_HAVE_ITEM: &str = "[x]";
 
 fn headings_alternation() -> String {
     HEADINGS.iter().map(|h| regex::escape(h)).collect::<Vec<_>>().join("|")

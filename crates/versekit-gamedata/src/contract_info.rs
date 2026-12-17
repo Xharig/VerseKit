@@ -424,6 +424,7 @@ pub fn terms(merged: &Json) -> Vec<(String, Terms)> {
                 reward: None,
                 reward_base: whole(contract.get("rewardUEC")).filter(|amount| *amount > 0),
                 giver: None,
+                rank_gone: None,
             };
             Some((title, terms))
         })

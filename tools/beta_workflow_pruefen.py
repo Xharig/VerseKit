@@ -11,7 +11,9 @@ Geprüft wird, ohne YAML-Bibliothek (nur die Schreibweise dieser Datei):
 3. kein Aufruf von `release.yml` (der lädt den Klartext-Installer hoch);
 4. `RUST_VERSION` ist dieselbe wie in `release.yml`;
 5. jede Aktion ist auf einen Commit festgenagelt;
-6. kein `${{ }}` in `run:`; die beiden Geheimnisse der Beta stehen nur in `env:`.
+6. kein `${{ }}` in `run:`; die beiden Geheimnisse der Beta stehen nur in `env:`;
+7. beide Bau-Jobs (Windows, Linux) machen den Herkunftsnachweis ohne `continue-on-error`, und kein Schritt fängt
+   sein Scheitern ab (`steps.herkunft.outcome`): ohne Nachweis installiert das Programm keine Beta.
 """
 import re
 import sys
@@ -24,6 +26,7 @@ VERSCHLUESSELT = re.compile(r'\.(vkbeta|vkkey)$')
 ERLAUBT_ANHANG = re.compile(r'(\.(vkbeta|vkkey)|^SHA256SUMS\.txt)$')
 FESTGENAGELT = re.compile(r'^\S+@[0-9a-f]{40}(\s|$)')
 GEHEIMNISSE = ('VERSEKIT_BETA_TESTER', 'VERSEKIT_BETA_SCHLUESSEL')
+HERKUNFT = 'actions/attest-build-provenance@'
 
 
 def schritte(text):
@@ -77,9 +80,18 @@ def pruefe(beta, release):
     elif rust_version(beta) != rust_version(release):
         funde.append('RUST_VERSION in beta.yml (%s) ist nicht die von release.yml (%s)' % (rust_version(beta), rust_version(release)))
     hochgeladen = 0
+    nachweise = 0
     for schritt in schritte(beta):
         kopf = '\n'.join(z for _, z in schritt)
         aktion = re.search(r'uses:\s*(\S+)', kopf)
+        if aktion and aktion.group(1).startswith(HERKUNFT):
+            nachweise += 1
+            if werte(schritt, 'continue-on-error'):
+                funde.append('Zeile %d: der Herkunftsnachweis hat continue-on-error (ohne ihn installiert das Programm '
+                             'keine Beta)' % schritt[0][0])
+        for nummer, zeile in schritt:
+            if 'steps.herkunft.outcome' in zeile:
+                funde.append('Zeile %d: ein Schritt fängt das Scheitern des Herkunftsnachweises ab' % nummer)
         if aktion and not aktion.group(1).startswith('./') and not FESTGENAGELT.match(aktion.group(1) + ' '):
             funde.append('Zeile %d: %s ist nicht auf einen Commit festgenagelt' % (schritt[0][0], aktion.group(1)))
         if aktion and aktion.group(1).startswith('actions/upload-artifact@'):
@@ -111,6 +123,8 @@ def pruefe(beta, release):
                     funde.append('Zeile %d: das Geheimnis %s steht nicht als env:-Wert' % (nummer, name))
     if hochgeladen == 0:
         funde.append('beta.yml lädt gar nichts hoch: die Prüfung wäre leer')
+    if nachweise < 2:
+        funde.append('beta.yml macht %d Herkunftsnachweise statt je einen im Windows- und im Linux-Job' % nachweise)
     return funde
 
 
@@ -131,8 +145,19 @@ def selbsttest(beta, release):
         'Aufruf von release.yml': ('jobs:\n', 'jobs:\n  fremd:\n    uses: ./.github/workflows/release.yml\n'),
         'andere RUST_VERSION': (rust, "RUST_VERSION: '1.0.0'"),
         'Aktion ohne Commit': ('actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f', 'actions/upload-artifact@v6'),
-        '${{ }} in run:': ('run: echo "::warning title=Build provenance::No build provenance for $TAG',
-                           'run: echo "::warning title=${{ env.TAG }}::No build provenance for $TAG'),
+        '${{ }} in run:': ('run: bash packaging/appimage.sh --pack', 'run: bash packaging/appimage.sh --pack ${{ env.TAG }}'),
+        'Herkunft mit continue-on-error': ('        id: herkunft\n', '        id: herkunft\n        continue-on-error: true\n'),
+        'Herkunft fehlt im Linux-Job': (
+            '        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2\n'
+            '        with:\n          subject-path: dist/VerseKit-x86_64.AppImage\n',
+            '        run: echo no provenance\n'),
+        'alte Warnung statt Abbruch': (
+            '      - name: Encrypt the AppImage\n',
+            '      - name: Build provenance failed\n'
+            "        if: steps.herkunft.outcome == 'failure'\n"
+            '        run: echo "::warning title=Build provenance::No build provenance for $TAG - the beta goes out without it"\n'
+            '\n'
+            '      - name: Encrypt the AppImage\n'),
         'Geheimnis in run:': ('python .github/scripts/beta_masken.py "$liste"',
                               'python .github/scripts/beta_masken.py "${{ secrets.VERSEKIT_BETA_TESTER }}"'),
     }

@@ -34,7 +34,7 @@
 use crate::collection::{self, Collection};
 use crate::jsonio::{self, Map, Value};
 use crate::logscan::Identity;
-use crate::paths::Paths;
+use crate::paths::{Paths, TEST_CHANNELS};
 
 /// The file beside the collection.
 pub const FILE_NAME: &str = "bestand-konten.json";
@@ -44,11 +44,29 @@ pub const FILE_NAME: &str = "bestand-konten.json";
 pub struct Account {
     pub handle: String,
     pub id: Option<String>,
+    /// The channels whose logs showed this account (upper case, in the order they were seen); empty: not known.
+    pub channels: Vec<String>,
     /// The blueprints in the form of the collection: `{"bauplaene": {key: entry}}`.
     pub data: Map,
 }
 
 impl Account {
+    /// The test channel this account comes from: set where the logs showed it in test channels only, never in LIVE.
+    pub fn test_channel(&self) -> Option<&str> {
+        let only_test = self.channels.iter().all(|c| TEST_CHANNELS.iter().any(|t| c.eq_ignore_ascii_case(t)));
+        if only_test { self.channels.first().map(String::as_str) } else { None }
+    }
+
+    /// Notes that a log of `channel` showed this account. True if that was new.
+    pub fn note_channel(&mut self, channel: &str) -> bool {
+        let channel = channel.trim().to_uppercase();
+        if channel.is_empty() || self.channels.contains(&channel) {
+            return false;
+        }
+        self.channels.push(channel);
+        true
+    }
+
     /// How many blueprints the account has.
     pub fn count(&self) -> usize {
         collection::count(&self.data)
@@ -91,7 +109,16 @@ impl AccountStock {
                     Some(value @ Value::Object(_)) => value.clone(),
                     _ => Value::Object(Map::new()),
                 };
-                Some(Account { handle, id: text(item.get("kennung")), data: vec![("bauplaene".into(), blueprints)] })
+                let channels = match item.get("kanaele") {
+                    Some(Value::Array(list)) => list.iter().filter_map(|c| text(Some(c))).collect(),
+                    _ => Vec::new(),
+                };
+                Some(Account {
+                    handle,
+                    id: text(item.get("kennung")),
+                    channels,
+                    data: vec![("bauplaene".into(), blueprints)],
+                })
             })
             .collect();
         AccountStock { accounts }
@@ -104,11 +131,15 @@ impl AccountStock {
             .iter()
             .map(|account| {
                 let blueprints = account.data.iter().find(|(k, _)| k == "bauplaene").map(|(_, v)| v.clone());
-                Value::Object(vec![
+                let mut fields = vec![
                     ("handle".into(), Value::str(&account.handle)),
                     ("kennung".into(), account.id.as_deref().map_or(Value::Null, Value::str)),
-                    ("bauplaene".into(), blueprints.unwrap_or_else(|| Value::Object(Map::new()))),
-                ])
+                ];
+                if !account.channels.is_empty() {
+                    fields.push(("kanaele".into(), Value::Array(account.channels.iter().map(Value::str).collect())));
+                }
+                fields.push(("bauplaene".into(), blueprints.unwrap_or_else(|| Value::Object(Map::new()))));
+                Value::Object(fields)
             })
             .collect();
         let root = Value::Object(vec![("version".into(), Value::int(1)), ("konten".into(), Value::Array(items))]);
@@ -137,6 +168,7 @@ impl AccountStock {
                 self.accounts.push(Account {
                     handle: handle.to_string(),
                     id: identity.id.clone(),
+                    channels: Vec::new(),
                     data: vec![("bauplaene".into(), Value::Object(Map::new()))],
                 });
                 self.accounts.len() - 1
@@ -175,6 +207,47 @@ impl AccountStock {
         }
     }
 
+    /// Notes that a log of `channel` showed the account of `identity`, if the file holds it. True if that was new.
+    /// Only by number: a log that tells just the handle says nothing about the channel of an account, since the
+    /// same handle is the main account in LIVE and a second account (own number) in a test channel.
+    pub fn note_channel(&mut self, identity: &Identity, channel: &str) -> bool {
+        let Some(id) = identity.id.as_deref() else { return false };
+        self.accounts.iter_mut().find(|a| a.id.as_deref() == Some(id)).is_some_and(|a| a.note_channel(channel))
+    }
+
+    /// Forgets every channel kept and notes them again from the logs: heals lists that took the channel by handle.
+    /// True if the channels are not what they were.
+    pub fn rebuild_channels(&mut self, paths: &Paths) -> bool {
+        let before: Vec<Vec<String>> = self.accounts.iter().map(|a| a.channels.clone()).collect();
+        for account in &mut self.accounts {
+            account.channels.clear();
+        }
+        self.derive_channels(paths);
+        before != self.accounts.iter().map(|a| a.channels.clone()).collect::<Vec<_>>()
+    }
+
+    /// Notes the channels of the accounts from the logs of every channel installed (the logs of another channel
+    /// than the followed one were never read for this): for lists written before the channel was kept. True if
+    /// anything was new. Reads each log at most once more; what it learns about a log is remembered like elsewhere.
+    pub fn derive_channels(&mut self, paths: &Paths) -> bool {
+        let source = crate::logsource::LogSource::new(paths, crate::logsource::LogSource::sources_of(paths));
+        let mut changed = false;
+        for (channel, folder, _) in paths.installed_channels() {
+            let mut files = paths.log_backups(Some(&folder));
+            files.extend(paths.game_log(Some(&folder)));
+            for file in files {
+                let identity = source.identity_of_file(&file);
+                changed |= self.note_channel(&identity, &channel);
+            }
+        }
+        changed
+    }
+
+    /// The test channel of each account (see [`Account::test_channel`]), in the order of the file.
+    pub fn test_channels(&self) -> Vec<Option<String>> {
+        self.accounts.iter().map(|a| a.test_channel().map(str::to_string)).collect()
+    }
+
     /// The handles of the accounts with their count, in the order of the file.
     pub fn summary(&self) -> Vec<(String, usize)> {
         self.accounts.iter().map(|a| (a.handle.clone(), a.count())).collect()
@@ -204,6 +277,121 @@ mod tests {
 
     fn who(handle: &str, id: Option<&str>) -> Identity {
         Identity { handle: Some(handle.into()), id: id.map(str::to_string) }
+    }
+
+    #[test]
+    fn an_account_seen_in_a_test_channel_only_carries_that_channel() {
+        let (paths, dir) = paths("kanal");
+        let names = BackRoute { paths: &paths, archive: &NoArchive };
+        let collection = Collection {
+            paths: &paths,
+            catalog: &NoCatalog,
+            names: &names,
+            exports: &NoExports,
+            clock: || "2026-12-12 20:00:00".into(),
+        };
+        let mut stock = AccountStock::default();
+        let ptu = who("Xharig", Some("77"));
+        assert!(stock.add(&collection, &ptu, "Kragen", "log", None));
+        assert_eq!(stock.test_channels(), [None], "no channel known yet: nothing to show");
+        assert!(stock.note_channel(&ptu, "ptu"));
+        assert!(!stock.note_channel(&ptu, "PTU"), "once");
+        assert!(!stock.note_channel(&who("Fremd", Some("1")), "PTU"), "an account that is not in the file");
+        assert_eq!(stock.test_channels(), [Some("PTU".to_string())]);
+        // Seen in LIVE as well: not an account of a test channel only.
+        assert!(stock.note_channel(&ptu, "LIVE"));
+        assert_eq!(stock.test_channels(), [None]);
+
+        // Written and read again; a file of before the channel was kept has none.
+        let mut only_test = AccountStock::default();
+        assert!(only_test.add(&collection, &who("Xharig", Some("78")), "Helm", "log", None));
+        assert!(only_test.note_channel(&who("Xharig", Some("78")), "PTU"));
+        let _lock = jsonio::lock_saves();
+        only_test.save(&paths).unwrap();
+        let again = AccountStock::load(&paths);
+        assert_eq!(again, only_test);
+        assert_eq!(again.test_channels(), [Some("PTU".to_string())]);
+        assert!(std::fs::read_to_string(path(&paths)).unwrap().contains("kanaele"));
+        let old = r#"{"version": 1, "konten": [{"handle": "Xharig", "kennung": "78", "bauplaene": {}}]}"#;
+        std::fs::write(path(&paths), old).unwrap();
+        let old = AccountStock::load(&paths);
+        assert_eq!(old.accounts.len(), 1);
+        assert_eq!(old.test_channels(), [None], "an old file loads without a channel");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A list written before the channel was kept gets it from the logs of each installed channel: the account whose
+    /// number is only in the PTU log is of PTU, the one in both is not "of a test channel only".
+    #[test]
+    fn the_channels_of_an_old_list_come_from_the_logs_of_every_channel() {
+        let (paths, dir) = paths("kanal-ableiten");
+        let game = std::path::Path::new(&dir).join("StarCitizen");
+        let log = |channel: &str, handle: &str, id: &str| {
+            let folder = game.join(channel);
+            std::fs::create_dir_all(&folder).unwrap();
+            let text = format!(
+                "<Legacy login response> [CIG-net] User Login Success - Handle[{handle}] - Time\n\
+                 <AccountLoginCharacterStatus_Character> x - accountId {id} - name N - state STATE_CURRENT\n"
+            );
+            std::fs::write(folder.join("Game.log"), text).unwrap();
+            std::fs::write(folder.join("Data.p4k"), "").unwrap();
+        };
+        log("LIVE", "Xharig", "11");
+        log("PTU", "Xharig", "77");
+        assert!(paths.set_setting("spiel_ordner", Value::str(game.join("LIVE").to_string_lossy().into_owned())));
+        let mut stock = AccountStock::default();
+        stock.accounts.push(Account {
+            handle: "Xharig".into(),
+            id: Some("77".into()),
+            channels: Vec::new(),
+            data: vec![("bauplaene".into(), Value::Object(Map::new()))],
+        });
+        assert!(stock.derive_channels(&paths));
+        assert_eq!(stock.test_channels(), [Some("PTU".to_string())]);
+        assert!(!stock.derive_channels(&paths), "nothing new the second time");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The same handle is the main account in LIVE (old logs: handle only) and a second account in PTU (own number):
+    /// a LIVE log without a number must not mark the second account as LIVE; a list that already did is healed.
+    #[test]
+    fn a_log_with_the_handle_only_does_not_set_the_channel_of_the_second_account() {
+        let (paths, dir) = paths("kanal-handle");
+        let game = std::path::Path::new(&dir).join("StarCitizen");
+        let put = |channel: &str, text: &str| {
+            let folder = game.join(channel);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("Game.log"), text).unwrap();
+            std::fs::write(folder.join("Data.p4k"), "").unwrap();
+        };
+        put("LIVE", "<Legacy login response> [CIG-net] User Login Success - Handle[Xharig] - Time\n");
+        put(
+            "PTU",
+            "<Legacy login response> [CIG-net] User Login Success - Handle[Xharig] - Time\n\
+             <AccountLoginCharacterStatus_Character> x - accountId 6100307 - name N - state STATE_CURRENT\n",
+        );
+        assert!(paths.set_setting("spiel_ordner", Value::str(game.join("LIVE").to_string_lossy().into_owned())));
+        let second = || Account {
+            handle: "Xharig".into(),
+            id: Some("6100307".into()),
+            channels: Vec::new(),
+            data: vec![("bauplaene".into(), Value::Object(Map::new()))],
+        };
+        let mut stock = AccountStock { accounts: vec![second()] };
+        assert!(stock.derive_channels(&paths));
+        assert_eq!(stock.accounts[0].channels, ["PTU"]);
+        assert_eq!(stock.test_channels(), [Some("PTU".to_string())]);
+        assert!(!stock.note_channel(&who("Xharig", None), "LIVE"), "a handle alone tells nothing");
+
+        // Healing: a file that already holds LIVE, PTU, TECH-PREVIEW for the account is rebuilt from the logs.
+        let mut wrong = AccountStock { accounts: vec![second()] };
+        wrong.accounts[0].channels = ["LIVE", "PTU", "TECH-PREVIEW"].map(String::from).to_vec();
+        assert_eq!(wrong.test_channels(), [None]);
+        assert!(wrong.rebuild_channels(&paths));
+        assert_eq!(wrong.accounts[0].channels, ["PTU"]);
+        assert_eq!(wrong.test_channels(), [Some("PTU".to_string())]);
+        assert!(!wrong.rebuild_channels(&paths), "nothing changes the second time");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

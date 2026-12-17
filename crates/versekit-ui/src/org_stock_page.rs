@@ -2474,7 +2474,12 @@ fn lot_row(
     let room = (cell.available_width() * 0.55).max(60.0);
     cell.scope(|c| {
         c.set_max_width(room);
-        c.add(egui::Label::new(RichText::new(&lot.name).strong().color(color(tone))).truncate());
+        c.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        let mut shown = widgets::bold(c, lot.name.clone(), egui::TextStyle::Body);
+        if lot.stolen {
+            shown = shown.color(color(tone));
+        }
+        crate::links::name_link_text(c, &[crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good], &lot.name, shown, Some(color(tone)));
     });
     component_chip(&mut cell, scheme, lot);
     let refs: Vec<(&str, Color)> = marks.iter().map(|(m, c)| (m.as_str(), *c)).collect();

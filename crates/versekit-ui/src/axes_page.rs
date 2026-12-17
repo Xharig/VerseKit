@@ -627,20 +627,14 @@ fn lead(ui: &mut Ui, scheme: &Scheme) {
     ui.add_space(GAP);
 }
 
-/// Does what was asked for, and closes the menus where a question now waits on the page: it stands under the tabs
-/// and must not hide behind a menu.
+/// Does what was asked for, and closes the menus where a question now waits: its window stands alone.
 fn finish(ui: &Ui, state: &mut AxesState, paths: &Paths, act: Option<Act>) {
     run(state, paths, act);
-    if state.pending.as_ref().is_some_and(|pending| asked_on_top(pending.change)) {
+    if state.pending.is_some() {
         for menu in [DEVICE_MENU, SET_MENU] {
             egui::Popup::close_id(ui.ctx(), egui::Id::unique(menu));
         }
     }
-}
-
-/// The changes whose question stands under the tabs (the old entries ask in their own card).
-fn asked_on_top(change: Change) -> bool {
-    !matches!(change, Change::Clean | Change::Adopt)
 }
 
 /// The foot below the page, outside the scrolling: "write" and "discard", the mark of an unsaved change and why
@@ -821,18 +815,18 @@ fn device_menu(ui: &mut Ui, scheme: &Scheme, look: &Look, block: Option<&DeviceB
 
 /// The menu "Gerätesatz": the saved sets with "apply" and "delete", and a new set under a name. Applying asks first
 /// (and is blocked while the game runs or when there is nothing to change); deleting asks too; a name that exists
-/// asks before it is overwritten. The questions stand under the tabs.
+/// asks before it is overwritten. The questions are windows.
 fn sets_menu(ui: &mut Ui, scheme: &Scheme, state: &mut AxesState, look: &Look, word: &str) -> Option<Act> {
     menu(ui, scheme, SET_MENU, word, None, |menu| sets_body(menu, scheme, state, look)).flatten()
 }
 
-/// The question of a change that waits for its yes, under the tabs, with its two answers.
+/// The question of a change that waits for its yes: a window in the middle, with its two answers.
 fn question(ui: &mut Ui, scheme: &Scheme, state: &AxesState, look: &Look) -> Option<Act> {
-    let pending = state.pending.as_ref().filter(|pending| asked_on_top(pending.change))?;
+    let pending = state.pending.as_ref()?;
     let names = [("0", Arg::from(pending.from_name.as_str())), ("1", Arg::from(pending.to_name.as_str()))];
-    let (text, danger) = match pending.change {
-        Change::Align => (tf("s_ac_angleichen_frage", &names), false),
-        Change::Swap => (tf("s_ac_tausch_frage", &names), false),
+    let (title, text, danger) = match pending.change {
+        Change::Align => ("s_ac_kopf_angleichen", tf("s_ac_angleichen_frage", &names), false),
+        Change::Swap => ("s_ac_kopf_tauschen", tf("s_ac_tausch_frage", &names), false),
         Change::SetApply => {
             let set = look.sets.iter().find(|set| set.name == pending.from)?;
             let (settings, missing) = device_sets::plan(set, &look.summary.blocks, &look.summary.game);
@@ -842,25 +836,26 @@ fn question(ui: &mut Ui, scheme: &Scheme, state: &AxesState, look: &Look) -> Opt
                 text.push_str("\n\n");
                 text.push_str(&tf("s_gs_fehlt", &[("0", Arg::from(missing.join(", ").as_str()))]));
             }
-            (text, false)
+            ("s_gs_titel", text, false)
         }
-        Change::SetDelete => (tf("s_gs_loeschen_frage", &[("0", Arg::from(pending.from.as_str()))]), true),
-        Change::SetOverwrite => (tf("s_gs_ueberschreiben_frage", &[("0", Arg::from(pending.from.as_str()))]), true),
-        Change::Clean | Change::Adopt => return None,
+        Change::SetDelete => {
+            ("s_gs_titel", tf("s_gs_loeschen_frage", &[("0", Arg::from(pending.from.as_str()))]), true)
+        }
+        Change::SetOverwrite => {
+            ("s_gs_titel", tf("s_gs_ueberschreiben_frage", &[("0", Arg::from(pending.from.as_str()))]), true)
+        }
+        Change::Clean => {
+            let key = if look.dead == 1 { "s_ac_aufraeumen_frage_eins" } else { "s_ac_aufraeumen_frage" };
+            let text = tf(key, &[("0", Arg::from(i64::try_from(look.dead).unwrap_or(i64::MAX)))]);
+            ("s_ac_befund", text, true)
+        }
+        Change::Adopt => {
+            let text = tf("s_ac_uebernehmen_frage", &[("0", Arg::from(pending.from_name.as_str()))]);
+            ("s_ac_befund", text, false)
+        }
     };
-    let frame = egui::Frame::new()
-        .fill(color(scheme.surface))
-        .stroke(egui::Stroke::new(1.0, color(scheme.gold)))
-        .corner_radius(control_radius(scheme))
-        .inner_margin(egui::Margin::same(10));
-    let answer = frame
-        .show(ui, |ui| {
-            ui.set_max_width(widgets::READ_WIDTH);
-            ask(ui, scheme, &text, danger)
-        })
-        .inner;
-    ui.add_space(GAP);
-    answer
+    widgets::question_dialog(ui.ctx(), scheme, "achsen-frage", &t(title), &text, danger)
+        .map(|yes| if yes { Act::Confirm } else { Act::Cancel })
 }
 
 /// The card of the axis: its name and device on top, the large curve at the left, the presets, the sliders and the
@@ -1271,26 +1266,8 @@ struct Pending {
     to_name: String,
 }
 
-/// The question under a button and its two answers.
-fn ask(ui: &mut Ui, scheme: &Scheme, text: &str, danger: bool) -> Option<Act> {
-    ui.add(egui::Label::new(text).wrap());
-    ui.add_space(GAP / 2.0);
-    let mut answer = None;
-    ui.horizontal_wrapped(|ui| {
-        if ui.add(widgets::Button::new(&t("abbrechen"), ButtonKind::Normal, scheme)).clicked() {
-            answer = Some(Act::Cancel);
-        }
-        // What cannot be taken back is red from the start.
-        let kind = if danger { ButtonKind::Danger } else { ButtonKind::Strong };
-        if ui.add(widgets::Button::new(&t("s_mlg_bestaetigen"), kind, scheme)).clicked() {
-            answer = Some(Act::Confirm);
-        }
-    });
-    answer
-}
-
 /// What the menu of the device sets holds: the saved sets, each with "apply" and "delete", and below them the name
-/// and the button for a new set. The questions stand under the tabs ([`question`]).
+/// and the button for a new set. The questions are windows ([`question`]).
 fn sets_body(ui: &mut Ui, scheme: &Scheme, state: &mut AxesState, look: &Look) -> Option<Act> {
     block_title(ui, &t("s_gs_titel"));
     small(ui, scheme, &t("s_gs_lead"));
@@ -1431,13 +1408,7 @@ fn leftovers_body(ui: &mut Ui, scheme: &Scheme, state: &mut AxesState, look: &Lo
             from_name: String::new(),
             to_name: String::new(),
         };
-        if state.pending.as_ref() == Some(&wanted) {
-            let key = if look.dead == 1 { "s_ac_aufraeumen_frage_eins" } else { "s_ac_aufraeumen_frage" };
-            let text = tf(key, &[("0", Arg::from(i64::try_from(look.dead).unwrap_or(i64::MAX)))]);
-            if let Some(next) = ask(ui, scheme, &text, true) {
-                act = Some(next);
-            }
-        } else if ui
+        if ui
             .add(widgets::Button::new(&t("s_ac_aufraeumen"), ButtonKind::Danger, scheme).blocked(quiet))
             .clicked()
         {
@@ -1487,11 +1458,6 @@ fn leftovers_body(ui: &mut Ui, scheme: &Scheme, state: &mut AxesState, look: &Lo
             if case.ambiguous {
                 // A wrong stick with the old values is worse than none: only shown, never written.
                 small(ui, scheme, &t("s_ac_name_mehrfach"));
-            } else if state.pending.as_ref() == Some(&wanted) {
-                let text = tf("s_ac_uebernehmen_frage", &[("0", Arg::from(case.name.as_str()))]);
-                if let Some(next) = ask(ui, scheme, &text, false) {
-                    act = Some(next);
-                }
             } else {
                 let label = t("s_ac_uebernehmen");
                 let spoken = format!("{label}: {}", case.name);
@@ -3043,6 +3009,35 @@ mod tests {
         assert!(!said.fault && said.text == tf("s_gs_geloescht", &[("0", Arg::from("mit Pedalen"))]), "{said:?}");
         let none = t("s_gs_keine");
         assert!(bench.reveal(|bench| bench.rects.iter().any(|(text, _)| *text == none)), "{texts:?}");
+        let _ = std::fs::remove_dir_all(&bench.home);
+    }
+
+    /// Every question of the page is a window (they overwrite or delete).
+    #[test]
+    fn the_questions_of_this_page_are_windows() {
+        use crate::question_check::asks_in_a_window;
+        let _guard = setup();
+        let scheme = theme::current();
+        // The old entries at the end of the page: clearing and carrying over.
+        for (name, trigger) in [
+            ("aufraeumen", t("s_ac_aufraeumen")),
+            ("uebernehmen", format!("{}: LEFT VPC Stick", t("s_ac_uebernehmen"))),
+        ] {
+            let mut bench = Bench::new(&format!("fenster-{name}"), Some(&file()));
+            bench.settle();
+            bench.click(&t("s_ac_befund"));
+            let state = std::mem::take(&mut bench.state);
+            let add = |ui: &mut Ui, state: &mut AxesState| show_page(ui, scheme, state, &bench.paths);
+            asks_in_a_window(&format!("axes {name}"), state, add, &[], &trigger, true);
+            let _ = std::fs::remove_dir_all(&bench.home);
+        }
+        // The two changes of the menu of the device and deleting a set in the menu of the sets.
+        let mut bench = Bench::new("fenster-menue", Some(&file()));
+        save_set_as(&mut bench, "mit Pedalen");
+        let state = std::mem::take(&mut bench.state);
+        let add = |ui: &mut Ui, state: &mut AxesState| show_page(ui, scheme, state, &bench.paths);
+        let delete = format!("{}: mit Pedalen", t("s_gs_loeschen"));
+        asks_in_a_window("axes Satz löschen", state, add, &[&t("s_ac_menue_satz")], &delete, false);
         let _ = std::fs::remove_dir_all(&bench.home);
     }
 }

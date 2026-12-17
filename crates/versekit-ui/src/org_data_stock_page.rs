@@ -163,8 +163,12 @@ fn heads(ui: &mut Ui, scheme: &Scheme, state: &mut OrgLotsState) {
 fn row(ui: &mut Ui, lot: &OrgLot) {
     let cells = lot_cells(lot);
     columns_line(ui, &LEAST, &SHARES, |cell, at| {
-        let text = RichText::new(&cells[at]);
-        cell.add(egui::Label::new(if at == 0 { text.strong() } else { text }).wrap());
+        if at == 0 {
+            let shown = widgets::bold(cell, cells[at].clone(), egui::TextStyle::Body);
+            crate::links::name_link_text(cell, &[crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good], &lot.item, shown, None);
+        } else {
+            cell.add(egui::Label::new(RichText::new(&cells[at])).wrap());
+        }
     });
 }
 

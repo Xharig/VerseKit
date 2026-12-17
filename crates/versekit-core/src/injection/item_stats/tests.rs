@@ -410,8 +410,9 @@ fn a_block_per_description_that_reads_the_same_for_all_its_items() {
         keyed("item_Mod_Name", "item_Mod_Name", 12.0),
     ];
     let blocks = build(&FILE, &items, &GERMAN);
-    assert!(blocks["item_DescA"].ends_with("\\n<EM4>VERSEKIT: WERTE AB WERK</EM4>\\nKühlleistung 38"), "{blocks:?}");
-    assert!(blocks["item_DescA"].starts_with(&format!("\\n\\n{}\\n\\n<EM4>", super::super::texts::rule())));
+    assert!(blocks["item_DescA"].ends_with("\\nVERSEKIT: WERTE AB WERK\\nKühlleistung 38"), "{blocks:?}");
+    assert!(blocks["item_DescA"].starts_with(&format!("\\n\\n{}\\n\\nVERSEKIT", super::super::texts::rule())));
+    assert!(!blocks["item_DescA"].contains("<EM"), "{blocks:?}");
     assert!(blocks["item_Desc_Shared"].ends_with("Kühlleistung 20"), "the same for both: {blocks:?}");
     assert!(!blocks.contains_key("item_DescB"), "two values on one description: {blocks:?}");
     assert!(!blocks.contains_key("item_DescMissing"), "a key the file lacks: {blocks:?}");
@@ -445,16 +446,11 @@ fn the_shown_key_is_the_description_or_the_one_beside_the_name_key() {
 #[test]
 fn the_blueprint_part_follows_the_values_below_one_rule() {
     let stats = block(&["Kühlleistung 38".to_string()], &GERMAN);
-    let blueprint = format!(
-        "\\n\\n{}\\n\\n<EM4>VERSEKIT: BAUPLAN & HERSTELLUNG</EM4>\\nBauplan: [  ] fehlt",
-        super::super::texts::rule()
-    );
+    let blueprint =
+        format!("\\n\\n{}\\n\\nVERSEKIT: BAUPLAN & HERSTELLUNG\\nBauplan: [  ] fehlt", super::super::texts::rule());
     let both = joined(&stats, &blueprint);
     assert_eq!(both.matches(&super::super::texts::rule()).count(), 1, "{both}");
-    assert!(
-        both.ends_with("Kühlleistung 38\\n\\n<EM4>VERSEKIT: BAUPLAN & HERSTELLUNG</EM4>\\nBauplan: [  ] fehlt"),
-        "{both}"
-    );
+    assert!(both.ends_with("Kühlleistung 38\\n\\nVERSEKIT: BAUPLAN & HERSTELLUNG\\nBauplan: [  ] fehlt"), "{both}");
 }
 
 #[test]
@@ -480,6 +476,9 @@ fn the_values_are_read_from_the_catalog_of_the_game_data() {
 fn the_headings_are_known_as_ours() {
     for heading in HEADINGS {
         assert!(super::super::form::HEADINGS.contains(&heading));
-        assert!(super::super::form::is_ours(&format!("<EM4>{heading}</EM4>\\nKühlleistung 38")));
+        assert!(super::super::form::is_ours(&format!("<EM4>{heading}</EM4>\\nKühlleistung 38")), "as earlier written");
+        assert!(super::super::form::is_ours(&format!("x\\n\\n{heading}\\nKühlleistung 38")), "plain");
+        assert!(super::super::form::is_ours(&format!("x\\n{heading}")), "plain at the end");
+        assert!(!super::super::form::is_ours(&format!("{heading} by the player")), "a line of the player is no block");
     }
 }

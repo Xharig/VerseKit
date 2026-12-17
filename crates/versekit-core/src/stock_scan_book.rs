@@ -74,6 +74,37 @@ pub struct ScannedItem {
     /// The fingerprint of the picture of the tile as the reader stores it (`TilePrint::to_bytes`), where it gives
     /// one. Compared only by [`tile_prints_same`], never by equality.
     pub tile_print: Option<Vec<u8>>,
+    /// What each reading of the card gave, kept with a question to be understood afterwards.
+    pub passes: Vec<NamePass>,
+}
+
+/// One reading of a card: its lines as read, how sure the name was (a word) and the name it gave (empty for none).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamePass {
+    pub lines: Vec<String>,
+    pub certainty: String,
+    pub name: String,
+}
+
+impl NamePass {
+    fn to_value(&self) -> Value {
+        Value::Object(vec![
+            ("zeilen".to_string(), Value::Array(self.lines.iter().map(Value::str).collect())),
+            ("sicherheit".to_string(), Value::str(&self.certainty)),
+            ("name".to_string(), Value::str(&self.name)),
+        ])
+    }
+
+    fn from_value(value: &Value) -> NamePass {
+        NamePass {
+            lines: match value.get("zeilen") {
+                Some(Value::Array(lines)) => lines.iter().filter_map(|l| l.as_str().map(str::to_string)).collect(),
+                _ => Vec::new(),
+            },
+            certainty: text_field(value, "sicherheit"),
+            name: text_field(value, "name"),
+        }
+    }
 }
 
 /// Whether two fingerprints of tiles show the same tile: by likeness ([`crate::stock_scan::TilePrint::same`]), as
@@ -106,6 +137,7 @@ impl ScannedItem {
             quality,
             tile_rect: None,
             tile_print: None,
+            passes: Vec::new(),
         }
     }
 
@@ -413,6 +445,9 @@ fn item_fields(item: &ScannedItem) -> Vec<(String, Value)> {
         use base64::Engine as _;
         fields.push(("abdruck".to_string(), Value::str(base64::engine::general_purpose::STANDARD.encode(print))));
     }
+    if !item.passes.is_empty() {
+        fields.push(("lesungen".to_string(), Value::Array(item.passes.iter().map(NamePass::to_value).collect())));
+    }
     fields
 }
 
@@ -456,6 +491,10 @@ fn item_of(value: &Value) -> ScannedItem {
             Some(text_field(value, "abdruck"))
                 .filter(|b| !b.is_empty())
                 .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+        },
+        passes: match value.get("lesungen") {
+            Some(Value::Array(passes)) => passes.iter().map(NamePass::from_value).collect(),
+            _ => Vec::new(),
         },
     }
 }

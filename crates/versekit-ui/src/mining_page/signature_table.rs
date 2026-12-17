@@ -180,7 +180,8 @@ fn table_row(ui: &mut Ui, scheme: &Scheme, stripe: bool, number: f32, shown: &st
                 ui,
                 number,
                 |cell| {
-                    cell.label(strong(cell, shown.to_string()));
+                    let name = strong(cell, shown.to_string());
+                    crate::links::name_link_text(cell, &[crate::links::Kind::Ore], shown, name, None);
                     if let Some(class) = row.class {
                         cell.label(sub(scheme, t(class_key(class))));
                     }

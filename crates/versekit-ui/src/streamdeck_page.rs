@@ -226,15 +226,36 @@ fn reason_changed(last: &mut Option<QuietKind>, reason: Option<&versekit_core::g
     true
 }
 
+/// Puts `reason` into the error log when it is of another kind than the one in `last`.
+fn note_not_quiet(last: &mut Option<QuietKind>, reason: Option<&versekit_core::game_start::NotQuiet>) {
+    if reason_changed(last, reason) {
+        versekit_core::errors::note("streamdeck.eintragen_gesperrt", &not_quiet_note(reason));
+    }
+}
+
+/// The sentence for the error log: one for each reason, without numbers, in English like the other notes.
+fn not_quiet_note(reason: Option<&versekit_core::game_start::NotQuiet>) -> &'static str {
+    use versekit_core::game_start::NotQuiet;
+    match reason {
+        Some(NotQuiet::Process) => "Keys not written: Star Citizen is running",
+        Some(NotQuiet::LogFresh { listed: true, .. }) => {
+            "Keys not written: Star Citizen ended a moment ago and its Game.log is still fresh"
+        }
+        Some(NotQuiet::LogFresh { listed: false, .. }) => {
+            "Keys not written: a Game.log was written lately and the process list cannot be read"
+        }
+        Some(NotQuiet::Unknown) => "Keys not written: it cannot be told whether Star Citizen is running",
+        None => "Keys not written: Star Citizen still counted as running a moment ago",
+    }
+}
+
 /// Why the keys cannot be written while the game is not quiet, exactly ([`versekit_core::game_start::not_quiet`]);
 /// a reason of another kind than the last one goes to the error log.
 fn game_not_quiet(paths: &Paths) -> String {
     static LAST: std::sync::Mutex<Option<QuietKind>> = std::sync::Mutex::new(None);
     let reason = versekit_core::game_start::not_quiet(paths);
     let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if reason_changed(&mut last, reason.as_ref()) {
-        versekit_core::errors::note("streamdeck.eintragen_gesperrt", &format!("{reason:?}"));
-    }
+    note_not_quiet(&mut last, reason.as_ref());
     not_quiet_text(reason.as_ref())
 }
 
@@ -383,13 +404,15 @@ impl StreamDeckState {
         let in_use: Vec<String> = actions.iter().map(|(action, ..)| (*action).to_string()).collect();        let report = Report { reachable: true, connected: true, in_use: in_use.clone(), ..Report::default() };
         let counted =
             Counted { key: (in_use, false, String::new()), items: Ok((items, names)), quiet: Ok(()), quiet_at: None, moved: 0 };
-        StreamDeckState {
+        let mut state = StreamDeckState {
             on: true,
             auto_page: true,
             report: Arc::new(Mutex::new(report)),
             counted: Arc::new(Mutex::new(Some(counted))),
             ..StreamDeckState::default()
-        }
+        };
+        state.assume_touch_portal();
+        state
     }
 
     fn set_compact(&mut self, on: bool) {
@@ -1261,6 +1284,38 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The error log gets a sentence for each reason, never the name of a variant, and only on a change of kind.
+    #[test]
+    fn the_reason_goes_to_the_error_log_as_a_sentence() {
+        use versekit_core::game_start::NotQuiet;
+        let reasons = [
+            Some(NotQuiet::Process),
+            Some(NotQuiet::LogFresh { age: 30.0, listed: true }),
+            None,
+            Some(NotQuiet::LogFresh { age: 30.0, listed: false }),
+            Some(NotQuiet::Unknown),
+        ];
+        let ((), noted) = versekit_core::errors::captured(|| {
+            let mut last = None;
+            for reason in &reasons {
+                note_not_quiet(&mut last, reason.as_ref());
+                note_not_quiet(&mut last, reason.as_ref());
+            }
+        });
+        let texts: Vec<&str> = noted.iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Keys not written: Star Citizen is running",
+                "Keys not written: Star Citizen ended a moment ago and its Game.log is still fresh",
+                "Keys not written: Star Citizen still counted as running a moment ago",
+                "Keys not written: a Game.log was written lately and the process list cannot be read",
+                "Keys not written: it cannot be told whether Star Citizen is running",
+            ]
+        );
+        assert!(noted.iter().all(|n| n.note && n.label == "streamdeck.eintragen_gesperrt"));
+    }
 
     /// A log that grows older stays the same reason: only a new kind of reason goes to the error log.
     #[test]

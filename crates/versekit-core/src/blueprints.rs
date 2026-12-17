@@ -46,7 +46,7 @@ pub fn kind_readable(raw: &str) -> String {
 /// hand, what is worn, everything else.
 pub const TOP_GROUPS: [&str; 4] = ["schiff", "fps", "ruestung", "sonstiges"];
 
-const KIND_GROUP: [(&str, &str); 26] = [
+const KIND_GROUP: [(&str, &str); 27] = [
     ("Cooler", "schiff"),
     ("PowerPlant", "schiff"),
     ("QuantumDrive", "schiff"),
@@ -60,6 +60,8 @@ const KIND_GROUP: [(&str, &str); 26] = [
     ("DockingCollar", "schiff"),
     ("FuelNozzle", "schiff"),
     ("Cargo", "schiff"),
+    // Mining gadgets are carried by hand, but are part of mining with the ship.
+    ("Gadget", "schiff"),
     ("WeaponPersonal", "fps"),
     ("WeaponAttachment", "fps"),
     ("weapons", "fps"),
@@ -108,7 +110,7 @@ pub fn keywords(raw: &str) -> &'static [&'static str] {
 pub const TOP_CATEGORIES: [&str; 8] =
     ["schiffswaffe", "schiffsmodul", "schiffswerkzeug", "fpswaffe", "ausruestung", "ruestung", "kleidung", "sonstiges"];
 
-const FROM_KIND: [(&str, (&str, &str)); 27] = [
+const FROM_KIND: [(&str, (&str, &str)); 28] = [
     ("char_armor_helmet", ("ruestung", "helm")),
     ("char_armor_torso", ("ruestung", "torso")),
     ("char_armor_arms", ("ruestung", "arme")),
@@ -136,6 +138,7 @@ const FROM_KIND: [(&str, (&str, &str)); 27] = [
     ("cargomodule", ("schiffswerkzeug", "frachtmodul")),
     ("salvagemodifier", ("schiffswerkzeug", "salvage_modifier")),
     ("salvagehead", ("schiffswerkzeug", "salvage_head")),
+    ("gadget", ("schiffswerkzeug", "gadget")),
 ];
 
 /// Category and subcategory of a blueprint from its kind and subkind: the
@@ -625,6 +628,7 @@ mod tests {
             recipe_tag: tag.into(),
             recipe_subtype: subtype.into(),
             recipe_kind: recipe_kind.into(),
+            rank_gone: None,
             ..Blueprint::default()
         };
         let gatling = recipe("WeaponGun", "Gun", "BP_CRAFT_APAR_BallisticGatling_S4", "ballistic", "weapons");
@@ -638,6 +642,19 @@ mod tests {
         assert_eq!(classify_blueprint(&bare), classify("WeaponAttachment", "Magazine"));
         let gun = recipe("WeaponGun", "Gun", "", "", "");
         assert_eq!(classify_blueprint(&gun), ("schiffswaffe".to_string(), ""));
+    }
+
+    /// The mining gadgets of the game data (kind `Gadget`) stand with the mining tools under a name.
+    #[test]
+    fn a_mining_gadget_is_named_and_sorted_with_the_ship_tools() {
+        let expected = ("schiffswerkzeug".to_string(), "gadget");
+        assert_eq!(classify("Gadget", "Gadget"), expected);
+        assert_eq!(classify_recipe("Gadget", "BP_CRAFT_Mining_Gadget_SHIN_Sabir", "", ""), expected);
+        assert_eq!(top_group("Gadget"), "schiff");
+        for (lang, name) in [(language::Lang::De, "Bergbau-Gadget"), (language::Lang::En, "Mining gadget")] {
+            assert_eq!(language::kind_label_in(lang, "Gadget"), name);
+            assert_eq!(language::text_in(lang, "kat_unter_gadget"), Some(name));
+        }
     }
 
     #[test]

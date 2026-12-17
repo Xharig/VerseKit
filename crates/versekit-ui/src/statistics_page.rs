@@ -68,6 +68,9 @@ const HAZARDS: [(&str, &str, &str, &str); 3] = [
     ("s_sx_kollisionen", "s_sx_kollisionen_u", "s_sx_kollisionen_zeigen", "statistik_kollisionen"),
 ];
 
+/// The key of the setting that shows the jurisdictions entered on the overview.
+const ZONES_KEY: &str = "statistik_rechtsgebiete";
+
 /// The five pages, in the order of the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -217,6 +220,9 @@ impl Report {
         }
         s.injuries = s.injuries.map(|n| n / divisor);
         s.hazards = s.hazards.map(|n| n / divisor);
+        for (_, n) in &mut s.zones {
+            *n /= divisor;
+        }
         part.scoped = true;
         part
     }
@@ -251,6 +257,7 @@ impl Report {
                 last_death: Some(1_792_300_000),
                 injuries: [23, 8, 2],
                 hazards: [5, 3, 2],
+                zones: pairs(&[("005", 14), ("001", 9), ("002", 4)]),
                 lost: 6,
                 most_lost: Some("AEGS_Gladius".to_string()),
                 recorded: 40,
@@ -429,6 +436,8 @@ pub struct StatsState {
     finance_jump: bool,
     /// Which of the [`HAZARDS`] the overview shows.
     hazards_shown: [bool; 3],
+    /// Whether the overview shows the jurisdictions entered ([`ZONES_KEY`]).
+    zones_shown: bool,
     /// The period the pages show.
     choice: period::Choice,
     /// The reports of the period and of the one before, with what they were counted from.
@@ -462,6 +471,7 @@ impl StatsState {
             notice: None,
             finance_jump: false,
             hazards_shown: [true; 3],
+            zones_shown: true,
             choice: period::Choice::default(),
             counted: None,
         }
@@ -475,6 +485,7 @@ impl StatsState {
             report: None,
             flight: crate::flugbuch_page::FlightState::of(paths),
             hazards_shown: HAZARDS.map(|(_, _, _, key)| paths.setting_bool(key, true)),
+            zones_shown: paths.setting_bool(ZONES_KEY, true),
             choice: period::Choice::of(paths),
             ..StatsState::sample()
         }
@@ -1304,6 +1315,7 @@ fn overview(
     }
     if recorded {
         hazards(ui, scheme, state, data.hazards, before.map(|b| b.hazards));
+        zones(ui, scheme, state, &data.zones, before.map(|b| b.zones.as_slice()));
         let title = t("s_sx_wann");
         section(ui, scheme, &title, "");
         let days = t("s_sx_tage");
@@ -1362,6 +1374,51 @@ fn hazards(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState, counts: [i64; 3
     });
 }
 
+/// The name of a jurisdiction by its stored key: the number of its key in the game files gives the name in the
+/// language of the page, a name the log gave stays as it is.
+fn zone_name(key: &str) -> String {
+    let names = t("s_sx_rg_namen");
+    versekit_core::jurisdictions::number_of(key)
+        .and_then(|number| names.split(',').nth(number - 1).map(str::to_string))
+        .unwrap_or_else(|| key.to_string())
+}
+
+/// The jurisdictions entered: one figure (how many different ones), under it how often each was entered, the most
+/// entered first; a switch under it shows or hides the figure.
+fn zones(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &mut StatsState,
+    counts: &[(String, i64)],
+    before: Option<&[(String, i64)]>,
+) {
+    section(ui, scheme, &t("s_sx_rechtsgebiete"), "");
+    if state.zones_shown {
+        let total: i64 = counts.iter().map(|(_, n)| n).sum();
+        let lines = counts
+            .iter()
+            .map(|(key, n)| {
+                let times = tf("s_sx_mal", &[("0", Arg::from(count(*n)))]);
+                (tf("s_sx_rg_zeile", &[("0", Arg::from(zone_name(key))), ("1", Arg::from(times))]), String::new())
+            })
+            .collect();
+        let before_total = before.map(|list| list.iter().map(|(_, n)| n).sum::<i64>());
+        let figure = tile(
+            t("s_sx_rg_verschieden"),
+            count(counts.len() as i64),
+            tf("s_sx_rg_betreten", &[("0", Arg::from(count(total)))]),
+        )
+        .with_lines(lines)
+        .with_change(before_total.map(|b| period::change(total, b, count)));
+        tiles(ui, scheme, &[figure], 1);
+    }
+    if widgets::switch_row(ui, scheme, &t("s_sx_rechtsgebiete_zeigen"), &mut state.zones_shown).changed()
+        && let Some(host) = &state.host
+    {
+        Paths::new(host.clone()).set_setting(ZONES_KEY, versekit_core::jsonio::Value::Bool(state.zones_shown));
+    }
+}
+
 /// A sum of money with its sign: a plus before a gain.
 pub(crate) fn signed_money(lang: Lang, value: f64) -> String {
     let text = formats::money(lang, value);
@@ -1378,7 +1435,6 @@ fn money_moved(ui: &mut Ui, scheme: &Scheme, state: &mut StatsState) {
         state.finance_jump = true;
     }
 }
-
 
 fn ships(ui: &mut Ui, scheme: &Scheme, report: &Report) {
     let data = &report.ships;
@@ -2351,6 +2407,59 @@ mod tests {
             }
             let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    /// [`fill`] with jurisdictions entered: two own sessions add up (microTech 5 times, UEE once), the stranger's
+    /// does not count.
+    fn with_zones(tag: &str) -> (PathBuf, Paths) {
+        let (root, paths) = world(tag);
+        fill(&paths);
+        let file = paths.app_file("statistik.json");
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        for (account, zones) in [
+            ("\"auftraege\": 4,", "{\"005\": 3, \"001\": 1}"),
+            ("\"auftraege\": 3,", "{\"005\": 2}"),
+            ("\"auftraege\": 50,", "{\"002\": 9}"),
+        ] {
+            assert!(text.contains(account), "{account}");
+            text = text.replacen(account, &format!("\"rechtsgebiete\": {zones}, {account}"), 1);
+        }
+        std::fs::write(&file, text).unwrap();
+        (root, paths)
+    }
+
+    #[test]
+    fn the_overview_shows_the_jurisdictions_entered_by_name_of_the_own_account() {
+        for (n, choice) in [Choice::De, Choice::En].into_iter().enumerate() {
+            set_thread_language(choice);
+            let (root, paths) = with_zones(&format!("rechtsgebiete-{n}"));
+            let mut state = read_state(&paths);
+            let (shown, _) = draw(&mut state, Page::Overview, 900.0);
+            let title = if n == 0 { "Verschiedene Rechtsgebiete" } else { "Different jurisdictions" };
+            let at = shown.iter().position(|text| text == title).unwrap_or_else(|| panic!("{title}: {shown:?}"));
+            assert_eq!(shown[at + 1], "2", "two different ones");
+            for line in ["microTech: 5×", "UEE: 1×"] {
+                assert!(shown.iter().any(|text| text == line), "{line}: {shown:?}");
+            }
+            assert!(!shown.iter().any(|text| text.starts_with("Crusader")), "the stranger's entry: {shown:?}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+        set_thread_language(Choice::Auto);
+    }
+
+    #[test]
+    fn the_jurisdictions_can_be_switched_off_and_stay_off() {
+        use egui_kittest::kittest::Queryable;
+        set_thread_language(Choice::De);
+        let (root, paths) = with_zones("rechtsgebiete-aus");
+        let mut harness = overview_harness(read_state(&paths));
+        harness.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Rechtsgebiete zeigen").click();
+        harness.run_steps(3);
+        assert!(!paths.setting_bool(ZONES_KEY, true), "the switch is saved");
+        let (shown, _) = draw(&mut read_state(&paths), Page::Overview, 900.0);
+        assert!(!shown.iter().any(|text| text == "Verschiedene Rechtsgebiete"), "{shown:?}");
+        assert!(shown.iter().any(|text| text == "Rechtsgebiete zeigen"), "the switch stays: {shown:?}");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// Three own sessions 2, 40 and 400 days ago with 2, 5 and 7 contracts, and a contract log with one entry

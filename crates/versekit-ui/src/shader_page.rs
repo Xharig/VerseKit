@@ -21,8 +21,10 @@
 //! Two ways start it: "Nur alte Shader löschen" (the recommended one: the version folders of the game that are
 //! older than the installed version, nothing else) and "Alles löschen" (every version, the drivers, the crash
 //! reports). Both look first (in a thread of its own) and show what was found as one switch per place with its
-//! size; the player picks, a yes empties (in a thread of its own), a window tells for each place what was freed.
-//! Searching and deleting can take seconds with many thousand files, so neither happens in the frame.
+//! size in a window in the middle (the card is the last of its page, a question below its buttons would not be
+//! seen); the player picks, a yes empties (in a thread of its own), a window tells for each place what was freed.
+//! Searching and deleting can take seconds with many thousand files, so neither happens in the frame. While one of
+//! them runs the card says so above the two ways, with the files gone through.
 //!
 //! ⚠ This is deleting, final and without a copy. Nothing is deleted when the game runs **or when nobody can
 //! say** (no Game.log known): the safe reading decided by the main session. The check is made at the click
@@ -30,17 +32,21 @@
 //! and asks the core again right before deleting: the installed version is never touched, and neither is a
 //! folder whose version cannot be told.
 
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver};
 
 use egui::{RichText, Role, Ui, WidgetInfo};
 use versekit_core::game_start::{self, RunState};
+use versekit_core::injection::texts::group_digits;
 use versekit_core::jsonio::Value;
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::paths::Paths;
-use versekit_core::shader_cache::{self, Age, Branches, Cleared, Place, PlaceKind};
-use versekit_core::theme::Scheme;
+use versekit_core::shader_cache::{self, Age, Branches, Cleared, Place, PlaceKind, Progress};
+use versekit_core::theme::{IconTint, Scheme};
 
 use crate::color;
+use crate::icons;
 use crate::layout;
 use crate::settings::Said;
 use crate::widgets::{self, ButtonKind};
@@ -88,8 +94,8 @@ enum Phase {
     Searching(Scope, Receiver<Found>),
     /// Found; the player is asked.
     Asking(Asked),
-    /// The emptying runs; the places are kept to name the result.
-    Clearing(Vec<Place>, Receiver<Vec<(usize, Cleared)>>),
+    /// The emptying runs; the places are kept to name the result, the progress says how far it is.
+    Clearing(Scope, Vec<Place>, Receiver<Vec<(usize, Cleared)>>, Arc<Progress>),
 }
 
 /// What the page keeps.
@@ -109,6 +115,10 @@ pub struct ShaderState {
     /// Why nothing may be emptied now (the game runs, or nobody can say), as last looked, and when.
     quiet: Option<String>,
     quiet_at: Option<f64>,
+    /// The bytes the last emptying freed, said in the card until the next start.
+    freed: Option<u64>,
+    /// A run began: scroll to its line in the card once.
+    reveal: bool,
 }
 
 /// How often the page looks whether the game runs, in seconds (not in every frame: it reads the process list).
@@ -143,13 +153,30 @@ fn patched_at(paths: &Paths) -> Option<i64> {
     Some(i64::try_from(written.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs()).unwrap_or(i64::MAX))
 }
 
-/// The line under the lead: the size of the caches and when they were last emptied; and, where they were emptied
-/// before the last patch of the game, a sentence that says so.
-fn state_lines(ui: &mut Ui, scheme: &Scheme, state: &ShaderState, paths: &Paths) {
-    let size = match state.size {
-        Some(bytes) => tf("s_sc_groesse", &[("0", Arg::from(size_text(bytes).as_str()))]),
-        None => t("s_sc_misst"),
+/// What stands under the lead. While a run is under way: the wheel with what is done, and how far it is where that
+/// can be counted. Else the size of the caches (the wheel while it is measured) and when they were last emptied,
+/// what the last emptying freed, and, where they were emptied before the last patch of the game, a sentence that
+/// says so. Returns the rectangle of the lines of a run.
+fn state_lines(ui: &mut Ui, scheme: &Scheme, state: &ShaderState, paths: &Paths) -> Option<egui::Rect> {
+    let run = match &state.phase {
+        Phase::Searching(..) => Some(ui.scope(|ui| widgets::loading(ui, scheme, &t("s_sc_sucht"))).response.rect),
+        Phase::Clearing(scope, _, _, progress) => {
+            Some(ui.scope(|ui| clearing_lines(ui, scheme, *scope, progress)).response.rect)
+        }
+        _ => None,
     };
+    if run.is_some() {
+        ui.add_space(8.0);
+        return run;
+    }
+    if let Some(freed) = state.freed {
+        ui.horizontal_wrapped(|row| {
+            if let Some(image) = icons::themed("circle-check", scheme, IconTint::Highlight, 14.0) {
+                row.add(image);
+            }
+            row.label(tf("s_sc_fertig", &[("0", Arg::from(size_text(freed).as_str()))]));
+        });
+    }
     let cleared = cleared_at(paths);
     let when = match cleared {
         Some(seconds) => {
@@ -158,13 +185,48 @@ fn state_lines(ui: &mut Ui, scheme: &Scheme, state: &ShaderState, paths: &Paths)
         }
         None => t("s_sc_nie_geleert"),
     };
-    ui.label(format!("{size} · {when}"));
+    match state.size {
+        Some(bytes) => {
+            let size = tf("s_sc_groesse", &[("0", Arg::from(size_text(bytes).as_str()))]);
+            ui.label(format!("{size} · {when}"));
+        }
+        None => {
+            widgets::loading(ui, scheme, &t("s_sc_misst"));
+        }
+    }
     if let (Some(cleared), Some(patched)) = (cleared, patched_at(paths))
         && cleared < patched
     {
         ui.label(RichText::new(t("s_sc_seit_patch")).color(color(scheme.gold)));
     }
     ui.add_space(8.0);
+    None
+}
+
+/// The wheel and "… 1.234 von 5.678 Dateien (2,1 GB)", below it the bar. While the files are still counted only
+/// the wheel and what is done.
+fn clearing_lines(ui: &mut Ui, scheme: &Scheme, scope: Scope, progress: &Progress) {
+    let head = t(if scope == Scope::OnlyOld { "s_sc_loescht_alt" } else { "s_sc_loescht" });
+    let total = progress.total.load(Ordering::Relaxed);
+    if total == 0 {
+        widgets::loading(ui, scheme, &head);
+        return;
+    }
+    let done = progress.done.load(Ordering::Relaxed).min(total);
+    let freed = size_text(progress.freed.load(Ordering::Relaxed));
+    let separator = if decimal() == ',' { "." } else { "," };
+    let done_text = group_digits(i128::from(done), separator);
+    let total_text = group_digits(i128::from(total), separator);
+    let stand = if total == 1 {
+        tf("s_sc_stand_eins", &[("0", Arg::from(done_text.as_str())), ("1", Arg::from(freed.as_str()))])
+    } else {
+        let values = [done_text.as_str(), total_text.as_str(), freed.as_str()].map(Arg::from);
+        let [a, b, c] = values;
+        tf("s_sc_stand", &[("0", a), ("1", b), ("2", c)])
+    };
+    widgets::loading(ui, scheme, &format!("{head} {stand}"));
+    let width = ui.available_width().min(PROGRESS_WIDTH);
+    widgets::progress(ui, scheme, done as f32 / total as f32, width, &head);
 }
 
 impl ShaderState {
@@ -202,6 +264,13 @@ impl ShaderState {
             let _ = sender.send(places.iter().map(|place| place.bytes).sum());
         });
         self.size_job = Some(receiver);
+    }
+
+    /// The size is not known any more: measure it again, and show none until then.
+    fn forget_size(&mut self) {
+        self.size = None;
+        self.size_job = None;
+        self.measured_at = None;
     }
 
     /// The line for the foot, once.
@@ -360,6 +429,43 @@ fn place_row(ui: &mut Ui, scheme: &Scheme, place: &Place, scope: Scope, on: &mut
     });
 }
 
+/// What the window of the question holds: the places with a switch each, what is chosen, "Abbrechen" and
+/// "Bestätigen". Gives which of the two was pressed.
+fn question(ui: &mut Ui, scheme: &Scheme, asked: &mut Asked) -> (bool, bool) {
+    let (mut cancelled, mut confirmed) = (false, false);
+    widgets::heading(ui, scheme, &t("s_sc_titel"));
+    ui.label(t(if asked.scope == Scope::OnlyOld { "s_sc_alt_kopf" } else { "s_sc_frage_kopf" }));
+    ui.add_space(6.0);
+    let scope = asked.scope;
+    // With many places the list scrolls, the two buttons stay in the window.
+    let room = (ui.ctx().content_rect().height() - QUESTION_REST).max(LIST_LEAST);
+    egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| {
+        for (place, on) in asked.places.iter().zip(asked.chosen.iter_mut()) {
+            place_row(ui, scheme, place, scope, on);
+        }
+    });
+    let picked = asked.picked();
+    let chosen = tf("s_sc_gewaehlt", &[("0", Arg::from(size_text(asked.picked_bytes()).as_str()))]);
+    ui.label(RichText::new(chosen).small().color(color(scheme.sub)));
+    ui.add_space(4.0);
+    ui.label(t("s_sc_frage"));
+    ui.add_space(6.0);
+    let nothing = picked.is_empty().then(|| t("s_sc_nichts_gewaehlt"));
+    let (cancel_text, confirm_text) = (t("abbrechen"), t("s_mlg_bestaetigen"));
+    layout::columns_or_stack(ui, ASK_CELL, 2, |ui, cell| {
+        if cell == 0 {
+            let button = widgets::Button::new(&cancel_text, ButtonKind::Normal, scheme).wide();
+            cancelled = ui.add(button).clicked();
+        } else {
+            let button = widgets::Button::new(&confirm_text, ButtonKind::Danger, scheme)
+                .wide()
+                .blocked(nothing.as_deref());
+            confirmed = ui.add(button).clicked();
+        }
+    });
+    (cancelled, confirmed)
+}
+
 /// The card on its own, with its title (its tests draw it so; the window draws it as the last card of "Grafik").
 pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut ShaderState, paths: &Paths) {
     widgets::card(ui, scheme, |ui| {
@@ -373,8 +479,6 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut ShaderState, paths: &
 pub fn show_body(ui: &mut Ui, scheme: &Scheme, state: &mut ShaderState, paths: &Paths) {
     widgets::reading(ui, RichText::new(t("s_sc_lead")).small().color(color(scheme.sub)));
     ui.add_space(4.0);
-    state.measure(ui, paths);
-    state_lines(ui, scheme, state, paths);
     // A job that finished.
     match std::mem::take(&mut state.phase) {
         Phase::Searching(scope, receiver) => match receiver.try_recv() {
@@ -389,20 +493,30 @@ pub fn show_body(ui: &mut Ui, scheme: &Scheme, state: &mut ShaderState, paths: &
             // The thread is gone without an answer: say so, do not fall back to rest in silence.
             Err(mpsc::TryRecvError::Disconnected) => state.notice = Some(Said::fault(t("s_hl_fehler"))),
         },
-        Phase::Clearing(places, receiver) => match receiver.try_recv() {
+        Phase::Clearing(scope, places, receiver, progress) => match receiver.try_recv() {
             Ok(done) => {
                 state.result = Some(result_text(&places, &done));
+                state.freed = Some(done.iter().map(|(_, c)| c.freed).sum());
                 // Emptied now: the moment is kept, the size measured anew.
                 paths.set_setting(SETTING_CLEARED, Value::int(versekit_core::export::now_unix()));
-                state.measured_at = None;
+                state.forget_size();
             }
             Err(mpsc::TryRecvError::Empty) => {
-                state.phase = Phase::Clearing(places, receiver);
+                state.phase = Phase::Clearing(scope, places, receiver, progress);
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
             }
-            Err(mpsc::TryRecvError::Disconnected) => state.notice = Some(Said::fault(t("s_hl_fehler"))),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                state.notice = Some(Said::fault(t("s_hl_fehler")));
+                state.forget_size();
+            }
         },
         other => state.phase = other,
+    }
+    state.measure(ui, paths);
+    if let Some(rect) = state_lines(ui, scheme, state, paths)
+        && std::mem::take(&mut state.reveal)
+    {
+        ui.scroll_to_rect(rect, None);
     }
 
     let mut start: Option<Scope> = None;
@@ -431,48 +545,12 @@ pub fn show_body(ui: &mut Ui, scheme: &Scheme, state: &mut ShaderState, paths: &
             }
             widgets::hint(ui, scheme, &hint);
         });
-        // A job under way: the wheel and what is done, as long as it takes.
-        match &mut state.phase {
-            Phase::Searching(..) => {
-                ui.add_space(8.0);
-                widgets::loading(ui, scheme, &t("s_sc_sucht"));
-            }
-            Phase::Clearing(..) => {
-                ui.add_space(8.0);
-                widgets::loading(ui, scheme, &t("s_sc_loescht"));
-            }
-            // The question stands in the card, no window of its own: what was found with a switch for each place,
-            // then "Bestätigen".
-            Phase::Asking(asked) => {
-                ui.add_space(8.0);
-                ui.label(t(if asked.scope == Scope::OnlyOld { "s_sc_alt_kopf" } else { "s_sc_frage_kopf" }));
-                ui.add_space(6.0);
-                let scope = asked.scope;
-                for (place, on) in asked.places.iter().zip(asked.chosen.iter_mut()) {
-                    place_row(ui, scheme, place, scope, on);
-                }
-                let picked = asked.picked();
-                let chosen = tf("s_sc_gewaehlt", &[("0", Arg::from(size_text(asked.picked_bytes()).as_str()))]);
-                ui.label(RichText::new(chosen).small().color(color(scheme.sub)));
-                ui.add_space(4.0);
-                ui.label(t("s_sc_frage"));
-                ui.add_space(6.0);
-                let nothing = picked.is_empty().then(|| t("s_sc_nichts_gewaehlt"));
-                let (cancel_text, confirm_text) = (t("abbrechen"), t("s_mlg_bestaetigen"));
-                layout::columns_or_stack(ui, ASK_CELL, 2, |ui, cell| {
-                    if cell == 0 {
-                        let button = widgets::Button::new(&cancel_text, ButtonKind::Normal, scheme).wide();
-                        cancelled = ui.add(button).clicked();
-                    } else {
-                        let button = widgets::Button::new(&confirm_text, ButtonKind::Danger, scheme)
-                            .wide()
-                            .blocked(nothing.as_deref());
-                        confirmed = ui.add(button).clicked();
-                    }
-                });
-            }
-            Phase::Idle => {}
-        }
+    }
+    // The question: a window in the middle, as the result.
+    if let Phase::Asking(asked) = &mut state.phase {
+        let ((no, yes), beside) = widgets::dialog(ui.ctx(), scheme, "shader-frage", |ui| question(ui, scheme, asked));
+        cancelled = no || beside;
+        confirmed = yes;
     }
     if let Some(scope) = start
         && !state.busy()
@@ -492,6 +570,10 @@ pub fn show_body(ui: &mut Ui, scheme: &Scheme, state: &mut ShaderState, paths: &
                     let _ = sender.send(Found { places, sure: branches.is_sure() });
                 });
                 state.phase = Phase::Searching(scope, receiver);
+                state.freed = None;
+                state.reveal = true;
+                // The run is shown from the next frame on: ask for it at once.
+                ui.ctx().request_repaint();
             }
         }
     }
@@ -507,12 +589,19 @@ pub fn show_body(ui: &mut Ui, scheme: &Scheme, state: &mut ShaderState, paths: &
                 let (sender, receiver) = mpsc::channel();
                 let copy = paths.working_copy();
                 let (places, picked, scope) = (asked.places.clone(), asked.picked(), asked.scope);
+                let progress = Arc::new(Progress::default());
+                let counted = Arc::clone(&progress);
                 versekit_core::language::spawn_with_language(move || {
                     // "Nur alte": the installed versions are read again, the core empties only what is old now.
                     let branches = (scope == Scope::OnlyOld).then(|| Branches::read(&copy));
-                    let _ = sender.send(shader_cache::clear_places(&asked.places, &picked, branches.as_ref()));
+                    let done = shader_cache::clear_places(&asked.places, &picked, branches.as_ref(), &counted);
+                    let _ = sender.send(done);
                 });
-                state.phase = Phase::Clearing(places, receiver);
+                state.phase = Phase::Clearing(scope, places, receiver, progress);
+                // A measuring still under way would bring the size from before.
+                state.size_job = None;
+                state.reveal = true;
+                ui.ctx().request_repaint();
             }
         }
     } else if cancelled {
@@ -537,6 +626,11 @@ pub fn show_body(ui: &mut Ui, scheme: &Scheme, state: &mut ShaderState, paths: &
 const START_CELL: f32 = 220.0;
 /// The same for "Abbrechen" and "Bestätigen".
 const ASK_CELL: f32 = 140.0;
+/// What the window of the question needs besides its list, and the least height of the list, in points.
+const QUESTION_REST: f32 = 230.0;
+const LIST_LEAST: f32 = 90.0;
+/// The most width of the bar of the emptying.
+const PROGRESS_WIDTH: f32 = 360.0;
 
 #[cfg(test)]
 mod tests;

@@ -292,8 +292,9 @@ mod tests {
         use crate::paths::Host;
         use crate::pypath::Flavor;
         let home = "/home/test";
+        let data = crate::testdir::fresh("overrides-daten").to_string_lossy().into_owned();
         let at = |vars: &[(&str, &str)]| {
-            let mut all = vec![(crate::envvars::ENV_HOME, home)];
+            let mut all = vec![(crate::envvars::ENV_HOME, data.as_str())];
             all.extend_from_slice(vars);
             file(&Paths::new(Host::new(Flavor::Posix, &all, home)))
         };

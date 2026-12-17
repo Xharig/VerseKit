@@ -191,21 +191,15 @@ const SETTINGS_OF_4_12: &str = include_str!("../../pruefdaten/einstellungen-4-12
 /// A throwaway data folder with a game folder (an old `Game.log` in `LIVE`: the game does not run, so the short
 /// setup may open), the settings of a program set up with 4.12 where `set_up` says so. Nothing of the computer
 /// is touched, and the Basetool cannot go out.
-fn throwaway(set_up: bool) -> (std::path::PathBuf, versekit_core::paths::Paths) {
+fn throwaway(set_up: bool) -> (install::Scratch, versekit_core::paths::Paths) {
     use versekit_core::envvars::{ENV_HOME, ENV_NO_NET};
     use versekit_core::paths::{ENV_INSTALL_DIR, Host, Paths};
     // The picture shows the game folder in the field: a path in the home folder would show the name of the
-    // user. The folder lies in the root of the drive the tool runs from instead (a plain `StarCitizen\LIVE`
-    // under it), and falls back to the temporary folder where that is not allowed.
-    let name = format!("vk-bilder-{}", std::process::id());
-    let root = install::own_drive_root();
-    let mut dir = root.unwrap_or_else(std::env::temp_dir).join(&name);
-    let mut live = dir.join("StarCitizen").join("LIVE");
-    if std::fs::create_dir_all(&live).is_err() {
-        dir = std::env::temp_dir().join(&name);
-        live = dir.join("StarCitizen").join("LIVE");
-        std::fs::create_dir_all(&live).expect("Ordner");
-    }
+    // user. The folder lies under `tmp` in the root of the drive the tool runs from instead, and falls back to
+    // the temporary folder where that is not allowed. It goes when the guard is dropped.
+    let dir = install::Scratch::new();
+    let live = dir.join("StarCitizen").join("LIVE");
+    std::fs::create_dir_all(&live).expect("Ordner");
     let data = dir.join("Daten");
     std::fs::create_dir_all(&data).expect("Datenordner");
     let log = live.join("Game.log");
@@ -274,7 +268,7 @@ fn assistant_steps(dir: String, scheme: &str, short: bool, english: bool) {
         }
         s.steps(30);
     }
-    let _ = std::fs::remove_dir_all(tmp);
+    drop(tmp);
 }
 
 /// The pictures of the gallery "Was ist neu in 5.0": the page of each highlight on the sample data in a tall window
@@ -372,12 +366,17 @@ fn gallery_pictures(dir: &str, english: bool) {
 fn website_pictures(dir: &str, english: bool, only: Option<&str>) {
     // The pictures of the start page and of every stop of the tour (`assets/seite.js`). The hangar is drawn by
     // `echt`: its slots come from the game data of the made-up installation.
-    let pages: [(&str, Option<&str>); 51] = [
+    let pages: [(&str, Option<&str>); 57] = [
+        // The pages of an org's data, on the made-up org of the preview.
+        ("orga-lager", Some("s_ol_seite")),
+        ("orga-auftraege", Some("s_oa_seite")),
         ("uebersicht", None),
         ("notizen", Some("hf_notizen")),
         ("liste", Some("hf_liste")),
         ("fortschritt", Some("hf_fortschritt")),
         ("auftragslog", Some("hf_auftragslog")),
+        // The offers of the trader Wikelo against the made-up stock of the sample page.
+        ("wikelo", Some("hf_wikelo")),
         ("meinlager", Some("hf_meinlager")),
         ("staffellager", Some("hf_staffellager")),
         ("herstellung", Some("hf_herstellung")),
@@ -387,6 +386,8 @@ fn website_pictures(dir: &str, english: bool, only: Option<&str>) {
         ("bergung", Some("hf_bergung")),
         ("laeden", Some("hf_laeden")),
         ("verkauf", Some("hf_verkauf")),
+        // The picture of the questions page: the trade page with a good and its amount.
+        ("faq-verkauf", Some("hf_verkauf")),
         ("routen", Some("hf_routen")),
         ("finanzen", Some("hf_finanzen")),
         ("kartellbank", Some("hf_bank")),
@@ -403,12 +404,16 @@ fn website_pictures(dir: &str, english: bool, only: Option<&str>) {
         ("toene", Some("hf_toene")),
         ("anzeige", Some("hf_overlay")),
         ("streamdeck", Some("hf_streamdeck")),
+        // The tab of the Touch Portal plugin on the same page.
+        ("touchportal", Some("hf_streamdeck")),
         ("darstellung", Some("hf_darstellung")),
         ("ordner", Some("hf_ordner")),
         ("module", Some("hf_module")),
         ("startprogramme", Some("hf_startprogramme")),
         ("basetool", Some("k_basetool_verbindung")),
         ("orga-verbinden", Some("s_os_seite")),
+        // The tab "Dienste": the switch for scmdb.net, which the questions page points at.
+        ("dienste", Some("s_dienste")),
         ("bestand", Some("hf_sichern")),
         ("auftragstexte", Some("hf_spiel")),
         ("uebersetzung", Some("hf_uebersetzung")),
@@ -437,7 +442,8 @@ fn website_pictures(dir: &str, english: bool, only: Option<&str>) {
         let page = match name {
             "kartellbank" => SamplePage::preview_still_bank(),
             // The plugin connected and keys missing, as the tour tells of the page.
-            "streamdeck" => SamplePage::preview_still_streamdeck(),
+            "streamdeck" | "touchportal" => SamplePage::preview_still_streamdeck(),
+            "faq-verkauf" => SamplePage::preview_still_sale(),
             _ => SamplePage::preview_still(),
         };
         page_picture(dir, english, name, key, page);
@@ -501,6 +507,37 @@ fn telemetry_pictures(dir: &str, english: bool) {
 
 /// What a page gets done before its picture, so that it shows what it is for: a search typed into its field.
 fn touch(name: &str, english: bool, s: &mut Shots) {
+    // The action names of the game and the catalog are read beside the window: the picture waits until the lines
+    // that tell of it are gone.
+    if matches!(name, "tastaturkarte" | "belegung" | "konten") {
+        let words = if english {
+            ["Reading the names", "Blueprint catalogue: step"]
+        } else {
+            ["Liest die Namen", "Bauplan-Katalog: Schritt"]
+        };
+        for _ in 0..240 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            s.steps(3);
+            if !words.iter().any(|word| s.harness.query_all_by_label_contains(word).next().is_some()) {
+                break;
+            }
+        }
+        s.steps(6);
+        // The second account chosen: its three blueprints are ticked.
+        if name == "konten" {
+            let tab = s.harness.query_all_by_label_contains("Zweitkonto").next().map(|n| n.rect());
+            let tab = tab.expect("Umschalter des zweiten Accounts");
+            s.click(tab.center());
+            s.steps(12);
+        }
+        return;
+    }
+    if name == "touchportal" {
+        let tab = s.first_named(&versekit_core::language::t("s_reiter_touchportal"));
+        s.click(tab.center());
+        s.steps(12);
+        return;
+    }
     if name == "signatur" {
         // The digit with the suspect pattern opened, the page scrolled to the cards of the pictures; the pointer
         // rests on one card, whose bin shows.
@@ -554,6 +591,18 @@ fn touch(name: &str, english: bool, s: &mut Shots) {
             }
             None => println!("{name}: Schiff „Cutlass Black“ nach dem Scrollen nicht gefunden"),
         }
+        return;
+    }
+    if name == "faq-verkauf" {
+        // The places of the search field, the amount field and the two views are printed, for the arrows drawn
+        // on the picture.
+        let fields = sorted(s.harness.query_all_by_role(Role::TextInput).map(|n| n.rect()).collect());
+        let search = *fields.get(1).expect("Warensuche");
+        let amount = *fields.get(2).expect("Mengenfeld");
+        let places = s.first_named(&versekit_core::language::t("s_vk_ro_ansicht_orte"));
+        let route = s.first_named(&versekit_core::language::t("s_vk_ro_ansicht_route"));
+        println!("faq-verkauf suche {search:?}\nfaq-verkauf menge {amount:?}");
+        println!("faq-verkauf orte {places:?}\nfaq-verkauf route {route:?}");
         return;
     }
     if name == "meinlager-verkauf" {
@@ -1011,6 +1060,8 @@ fn zone_picture(dir: &str, english: bool) {
                     rows: &rows,
                     contracts: &[],
                     contracts_max: 10,
+                    bounty_line: true,
+                    channel: None,
                     hidden: None,
                     refinery: &[],
                     bank: &[],
@@ -1118,11 +1169,75 @@ fn review_pictures(dir: &str) {
     }
 }
 
+/// What VerseKit kept of the bindings before the patch: a few keys the file of the game no longer holds, so that the
+/// page "Steuerung" offers to put them back.
+fn lost_bindings(paths: &versekit_core::paths::Paths) {
+    use versekit_core::joysticks_carry::{Held, remember};
+    let held = |action: &str, group: &str, line: &str| Held {
+        action: action.to_string(),
+        group: group.to_string(),
+        lines: vec![line.to_string()],
+    };
+    let before = vec![
+        held("v_toggle_all_doorlocks", "spaceship_general", "js1_button5"),
+        held("v_toggle_landing_system", "spaceship_movement", "js1_button7"),
+        held("v_toggle_vtol", "spaceship_movement", "js2_button3"),
+        held("v_flightready", "spaceship_general", "kb1_lalt+r"),
+    ];
+    assert!(remember(paths, "LIVE", "vor-dem-patch", "0:0", before), "Belegungen nicht gemerkt");
+}
+
+/// A made-up catalog with the blueprints of two accounts: the page "Bauplan-Katalog" shows the switch "Account:".
+fn second_account(paths: &versekit_core::paths::Paths) {
+    use versekit_core::account_stock::AccountStock;
+    use versekit_core::collection::{Collection, NoCatalog, NoExports, now_text};
+    use versekit_core::logscan::Identity;
+    struct NoNames;
+    impl versekit_core::phrases::EnglishNames for NoNames {
+        fn english_names(&self, _name: &str) -> Vec<String> {
+            Vec::new()
+        }
+    }
+    const PARTS: [(&str, &str, &str); 8] = [
+        ("a", "Arrowhead Sniper Rifle", "Rifle"),
+        ("b", "Glacier", "Cooler"),
+        ("c", "Pembroke Helmet", "Helmet"),
+        ("d", "Morozov-SH Helmet", "Helmet"),
+        ("e", "Arclight Pistol", "Pistol"),
+        ("f", "Lumin V SMG", "SMG"),
+        ("g", "FR-66 Shield", "Shield"),
+        ("h", "Atlas Drive", "QuantumDrive"),
+    ];
+    let list: Vec<String> = PARTS
+        .iter()
+        .map(|(id, name, kind)| format!("\"{id}\": {{\"n\": \"{name}\", \"a\": \"{kind}\"}}"))
+        .collect();
+    std::fs::write(
+        paths.app_file(versekit_core::catalog_cache::CACHE_FILE),
+        format!("{{\"version\": \"4.10.3\", \"bauplaene\": {{{}}}}}", list.join(", ")),
+    )
+    .expect("Katalog");
+    paths.set_setting(versekit_core::logsource::ACCOUNT_SETTING, versekit_core::jsonio::Value::str("Beispielspieler"));
+    let collection = Collection { paths, catalog: &NoCatalog, names: &NoNames, exports: &NoExports, clock: now_text };
+    let mut stock = AccountStock::load(paths);
+    let second = Identity { handle: Some("Zweitkonto".into()), id: None };
+    for (_, name, _) in PARTS.iter().take(3) {
+        stock.add(&collection, &second, name, "log", None);
+    }
+    stock.save(paths).expect("zweiter Account");
+}
+
 /// The pictures of the pages that read the game folder and the data folder, on a made-up installation
 /// (`install.rs`): the window model on real data, with nothing of the computer touched. Named as the website takes
 /// them, like [`website_pictures`].
-fn real_pictures(dir: &str, english: bool, only: Option<&str>, market: Option<&std::path::Path>) {
-    let pages: [(&str, &str); 19] = [
+fn real_pictures(
+    dir: &str,
+    english: bool,
+    only: Option<&str>,
+    market: Option<&std::path::Path>,
+    archive: Option<&std::path::Path>,
+) {
+    let pages: [(&str, &str); 22] = [
         ("hangar", "hf_hangar"),
         ("hangarwerte", "hf_hangar"),
         ("bergung", "hf_bergung"),
@@ -1141,6 +1256,12 @@ fn real_pictures(dir: &str, english: bool, only: Option<&str>, market: Option<&s
         ("verkauf", "hf_verkauf"),
         ("bestand", "hf_sichern"),
         ("ueber", "hf_ueber"),
+        // The keyboard map and the question after a patch need the action names of the game: only with
+        // `--p4k=<Data.p4k>` (public game data, read only).
+        ("tastaturkarte", "hf_joysticks"),
+        ("belegung", "hf_joysticks"),
+        // The catalog with a second account: made-up blueprint lists for both.
+        ("konten", "hf_liste"),
         // The jobs at the fabricator are kept in the data folder: the page needs the made-up installation. Last,
         // because opening it folds groups of the menu, and the folding is kept for the pages after it.
         ("herstellung", "hf_herstellung"),
@@ -1172,9 +1293,29 @@ fn real_pictures(dir: &str, english: bool, only: Option<&str>, market: Option<&s
             continue;
         }
         let paths = versekit_core::paths::Paths::new(host.clone());
+        if matches!(name, "tastaturkarte" | "belegung") {
+            let Some(archive) = archive else {
+                println!("{name}: übersprungen, braucht --p4k=<Data.p4k>");
+                continue;
+            };
+            paths.set_given_archive(&archive.to_string_lossy(), versekit_core::given::GivenBy::CommandLine);
+        }
+        // The tab of the page "Steuerung": the map for its own picture, the bindings otherwise.
+        let view = if name == "tastaturkarte" { "tastaturkarte" } else { "belegung" };
+        paths.set_setting("steuerung_ansicht", versekit_core::jsonio::Value::str(view));
+        if name == "belegung" {
+            lost_bindings(&paths);
+        }
+        if name == "konten" {
+            second_account(&paths);
+        }
+        let keep = paths.app_file(versekit_core::joysticks_carry::KEEP_FILE);
         page_picture(dir, english, name, Some(key), SamplePage::with_settings(paths));
+        if name == "belegung" {
+            let _ = std::fs::remove_file(keep);
+        }
     }
-    let _ = std::fs::remove_dir_all(tmp);
+    drop(tmp);
 }
 
 /// The tab Signatur of the mining page on a made-up installation: the scanner on, a few pictures taught (several of
@@ -1228,7 +1369,7 @@ fn signature_picture(dir: &str, english: bool, market: Option<&std::path::Path>)
     let mut page = SamplePage::with_settings(paths);
     page.open_mining_tab(2);
     page_picture(dir, english, "signatur", Some("hf_bergbau"), page);
-    let _ = std::fs::remove_dir_all(tmp);
+    drop(tmp);
 }
 
 /// The pictures of the pages that need a connection to the Basetool (the unit demand, the unit storage, the
@@ -1236,20 +1377,33 @@ fn signature_picture(dir: &str, english: bool, market: Option<&std::path::Path>)
 /// switches of those pages on. Nothing goes out; the folder of the connection is a throwaway one.
 fn connected_pictures(dir: &str, english: bool, only: Option<&str>) {
     use versekit_core::basetool::demo::DemoLogin;
-    use versekit_core::basetool::scopes::{SETTING_DEMAND, SETTING_ORGSTOCK};
+    use versekit_core::basetool::scopes::{SETTING_DEMAND, SETTING_JOBORDERS, SETTING_ORGSTOCK};
     use versekit_ui::basetool_page::Wire;
-    let pages: [(&str, &str); 3] =
-        [("bedarf", "hf_bedarf"), ("staffellager", "hf_staffellager"), ("basetool", "k_basetool_verbindung")];
+    let pages: [(&str, &str); 4] = [
+        ("bedarf", "hf_bedarf"),
+        ("staffellager", "hf_staffellager"),
+        ("basetool", "k_basetool_verbindung"),
+        // The orders of the Basetool with the member as the one who works on them.
+        ("auftraege-bt", "hf_auftraege_bt"),
+    ];
     let folder = std::env::temp_dir().join(format!("vk-bilder-basetool-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     for (name, key) in pages {
         if only.is_some_and(|only| only != name) {
             continue;
         }
+        if name == "auftraege-bt" {
+            // The demonstration Basetool answers no job orders: this picture takes the stand-in of the tests.
+            let mut page = SamplePage::preview_still();
+            page.connect_wire(job_order_wire(&folder.join("auftraege").to_string_lossy(), english));
+            page_picture(dir, english, name, Some(key), page);
+            continue;
+        }
         let wire = Wire::in_folder(&folder.to_string_lossy(), false);
         wire.demo.as_ref().expect("Demo-Basetool").script_login(DemoLogin::Approve, 1);
         wire.sync.set_setting(SETTING_DEMAND, versekit_core::jsonio::Value::Bool(true));
         wire.sync.set_setting(SETTING_ORGSTOCK, versekit_core::jsonio::Value::Bool(true));
+        wire.sync.set_setting(SETTING_JOBORDERS, versekit_core::jsonio::Value::Bool(true));
         wire.sync.connect();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while !wire.sync.connection().connected() && std::time::Instant::now() < end {
@@ -1262,6 +1416,55 @@ fn connected_pictures(dir: &str, english: bool, only: Option<&str>) {
         page_picture(dir, english, name, Some(key), page);
     }
     let _ = std::fs::remove_dir_all(folder);
+}
+
+/// A connection with made-up job orders, kept in memory only (`ExchangeDouble`).
+fn job_order_wire(folder: &str, english: bool) -> versekit_ui::basetool_page::Wire {
+    use versekit_core::basetool::exchange_double::ExchangeDouble;
+    use versekit_core::basetool::scopes::SETTING_JOBORDERS;
+    let double = std::sync::Arc::new(ExchangeDouble::new());
+    double.set_rights(&[
+        "exchange.blueprints.read",
+        "exchange.blueprints.write",
+        "exchange.stock.read",
+        "exchange.stock.write",
+        "exchange.hangar.read",
+        "exchange.hangar.write",
+        "exchange.orgunits.read",
+        "exchange.joborders.read",
+    ]);
+    const ORDERS: [&str; 3] = [
+        r#"{"number": 418, "kind": "MATERIAL", "status": "IN_PROGRESS", "requestingUnit": {"name": "Nova"},
+            "responsibleUnit": {"name": "Logistik"}, "relations": ["requesting", "assignee"],
+            "comment": "Bitte nach Area18", "materials": [
+              {"material": {"name": "Agricium"}, "unit": "SCU", "handedOver": 12.5, "requested": 32},
+              {"material": {"name": "Titanium"}, "unit": "SCU", "handedOver": 24, "requested": 24}]}"#,
+        r#"{"number": 415, "kind": "ITEM", "status": "OPEN", "requestingUnit": {"name": "Nova"},
+            "responsibleUnit": {"name": "Fertigung"}, "relations": ["requesting"], "items": [
+              {"item": {"name": "Pembroke Helmet"}, "delivered": 2, "ordered": 6}]}"#,
+        r#"{"number": 409, "kind": "AUEC", "status": "IN_PROGRESS", "requestingUnit": {"name": "Nova"},
+            "responsibleUnit": {"name": "Logistik"}, "relations": ["requesting", "supporting"],
+            "netHandedOver": 350000, "target": 1000000}"#,
+    ];
+    for (index, order) in ORDERS.iter().enumerate() {
+        let order = if english {
+            order
+                .replace("Bitte nach Area18", "Please to Area18")
+                .replace("Logistik", "Logistics")
+                .replace("Fertigung", "Production")
+        } else {
+            (*order).to_string()
+        };
+        double.add_job_order(&format!("auftrag-{index}"), versekit_core::jsonio::loads(&order).expect("Auftrag"));
+    }
+    let wire = versekit_ui::basetool_page::Wire::over_double(&double, folder);
+    wire.sync.set_setting(SETTING_JOBORDERS, versekit_core::jsonio::Value::Bool(true));
+    // A pass brings the granted rights; an area the stand-in does not serve does not matter here.
+    if let Err(e) = wire.sync.pass_now() {
+        println!("Abgleich: {e:?}");
+    }
+    assert!(wire.sync.job_orders_visible(), "Aufträge nicht freigegeben");
+    wire
 }
 
 /// The pictures of the page "Darstellung" in each colour scheme, named `screenshot-farbschema-<scheme>.png` as the
@@ -1340,6 +1543,7 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
         grey: false,
         count: 1,
         complete: false,
+        bounty: None,
     };
     let contracts = vec![
         contract(
@@ -1423,6 +1627,8 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
                 rows: &rows,
                 contracts: &contracts,
                 contracts_max: 10,
+                bounty_line: true,
+                channel: None,
                 hidden: None,
                 refinery: &[],
                 bank: &[],
@@ -1570,6 +1776,8 @@ fn update_waiting_picture(dir: &str, english: bool) {
                     rows: &rows,
                     contracts: &[],
                     contracts_max: 10,
+                    bounty_line: true,
+                    channel: None,
                     hidden: None,
                     refinery: &[],
                     bank: &[],
@@ -1699,6 +1907,7 @@ fn contracts_picture(dir: &str, english: bool, all_open: bool) {
             count: 1,
             // With `all_open` both lines keep their objectives: the window has to grow.
             complete: !all_open,
+            bounty: None,
         },
         ContractLine {
             title: "Retake the Outpost".into(),
@@ -1720,6 +1929,7 @@ fn contracts_picture(dir: &str, english: bool, all_open: bool) {
             grey: false,
             count: 1,
             complete: false,
+            bounty: None,
         },
     ];
     let status = Message::Phrase(Phrase::new("ov_status").with("0", 442).with("1", "20:44:52"));
@@ -1763,6 +1973,8 @@ fn contracts_picture(dir: &str, english: bool, all_open: bool) {
                 rows: &rows,
                 contracts: &contracts,
                 contracts_max: 10,
+                bounty_line: true,
+                channel: None,
                 hidden: None,
                 refinery: &[],
                 bank: &[],
@@ -1844,7 +2056,9 @@ fn main() {
     let english = words.iter().any(|w| w == "--en");
     // `--markt=<folder>`: where `echt` copies the price lists of the market from (public data, read only).
     let market = words.iter().find_map(|w| w.strip_prefix("--markt=")).map(std::path::PathBuf::from);
-    words.retain(|w| w != "--en" && w != "--de" && !w.starts_with("--markt="));
+    // `--p4k=<Data.p4k>`: the archive of the game for the pictures that need action names (read only).
+    let archive = words.iter().find_map(|w| w.strip_prefix("--p4k=")).map(std::path::PathBuf::from);
+    words.retain(|w| w != "--en" && w != "--de" && !w.starts_with("--markt=") && !w.starts_with("--p4k="));
     let arg = |n: usize| words.get(n - 1).cloned();
     let dir = arg(1).expect("Zielordner");
     let scheme = arg(2).unwrap_or_else(|| "krt".into());
@@ -1890,7 +2104,7 @@ fn main() {
     }
 
     if what == "echt" {
-        real_pictures(&dir, english, arg(4).as_deref(), market.as_deref());
+        real_pictures(&dir, english, arg(4).as_deref(), market.as_deref(), archive.as_deref());
         return;
     }
 

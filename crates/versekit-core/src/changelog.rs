@@ -160,6 +160,80 @@ pub fn clean_row(line: &str) -> String {
     py_strip(&line.replace('`', "")).to_string()
 }
 
+/// A point of a version as its card shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Point {
+    /// What the point begins with before its first colon; empty where it begins with none.
+    pub name: String,
+    /// The first sentence after the name.
+    pub first: String,
+    /// Everything after the first sentence; empty where there is only one.
+    pub rest: String,
+}
+
+/// The most characters a name before a colon may have; a longer start is the beginning of a sentence.
+const NAME_MOST: usize = 90;
+
+/// Short forms whose dot ends no sentence (single letters, as in „z. B.“, and day numbers do not either).
+const SHORT_FORMS: [&str; 10] = ["bzw", "ca", "Nr", "inkl", "evtl", "etc", "vs", "e.g", "i.e", "St"];
+
+/// Where the first sentence of `text` ends (behind its mark), if another one follows. A mark inside brackets or
+/// „German quotes“ ends none, and the next sentence begins with a capital, a quote or a bracket.
+fn sentence_end(text: &str) -> Option<usize> {
+    let (mut depth, mut quoted) = (0_i32, false);
+    for (at, mark) in text.char_indices() {
+        match mark {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            '„' => quoted = true,
+            '“' if quoted => quoted = false,
+            '.' | '!' | '?' if depth <= 0 && !quoted => {
+                let end = at + mark.len_utf8();
+                let tail = &text[end..];
+                let next = tail.trim_start().chars().next();
+                if !tail.starts_with(' ')
+                    || !(next.is_some_and(|c| c.is_uppercase() || "„“\"(".contains(c)) || starts_version(tail))
+                {
+                    continue;
+                }
+                let word = text[..at].rsplit([' ', '(', '„']).next().unwrap_or("");
+                let day = word.len() <= 2 && !word.is_empty() && word.chars().all(|c| c.is_ascii_digit());
+                if mark == '.' && (word.chars().count() == 1 || day || SHORT_FORMS.contains(&word)) {
+                    continue;
+                }
+                return Some(end);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether `text` begins with a version number (`5.9`): a sentence may begin with one.
+fn starts_version(text: &str) -> bool {
+    let text = text.trim_start();
+    let digits = text.chars().take_while(char::is_ascii_digit).count();
+    digits > 0 && text[digits..].strip_prefix('.').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// The first sentence of `text`.
+pub fn first_sentence(text: &str) -> &str {
+    sentence_end(text).map_or(text, |end| &text[..end])
+}
+
+/// A line of [`points_by_kind`] split into its name, its first sentence and the rest, without Markdown marks.
+pub fn split_point(line: &str) -> Point {
+    let line = clean_row(line);
+    let (name, body) = match line.split_once(": ") {
+        Some((name, body)) if name.chars().count() <= NAME_MOST && sentence_end(name).is_none() => {
+            (name.to_string(), py_strip(body))
+        }
+        _ => (String::new(), line.as_str()),
+    };
+    let first = first_sentence(body);
+    Point { name, first: first.to_string(), rest: py_strip(&body[first.len()..]).to_string() }
+}
+
 /// The part of a bilingual release text that fits the language: one language above, the other in a `<details>`
 /// block below. ⚠ Which one stands where is told by the summary of the block (`English` or `Deutsch`): the
 /// releases since 3.x have German above and English inside, the oldest ones the other way round. Without the

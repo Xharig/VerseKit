@@ -30,6 +30,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use regex::Regex;
 
+use crate::bounty::{self, Counter, Tally, Words};
 use crate::contracts::{
     Event, Kind, MissionKeys, ObjectiveEvent, Objectives, Patterns, Silence, SilenceScan, TEXT_MARKERS,
     contracts_from_text, end_missions, events_from_text, objective_events_from_text, server_change_silence,
@@ -219,11 +220,13 @@ pub struct Line {
     pub count: usize,
     /// Every blueprint of the contract is in the collection already (`3/3 · du hast alle`).
     pub complete: bool,
+    /// A standing contract that pays per kill, with what it brought this session.
+    pub bounty: Option<Tally>,
 }
 
-/// How many contracts run over all lines of the bar.
+/// How many contracts run over all lines of the bar. A standing contract that pays per kill is not one of them.
 pub fn running(lines: &[Line]) -> usize {
-    lines.iter().map(|line| line.count.max(1)).sum()
+    lines.iter().filter(|line| line.bounty.is_none()).map(|line| line.count.max(1)).sum()
 }
 
 /// What the thread tells the window.
@@ -274,7 +277,12 @@ impl StartText for WholeText<'_> {
 /// objectives and markers, and the joins of the shard. The handle is searched in every piece.
 static START_LINES: LazyLock<Regex> = LazyLock::new(|| {
     let literals: Vec<String> =
-        TEXT_MARKERS.iter().chain(&[crate::shard::JOIN_MARK]).map(|literal| regex::escape(literal)).collect();
+        TEXT_MARKERS
+            .iter()
+            .chain(&[crate::shard::JOIN_MARK])
+            .chain(&bounty::TEXT_MARKERS)
+            .map(|literal| regex::escape(literal))
+            .collect();
     Regex::new(&literals.join("|")).expect("aus maskierten Teilen gebaut")
 });
 
@@ -373,6 +381,8 @@ pub struct Live {
     objectives: Objectives,
     /// The titles whose blueprints are all in the collection.
     complete: HashSet<String>,
+    /// The payments per kill of the standing contracts of this session.
+    bounty: Counter,
 }
 
 /// The line of a contract the catalog knows: for the bar, for the hint row, and whether every blueprint is had.
@@ -420,6 +430,7 @@ impl Live {
                 grey: self.unclear.contains(title),
                 count: self.missions.ids_of(title).len().max(1),
                 complete: self.complete.contains(title),
+                bounty: self.bounty.tally(title),
             })
             .collect()
     }
@@ -499,6 +510,7 @@ impl Live {
         out: &mut Vec<Out>,
     ) {
         let text = log.lines();
+        self.bounty.text(text);
         let (open, missions) = state_from_text(text, patterns);
         // The ids too: when a contract ends later, the mission id is often the only link.
         for (id, key) in missions.iter() {
@@ -625,6 +637,36 @@ impl Live {
     ///
     /// ⚠ Where the catalog does not know the contract, nothing is claimed.
     pub fn report(&mut self, paths: &Paths, section: &Section, section_text: &str, check: &Check, out: &mut Vec<Out>) {
+        let before = self.bounty.tallies().clone();
+        self.bounty.text(section_text);
+        let paid = *self.bounty.tallies() != before;
+        self.report_contracts(paths, section, section_text, check, out);
+        // A payment changes no contract: the bar is told all the same.
+        if paid && !self.open.is_empty() && !out.iter().any(|o| matches!(o, Out::Stand(_))) {
+            out.push(Out::Stand(self.stand()));
+        }
+    }
+
+    /// Starts the count of the payments per kill anew, with the logs that lead up to the running one read first:
+    /// a game closed without leaving keeps its contracts for a while.
+    pub fn count_from(&mut self, words: Words, game_log: &str, lines: &str) {
+        self.bounty = Counter::new(words);
+        let Some(start) = bounty::log_start(lines) else { return };
+        for path in bounty::earlier_logs(std::path::Path::new(game_log), start) {
+            if let Ok(bytes) = std::fs::read(path) {
+                self.bounty.text(&decode_ignore(&bytes));
+            }
+        }
+    }
+
+    fn report_contracts(
+        &mut self,
+        paths: &Paths,
+        section: &Section,
+        section_text: &str,
+        check: &Check,
+        out: &mut Vec<Out>,
+    ) {
         // First the objectives: they change without the list of contracts moving.
         let goals_new = self.objectives.absorb(&section.objectives);
         if section.events.is_empty() {

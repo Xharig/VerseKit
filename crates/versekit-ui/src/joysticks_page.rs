@@ -452,6 +452,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
     crate::joysticks_list::take_keys(&mut state.list, ui.ctx());
     let mut written = crate::joysticks_bind::Outcome::Nothing;
     let mut carried = None;
+    let names = state.list.names_for(ui, paths);
     state.poll(ui, paths);
     state.carry.poll(ui, paths);
     if state.tab == Tab::KeyMap {
@@ -476,7 +477,6 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
                 quiet: look.quiet.as_deref(),
                 file_state: look.files.state,
                 has_sticks: !look.files.stored.is_empty(),
-                asking: matches!(state.pending, Some(Pending::Order)),
                 undo: state.undo.as_ref(),
             };
             widgets::card(ui, scheme, |ui| {
@@ -488,12 +488,10 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
         match order_act {
             Some(OrderAct::Remember) => act = Some(Act::Remember),
             Some(OrderAct::Ask) => act = Some(Act::Ask(Pending::Order)),
-            Some(OrderAct::Cancel) => act = Some(Act::Cancel),
-            Some(OrderAct::Confirm) => act = Some(Act::Confirm),
             Some(OrderAct::Undo) => act = Some(Act::Undo),
             None => {}
         }
-        if state.carry.shows() {
+        if state.carry.shows() || state.carry.loading() {
             ui.add_space(GAP);
             let quiet = state.look.as_ref().and_then(|look| look.quiet.clone());
             let carry = &mut state.carry;
@@ -502,19 +500,41 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
                 carried = crate::joysticks_carry::show(ui, scheme, carry, quiet.as_deref());
             });
         }
+        if state.carry.has_changes() {
+            ui.add_space(GAP);
+            let quiet = state.look.as_ref().and_then(|look| look.quiet.clone());
+            let carry = &mut state.carry;
+            widgets::card(ui, scheme, |ui| {
+                ui.set_min_width(ui.available_width());
+                let next = crate::joysticks_carry::show_changes(ui, scheme, carry, names.as_deref(), quiet.as_deref());
+                carried = next.or(carried.take());
+            });
+        }
+        if state.carry.has_memory() {
+            ui.add_space(GAP);
+            let quiet = state.look.as_ref().and_then(|look| look.quiet.clone());
+            let carry = &state.carry;
+            widgets::card(ui, scheme, |ui| {
+                ui.set_min_width(ui.available_width());
+                let next = crate::joysticks_carry::show_memory(ui, scheme, carry, names.as_deref(), quiet.as_deref());
+                carried = next.or(carried.take());
+            });
+        }
         ui.add_space(GAP);
         widgets::card(ui, scheme, |ui| {
             ui.set_min_width(ui.available_width());
-            comparison(ui, scheme, state);
+            if let Some(next) = comparison(ui, scheme, state) {
+                act = Some(next);
+            }
         });
         let files = state.look.as_ref().map(|look| Arc::clone(&look.files));
         if let Some(files) = files {
             ui.add_space(GAP);
             let quiet = state.look.as_ref().and_then(|look| look.quiet.clone());
-            let (list, pending) = (&mut state.list, &state.pending);
+            let list = &mut state.list;
             widgets::card(ui, scheme, |ui| {
                 ui.set_min_width(ui.available_width());
-                if let Some(next) = reset_block(ui, scheme, pending.as_ref(), quiet.as_deref(), &files.own) {
+                if let Some(next) = reset_block(ui, scheme, quiet.as_deref(), &files.own) {
                     act = Some(next);
                 }
                 let data = crate::joysticks_list::Data { id: files.id, own: &files.own, stored: &files.stored };
@@ -522,11 +542,31 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
             });
         }
     }
+    if let Some(answer) = question(ui, scheme, state) {
+        act = Some(answer);
+    }
     if let Some(act) = act {
         state.run(act, paths);
     }
-    if let Some(crate::joysticks_carry::CarryAct::Carry(index)) = carried {
-        state.notice = Some(state.carry.run(paths, index));
+    use crate::joysticks_carry::CarryAct;
+    let said = match carried {
+        Some(CarryAct::Carry(index)) => Some(state.carry.run(paths, index)),
+        Some(CarryAct::KeepOld) => Some(state.carry.keep_old(paths)),
+        Some(CarryAct::Undo) => Some(state.carry.undo(paths)),
+        // A state kept already is replaced only after the yes.
+        Some(CarryAct::Remember) if state.carry.has_remembered() => {
+            state.pending = Some(Pending::Memory);
+            None
+        }
+        Some(CarryAct::Remember) => Some(state.carry.remember(paths)),
+        Some(CarryAct::Remind(on)) => {
+            state.carry.set_remind(paths, on);
+            None
+        }
+        None => None,
+    };
+    if let Some(said) = said {
+        state.notice = Some(said);
         state.invalidate();
     }
     // The window "Neu belegen" has changed the file: told in the foot, and the files are read again at once.
@@ -540,12 +580,40 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
     }
 }
 
+/// The question of the change that waits for its yes: a window in the middle.
+fn question(ui: &mut Ui, scheme: &Scheme, state: &JoystickState) -> Option<Act> {
+    let (title, text, danger) = match state.pending.as_ref()? {
+        Pending::Swap { old_name, new_name, .. } => {
+            let names = [("0", Arg::from(old_name.as_str())), ("1", Arg::from(new_name.as_str()))];
+            ("s_gh_titel", tf("s_gh_tausch_frage", &names), false)
+        }
+        Pending::Reset { count } => {
+            let key = if *count == 1 { "s_js_zurueck_frage_eins" } else { "s_js_zurueck_frage" };
+            let text = tf(key, &[("0", Arg::from(i64::try_from(*count).unwrap_or(i64::MAX)))]);
+            ("s_js_zurueck", text, true)
+        }
+        Pending::Memory => ("s_bm_titel", t("s_bm_frage"), false),
+        Pending::Numbers { a, b } => {
+            let text = tf("s_jn_frage", &[("0", Arg::from(*a)), ("1", Arg::from(*b))]);
+            ("s_jn_titel", text, false)
+        }
+        Pending::Order => {
+            let lines = state.look.as_ref().map_or(0, |look| look.files.order.plan.lines());
+            let text = tf("s_jr_frage", &[("0", Arg::from(i64::try_from(lines).unwrap_or(i64::MAX)))]);
+            ("s_jr_titel", text, false)
+        }
+    };
+    widgets::question_dialog(ui.ctx(), scheme, "joysticks-frage", &t(title), &text, danger)
+        .map(|yes| if yes { Act::Confirm } else { Act::Cancel })
+}
+
 /// The tab of the keyboard map: the names of the table and the binding file as read; a click on "Im Editor ändern"
 /// goes to the first tab with the action in the search of the table.
 fn key_map_tab(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths: &Paths) {
     let names = state.list.names_for(ui, paths);
     let files = state.look.as_ref().map(|look| Arc::clone(&look.files));
     let (id, own) = files.as_ref().map_or((0, &[][..]), |files| (files.id, files.own.as_slice()));
+    state.map.marks = state.carry.marks();
     let act = crate::key_map_page::show(ui, scheme, &mut state.map, names.as_deref(), id, own);
     if let Some(crate::key_map_page::Act::Edit { action, name }) = act {
         state.list.focus_action(&action, &name);
@@ -571,11 +639,15 @@ enum Act {
 #[derive(Clone, PartialEq, Eq)]
 enum Pending {
     /// Hang the binding of a device on its new id.
-    Swap { old_id: String, new_id: String },
+    Swap { old_id: String, new_id: String, old_name: String, new_name: String },
     /// Throw away the own bindings (so many).
     Reset { count: usize },
     /// Put the lines of the shifted sticks on their numbers.
     Order,
+    /// Replace the remembered state by the one of now.
+    Memory,
+    /// Exchange the lines of two stick numbers.
+    Numbers { a: i64, b: i64 },
 }
 
 impl JoystickState {
@@ -610,11 +682,25 @@ impl JoystickState {
             }
             Act::Confirm => {
                 let Some(pending) = self.pending.take() else { return };
+                if pending == Pending::Memory {
+                    self.notice = Some(self.carry.remember(paths));
+                    self.invalidate();
+                    return;
+                }
                 let (result, done_key) = match &pending {
                     Pending::Swap { old_id, new_id, .. } => {
                         (joysticks_write::swap_id(paths, old_id, new_id, None, None), "s_js_fertig")
                     }
                     Pending::Reset { .. } => (joysticks_write::reset(paths, None, None), "s_js_zurueck_ok"),
+                    Pending::Numbers { a, b } => {
+                        let done = versekit_core::joysticks_memory::swap_numbers(paths, *a, *b, None, None);
+                        if let Ok(done) = &done {
+                            self.carry.took(paths, done);
+                        }
+                        (done, "s_jn_fertig")
+                    }
+                    // Answered above.
+                    Pending::Memory => return,
                     Pending::Order => match joystick_order::correct(paths, None, None) {
                         Ok(applied) => {
                             let done = applied.done.clone();
@@ -643,54 +729,27 @@ pub(crate) fn base_name(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
 }
 
-/// The question under a button and its two answers; gives `Cancel` or `Confirm` when one was clicked.
-fn question(ui: &mut Ui, scheme: &Scheme, text: &str, danger: bool) -> Option<Act> {
-    ui.add(egui::Label::new(text).wrap());
-    ui.add_space(GAP / 2.0);
-    let mut answer = None;
-    ui.horizontal_wrapped(|ui| {
-        if ui.add(widgets::Button::new(&t("abbrechen"), ButtonKind::Normal, scheme)).clicked() {
-            answer = Some(Act::Cancel);
-        }
-        let kind = if danger { ButtonKind::Danger } else { ButtonKind::Strong };
-        if ui.add(widgets::Button::new(&t("s_mlg_bestaetigen"), kind, scheme)).clicked() {
-            answer = Some(Act::Confirm);
-        }
-    });
-    answer
-}
-
 /// The button that throws away the own bindings, on a line of its own: a button that throws away what someone
 /// sat at for an evening does not stand in a row with harmless ones. The question names the **number** of the
 /// bindings that go.
 fn reset_block(
     ui: &mut Ui,
     scheme: &Scheme,
-    pending: Option<&Pending>,
     quiet: Option<&str>,
     own: &[(String, Vec<joysticks::Binding>)],
 ) -> Option<Act> {
     let count = own.iter().flat_map(|(_, list)| list.iter()).filter(|b| !b.input.is_empty()).count();
     let mut act = None;
-    match pending {
-        Some(Pending::Reset { count }) => {
-            let key = if *count == 1 { "s_js_zurueck_frage_eins" } else { "s_js_zurueck_frage" };
-            let text = tf(key, &[("0", Arg::from(i64::try_from(*count).unwrap_or(i64::MAX)))]);
-            act = question(ui, scheme, &text, true);
-        }
-        _ => {
-            let name = t("s_js_zurueck");
-            // Nothing of his own: nothing to throw away, and a question about "0 bindings" is no help.
-            let nothing = t("s_js_zurueck_leer");
-            let reason = quiet.or_else(|| (count == 0).then_some(nothing.as_str()));
-            let button = widgets::Button::new(&name, ButtonKind::Danger, scheme).blocked(reason);
-            if ui.add(button).clicked() {
-                act = Some(Act::Ask(Pending::Reset { count }));
-            }
-            if let Some(reason) = reason {
-                small(ui, scheme, reason);
-            }
-        }
+    let name = t("s_js_zurueck");
+    // Nothing of his own: nothing to throw away, and a question about "0 bindings" is no help.
+    let nothing = t("s_js_zurueck_leer");
+    let reason = quiet.or_else(|| (count == 0).then_some(nothing.as_str()));
+    let button = widgets::Button::new(&name, ButtonKind::Danger, scheme).blocked(reason);
+    if ui.add(button).clicked() {
+        act = Some(Act::Ask(Pending::Reset { count }));
+    }
+    if let Some(reason) = reason {
+        small(ui, scheme, reason);
     }
     ui.add_space(GAP);
     act
@@ -769,25 +828,18 @@ fn hub(ui: &mut Ui, scheme: &Scheme, state: &JoystickState) -> Option<Act> {
                 let head = tf("s_gh_tausch", &[("0", Arg::from(name.as_str())), ("1", Arg::from(named(old).as_str()))]);
                 crate::blickwinkel_page::verdict_box(ui, scheme, scheme.accent, "info", &head, &t("s_gh_tausch_lang"));
                 ui.add_space(GAP / 2.0);
-                let wanted = Pending::Swap { old_id: old.id.clone(), new_id: suggestion.device.id.clone() };
-                if state.pending.as_ref().is_some_and(|p| same_swap(p, &wanted)) {
-                    let text = tf(
-                        "s_gh_tausch_frage",
-                        &[("0", Arg::from(named(old).as_str())), ("1", Arg::from(name.as_str()))],
-                    );
-                    if let Some(answer) = question(ui, scheme, &text, false) {
-                        act = Some(answer);
-                    }
-                } else {
-                    let label = t("s_gh_tausch_knopf");
-                    let button =
-                        widgets::Button::new(&label, ButtonKind::Strong, scheme).blocked(look.quiet.as_deref());
-                    if ui.add(button).clicked() {
-                        act = Some(Act::Ask(wanted));
-                    }
-                    if let Some(reason) = &look.quiet {
-                        small(ui, scheme, reason);
-                    }
+                let label = t("s_gh_tausch_knopf");
+                let button = widgets::Button::new(&label, ButtonKind::Strong, scheme).blocked(look.quiet.as_deref());
+                if ui.add(button).clicked() {
+                    act = Some(Act::Ask(Pending::Swap {
+                        old_id: old.id.clone(),
+                        new_id: suggestion.device.id.clone(),
+                        old_name: named(old),
+                        new_name: name.clone(),
+                    }));
+                }
+                if let Some(reason) = &look.quiet {
+                    small(ui, scheme, reason);
                 }
             }
             Step::Start => {
@@ -803,13 +855,6 @@ fn hub(ui: &mut Ui, scheme: &Scheme, state: &JoystickState) -> Option<Act> {
     act
 }
 
-/// Is the question under the button the one for this swap (the ids count, not the names or the lines)?
-fn same_swap(pending: &Pending, wanted: &Pending) -> bool {
-    match (pending, wanted) {
-        (Pending::Swap { old_id: a, new_id: b, .. }, Pending::Swap { old_id: c, new_id: d, .. }) => a == c && b == d,
-        _ => false,
-    }
-}
 
 /// The word for a state of the hub.
 fn status_text(status: Status) -> String {
@@ -817,13 +862,13 @@ fn status_text(status: Status) -> String {
 }
 
 /// The sticks the game saw, and the state of log and binding in one sentence.
-fn comparison(ui: &mut Ui, scheme: &Scheme, state: &JoystickState) {
-    let Some(look) = &state.look else { return };
+fn comparison(ui: &mut Ui, scheme: &Scheme, state: &JoystickState) -> Option<Act> {
+    let look = state.look.as_ref()?;
     let compare = &look.files.compare;
     block_title(ui, scheme, &t("s_js_geraete"));
     if compare.devices.is_empty() {
         small(ui, scheme, &t("s_js_leer"));
-        return;
+        return None;
     }
     let count = i64::try_from(compare.missing.len()).unwrap_or(i64::MAX);
     let (sentence, hue) = match compare.state {
@@ -885,6 +930,36 @@ fn comparison(ui: &mut Ui, scheme: &Scheme, state: &JoystickState) {
         };
         list_row(ui, scheme, &row, widths);
     }
+    swap_numbers_buttons(ui, scheme, look)
+}
+
+/// One button for each pair of stick numbers of the file: their lines change places.
+fn swap_numbers_buttons(ui: &mut Ui, scheme: &Scheme, look: &Look) -> Option<Act> {
+    let mut numbers: Vec<i64> = look.files.stored.iter().map(|entry| entry.number).collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    if numbers.len() < 2 {
+        return None;
+    }
+    ui.add_space(GAP);
+    let mut act = None;
+    ui.horizontal_wrapped(|row| {
+        for (at, a) in numbers.iter().enumerate() {
+            for b in &numbers[at + 1..] {
+                let label = tf("s_jn_knopf", &[("0", Arg::from(*a)), ("1", Arg::from(*b))]);
+                let button = widgets::Button::new(&label, ButtonKind::Normal, scheme)
+                    .icon("arrow-left-right")
+                    .blocked(look.quiet.as_deref());
+                if row.add(button).on_hover_text(t("s_jn_h")).clicked() {
+                    act = Some(Act::Ask(Pending::Numbers { a: *a, b: *b }));
+                }
+            }
+        }
+    });
+    if let Some(reason) = &look.quiet {
+        small(ui, scheme, reason);
+    }
+    act
 }
 
 #[cfg(test)]
@@ -1333,6 +1408,30 @@ mod tests {
     }
 
     #[test]
+    fn the_two_stick_numbers_change_places_only_after_the_yes() {
+        let _guard = setup();
+        let lines = " <ActionProfiles version=\"1\">\n  <actionmap name=\"seat_general\">\n   <action name=\"v_a\">\n    \
+<rebind input=\"js1_button1\"/>\n   </action>\n  </actionmap>\n";
+        let text =
+            maps(&[(1, "Stick L", LEFT), (2, "Stick R", RIGHT)]).replace(" <ActionProfiles version=\"1\">\n", lines);
+        let mut bench = Bench::new(
+            "nummern",
+            &log(&[(0, "Stick L", LEFT), (1, "Stick R", RIGHT)]),
+            Some(&text),
+            vec![stick("Stick L", LEFT), stick("Stick R", RIGHT)],
+        );
+        let file = format!("{}/StarCitizen/LIVE/USER/Client/0/Profiles/default/actionmaps.xml", bench.home);
+        let button = tf("s_jn_knopf", &[("0", Arg::from(1_i64)), ("1", Arg::from(2_i64))]);
+        bench.click(&button);
+        assert_eq!(std::fs::read_to_string(&file).expect("file"), text, "the question first");
+        bench.click(&t("s_mlg_bestaetigen"));
+        let after = std::fs::read_to_string(&file).expect("file");
+        assert!(after.contains("js2_button1\"") && !after.contains("js1_button1\""), "{after}");
+        assert_eq!(after.replace("js2_button1\"", "js1_button1\""), text, "nothing else is touched");
+        let _ = std::fs::remove_dir_all(&bench.home);
+    }
+
+    #[test]
     fn two_identical_sticks_show_the_same_number_in_the_hub_and_in_the_list_below() {
         let _guard = setup();
         // One id for both (identical sticks): the last entry counts in both places.
@@ -1343,7 +1442,8 @@ mod tests {
             vec![stick("Stick", LEFT)],
         );
         let texts = bench.settle();
-        assert!(!shows(&texts, "js1"), "{texts:?}");
+        // No row says js1 (the button that swaps the two numbers of the file names them both).
+        assert!(!texts.iter().any(|(s, _)| s == "js1"), "{texts:?}");
         assert_eq!(texts.iter().filter(|(s, _)| s == "js2").count(), 3, "hub and both places: {texts:?}");
         let _ = std::fs::remove_dir_all(&bench.home);
     }
@@ -2507,5 +2607,27 @@ mod tests {
         assert!(shows(&texts, &t("s_js_keine_namen")), "{texts:?}");
         assert!(shows(&texts, "v_eject"), "the action as it is, where the game says nothing about it: {texts:?}");
         let _ = std::fs::remove_dir_all(&bench.home);
+    }
+
+    /// Every question of the page is a window (they write into the file of the game).
+    #[test]
+    fn the_questions_of_this_page_are_windows() {
+        use crate::question_check::asks_in_a_window;
+        let _guard = setup();
+        let scheme = theme::current();
+        for (name, mut bench, trigger) in [
+            ("Tausch", swap_bench("fenster-tausch"), "s_gh_tausch_knopf"),
+            ("Zurücksetzen", list_bench("fenster-zurueck", &own_maps("")), "s_js_zurueck"),
+            ("Reihenfolge", order_bench("fenster-reihe"), "s_jr_berichtigen"),
+        ] {
+            if name == "Reihenfolge" {
+                remember_old_order(&bench);
+            }
+            bench.settle();
+            let state = std::mem::replace(&mut bench.state, JoystickState::with_source(Vec::new));
+            let add = |ui: &mut Ui, state: &mut JoystickState| show_page(ui, scheme, state, &bench.paths);
+            asks_in_a_window(&format!("joysticks {name}"), state, add, &[], &t(trigger), true);
+            let _ = std::fs::remove_dir_all(&bench.home);
+        }
     }
 }

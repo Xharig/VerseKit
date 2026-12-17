@@ -167,6 +167,7 @@ fn request<'a>(
         temp,
         env: vec![("PATH".into(), std::env::var("PATH").unwrap_or_default())],
         without_backup: false,
+        backup: Default::default(),
     }
 }
 
@@ -230,7 +231,11 @@ fn a_backup_that_cannot_be_made_stops_the_update_until_the_player_says_otherwise
     // A file where the folder of the backups belongs: the backup cannot be made.
     fs::write(paths.app_file(backup::BEFORE_UPDATE_FOLDER), b"im Weg").unwrap();
 
-    let refused = install(request(&paths, &downloaded, &appimage, Packaging::AppImage, dir.path()));
+    let asked = request(&paths, &downloaded, &appimage, Packaging::AppImage, dir.path());
+    let count = std::sync::Arc::clone(&asked.backup);
+    let refused = install(asked);
+    assert!(count.over(), "a backup that failed is over too");
+    assert!(count.files.get().0 == 0, "nothing was written");
     let Err(InstallError::NoBackup(reason)) = refused else { panic!("stopped for want of a backup: {refused:?}") };
     assert!(!reason.is_empty());
     assert_eq!(fs::read(&appimage).unwrap(), b"alt", "nothing was exchanged");
@@ -251,9 +256,13 @@ fn under_linux_the_appimage_is_exchanged_after_the_backup() {
     let new_file = dir.path().join(".VerseKit-x86_64.AppImage.neu");
     fs::write(&new_file, b"neu").unwrap();
     let downloaded = Downloaded { checksum: checksum_of(&new_file).unwrap(), path: new_file };
-    let installed =
-        install(request(&paths, &downloaded, &appimage, Packaging::AppImage, dir.path())).expect("exchanged");
+    let asked = request(&paths, &downloaded, &appimage, Packaging::AppImage, dir.path());
+    let count = std::sync::Arc::clone(&asked.backup);
+    assert!(!count.over() && count.files.get() == (0, 0), "nothing counted before the work");
+    let installed = install(asked).expect("exchanged");
     assert_eq!(installed, Installed::Swapped);
     assert_eq!(fs::read(&appimage).unwrap(), b"neu");
+    let (done, total) = count.files.get();
+    assert!(count.over() && total > 0 && done == total, "every file of the backup counted: {done} of {total}");
     assert!(update_swap::backup_of(&appimage).is_file());
 }

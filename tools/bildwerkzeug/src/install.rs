@@ -211,32 +211,44 @@ pub fn own_drive_root() -> Option<PathBuf> {
     exe.ancestors().last().map(Path::to_path_buf).filter(|root| root.has_root())
 }
 
-/// The throwaway folder: `Games` in the root of the drive the tool runs from where that is free (the pictures
-/// show paths, and a path in the home folder would show the name of the user), else a folder of its own in that
-/// root, else one in the temporary folder. The folder is new; an existing one is never used.
-fn make_folder() -> PathBuf {
-    let root = own_drive_root();
-    if let Some(root) = &root {
-        let games = root.join("Games");
-        if !games.exists() && std::fs::create_dir(&games).is_ok() {
-            return games;
+/// A throwaway folder that is removed when the value goes out of scope, also on an early return or a panic.
+pub struct Scratch(PathBuf);
+
+impl Scratch {
+    /// A new folder `tmp\vk-bilder-<process>` under the root of the drive the tool runs from (the pictures show
+    /// paths, and a path in the home folder would show the name of the user), else the same name in the
+    /// temporary folder. A folder left by an earlier process of that number is emptied first.
+    pub fn new() -> Self {
+        let name = format!("vk-bilder-{}", std::process::id());
+        let in_root = own_drive_root().map(|root| root.join("tmp").join(&name));
+        for dir in in_root.into_iter().chain([std::env::temp_dir().join(&name)]) {
+            let _ = std::fs::remove_dir_all(&dir);
+            if std::fs::create_dir_all(&dir).is_ok() {
+                return Self(dir);
+            }
         }
+        panic!("no folder for the pictures");
     }
-    let name = format!("vk-bilder-{}", std::process::id());
-    let dir = root.unwrap_or_else(std::env::temp_dir).join(&name);
-    if std::fs::create_dir_all(&dir).is_ok() {
-        return dir;
-    }
-    let dir = std::env::temp_dir().join(&name);
-    std::fs::create_dir_all(&dir).expect("Ordner");
-    dir
 }
 
-/// Builds the installation. Gives the folder (to remove at the end) and the host that sees only it. `settings`
-/// is the text of the settings file of the data folder, `market` a folder with the price lists of the market
-/// (copied, read only).
-pub fn build(settings: &str, market: Option<&Path>) -> (PathBuf, Host) {
-    let dir = make_folder();
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Builds the installation. Gives the folder (removed when it is dropped) and the host that sees only it.
+/// `settings` is the text of the settings file of the data folder, `market` a folder with the price lists of the
+/// market (copied, read only).
+pub fn build(settings: &str, market: Option<&Path>) -> (Scratch, Host) {
+    let dir = Scratch::new();
     let game = dir.join("StarCitizen").join("LIVE");
     let data = dir.join("VerseKit");
     let tools = dir.join("Tools");
@@ -313,6 +325,17 @@ pub fn build(settings: &str, market: Option<&Path>) -> (PathBuf, Host) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_throwaway_folder_lies_in_tmp_and_goes_with_its_guard() {
+        let root = super::own_drive_root().expect("root");
+        let dir = super::Scratch::new();
+        let path = dir.to_path_buf();
+        assert!(path.starts_with(root.join("tmp")) || path.starts_with(std::env::temp_dir()), "{}", path.display());
+        assert!(path.is_dir());
+        drop(dir);
+        assert!(!path.exists());
+    }
+
     #[test]
     fn the_throwaway_folders_lie_on_the_drive_of_the_tool() {
         let exe = std::env::current_exe().expect("exe");

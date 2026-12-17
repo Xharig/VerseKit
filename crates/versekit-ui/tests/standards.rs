@@ -540,20 +540,29 @@ fn comment_start(line: &str) -> Option<usize> {
     None
 }
 
-/// Whether `text` names the author as a word, not the company „Roberts
-/// Space Industries“.
-fn names_a_person(text: &str) -> bool {
-    text.match_indices("Robert").any(|(at, _)| {
-        let rest = &text[at + "Robert".len()..];
-        let before = text[..at].chars().next_back();
-        !before.is_some_and(char::is_alphanumeric)
-            && !rest.starts_with("s Space")
-            && !rest.starts_with(char::is_alphanumeric)
-    })
+/// SHA-256 (hex) of the lower-case first names of the author that no comment may carry. Only the hash stands in
+/// the code, so the name itself is nowhere in the repository.
+const AUTHOR_HASHES: [&str; 1] = ["4007d46292298e83da10d0763d95d5139fe0c157148d0587aa912170414ccba6"];
+
+/// SHA-256 (hex) of the made-up name the self-test uses.
+const SAMPLE_HASH: &str = "4ce83d18f18d2a5bcf1c8b8b7f553f176cefa71944c67f7e0c17eaf233faddc1";
+
+/// The SHA-256 of a word in lower case, as lower-case hex.
+fn word_hash(word: &str) -> String {
+    let digest = versekit_core::basetool::jose::sha256(word.to_lowercase().as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Comment lines with a long dash or a person's name.
-fn comment_findings(file: &str, text: &str) -> Vec<String> {
+/// Whether a word of `text` (a run of letters and digits) is one whose hash is in `hashes`. A longer word that
+/// only begins with the name (a company that is named after it, say) is another word.
+fn names_a_person(text: &str, hashes: &[&str]) -> bool {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .any(|word| hashes.contains(&word_hash(word).as_str()))
+}
+
+/// Comment lines with a long dash or a person's name whose hash is in `hashes`.
+fn comment_findings(file: &str, text: &str, hashes: &[&str]) -> Vec<String> {
     let mut findings = Vec::new();
     for (n, line) in text.lines().enumerate() {
         if line.trim() == HEADER {
@@ -561,7 +570,7 @@ fn comment_findings(file: &str, text: &str) -> Vec<String> {
         }
         let Some(at) = comment_start(line) else { continue };
         let comment = &line[at..];
-        if comment.contains('—') || names_a_person(comment) {
+        if comment.contains('—') || names_a_person(comment, hashes) {
             findings.push(format!("{file}:{}: {}", n + 1, comment.trim()));
         }
     }
@@ -572,27 +581,38 @@ fn comment_findings(file: &str, text: &str) -> Vec<String> {
 /// names of people.
 #[test]
 fn comments_read_plain() {
-    let findings: Vec<String> = workspace_sources().iter().flat_map(|(f, t)| comment_findings(f, t)).collect();
+    let findings: Vec<String> =
+        workspace_sources().iter().flat_map(|(f, t)| comment_findings(f, t, &AUTHOR_HASHES)).collect();
     assert!(findings.is_empty(), "Kommentar mit „—“ oder Namen:\n{}", findings.join("\n"));
 }
 
+/// The scan is tried on a made-up name whose hash is known, so no real name stands in the test data.
 #[test]
 fn the_comment_scan_finds_dash_and_name() {
+    const NAME: &str = "Mustername";
+    assert_eq!(word_hash(NAME), SAMPLE_HASH, "the hash of the made-up name");
+    let hashes = [SAMPLE_HASH];
     let offences = [
-        ("Strich", "let a = 1; // takes the first — or none"),
-        ("Name", "/// Shown at the top (Robert, 2026-10-21)."),
-        ("Name mit s", "// Robert's rule, not a setting."),
+        ("Strich", "let a = 1; // takes the first — or none".to_string()),
+        ("Name", format!("/// Shown at the top ({NAME}, 2026-10-21).")),
+        ("Name mit s", format!("// {NAME}'s rule, not a setting.")),
+        ("Kleinschreibung", format!("// by {}", NAME.to_lowercase())),
     ];
-    for (name, text) in offences {
-        assert_eq!(comment_findings("x.rs", text).len(), 1, "{name} nicht gefunden");
+    for (name, text) in &offences {
+        assert_eq!(comment_findings("x.rs", text, &hashes).len(), 1, "{name} nicht gefunden");
     }
     let fine = [
-        "let path = \"Roberts Space Industries\"; // the game folder",
-        "let s = \"a — b\"; // a text, not a comment",
-        HEADER,
+        format!("let path = \"{NAME}s Space Industries\"; // the game folder"),
+        format!("let name = \"{NAME}\"; // a text, not a comment"),
+        "let s = \"a — b\"; // a text, not a comment".to_string(),
+        HEADER.to_string(),
     ]
     .join("\n");
-    assert!(comment_findings("x.rs", &fine).is_empty(), "Fehlalarm: {:?}", comment_findings("x.rs", &fine));
+    for hashes in [&hashes[..], &AUTHOR_HASHES[..]] {
+        let found = comment_findings("x.rs", &fine, hashes);
+        assert!(found.is_empty(), "Fehlalarm: {found:?}");
+    }
+    assert!(!AUTHOR_HASHES.is_empty(), "the list of hashes to keep out is not empty");
 }
 
 /// Texts whose wording is set by others and stays as it is, dash included:
@@ -635,6 +655,102 @@ fn the_text_scan_finds_a_dash() {
     assert_eq!(texts_with_dash(json, &sources), vec!["s_x: Gelöscht — sofort".to_string()]);
 }
 
+/// The words a value goes by when it is the name of something a page of its own can open.
+const NAME_WORDS: [&str; 9] =
+    ["name", "ship", "good", "shop", "terminal", "material", "contract", "station", "blueprint"];
+
+/// The names drawn without a link that stay so, as `file\targuments of the call`; each group gives its reason.
+const NAMES_WITHOUT_LINK: &str = "tests/names_without_link.txt";
+
+/// `text` without what stands in quotes.
+fn without_strings(text: &str) -> String {
+    let (mut out, mut quoted, mut escaped) = (String::new(), false, false);
+    for c in text.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            _ if !quoted => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether `code` reads a value called by one of [`NAME_WORDS`]: the whole word, and not the call of a method.
+fn reads_a_name(code: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    NAME_WORDS.iter().any(|word| {
+        code.match_indices(word).any(|(at, _)| {
+            let before = code[..at].chars().next_back();
+            let after = code[at + word.len()..].chars().next();
+            !before.is_some_and(part) && !after.is_some_and(|c| part(c) || c == '(' || c == ':')
+        })
+    })
+}
+
+/// The labels of `text` that draw a name without a link, as `file\targuments`. A name goes through
+/// `links::name_link` or `links::name_link_text`; a text put together before the label is not seen.
+fn names_without_link(file: &str, text: &str) -> Vec<String> {
+    let code: String = text
+        .lines()
+        .map(|line| comment_start(line).map_or(line, |at| &line[..at]))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut found = Vec::new();
+    for call in [".label(", "Label::new("] {
+        for (at, _) in code.match_indices(call) {
+            let drawn = arguments(&code, at + call.len() - 1).join(", ");
+            if reads_a_name(&without_strings(&drawn)) && !drawn.contains("name_link") {
+                found.push(format!("{file}\t{}", drawn.split_whitespace().collect::<Vec<_>>().join(" ")));
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// A name in the interface leads to its page: a label that draws one either goes through
+/// `links::name_link` or stands in [`NAMES_WITHOUT_LINK`] with the reason. An entry the code no longer
+/// has must go.
+#[test]
+fn a_name_in_the_interface_is_a_link() {
+    let now: Vec<String> =
+        ui_program_sources().iter().flat_map(|(file, text)| names_without_link(file, text)).collect();
+    let list = Path::new(env!("CARGO_MANIFEST_DIR")).join(NAMES_WITHOUT_LINK);
+    let known = same_in_both_entries(&fs::read_to_string(&list).expect("Liste"));
+    let new: Vec<&str> = now.iter().filter(|e| !known.contains(e)).map(String::as_str).collect();
+    let gone: Vec<&str> = known.iter().filter(|e| !now.contains(e)).map(String::as_str).collect();
+    assert!(
+        new.is_empty(),
+        "Name ohne Link (links::name_link nehmen oder in {NAMES_WITHOUT_LINK} begründen):\n{}",
+        new.join("\n")
+    );
+    assert!(gone.is_empty(), "Nicht mehr im Code, aus {NAMES_WITHOUT_LINK} streichen:\n{}", gone.join("\n"));
+}
+
+#[test]
+fn the_name_scan_finds_a_name_without_link() {
+    for bare in [
+        "row.label(&offer.shop);",
+        "row.label(RichText::new(&ship.name).strong());",
+        "ui.add(egui::Label::new(\n    RichText::new(name),\n));",
+        "head.label(widgets::bold(head, ship.ship.clone(), body));",
+    ] {
+        assert_eq!(names_without_link("x.rs", bare).len(), 1, "nicht gefunden: {bare}");
+    }
+    for fine in [
+        "links::name_link(row, Kind::Shop, &offer.shop);",
+        "row.label(t(\"s_wik_name\"));",
+        "row.label(sub(scheme, entry.name()));",
+        "row.label(shown); // the name",
+        "row.label(versekit_core::ship::count(n));",
+    ] {
+        assert!(names_without_link("x.rs", fine).is_empty(), "Fehlalarm: {fine}");
+    }
+}
+
 /// Every program file of this crate (test modules and test-only files cut off),
 /// with its path below `src`.
 fn ui_program_sources() -> Vec<(String, String)> {
@@ -657,6 +773,7 @@ fn ui_program_sources() -> Vec<(String, String)> {
                     "sample/streamer_mode.rs",
                     "sample/silent_buttons.rs",
                     "sample/card_width.rs",
+                    "sample/name_links.rs",
                     "bank_page/tests.rs",
                     "contract_finder_page/tests.rs",
                     "flugbuch_page/tests.rs",

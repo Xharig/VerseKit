@@ -883,6 +883,66 @@ fn a_name_that_leaves_much_of_its_line_unexplained_is_in_question() {
     assert!(read_words(&with(&lost), &names, None).reading.certainty < Certainty::Sure);
 }
 
+fn multi_tools() -> Names {
+    let mut names = names();
+    for name in [
+        "Pyro RYT Multi-Tool",
+        "Pyro RYT \"Black Cherry\" Multi-Tool",
+        "Pyro RYT \"Mirage\" Multi-Tool",
+        "Pyro RYT \"Falcon\" Multi-Tool",
+    ] {
+        names.add(Entry { name: name.into(), ..Entry::default() });
+    }
+    names
+}
+
+/// The reading of a card whose name stands in `name_lines`, as of one pass, with the label below it.
+fn card_of(name_lines: &[&str]) -> CardReading {
+    let mut lines: Vec<(String, Frame)> = Vec::new();
+    for (at, text) in name_lines.iter().enumerate() {
+        lines.push(line(text, 20.0 * at as f64));
+    }
+    lines.push(line("Munitionsanzahl: 1/0", 20.0 * name_lines.len() as f64 + 20.0));
+    read_lines(&lines, &multi_tools(), None)
+}
+
+/// The recognition reads the closing quote of a nickname in the writing of the game as an `n`, both as the two
+/// real cards of the inventory showed it.
+#[test]
+fn a_closing_quote_read_as_an_n_is_put_back_where_the_catalog_has_the_name() {
+    let names = multi_tools();
+    let black = card_of(&["Pyro RYT \"Black Cherryn", "Multi-Tool"]);
+    assert_eq!(black.reading.certainty, Certainty::Sure, "{:?}", black.reading);
+    assert_eq!(black.reading.name.as_deref(), Some("Pyro RYT \"Black Cherry\" Multi-Tool"));
+    let outcome =
+        combine(&[card_of(&["Pyro RYT \"Black Cherryn", "Multi-Tool"]), black.clone(), black], &[], true, &[], &[]);
+    assert_eq!(
+        (outcome.certainty, outcome.name.as_deref()),
+        (Certainty::Sure, Some("Pyro RYT \"Black Cherry\" Multi-Tool"))
+    );
+    // The name breaks inside the line: `Multi-` at the end of the first line.
+    let mirage = card_of(&["Pyro RYT \"Miragen Multi-", "Tool"]);
+    assert_eq!(mirage.reading.certainty, Certainty::Sure, "{:?}", mirage.reading);
+    // A pass that lost the nickname altogether does not speak against it: its name has words lost.
+    let lost = card_of(&["Pyro RYT Multi-Tool"]);
+    let outcome = combine(&[mirage.clone(), mirage, lost], &[], true, &[], &[]);
+    assert_eq!((outcome.certainty, outcome.name.as_deref()), (Certainty::Sure, Some("Pyro RYT \"Mirage\" Multi-Tool")));
+    // A closed quote is left alone, and a name that really ends in `n` stays what it is.
+    let falcon = card_of(&["Pyro RYT \"Falcon\" Multi-Tool"]);
+    assert_eq!(
+        (falcon.reading.certainty, falcon.reading.name.as_deref()),
+        (Certainty::Sure, Some("Pyro RYT \"Falcon\" Multi-Tool"))
+    );
+    let open = match_name("Pyro RYT \"Falcon Multi-Tool", &names);
+    assert_eq!(open.name.as_deref(), Some("Pyro RYT \"Falcon\" Multi-Tool"), "read as it is, no `n` to put back");
+    // The `n` is put back only where the name of the catalog results: `Dragon` makes no `Drago`.
+    let unknown = match_name("Pyro RYT \"Dragon Multi-Tool", &names);
+    assert!(unknown.certainty < Certainty::Sure, "{unknown:?}");
+    // A name that only comes close (`Blak` for `Black`) is no reason to take the `n` for a quote.
+    assert!(mend_closing_quote("Pyro RYT \"Blak Cherryn Multi-Tool", &names).is_none());
+    assert!(mend_closing_quote("Pyro RYT \"Black Cherryn Multi-Tool", &names).is_some());
+}
+
 /// The pattern of `c` in `font` (its first one).
 fn pattern(font: &str, c: char) -> Vec<f64> {
     glyphs::font(font).expect("the font").patterns.iter().find(|p| p.0 == c).expect("the character").1.to_vec()

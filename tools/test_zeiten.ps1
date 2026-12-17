@@ -63,7 +63,7 @@ foreach ($p in $programme) {
     # Wie `cargo test`: Arbeitsordner und Umgebung des Crates, sonst läuft ein Test auf der echten Maschine.
     $ordner = Split-Path $p.Quelle
     while ($ordner -and -not (Test-Path (Join-Path $ordner 'Cargo.toml'))) { $ordner = Split-Path $ordner }
-    $env:VERSEKIT_TESTUMGEBUNG = Join-Path $wurzel 'target\testumgebung'
+    $env:VERSEKIT_TESTUMGEBUNG = 'versekit-testumgebung'
     $env:CARGO_MANIFEST_DIR = $ordner
     $t0 = [Diagnostics.Stopwatch]::StartNew()
     Push-Location $ordner

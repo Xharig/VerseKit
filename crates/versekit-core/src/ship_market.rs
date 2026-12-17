@@ -92,8 +92,26 @@ fn same_variant(listed: &str, own: &str) -> bool {
     let own = crate::ships::slim_name(own);
     listed.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).skip(1).all(|word| {
         let word = crate::ships::slim_name(word);
-        EDITION.contains(&word.as_str()) || word.chars().all(|c| c.is_ascii_digit()) || own.contains(&word)
+        EDITION.contains(&word.as_str())
+            || word.chars().all(|c| c.is_ascii_digit())
+            || own.contains(&word)
+            || class_word(&word).is_some_and(|class| own.contains(class))
     })
+}
+
+/// The variant words whose ship the game names by a class suffix (`ARGO_MPUV_1T`) and, in some builds, no longer
+/// by the word (the tractor is `Argo MPUV` in the PTU): (word, class suffix).
+const CLASS_WORDS: [(&str, &str); 1] = [("tractor", "1t")];
+
+fn class_word(word: &str) -> Option<&'static str> {
+    CLASS_WORDS.iter().find(|(w, _)| *w == word).map(|(_, class)| *class)
+}
+
+/// The game entry of a listed ship whose last word is a variant word of [`CLASS_WORDS`], found by its class name.
+fn entry_by_class_word<'a>(game: &'a crate::ships::ErkulShips, listed: &str) -> Option<&'a crate::jsonio::Map> {
+    let (base, word) = listed.trim().rsplit_once(' ')?;
+    let class = class_word(&crate::ships::slim_name(word))?;
+    game.entry_by_class_suffix(base, class)
 }
 
 fn string_of(value: Option<&Value>) -> String {
@@ -175,11 +193,20 @@ impl Market {
                     return None;
                 }
                 let id = crate::ships::ShipId { name: &ship.name, maker: &ship.maker, short: "", maker_short: "" };
-                let entry = game.entry(id)?;
-                let own = format!("{} {}", crate::hangar::text(entry, "name"), crate::hangar::text(entry, "id"));
-                if !same_variant(&ship.name, &own) {
-                    return None;
-                }
+                let own_of = |entry: &crate::jsonio::Map| {
+                    format!("{} {}", crate::hangar::text(entry, "name"), crate::hangar::text(entry, "id"))
+                };
+                let found = game.entry(id).filter(|entry| same_variant(&ship.name, &own_of(entry)));
+                let entry = if let Some(found) = found {
+                    found
+                } else {
+                    // The name led to a sister (`Argo MPUV Tractor` to the cargo one): the class name knows the variant.
+                    let other = entry_by_class_word(game, &ship.name)?;
+                    if !same_variant(&ship.name, &own_of(other)) {
+                        return None;
+                    }
+                    other
+                };
                 let values = crate::hangar::get(entry, "werte").and_then(crate::jsonio::Value::as_object)?;
                 if crate::hangar::get(values, "fracht_module").is_some() {
                     return None;
@@ -424,6 +451,37 @@ mod tests {
         assert_eq!(market.scu("RSI Galaxy Cargo Module"), 0, "a module is no ship");
         assert_eq!(market.scu("Argo MPUV Tractor"), 16, "another variant");
         assert_eq!(market.scu("Aegis Reclaimer Best In Show Edition"), 420, "an edition is its ship");
+    }
+
+    /// The MPUV variants as the game data of LIVE and of the PTU name them: the tractor is `Argo MPUV Tractor` in
+    /// one and `Argo MPUV` in the other, its class name `ARGO_MPUV_1T` stays.
+    fn mpuv_cargo(tractor_name: &str) -> (i64, i64) {
+        let data = crate::jsonio::loads(
+            r#"{"schiffe": {"1": {"name": "Argo MPUV Tractor", "scu": 1, "werft": "Argo"},
+                           "2": {"name": "Argo MPUV Cargo", "scu": 1, "werft": "Argo"}}}"#,
+        )
+        .expect("json");
+        let dir = crate::testdir::Dir::new("fracht-mpuv");
+        let path = dir.path().join("spiel-schiffe.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"format": 4, "schiffe": {{
+              "argompuv1t": {{"id": "ARGO_MPUV_1T", "name": "Argo Astronautics {tractor_name}", "werte": {{"fracht": 16.0}}}},
+              "argompuv": {{"id": "ARGO_MPUV", "name": "Argo Astronautics Argo MPUV Cargo", "werte": {{"fracht": 4.0}}}},
+              "argompuvtransport": {{"id": "ARGO_MPUV_Transport", "name": "Argo Astronautics Argo MPUV Personnel", "werte": {{"fracht": 2.0}}}}}}}}"#
+            ),
+        )
+        .expect("file");
+        let mut market = Market::from_value(&data);
+        market.take_game_cargo(&crate::ships::ErkulShips::load(&path.to_string_lossy()));
+        (market.scu("Argo MPUV Tractor"), market.scu("Argo MPUV Cargo"))
+    }
+
+    #[test]
+    fn the_mpuv_tractor_is_the_same_ship_under_the_name_of_live_and_of_the_ptu() {
+        assert_eq!(mpuv_cargo("Argo MPUV Tractor"), (16, 4), "LIVE name");
+        assert_eq!(mpuv_cargo("Argo MPUV"), (16, 4), "PTU name: the variants do not merge");
     }
 
     #[test]

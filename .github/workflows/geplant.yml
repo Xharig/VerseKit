@@ -22,9 +22,8 @@
 #
 # ⚠ Herkunftsnachweis: Auf diesem Weg nennt das Zertifikat release.yml mit dem
 #   Zweig, von dem dieser Ablauf gestartet wurde, nicht den Tag des Releases.
-#   Das Programm erkennt den Nachweis deshalb nicht an und schreibt bei jedem
-#   Update „NOT verified“ ins Protokoll. Einen passenden Nachweis liefert nur der
-#   Tag-Push oben.
+#   Das Programm erkennt einen Zweig dieses Repositorys an (provenance.rs,
+#   `signer_ok`); einen anderen Tag nicht.
 #
 # Woran es NICHT scheitern soll:
 #   Jeden Samstag blind zu taggen waere schlimmer als gar keine Automatik. Ueber

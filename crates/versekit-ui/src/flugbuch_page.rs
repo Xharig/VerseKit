@@ -782,14 +782,23 @@ fn timeline(ui: &mut Ui, scheme: &Scheme, filtered: &mut Filtered, start: i64) {
         let tops = &metrics.tops;
         let clip = ui.clip_rect();
         let origin = ui.cursor().min.y;
-        let first = tops.partition_point(|top| *top <= clip.min.y - origin).saturating_sub(1).min(entries.len());
-        let last = (tops.partition_point(|top| *top < clip.max.y - origin) + 1).min(entries.len());
+        let (first, last) = visible_range(tops, entries.len(), clip.min.y - origin, clip.max.y - origin);
         ui.add_space(tops[first]);
         for (entry, at) in entries[first..last].iter().zip(first..) {
             entry_row(ui, scheme, entry, tops[at + 1] - tops[at], time_width);
         }
         ui.add_space(tops[entries.len()] - tops[last]);
     });
+}
+
+/// The entries `first..last` that stand between `from` and `to` (measured from the top of the list), with `tops` the
+/// top of each of the `count` entries and the end. An empty or turned view (`to` above `from`, as while the list is
+/// out of sight) gives an empty range, never one whose end lies before its start.
+fn visible_range(tops: &[f32], count: usize, from: f32, to: f32) -> (usize, usize) {
+    let count = count.min(tops.len().saturating_sub(1));
+    let first = tops.partition_point(|top| *top <= from).saturating_sub(1).min(count);
+    let last = (tops.partition_point(|top| *top < to) + 1).min(count).max(first);
+    (first, last)
 }
 
 /// The room beside the text of an entry: the symbol of a leg; the indent, the time and the symbol of a line.

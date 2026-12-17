@@ -32,6 +32,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod first_backup_window;
+mod hang_window;
 mod learn_window;
 mod main_window;
 mod updates;
@@ -225,6 +226,11 @@ fn main() -> eframe::Result {
     }
     if args.iter().any(|a| a == versekit_core::data_removal::SWITCH) {
         std::process::exit(remove_own_data(data_folder(&args)));
+    }
+    // The question about a VerseKit that does not answer: only a window, its answer is the exit code. Before
+    // anything that claims the single instance, because it is asked by the start that found the old one.
+    if args.iter().any(|a| a == versekit_overlay::hang_choice::SWITCH) {
+        std::process::exit(hang_window::run(&args));
     }
     // The player build and the test build never run at the same time on the player's own data: a start while the
     // other runs says so and ends. The hold lasts as long as this process.
@@ -1063,9 +1069,25 @@ mod tests {
     fn the_one_start_reports_that_the_program_runs_once_a_day_to_the_receiver() {
         let (address, rx) = receiver();
         let (host, dir) = host_for("meldet", &[], &address);
+        agree(&host);
         start_usage(host, "5.0.0");
         let body = rx.recv_timeout(REPORT_WAIT).expect("the start reports to the receiver");
         assert!(body.contains("\"v\": \"5.0.0\"") && body.contains("\"os\""), "{body}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The player said yes to the question (`usage::answer`), as the window keeps it.
+    fn agree(host: &versekit_core::paths::Host) {
+        assert!(versekit_core::usage::answer(&versekit_core::paths::Paths::new(host.clone()), true));
+    }
+
+    /// Before the answer nothing goes out from the start.
+    #[test]
+    fn the_start_reports_nothing_before_the_answer() {
+        let (address, rx) = receiver();
+        let (host, dir) = host_for("ungefragt", &[], &address);
+        start_usage(host, "5.0.0");
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(3)).is_err(), "not asked yet: nothing goes out");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1076,6 +1098,7 @@ mod tests {
         // The player's own data: it reports (the receiver here stands for the real one).
         let (address, rx) = receiver();
         let (host, dir) = host_for("start-eigen", &[], &address);
+        agree(&host);
         let mut own = versekit_overlay::Args::parse(Vec::<String>::new());
         assert!(begin_own_run(&mut own, &old_system(), command, false, host, "5.0.0"));
         assert!(rx.recv_timeout(REPORT_WAIT).is_ok(), "the one start reports");
@@ -1089,6 +1112,7 @@ mod tests {
         for (name, args, custom) in cases {
             let (address, rx) = receiver();
             let (host, dir) = host_for(name, &[], &address);
+            agree(&host);
             let mut run = versekit_overlay::Args::parse(args.iter().map(|a| (*a).to_string()));
             assert!(!begin_own_run(&mut run, &old_system(), command, custom, host, "5.0.0"), "{name}");
             assert!(rx.recv_timeout(Duration::from_secs(2)).is_err(), "{name}: nothing may go out");

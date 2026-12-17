@@ -24,6 +24,13 @@ use std::time::Duration;
 use crate::conformance::Exchange;
 use crate::http::Response;
 
+/// The TLS crypto of every connection: *ring*. rustls calls it deprecated for want of post-quantum key exchange; the
+/// other provider (aws-lc-rs) builds C code and is not taken yet.
+#[allow(deprecated)]
+fn tls_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// The longest a request may take.
 pub const TIMEOUT: Duration = Duration::from_secs(20);
 /// The largest body read.
@@ -41,7 +48,7 @@ impl Client {
         let tls = ureq::tls::TlsConfig::builder()
             .provider(ureq::tls::TlsProvider::Rustls)
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .unversioned_rustls_crypto_provider(Arc::new(tls_provider()))
             .build();
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)

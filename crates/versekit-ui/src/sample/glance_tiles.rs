@@ -30,8 +30,8 @@ use versekit_core::jsonio::{self, Value};
 use versekit_core::language::{Arg, Lang, relative_age_in, t_in, tf_in};
 use versekit_core::paths::Paths;
 use versekit_core::{
-    blueprints, collection, formats, location, machine_info, net, overview, playtime, refinery_jobs, serverstatus,
-    stats_report, stock, translation,
+    blueprints, collection, flugbuch, formats, location, machine_info, net, overview, playtime, refinery_jobs,
+    serverstatus, stats_report, stock, translation,
 };
 
 use super::SamplePage;
@@ -133,6 +133,8 @@ impl<T> Default for LogLook<T> {
 
 /// Where the player is: the place, or none in the log.
 pub(super) type PlaceLook = LogLook<Option<location::Place>>;
+/// The places of the session in the log, see [`flugbuch::visited_in_log`].
+pub(super) type VisitedLook = LogLook<Vec<(Option<String>, i64)>>;
 /// How the game rated the computer: the values, or none without a log.
 pub(super) type MachineLook = LogLook<Option<machine_info::Info>>;
 
@@ -424,6 +426,35 @@ pub(super) fn place_tile(
     }
 }
 
+/// The places of this session of the game, each once and the latest first, from the stays the flight log shows. Only
+/// while the game runs: a closed game has no session.
+pub(super) fn visited_tile(
+    places: Option<Vec<(Option<String>, i64)>>,
+    running: bool,
+    lang: Lang,
+    now: i64,
+) -> Glance {
+    if !running {
+        return glance(t_in(lang, "s_uv_laeuft_nicht"), Vec::new());
+    }
+    let Some(places) = places else { return glance(t_in(lang, "s_uv_lese"), Vec::new()) };
+    let count = places.len();
+    let line = match count {
+        0 => return glance(t_in(lang, "s_uv_besucht_leer"), Vec::new()),
+        1 => t_in(lang, "s_flb_z_orte_eins"),
+        _ => tf_in(lang, "s_flb_z_orte", &[("n", Arg::from(count))]),
+    };
+    let details = places
+        .into_iter()
+        .take(MOST)
+        .map(|(name, at)| {
+            let name = name.unwrap_or_else(|| t_in(lang, "s_uv_ort_unbekannt"));
+            format!("{name} · {}", clock(lang, at, now))
+        })
+        .collect();
+    glance(line, details).figure(count)
+}
+
 /// The computer tile (`_tile_machine`): how the game rated it, and its performance index; after it the course of
 /// the index on the days noted before `today` (`YYYY-MM-DD`), newest first, muted.
 pub(super) fn machine_tile(
@@ -638,6 +669,11 @@ impl SamplePage {
         let place = self.place_look.poll(paths, |own| location::place(own, None));
         out.insert("standort", place_tile(place, running, paths, lang, now));
         lap.lap("standort");
+
+        // The places of this session, read beside the window.
+        let visited = self.visited_look.poll(paths, flugbuch::visited_in_log);
+        out.insert("besucht", visited_tile(visited, running, lang, now));
+        lap.lap("besucht");
 
         // Computer: the rating of the game from its log (`machine_info`), read beside the window; each reading
         // with an index is noted for the course over the days.
@@ -1157,6 +1193,22 @@ mod tests {
         let place = found.flatten().expect("read from the given folder");
         assert_eq!((place.number.as_deref(), place.since), (Some("4711"), Some(1_792_577_100)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_visited_tile_counts_the_places_and_shows_them_only_while_the_game_runs() {
+        let now = 1_792_577_100;
+        let places = vec![(Some("Levski".to_string()), now - 60), (None, now - 600)];
+        let tile = visited_tile(Some(places.clone()), true, Lang::De, now);
+        assert_eq!(tile.line, "2 Orte");
+        assert_eq!(
+            tile.details,
+            [format!("Levski · {}", clock(Lang::De, now - 60, now)), format!("Unbekannter Ort · {}", clock(Lang::De, now - 600, now))]
+        );
+        assert_eq!(visited_tile(Some(places[..1].to_vec()), true, Lang::En, now).line, "1 place");
+        assert_eq!(visited_tile(Some(Vec::new()), true, Lang::De, now).line, "Noch kein Ort in dieser Sitzung.");
+        let closed = visited_tile(Some(places), false, Lang::De, now);
+        assert_eq!((closed.line.as_str(), closed.details.len()), ("Nicht gestartet", 0));
     }
 
     #[test]

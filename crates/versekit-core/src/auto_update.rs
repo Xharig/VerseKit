@@ -24,6 +24,7 @@
 //! installer started directly under Windows or the exchange of the AppImage under Linux.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -266,7 +267,31 @@ pub struct Request<'a> {
     pub env: Vec<(String, String)>,
     /// The player was told that the backup could not be made and said to update all the same.
     pub without_backup: bool,
+    /// Where the backup counts its files.
+    pub backup: Arc<BackupCount>,
 }
+
+/// How far the backup before an update has come, for whoever shows it. Equal only to itself.
+#[derive(Debug, Default)]
+pub struct BackupCount {
+    pub files: backup::Progress,
+    over: AtomicBool,
+}
+
+impl BackupCount {
+    /// Whether the backup is behind: made, failed or not needed. What follows is the installing.
+    pub fn over(&self) -> bool {
+        self.over.load(Ordering::Relaxed)
+    }
+}
+
+impl PartialEq for BackupCount {
+    fn eq(&self, other: &BackupCount) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Eq for BackupCount {}
 
 /// Why [`install`] set nothing going.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -318,6 +343,7 @@ pub fn install(request: Request<'_>) -> Result<Installed, InstallError> {
         temp,
         env,
         without_backup,
+        backup: count,
     } = request;
     let other = InstallError::Other;
     if packaging == Packaging::Source {
@@ -340,8 +366,12 @@ pub fn install(request: Request<'_>) -> Result<Installed, InstallError> {
         return Err(other(language::t("up_ohne_pruefung")));
     }
     // A data folder that is not there ([`crate::lost_storage`]) has nothing to keep.
-    if Path::new(&paths.app_folder()).is_dir() {
-        match backup::write_before_update(paths, own_version) {
+    let made = Path::new(&paths.app_folder())
+        .is_dir()
+        .then(|| backup::write_before_update_counting(paths, own_version, &count.files));
+    count.over.store(true, Ordering::Relaxed);
+    if let Some(made) = made {
+        match made {
             // Nothing of one's own to keep yet: nothing to lose either.
             Ok(_) | Err(backup::WriteError::Empty) => {}
             Err(backup::WriteError::Failed(reason)) => {

@@ -1811,13 +1811,22 @@ pub const LIST_BAR_WIDTH: f32 = 3.0;
 /// A list row over the whole width: chosen = dark accent area with an accent
 /// bar on the left, hovered = hover area. Long texts end with an ellipsis.
 pub fn list_row(ui: &mut Ui, scheme: &Scheme, on: bool, text: &str) -> Response {
+    list_row_with(ui, scheme, on, text, Sense::click(), None)
+}
+
+/// Size of the mark at the right end of a row of a list.
+pub const LIST_MARK_SIZE: f32 = 14.0;
+
+/// [`list_row`] that answers to `sense` and shows the icon `mark` at its right end (in the accent of the scheme).
+pub fn list_row_with(ui: &mut Ui, scheme: &Scheme, on: bool, text: &str, sense: Sense, mark: Option<&str>) -> Response {
+    let mark_room = if mark.is_some() { LIST_MARK_SIZE + 8.0 } else { 0.0 };
     let galley = WidgetText::from(text).into_galley(
         ui,
         Some(egui::TextWrapMode::Truncate),
-        (ui.available_width() - 16.0).max(1.0),
+        (ui.available_width() - 16.0 - mark_room).max(1.0),
         FontSelection::Style(TextStyle::Body),
     );
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), galley.size().y + 8.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), galley.size().y + 8.0), sense);
     if ui.is_rect_visible(rect) {
         if on {
             ui.painter().rect_filled(rect, control_radius(scheme), color(scheme.accent_dark));
@@ -1828,6 +1837,12 @@ pub fn list_row(ui: &mut Ui, scheme: &Scheme, on: bool, text: &str) -> Response 
         }
         let pos = pos2(rect.min.x + 10.0, rect.center().y - galley.size().y / 2.0);
         ui.painter().galley(pos, galley, color(scheme.fg));
+        if let Some(name) = mark
+            && let Some(image) = crate::icons::image(name, scheme.accent, LIST_MARK_SIZE)
+        {
+            let at = pos2(rect.right() - 8.0 - LIST_MARK_SIZE / 2.0, rect.center().y);
+            image.paint_at(ui, Rect::from_center_size(at, Vec2::splat(LIST_MARK_SIZE)));
+        }
     }
     focus_ring(ui, &response, scheme, control_radius(scheme));
     response.on_hover_cursor(CursorIcon::PointingHand)
@@ -1870,7 +1885,7 @@ pub fn progress(ui: &mut Ui, scheme: &Scheme, fraction: f32, width: f32, name: &
 
 /// A collapsing section whose arrow is a Lucide chevron (right = closed,
 /// down = open) instead of egui's triangle.
-pub fn collapsing(title: &str) -> egui::CollapsingHeader {
+pub fn collapsing(title: &str) -> egui::CollapsingHeader<'_> {
     egui::CollapsingHeader::new(title).icon(|ui, openness, response| {
         let name = if openness > 0.5 { "chevron-down" } else { "chevron-right" };
         let size = response.rect.height().max(12.0) + 4.0;
@@ -2999,6 +3014,82 @@ pub fn dialog_wide<R>(
     let close = modal.should_close();
     (modal.inner, close)
 }
+
+/// The question before something is deleted or overwritten: a window in the middle with its title, the question
+/// (a long one scrolls), "Abbrechen" and "Bestätigen" (red where `danger`). A question written into the page can
+/// come to stand out of sight. `Some(true)` is the yes, `Some(false)` the no (also Esc and a click beside it),
+/// `None` while nothing was pressed.
+pub fn question_dialog(
+    ctx: &egui::Context,
+    scheme: &Scheme,
+    id_salt: &str,
+    title: &str,
+    text: &str,
+    danger: bool,
+) -> Option<bool> {
+    let yes = versekit_core::language::t("s_mlg_bestaetigen");
+    question_dialog_with(ctx, scheme, id_salt, title, text, danger, &yes, None)
+}
+
+/// [`question_dialog`] with a word of its own for the yes, which `blocked` greys out with its reason.
+#[allow(clippy::too_many_arguments)]
+pub fn question_dialog_with(
+    ctx: &egui::Context,
+    scheme: &Scheme,
+    id_salt: &str,
+    title: &str,
+    text: &str,
+    danger: bool,
+    confirm_text: &str,
+    blocked: Option<&str>,
+) -> Option<bool> {
+    let cancel_text = versekit_core::language::t("abbrechen");
+    question_dialog_labelled(ctx, scheme, id_salt, title, text, danger, &cancel_text, confirm_text, blocked)
+}
+
+/// [`question_dialog_with`] with a word of its own for the no too (a question whose answers are not "cancel" and
+/// "confirm").
+#[allow(clippy::too_many_arguments)]
+pub fn question_dialog_labelled(
+    ctx: &egui::Context,
+    scheme: &Scheme,
+    id_salt: &str,
+    title: &str,
+    text: &str,
+    danger: bool,
+    cancel_text: &str,
+    confirm_text: &str,
+    blocked: Option<&str>,
+) -> Option<bool> {
+    let (answer, beside) = dialog(ctx, scheme, id_salt, |ui| {
+        heading(ui, scheme, title);
+        let room = (ui.ctx().content_rect().height() - QUESTION_REST).max(QUESTION_LEAST);
+        egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| {
+            ui.add(egui::Label::new(text).wrap());
+        });
+        ui.add_space(8.0);
+        let mut answer = None;
+        crate::layout::columns_or_stack(ui, QUESTION_CELL, 2, |ui, cell| {
+            if cell == 0 {
+                if ui.add(Button::new(cancel_text, ButtonKind::Normal, scheme).wide()).clicked() {
+                    answer = Some(false);
+                }
+            } else {
+                let kind = if danger { ButtonKind::Danger } else { ButtonKind::Strong };
+                if ui.add(Button::new(confirm_text, kind, scheme).wide().blocked(blocked)).clicked() {
+                    answer = Some(true);
+                }
+            }
+        });
+        answer
+    });
+    answer.or(beside.then_some(false))
+}
+
+/// What [`question_dialog`] needs besides its text, the least height of the text, and the least width of a button.
+const QUESTION_REST: f32 = 150.0;
+const QUESTION_LEAST: f32 = 60.0;
+const QUESTION_CELL: f32 = 140.0;
 
 // ---------------------------------------------------------------------------
 // Headings

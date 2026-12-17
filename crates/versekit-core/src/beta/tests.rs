@@ -122,6 +122,15 @@ fn a_code_is_read_however_it_is_typed_and_never_printed() {
 
 // ------------------------------------------------------------ the key ring
 
+/// A published key ring is opened by a later build of the program, so the derivation must not move with the
+/// library behind it: a fixed code, salt and cost give a fixed key.
+#[test]
+fn the_wrapping_key_of_a_code_stays_the_same() {
+    let key = wrapping_key(&code("QX4M-K7QM-2XRA-9FHD-W3TB"), b"0123456789abcdef", Cost::DEFAULT).unwrap();
+    let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(hex, "a2e59aeb0a5826b08618c318ceea8fea57cdc979becfe387783a369443ae102a");
+}
+
 #[test]
 fn every_tester_opens_the_key_ring_with_his_own_code_and_nobody_else_does() {
     let key = RoundKey::generate().unwrap();

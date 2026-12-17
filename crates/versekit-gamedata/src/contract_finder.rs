@@ -75,6 +75,8 @@ pub struct Contract {
     pub rank: Option<Rank>,
     /// The highest rank that still gets it.
     pub rank_max: Option<Rank>,
+    /// A rank it asks for that nobody can reach any more.
+    pub rank_gone: Option<String>,
     /// The blueprints it can award, by name; `None` without a catalog.
     pub blueprints: Option<Vec<String>>,
 }
@@ -285,6 +287,7 @@ pub fn contracts(
                 region,
                 rank: entry.and_then(|e| rank(e, "rang", "rep")),
                 rank_max: entry.and_then(|e| rank(e, "rang_max", "rep_max")),
+                rank_gone: entry.and_then(|e| text(e, versekit_core::injection::terms::RANK_GONE)),
                 blueprints: blueprints.as_ref().map(|all| {
                     let mut names = all.get(&title_key).map(|names| (*names).clone()).unwrap_or_default();
                     names.sort_by_key(|name| name.to_lowercase());

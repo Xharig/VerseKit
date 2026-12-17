@@ -1159,7 +1159,7 @@ impl Plugin {
                 let on = state.get("anti_afk").and_then(|v| v["an"].as_bool()).unwrap_or(false);
                 look.badge = self.on_off(on, "sd_z_an", "sd_z_aus");
             }
-            Action::MiningScanner | Action::ClickThrough | Action::Sounds => {
+            Action::MiningScanner | Action::ClickThrough | Action::Sounds | Action::StickyNotes => {
                 let on = state.get(action.id()).and_then(|v| v["an"].as_bool()).unwrap_or(false);
                 look.badge = self.on_off(on, "sd_z_an", "sd_z_aus");
             }
@@ -1283,6 +1283,7 @@ impl Plugin {
         match state.get("spielaktion").and_then(|v| v["gesperrt"].as_str()) {
             Some("admin") => return Some(("sd_ga_admin", "shield-alert")),
             Some("spiel_admin") => return Some(("sd_ga_spiel_admin", "shield-alert")),
+            Some(versekit_core::linux_keys::BLOCK) => return Some(("sd_ga_linux_rechte", "shield-alert")),
             _ => {}
         }
         let Some(binding) = self.bindings.get(action) else { return Some(("sd_ga_unbekannt", "circle-question-mark")) };
@@ -1370,11 +1371,11 @@ impl Plugin {
                 look.icon_tone = Tone::Warning;
                 look.badge = self.badge("sd_ga_unsicher", false, Tone::Warning);
             }
-            // The key of the game only where the key asks for it (`taste_anzeigen`); without it the name stands larger.
+            // The key of the game only where it is wanted; without it the name stands larger.
             None => {
-                // The key asks for it itself, or VerseKit asks it of every game action key (kept while it is away).
-                let all = self.table.keys_shown;
-                let wanted = key.settings["taste_anzeigen"].as_bool().unwrap_or(false) || all;
+                // The own choice of the key (`taste_anzeigen`) goes before the choice of VerseKit for all keys, which
+                // is kept while VerseKit is away.
+                let wanted = key.settings["taste_anzeigen"].as_bool().unwrap_or(self.table.keys_shown);
                 let shown = match self.bindings.get(first) {
                     Some(binding) if !self.offline() => binding.key.clone(),
                     _ => self.table.get(first).map_or_else(String::new, |e| {
@@ -1445,6 +1446,7 @@ impl Plugin {
             Action::MiningScanner => Command::MiningScanner,
             Action::ClickThrough => Command::ClickThrough,
             Action::Sounds => Command::Sounds,
+            Action::StickyNotes => Command::StickyNotes,
             Action::Refinery => Command::Page("hf_bergbau".into()),
             Action::Contested => Command::Page(streamdeck::PAGE_CONTESTED.into()),
             Action::Wallet => Command::Page(streamdeck::PAGE_FINANCES.into()),
@@ -1485,7 +1487,13 @@ impl Plugin {
             Ok(())
                 if matches!(
                     key.action,
-                    Action::Overlay | Action::Main | Action::AntiAfk | Action::MiningScanner | Action::ClickThrough | Action::Sounds
+                    Action::Overlay
+                    | Action::Main
+                    | Action::AntiAfk
+                    | Action::MiningScanner
+                    | Action::ClickThrough
+                    | Action::Sounds
+                    | Action::StickyNotes
                 ) =>
             {
                 let mut out = Vec::new();
@@ -1909,6 +1917,7 @@ impl Plugin {
         match state.and_then(|s| s.get("spielaktion")).and_then(|v| v["gesperrt"].as_str()) {
             Some("admin") => self.t("sd_pi_rechte_admin"),
             Some("spiel_admin") => self.t("sd_pi_rechte_spiel"),
+            Some(versekit_core::linux_keys::BLOCK) => self.t("sd_pi_rechte_linux"),
             _ => String::new(),
         }
     }
@@ -1998,6 +2007,7 @@ impl Plugin {
             "seiten": pages,
             "aktionen": actions,
             "einstellungen": key.settings,
+            "taste_alle": self.table.keys_shown,
             "werte": catalogue_choices(lang),
             "vorschlag_taste": streamdeck::SUGGESTED_KEYS[0],
             "vorschlag_regler": key.page.as_deref().and_then(streamdeck::page_dial_values).unwrap_or(streamdeck::SUGGESTED_DIAL),

@@ -281,7 +281,7 @@ fn text_list(value: Option<&Value>) -> Vec<String> {
     }
 }
 
-fn held_list(value: Option<&Value>) -> Vec<Held> {
+pub(crate) fn held_list(value: Option<&Value>) -> Vec<Held> {
     match value {
         Some(Value::Array(items)) => items
             .iter()
@@ -297,7 +297,7 @@ fn held_list(value: Option<&Value>) -> Vec<Held> {
     }
 }
 
-fn held_value(list: &[Held]) -> Value {
+pub(crate) fn held_value(list: &[Held]) -> Value {
     Value::Array(
         list.iter()
             .map(|h| {

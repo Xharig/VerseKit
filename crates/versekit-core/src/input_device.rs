@@ -540,7 +540,7 @@ mod raw {
         };
         // SAFETY: the handle was opened above and is closed once.
         unsafe { CloseHandle(handle) };
-        if !ok {
+        if ok == 0 {
             return String::new();
         }
         let end = text.iter().position(|c| *c == 0).unwrap_or(text.len());

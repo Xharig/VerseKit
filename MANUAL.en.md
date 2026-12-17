@@ -84,6 +84,14 @@ If your prefix lies elsewhere, enter the folder of the game in the assistant or 
 
 **Shortcut.** On X11 it works everywhere. On Wayland no program can claim a key for the whole desktop; VerseKit runs through XWayland there, and the key works while the game is in front. To have it work everywhere, *Settings → Overlay* shows a ready command below the shortcut that you put on a shortcut of your own in the system (KDE Plasma: *System Settings → Keyboard → Shortcuts → Add New → Command or Script*). If VerseKit is already running, the command opens the main window instead of starting VerseKit a second time.
 
+**Game keys through `/dev/uinput`.** When VerseKit sends a game key into the game (for example from a Stream Deck key), it goes through `/dev/uinput` like from a real keyboard, under X11 and Wayland, also into Wine and Proton. Under X11 (XWayland too) VerseKit sees whether the game is in front. Your account needs write access to `/dev/uinput` for this; if it is missing, the inspector of the key says so. Set it up once, then log out, log in again and restart VerseKit:
+
+```
+echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-versekit-uinput.rules
+sudo usermod -aG input $USER
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
 **Windows only:** the icon in the tray next to the clock, the blueprint, refinery and inventory scans, reading FPS and player count, Touch Portal, the Stream Deck plugin and Anti-AFK. The signature scanner also runs under X11. The settings say so where it matters.
 
 ### Waiting for specific items
@@ -128,7 +136,7 @@ VerseKit fetches new versions by itself. Up to three earlier text files are kept
 
 Under **Game settings → Game → Game texts** VerseKit writes into the game's texts, each part can be switched off:
 
-- **Contract texts:** `[BP]` in the title, if wanted with the needed reputation and, if you switch on “Reputation reward in contract title” (off until you do), behind it the reputation the contract brings such as “(+200/400/800 Rep)”, in the description the blueprints with a box for what you own, plus rank, chance, reputation, reward, cooldown and whether it can be shared or repeated.
+- **Contract texts:** `[BP]` in the title, if wanted with the needed reputation and, while “Reputation reward in contract title” is on (on by default, can be switched off), behind it the reputation the contract brings such as “+200/400/800 XP”, in the description the blueprints with a box for what you own, plus rank, chance, reputation, reward, cooldown and whether it can be shared or repeated.
 - **Items:** class, size and grade next to the name, below the description blueprint, crafting and stock stats.
 - **Ranks:** the reputation thresholds.
 

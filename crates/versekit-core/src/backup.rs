@@ -21,12 +21,12 @@
 //! blueprint inventory, both stocks, the mission log, the watchlist, the settings: whatever cannot be
 //! fetched anywhere else.
 //!
-//! ⚠⚠ **Shut out instead of listing.** The nearest way would be a list of the files that come along. A new
-//! file of one's own would then drop out without anyone noticing, until the computer is set up again. So
-//! the other way round: **everything** comes along except the caches that can be loaded again at any time
-//! ([`RELOADABLE`]). The worst case is a somewhat larger file, never a missing inventory.
-//! ⚠ The one exception is what the reader of a backup would refuse to put back (a file over [`zip::MAX_ENTRY`]) or
-//! what another process holds right now: it stays out, but never silently ([`Written::left_out`], shown on the page).
+//! ⚠⚠ **Shut out instead of listing.** At the top of the data folder only the folders and files of the program are
+//! taken (the data folder may be a whole drive). Inside its folders **everything** comes along except the caches that
+//! can be loaded again at any time ([`RELOADABLE`]): a new file of one's own does not drop out without anyone noticing.
+//! ⚠ Also out: what the reader of a backup would refuse to put back (a file over [`zip::MAX_ENTRY`]), what another
+//! process holds right now and a folder that cannot be listed. Never silently ([`Written::left_out`], shown on the
+//! page).
 //!
 //! ⚠ **A way back belongs to it.** A backup that can only be written does not solve the change of the
 //! computer. [`restore`] is the second half of the same function.
@@ -45,7 +45,7 @@ use crate::language::{self, Arg};
 use crate::paths::Paths;
 use crate::pypath::Flavor;
 use crate::text::py_strip;
-use crate::{errors, hangar_inbox, joysticks, legacy, start_programs, zip};
+use crate::{data_removal, errors, hangar_inbox, joysticks, legacy, start_programs, storage_move, zip};
 
 /// The mark in the head of the attachment: a backup of this program is recognised by it, even renamed.
 pub const MARKER: &str = "VerseKit-Sicherung";
@@ -169,13 +169,18 @@ pub const PATH_FIELDS: [&str; 3] = ["spiel_ordner", "launcher_ordner", "export_o
 /// The files that are read as settings, wherever they lie in the backup.
 const SETTINGS_NAMES: [&str; 2] = ["einstellungen.json", "einstellungen.bak.json"];
 
-/// A settings file without the personal beta code: a backup is passed on more often than the data folder. A file
-/// that is no JSON object, or has no code, stays as it is.
-fn without_beta_code(content: Vec<u8>) -> Vec<u8> {
-    let Ok(serde_json::Value::Object(mut map)) = serde_json::from_slice::<serde_json::Value>(&content) else {
+/// The settings that never go into a backup: the personal beta code and the pairing code of the hangar inbox.
+const SECRET_SETTINGS: [&str; 2] = [crate::beta::SETTING_CODE, hangar_inbox::SETTING_TOKEN];
+
+/// A settings file without its [`SECRET_SETTINGS`]: a backup is passed on more often than the data folder. A file
+/// that is no JSON object, or holds none of them, stays as it is; a mark of the byte order in front does not hide them.
+fn without_secrets(content: Vec<u8>) -> Vec<u8> {
+    let body = content.strip_prefix("\u{feff}".as_bytes()).unwrap_or(&content);
+    let Ok(serde_json::Value::Object(mut map)) = serde_json::from_slice::<serde_json::Value>(body) else {
         return content;
     };
-    if map.remove(crate::beta::SETTING_CODE).is_none() {
+    let removed = SECRET_SETTINGS.iter().filter(|key| map.remove(**key).is_some()).count();
+    if removed == 0 {
         return content;
     }
     serde_json::to_vec_pretty(&serde_json::Value::Object(map)).unwrap_or(content)
@@ -267,33 +272,124 @@ fn reloadable_names() -> Vec<String> {
     RELOADABLE.iter().map(|name| name.rsplit('/').next().unwrap_or(name).to_lowercase()).collect()
 }
 
-/// All files of the data folder that come along: full path, name in the file; sorted by the name.
-pub fn files(root: &str) -> std::io::Result<Vec<(String, String)>> {
-    fn walk(folder: &Path, rel: &str, out: &mut Vec<(String, String)>) -> std::io::Result<()> {
-        let mut names: Vec<_> = Vec::new();
-        for entry in fs::read_dir(folder)? {
-            names.push(entry?);
-        }
-        for entry in names {
+/// Is `name`, an entry at the top of the data folder, one the program puts there? A folder: one of its own
+/// ([`storage_move::OWN_FOLDERS`]) or one of those it makes in `Intern` (they lie at the top where the data folder is
+/// flat). A file: one of its file names, a state file of the Basetool or a patch file.
+fn own_at_top(name: &str, is_folder: bool) -> bool {
+    let lower = name.to_lowercase();
+    if is_folder {
+        return storage_move::OWN_FOLDERS.iter().any(|own| own.to_lowercase() == lower)
+            || data_removal::INNER_FOLDERS.iter().any(|(own, _)| *own == lower);
+    }
+    data_removal::known_file(name)
+        || (lower.ends_with(".json") && (lower.starts_with("basetool-") || lower.starts_with("patch-")))
+}
+
+/// A folder of the data folder that could not be listed, or an entry whose kind could not be told.
+struct Unreadable {
+    /// The name in the data folder; a folder ends with `/`.
+    name: String,
+    error: String,
+}
+
+impl Unreadable {
+    fn text(&self) -> String {
+        format!("{} ({})", self.name, self.error)
+    }
+}
+
+/// What a look through the data folder gave: the files that come along, and what could not be looked into.
+struct Listed {
+    files: Vec<(String, String)>,
+    unreadable: Vec<Unreadable>,
+}
+
+fn read_folder(folder: &Path) -> std::io::Result<fs::ReadDir> {
+    #[cfg(test)]
+    if tests::denied(folder) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    fs::read_dir(folder)
+}
+
+/// Looks through the data folder. At its top only what the program puts there is taken ([`own_at_top`]): the data
+/// folder may be a drive or a folder with other things in it. Only the data folder itself not being listable is an
+/// error; a folder below it that cannot be listed is named in [`Listed::unreadable`].
+fn listed(root: &str) -> std::io::Result<Listed> {
+    fn walk(folder: &Path, rel: &str, out: &mut Listed) -> std::io::Result<()> {
+        let unreadable = |name: String, error: &std::io::Error| Unreadable { name, error: error.to_string() };
+        let entries = match read_folder(folder) {
+            Ok(entries) => entries,
+            Err(error) if rel.is_empty() => return Err(error),
+            // Gone since it was listed: nothing to keep.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                out.unreadable.push(unreadable(format!("{rel}/"), &error));
+                return Ok(());
+            }
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if rel.is_empty() => return Err(error),
+                Err(error) => {
+                    out.unreadable.push(unreadable(format!("{rel}/"), &error));
+                    break;
+                }
+            };
             let name = entry.file_name().to_string_lossy().into_owned();
             let full = entry.path();
             let below = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
-            let kind = entry.file_type()?;
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(error) => {
+                    if !rel.is_empty() || own_at_top(&name, true) || own_at_top(&name, false) {
+                        out.unreadable.push(unreadable(below, &error));
+                    }
+                    continue;
+                }
+            };
+            if rel.is_empty() && !own_at_top(&name, kind.is_dir()) {
+                continue;
+            }
             // Like `os.walk`: a folder is entered, a link to a folder is not (and is no file either).
             if kind.is_dir() {
+                // A folder that stays out as a whole is not looked into.
+                if rel.is_empty() && RELOADABLE_FOLDERS.iter().any(|out| out.eq_ignore_ascii_case(&name)) {
+                    continue;
+                }
                 walk(&full, &below, out)?;
             } else if kind.is_symlink() && fs::metadata(&full).is_ok_and(|m| m.is_dir()) {
                 continue;
             } else if include(&below) {
-                out.push((full.to_string_lossy().into_owned(), below));
+                out.files.push((full.to_string_lossy().into_owned(), below));
             }
         }
         Ok(())
     }
-    let mut found = Vec::new();
+    let mut found = Listed { files: Vec::new(), unreadable: Vec::new() };
     walk(Path::new(root), "", &mut found)?;
-    found.sort_by(|a, b| a.1.cmp(&b.1));
+    found.files.sort_by(|a, b| a.1.cmp(&b.1));
+    found.unreadable.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(found)
+}
+
+/// All files of the data folder that come along: full path, name in the file; sorted by the name. A folder that
+/// cannot be listed is left out with a note in the error log.
+///
+/// # Errors
+///
+/// The data folder itself cannot be listed, or nothing comes along because a folder of it cannot.
+pub fn files(root: &str) -> std::io::Result<Vec<(String, String)>> {
+    let Listed { files, unreadable } = listed(root)?;
+    let texts: Vec<String> = unreadable.iter().map(Unreadable::text).collect();
+    if files.is_empty() && !texts.is_empty() {
+        return Err(std::io::Error::other(texts.join(", ")));
+    }
+    if !texts.is_empty() {
+        errors::note("backup.write", &format!("left out: {}", texts.join(", ")));
+    }
+    Ok(files)
 }
 
 /// The time of the last backup that worked, as text; empty if there is none.
@@ -488,7 +584,16 @@ pub const BEFORE_UPDATE_KEEP: usize = 2;
 ///
 /// As [`write`]; the caller does not stop the update for it.
 pub fn write_before_update(paths: &Paths, version: &str) -> Result<String, WriteError> {
-    write_rotating(paths, BEFORE_UPDATE_FOLDER, "vor-update", version, BEFORE_UPDATE_KEEP)
+    write_rotating(paths, BEFORE_UPDATE_FOLDER, "vor-update", version, BEFORE_UPDATE_KEEP, None)
+}
+
+/// [`write_before_update`] that counts every file in `progress` as it goes, for the bar of the window.
+///
+/// # Errors
+///
+/// As [`write_before_update`].
+pub fn write_before_update_counting(paths: &Paths, version: &str, progress: &Progress) -> Result<String, WriteError> {
+    write_rotating(paths, BEFORE_UPDATE_FOLDER, "vor-update", version, BEFORE_UPDATE_KEEP, Some(progress))
 }
 
 /// The folder in `Intern` with the backups written when the version that runs is not the one that ran last
@@ -507,7 +612,8 @@ pub const BEFORE_VERSION_CHANGE_KEEP: usize = 6;
 ///
 /// As [`write`]; [`WriteError::Empty`] where there is no data of one's own yet.
 pub fn write_before_version_change(paths: &Paths, version: &str) -> Result<String, WriteError> {
-    write_rotating(paths, BEFORE_VERSION_CHANGE_FOLDER, "vor-versionswechsel", version, BEFORE_VERSION_CHANGE_KEEP)
+    let (folder, keep) = (BEFORE_VERSION_CHANGE_FOLDER, BEFORE_VERSION_CHANGE_KEEP);
+    write_rotating(paths, folder, "vor-versionswechsel", version, keep, None)
 }
 
 /// The folder in `Intern` with the backups the test build writes at every start.
@@ -521,7 +627,7 @@ pub const BEFORE_TEST_START_FOLDER: &str = "vor-testfassung";
 ///
 /// As [`write`]; [`WriteError::Empty`] where there is no data of one's own yet.
 pub fn write_before_test_start(paths: &Paths, version: &str) -> Result<String, WriteError> {
-    write_rotating(paths, BEFORE_TEST_START_FOLDER, "vor-testfassung", version, BEFORE_UPDATE_KEEP)
+    write_rotating(paths, BEFORE_TEST_START_FOLDER, "vor-testfassung", version, BEFORE_UPDATE_KEEP, None)
 }
 
 /// A backup without the controls into `Intern/<folder>/<prefix>-<time>-<version>.zip`, with the mark of 4.12; only
@@ -530,14 +636,22 @@ pub fn write_before_test_start(paths: &Paths, version: &str) -> Result<String, W
 /// ⚠ The files such a backup leaves out ([`Written::left_out`]: too large to be put back, or held) are NOT passed on:
 /// these backups run by themselves before an update or a start, there is no page that could show them. They stand
 /// in the error log (`backup.write`, "left out: …") and that is meant so.
-fn write_rotating(paths: &Paths, folder: &str, prefix: &str, version: &str, keep: usize) -> Result<String, WriteError> {
+fn write_rotating(
+    paths: &Paths,
+    folder: &str,
+    prefix: &str,
+    version: &str,
+    keep: usize,
+    progress: Option<&Progress>,
+) -> Result<String, WriteError> {
     let folder = paths.app_file(folder);
     jsonio::make_dirs(&folder).map_err(|e| WriteError::Failed(e.to_string()))?;
     let (year, month, day, hour, minute, second) = jsonio::local_time();
     let version = if version.is_empty() { "unbekannt" } else { version };
     let name = format!("{prefix}-{year:04}-{month:02}-{day:02}-{hour:02}{minute:02}{second:02}-{version}.zip");
     let target = Path::new(&folder).join(name).to_string_lossy().into_owned();
-    write_marked(paths, &target, version, &[], legacy::BACKUP_MARKER)?;
+    write_marked_within(paths, &target, version, &[], legacy::BACKUP_MARKER, READER_LIMITS, progress)
+        .map_err(WriteError::from)?;
     let mut written: Vec<_> = fs::read_dir(&folder)
         .map(|entries| {
             entries
@@ -599,14 +713,21 @@ fn write_marked_within(
     progress: Option<&Progress>,
 ) -> Result<Written, Refusal> {
     let root = paths.app_folder();
-    let mut files = match files(&root) {
-        Ok(files) => files,
+    let Listed { mut files, unreadable } = match listed(&root) {
+        Ok(listed) => listed,
         Err(error) => {
             errors::record("backup.write", &error);
             return Err(WriteError::Failed(error.to_string()).into());
         }
     };
-    if files.is_empty() {
+    // Files of the data folder handed in by name (the copy of before a restore) are something to keep on their own;
+    // the controls are not.
+    if files.is_empty() && bindings.iter().all(|b| b.name.starts_with(CONTROLS)) {
+        if let Some(first) = unreadable.first() {
+            let reason = first.text();
+            errors::record("backup.write", &reason);
+            return Err(WriteError::Failed(reason).into());
+        }
         return Err(WriteError::Empty.into());
     }
     files.extend(bindings.iter().map(|b| (b.full.clone(), b.name.clone())));
@@ -619,8 +740,8 @@ fn write_marked_within(
     let result = (|| -> Result<Written, Refusal> {
         let mut archive = zip::Builder::new(jsonio::local_time());
         let mut count = 0;
-        let mut held = Vec::new();
-        let mut left_out = Vec::new();
+        let mut held: Vec<String> = unreadable.iter().map(Unreadable::text).collect();
+        let mut left_out: Vec<String> = unreadable.iter().map(|folder| folder.name.clone()).collect();
         for (full, name) in &files {
             if let Some(progress) = progress {
                 progress.step();
@@ -647,7 +768,7 @@ fn write_marked_within(
                 Err(error) => return Err(Refusal::failed(error.to_string())),
             };
             let is_settings = SETTINGS_NAMES.contains(&name.rsplit('/').next().unwrap_or(name).to_lowercase().as_str());
-            let content = if is_settings { without_beta_code(content) } else { content };
+            let content = if is_settings { without_secrets(content) } else { content };
             // The passphrase of the telemetry stays on this computer; the game makes its own.
             let game_file = name.starts_with(CONTROLS).then(|| name.rsplit('/').next().unwrap_or(name).to_lowercase());
             let content = match game_file.as_deref() {
@@ -1304,7 +1425,17 @@ fn restore_within(
     let before = paths.settings();
     // ⚠ Without the copy of before nothing is overwritten: that copy is what the question promised. (Nothing
     // to copy, an empty data folder, is no reason to stop.)
-    let previous = match write_setting_within(paths, fallback, "", bindings, limits, progress) {
+    // The copy of before also holds what the restore overwrites outside of the own folders and files: an older backup
+    // can name such places.
+    let mut copied = bindings.to_vec();
+    for rel in entries.iter().filter_map(|entry| restore_rel(&entry.name, flavor)) {
+        let full = flavor.join(&root, &rel.replace('/', &flavor.sep().to_string()));
+        let own = own_at_top(rel.split('/').next().unwrap_or(&rel), rel.contains('/'));
+        if !own && Path::new(&full).is_file() && !copied.iter().any(|b| b.name == rel) {
+            copied.push(Binding { full, name: rel });
+        }
+    }
+    let previous = match write_setting_within(paths, fallback, "", &copied, limits, progress) {
         // ⚠ A copy of before that would be too large is no reason to write without the copy: said so the player
         // understands it, and nothing is touched.
         Err(Refusal::TooLarge) => {
@@ -1518,6 +1649,89 @@ mod tests {
         (paths, dir)
     }
 
+    thread_local! {
+        /// Folders [`read_folder`] refuses to list on this thread, as if access were denied.
+        static DENIED: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn denied(folder: &Path) -> bool {
+        DENIED.with_borrow(|list| list.iter().any(|path| path == folder))
+    }
+
+    fn deny(paths: &Paths, rel: &str) {
+        let folder = rel.split('/').fold(std::path::PathBuf::from(paths.app_folder()), |path, part| path.join(part));
+        DENIED.with_borrow_mut(|list| list.push(folder));
+    }
+
+    /// The data folder is a drive: other folders and files lie beside the own ones, and one of them cannot be listed.
+    #[test]
+    fn a_data_folder_with_foreign_things_and_folders_that_cannot_be_listed_is_backed_up() {
+        let (paths, dir) = paths_in("laufwerk");
+        put(&paths, "Bauplaene/bestand.json", "{\"a\": 1}");
+        put(&paths, "Einstellungen/einstellungen.json", "{}");
+        put(&paths, "Intern/eigen.json", "{}");
+        put(&paths, "Intern/zu/geheim.json", "{}");
+        put(&paths, "notizen.json", "{}");
+        put(&paths, "RSI/StarCitizen/LIVE/Data.p4k", "game");
+        put(&paths, "Urlaub/liste.txt", "foreign");
+        put(&paths, "fremd.json", "{}");
+        put(&paths, "System Volume Information/x", "system");
+        deny(&paths, "System Volume Information");
+        deny(&paths, "Intern/zu");
+        let target = dir.join("laufwerk.zip").to_string_lossy().into_owned();
+        let (written, caught) = errors::captured(|| write_reporting(&paths, &target, "5.11.0", &[]));
+        let written = written.expect("a folder that cannot be listed does not stop the backup");
+        assert_eq!(
+            names_in(&target),
+            ["Bauplaene/bestand.json", "Einstellungen/einstellungen.json", "Intern/eigen.json", "notizen.json"]
+        );
+        assert_eq!(written.left_out, ["Intern/zu/"], "the own folder is named, the foreign one is none of the backup");
+        assert!(
+            caught.iter().any(|c| c.note && c.label == "backup.write" && c.text.contains("left out: Intern/zu/")),
+            "{caught:?}"
+        );
+        assert!(caught.iter().all(|c| c.note), "no error: {caught:?}");
+        DENIED.with_borrow_mut(Vec::clear);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Nothing readable is a failure with the reason, never "there is nothing to keep".
+    #[test]
+    fn a_data_folder_whose_own_folders_cannot_be_listed_is_not_called_empty() {
+        let (paths, dir) = paths_in("alles-zu");
+        put(&paths, "Bauplaene/bestand.json", "{}");
+        deny(&paths, "Bauplaene");
+        let target = dir.join("zu.zip").to_string_lossy().into_owned();
+        let result = write(&paths, &target, "5.11.0", &[]);
+        assert!(matches!(&result, Err(WriteError::Failed(why)) if why.contains("Bauplaene/")), "{result:?}");
+        assert!(files(&paths.app_folder()).is_err());
+        DENIED.with_borrow_mut(Vec::clear);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// An older backup can name a folder that is none of the program's: it is put back, and the file it replaces is in
+    /// the copy of before.
+    #[test]
+    fn an_older_backup_with_a_foreign_folder_is_restored_and_what_it_replaces_is_in_the_copy_of_before() {
+        let (paths, dir) = paths_in("fremd-zurueck");
+        put(&paths, "Urlaub/liste.json", "jetzt");
+        put(&paths, "Urlaub/anderes.json", "bleibt");
+        let info = format!("{MARKER}\r\n\r\nErstellt am 01.01.2026 09:00 mit Verse-Kit 5.\r\n");
+        let source = dir.join("alt.zip");
+        fs::write(&source, zip::tests::build(&[("Urlaub/liste.json", b"damals", true), (INFO_FILE, info.as_bytes(), true)]))
+            .unwrap();
+        let aside = dir.join("vorher.zip").to_string_lossy().into_owned();
+        let restored = restore_with_copy(&paths, &source.to_string_lossy(), &[], &aside, None).unwrap();
+        assert_eq!(fs::read_to_string(Path::new(&paths.app_folder()).join("Urlaub/liste.json")).unwrap(), "damals");
+        assert_eq!(restored.fallback.as_deref(), Some(aside.as_str()));
+        let data = fs::read(&aside).unwrap();
+        let entries = zip::entries(&data).unwrap();
+        let old = entries.iter().find(|e| e.name == "Urlaub/liste.json").expect("the replaced file is kept");
+        assert_eq!(zip::read(&data, old).unwrap(), b"jetzt");
+        assert!(!entries.iter().any(|e| e.name == "Urlaub/anderes.json"), "nothing else of the folder");
+        let _ = fs::remove_dir_all(dir);
+    }
+
     fn put(paths: &Paths, rel: &str, content: &str) {
         let target = Path::new(&paths.app_folder()).join(rel);
         fs::create_dir_all(target.parent().unwrap()).unwrap();
@@ -1530,7 +1744,7 @@ mod tests {
 
     #[test]
     fn what_comes_along_is_everything_except_what_can_be_loaded_again() {
-        for yes in ["Bestand/bauplaene.json", "Einstellungen/einstellungen.json", "neu/Datei.json", "Intern/eigen.json"]
+        for yes in ["Bauplaene/bauplaene.json", "Einstellungen/einstellungen.json", "Intern/neu/Datei.json", "Intern/eigen.json"]
         {
             assert!(include(yes), "{yes}");
         }
@@ -1556,7 +1770,7 @@ mod tests {
     fn a_name_in_the_archive_is_written_only_where_it_may() {
         let w = Flavor::Windows;
         for (name, expected) in [
-            ("Bestand/bauplaene.json", Some("Bestand/bauplaene.json")),
+            ("Bauplaene/bauplaene.json", Some("Bauplaene/bauplaene.json")),
             ("./Intern/x.json", Some("Intern/x.json")),
             ("Bauplaene/../Intern/x.json", Some("Intern/x.json")),
             ("Intern\\x.json", Some("Intern/x.json")),
@@ -1567,7 +1781,7 @@ mod tests {
             ("C:/x.json", None),
             ("C:x.json", None),
             ("x.json:strom", None),
-            ("Bestand/", None),
+            ("Bauplaene/", None),
             ("", None),
             (".", None),
             (INFO_FILE, None),
@@ -1580,8 +1794,8 @@ mod tests {
             ("tool.exe", None),
             ("tool.exe.", None),
             ("tool.exe . .", None),
-            ("Bestand/skript.PS1", None),
-            ("Bestand/x.zip", None),
+            ("Bauplaene/skript.PS1", None),
+            ("Bauplaene/x.zip", None),
             ("export/x.json", None),
         ] {
             assert_eq!(restore_rel(name, w).as_deref(), expected, "{name}");
@@ -1600,7 +1814,7 @@ mod tests {
     #[test]
     fn a_backup_holds_what_comes_along_the_attachment_and_the_controls_and_reads_back() {
         let (paths, dir) = paths_in("rund");
-        put(&paths, "Bestand/bauplaene.json", "[1,2]");
+        put(&paths, "Bauplaene/bauplaene.json", "[1,2]");
         put(&paths, "Einstellungen/einstellungen.json", "{\"farbe\": \"rot\"}");
         put(&paths, "Intern/preise.json", "{}");
         let controls = dir.join("actionmaps.xml");
@@ -1614,7 +1828,7 @@ mod tests {
         let names: Vec<String> = zip::entries(&data).unwrap().into_iter().map(|e| e.name).collect();
         assert_eq!(
             names,
-            ["Bestand/bauplaene.json", "Einstellungen/einstellungen.json", "Steuerung/actionmaps.xml", INFO_FILE]
+            ["Bauplaene/bauplaene.json", "Einstellungen/einstellungen.json", "Steuerung/actionmaps.xml", INFO_FILE]
         );
         assert!(!Path::new(&format!("{target}.teil")).exists(), "the temporary file is gone");
         let found = check(&target).unwrap();
@@ -1639,6 +1853,41 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    /// The pairing code of the hangar inbox stays on this computer, in the settings and their copy; whether the inbox is
+    /// on and its port go along.
+    #[test]
+    fn the_pairing_code_of_the_hangar_inbox_does_not_go_into_a_backup() {
+        let (paths, dir) = paths_in("hangarcode");
+        let settings = format!(
+            "{{\"farbe\": \"rot\", \"{}\": true, \"{}\": 47115, \"{}\": \"k7Qm2XraW3tb9FhdQX4M\"}}",
+            hangar_inbox::SETTING_ON,
+            hangar_inbox::SETTING_PORT,
+            hangar_inbox::SETTING_TOKEN
+        );
+        put(&paths, "Einstellungen/einstellungen.json", &settings);
+        // The copy with a mark of the byte order in front.
+        put(&paths, "Einstellungen/einstellungen.bak.json", &format!("\u{feff}{settings}"));
+        let target = dir.join("hangar.zip").to_string_lossy().into_owned();
+        write(&paths, &target, "5.11.0", &[]).unwrap();
+        let data = fs::read(&target).unwrap();
+        let entries = zip::entries(&data).unwrap();
+        let mut seen = 0;
+        for entry in entries.iter().filter(|e| e.name.ends_with("einstellungen.json") || e.name.ends_with("einstellungen.bak.json")) {
+            let text = String::from_utf8(zip::read(&data, entry).unwrap()).unwrap();
+            assert!(!text.contains(hangar_inbox::SETTING_TOKEN) && !text.contains("k7Qm2Xra"), "{}: {text}", entry.name);
+            assert!(text.contains("\"farbe\"") && text.contains(hangar_inbox::SETTING_ON), "{}: {text}", entry.name);
+            assert!(text.contains("47115"), "{}: the port goes along: {text}", entry.name);
+            seen += 1;
+        }
+        assert_eq!(seen, 2, "{:?}", entries.iter().map(|e| &e.name).collect::<Vec<_>>());
+        assert!(!data.windows(8).any(|w| w == b"k7Qm2Xra"), "the code is nowhere in the ZIP");
+        // The data folder itself keeps it.
+        let kept = fs::read_to_string(Path::new(&paths.app_folder()).join("Einstellungen/einstellungen.json"))
+            .unwrap_or_default();
+        assert!(kept.contains("k7Qm2Xra"), "{kept}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn nothing_to_back_up_is_said_and_a_broken_target_leaves_no_half_file() {
         let (paths, dir) = paths_in("leer");
@@ -1646,7 +1895,7 @@ mod tests {
         let target = dir.join("leer.zip").to_string_lossy().into_owned();
         assert_eq!(write(&paths, &target, "", &[]), Err(WriteError::Empty));
         assert!(!Path::new(&target).exists());
-        put(&paths, "Bestand/x.json", "1");
+        put(&paths, "Bauplaene/x.json", "1");
         let missing = dir.join("gibt-es-nicht").join("a.zip").to_string_lossy().into_owned();
         assert!(matches!(write(&paths, &missing, "", &[]), Err(WriteError::Failed(_))));
         assert!(!Path::new(&format!("{missing}.teil")).exists());
@@ -1656,7 +1905,7 @@ mod tests {
     #[test]
     fn a_file_that_is_no_backup_is_refused_before_anything_is_written() {
         let (paths, dir) = paths_in("ungueltig");
-        put(&paths, "Bestand/x.json", "1");
+        put(&paths, "Bauplaene/x.json", "1");
         let plain = dir.join("text.zip");
         fs::write(&plain, "kein zip").unwrap();
         let other = dir.join("fremd.zip");
@@ -1668,7 +1917,7 @@ mod tests {
             assert_eq!(check(&source), None, "{source}");
             assert_eq!(restore(&paths, &source, &[]), Err(RestoreError::Invalid), "{source}");
         }
-        assert_eq!(tree(&paths), ["Bestand/x.json"], "nothing was touched");
+        assert_eq!(tree(&paths), ["Bauplaene/x.json"], "nothing was touched");
         assert!(
             !fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("vorher")),
             "no copy of before for a refusal"
@@ -1679,19 +1928,19 @@ mod tests {
     #[test]
     fn a_backup_of_the_old_program_and_an_english_attachment_are_read() {
         let (paths, dir) = paths_in("alt");
-        put(&paths, "Bestand/x.json", "1");
+        put(&paths, "Bauplaene/x.json", "1");
         let old = format!(
             "{}\r\n\r\nErstellt am 01.02.2026 10:11 mit Verse-Kit 4.12.\r\nEnthaelt 1 Dateien",
             legacy::BACKUP_MARKER
         );
         let source = dir.join("alt.zip");
-        fs::write(&source, zip::tests::build(&[("Bestand/x.json", b"2", true), (INFO_FILE, old.as_bytes(), true)]))
+        fs::write(&source, zip::tests::build(&[("Bauplaene/x.json", b"2", true), (INFO_FILE, old.as_bytes(), true)]))
             .unwrap();
         let found = check(&source.to_string_lossy()).unwrap();
         assert_eq!((found.count, found.when.as_str()), (1, "01.02.2026 10:11"));
         let english = format!("{MARKER}\r\n\r\nCreated on 03.04.2026 12:13 with Verse-Kit 5.0.\r\n");
         let source = dir.join("neu.zip");
-        fs::write(&source, zip::tests::build(&[("Bestand/x.json", b"3", true), (INFO_FILE, english.as_bytes(), true)]))
+        fs::write(&source, zip::tests::build(&[("Bauplaene/x.json", b"3", true), (INFO_FILE, english.as_bytes(), true)]))
             .unwrap();
         assert_eq!(check(&source.to_string_lossy()).unwrap().when, "03.04.2026 12:13");
         let _ = fs::remove_dir_all(dir);
@@ -1708,7 +1957,7 @@ mod tests {
     #[test]
     fn a_new_backup_carries_the_one_word_name_and_mark_and_not_the_one_with_the_hyphen() {
         let (paths, dir) = paths_in("neuer-name");
-        put(&paths, "Bestand/x.json", "1");
+        put(&paths, "Bauplaene/x.json", "1");
         let name = suggestion();
         assert!(name.starts_with("VerseKit-Sicherung-") && name.ends_with(".zip"), "{name}");
         assert!(!name.contains("Verse-Kit"), "{name}");
@@ -1724,21 +1973,21 @@ mod tests {
     #[test]
     fn a_backup_of_5_0_to_5_3_6_with_the_hyphen_is_found_and_restored_and_stays_as_it_is() {
         let (paths, dir) = paths_in("alter-name");
-        put(&paths, "Bestand/bauplaene.json", "jetzt");
+        put(&paths, "Bauplaene/bauplaene.json", "jetzt");
         let info = format!(
             "{}\r\n\r\nErstellt am 05.05.2026 10:00 mit Verse-Kit 5.2.0.\r\n",
             legacy::BACKUP_MARKER_HYPHEN
         );
         assert_ne!(legacy::BACKUP_MARKER_HYPHEN, MARKER);
         let source = dir.join(format!("{}-2026-05-05.zip", legacy::BACKUP_FILE_START));
-        let bytes = zip::tests::build(&[("Bestand/bauplaene.json", b"damals", true), (INFO_FILE, info.as_bytes(), true)]);
+        let bytes = zip::tests::build(&[("Bauplaene/bauplaene.json", b"damals", true), (INFO_FILE, info.as_bytes(), true)]);
         fs::write(&source, &bytes).unwrap();
         let path = source.to_string_lossy().into_owned();
         let found = check(&path).expect("the mark with the hyphen is a backup of this program");
         assert_eq!((found.count, found.when.as_str()), (1, "05.05.2026 10:00"));
         let restored = restore(&paths, &path, &[]).unwrap();
         assert_eq!(restored.count, 1);
-        assert_eq!(fs::read_to_string(Path::new(&paths.app_folder()).join("Bestand/bauplaene.json")).unwrap(), "damals");
+        assert_eq!(fs::read_to_string(Path::new(&paths.app_folder()).join("Bauplaene/bauplaene.json")).unwrap(), "damals");
         // The old file is neither renamed nor changed; the copy of before carries the new name.
         assert_eq!(fs::read(&source).unwrap(), bytes);
         let aside = restored.fallback.expect("the state of before is put aside");
@@ -1750,7 +1999,7 @@ mod tests {
     #[test]
     fn a_rotation_keeps_the_newest_of_its_kind_and_never_removes_a_file_of_another_name() {
         let (paths, dir) = paths_in("umlauf");
-        put(&paths, "Bestand/x.json", "1");
+        put(&paths, "Bauplaene/x.json", "1");
         let written_for_place = write_before_update(&paths, "5.3.0").unwrap();
         let folder = Path::new(&written_for_place).parent().unwrap().to_path_buf();
         fs::remove_file(&written_for_place).unwrap();
@@ -1774,11 +2023,11 @@ mod tests {
     #[test]
     fn restoring_puts_the_state_of_before_aside_and_writes_only_inside_the_data_folder() {
         let (paths, dir) = paths_in("einspielen");
-        put(&paths, "Bestand/bauplaene.json", "alt");
+        put(&paths, "Bauplaene/bauplaene.json", "alt");
         let info = format!("{MARKER}\r\n\r\nErstellt am 01.01.2026 09:00 mit Verse-Kit 5.\r\n");
         let attack = zip::tests::build(&[
-            ("Bestand/bauplaene.json", b"neu", true),
-            ("Lager/lager.json", b"lager", false),
+            ("Bauplaene/bauplaene.json", b"neu", true),
+            ("Intern/lager.json", b"lager", false),
             ("../ausserhalb.json", b"boese", true),
             ("a/../../ausserhalb2.json", b"boese", true),
             ("tool.exe", b"MZ", true),
@@ -1794,15 +2043,15 @@ mod tests {
         // (The settings file is the time of the copy of before: it is written when that copy is made.)
         assert_eq!(
             tree(&paths),
-            ["Bestand/bauplaene.json", "Einstellungen/einstellungen.json", "Lager/lager.json"],
+            ["Bauplaene/bauplaene.json", "Einstellungen/einstellungen.json", "Intern/lager.json"],
             "only the data came in"
         );
-        assert_eq!(fs::read_to_string(Path::new(&paths.app_folder()).join("Bestand/bauplaene.json")).unwrap(), "neu");
+        assert_eq!(fs::read_to_string(Path::new(&paths.app_folder()).join("Bauplaene/bauplaene.json")).unwrap(), "neu");
         assert!(!dir.join("ausserhalb.json").exists() && !dir.join("ausserhalb2.json").exists());
         let aside = restored.fallback.expect("the state of before is put aside");
         let before = fs::read(&aside).unwrap();
         let held = zip::entries(&before).unwrap();
-        let old = held.iter().find(|e| e.name == "Bestand/bauplaene.json").unwrap();
+        let old = held.iter().find(|e| e.name == "Bauplaene/bauplaene.json").unwrap();
         assert_eq!(zip::read(&before, old).unwrap(), b"alt", "the copy holds what was there");
         assert!(aside.contains(&format!("{BEFORE_FILE_START}-")), "{aside}");
         assert!(Path::new(&aside).file_name().unwrap().to_string_lossy().starts_with("VerseKit-vorher-"), "{aside}");
@@ -1903,11 +2152,11 @@ mod tests {
             assert_eq!(restore_rel(name, w), None, "{name:?}");
         }
         // Names that only look like those stay fine.
-        for name in ["Bestand/console.json", "Bestand/com10.json", "Bestand/x~y.json", "Bestand/computer.json"] {
+        for name in ["Bauplaene/console.json", "Bauplaene/com10.json", "Bauplaene/x~y.json", "Bauplaene/computer.json"] {
             assert_eq!(restore_rel(name, w).as_deref(), Some(name), "{name:?}");
         }
         // More that Windows starts.
-        for name in ["Bestand/x.inf", "Bestand/x.SCF", "Bestand/x.msix", "Bestand/x.sys"] {
+        for name in ["Bauplaene/x.inf", "Bauplaene/x.SCF", "Bauplaene/x.msix", "Bauplaene/x.sys"] {
             assert_eq!(restore_rel(name, w), None, "{name:?}");
         }
         // Under Linux these are letters of a name like any other.
@@ -1931,7 +2180,7 @@ mod tests {
               \"kanal_ordner\": {{\"PTU\": \"\\\\\\\\host\\\\share\", \"LIVE\": \"{}\", \"EPTU\": 5, \"INNEN\": \"{}\"}}, \
               \"farbe\": \"rot\"}}",
             here.to_string_lossy().replace('\\', "\\\\"),
-            Path::new(&root).join("Bestand").to_string_lossy().replace('\\', "\\\\")
+            Path::new(&root).join("Bauplaene").to_string_lossy().replace('\\', "\\\\")
         );
         let (bytes, _) = safe_settings(incoming.as_bytes(), &before, &root, &paths).unwrap();
         let Value::Object(after) = jsonio::loads(std::str::from_utf8(&bytes).unwrap()).unwrap() else { panic!() };
@@ -1986,28 +2235,28 @@ mod tests {
     #[test]
     fn without_the_copy_of_before_nothing_is_overwritten() {
         let (paths, dir) = paths_in("ohne-kopie");
-        put(&paths, "Bestand/a.json", "alt");
+        put(&paths, "Bauplaene/a.json", "alt");
         let info = format!("{MARKER}\r\n\r\nErstellt am 01.01.2026 09:00 mit Verse-Kit 5.\r\n");
         let source = dir.join("neu.zip");
-        fs::write(&source, zip::tests::build(&[("Bestand/a.json", b"neu", true), (INFO_FILE, info.as_bytes(), true)]))
+        fs::write(&source, zip::tests::build(&[("Bauplaene/a.json", b"neu", true), (INFO_FILE, info.as_bytes(), true)]))
             .unwrap();
         // The copy cannot be written: its folder is not there.
         let nowhere = dir.join("gibt-es-nicht").join("vorher.zip").to_string_lossy().into_owned();
         let result = restore_with_copy(&paths, &source.to_string_lossy(), &[], &nowhere, None);
         assert!(matches!(result, Err(RestoreError::Failed(_))), "{result:?}");
         let read = |rel: &str| fs::read_to_string(Path::new(&paths.app_folder()).join(rel)).unwrap();
-        assert_eq!(read("Bestand/a.json"), "alt", "nothing was overwritten");
+        assert_eq!(read("Bauplaene/a.json"), "alt", "nothing was overwritten");
         // With a place for it the same restore goes through.
         let here = dir.join("vorher.zip").to_string_lossy().into_owned();
         assert!(restore_with_copy(&paths, &source.to_string_lossy(), &[], &here, None).is_ok());
-        assert_eq!(read("Bestand/a.json"), "neu");
+        assert_eq!(read("Bauplaene/a.json"), "neu");
         let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
     fn a_file_the_reader_would_refuse_stays_out_so_the_backup_can_be_put_back() {
         let (paths, dir) = paths_in("zu-gross");
-        put(&paths, "Bestand/klein.json", "alt");
+        put(&paths, "Bauplaene/klein.json", "alt");
         put(&paths, "Intern/riesig.json", &"x".repeat(5000));
         let target = dir.join("meine.zip").to_string_lossy().into_owned();
         // The limit of one file made small, so no 256 MiB have to be written for the test.
@@ -2018,10 +2267,10 @@ mod tests {
         let data = fs::read(&target).unwrap();
         let names: Vec<String> = zip::entries(&data).unwrap().into_iter().map(|e| e.name).collect();
         assert!(!names.iter().any(|n| n.contains("riesig")), "the large file is not in the archive: {names:?}");
-        fs::write(Path::new(&paths.app_folder()).join("Bestand").join("klein.json"), "neu").unwrap();
+        fs::write(Path::new(&paths.app_folder()).join("Bauplaene").join("klein.json"), "neu").unwrap();
         let here = dir.join("vorher.zip").to_string_lossy().into_owned();
         restore_with_copy(&paths, &target, &[], &here, None).expect("what was written can be put back");
-        let read = fs::read_to_string(Path::new(&paths.app_folder()).join("Bestand").join("klein.json")).unwrap();
+        let read = fs::read_to_string(Path::new(&paths.app_folder()).join("Bauplaene").join("klein.json")).unwrap();
         assert_eq!(read, "alt");
         // A normal write says nothing is missing.
         assert!(write_reporting(&paths, &target, "5.4.2", &[]).unwrap().left_out.is_empty());
@@ -2033,7 +2282,7 @@ mod tests {
     #[test]
     fn a_backup_and_a_restore_count_their_files_for_the_bar() {
         let (paths, dir) = paths_in("fortschritt");
-        for name in ["Bestand/a.json", "Bestand/b.json", "Intern/c.json"] {
+        for name in ["Bauplaene/a.json", "Bauplaene/b.json", "Intern/c.json"] {
             put(&paths, name, "alt");
         }
         let target = dir.join("meine.zip").to_string_lossy().into_owned();
@@ -2063,7 +2312,7 @@ mod tests {
     #[test]
     fn a_backup_over_the_limit_of_the_whole_is_not_written_and_says_why() {
         let (paths, dir) = paths_in("gesamt-gross");
-        put(&paths, "Bestand/klein.json", "alt");
+        put(&paths, "Bauplaene/klein.json", "alt");
         let target = dir.join("meine.zip").to_string_lossy().into_owned();
         let tiny = Limits { entry: READER_LIMITS.entry, total: 10 };
         let result = write_marked_within(&paths, &target, "5.4.2", &[], MARKER, tiny, None);
@@ -2076,16 +2325,16 @@ mod tests {
     #[test]
     fn a_data_folder_too_large_for_the_copy_of_before_stops_the_restore_with_a_text_for_the_player() {
         let (paths, dir) = paths_in("vorher-gross");
-        put(&paths, "Bestand/a.json", "alt");
+        put(&paths, "Bauplaene/a.json", "alt");
         let info = format!("{MARKER}\r\n\r\nErstellt am 01.01.2026 09:00 mit Verse-Kit 5.\r\n");
         let source = dir.join("neu.zip");
-        fs::write(&source, zip::tests::build(&[("Bestand/a.json", b"neu", true), (INFO_FILE, info.as_bytes(), true)]))
+        fs::write(&source, zip::tests::build(&[("Bauplaene/a.json", b"neu", true), (INFO_FILE, info.as_bytes(), true)]))
             .unwrap();
         let here = dir.join("vorher.zip").to_string_lossy().into_owned();
         let tiny = Limits { entry: READER_LIMITS.entry, total: 10 };
         let result = restore_within(&paths, &source.to_string_lossy(), &[], &here, tiny, None);
         assert_eq!(result.unwrap_err(), RestoreError::Failed(language::t("sich_vorher_zu_gross")));
-        let read = fs::read_to_string(Path::new(&paths.app_folder()).join("Bestand").join("a.json")).unwrap();
+        let read = fs::read_to_string(Path::new(&paths.app_folder()).join("Bauplaene").join("a.json")).unwrap();
         assert_eq!(read, "alt", "nothing is written without the copy of before");
         let _ = fs::remove_dir_all(dir);
     }
@@ -2134,13 +2383,13 @@ mod tests {
     #[test]
     fn a_damaged_entry_stops_the_restore_before_anything_is_written() {
         let (paths, dir) = paths_in("beschaedigt");
-        put(&paths, "Bestand/a.json", "alt");
-        put(&paths, "Bestand/z.json", "alt");
+        put(&paths, "Bauplaene/a.json", "alt");
+        put(&paths, "Bauplaene/z.json", "alt");
         let info = format!("{MARKER}\r\n\r\nErstellt am 01.01.2026 09:00 mit Verse-Kit 5.\r\n");
         // Stored (not packed) entries, so that the content can be found and spoilt without a checksum noticing.
         let mut archive = zip::tests::build(&[
-            ("Bestand/a.json", b"NEU-A-NEU-A", false),
-            ("Bestand/z.json", b"NEU-Z-NEU-Z", false),
+            ("Bauplaene/a.json", b"NEU-A-NEU-A", false),
+            ("Bauplaene/z.json", b"NEU-Z-NEU-Z", false),
             (INFO_FILE, info.as_bytes(), true),
         ]);
         let at = archive.windows(11).position(|w| w == b"NEU-Z-NEU-Z").unwrap();
@@ -2150,8 +2399,8 @@ mod tests {
         let result = restore(&paths, &source.to_string_lossy(), &[]);
         assert!(matches!(result, Err(RestoreError::Failed(_))), "{result:?}");
         let read = |rel: &str| fs::read_to_string(Path::new(&paths.app_folder()).join(rel)).unwrap();
-        assert_eq!(read("Bestand/a.json"), "alt", "the first entry was not written either");
-        assert_eq!(read("Bestand/z.json"), "alt");
+        assert_eq!(read("Bauplaene/a.json"), "alt", "the first entry was not written either");
+        assert_eq!(read("Bauplaene/z.json"), "alt");
         assert!(
             !fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("vorher")),
             "and no copy of before is left behind for it"
@@ -2242,10 +2491,10 @@ mod tests {
     #[test]
     fn traces_of_the_running_program_do_not_go_into_a_backup() {
         let (paths, dir) = paths_in("spuren");
-        put(&paths, "Bestand/x.json", "1");
-        put(&paths, "Bestand/x.json.123-1.tmp", "halb");
-        put(&paths, "Bestand/y.json.teil", "halb");
-        assert_eq!(tree(&paths), ["Bestand/x.json"]);
+        put(&paths, "Bauplaene/x.json", "1");
+        put(&paths, "Bauplaene/x.json.123-1.tmp", "halb");
+        put(&paths, "Bauplaene/y.json.teil", "halb");
+        assert_eq!(tree(&paths), ["Bauplaene/x.json"]);
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -2318,8 +2567,8 @@ mod tests {
     fn a_data_file_another_process_locks_is_left_out_with_a_note_and_the_rest_is_written() {
         let (paths, dir) = paths_in("gesperrt");
         put(&paths, "Bauplaene/bestand.json", "{\"a\": 1}");
-        put(&paths, "Lager/lager.json", "{}");
-        let locked = Path::new(&paths.app_folder()).join("Lager").join("lager.json");
+        put(&paths, "Intern/lager.json", "{}");
+        let locked = Path::new(&paths.app_folder()).join("Intern").join("lager.json");
         let holder = fs::OpenOptions::new().read(true).write(true).open(&locked).unwrap();
         holder.try_lock().unwrap();
         let (written, caught) =
@@ -2328,7 +2577,7 @@ mod tests {
         assert_eq!(names_in(&dir.join("s.zip").to_string_lossy()), ["Bauplaene/bestand.json"]);
         assert!(caught.iter().all(|c| c.note), "no error: {caught:?}");
         assert!(
-            caught.iter().any(|c| c.label == "backup.write" && c.text.contains("Lager/lager.json")),
+            caught.iter().any(|c| c.label == "backup.write" && c.text.contains("Intern/lager.json")),
             "a note names the file: {caught:?}"
         );
         holder.unlock().unwrap();
@@ -2412,7 +2661,7 @@ mod tests {
 
     /// A backup with the data of `paths` and the controls of its game, written to `<dir>/<name>`.
     fn backup_with_controls(paths: &Paths, dir: &Path, name: &str) -> String {
-        put(paths, "Bestand/bauplaene.json", "[1]");
+        put(paths, "Bauplaene/bauplaene.json", "[1]");
         let target = dir.join(name).to_string_lossy().into_owned();
         write(paths, &target, "5.0.0", &bindings(paths, None)).unwrap();
         target
@@ -2630,7 +2879,7 @@ mod tests {
         let (from, dir_from, _) = game_world("weg-quelle", 7200, "quelle");
         let archive = backup_with_controls(&from, &dir_from, "mit.zip");
         let (to, dir_to, game_to) = game_world("weg-ziel", 7200, "ziel");
-        put(&to, "Bestand/bauplaene.json", "[2]");
+        put(&to, "Bauplaene/bauplaene.json", "[2]");
         let before = bindings(&to, None);
         let restored = restore(&to, &archive, &before).unwrap();
         let aside = restored.fallback.expect("the state of before lies aside");
@@ -2700,7 +2949,7 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let host = crate::paths::Host::current().contained(&root.to_string_lossy());
         let paths = Paths::new(host);
-        let data = Path::new(&paths.app_folder()).join("Bestand");
+        let data = Path::new(&paths.app_folder()).join("Bauplaene");
         fs::create_dir_all(&data).unwrap();
         fs::write(data.join("bauplaene.json"), "{}").unwrap();
         let profile = root.join("attributes.xml");

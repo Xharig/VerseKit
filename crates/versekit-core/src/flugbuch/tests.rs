@@ -79,6 +79,34 @@ fn paths_in(name: &str) -> (Paths, std::path::PathBuf) {
 }
 
 #[test]
+fn the_places_of_the_running_log_are_listed_once_each_the_latest_first() {
+    let (paths, root) = paths_in("besucht");
+    let game = root.join("game");
+    fs::create_dir_all(&game).expect("folder");
+    paths.set_given_game(game.to_str().expect("path"), crate::given::GivenBy::CommandLine);
+    assert_eq!(visited_in_log(&paths), [], "no log, no place");
+    // The number 11 is learned from the log itself, 22 stays unknown. 11, out, 22, out, 11 again, out.
+    let (first, away, second, left, again, gone) =
+        (change("0", "11"), change("11", "0"), change("0", "22"), change("22", "0"), change("0", "11"), change("11", "0"));
+    let lines = [
+        (2, "<RequestLocationInventory> Player[Xharig] requested inventory for Location[Stanton2_Orison]"),
+        (3, "<Query Inventory> Request[5] Inventory[1:Location:11]"),
+        (10, first.as_str()),
+        (20, away.as_str()),
+        (30, second.as_str()),
+        (40, left.as_str()),
+        (50, again.as_str()),
+        (60, gone.as_str()),
+    ];
+    fs::write(game.join("Game.log"), log(&lines)).expect("log");
+    let found = visited_in_log(&paths);
+    let names: Vec<Option<&str>> = found.iter().map(|(name, _)| name.as_deref()).collect();
+    assert_eq!(names, [Some("Stanton2 Orison"), None], "Orison once, with its latest arrival, before the place in between");
+    assert_eq!(found[0].1 - found[1].1, 20, "the arrival at second 50, the other at second 30");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_log_without_spawn_has_no_session() {
     let text = format!("{} <SystemQuit>\n{} Ende\n", stamp(5), stamp(1800));
     assert_eq!(read_log_text(&text, None, &Phrases::table()), None);
@@ -545,6 +573,28 @@ fn a_generated_place_of_5_0_is_named_from_the_saved_name_parts_and_not_shown_raw
     assert_eq!(book.place_name("6").as_deref(), Some("Starchitect Cluster Prefix 0099"), "a missing part: the key, readable");
     book.names.insert("starchitect_cluster_prefix_0012".into(), "Echo Dale".into());
     assert_eq!(book.place_name("5").as_deref(), Some("Echo Dale"), "the name of the star map comes first");
+}
+
+/// An assembled rest stop of a belt (`rs_asmbl_keeger_01`) is shown by the belt and its number, as an arrival and as a
+/// chosen target, in both languages; no place shows a key with its underscores.
+#[test]
+fn an_assembled_rest_stop_is_never_shown_by_its_key() {
+    let mut book = Book::of_sessions(Vec::new());
+    book.learned.insert("7".into(), "rs_asmbl_keeger_01".into());
+    book.learned.insert("8".into(), "some_unknown_place_02".into());
+    let arrived = book.place_name("7").expect("learned");
+    assert!(arrived.contains("Keeger 1") && !arrived.contains("asmbl"), "{arrived}");
+    assert_eq!(
+        book.target_name(Lang::De, Some("rs_asmbl_keeger_01")).as_deref(),
+        Some("Raststation im Gürtel Keeger 1")
+    );
+    assert_eq!(
+        book.target_name(Lang::En, Some("rs_asmbl_keeger_01")).as_deref(),
+        Some("Rest stop in the belt Keeger 1")
+    );
+    for text in [book.place_name("8").unwrap(), book.target_name(Lang::De, Some("some_unknown_place_02")).unwrap()] {
+        assert!(!text.contains('_'), "{text}");
+    }
 }
 
 #[test]

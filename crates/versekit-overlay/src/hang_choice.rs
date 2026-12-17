@@ -83,19 +83,40 @@ pub fn log_line(what: &str, outcome: Outcome) -> String {
     format!("{what}; {done}")
 }
 
-/// Asks the player in a message box of the system: Yes ends and starts anew, No waits (the default, so a quick
-/// Enter ends nothing). Elsewhere than Windows the text is only shown and the player waits.
+/// The switch that makes a start of the program the window of the question: title, text and the two button labels
+/// follow as the next four arguments, the answer is the exit code ([`RESTART_CODE`]).
+pub const SWITCH: &str = "--haenger-frage";
+/// The exit code of the window when the player chose to end the old one and start anew; every other end waits.
+pub const RESTART_CODE: i32 = 10;
+
+/// What the player chose, from the exit code of the window of the question: only [`RESTART_CODE`] restarts, so a
+/// window that crashed, was closed or could not be started ends nothing.
+pub fn choice_of_exit(code: Option<i32>) -> Choice {
+    if code == Some(RESTART_CODE) { Choice::Restart } else { Choice::Wait }
+}
+
+/// The arguments that start the window of the question: the switch, the four texts, and the data folder of the
+/// run (`--daten <folder>`) when `own_args` name one, so the window reads the look of the same data.
+pub fn window_args(title: &str, text: &str, wait: &str, restart: &str, own_args: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = [SWITCH, title, text, wait, restart].map(str::to_string).into();
+    if let Some(at) = own_args.iter().position(|a| a == "--daten")
+        && let Some(folder) = own_args.get(at + 1)
+    {
+        args.extend(["--daten".to_string(), folder.clone()]);
+    }
+    args
+}
+
+/// Asks the player in a window of the program (this same file started with [`SWITCH`]) with two buttons labelled in
+/// the language of the program: "Warten" is the way out of the window and stays unless the other is pressed, so a
+/// quick Esc ends nothing. When the window cannot be started the player waits.
 pub fn ask(title: &str, text: &str) -> Choice {
+    use versekit_core::language::t;
     let title = versekit_core::language::window_title(title);
-    #[cfg(windows)]
-    {
-        if crate::win::ask_yes_no(&title, text) { Choice::Restart } else { Choice::Wait }
-    }
-    #[cfg(not(windows))]
-    {
-        versekit_core::notify::show(&title, text);
-        Choice::Wait
-    }
+    let own_args: Vec<String> = std::env::args().skip(1).collect();
+    let args = window_args(&title, text, &t("haengt_warten"), &t("haengt_beenden_neu"), &own_args);
+    let status = std::env::current_exe().and_then(|program| std::process::Command::new(program).args(args).status());
+    choice_of_exit(status.ok().and_then(|status| status.code()))
 }
 
 #[cfg(test)]
@@ -138,6 +159,28 @@ mod tests {
             (Outcome::NotEnded, vec!["gefragt", "beendet", "gesagt: nicht beendet"]),
             "no second VerseKit beside one that is still there"
         );
+    }
+
+    #[test]
+    fn only_the_restart_code_restarts_and_every_other_end_waits() {
+        assert_eq!(choice_of_exit(Some(RESTART_CODE)), Choice::Restart);
+        for code in [Some(0), Some(1), Some(-1), Some(RESTART_CODE + 1), None] {
+            assert_eq!(choice_of_exit(code), Choice::Wait, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn the_window_gets_its_texts_in_order_and_the_data_folder_of_the_run() {
+        let own = |list: &[&str]| list.iter().map(|a| (*a).to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            window_args("Titel", "Text", "Warten", "Neu", &own(&["--hauptfenster"])),
+            own(&[SWITCH, "Titel", "Text", "Warten", "Neu"])
+        );
+        assert_eq!(
+            window_args("T", "X", "W", "N", &own(&["--daten", "C:/kopie", "--hauptfenster"])),
+            own(&[SWITCH, "T", "X", "W", "N", "--daten", "C:/kopie"])
+        );
+        assert_eq!(window_args("T", "X", "W", "N", &own(&["--daten"])).len(), 5, "a switch without a folder");
     }
 
     #[test]

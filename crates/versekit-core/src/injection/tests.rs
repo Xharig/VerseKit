@@ -106,7 +106,7 @@ fn writes_marks_blocks_tags_and_the_menu_line() {
         lines[0],
         "\u{feff}Frontend_PU_Version=Star Citizen 4.10\\nOther Tool v1\\nVerseKit v5.0.0 · versekit.xharig.com"
     );
-    assert_eq!(lines[1], "Bounty_title_001=Kopfgeld <EM4>[BP 800 Rep]</EM4>");
+    assert_eq!(lines[1], "Bounty_title_001=Kopfgeld <EM4>[BP 800 Rep +150 XP]</EM4>");
     assert!(lines[2].starts_with("Bounty_desc_001=Fang ihn.\\n\\n---"), "{}", lines[2]);
     assert!(lines[2].contains("\\n   <EM4>[x]</EM4> Calico Helmet"));
     assert!(lines[2].contains("\\n   [  ] Atzkav Sniper Rifle"));
@@ -176,7 +176,7 @@ fn starstrings_keeps_its_marks_and_tags() {
     assert!(!is_applied(&fx.ini), "a foreign [BP] is not ours");
     apply_texts(&fx.paths, &fx.ini, "english", &inputs(&[]), false);
     let text = fx.text();
-    assert!(text.contains("Bounty_title_001=Bounty <EM4>[150 Rep] [BP]</EM4>\n"), "no second mark");
+    assert!(text.contains("Bounty_title_001=Bounty <EM4>[150 Rep] [BP +150 XP]</EM4>\n"), "no second mark: {text}");
     assert!(text.contains("item_NameMSL_A=[CS1] Spark-G Missile\n"), "a tag in front stays alone");
     assert!(text.contains("item_NameCOOL_A=Glacier (Mil/1/A)\n"));
     assert!(text.contains("POSSIBLE BLUEPRINTS FOR THIS MISSION TYPE"));
@@ -195,7 +195,7 @@ fn a_fresh_file_keeps_marks_that_look_like_ours() {
     assert!(is_applied(&fx.ini), "the form alone would take it for ours");
     apply_texts(&fx.paths, &fx.ini, "english", &inputs(&[]), false);
     let text = fx.text();
-    assert!(text.contains("Bounty_title_001=Bounty <EM4>[150 Rep] [BP]</EM4>\n"), "{text}");
+    assert!(text.contains("Bounty_title_001=Bounty <EM4>[150 Rep] [BP +150 XP]</EM4>\n"), "{text}");
     assert!(text.contains("Other_title_001=Other <EM4>[BP 1/2]</EM4>\n"), "{text}");
     remove_texts(&fx.paths, &fx.ini, "english");
     assert_eq!(fx.text(), foreign);
@@ -407,7 +407,7 @@ fn the_original_texts_of_another_file_are_not_used() {
     assert!(origtext_held_for_other(&fx.paths, &english));
     apply_texts(&fx.paths, &english, "english", &inputs(&[]), false);
     let text = fs::read_to_string(&english).unwrap();
-    assert!(text.starts_with("Bounty_title_001=Bounty <EM4>[BP 800 Rep]</EM4>\n"), "{text}");
+    assert!(text.starts_with("Bounty_title_001=Bounty <EM4>[BP 800 Rep +150 XP]</EM4>\n"), "{text}");
     assert!(text.contains("Bounty_desc_001=Catch him.\\n\\n"), "{text}");
     assert!(!text.contains("Kopfgeld") && !text.contains("Fang ihn"), "{text}");
 }
@@ -468,11 +468,11 @@ item_Name_cds_heavy_armor_helmet_01=ADP-mk4 Helmet Woodland\n";
     assert!(matches!(apply_texts(&fx.paths, &fx.ini, "english", &inputs, false), Outcome::Done(_)));
     let text = fx.text();
     let shared = text.lines().find(|l| l.starts_with("item_Desc_cds_heavy_armor_01_Shared=")).unwrap();
-    assert!(shared.contains("\\nBlueprint: <EM4>[x]</EM4> ADP-mk4 Arms Woodland (owned)"), "{shared}");
+    assert!(shared.contains("\\nBlueprint: [x] ADP-mk4 Arms Woodland (owned)"), "{shared}");
     assert!(shared.contains("\\nBlueprint: [  ] ADP-mk4 Helmet Woodland (missing) — from \"Destroy Stolen Data\""));
     assert!(shared.ends_with("\\nCrafting: 1 ingredient · 4 min"), "{shared}");
     let core = text.lines().find(|l| l.starts_with("item_Desc_cds_heavy_armor_01_core=")).unwrap();
-    assert!(core.contains("\\nBlueprint: <EM4>[x]</EM4> owned"), "{core}");
+    assert!(core.contains("\\nBlueprint: [x] owned"), "{core}");
     remove_texts(&fx.paths, &fx.ini, "english");
     assert_eq!(fx.text(), game);
 }
@@ -604,6 +604,7 @@ fn with_terms() -> Inputs {
                 reward: None,
                 reward_base: None,
                 giver: None,
+                rank_gone: None,
             },
         ),
         (
@@ -634,7 +635,8 @@ fn every_contract_with_known_terms_gets_a_block_and_it_goes_again() {
     apply_texts(&fx.paths, &fx.ini, "german_(germany)", &with_terms(), false);
     let text = fx.text();
     let line = |key: &str| text.lines().find(|l| l.starts_with(key)).unwrap_or_default().to_string();
-    assert_eq!(line("TestGang_Raid_E_title_001="), "TestGang_Raid_E_title_001=Quick Grab", "no title mark");
+    let title = "TestGang_Raid_E_title_001=Quick Grab <EM4>[+50 XP]</EM4>";
+    assert_eq!(line("TestGang_Raid_E_title_001="), title, "the reward, no mark of blueprints");
     assert_eq!(
         line("TestGang_Raid_E_desc_001="),
         concat!(
@@ -787,7 +789,7 @@ fn the_stock_values_stand_under_the_description_and_go_again() {
     let text = fx.text();
     assert!(
         line_of(&text, "item_DescCOOL_A").ends_with(&format!(
-            "Klasse: Militär\\n\\n{}\\n\\n<EM4>VERSEKIT: WERTE AB WERK</EM4>\\nKühlleistung 38\\nEM 1.490",
+            "Klasse: Militär\\n\\n{}\\n\\nVERSEKIT: WERTE AB WERK\\nKühlleistung 38\\nEM 1.490",
             texts::rule()
         )),
         "{text}"
@@ -803,7 +805,7 @@ fn the_stock_values_follow_the_language_of_the_file() {
     let fx = Fixture::new("stats-en", "english", GAME);
     apply_texts(&fx.paths, &fx.ini, "english", &with_stats(inputs(&[])), false);
     let text = fx.text();
-    assert!(line_of(&text, "item_DescCOOL_A").ends_with("<EM4>VERSEKIT: STOCK STATS</EM4>\\nCooling 38\\nEM 1,490"));
+    assert!(line_of(&text, "item_DescCOOL_A").ends_with("VERSEKIT: STOCK STATS\\nCooling 38\\nEM 1,490"));
 }
 
 #[test]
@@ -828,10 +830,7 @@ fn a_crafted_item_shows_its_values_and_its_blueprint_below_one_rule() {
     let values = line.find("VERSEKIT: STOCK STATS").expect("the values");
     let blueprint = line.find("VERSEKIT: BLUEPRINT & CRAFTING").expect("the blueprint");
     assert!(values < blueprint, "{line}");
-    assert!(
-        line.contains("EM 1,490\\n\\n<EM4>VERSEKIT: BLUEPRINT & CRAFTING</EM4>\\nBlueprint: [  ] missing"),
-        "{line}"
-    );
+    assert!(line.contains("EM 1,490\\n\\nVERSEKIT: BLUEPRINT & CRAFTING\\nBlueprint: [  ] missing"), "{line}");
     remove_texts(&fx.paths, &fx.ini, "english");
     assert_eq!(fx.text(), GAPS_GAME);
 }
@@ -841,8 +840,7 @@ fn a_block_of_stock_values_is_found_by_its_form_when_the_note_is_lost() {
     let base = "Hersteller: X\\nGröße: 1";
     let stats = item_stats::block(&["Kühlleistung 38".to_string()], &item_stats::GERMAN);
     assert_eq!(form::strip_form(&format!("{base}{stats}"), Fallback::Block), base);
-    let blueprint =
-        format!("\\n\\n{}\\n\\n<EM4>VERSEKIT: BAUPLAN & HERSTELLUNG</EM4>\\nBauplan: [  ] fehlt", texts::rule());
+    let blueprint = format!("\\n\\n{}\\n\\nVERSEKIT: BAUPLAN & HERSTELLUNG\\nBauplan: [  ] fehlt", texts::rule());
     assert_eq!(form::strip_form(&format!("{base}{}", item_stats::joined(&stats, &blueprint)), Fallback::Block), base);
     assert_eq!(form::split_foreign_block(&format!("{base}{stats}")).1, "", "ours, not a foreign block");
 }
@@ -865,6 +863,46 @@ fn a_block_with_the_old_name_in_its_heading_is_found_and_taken_out() {
         let fx = Fixture::new("old-heading-again", language, &game);
         apply_texts(&fx.paths, &fx.ini, language, &inputs(&[]), false);
         assert!(!fx.text().contains("VERSE-KIT"), "{language}: nothing of the old heading stays: {}", fx.text());
+    }
+}
+
+/// The item window of the game shows emphasis tags raw, so no description of an item holds one: not the headings, not
+/// the box of a blueprint the player has. The titles of the contracts keep theirs.
+#[test]
+fn the_descriptions_of_items_hold_no_emphasis_tag() {
+    for language in ["german_(germany)", "english"] {
+        let fx = Fixture::new("item-no-em", language, GAPS_GAME);
+        apply_texts(&fx.paths, &fx.ini, language, &with_stats(gaps_inputs()), false);
+        let text = fx.text();
+        let line = line_of(&text, "item_DescCOOL_A");
+        assert!(
+            line.contains("VERSEKIT: ") && line.matches("VERSEKIT: ").count() == 2,
+            "{language}: both blocks: {line}"
+        );
+        assert!(!line.contains("<EM"), "{language}: {line}");
+    }
+}
+
+/// Blocks an earlier version wrote with emphasis tags around the headings are found again: writing replaces them,
+/// taking the texts back cuts them, and nothing stands twice.
+#[test]
+fn blocks_with_emphasis_tags_of_an_earlier_version_are_replaced_and_cut() {
+    let rule = texts::rule();
+    let language = "english";
+    let stats = format!("\\n\\n{rule}\\n\\n<EM4>VERSEKIT: STOCK STATS</EM4>\\nCooling 38\\nEM 1,490");
+    let both = format!("{stats}\\n\\n<EM4>VERSEKIT: BLUEPRINT & CRAFTING</EM4>\\nBlueprint: [  ] missing");
+    let own = format!("\\n\\n{rule}\\n\\n<EM4>VERSEKIT: BLUEPRINT & CRAFTING</EM4>\\nBlueprint: [  ] missing");
+    let clean = Fixture::new("em-clean", language, GAPS_GAME);
+    apply_texts(&clean.paths, &clean.ini, language, &with_stats(gaps_inputs()), false);
+    let wanted = line_of(&clean.text(), "item_DescCOOL_A").to_string();
+    for (name, old) in [("both", both), ("values only", stats), ("blueprint only", own)] {
+        let game = GAPS_GAME.replace("Klasse: Militär\n", &format!("Klasse: Militär{old}\n"));
+        let fx = Fixture::new("em-old", language, &game);
+        apply_texts(&fx.paths, &fx.ini, language, &with_stats(gaps_inputs()), false);
+        assert_eq!(line_of(&fx.text(), "item_DescCOOL_A"), wanted, "{name}: replaced, nothing twice");
+        let fx = Fixture::new("em-old-off", language, &game);
+        remove_texts(&fx.paths, &fx.ini, language);
+        assert_eq!(fx.text(), GAPS_GAME, "{name}: the old block is cut");
     }
 }
 
@@ -1015,17 +1053,12 @@ fn tier_inputs() -> Inputs {
     inputs
 }
 
-/// Without the switch nothing is added; with it the tiers stand inside the mark of the title, inside the mark of the
-/// blueprints where there is one, and every run gives the same file.
+/// With nothing stored the tiers stand inside the mark of the title, inside the mark of the blueprints where there is
+/// one, and every run gives the same file; switched off they are taken out.
 #[test]
-fn the_tiers_stand_behind_the_title_only_with_their_switch() {
-    let fx = Fixture::new("tiers-off", "german_(germany)", TIER_GAME);
-    apply_texts(&fx.paths, &fx.ini, "german_(germany)", &tier_inputs(), false);
-    assert!(fx.text().contains("\nBounty_title_001=Kopfgeld <EM4>[BP 800 Rep]</EM4>\n"), "{}", fx.text());
-    assert!(!fx.text().contains(" XP"), "off by default: {}", fx.text());
-    assert!(!fx.paths.setting_bool(SETTING_TITLE_REWARD, false));
-
-    fx.paths.set_setting(SETTING_TITLE_REWARD, Value::Bool(true));
+fn the_tiers_stand_behind_the_title_unless_switched_off() {
+    let fx = Fixture::new("tiers-default", "german_(germany)", TIER_GAME);
+    assert!(fx.paths.setting(SETTING_TITLE_REWARD).is_none());
     apply_texts(&fx.paths, &fx.ini, "german_(germany)", &tier_inputs(), false);
     let once = fx.text();
     assert!(once.contains("\nBounty_title_001=Kopfgeld <EM4>[BP 800 Rep +200/400/800 XP]</EM4>\n"), "{once}");

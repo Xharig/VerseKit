@@ -1199,6 +1199,8 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
         None => (None, None, None),
     };
     progress::step(Step::Save);
+    let unreachable =
+        own_reputation.as_ref().and_then(|read| read.as_ref().ok()).map(|read| read.unreachable.clone()).unwrap_or_default();
     keep_reputation(paths, own_reputation, their_reputation, version.as_deref().unwrap_or_default());
     // With an archive but without a reading an empty file is still written (a file that holds offers stays): it says
     // the build was made, so the next start does not build the catalog again for it.
@@ -1224,6 +1226,7 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
         Some(game) => {
             let mut full = from_game(game, version.as_deref().unwrap_or_default(), their_catalog.as_ref());
             keep_base_rewards(&mut full, game, &reputation::load(paths).terms);
+            mark_ranks_gone(&mut full, game, &unreachable);
             if let Some(theirs) = &their_catalog {
                 let check = cross_check(&full, theirs);
                 if check.differences() > 0 {
@@ -1490,6 +1493,7 @@ pub fn from_game(game: &Catalog, game_version: &str, theirs: Option<&CatalogCach
             recipe_tag: blueprint.class_name.clone(),
             recipe_subtype,
             recipe_kind,
+            rank_gone: None,
         });
     }
     for (entry, pools) in entries.iter_mut().zip(&pools) {
@@ -1957,6 +1961,27 @@ pub(crate) fn similarity(a: &[u8], b: &[u8]) -> f64 {
     if total == 0 { 1.0 } else { 2.0 * matched(a, b) as f64 / total as f64 }
 }
 
+/// Notes at each blueprint of `list` that nobody can get it, where every source of it in `game` is a contract of
+/// `unreachable` (debug name → rank, [`crate::contract_reputation::Contracts::unreachable`]). One other contract or a
+/// scenario keeps it in reach.
+pub fn mark_ranks_gone(list: &mut CatalogCache, game: &Catalog, unreachable: &HashMap<String, String>) {
+    // Per list key: the rank, or `None` once an open source is seen. Two records of one name are one entry.
+    let mut found: HashMap<String, Option<&String>> = HashMap::new();
+    for blueprint in &game.blueprints {
+        let key = name_key(blueprint.name.shown().trim());
+        for source in &blueprint.sources {
+            let rank = unreachable.get(&source.id).filter(|_| source.kind == SourceKind::Contract);
+            let slot = found.entry(key.clone()).or_insert(rank);
+            if rank.is_none() {
+                *slot = None;
+            }
+        }
+    }
+    for blueprint in &mut list.blueprints {
+        blueprint.rank_gone = found.get(&blueprint.key).copied().flatten().filter(|_| !blueprint.start).cloned();
+    }
+}
+
 /// Gives every way of `list` without a reward the last known base value of its contract (`belohnung_ca` in `terms`,
 /// the terms of the reputation table, by the title key of the contract): the lowest of the contracts of that title
 /// and faction, and none where one of them has no such value or a fixed payout.
@@ -2286,6 +2311,27 @@ mod tests {
             pool: "BP_MISSIONREWARD_x".to_string(),
             uncertain: Vec::new(),
         }
+    }
+
+    /// The case of the PTU data: a title with open and unreachable variants, and a blueprint only the latter give.
+    #[test]
+    fn a_blueprint_only_unreachable_contracts_give_says_so_in_the_catalog() {
+        let from = |id: &str| contract(id, "Guild", Some(500), None);
+        let game = Catalog {
+            blueprints: vec![
+                blueprint("Scope", vec![from("super"), from("super_too")], &["P"]),
+                blueprint("Rifle", vec![from("super"), from("easy")], &["P"]),
+                blueprint("Nothing", Vec::new(), &["P"]),
+            ],
+            ..Catalog::default()
+        };
+        let rank = || "Head Contractor".to_string();
+        let unreachable = HashMap::from([("super".to_string(), rank()), ("super_too".to_string(), rank())]);
+        let mut list = from_game(&game, "1-live.1", None);
+        mark_ranks_gone(&mut list, &game, &unreachable);
+        let read = catalog_cache::parse(&catalog_cache::to_value(&list));
+        let gone: Vec<_> = read.blueprints.iter().map(|b| (b.key.as_str(), b.rank_gone.as_deref())).collect();
+        assert_eq!(gone, [("nothing", None), ("rifle", None), ("scope", Some("Head Contractor"))], "kept through the file");
     }
 
     fn blueprint(name: &str, sources: Vec<Source>, pools: &[&str]) -> crate::Blueprint {
@@ -3753,6 +3799,7 @@ mod tests {
         assert!(reputation::save(&paths, &old));
         for build in ["1-live.2", "1-live.3"] {
             let own = crate::contract_reputation::Contracts {
+                unreachable: Default::default(),
                 parties: Map::new(),
                 terms: table(r#"{"computed_title": {}, "fixed_title": {"belohnung": 9000}, "new_title": {}}"#),
                 regions: Map::new(),

@@ -896,16 +896,25 @@ fn the_pause_holds_only_for_the_version_that_failed() {
 }
 
 #[test]
-fn the_count_starts_again_after_an_hour_without_a_failure() {
+fn the_longest_pause_stays_until_a_download_works_or_another_version_comes() {
     let (_dir, paths) = paths_in("update-pause-verfall");
     let now = 1_800_000_000.0;
     for n in 0..4 {
         remember_download_failure(&paths, "v5.0.1", now + f64::from(n), true);
     }
     assert_eq!(download_pause_left(&paths, "v5.0.1", now + 3.0), Some(PAUSE_MAX));
-    // The last failure is longer ago than the longest pause: the next one is a first one again.
-    let later = now + 3.0 + PAUSE_MAX + 1.0;
-    assert_eq!(remember_download_failure(&paths, "v5.0.1", later, true), Some(PAUSE_FIRST));
+    // The retry after the longest pause fails again: the pause stays at its longest, it does not start over.
+    let mut at = now + 3.0;
+    for _ in 0..3 {
+        at += PAUSE_MAX + 1.0;
+        assert_eq!(remember_download_failure(&paths, "v5.0.1", at, true), Some(PAUSE_MAX));
+    }
+    // A clock set back below the last failure counts from one again.
+    assert_eq!(remember_download_failure(&paths, "v5.0.1", now - 86_400.0, true), Some(PAUSE_FIRST));
+    // Another version starts from one, as does a download after a worked one.
+    assert_eq!(remember_download_failure(&paths, "v5.0.2", at, true), Some(PAUSE_FIRST));
+    clear_download_failures(&paths);
+    assert_eq!(remember_download_failure(&paths, "v5.0.1", at, true), Some(PAUSE_FIRST));
 }
 
 #[test]

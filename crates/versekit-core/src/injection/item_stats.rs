@@ -473,7 +473,8 @@ pub fn block(rows: &[String], w: &StatWords) -> String {
     if rows.is_empty() {
         return String::new();
     }
-    let mut parts = vec![String::new(), super::texts::rule(), String::new(), format!("<EM4>{}</EM4>", w.heading)];
+    // The heading is plain text: the item window of the game shows emphasis tags raw.
+    let mut parts = vec![String::new(), super::texts::rule(), String::new(), w.heading.to_string()];
     parts.extend(rows.iter().cloned());
     format!("\\n{}", parts.join("\\n"))
 }

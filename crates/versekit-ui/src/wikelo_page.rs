@@ -504,7 +504,8 @@ fn rewards(ui: &mut Ui, scheme: &Scheme, offer: &Offer) {
     let line = |ui: &mut Ui, set: &RewardSet| {
         for reward in &set.items {
             let amount = if reward.amount > 1 { format!("{}× ", count(reward.amount)) } else { String::new() };
-            ui.label(format!("{amount}{}", name(&reward.thing.name)));
+            let shown = RichText::new(format!("{amount}{}", name(&reward.thing.name)));
+            crate::links::name_link_text(ui, &[crate::links::Kind::Ore, crate::links::Kind::Item], &reward.thing.name.en, shown, None);
         }
     };
     match offer.rewards.as_slice() {
@@ -522,8 +523,9 @@ fn rewards(ui: &mut Ui, scheme: &Scheme, offer: &Offer) {
         }
     }
     for blueprint in &offer.blueprints {
-        let shown = blueprint_name(blueprint);
-        ui.label(tf("s_wik_bauplan", &[("name", Arg::Text(shown))]));
+        let known = blueprint.name.as_ref().map_or_else(|| blueprint_name(blueprint), |text| text.en.clone());
+        let shown = tf("s_wik_bauplan", &[("name", Arg::Text(blueprint_name(blueprint)))]);
+        crate::links::name_link_text(ui, &[crate::links::Kind::Blueprint], &known, RichText::new(shown), None);
     }
 }
 
@@ -576,7 +578,7 @@ fn detail(ui: &mut Ui, scheme: &Scheme, offer: &Offer, stock: &Stock, wanted: i6
             let have = wikelo_stock::have(stock, demand, 1);
             ui.horizontal_wrapped(|row| {
                 have_icon(row, scheme, have);
-                row.label(demand_text(demand));
+                crate::links::name_link_text(row, &[crate::links::Kind::Ore, crate::links::Kind::Item], &demand.thing.name.en, RichText::new(demand_text(demand)), None);
                 row.label(sub(scheme, format!("({})", have_words(have, demand.amount.is_none()))));
                 let meaning = tf("s_wik_wo_finde_ich", &[("name", Arg::Text(name(&demand.thing.name).to_string()))]);
                 if widgets::icon_button(row, scheme, "map-pin", &meaning).clicked() {
@@ -744,7 +746,9 @@ fn news_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
             for key in &news.new {
                 let title = title_of(key, state).unwrap_or_else(|| key.clone());
                 ui.horizontal_wrapped(|row| {
-                    row.label(&title);
+                    if offer_link(row, RichText::new(&title), &title) {
+                        open = Some(key.clone());
+                    }
                     if widgets::icon_button(row, scheme, "search", &tf("s_wik_ansehen", &[("name", Arg::Text(title.clone()))])).clicked() {
                         open = Some(key.clone());
                     }
@@ -758,7 +762,9 @@ fn news_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
             for (key, changes) in &news.changed {
                 let title = title_of(key, state).unwrap_or_else(|| key.clone());
                 ui.horizontal_wrapped(|row| {
-                    row.label(RichText::new(&title).strong());
+                    if offer_link(row, RichText::new(&title).strong(), &title) {
+                        open = Some(key.clone());
+                    }
                     if widgets::icon_button(row, scheme, "search", &tf("s_wik_ansehen", &[("name", Arg::Text(title.clone()))])).clicked() {
                         open = Some(key.clone());
                     }
@@ -783,6 +789,12 @@ fn news_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
     }
 }
 
+/// The title of an offer as a link to the offer; `true` when it was clicked.
+fn offer_link(ui: &mut Ui, text: RichText, title: &str) -> bool {
+    let hover = tf("s_wik_ansehen", &[("name", Arg::from(title))]);
+    ui.add(egui::Link::new(text)).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(hover).clicked()
+}
+
 // ------------------------------------------------------------------ the tab of the need
 
 fn need_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
@@ -798,7 +810,9 @@ fn need_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
             let Some(offer) = state.offers.iter().find(|offer| &offer.key == key) else { continue };
             let title = name(&offer.title).to_string();
             let named = |key: &str| tf(key, &[("name", Arg::Text(title.clone()))]);
-            ui.add(egui::Label::new(RichText::new(&title).strong()).wrap());
+            if offer_link(ui, RichText::new(&title).strong(), &title) {
+                open = Some(key.clone());
+            }
             ui.horizontal(|row| {
                 if widgets::icon_button(row, scheme, "minus", &named("s_wik_weniger")).clicked() {
                     set = Some((key.clone(), times - 1));
@@ -822,7 +836,8 @@ fn need_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
     titled_card(ui, scheme, &t("s_wik_bedarf_summe"), |ui| {
         for total in &totals {
             let asked = amount_with_unit(total.required, total.scu);
-            ui.add(egui::Label::new(format!("{asked} {}", name(&total.thing.name))).wrap());
+            let shown = RichText::new(format!("{asked} {}", name(&total.thing.name)));
+            crate::links::name_link_text(ui, &[crate::links::Kind::Ore, crate::links::Kind::Item], &total.thing.name.en, shown, None);
             ui.horizontal(|row| {
                 have_icon(row, scheme, total.have);
                 let meaning = tf("s_wik_wo_finde_ich", &[("name", Arg::Text(name(&total.thing.name).to_string()))]);

@@ -58,11 +58,11 @@ fn the_flight_log_is_among_the_pages_that_can_be_pinned() {
 fn from_the_factory_all_tiles_show_but_the_play_time_while_the_head_bar_hides_it() {
     let (p, root) = paths("factory", "");
     let visible = visible_tiles(&p);
-    assert_eq!(visible.len(), 16);
+    assert_eq!(visible.len(), 17);
     assert!(!visible.iter().any(|id| id == "spielzeit"));
     assert_eq!(hidden_tiles(&p), ids(&["spielzeit"]));
     p.set_setting(PLAYTIME_HEAD_SETTING, Value::Bool(true));
-    assert_eq!(visible_tiles(&p).len(), 17, "with the play time in the head bar it shows too");
+    assert_eq!(visible_tiles(&p).len(), 18, "with the play time in the head bar it shows too");
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -84,10 +84,10 @@ fn the_order_drops_unknown_ids_and_adds_new_ones_at_the_end() {
     let (p, root) = paths("order", r#"{"uebersicht_reihenfolge": ["lager", "weg", "spiel"]}"#);
     let order = tile_order(&p);
     assert_eq!(&order[..3], &ids(&["lager", "spiel", "standort"])[..]);
-    assert_eq!(order.len(), 17);
+    assert_eq!(order.len(), 18);
     let swapped = swap(&p, "lager", "sicherung");
     assert_eq!(swapped[0], "sicherung");
-    assert_eq!(swapped[14], "lager");
+    assert_eq!(swapped[15], "lager");
     assert_eq!(list(&p.settings(), ORDER_SETTING), Some(swapped), "the whole order is written");
     let _ = std::fs::remove_dir_all(root);
 }

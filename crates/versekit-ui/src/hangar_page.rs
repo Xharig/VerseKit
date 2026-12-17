@@ -973,7 +973,10 @@ fn slots_part(state: &HangarState, entry: &Map) -> (String, bool, bool) {
     }
     let source = if said.is_some() { "s_hg_konzept_bt" } else { "s_hg_konzept" };
     match found {
-        SlotInfo { count: Some(n), .. } => (tf("s_hg_plaetze", &[("n", Arg::from(n.max(0) as usize))]), false, true),
+        SlotInfo { count: Some(n), fallback, .. } => {
+            let key = if fallback { "s_hg_plaetze_rueckfall" } else { "s_hg_plaetze" };
+            (tf(key, &[("n", Arg::from(n.max(0) as usize))]), false, true)
+        }
         SlotInfo { concept: true, .. } => (t(source), true, false),
         _ => (t("s_hg_ohne_daten"), false, false),
     }
@@ -984,6 +987,8 @@ fn slots_part(state: &HangarState, entry: &Map) -> (String, bool, bool) {
 struct SlotInfo {
     count: Option<i64>,
     concept: bool,
+    /// The count comes from erkul: the game data lack the ship.
+    fallback: bool,
 }
 
 /// Name, maker and both codes: what the slot lookup goes by.
@@ -998,7 +1003,11 @@ fn slot_info(state: &HangarState, entry: &Map) -> SlotInfo {
         short: hangar::field_text(entry, "kurz"),
         maker_short: hangar::field_text(entry, "hkurz"),
     };
-    SlotInfo { count: state.erkul.slot_count(id), concept: state.uex.is_concept(id.name) }
+    SlotInfo {
+        count: state.erkul.slot_count(id),
+        concept: state.uex.is_concept(id.name),
+        fallback: state.erkul.from_fallback(id),
+    }
 }
 
 /// A number of the stored files: a whole or a decimal one.
@@ -1042,6 +1051,30 @@ fn ship_values(state: &HangarState, entry: &Map) -> Vec<(String, String)> {
         // The mining pods hold ore, no cargo: their own line (MOLE 32 SCU cargo, 96 SCU ore).
         if let Some(scu) = number(field("erz")).filter(|v| *v > 0.0) {
             lines.push((t("s_hg_werte_erz"), formats::amount(lang, scu, "SCU")));
+        }
+        // The claim after the ship is lost: the wait, the shortest wait and the fee to expedite.
+        if let Some(minutes) = number(field("claim_warten")).filter(|v| *v > 0.0) {
+            lines.push((t("s_hg_werte_claim_warten"), formats::duration(minutes * 60.0)));
+        }
+        if let Some(minutes) = number(field("claim_pflicht")).filter(|v| *v > 0.0) {
+            lines.push((t("s_hg_werte_claim_pflicht"), formats::duration(minutes * 60.0)));
+        }
+        if let Some(fee) = number(field("claim_gebuehr")).filter(|v| *v > 0.0) {
+            lines.push((t("s_hg_werte_claim_gebuehr"), crate::shopping_page::auec(fee)));
+        }
+    }
+    // The name the RSI store shows, where it is not the name the ship is listed under here.
+    if let Some(ship) = stored {
+        let game_name = ship.iter().find(|(k, _)| k == "name").and_then(|(_, v)| v.as_str()).unwrap_or_default();
+        let own = [
+            ships::slim_name(hangar::field_text(entry, "name")),
+            ships::slim_name(game_name),
+            ships::slim_name(&ships::maker_once(game_name)),
+        ];
+        let others: Vec<&str> =
+            ErkulShips::shop_names(ship).into_iter().filter(|name| !own.contains(&ships::slim_name(name))).collect();
+        if !others.is_empty() {
+            lines.push((t("s_hg_werte_shopname"), others.join(", ")));
         }
     }
     // The UEX list writes the maker into the name; the price rows are joined by that name.
@@ -1740,6 +1773,29 @@ impl HangarState {
         }
     }
 
+    /// The names [`HangarState::open_ship`] opens: the ships of the own hangar.
+    pub fn link_names(&self) -> Vec<String> {
+        hangar::ships(&self.held.data).iter().map(|ship| hangar::field_text(ship, "name").to_string()).collect()
+    }
+
+    /// Changes whenever [`HangarState::link_names`] may have changed.
+    pub fn link_mark(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for ship in hangar::ships(&self.held.data) {
+            hangar::field_text(ship, "name").hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Brings a ship of the own hangar up: the ships, searched for its name, its box of loadout and cart open.
+    pub fn open_ship(&mut self, name: &str) {
+        self.tab = Tab::Ships;
+        self.hand_name.clear();
+        self.search = name.to_string();
+        self.equipment.unfold = Some(name.to_string());
+    }
+
     /// Makes the page scroll to the section "Planned" the next time it is drawn.
     pub fn show_planned(&mut self) {
         self.tab = Tab::Ships;
@@ -2430,7 +2486,10 @@ fn ship_list_of(
     }
     let source = match state.erkul.game_version() {
         "" => t("s_hg_keine_daten"),
-        version => tf("s_hg_quelle", &[("version", Arg::from(version))]),
+        version => {
+            let key = if state.erkul.has_game_data() { "s_hg_quelle_spiel" } else { "s_hg_quelle" };
+            tf(key, &[("version", Arg::from(version))])
+        }
     };
     small(ui, &source, scheme.sub);
     // The in-game names belong to the hangar page, not to the mining ships of another page.
@@ -5401,10 +5460,10 @@ mod tests {
         let game = dir.join(versekit_core::erkul_slots::GAME_SHIPS_FILE);
         let ships = format!(
             r#"{{"format": {}, "werte_stand": 1, "spielversion": "4.10", "schiffe": {{"aegsgladius": {{"name": "Aegis Gladius",
-            "id": "AEGS_Gladius", "plaetze": [], "slots": [], "werte": {{"scm": 226.0, "masse": [21.0, 17.5, 5.5],
-            "fracht": 0.0}}}}, "argomole": {{"name": "Argo MOLE", "id": "ARGO_MOLE", "plaetze": [], "slots": [],
+            "id": "AEGS_Gladius", "shop": ["Gladius", "Aegis Gladius"], "plaetze": [], "slots": [], "werte": {{"scm": 226.0, "masse": [21.0, 17.5, 5.5],
+            "fracht": 0.0, "claim_warten": 90.0, "claim_pflicht": 30.0, "claim_gebuehr": 18000.0}}}}, "argomole": {{"name": "Argo MOLE", "id": "ARGO_MOLE", "plaetze": [], "slots": [],
             "werte": {{"fracht": 32.0, "erz": 96.0}}}}, "aegsretaliator": {{"name": "Aegis Retaliator", "id": "AEGS_Retaliator",
-            "plaetze": [], "slots": [], "werte": {{"fracht": 0.0, "fracht_module": 74.0}}}}}},
+            "shop": ["Retaliator Bomber"], "plaetze": [], "slots": [], "werte": {{"fracht": 0.0, "fracht_module": 74.0}}}}}},
             "hersteller": {{"aegisdynamics": "aegs", "argoastronautics": "argo"}}}}"#,
             ships::ERKUL_FILE_FORMAT
         );
@@ -5437,6 +5496,70 @@ mod tests {
             ..HangarState::default()
         };
         (state, dir)
+    }
+
+    /// The game data hold the Gladius and lack the Carrack, which erkul knows: the card of the Carrack says where
+    /// its count comes from, the line over the ships names the game data. The pictures are kept for the eyes where
+    /// `VERSEKIT_PICTURES` names a folder.
+    #[test]
+    fn a_ship_the_game_data_lack_says_that_its_slots_come_from_erkul() {
+        use egui_kittest::TestRenderer as _;
+        let _language = crate::language_lock();
+        for (choice, word) in [(versekit_core::language::Choice::De, "de"), (versekit_core::language::Choice::En, "en")] {
+            versekit_core::language::set_thread_language(choice);
+            let (mut state, dir) = values_page(&format!("rueckfall-{word}"));
+            let file = |name: &str, text: String| {
+                std::fs::write(dir.join(name), text).expect("ships");
+                ErkulShips::load(&dir.join(name).to_string_lossy())
+            };
+            let format = ships::ERKUL_FILE_FORMAT;
+            let game = file(
+                "game.json",
+                format!(
+                    r#"{{"format": {format}, "spielversion": "4.10", "schiffe": {{"aegsgladius": {{"name": "Aegis Gladius",
+                    "id": "AEGS_Gladius", "plaetze": [{{"art": "Cooler", "groesse": 1, "anzahl": 2}}], "slots": []}}}}}}"#
+                ),
+            );
+            let erkul = file(
+                "erkul.json",
+                format!(
+                    r#"{{"format": {format}, "spielversion": "4.9", "hersteller": {{"anvilaerospace": "anvl", "aegisdynamics": "aegs"}},
+                    "schiffe": {{"anvlcarrack": {{"name": "Anvil Carrack",
+                    "plaetze": [{{"art": "Cooler", "groesse": 3, "anzahl": 4}}], "slots": []}},
+                    "aegsgladius": {{"name": "Aegis Gladius", "plaetze": [{{"art": "Cooler", "groesse": 1, "anzahl": 9}}],
+                    "slots": []}}}}}}"#
+                ),
+            );
+            state.erkul = ErkulShips::merged(game, erkul);
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            let size = egui::vec2(1000.0, 2000.0);
+            let mut atlas = crate::test_picture::Atlas::default();
+            let mut output = None;
+            for _ in 0..4 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                };
+                let mut drawn =
+                    ctx.run_ui(input, |ui| show_page(ui, versekit_core::theme::current(), &mut state));
+                atlas.handle_delta(&mut drawn.textures_delta);
+                output = Some(drawn);
+            }
+            let output = output.expect("frames");
+            let texts: Vec<String> = texts_with_clip(&output).into_iter().map(|(text, ..)| text).collect();
+            let has = |wanted: &str| texts.iter().any(|text| text.contains(wanted));
+            let marked = tf("s_hg_plaetze_rueckfall", &[("n", Arg::from(4_usize))]);
+            let plain = tf("s_hg_plaetze", &[("n", Arg::from(2_usize))]);
+            assert!(has(&marked), "{word}: {texts:?}");
+            assert!(has(&plain) && !has(&tf("s_hg_plaetze_rueckfall", &[("n", Arg::from(2_usize))])), "{word}: {texts:?}");
+            assert!(has(&tf("s_hg_quelle_spiel", &[("version", Arg::from("4.10"))])), "{word}: {texts:?}");
+            let ground = crate::color(versekit_core::theme::current().bg);
+            let image = crate::test_picture::picture(&ctx, &output, &atlas, size, 1.0, ground);
+            crate::test_picture::keep(&image, &format!("hangar-rueckfall-{word}.png"));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
     }
 
     /// The texts of a frame with the room they take and the room they may take (their clip rectangle).
@@ -5586,6 +5709,53 @@ mod tests {
                         findings.push(format!("{place}: die Carrack hat keine Werte, zeigt aber welche"));
                     }
                 }
+            }
+        }
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(findings.is_empty(), "{}", findings.join("\n"));
+    }
+
+    /// The hover shows the claim of a ship (wait, shortest wait, fee) and the name of the RSI store where it is not
+    /// the name of the entry; a ship without claim values or a store name shows neither.
+    #[test]
+    fn the_hover_shows_the_claim_and_the_store_name_only_where_the_data_have_them() {
+        let _language = crate::language_lock();
+        steady_scheme();
+        let (mut state, dir) = values_page("claim");
+        let mut findings = Vec::new();
+        for choice in [versekit_core::language::Choice::De, versekit_core::language::Choice::En] {
+            versekit_core::language::set_thread_language(choice);
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
+            let screen = egui::vec2(1100.0, 1400.0);
+            let has = |texts: &[(String, egui::Rect, egui::Rect)], wanted: &str| texts.iter().any(|(text, _, _)| text == wanted);
+            let gladius = hovered_on(&ctx, &mut state, screen, "Gladius");
+            let fee = crate::shopping_page::auec(18000.0);
+            for wanted in [
+                t("s_hg_werte_claim_warten"),
+                formats::duration(90.0 * 60.0),
+                t("s_hg_werte_claim_pflicht"),
+                formats::duration(30.0 * 60.0),
+                t("s_hg_werte_claim_gebuehr"),
+                fee,
+            ] {
+                if !has(&gladius, &wanted) {
+                    findings.push(format!("{choice:?}: Gladius „{wanted}“ fehlt"));
+                }
+            }
+            if has(&gladius, &t("s_hg_werte_shopname")) {
+                findings.push(format!("{choice:?}: der Gladius hat keinen Shop-Namen, zeigt aber einen"));
+            }
+            let retaliator = hovered_on(&ctx, &mut state, screen, "Retaliator");
+            for wanted in [t("s_hg_werte_shopname"), "Retaliator Bomber".to_string()] {
+                if !has(&retaliator, &wanted) {
+                    findings.push(format!("{choice:?}: Retaliator „{wanted}“ fehlt"));
+                }
+            }
+            if has(&retaliator, &t("s_hg_werte_claim_warten")) {
+                findings.push(format!("{choice:?}: der Retaliator hat keine Claim-Werte, zeigt aber welche"));
             }
         }
         versekit_core::language::set_thread_language(versekit_core::language::Choice::De);

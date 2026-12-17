@@ -26,9 +26,10 @@ use crate::paths::Paths;
 
 /// The tiles in their order from the factory: (id, text key of the title)
 /// (`overview.TILES`).
-pub const TILES: [(&str, &str); 17] = [
+pub const TILES: [(&str, &str); 18] = [
     ("spiel", "s_uv_spiel"),
     ("standort", "s_uv_standort"),
+    ("besucht", "s_uv_besucht"),
     ("bauplaene", "s_uv_bauplaene"),
     ("uebersetzung", "s_uv_uebersetzung"),
     ("spielzeit", "s_uv_spielzeit"),
@@ -48,9 +49,10 @@ pub const TILES: [(&str, &str); 17] = [
 ];
 
 /// The page each tile's "Öffnen" leads to, by the page names of 4.12.
-pub const TILE_TARGETS: [(&str, &str); 17] = [
+pub const TILE_TARGETS: [(&str, &str); 18] = [
     ("spiel", "ordner"),
     ("standort", "statistik_quantum"),
+    ("besucht", "statistik_flugbuch"),
     ("bauplaene", "fortschritt"),
     ("uebersetzung", "uebersetzung"),
     ("spielzeit", "statistik"),

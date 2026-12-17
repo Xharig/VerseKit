@@ -6,6 +6,64 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 
 Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.11.0 - 2026-12-17
+
+> 5.11.0 bereitet VerseKit auf Star Citizen 5.0 vor: neue Telemetrie-Felder, Ränge, die es
+> nicht mehr gibt, und eine Steuerungsseite, die geänderte Standardtasten zeigt. Notizen
+> liegen auf Wunsch über dem Spiel, LIVE und PTU schaltest du in der Titelleiste um, und die
+> Nutzungszählung läuft nur noch mit deiner Zustimmung.
+
+### Neu
+
+- **Notizen über dem Spiel:** Ziehe einen Zettel auf der Seite „Notizen“ links aus dem Fenster, dann liegt er an dieser Stelle in einem kleinen Fenster über dem Spiel, nicht im Overlay. Dasselbe geht mit dem Knopf „Über dem Spiel zeigen“. Was du dort schreibst, steht auch auf der Seite und umgekehrt. Im kleinen Fenster wählst du die Papierfarbe und machst den Zettel in Stufen durchsichtig, beides merkt sich jeder Zettel. „Als Abhakliste zeigen“ macht aus einem Zettel eine Liste mit Haken, auf der Seite und über dem Spiel; Enter legt den nächsten Punkt an, der Text bleibt daneben erhalten. Das X nimmt den Zettel wieder vom Spiel, gelöscht wird er nicht. Das Schloss des Overlays gilt auch hier: gesperrt gehen alle Klicks ins Spiel. Ein- und ausblenden geht mit einem frei wählbaren Tastenkürzel (Seite „Tastenkürzel“), der neuen Stream-Deck-Taste „Notizen über dem Spiel an/aus“ und dem Notiz-Knopf des Overlays (bei schmalem Overlay hinter „⋯“). Sind sie ausgeblendet, sagt das die Seite „Notizen“ und holt sie mit einem Knopf zurück.
+- **Übersicht, Kachel „In dieser Sitzung besucht“:** Zeigt die Orte, an denen du in der laufenden Spielsitzung warst, den neuesten zuerst. Wie die anderen Kacheln lässt sie sich verschieben und ausblenden.
+- **Statistik, Rechtsgebiete:** Die Übersicht zählt, welche Rechtsgebiete du betreten hast und wie oft, nach der Meldung im Game.log und in jeder Spielsprache gleich. Der Schalter „Rechtsgebiete zeigen“ blendet die Zahl aus. Alle Protokolle werden einmal neu ausgewertet.
+- **Mein Hangar, Claim-Zeiten und Gebühr:** Fährst du in der Hangar-Liste über einen Schiffsnamen, zeigt der Hinweis jetzt aus den Spieldaten die Claim-Wartezeit, die kürzeste Claim-Zeit und die Gebühr zum Beschleunigen. Steht ein Schiff im Pledge unter dem Namen des RSI-Shops, findet VerseKit es auch darüber, solange der Name nur zu einem Schiff passt.
+- **Titelleiste, Kanalwechsel LIVE und PTU:** In der Titelleiste stehen die Kanäle, die du installiert und schon gestartet hast. Ein Klick darauf stellt VerseKit um, danach lesen alle Seiten, das Overlay und die Steuerung die Daten dieses Kanals. Läuft das Spiel in einem anderen Kanal, fragt VerseKit im Fenster und im Overlay, ob es umschalten soll, und bietet danach „Zu LIVE“ an; ohne Klick schaltet nichts um. Der gewählte Kanal ist hervorgehoben. Solange ein Testkanal gelesen wird, gehen keine Daten ans Basetool oder an Orga-Server, und deine LIVE-Daten bleiben unberührt. Die Frage lässt sich unter Einstellungen › Overlay abschalten. Hat LIVE den Stand des Testkanals erreicht, bietet VerseKit an, dessen Daten in den Papierkorb zu legen.
+- **Overlay, Abschusszähler:** Läuft ein Kopfgeld-Dauerauftrag wie „A Call to Arms“, zeigt das Overlay darunter die Abschüsse dieser Spielsitzung und was sie gebracht haben. Ein Schalter blendet die Zeile aus. Die Finanzen buchen jeden Abschuss als Nebeneinkommen „Kopfgeld je Abschuss“; die Belohnung gleich nach dem Ende eines Auftrags wird nicht doppelt gebucht. Alle Protokolle werden einmal neu ausgewertet.
+- **Steuerung, Belegung merken und geänderte Standardtasten:** Mit „Diesen Stand merken“ hält VerseKit deine Belegung in seinem Datenordner fest, die Datei des Spiels bleibt unverändert. Nach einem Patch zeigt die Seite, was fehlt, anders ist oder neu belegt wurde, und holt es zurück. Hat das Spiel Standardtasten geändert, listet sie die Aktionen, die du nicht selbst belegt hast, und „Alte Taste behalten“ schreibt die alte Taste als eigene Belegung, vorher mit Sicherung. „Letzte Änderung zurücknehmen“ legt die Datei wieder so hin, wie sie vorher war. Mit „js1 und js2 tauschen“ hängst du alle Belegungen zweier Stick-Nummern um, Kurven und Totzonen bleiben beim Stick. Beim Start erinnert VerseKit einmal, wenn Belegungen fehlen oder Standardtasten sich geändert haben (abschaltbar, „Nach einem Patch erinnern“). Die Tastaturkarte markiert verlorene und verschobene Tasten.
+- **Stream Deck, Spieltasten unter Linux:** Die Spieltasten gehen unter Linux über `/dev/uinput` ins Spiel, wie von einer echten Tastatur, unter X11 und Wayland, auch in Wine und Proton. Unter X11 (auch XWayland) erkennt VerseKit, ob das Spiel vorn liegt. Darf dein Konto `/dev/uinput` nicht beschreiben, sagt das der Inspektor der Taste mit den nötigen Befehlen für die Regel und die Gruppe `input`.
+- **Namen führen zur Seite:** Namen von Rohstoffen, Bauplänen, Gegenständen mit Rezept, Shops, Handelsposten, Schiffen im Hangar, gespielten Aufträgen und Waren der Preisliste sind Links (Akzentfarbe, Hand-Zeiger, Hinweis, wohin es führt). Ein Klick öffnet den Eintrag über den Sprung des Hauptfensters, der Weg zurück steht oben. Auch Routenüberschriften, Leihschiffe, Einkaufsstopps, Wikelo-Angebote und die Namen der Lagervorschläge führen hin. Ein Sprung zu einem Schiff öffnet dessen Kasten samt Warenkorb darin, ein Sprung zu einem Bergbau-Ort öffnet seine Zeile.
+- **Telemetrie, Felder von Star Citizen 5.0:** VerseKit liest, was Star Citizen 5.0 an Telemetrie dazubringt: Betriebsmodus, Ort, Hoheitsgebiet, Waffenruhe-Zone, Verbrechensstatus, Spielername, Quantumreise, den verfolgten Auftrag sowie Leistungs- und Netzwerkwerte. Es sind Werte zum Auswählen, keine Voreinstellung enthält sie. Sie wurden noch an keinem laufenden Spiel gesehen; auf LIVE 4.10 bleibt alles wie bisher.
+- **Spielregeln, Rang nicht erreichbar:** Verlangt ein Auftrag einen Rang, den keine Rufskala mehr kennt, steht „Rang nicht erreichbar“ in den Spieltext-Hinweisen, in der Auftragssuche und im Bauplan-Detail. Ein Bauplan, den nur solche Aufträge geben, ist im Katalog so markiert. Beim Patch-Vergleich gelten Unterschiede, die nur von der Schreibweise kommen („_“ statt Leerzeichen, Groß- und Kleinschreibung), nicht als Änderung.
+- **Fragen, Waren verkaufen:** Die Seite „Fragen“ erklärt mit Bild, wie du die besten Orte für eine Ware samt Menge findest und wie du die Reihenfolge der Stationen auf der Handelsseite bekommst.
+
+### Verbessert
+
+- **Nutzungszählung nur nach deiner Zustimmung:** VerseKit zählt nichts und sendet nichts, bevor du es erlaubt hast. Beim ersten Start fragt ein kleines Fenster einmal, mit zwei gleich großen Knöpfen „Ja, zählen“ und „Nein“. Wer die Zählung bisher an hatte, wird nach diesem Update einmal gefragt; wer sie schon abgeschaltet hatte, wird nicht gefragt und bleibt aus. Die Antwort bleibt gespeichert, und unter Einstellungen › Allgemein › Datenschutz lässt sie sich jederzeit ändern.
+- **Notizen, Zettel aus dem Fenster ziehen:** Zieht man einen Zettel über den Fensterrand hinaus, bleibt die Vorschau nicht mehr am Rand hängen, sondern folgt der Maus in einem kleinen eigenen Fenster, mit dem Hinweis, dass Loslassen die Notiz über das Spiel legt. Das Fenster nimmt weder Klicks noch den Fokus.
+- **Finanzen, Kopfgeld im Kontoauszug:** Die Prämien eines Dauerauftrags wie „A Call to Arms“ stehen als eine Zeile je Tag (mit Summe und Zahl der Abschüsse) statt als eine Zeile je Zahlung. Die Uhrzeit der Zeile ist die der letzten Zahlung des Tages. Summen und Kontostand ändern sich nicht.
+- **Kanalwechsel LIVE und PTU ohne Hänger:** Ein Klick auf den Kanal in der Titelleiste schaltet sofort um, die Seiten werden im Hintergrund neu gelesen. Das Fenster bleibt bedienbar, die Fußleiste zeigt „Wechsle zu PTU …“, und die Kanalknöpfe warten so lange. Vorher stand das Fenster mehrere Sekunden, bei laufendem Spiel bis zu einer halben Minute.
+- **Hänger-Frage:** Antwortet VerseKit nicht, fragt ein eigenes VerseKit-Fenster mit den Knöpfen „Warten“ und „Beenden und neu starten“. Vorher stand eine Windows-Box mit „Yes/No“ unter deutschem Text.
+- **Routen, Feld „Geld“:** Das Feld startet mit deinem aktuellen Kontostand aus der Finanzen-Seite (aus der Telemetrie oder dem zuletzt eingetragenen Stand) statt mit festen 500.000. Ist keiner bekannt, bleibt es bei 500.000. Was du selbst eintippst, wird nicht überschrieben.
+- **Spieltexte, Ruf-Belohnung im Auftragstitel:** Der Schalter ist jetzt von Haus aus an. Wer die Angabe nicht möchte, schaltet sie unter „Spieltexte“ ab; wer den Schalter schon abgeschaltet hat, bei dem bleibt er aus.
+- **Sicherung, Kopplungscode des Hangar-Empfängers:** Er kommt nicht mehr mit in die Sicherungs-ZIP, wie schon der Beta-Code. Beim Zurückspielen wurde er schon bisher nicht übernommen. Auch eine Einstellungsdatei, die mit einer Bytemarke (BOM) beginnt, verliert in der Sicherung Beta-Code und Kopplungscode.
+- **Update, Herkunftsnachweis:** Hält der Nachweis von GitHub der Prüfung nicht stand, oder fehlt er bei einer Version ab 5.3.0, spielt VerseKit das Update nicht ein, löscht die Datei und sagt es dir. Bisher stand das nur im Protokoll. Ist GitHub gerade nicht erreichbar, versucht VerseKit es später erneut, statt ungeprüft einzuspielen.
+- **Was ist neu, eine Karte je Änderung:** Jeder Punkt einer Version ist eine Karte mit einem Streifen in der Farbe seiner Art: Name und erster Satz sind sichtbar, der Rest klappt per Klick (oder Enter) auf. Nur die neueste Version ist offen, eine geschlossene zeigt Datum und den ersten Satz ihres Vorspanns. Die Änderungsseite der Webseite hat dieselben Karten, Filterknöpfe und auf dem Handy die volle Breite. Der Abschnitt von 5.10.0 ist auf einen Satz je Punkt gekürzt.
+- **Schiffsplätze aus den Spieldaten:** „Passt in dein Schiff“ auf der Herstellungsseite liest die Plätze zuerst aus den Spieldaten. Erkul gilt nur noch für Schiffe, die den Spieldaten fehlen, und ein solches Schiff ist beim Satz, unter dem Schiffsfilter und bei der Platzzahl im Hangar als „von erkul.games“ gekennzeichnet.
+- **Baupläne, Bergbau-Gadgets:** Bergbau-Gadgets haben eine eigene Art „Bergbau-Gadget“ und stehen in der Liste bei den Schiffswerkzeugen.
+- **Update, Sicherung davor mit Balken:** Die Fußleiste zeigt nach dem Download „Sicherung vor dem Update: x von y Dateien“ mit Balken, danach das Einspielen. Von Hand sichern und zurückspielen hatte den Balken schon.
+- **Stream Deck, eigene Wahl für „Tasten anzeigen“:** Hast du bei einer Taste im Stream-Deck-Programm selbst gewählt, ob die Spieltaste unter dem Namen stehen soll, bleibt das so. Nur Tasten ohne eigene Wahl folgen dem Schalter in VerseKit. „Wie alle Tasten“ nimmt die eigene Wahl zurück.
+- **Fragen als Fenster in der Mitte:** Fragen vor dem Löschen oder Überschreiben stehen nicht mehr unten auf der Seite, wo man sie übersehen konnte, sondern als Fenster in der Mitte; Esc oder ein Klick daneben bricht ab. Das gilt für Achsen, Sticks, fremde Baupläne, das Leeren und Verschieben des Lagers, das Verwerfen von Grafikänderungen, das Vergessen von Wracks, das Kopieren der Einstellungen zwischen Kanälen und das Beenden einer Freigabe.
+- **Anti-AFK, Hinweis:** Der Hinweis sagt jetzt, dass CIG keine Drittprogramme genehmigt und vor automatisiertem Spiel warnt (Risiko für das Konto). Vorher stand dort, CIG habe sich nicht geäußert.
+
+### Behoben
+
+- **Sicherung, Datenordner ist ein Laufwerk:** Lag der Datenordner direkt auf einem Laufwerk (zum Beispiel `D:\`), brach jede Sicherung mit „Zugriff verweigert“ ab. Die Sicherung nimmt jetzt nur die Ordner und Dateien von VerseKit mit, nichts Fremdes daneben, und ein Ordner, der sich nicht lesen lässt, wird ausgelassen statt sie abzubrechen. Gemeldet von TheRealDante.
+- **Lager-Scan, Namen mit Anführungszeichen:** Liest die Texterkennung das schließende Anführungszeichen eines Namens als „n“ (zum Beispiel `Pyro RYT "Black Cherryn`), setzt VerseKit es zurück, aber nur, wenn der Katalog den Namen danach genau trifft. Beide Karten gelten dann als sicher, und der kürzere Name ohne Zusatz („Mirage“) fällt weg. Offene Fragen in `lagerscans.json` merken sich außerdem die Zeilen und die Sicherheit jeder Lesung; ältere Dateien lassen sich weiter lesen.
+- **Flugbuch, Raststationen im Keeger-Gürtel:** Orte wie `rs_asmbl_keeger_01` erscheinen nicht mehr mit dem rohen Schlüssel, sondern als „Raststation im Gürtel Keeger 1“. Das gilt für Ankunft, gewähltes Ziel und die Quantensprünge der Statistik. Ein Ort, dessen Schlüssel kein Muster kennt, steht jetzt in Worten da (ohne Unterstriche), nie als Schlüssel.
+- **Beschreibungen von Gegenständen ohne Markierungen:** Im Spielfenster „Vehikel-Ausrüstungsmanager“ stand vor den Blöcken „VERSEKIT: BAUPLAN & HERSTELLUNG“ und „WERTE AB WERK“ die Markierung `<EM4>` roh im Text, ebenso beim Haken „[x]“ bei einem vorhandenen Bauplan. Die Überschriften stehen jetzt als reiner Text; bereits eingespielte Blöcke mit Markierung werden beim nächsten Einspielen ersetzt. Die Titel der Aufträge bleiben unverändert.
+- **Bauplanliste nach dem Kanalwechsel:** Die Liste baut ihren Katalog aus den Spieldaten des Kanals, zu dem du gewechselt hast. Bisher blieb sie bei den Spieldaten des Kanals davor, bis VerseKit neu gestartet wurde.
+- **Flugbuch, Absturz nach dem Kanalwechsel:** Das Flugbuch stürzte ab, wenn der sichtbare Ausschnitt der Liste nach einem Wechsel zwischen LIVE und PTU leer war. Jetzt zeigt es dann einfach keine Zeile.
+- **Update, Pause nach fehlgeschlagenen Downloads:** Die Pause verdoppelt sich bis auf eine Stunde und bleibt dort, bis ein Download gelingt oder eine neue Version kommt. Vorher sprang sie nach einer Stunde zurück auf zehn Minuten.
+- **Schiffsmarkt, Argo MPUV Tractor:** Der Frachtraum kommt aus den Spieldaten, auch wenn das Spiel das Schiff nur „Argo MPUV“ nennt, und die MPUV-Varianten werden nicht vermischt.
+- **Bauplan-Katalog, zweites Konto mit gleichem Handle:** Dein Testkanal-Konto (eigene Kennung) trug zusätzlich „LIVE“, weil ältere LIVE-Protokolle nur das Handle nennen, und erschien deshalb als zweites „Xharig“ statt „Xharig (PTU)“. Der Kanal wird nur noch gemerkt, wenn das Protokoll die Kennung nennt. Bereits falsch gemerkte Kanäle werden beim ersten Start einmal neu bestimmt.
+- **Finanzen, Hinweistext:** Er nannte Warenkäufe am Terminal noch als nicht erfasst, obwohl sie gebucht werden.
+- **Datenschutzhinweise, Bildschirm unter Linux:** Dort stand, VerseKit lese unter Linux den Bildschirm nicht. Unter X11 (auch XWayland) lesen ihn der Signatur-Scanner und das Spielbild für das Signatur-Fenster, sobald du sie benutzt. Text und Webseite sagen das jetzt.
+- **Shader-Cache, Frage und Fortschritt:** Nach „Nur alte Shader löschen“ waren die beiden Wege grau und die Karte zeigte nichts, weil die Frage unter den Knöpfen der letzten Karte außer Sicht stand. Die Frage ist jetzt ein Fenster in der Mitte, lange Listen scrollen, die Knöpfe bleiben im Bild. Beim Suchen und Leeren sagt die Karte das oben und zeigt „x von y Dateien“ mit Balken; danach bleibt stehen, was frei wurde.
+- **Flugbuch und Statistik, erzeugte Orte:** Quantenziele wie `hurdyn_cluster_001_sand_red_{GUID}.socpak` aus dem Log von 4.10.3 standen roh da. Ein Firmen-Cluster heißt jetzt „Cluster Hurston Dynamics 1 (Sand)“, jeder andere solche Schlüssel steht in Worten, ohne Kennung und Dateiendung.
+- **Geänderte Spielwerte, Rufstufen im Selbsttest:** Ein aus dem Archiv gelesener Stand ließ die Rufstufen aus, darum meldete der Selbsttest im PTU sie fälschlich als verschwunden. Rund um einen Kanalwechsel konnte außerdem ein Stand aus den LIVE-Zwischenspeichern als PTU-Stand gelten.
+
 ## v5.10.0 - 2026-12-10
 
 > 5.10.0 bringt die neue Seite „Wikelo“ mit allen Angeboten des Banu-Händlers
@@ -16,337 +74,76 @@ Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 
 ### Neu
 
-- **Nutzungsmeldung, Alter bis 60 Tage:** Die tägliche Meldung ohne Kennung nennt
-  das Alter der Installation jetzt bis 60 statt bis 31 Tage (nie das Datum). Damit
-  lässt sich zählen, wer im zweiten Monat noch dabei ist.
-
-- **Tastaturkarte:** Die Seite „Steuerung“ hat jetzt zwei Reiter. Der neue
-  Reiter „Tastaturkarte“ zeigt eine Tastatur mit Ziffernblock und Maus in
-  deinem Tastaturlayout. Grün umrandet sind die Tasten, die etwas tun, wahlweise
-  beim Fliegen, zu Fuß, im Bergbau oder im Fahrzeug, ohne Zusatztaste oder mit
-  Umschalt, Strg oder Alt. Ein Klick auf eine Taste zeigt die Aktion mit ihrem
-  Namen aus dem Spiel und für viele einen erklärenden Satz für Einsteiger. Von
-  dort geht es in den Editor, und die Karte sagt, wie die Aktion auf eine
-  Stream-Deck-Taste kommt. Sie liest die Standardbelegung des Spiels und deine
-  eigene Belegung und ändert nichts. Anheftbar.
-- **Baupläne je Account:** Wer mit mehreren Accounts spielt, hat jetzt für
-  jeden eine eigene Bauplan-Liste, auch rückwirkend aus den aufgehobenen Logs.
-  Oben im Bauplan-Katalog schaltet „Account:“ zwischen ihnen um; wer nur einen
-  Account hat, sieht den Umschalter nicht. Overlay und Zähler folgen dem
-  Account, der gerade spielt. Der Basetool-Abgleich und die Schwund-Warnung
-  bleiben beim eigenen Account, die Baupläne der anderen gehen nie ans
-  Basetool.
-- **Neue Seite „Wikelo“ (Beschaffung):** Alle Angebote des Banu-Händlers Wikelo
-  aus den Spieldaten, mit Art (Schiff, Rüstung, Waffe, Tausch, Gegenstand,
-  Bauplan), Belohnung, Abgabe in Stück oder SCU, Ruf, Rang und „einmalig“ oder
-  „wiederholbar“. Eine Suche nach Name, Belohnung und Abgabe, Filter nach Art
-  und „machbar mit Lager“ oder „fehlt wenig“. Zu jeder Abgabezeile steht, ob dein
-  Lager (Handelslager, Rohstoffe, Lagerscans) reicht („3 im Lager“, „fehlt:
-  1“); was dort nicht erfasst ist, heißt ehrlich „nicht im Lager erfasst“, nicht
-  null. Der Reiter „Neu im Patch“ vergleicht die letzten zwei Stände (neue,
-  geänderte, weggefallene Angebote), „Mein Bedarf“ summiert die Abgaben der
-  gewählten Angebote gegen dein Lager. Ein Knopf neben jeder Abgabe führt zu
-  Bergbau oder Shops. Baupläne als Belohnung tragen den Namen des Gegenstands,
-  den sie bauen. Die Seite lässt sich anheften. Die Idee kommt von Morkhan,
-  danke dafür. Fehlen die Angebote, steht auf der leeren Seite der Knopf
-  „Katalog jetzt neu aufbauen“ (das dauert einige Minuten).
-- **Stern-Hinweis:** Nach zwei Wochen oder 10 Spielstunden fragt VerseKit ein
-  einziges Mal nach einem Stern auf GitHub; abschaltbar unter „Datenschutz“,
-  gesendet wird nichts. In der Seitenleiste führt ein Knopf „GitHub“ zur Seite.
-- **Handel, nur Raumstationen:** Auf den Seiten „Routen“ und „Verkaufen“ (samt
-  Verkaufsroute) beschränkt der Schalter „Nur Raumstationen“ Kauf und Verkauf
-  auf Terminals auf Raumstationen, ohne Städte, Außenposten und Bodenbasen, etwa
-  für eine beladene Hull C. Auf Wunsch aus der Community.
-- **Herstellung, Größensuche:** Die Suche versteht „S3“, „Size 3“ und
-  „Größe 3“, auch mit weiterem Text („S3 Laser“). Danke an Pinhead92 für den
-  Wunsch.
-- **Bergbau, Sprung zwischen Erz und Ort:** Unter einem Erz sind die Fundorte
-  und unter einem Ort die Erze anklickbar; ein Klick zeigt den Ort oder das Erz,
-  wie die Wahl im Menü. Danke an Zwearsch für den Wunsch.
-- **Touch Portal (nur Windows):** Neues Plugin für Tablet und Handy als Tastenfeld,
-  mit allen Spielaktionen der Stream-Deck-Tasten, Live-Werten (Schiff, Auftrag,
-  Telemetrie wie Schilde, Treibstoff, Quantum und Energie), Türen- und
-  Energiesymbolen auf den Tasten, einer Suche im eigenen Lager und einem
-  Symbolpaket. Braucht Touch Portal Pro; die Datei `VerseKit.tpp` liegt beim
-  Release und im Programmordner. Danke an Pinhead92 [KRT] für den Wunsch.
-  Eingerichtet wird es im neuen Reiter „Touch Portal“ unter „Tasten & Stream
-  Deck“: Schalter, Zustand und ein Knopf, der Plugin, Symbolpaket und vier
-  fertige Seiten (Schiff, Energie, Türen & Licht, VerseKit) in Touch Portal ablegt. Danach
-  nur noch Touch Portal neu starten. Die Seite „VerseKit“ ist
-  die Startseite: von ihr geht es zu allen Seiten und zurück zu „(main)“, jede
-  andere Seite hat eine Taste zu ihr. Auch VerseKit selbst lässt sich bedienen
-  wie mit dem Stream Deck: Overlay, Hauptfenster, Scans, Handle-Suche, Spielbild,
-  Mining-Scanner, Anti-AFK, eine Seite öffnen und mehr, mit Zuständen dazu. Beim
-  Einrichten kommt eine Taste „VerseKit“ in ein freies Feld deiner Seite „(main)“, die zur
-  Startseite führt. Die Tasten der fertigen Seiten zeigen den Zustand über „On Event“:
-  Türen, Türschlösser, Licht und die Energie von Waffen, Schilden und Triebwerken
-  wechseln Titel und Farbe (offen/zu, an/aus). Dafür
-  meldet das Plugin neue Zustände in der Gruppe „Switches“ (zum Beispiel
-  `flag.doors` = open/closed), die nicht von der Sprache abhängen, und dazu je
-  ein Ereignis („Wenn VerseKit Türen offen/zu ist“) für den Reiter „On Event“. Türen und
-  Schlösser sind ein Wert für alle Türen; die Telemetrie kennt keine einzelne.
-- **Bergbau, Signatur-Tabelle:** Neuer Reiter mit dem Signaturwert je Rohstoff für 1
-  bis 4 Brocken, nach Gruppen (Erze, Asteroidentypen, Fahrzeug, von Hand,
-  Bergung) und je Spalte sortierbar. Den im Spiel gesehenen Wert eintippen zeigt
-  Rohstoff und Brockenzahl. Auf Wunsch aus der Community.
-- **Telemetrie, Körperfigur:** Neu gezeichnet wie im Spiel, mit kürzeren Armen.
-  Ein verletztes Teil ist ganz eingefärbt (Stufe 1 rot, 2 orange, 3 gelb), mit
-  der Zahl der Behandlungsstufe daneben; eine schwere Verletzung (Stufe 1) trägt
-  ein X.
-- **Herstellung, Verlauf:** Jedes „Vom Lager abziehen“ steht jetzt im dritten
-  Reiter „Verlauf“ mit Zeit, Bauplan, Anzahl und den abgezogenen Waren. Ein
-  Fehlklick lässt sich mit „Rückgängig“ zurücknehmen: Die Waren kommen mit
-  gleicher Qualität an den gleichen Ort zurück, auch nach einem Neustart.
-  Die letzten 50 Einträge bleiben erhalten. Danke an Pinhead92 für den Wunsch.
-- **Bergbau, mehrere Suchwörter:** Mit Komma getrennt („Lindinium, Savrilium“)
-  stehen die Orte oben, an denen alles zusammen vorkommt. Mit einem System davor
-  („Nyx, Lindinium, Savrilium“) nur die Orte dort, die alle Erze haben. Danke an
-  Pinhead92 [KRT] für den Wunsch.
-- **Spieltexte, Ruf-Belohnung im Auftragstitel:** Neuer Schalter unter
-  „Spiel-Einstellungen → Spiel → Spieltexte“ (aus, bis du ihn einschaltest):
-  In der Markierung am Titel steht, wie viel Ruf der Auftrag bringt, zum Beispiel
-  „[BP +200 XP]“, ohne Bauplan „[+100 XP]“; teilen sich mehrere Stufen einen Titel,
-  stehen alle Beträge darin, etwa „[BP +200/400/800 XP]“, bei mehr als vier
-  verschiedenen Beträgen der kleinste und der größte („+100 bis 2400“, mit Strich
-  dazwischen). Das gilt für jeden Auftrag, dessen Ruf die Spieldaten nennen, auch
-  ohne Bauplan; ein Betrag, den niemand kennt, bleibt weg. Die Rufschwelle
-  bleibt, wie sie ist. Beim Entfernen der Texte kommt der Titel
-  Zeichen für Zeichen zurück. Die Beträge stehen erst nach dem nächsten Lesen der
-  Spieldaten in der Ruf-Tabelle.
-- **Spieltexte, zurück zum Original:** Ist eine Übersetzung eingesetzt, gibt es bei
-  der Quelle den Knopf „Zurück zum Original (Englisch)“. Ein Klick setzt die
-  Originaltexte des Spiels ein und stellt `g_language` auf Englisch; die Angaben
-  von VerseKit (etwa „[BP]“) bleiben drin. Danach Star Citizen neu starten. Ein
-  Hinweis erklärt, dass Luftwerft und Dymerz nur verschiedene deutsche
-  Übersetzungen sind. Danke an Katschaeng für die Frage.
-- **Statistik, Zeitraum:** Die sechs Statistik-Seiten haben eine Leiste „7 Tage“,
-  „30 Tage“, „Jahr“, „Alles“ und „Eigener“ (mit Kalender). Bei jedem Zeitraum
-  außer „Alles“ steht an den Zahlen die Änderung gegenüber dem Zeitraum davor.
-  Die Wahl wird gemerkt, ab Werk gilt „Alles“.
-- **Statistik, Atemluft und Aufprall:** Auf der Seite „Statistik“ zählen drei
-  neue Kacheln, wie oft du erstickt bist, wie oft ein Druckverlust begann und
-  wie oft eine Kollision tödlich war, als du am Steuer saßt. Jede Kachel lässt
-  sich unter „Angezeigte Zahlen“ abschalten. Beim Update werden die noch
-  vorhandenen Logs einmal von selbst neu gelesen; für gelöschte Logs gibt es
-  die neuen Zahlen nicht.
-- **Mein Hangar, Schiffe und Flottenanalyse:** Der Hangar hat die Reiter
-  „Schiffe“ und „Flottenanalyse“. Schiffe kommen auf drei Wegen hinein: „Von
-  Hand eintragen“, „Aus dem Browser senden“ und „Datei einlesen“; der gewählte
-  Weg wird gemerkt. Statt der alten Schmelz-Auswahl hat jedes Schiff drei
-  getrennte Schalter: „Schmelzen“, „CCU“ und „Behalten (Ziel erreicht)“. Die
-  Flottenanalyse zeigt ihre Orte als Karten in zwei Spalten, und ein Schiff, das
-  noch nicht im Spiel ist, schließt als „Konzept“ die Lücke seiner Hauptrolle.
-  Eigene Schiffsnamen warnen jetzt, dass das Spiel nur englische Zeichen zeigt.
-- **Basetool, Leihschiffe und Aufträge:** Unter „Verbindungen“ gibt es zwei neue
-  Schalter, „Leihschiffe anzeigen“ und „Aufträge lesen“, beide ab Werk an. Die
-  Leihschiffe stehen in „Mein Hangar“ in einem eigenen Block mit den Filtern
-  „Alle“, „Schiffe“ und „Leihschiffe“; Konzeptschiffe sind markiert. Die neue
-  Seite „Aufträge (Basetool)“ zeigt „Meine“, „Ich arbeite daran“ und „Zu
-  bearbeiten“. Beides wird nur gelesen, nichts geschrieben; „Aufträge lesen“
-  braucht eine zusätzliche Erlaubnis im Basetool.
-- **Diagnose, Als ZIP speichern:** Neben dem Senden gibt es auf der Diagnose-Seite
-  den Knopf „Als ZIP speichern“. Die Datei enthält den Bericht, schon geschwärzt
-  (keine Schlüssel, Pfade oder Namen), und die Bilder, die du angehängt hast.
-  Gespeichert wird in deinem Downloads-Ordner; gesendet wird dabei nichts.
-- **Darstellung, Kontrast und Bewegung:** Unter „Darstellung“ gibt es zwei
-  neue Schalter. „Kontrast verstärken“ hellt Rahmen und Nebentexte in jedem
-  Farbschema auf und gilt sofort (ab Werk aus). „Bewegung reduzieren“ ersetzt
-  Drehen, Blinken und Einblenden durch ruhige Anzeigen; anfangs folgt der
-  Schalter der Animationseinstellung von Windows. Außerdem öffnet ein
-  Rechtsklick auf Meldungen, Fehlertexte und Tabellenzellen das Menü „Kopieren“.
-- **Overlay, Dashboard als Zeilen:** Der neue Schalter „Dashboard als Zeilen“
-  zeigt statt der Ringkacheln je Wert eine Zeile mit Name und Wert in zwei
-  Spalten, auch im herausgezogenen Dashboard. Herausgezogene Teile haben keine
-  Kopfleiste mehr, wie der Kompass.
-- **Selbsttest nach dem Patch:** Nach jedem neuen Spielstand prüft VerseKit,
-  ob seine Leser der Spieldaten plausible Ergebnisse liefern (Baupläne,
-  Aufträge, Schiffe, Lagerorte, Texte, Steuerungsnamen). Nur wenn etwas
-  auffällt, erscheint eine Leiste mit den ersten Zeilen und den Knöpfen
-  „Fehler melden“ und „Verstanden“.
-- **Tasten & Stream Deck, Tasten in alter Gruppe:** Hat das Spiel eine Aktion
-  in eine andere Gruppe verschoben (in 5.0 etwa die Türen), steht eigene
-  Belegung noch in der alten, und das Spiel liest sie dort nicht mehr. Ein neuer
-  Knopf „In neue Gruppe umziehen“ holt sie hinüber, mit einer Kopie der Datei
-  daneben. Auch beim Kopieren der Einstellungen in einen anderen Kanal wandern
-  die Belegungen in die Gruppe des Zielkanals.
+- **Nutzungsmeldung, Alter bis 60 Tage:** Die tägliche Meldung ohne Kennung nennt das Alter der Installation jetzt bis 60 statt bis 31 Tage (nie das Datum), damit zählbar ist, wer im zweiten Monat noch dabei ist.
+- **Tastaturkarte:** Ein neuer Reiter unter „Steuerung“ zeigt auf Tastatur und Maus, welche Tasten etwas tun, und erklärt jede Aktion per Klick.
+- **Baupläne je Account:** Wer mit mehreren Accounts spielt, hat für jeden eine eigene Bauplan-Liste, auch rückwirkend aus den aufgehobenen Logs.
+- **Neue Seite „Wikelo“ (Beschaffung):** Alle Angebote des Banu-Händlers mit Belohnung, Abgabe und Ruf, und ob dein Lager dafür reicht. Die Idee kommt von Morkhan, danke dafür.
+- **Stern-Hinweis:** Nach zwei Wochen oder 10 Spielstunden fragt VerseKit ein einziges Mal nach einem Stern auf GitHub; abschaltbar unter „Datenschutz“, gesendet wird nichts.
+- **Handel, nur Raumstationen:** Ein Schalter auf „Routen“ und „Verkaufen“ beschränkt Kauf und Verkauf auf Terminals auf Raumstationen, etwa für eine beladene Hull C. Auf Wunsch aus der Community.
+- **Herstellung, Größensuche:** Die Suche versteht „S3“, „Size 3“ und „Größe 3“, auch mit weiterem Text. Danke an Pinhead92 für den Wunsch.
+- **Bergbau, Sprung zwischen Erz und Ort:** Fundorte und Erze sind anklickbar und führen direkt zueinander. Danke an Zwearsch für den Wunsch.
+- **Touch Portal (nur Windows):** Ein neues Plugin macht Tablet oder Handy zum Tastenfeld mit Spielaktionen und Live-Werten; braucht Touch Portal Pro. Danke an Pinhead92 [KRT] für den Wunsch.
+- **Bergbau, Signatur-Tabelle:** Ein neuer Reiter zeigt den Signaturwert je Rohstoff für 1 bis 4 Brocken und findet zum gesehenen Wert den Rohstoff. Auf Wunsch aus der Community.
+- **Telemetrie, Körperfigur:** Neu gezeichnet wie im Spiel, verletzte Teile sind nach Schwere eingefärbt.
+- **Herstellung, Verlauf:** Jedes „Vom Lager abziehen“ steht im neuen Reiter „Verlauf“ und lässt sich zurücknehmen. Danke an Pinhead92 für den Wunsch.
+- **Bergbau, mehrere Suchwörter:** Mit Komma getrennt stehen die Orte oben, an denen alle gesuchten Erze zusammen vorkommen. Danke an Pinhead92 [KRT] für den Wunsch.
+- **Spieltexte, Ruf-Belohnung im Auftragstitel:** Ein neuer Schalter schreibt in den Titel, wie viel Ruf der Auftrag bringt (aus, bis du ihn einschaltest).
+- **Spieltexte, zurück zum Original:** Ein Knopf setzt wieder die englischen Originaltexte des Spiels ein, die Angaben von VerseKit bleiben drin. Danke an Katschaeng für die Frage.
+- **Statistik, Zeitraum:** Die sechs Statistik-Seiten zeigen 7 Tage, 30 Tage, Jahr, Alles oder einen eigenen Zeitraum, mit Vergleich zum Zeitraum davor.
+- **Statistik, Atemluft und Aufprall:** Drei neue Kacheln zählen Erstickungen, Druckverluste und tödliche Kollisionen am Steuer.
+- **Mein Hangar, Schiffe und Flottenanalyse:** Der Hangar hat die Reiter „Schiffe“ und „Flottenanalyse“, drei Wege zum Eintragen und je Schiff die Schalter „Schmelzen“, „CCU“ und „Behalten“.
+- **Basetool, Leihschiffe und Aufträge:** Leihschiffe stehen in „Mein Hangar“, und die neue Seite „Aufträge (Basetool)“ zeigt deine Aufträge, beides wird nur gelesen.
+- **Diagnose, Als ZIP speichern:** Der Bericht lässt sich geschwärzt als ZIP in den Downloads-Ordner legen, gesendet wird dabei nichts.
+- **Darstellung, Kontrast und Bewegung:** Zwei neue Schalter verstärken den Kontrast und beruhigen Bewegungen, und ein Rechtsklick auf Texte öffnet „Kopieren“.
+- **Overlay, Dashboard als Zeilen:** Ein Schalter zeigt statt der Ringkacheln je Wert eine Zeile mit Name und Wert.
+- **Selbsttest nach dem Patch:** Nach jedem neuen Spielstand prüft VerseKit, ob die Spieldaten richtig gelesen werden, und meldet sich nur, wenn etwas auffällt.
+- **Tasten & Stream Deck, Tasten in alter Gruppe:** Hat das Spiel eine Aktion verschoben, holt ein Knopf deine Belegung in die neue Gruppe, mit einer Kopie der Datei daneben.
 
 ### Verbessert
 
-- **Finanzen, echte Beträge:** Während die Spieltelemetrie läuft, bekommt die
-  passende Buchung im Kontoauszug den echten Betrag; ohne passende Buchung
-  steht „Sonstiges (Telemetrie)“.
-- **Finanzen, geteilte Aufträge:** War jemand mit im Auftrag, wird nicht mehr
-  der volle Lohn gebucht: Das Spiel teilt ihn auf und das Log nennt keinen
-  Betrag. Im Kontoauszug steht „Anteil unbekannt“.
-- **Finanzen, Kontostand:** Mit Spieltelemetrie übernimmt VerseKit den echten
-  Kontostand selbst. Weicht er vom errechneten ab, steht die Differenz als
-  „Abgleich (Telemetrie)“ im Kontoauszug. Abschaltbar auf der Finanzen-Seite.
-- **Telemetrie:** schickt das Kennwort mit, das SC 5.0 von Apps verlangt. Das
-  Spiel erzeugt es; VerseKit liest es aus dem Spielprofil, oder du fügst es aus
-  dem Spielmenü („Game Telemetry Passphrase“) unter Übersicht › Anpassen ein.
-  Nach „Regenerate“ oder einer Abweisung liest VerseKit neu. Es bleibt auf diesem
-  Rechner, Sicherungen und Berichte lassen es weg.
-- **Bergbau, Ortsnamen:** Gleichartige Punkte stehen nur einmal („QV Breaker
-  Station“, „Mining Base“, „Cluster“). Gürtel und Mining Claims sind von
-  gleichnamigen Zeilen zu unterscheiden („Yela Belt“). Die Art eines Ortes steht
-  als Wort da, etwa „Asteroidenfeld“.
-- **Lager der Einheit, Einbuchen:** Fehlst du selbst in der Besitzer-Auswahl,
-  sagt VerseKit warum (dein Name wird laut Basetool-Profil nicht weitergegeben)
-  und wie du das änderst.
-- **Verbindungen, Basetool oder Orga:** Beide Reiter sagen oben, für wen sie
-  sind. Basetool ist für Mitglieder von KRT, Orga für Orgas mit
-  eigenem Server. Danke an Pinhead92 [KRT] für den Hinweis.
-- **Rückmeldung an 21 weiteren Stellen:** Lange Läufe sperren ihre Knöpfe und
-  sagen warum. Fehlgeschlagene Speicherungen, Dateidialoge, Sicherungen und
-  Abrufe sagen jetzt, wo es schiefging, etwa in Raffinerie, Routen, Preisen,
-  Basetool-Abgleich, Joysticks, Org-Lager und Diagnose. Löst du im Overlay etwas
-  per Taste, Knopf oder Tray aus, klappt es kurz mit seiner Statuszeile auf.
-- **Datenordner verschieben:** Die Anzeige nennt den Fortschritt („Kopiert und
-  geprüft: 12 von 40 Dateien“, danach „Räumt den alten Ordner“) mit einem Balken.
-- **Handel und Bergung, Daten aus dem Spiel:** Der Frachtraum eines Schiffs
-  kommt aus den Spieldaten, UEX springt nur ein, wo sie ihn nicht kennen. Auf
-  „Zerlegen & Bergen“ stammen die Teile eines Wracks aus den Slots der
-  Spieldaten, gleiche Teile stehen in einer Zeile. Testkopien, KI-Kopien und
-  Tutorial-Kopien von Schiffen werden nicht mehr angeboten.
-- **Mein Hangar, Schiffssuche:** Sie ignoriert Akzente („Hyun“ findet „Hyūn“).
-  Schiffe, die UEX nicht kennt, kommen aus den Spieldaten.
-- **Spieldaten, Listen:** Shop-Gegenstände nehmen Größe, Klasse, Güte und
-  Hersteller aus den Spieldaten; UEX fragt nur nach, wo das Spiel zu wenig weiß.
-  Bergbau-Liste und Scan-Signaturen laufen ohne scmdb-Datei, das behebt fehlende
-  Signaturen im PTU. Liefert das Einlesen einer Liste nichts oder deutlich
-  weniger als vorher, bleibt die alte Liste stehen.
-- **Bauplan-Katalog, Aufträge:** Stufen (Stand und Ruf je System) und Orte der
-  Aufträge kommen zuerst aus den Spieldaten, scmdb füllt nur den Rest. Der
-  Katalog zeigt die Systeme und ihre Planeten, höchstens vier, den Rest
-  gezählt. Fehlt für einen neuen Stand die scmdb-Datei, steht bei einem Weg die
-  zuletzt bekannte Grundbelohnung mit „ca.“ statt eines Strichs.
-- **Geänderte Spielwerte:** Flug, Treibstoff, Quanten- und Durchschlagwerte,
-  Blades, Tanks, Pods und Bergbaulaser liest die Seite selbst aus den
-  Spieldaten, jedes Feld mit einem lesbaren Namen. Beim ersten Vergleich über
-  diese Grenze stehen darum viele Werte als neu da.
-- **Lager, Waren und Lagerorte:** Waren, die UEX nicht kennt, kommen aus den
-  Spieldaten dazu. Die Lagerorte kommen auf Englisch aus den Spieldaten, wie das
-  Basetool sie führt, und werden nach jedem Patch erneuert. Beim Einbuchen in
-  das Lager der Einheit steht das Feld „Qualität“ auch für Waren in Stück
-  (Rohstoffe und Handelswaren).
-- **Basetool-Abgleich:** Konzeptschiffe gehen ohne Herkunft hinaus, Schiffstypen,
-  die niemand besitzen darf, bleiben hier und werden genannt. Flugfähige
-  Pledge-Schiffe aus einem RSI-Pledge-Export gehen mit der Herkunft PLEDGE.
-  Hat das Basetool neue Nutzungsbedingungen, sagt VerseKit, dass du sie dort
-  annehmen musst. Ein abgelehnter Abgleich nennt den Grund auf jeder Seite, eine
-  Bestätigung, die noch offen ist, prüft VerseKit jede Minute neu, und wer in
-  keiner Einheit Lagerrechte hat, bekommt dazu einen eigenen Hinweis.
-- **Lagerscan, Menge:** Hat der Scan keine Menge gelesen, fragt VerseKit
-  („Menge für …“) und bucht erst mit einer Zahl. „Abbrechen“ lässt die Frage
-  stehen. Ein Scan ins Basetool an einem unbekannten Ort nennt den Ort.
-- **Overlay:** Das Overlay zeichnet bei Telemetrie nur noch, wenn sich ein
-  gezeigter Wert ändert, bis zu zehnmal pro Sekunde; Warnungen erscheinen sofort.
-  Lange Kachelnamen werden umbrochen statt verkleinert. Ohne Telemetrie zeigt der
-  Kontostand den Stand der Finanzen („Kontostand laut Log“), und „Heute
-  verdient“ steht auch, wenn das Spiel nicht läuft.
+- **Finanzen, echte Beträge:** Während die Spieltelemetrie läuft, bekommen die Buchungen im Kontoauszug den echten Betrag.
+- **Finanzen, geteilte Aufträge:** War jemand mit im Auftrag, wird nicht mehr der volle Lohn gebucht, sondern „Anteil unbekannt“.
+- **Finanzen, Kontostand:** Mit Spieltelemetrie übernimmt VerseKit den echten Kontostand und zeigt Abweichungen als Abgleich; abschaltbar.
+- **Telemetrie:** VerseKit schickt das Kennwort mit, das SC 5.0 von Apps verlangt; es bleibt auf diesem Rechner.
+- **Bergbau, Ortsnamen:** Gleichartige Punkte stehen nur einmal, gleichnamige sind unterscheidbar, und die Art eines Ortes steht als Wort da.
+- **Lager der Einheit, Einbuchen:** Fehlst du selbst in der Besitzer-Auswahl, sagt VerseKit warum und wie du das änderst.
+- **Verbindungen, Basetool oder Orga:** Beide Reiter sagen oben, für wen sie sind. Danke an Pinhead92 [KRT] für den Hinweis.
+- **Rückmeldung an 21 weiteren Stellen:** Lange Läufe sperren ihre Knöpfe und sagen warum, und Fehlschläge nennen, wo es schiefging.
+- **Datenordner verschieben:** Die Anzeige nennt den Fortschritt mit einem Balken.
+- **Handel und Bergung, Daten aus dem Spiel:** Frachtraum und Wrackteile kommen aus den Spieldaten; Test- und Tutorial-Kopien von Schiffen fallen weg.
+- **Mein Hangar, Schiffssuche:** Die Suche ignoriert Akzente, und Schiffe, die UEX nicht kennt, kommen aus den Spieldaten.
+- **Spieldaten, Listen:** Shop-Gegenstände, Bergbau-Liste und Scan-Signaturen kommen aus den Spieldaten, das behebt fehlende Signaturen im PTU.
+- **Bauplan-Katalog, Aufträge:** Stufen, Orte und Belohnungen der Aufträge kommen zuerst aus den Spieldaten.
+- **Geänderte Spielwerte:** Flug-, Treibstoff-, Kampf- und Bergbauwerte liest die Seite selbst aus den Spieldaten, beim ersten Vergleich stehen darum viele als neu da.
+- **Lager, Waren und Lagerorte:** Waren, die UEX nicht kennt, und die Lagerorte kommen aus den Spieldaten.
+- **Basetool-Abgleich:** Konzept- und Pledge-Schiffe gehen richtig hinaus, und ein abgelehnter Abgleich nennt den Grund.
+- **Lagerscan, Menge:** Hat der Scan keine Menge gelesen, fragt VerseKit danach und bucht erst mit einer Zahl.
+- **Overlay:** Bei Telemetrie wird nur neu gezeichnet, wenn sich etwas ändert, und Kontostand und „Heute verdient“ stehen auch ohne sie.
 - **Übersicht:** Die Update-Zeile steht nur, solange ein Update wartet.
-- **Herstellung, „vorgemerkt“:** Das Wort „geplant“ heißt überall
-  „vorgemerkt“, wie der Knopf „Zum Farmen vormerken“.
-- **Stream Deck, Rechte:** Läuft das Spiel oder VerseKit mit
-  Administratorrechten, erklärt der Inspektor, warum die Spieltasten nichts tun
-  und wie man es abstellt.
-- **Zweiter Start:** Ein zweiter Start holt das Hauptfenster des laufenden
-  VerseKit nach vorn, mit Fokus. Hinweisfenster liegen immer obenauf.
+- **Herstellung, „vorgemerkt“:** Das Wort „geplant“ heißt überall „vorgemerkt“, wie der Knopf „Zum Farmen vormerken“.
+- **Stream Deck, Rechte:** Läuft das Spiel oder VerseKit mit Administratorrechten, erklärt der Inspektor, warum die Spieltasten nichts tun.
+- **Zweiter Start:** Ein zweiter Start holt das laufende VerseKit nach vorn.
 
 ### Behoben
 
-- **Handle-Suche, Marken:** Die Marken stehen jetzt bei Spieler und Orga in
-  derselben Reihenfolge, von freundlich (links, grün) nach feindlich (rechts,
-  rot), und direkt am Namen. Die Zeilen „Handle markieren“ und „Org markieren“
-  unten entfallen. Ein kleines Zeichen vor dem Spielernamen heißt: Die
-  Markierung kommt von seiner Orga.
-- **Overlay, Helm-Erinnerung:** Wurde VerseKit erst nach dem Aufsetzen des
-  Helms gestartet, kam die Erinnerung beim späteren Abnehmen nicht. Jetzt liest
-  das Overlay beim Start den Helm-Zustand aus dem laufenden Log mit.
-- **Overlay, Info-Leiste:** Nach einem Start mitten in der Sitzung fehlte der
-  Schiffsname, bis du das Schiff gewechselt hast. Jetzt steht er sofort da.
-- **Finanzen, Warenkauf am Terminal:** Ein Warenkauf am Terminal steht jetzt als
-  eigene Buchung da („Gold gekauft (4 SCU, Ort)“), zählt als Ausgabe im Handel,
-  und die Spieltelemetrie nennt ihn als Grund einer Kontoänderung. Dafür werden
-  alle Logs einmal neu gelesen. Danke an rabbiteatter für die Meldung.
-- **Spieltexte ohne Übersetzung:** Fehlt dem Spiel eine deutsche Übersetzung,
-  stand dessen Platzhalter „TRANSLATION NOT FOUND …“ als Name da. Jetzt steht
-  der englische Name. Der Katalog baut dafür einmal neu.
-- **Übersicht, Hänger mit angehefteter Finanzen-Karte:** Die Karte rechnete
-  ihren Kontostand alle zehn Sekunden im Takt des Fensters neu. Das ließ die
-  Übersicht kurz ruckeln, und bei voller Festplatte stand das Fenster mehrere
-  Sekunden still. Jetzt rechnet die Karte nebenher und zeigt bis dahin den
-  letzten Stand.
-- **Steuerung, Belegungen nach einem Patch:** Star Citizen 5.0 hat Aktionen
-  (Türen, Ports, Fernturm) in eine andere Gruppe verschoben und die eigenen
-  Tasten und Stick-Belegungen dabei verworfen. Die Seite „Steuerung“ zeigt
-  jetzt, was in der Datei des Kanals gegenüber einem anderen Kanal (LIVE) oder
-  der von VerseKit gesicherten Fassung fehlt oder anders ist, mit Haken je
-  Aktion; „Gewählte übernehmen“ schreibt sie in die Gruppe, in der das Spiel
-  die Aktion jetzt führt. Belegte Tasten anderer Aktionen werden als Konflikt
-  gezeigt und nicht überschrieben. Vorher legt VerseKit eine Kopie der Datei
-  daneben; geschrieben wird nur bei geschlossenem Spiel. VerseKit merkt sich
-  dazu die eigenen Belegungen je Kanal (`steuerung_sicherung.json`, wächst nur)
-  und behält den Stand vor dem letzten Patch.
-- **Finanzen, Beginn und Spielzeit einer Sitzung:** Der Reiter „Sitzung“, die
-  Tabelle „Je Sitzung“ und der Kontoverlauf aus der Spieltelemetrie nannten für
-  dieselbe Sitzung verschiedene Anfänge und Spielzeiten (Log-Start gegen erster
-  gelesener Kontostand). Jetzt beginnt eine Sitzung überall mit dem Start des
-  Logs, und die Spielzeit ist überall dieselbe. Wurde der Kontostand erst später
-  gelesen, steht in der Tabelle „Kontostand ab HH:MM gelesen“.
-- **Finanzen und Statistik, Aufträge desselben Namens:** Gibst du einen Auftrag
-  mehrmals hintereinander ab (etwa dreimal „Recover Vanduul Corpses“), zählten
-  die Seiten Finanzen und Statistik nur die Abgaben bis zum letzten Öffnen der
-  Seite „Auftragsprotokoll“. Sie lasen das Auftragsprotokoll, das nur diese
-  Seite nachgeführt hatte.
-  Jetzt führen Finanzen, Statistik und die Verbuchung des Kontostands es selbst
-  aus dem laufenden Game.log nach, und jede Abgabe zählt einzeln (jede hat ihre
-  eigene Auftrags-Kennung). Damit steht die Abgabe auch im Kontoauszug als
-  „Auftrag abgeschlossen“ statt als „Sonstiges (Telemetrie)“.
-- **Finanzen, Einnahmen laut Telemetrie:** Steigt der Kontostand laut Telemetrie
-  und das Log nennt keinen Grund, zählt das jetzt als Einnahme (ein Fall des
-  Kontostands als Ausgabe), in allen Zeiträumen, in den Kacheln, in „Nach
-  Quelle“ (eigene Zeile „Sonstiges (Telemetrie)“) und in „aUEC pro
-  Spielstunde“. Der Abgleich des Kontostands zählt nicht. Vorher fehlten diese Beträge in den Kacheln,
-  obwohl der Kontoverlauf sie zeigte.
-- **Basetool-Abgleich nach einem Aussetzer:** Antwortet der Anmeldedienst beim
-  Erneuern kurz ohne Fehlercode (etwa mit 405), versucht der Abgleich es
-  selbst wieder, statt bis zum Neustart stehenzubleiben.
-- **Basetool-Abgleich, „Im Basetool entfernt“:** Hat das Basetool einen
-  Bauplan auf einen neuen Schlüssel umgezogen (die GUID seines Gegenstands),
-  stand er bisher für immer in dieser Liste, und „Trotzdem wieder ins
-  Basetool“ änderte nichts. Jetzt fragt VerseKit nach, verknüpft den Bauplan
-  neu, und er verschwindet aus der Liste, auch wenn er dort schon festhing.
-  Baupläne gehen mit ihrer GUID an das Basetool, wo sie eine haben. Danke an
-  greluc für die genaue Meldung.
-- **Baupläne doppelt in der Liste:** Wer Baupläne mit einem Klassen-Kürzel
-  vorn im Namen gefunden hatte (etwa „[CIV-S3-A] Kragen“), hatte sie oft
-  zweimal in der Liste, einmal aus dem Spiel und einmal aus dem Basetool.
-  Beim ersten Start werden beide zu einem Eintrag. Das früheste Datum und der
-  Nachweis aus dem Spiel bleiben, der Basetool-Abgleich fragt dazu nichts und
-  sendet nichts. Die Sammlung von vorher liegt als Sicherung daneben
-  (`bestand.vor-version-4.json`).
-- **Auftragsprotokoll, Sperrzeit nach einem Abbruch:** Aufträge, für die die
-  Spieldaten nur eine Sperrzeit nach dem Abbrechen nennen (etwa „Recover Vanduul
-  Corpses“, 1 Minute), zeigten keine Zeit. Jetzt steht „verfügbar in: …“ da, und
-  ist die Sperre vorbei, sagt die Zeile „wieder verfügbar“, statt zu
-  verschwinden.
-- **Overlay, Heute verdient:** Ist der Schalter an, steht die Zeile immer da,
-  auch wenn heute noch nichts gebucht wurde (dann 0). Vorher fehlte sie, und
-  das Wiedereinschalten nach dem Ausblenden schien wirkungslos. Der
-  Augen-Knopf an der Zeile ist weg, damit sie niemand versehentlich
-  ausblendet; geschaltet wird nur noch unter Einstellungen › Overlay.
-- **Bergbau, Suche nach einem System:** Glaciem Ring, Keeger Belt und Aaron
-  Halo stehen jetzt mit ihrem Namen in der Liste. Bisher hießen sie dort nur
-  nach ihren Punkten (der Glaciem Ring schlicht „Nyx“) und waren nicht zu
-  finden. Danke an Pinhead92 [KRT] für die Meldung.
-- **Raffinerie-Methoden:** Nennen die Spieltexte das Tempo einer Methode mit
-  „Very Low“, „Low“ oder „High Speed“, werden die Stufen jetzt gelesen. Vorher
-  fielen diese Methoden heraus, und die Bergbau-Seite blieb bei ihrer Tabelle.
-- **Speichern in einem synchronisierten Ordner:** Hält ein anderes Programm
-  (etwa OneDrive) das Lager-Journal, die Spielzeit, das Flugbuch oder die
-  Statistik kurz fest, versucht VerseKit das Speichern einige Sekunden lang
-  erneut, statt gleich mit „Zugriff verweigert“ aufzugeben.
+- **Handle-Suche, Marken:** Marken stehen bei Spieler und Orga in derselben Reihenfolge direkt am Namen.
+- **Overlay, Helm-Erinnerung:** Die Erinnerung kommt auch, wenn VerseKit erst nach dem Aufsetzen des Helms gestartet wurde.
+- **Overlay, Info-Leiste:** Der Schiffsname steht auch nach einem Start mitten in der Sitzung sofort da.
+- **Finanzen, Warenkauf am Terminal:** Ein Warenkauf steht als eigene Buchung da und zählt als Ausgabe im Handel. Danke an rabbiteatter für die Meldung.
+- **Spieltexte ohne Übersetzung:** Fehlt dem Spiel eine deutsche Übersetzung, steht jetzt der englische Name statt eines Platzhalters.
+- **Übersicht, Hänger mit angehefteter Finanzen-Karte:** Die Karte rechnet nebenher, die Übersicht ruckelt und steht nicht mehr.
+- **Steuerung, Belegungen nach einem Patch:** Was Star Citizen 5.0 an eigenen Belegungen verworfen hat, lässt sich auf der Seite „Steuerung“ wieder übernehmen.
+- **Finanzen, Beginn und Spielzeit einer Sitzung:** Alle Ansichten nennen für dieselbe Sitzung denselben Beginn und dieselbe Spielzeit.
+- **Finanzen und Statistik, Aufträge desselben Namens:** Mehrere Abgaben desselben Auftrags zählen jetzt einzeln.
+- **Finanzen, Einnahmen laut Telemetrie:** Beträge ohne Grund im Log zählen jetzt auch in den Kacheln und Summen.
+- **Basetool-Abgleich nach einem Aussetzer:** Nach einer kurzen Störung des Anmeldedienstes versucht es der Abgleich selbst wieder.
+- **Basetool-Abgleich, „Im Basetool entfernt“:** Umgezogene Baupläne werden neu verknüpft und verschwinden aus der Liste. Danke an greluc für die genaue Meldung.
+- **Baupläne doppelt in der Liste:** Baupläne mit Klassen-Kürzel stehen nur noch einmal da, die Sammlung von vorher liegt als Sicherung daneben.
+- **Auftragsprotokoll, Sperrzeit nach einem Abbruch:** Auch Sperrzeiten nach einem Abbruch werden gezeigt, danach heißt es „wieder verfügbar“.
+- **Overlay, Heute verdient:** Ist der Schalter an, steht die Zeile immer da; geschaltet wird nur noch unter Einstellungen › Overlay.
+- **Bergbau, Suche nach einem System:** Glaciem Ring, Keeger Belt und Aaron Halo sind unter ihrem Namen zu finden. Danke an Pinhead92 [KRT] für die Meldung.
+- **Raffinerie-Methoden:** Methoden mit dem Tempo „Very Low“, „Low“ oder „High Speed“ werden wieder gelesen.
+- **Speichern in einem synchronisierten Ordner:** Hält ein anderes Programm eine Datei kurz fest, versucht VerseKit das Speichern erneut statt aufzugeben.
 
 ## v5.9.0 - 2026-12-02
 

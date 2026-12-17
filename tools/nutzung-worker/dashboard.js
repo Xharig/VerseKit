@@ -47,24 +47,48 @@ const SEITE_CSS = `
 .seitenkopf .einleitung{margin:0 0 6px;font-size:17px}
 .stand{margin:0 0 22px;color:var(--leise);font-size:15px}
 
-/* Sechs Spalten: breit = 6, klein = 2 (drei je Reihe), halb = 3 (ab 1000 px zwei
-   nebeneinander, etwa in den Rohdaten) */
-.raster{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));column-gap:48px;padding-bottom:64px}
-section.block{grid-column:span 6;min-width:0;padding:28px 0 32px;border-top:1px solid var(--linie)}
-section.block.klein{grid-column:span 2}
-@media (min-width:1000px){
-  section.block.halb{grid-column:span 3}
-}
-.block h2{font-size:24px;line-height:1.25;letter-spacing:0;margin:0 0 18px;max-width:none}
-.block .hinweis{font-size:14px}
-.erklaerung{margin:12px 0 0}
-.erklaerung summary{cursor:pointer;font-size:14px;color:var(--leise);list-style:none;display:inline-flex;align-items:center;gap:6px}
-.erklaerung summary::-webkit-details-marker{display:none}
-.erklaerung summary::before{content:"i";display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border:1px solid var(--linie-hell);border-radius:50%;font-size:11px;font-style:italic}
-.erklaerung summary:hover{color:var(--neon)}
-.erklaerung[open] summary{color:var(--neon)}
-.erklaerung .hinweis{margin-top:8px}
+/* Links die Seitenleiste, rechts die gewählte Seite */
+.mitte{max-width:1280px}
+.layout{display:flex;align-items:flex-start;gap:28px;padding:8px 0 64px}
+.seitenleiste{flex:0 0 230px;display:flex;flex-direction:column;gap:2px;padding:10px;background:var(--feld);
+  border:1px solid var(--linie);border-radius:var(--rund)}
+.seitenleiste .gruppe{display:flex;flex-direction:column;gap:2px}
+.gruppen-name{margin:0;padding:12px 10px 4px;font-size:13px;font-weight:700;color:var(--leise)}
+.seitenleiste button{font:inherit;font-size:15px;text-align:left;color:var(--text);background:none;border:0;
+  border-radius:6px;min-height:40px;padding:4px 10px;cursor:pointer}
+.seitenleiste button:hover{background:var(--hover);color:var(--neon)}
+.seitenleiste button[aria-current=page]{background:var(--neon-dunkel);color:var(--neon);font-weight:700}
+.inhalt-spalte{flex:1 1 0;min-width:0}
+.seiten-titel{margin:0 0 4px;font-size:26px;line-height:1.25;max-width:none}
+.seiten-titel:focus{outline:none}
+.seiten-titel:focus-visible{outline:2px solid var(--neon)}
+.seiten-hinweis{margin:0 0 18px;color:var(--leise);font-size:15px}
+.karten{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.karte{min-width:0;background:var(--flaeche);border:1px solid var(--linie);border-radius:var(--rund);padding:18px 20px 22px}
+.karte.breit,.karten > .nichtverknuepft{grid-column:1 / -1}
+.karte-kopf{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:12px}
+.karte h3{margin:0;font-size:20px;line-height:1.3}
+.karte .hinweis{font-size:14px}
+.zaehl{flex:none;font:inherit;font-size:14px;color:var(--leise);background:none;border:0;padding:4px 0;min-height:32px;cursor:pointer}
+.zaehl:hover,.zaehl[aria-expanded=true]{color:var(--neon)}
+.erklaerung{margin:0 0 14px;color:var(--leise)}
 .empty{color:var(--leise);padding:6px 0 10px}
+.umschalter{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 10px}
+.umschalter button{font:inherit;font-size:14px;color:var(--text);background:none;border:1px solid var(--linie-hell);
+  border-radius:6px;min-height:36px;padding:4px 12px;cursor:pointer}
+.umschalter button:hover{border-color:var(--neon);color:var(--neon)}
+.umschalter button[aria-pressed=true]{background:var(--neon);border-color:var(--neon);color:var(--grund);font-weight:700}
+
+/* Die vier Fragen der Startseite */
+.startkacheln{grid-column:1 / -1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.startkachel{display:flex;flex-direction:column;gap:8px;text-align:left;font:inherit;color:var(--text);cursor:pointer;
+  background:var(--flaeche);border:2px solid var(--linie);border-radius:var(--rund);padding:20px}
+.startkachel:hover{border-color:var(--neon)}
+.startkachel .frage-l{font-weight:700;color:var(--leise);font-size:15px}
+.startkachel .antwort{font-size:30px;line-height:1.2;font-weight:700}
+.startkachel{position:relative}
+.startkachel .hinweis-box{font-size:15px}
+.bar.vergleich{margin-top:10px;padding-top:10px;border-top:1px dashed var(--linie-hell)}
 
 /* Datenblatt der Kennzahlen: Eckwinkel um alle, Linien dazwischen */
 .datenblatt{padding:0}
@@ -88,11 +112,6 @@ section.block.klein{grid-column:span 2}
 .kpis.sechs{grid-template-columns:repeat(6,minmax(0,1fr))}
 .kpis.neben .kpi{padding-top:14px;padding-bottom:12px}
 .kpis.neben .kpi .v{font-size:24px}
-/* „Rohdaten": Klapp-Überschrift, darunter dasselbe Raster */
-.rohdaten-kopf .faltet .t{flex:1 1 0;min-width:0}
-.rohdaten-kopf .faltet .chev{order:2;margin-left:0}
-.rohdaten-kopf .faltet .z{order:3;flex:1 0 100%}
-
 /* Diagramme */
 .bild{padding:14px 16px 8px}
 .tipp{margin:0 0 6px;min-height:1.6em;font-size:15px;font-variant-numeric:tabular-nums}
@@ -125,8 +144,6 @@ section.block.klein{grid-column:span 2}
   .versionen .bar .n{grid-row:auto;grid-column:auto}
 }
 .dim{opacity:.5}
-.cols{column-count:2;column-gap:48px}
-.cols .bar{break-inside:avoid}
 .mehrzeile{margin-top:14px}
 
 /* Tabellen */
@@ -137,6 +154,7 @@ section.block.klein{grid-column:span 2}
 .tab td{padding:9px 10px;border-bottom:1px solid var(--linie)}
 .tab th:first-child,.tab td:first-child{padding-left:0}
 .tab th:not(:first-child){text-align:right}
+.tab th.txt{text-align:left}
 .tab .num{text-align:right;font-variant-numeric:tabular-nums}
 .tab th small{display:block;font-size:12px;font-weight:400;line-height:1.3}
 .tab .zahl,.tab .anteil{display:block}
@@ -147,73 +165,75 @@ section.block.klein{grid-column:span 2}
 .hist.axis{height:auto;align-items:start}
 .hist.axis span{color:var(--leise);font-size:11px;font-weight:400;text-align:center}
 
-/* Falt-Knopf der Rohdaten. Keine Animation. */
-.faltet{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 16px;width:100%;min-height:44px;padding:0;margin:0;
-  background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.faltet .t{font-weight:700}
-.faltet .z{font-size:15px;font-weight:400;color:var(--leise)}
-.faltet .chev{margin-left:auto;align-self:center;width:22px;height:22px;color:var(--neon)}
-.klein .faltet .t{flex:1 1 0;min-width:0}
-.klein .faltet .chev{order:2;margin-left:0}
-.klein .faltet .z{order:3;flex:1 0 100%}
-.faltet:hover .t{color:var(--neon)}
-.faltet[aria-expanded=true] .chev{transform:rotate(180deg)}
-
-/* ---------- Frage-Blöcke (Aufbau ab 5.9) ---------- */
+/* Fragen, Listen, Einzelheiten */
 .steuerung{display:flex;flex-direction:column;gap:10px;margin:0 0 8px}
 .eigen,.filter{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;font-size:15px}
-.eigen input,.filter select{font:inherit;font-size:15px;color:var(--text);background:var(--feld);border:1px solid var(--linie-hell);
+.eigen input,.filter select,.suchfeld input{font:inherit;font-size:15px;color:var(--text);background:var(--feld);border:1px solid var(--linie-hell);
   border-radius:var(--rund);padding:6px 10px;min-height:38px;color-scheme:dark}
 .filter label,.eigen label{display:inline-flex;align-items:center;gap:8px;color:var(--leise)}
+.suchfeld{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 12px;font-size:15px}
+.suchfeld input{flex:1 1 220px;max-width:440px}
 .leise{color:var(--leise);font-size:14px}
 .zeitraum-text{margin:0;color:var(--leise);font-size:14px}
-section.block.frage h2{font-size:28px}
-.block h3{font-size:18px;margin:0 0 12px}
 .kpis.drei{grid-template-columns:repeat(3,minmax(0,1fr))}
 .kpi .frage-l{margin:0 0 6px;font-weight:700;color:var(--text);font-size:15px}
-.was{margin:10px 0 0;font-size:14px;line-height:1.5;color:var(--leise)}
-.was strong{color:var(--text);font-weight:700}
-.was.gross{font-size:15px;margin:0 0 14px;max-width:72ch}
-.nutzer{margin:16px 0 12px;font-size:15px;color:var(--leise)}
-.nutzer strong{color:var(--text)}
+/* Erklärungen nur beim Überfahren oder Fokussieren; fest im Fenster, darum kein Sprung im Layout */
+.hinweis-box{position:fixed;z-index:30;margin:0;padding:12px 14px;max-width:360px;box-sizing:border-box;
+  background:var(--flaeche);color:var(--text);border:1px solid var(--linie-hell);border-radius:var(--rund);
+  box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:15px;line-height:1.5;font-weight:400;text-align:left;
+  visibility:hidden;opacity:0;pointer-events:none}
+.hinweis-box strong{display:block;margin-bottom:4px;color:var(--neon)}
+.kpi[tabindex]{cursor:help}
+.kpi[tabindex]:focus-visible,.hinweis-ziel:focus-visible{outline:2px solid var(--neon);outline-offset:-2px}
+.kpi[tabindex]:hover > .hinweis-box,.kpi[tabindex]:focus > .hinweis-box,
+.startkachel:hover > .hinweis-box,.startkachel:focus > .hinweis-box,
+.hinweis-ziel:hover + .hinweis-box,.hinweis-ziel:focus + .hinweis-box{visibility:visible;opacity:1}
+.was-zeile{margin:0 0 14px;font-size:14px}
+.hinweis-ziel{display:inline-block;cursor:help;color:var(--leise);border-bottom:1px dotted var(--leise)}
+.hinweis-ziel:hover,.hinweis-ziel:focus{color:var(--text)}
 .nichtverknuepft{margin:12px 0 0;padding:8px 12px;border-left:3px solid var(--lin);background:var(--feld);font-size:14px;color:var(--text)}
-.mehr{margin:16px 0 0}
-.mehr summary{cursor:pointer;font-size:15px;color:var(--neon);min-height:32px;display:inline-flex;align-items:center}
-.mehr summary:hover{text-decoration:underline}
-.mehr-inhalt{padding-top:12px}
-.mehr-inhalt .teil,.inhalt > .teil{margin-top:20px}
-.zwei-spalten{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:32px}
-button.bar.zeile{width:100%;font:inherit;color:inherit;background:none;border:0;border-bottom:1px solid var(--linie);text-align:left;cursor:pointer}
+button.bar.zeile{width:100%;font:inherit;font-size:15px;color:inherit;background:none;border:0;border-bottom:1px solid var(--linie);text-align:left;cursor:pointer}
 button.bar.zeile:hover .nm{color:var(--neon)}
-button.bar.zeile .n{min-width:150px;white-space:nowrap}
+.funktionsliste button.bar.zeile .n{min-width:150px;white-space:nowrap}
 .bar .trend{font-size:13px;margin-left:6px}
+.bar .trend .pfeil{margin-right:4px}
+.bar.innen{padding-left:1.4em}
 .verlauf{padding:8px 0 12px}
-.bleiber h3{margin-top:0}
+.spalten{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px 16px;margin:10px 0 0}
+.spalten dt{color:var(--leise);font-size:13px}
+.spalten dd{margin:0;font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+.spalten dd.leise{font-weight:400}
 .tab td.leise{color:var(--leise)}
 .tab.klein{font-size:14px}
+.sortier{font:inherit;color:inherit;background:none;border:0;padding:0;min-height:32px;cursor:pointer}
+.sortier:hover{color:var(--neon)}
 .stolper{margin:0;padding-left:1.4em;display:grid;gap:12px}
 .stolper li{font-size:15px;line-height:1.5}
 .stolper li strong{display:block}
 .stolper li span{color:var(--leise)}
 .diagramm text.marke-name{fill:var(--leise);font-size:11px}
-.rohdaten{grid-column:1 / -1;min-width:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));column-gap:inherit}
-.rohdaten-kopf h2,.rohdaten-kopf h2.mitfalt{margin:0}
 @media (max-width:999px){
-  .zwei-spalten{grid-template-columns:minmax(0,1fr)}
+  .karten,.startkacheln{grid-template-columns:minmax(0,1fr)}
   .kpis.drei{grid-template-columns:minmax(0,1fr)}
 }
+/* Schmal: die Leiste steht oben und bricht um */
+@media (max-width:860px){
+  .layout{flex-direction:column;align-items:stretch;gap:20px}
+  .seitenleiste{flex:none;flex-direction:row;flex-wrap:wrap;gap:6px 14px}
+  .seitenleiste .gruppe{flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px}
+  .gruppen-name{padding:0 4px 0 0}
+  .seitenleiste button{min-height:44px;border:1px solid var(--linie)}
+}
 @media (max-width:640px){
-  section.block.frage h2{font-size:23px}
   .kpis.zwei{grid-template-columns:minmax(0,1fr)}
-  button.bar.zeile .n{min-width:0}
+  button.bar.zeile .n,.funktionsliste button.bar.zeile .n{min-width:0}
+  .karte{padding:14px 14px 18px}
 }
 
 footer{padding:28px 0 36px}
 .fussnote{margin:0;color:var(--leise);font-size:14px}
 
 @media (max-width:999px){
-  .raster{column-gap:32px}
-  section.block.klein{grid-column:span 3}
   .kpis.fuenf,.kpis.vier{grid-template-columns:repeat(2,minmax(0,1fr))}
   .kpis.fuenf .kpi:last-child{grid-column:1 / -1}
   .kpis.sechs{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -221,7 +241,6 @@ footer{padding:28px 0 36px}
 @media (max-width:860px){
   .sprache button{min-height:44px;padding:0 14px}
   .knopf.klein,.schalter{min-height:44px}
-  .cols{column-count:1}
   /* Kopf ohne feste Höhe, nicht mehr mitlaufend; die Elemente des Menüs liegen direkt in der Kopfzeile */
   .kopfleiste{position:static}
   .kopf{height:auto;flex-wrap:wrap;padding-top:8px;padding-bottom:12px;gap:10px}
@@ -236,9 +255,6 @@ footer{padding:28px 0 36px}
   #zeitraum{order:3}
   #zeitraum button{padding:0 8px}
   .seitenkopf{padding-top:28px}
-  section.block{padding:24px 0 26px}
-  section.block.klein{grid-column:span 6}
-  .block h2{font-size:21px;margin-bottom:14px}
   .kpi{padding:14px 14px 12px}
   .kpi .v{font-size:30px}
   .kpi .v.wartet{font-size:18px}
@@ -316,7 +332,10 @@ ${SEITE_CSS}
       <p class="zeitraum-text" id="zeitraum-text"></p>
     </div>
   </div>
-  <div class="raster" id="daten"></div>
+  <div class="layout">
+    <nav class="seitenleiste" id="leiste" aria-label="Bereiche der Statistik"></nav>
+    <div class="inhalt-spalte" id="daten"></div>
+  </div>
 </main>
 
 <footer>

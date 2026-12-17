@@ -336,14 +336,20 @@ impl Run<'_> {
         let _lock = versekit_core::jsonio::lock_saves();
         let mut stock = AccountStock::load(self.paths);
         let mut added = Vec::new();
+        // The channel of the logs read: kept with the account, so the lists can tell a test channel's account apart.
+        let channel = versekit_core::channel_watch::current(self.paths);
+        let mut noted = false;
         for (identity, names) in finds {
             for (name, extra) in names {
                 if stock.add(&self.collection, identity, name, source, None) {
                     added.push((name.clone(), extra.clone()));
                 }
             }
+            if let Some(channel) = channel.as_deref().filter(|_| !names.is_empty()) {
+                noted |= stock.note_channel(identity, channel);
+            }
         }
-        if added.is_empty() {
+        if added.is_empty() && !noted {
             return 0;
         }
         if let Err(e) = stock.save(self.paths) {
@@ -351,7 +357,7 @@ impl Run<'_> {
             self.tell(News::Row(Row::Hint { text: Phrase::new("ov_bestand_fehler").into(), contract: None }));
             return 0;
         }
-        if rows {
+        if rows && !added.is_empty() {
             for (name, extra) in &added {
                 let row = self.found_row(name, extra.as_ref(), false);
                 self.tell(News::Row(row));
@@ -365,12 +371,35 @@ impl Run<'_> {
 /// The setting that says the lists of the other accounts were built from all kept logs once.
 const ACCOUNT_LISTS_BUILT: &str = "konten_bestand_gelesen";
 
+/// The setting that says the channels of the accounts were taken from the logs of all channels once.
+/// `_2`: the first run took the channel by handle too, so a LIVE log of the main account marked the second account
+/// of the same handle as LIVE; the channels are dropped and derived again, by number only.
+const ACCOUNT_CHANNELS_DERIVED: &str = "konten_kanaele_abgeleitet_2";
+
+/// Once: the channels of the lists are taken anew from the logs of every installed channel.
+fn derive_account_channels(paths: &Paths) {
+    if paths.setting_bool(ACCOUNT_CHANNELS_DERIVED, false) {
+        return;
+    }
+    let _lock = versekit_core::jsonio::lock_saves();
+    let mut stock = AccountStock::load(paths);
+    if stock.rebuild_channels(paths)
+        && let Err(e) = stock.save(paths)
+    {
+        errors::record("watcher.konten_kanaele", &e);
+        return;
+    }
+    paths.set_setting(ACCOUNT_CHANNELS_DERIVED, versekit_core::jsonio::Value::Bool(true));
+}
+
 /// The running contracts of the thread: what is open, the catalog behind
 /// their lines and the place the log reader leaves each section in.
 struct Contracts {
     live: Live,
     blueprints: ContractBlueprints,
     patterns: Patterns,
+    /// The wording of the payments per kill.
+    words: versekit_core::bounty::Words,
     section: std::sync::Arc<std::sync::Mutex<Section>>,
     /// The running log could not be read at the start (or at the last try): it is tried again.
     start_failed: bool,
@@ -395,6 +424,7 @@ impl Contracts {
             live: Live::new(),
             blueprints: ContractBlueprints::with_ini(paths, &ini),
             patterns,
+            words: versekit_core::bounty::Words::build(&ini),
             section,
             start_failed: false,
             start_next: None,
@@ -466,6 +496,7 @@ impl Contracts {
         let has = |n: &str| collection::contains(&run.data, n);
         let check = Check { blueprints: &self.blueprints, has: &has };
         let mut out = Vec::new();
+        self.live.count_from(self.words.clone(), &file, log.lines());
         self.live.at_start_log(&log, &self.patterns, &check, &hidden_load(run.paths), &mut out);
         run.tell_all(out);
         self.ends.clear();
@@ -1285,6 +1316,7 @@ fn run(
     if !built {
         paths.set_setting(ACCOUNT_LISTS_BUILT, versekit_core::jsonio::Value::Bool(true));
     }
+    derive_account_channels(paths);
     if !added.is_empty() {
         run.tell(News::Status(Phrase::new("nachgelesen").with("0", added.len()).with("1", report.files).into()));
     }

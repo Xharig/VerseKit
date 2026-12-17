@@ -53,7 +53,6 @@ use versekit_core::notepad;
 use versekit_core::paths::{Paths, name_key};
 use versekit_core::quality_mix::{self, Lot};
 use versekit_core::raw_prices::{BUY_QUALITY, RawPrices};
-use versekit_core::ships::{ERKUL_FILE, ErkulShips};
 use versekit_core::stock::{self, py_round};
 use versekit_core::stock_data::StockData;
 use versekit_core::stock_deductions::{self, Deduction};
@@ -230,7 +229,7 @@ pub enum ValuesWait {
 /// for the order of the list.
 fn spec_lines(book: &CraftBook, paths: &Paths) -> (Vec<String>, Vec<Option<i64>>) {
     use versekit_core::{blueprints as bp, catalog_cache};
-    let Some(catalog) = catalog_cache::load_current(paths) else {
+    let Some(catalog) = catalog_cache::load_current_shared(paths) else {
         return (vec![String::new(); book.items.len()], vec![None; book.items.len()]);
     };
     let size_kinds = bp::kinds_with_spread(&catalog, |b| b.size);
@@ -290,10 +289,7 @@ pub struct CraftingState {
     stock_seen: Option<SystemTime>,
     notes: Map,
     notes_seen: Option<SystemTime>,
-    /// The slots of the ships (erkul), for "fits into your ship".
-    ships: ErkulShips,
-    ships_seen: Option<SystemTime>,
-    /// The slots of the ships as the shopping list reads them, for the plan.
+    /// The slots of the ships (the game data, erkul's for what they lack), for "fits into your ship" and the plan.
     erkul: ErkulData,
     erkul_seen: [Option<SystemTime>; 4],
     /// The plan: every part the farm list counts, and how often each item is planned.
@@ -452,8 +448,6 @@ impl CraftingState {
             stock_seen: None,
             notes: hangar::empty(),
             notes_seen: None,
-            ships: ErkulShips::default(),
-            ships_seen: None,
             erkul: ErkulData::default(),
             erkul_seen: [None; 4],
             plan: plan::Plan::default(),
@@ -517,7 +511,6 @@ impl CraftingState {
         }
         state.reload_stock();
         state.reload_notes();
-        state.reload_ships();
         state.reload_erkul();
         state
     }
@@ -672,7 +665,7 @@ impl CraftingState {
             self.ship_fit = (ShipFit::Off, None);
             return;
         };
-        let fit = match erkul_slots::SlotTable::of(&self.ships, erkul_slots::ship_id(entry)) {
+        let fit = match erkul_slots::SlotTable::of(&self.erkul.ships, erkul_slots::ship_id(entry)) {
             None => ShipFit::NoData,
             Some(table) => {
                 // The blueprint of an item as "fits into your ship" finds it: by the comparable name.
@@ -852,14 +845,6 @@ impl CraftingState {
         self.ship_version += 1;
     }
 
-    fn reload_ships(&mut self) {
-        let Some(paths) = &self.paths else { return };
-        let file = paths.app_file(ERKUL_FILE);
-        self.ships_seen = Self::file_time(&file);
-        self.ships = ErkulShips::load(&file);
-        self.ship_version += 1;
-    }
-
     fn reload_erkul(&mut self) {
         let Some(paths) = &self.paths else { return };
         self.erkul_seen = ErkulData::files(paths).map(|file| Self::file_time(&file));
@@ -876,10 +861,9 @@ impl CraftingState {
         self.looked_at = now;
         let Some(paths) = &self.paths else { return };
         let erkul_changed = ErkulData::files(paths).map(|file| Self::file_time(&file)) != self.erkul_seen;
-        let (stock_changed, notes_changed, ships_changed) = (
+        let (stock_changed, notes_changed) = (
             Self::file_time(&paths.app_file(stock::RAW_FILE)) != self.stock_seen,
             Self::file_time(&paths.app_file(NOTES_FILE)) != self.notes_seen,
-            Self::file_time(&paths.app_file(ERKUL_FILE)) != self.ships_seen,
         );
         if erkul_changed {
             self.reload_erkul();
@@ -889,9 +873,6 @@ impl CraftingState {
         }
         if notes_changed {
             self.reload_notes();
-        }
-        if ships_changed {
-            self.reload_ships();
         }
     }
 
@@ -1564,15 +1545,24 @@ fn item_head(
     action
 }
 
-/// "Fits into your ship": the answer nobody else can give, because erkul knows the slots of every ship but not
-/// your hangar, and the watcher knows your hangar but not the slots. ⚠ Bold and in colour: grey under a long
-/// block of recipe is overlooked, and both answers (fits, fits nowhere) deserve to be seen.
+/// "Fits into your ship": the slots of the game data held against your hangar; a ship named with erkul has its
+/// slots from there, the game data lacking it. ⚠ Bold and in colour: grey under a long block of recipe is
+/// overlooked, and both answers (fits, fits nowhere) deserve to be seen.
 fn fits_block(ui: &mut Ui, scheme: &Scheme, state: &CraftingState, catalog: &CatalogCache, item: &CraftItem) {
     let Some(blueprint) = catalog.blueprints.iter().find(|b| b.key == name_key(&item.basis)) else { return };
     let ships = hangar::ships(&state.notes);
     let part = (blueprint.maker.as_deref(), blueprint.name.as_str());
-    let (text, tint, muted) = match erkul_slots::fit_answer(&state.ships, &blueprint.kind, blueprint.size, part, &ships)
-    {
+    let slots = &state.erkul.ships;
+    // The entry of the ship `name` as the sentence says it: marked where its slots are erkul's alone.
+    let marked = |name: &str, entry_said: String| {
+        let entry = ships.iter().find(|ship| hangar::field_text(ship, "name") == name);
+        if entry.is_some_and(|ship| slots.from_fallback(erkul_slots::ship_id(ship))) {
+            tf("s_hg_passt_rueckfall", &[("name", Arg::from(entry_said))])
+        } else {
+            entry_said
+        }
+    };
+    let (text, tint, muted) = match erkul_slots::fit_answer(slots, &blueprint.kind, blueprint.size, part, &ships) {
         FitAnswer::Silent => return,
         FitAnswer::EmptyHangar => (t("s_hg_passt_leer"), scheme.sub, true),
         FitAnswer::NoData => {
@@ -1587,11 +1577,12 @@ fn fits_block(ui: &mut Ui, scheme: &Scheme, state: &CraftingState, catalog: &Cat
             let names: Vec<String> = found
                 .iter()
                 .map(|(name, count)| {
-                    if *count > 1 {
+                    let said = if *count > 1 {
                         tf("s_hg_passt_mehrfach", &[("name", Arg::from(name.as_str())), ("n", Arg::Int(*count))])
                     } else {
                         name.clone()
-                    }
+                    };
+                    marked(name, said)
                 })
                 .collect();
             (tf("s_hg_passt_in", &[("schiffe", Arg::from(names.join(", ")))]), scheme.accent, false)
@@ -2571,6 +2562,7 @@ mod tests {
     use versekit_core::language::{Choice, set_thread_language};
     use versekit_core::paths::Host;
     use versekit_core::pypath::Flavor;
+    use versekit_core::ships::{ERKUL_FILE, ErkulShips};
     use versekit_gamedata::farm::PlanCount;
 
     use super::list::{self, Line as ListLine};
@@ -3517,7 +3509,7 @@ mod tests {
         if let Some(stored) = ships_json {
             let file = page.paths.as_ref().unwrap().app_file(ERKUL_FILE);
             std::fs::write(&file, stored).unwrap();
-            page.reload_ships();
+            page.reload_erkul();
         }
         let mut catalog = CatalogCache::default();
         catalog.blueprints.push(versekit_core::catalog_cache::Blueprint {
@@ -3545,10 +3537,11 @@ mod tests {
         let (mut page, catalog) = fits_page("fits-in", eclipse, Some(SHIPS));
         let shown = frame_with(&ctx, &mut page, &[], 900.0, &catalog);
         // Written out: the names of the values must be those of the text, or the braces would stand there.
-        assert!(shown.contains(&"Passt in deine Schiffe: Eclipse (3×)".to_string()), "{shown:?}");
+        // No game data are read here, so the slots are erkul's and the ship says so.
+        assert!(shown.contains(&"Passt in deine Schiffe: Eclipse (3×) [laut erkul.games]".to_string()), "{shown:?}");
         set_thread_language(Choice::En);
         let shown = frame_with(&ctx, &mut page, &[], 900.0, &catalog);
-        assert!(shown.contains(&"Fits your ships: Eclipse (3×)".to_string()), "{shown:?}");
+        assert!(shown.contains(&"Fits your ships: Eclipse (3×) [per erkul.games]".to_string()), "{shown:?}");
         assert!(!shown.iter().any(|s| s.contains('{') && s.contains('}')), "{shown:?}");
         set_thread_language(Choice::De);
 
@@ -3575,6 +3568,57 @@ mod tests {
         assert!(!shown.iter().any(|s| s.contains("Eclipse")), "{shown:?}");
     }
 
+    /// The game data hold the Gladius with a cooler of size 2 and lack the Eclipse; erkul knows both and gives the
+    /// Gladius a cooler of size 1 only.
+    #[test]
+    fn the_game_data_say_what_fits_and_a_ship_they_lack_is_marked() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let ctx = context();
+        let game = r#"{"format": 4, "spielversion": "4.2", "hersteller": {"aegisdynamics": "aegs"},
+            "schiffe": {"aegisgladius": {"id": "aegs_gladius", "name": "Gladius",
+                "plaetze": [{"art": "Cooler", "groesse": 2, "anzahl": 1}]}}}"#;
+        let both = r#"{"format": 1, "schiffe": [{"name": "Eclipse", "hersteller": "Aegis Dynamics"},
+            {"name": "Gladius", "hersteller": "Aegis Dynamics"}]}"#;
+        let (mut page, catalog) = fits_page("fits-game", both, Some(SHIPS));
+        let file = page.paths.as_ref().unwrap().app_file(versekit_core::erkul_slots::GAME_SHIPS_FILE);
+        std::fs::write(file, game).unwrap();
+        page.reload_erkul();
+        let shown = frame_with(&ctx, &mut page, &[], 900.0, &catalog);
+        let said = "Passt in deine Schiffe: Eclipse (3×) [laut erkul.games], Gladius";
+        assert!(shown.contains(&said.to_string()), "{shown:?}");
+
+        // The pictures are kept for the eyes where `VERSEKIT_PICTURES` names a folder.
+        let have = HashSet::new();
+        let size = vec2(900.0, 1200.0);
+        for (ship, file) in [("", "herstellung-rueckfall.png"), ("Eclipse", "herstellung-rueckfall-schiff.png")] {
+            use egui_kittest::TestRenderer as _;
+            page.picks.ship = ship.into();
+            let fresh = context();
+            let mut atlas = crate::test_picture::Atlas::default();
+            let mut output = None;
+            for _ in 0..4 {
+                let input =
+                    egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+                let mut drawn = fresh.run_ui(input, |ui| {
+                    show_page(ui, versekit_core::theme::current(), &mut page, &Shared { have: &have, catalog: &catalog });
+                });
+                atlas.handle_delta(&mut drawn.textures_delta);
+                output = Some(drawn);
+            }
+            let ground = crate::color(versekit_core::theme::current().bg);
+            let image = crate::test_picture::picture(&fresh, &output.expect("frames"), &atlas, size, 1.0, ground);
+            crate::test_picture::keep(&image, file);
+        }
+
+        // The parts of one ship: the note stands for the ship of erkul and not for the one of the game data.
+        for (ship, marked) in [("Eclipse", true), ("Gladius", false)] {
+            page.picks.ship = ship.into();
+            let shown = frame_with(&ctx, &mut page, &[], 900.0, &catalog);
+            assert_eq!(shown.contains(&t("s_he_schiff_rueckfall")), marked, "{ship}: {shown:?}");
+        }
+    }
+
     #[test]
     fn a_blueprint_without_slot_data_fetches_them_once_and_says_so() {
         use crate::slot_sync::tests::{Counter, WAIT};
@@ -3593,7 +3637,7 @@ mod tests {
         assert_eq!(counter.catalogs(), 1, "the first frame fetched");
         // Shown again without data, in the same program run: the blueprint does not ask a second time.
         std::fs::remove_file(page.paths.as_ref().unwrap().app_file(ERKUL_FILE)).unwrap();
-        page.ships = ErkulShips::default();
+        page.erkul.ships = ErkulShips::default();
         let _ = frame_with(&ctx, &mut page, &[], 900.0, &catalog);
         // A frame may draw the page more than once; every drawing asks.
         assert!(page.sync.asked(crate::slot_sync::Trigger::BlueprintNoData) >= 2);
@@ -3624,7 +3668,7 @@ mod tests {
         page.reload_notes();
         if let Some(stored) = ships_json {
             std::fs::write(page.paths.as_ref().unwrap().app_file(ERKUL_FILE), stored).unwrap();
-            page.reload_ships();
+            page.reload_erkul();
         }
         let mut catalog = CatalogCache::default();
         for (item, kind) in [("Frostline", "Cooler"), ("Arc Shield", "Shield"), ("Grand Core", "PowerPlant")] {
@@ -3720,7 +3764,7 @@ mod tests {
             for (index, item) in page.book.items.iter().enumerate() {
                 let blueprint = catalog.blueprints.iter().find(|b| b.key == name_key(&item.basis)).unwrap();
                 let part = (blueprint.maker.as_deref(), blueprint.name.as_str());
-                let answer = erkul_slots::fit_answer(&page.ships, &blueprint.kind, blueprint.size, part, &[ship]);
+                let answer = erkul_slots::fit_answer(&page.erkul.ships,&blueprint.kind, blueprint.size, part, &[ship]);
                 assert_eq!(
                     parts.contains_key(&index),
                     matches!(answer, FitAnswer::In(_)),
@@ -4224,7 +4268,6 @@ mod tests {
         std::fs::write(paths.app_file(ERKUL_FILE), PLAN_SHIPS).unwrap();
         std::fs::write(paths.app_file(NOTES_FILE), PLAN_FLEET).unwrap();
         bench.page.reload_notes();
-        bench.page.reload_ships();
         bench.page.reload_erkul();
         bench
     }
@@ -4293,7 +4336,6 @@ mod tests {
         std::fs::write(paths.app_file(ERKUL_FILE), erkul).unwrap();
         std::fs::write(paths.app_file(NOTES_FILE), format!(r#"{{"format": 1, "schiffe": [{}]}}"#, fleet.join(", "))).unwrap();
         bench.page.reload_notes();
-        bench.page.reload_ships();
         bench.page.reload_erkul();
         bench.click_text(&plan_title(20));
         bench.frame();

@@ -150,3 +150,86 @@ fn without_anything_missing_the_block_draws_nothing() {
     assert!(!shown.iter().any(|s| s.contains(&t("s_bc_titel"))), "{shown:?}");
     set_thread_language(Choice::Auto);
 }
+
+fn found(remembered: bool) -> Found {
+    Found {
+        channel: "LIVE".into(),
+        mark: "one".into(),
+        remembered: remembered.then(|| ("10.12.2026".into(), versekit_core::joysticks_memory::Compare::default())),
+        changes: vec![Changed {
+            action: "v_toggle_all_doors".into(),
+            group: "seat_general".into(),
+            old: "kb1_n".into(),
+            new: "kb1_g".into(),
+            new_taken: None,
+            old_taken: None,
+            old_own: false,
+        }],
+        against: String::new(),
+    }
+}
+
+fn with_memory(remembered: bool) -> CarryState {
+    CarryState { memory: Some(found(remembered)), remind: true, looked: true, ..CarryState::default() }
+}
+
+/// Draws the memory and the changed keys, clicks `words` one after the other; gives what was asked last.
+fn asked_after(state: CarryState, words: Vec<String>) -> Option<CarryAct> {
+    let mut state = state;
+    let mut harness = Harness::builder()
+        .with_size(vec2(800.0, 900.0))
+        .with_context_setup(crate::install)
+        .with_accessibility_check(false)
+        .allow_missing_glyphs()
+        .build_ui_state(
+            move |ui, asked: &mut Option<CarryAct>| {
+                let scheme = versekit_core::theme::current();
+                let one = show_changes(ui, scheme, &mut state, None, None);
+                let two = show_memory(ui, scheme, &state, None, None);
+                if let Some(act) = one.or(two) {
+                    *asked = Some(act);
+                }
+            },
+            None,
+        );
+    harness.run_steps(2);
+    for word in words {
+        // The switch and its name carry the same words: the switch stands last.
+        harness.get_all_by_label(&word).last().expect("on the screen").click();
+        harness.run_steps(2);
+    }
+    harness.state().clone()
+}
+
+#[test]
+fn a_changed_factory_key_is_kept_only_when_it_is_ticked() {
+    let _language = crate::language_lock();
+    set_thread_language(Choice::De);
+    let line = change_line(&found(false).changes[0], None);
+    assert!(line.contains("kb1_n → kb1_g"), "{line}");
+    let none = tf("s_bs_behalten", &[("0", Arg::from(0_usize))]);
+    assert_eq!(asked_after(with_memory(false), vec![none]), None, "nothing ticked, nothing asked");
+    let one = tf("s_bs_behalten", &[("0", Arg::from(1_usize))]);
+    assert_eq!(asked_after(with_memory(false), vec![line, one]), Some(CarryAct::KeepOld));
+    set_thread_language(Choice::Auto);
+}
+
+#[test]
+fn the_memory_asks_to_remember_and_switches_the_reminder() {
+    let _language = crate::language_lock();
+    set_thread_language(Choice::De);
+    assert_eq!(asked_after(with_memory(false), vec![t("s_bm_merken")]), Some(CarryAct::Remember));
+    assert_eq!(asked_after(with_memory(true), vec![t("s_bm_neu_merken")]), Some(CarryAct::Remember));
+    assert_eq!(asked_after(with_memory(true), vec![t("s_be_schalter")]), Some(CarryAct::Remind(false)));
+    set_thread_language(Choice::Auto);
+}
+
+#[test]
+fn the_keyboard_marks_take_the_lost_and_the_moved_keys_only() {
+    let mut state = state(false);
+    state.memory = Some(found(false));
+    let marks = state.marks();
+    let keys: Vec<&str> = marks.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(keys, ["lalt+o", "lalt+v", "n"], "no stick lines: {marks:?}");
+    assert_eq!(marks[2].1, Mark::Moved { action: "v_toggle_all_doors".into(), to: "g".into() });
+}

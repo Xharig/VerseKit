@@ -94,6 +94,9 @@ pub fn booking_error_text(error: OrgError) -> String {
     if error.code == E_SCOPE {
         return t("s_od_f_recht");
     }
+    if error.code == versekit_core::orgstd::E_TEST_CHANNEL {
+        return t("s_os_f_testkanal");
+    }
     if error.code == E_NETWORK || error.status == 0 {
         return t("s_oa_f_netz");
     }
@@ -129,7 +132,8 @@ fn order_body(ui: &mut Ui, scheme: &Scheme, state: &mut OrgOrdersState, ask: &As
     ui.add_space(4.0);
     for line in &order.lines {
         ui.horizontal_wrapped(|row| {
-            row.label(RichText::new(&line.item).strong());
+            let shown = crate::widgets::bold(row, line.item.clone(), egui::TextStyle::Body);
+            crate::links::name_link_text(row, &[crate::links::Kind::Ore, crate::links::Kind::Item], &line.item, shown, None);
             let text = tf(
                 "s_oa_zeile",
                 &[
@@ -185,7 +189,8 @@ fn form(ui: &mut Ui, scheme: &Scheme, state: &mut OrgOrdersState, ask: &Ask<'_>,
         ui.add_space(4.0);
         for (line, text) in order.lines.iter().zip(form.amounts.iter_mut()) {
             ui.horizontal_wrapped(|row| {
-                row.label(RichText::new(&line.item).strong());
+                let shown = crate::widgets::bold(row, line.item.clone(), egui::TextStyle::Body);
+            crate::links::name_link_text(row, &[crate::links::Kind::Ore, crate::links::Kind::Item], &line.item, shown, None);
                 let open = tf("s_oa_offen_menge", &[("menge", Arg::from(amount_text(line.open(), line.unit)))]);
                 row.label(RichText::new(open).color(crate::color(scheme.sub)));
                 let name = tf("s_oa_menge_name", &[("ware", Arg::from(line.item.as_str()))]);

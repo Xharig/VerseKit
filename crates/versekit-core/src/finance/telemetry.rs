@@ -259,6 +259,7 @@ mod tests {
             sales: Vec::new(),
             movements: Vec::new(),
             transfers: Vec::new(),
+            awards: Vec::new(),
         };
         let counts = [Count { time: 100, balance: 200_000, logged: None, unseen: None, requested: 0.0, telemetry: false }];
         let namer = Namer { item: &|_, _| None, place: &|_| None };

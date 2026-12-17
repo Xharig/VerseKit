@@ -493,6 +493,8 @@ pub struct RowExtra {
     pub examples: Vec<String>,
     /// The reader changed, not the game.
     pub reader_note: bool,
+    /// The entries are only written differently by the reader; the row has no fields.
+    pub respelled: bool,
     /// The kind of each field of the row by its path (`wert`, `text`, `form`).
     pub kinds: Vec<(String, String)>,
 }
@@ -616,6 +618,7 @@ pub fn own_extras(paths: &Paths, version: &str) -> Option<OwnExtras> {
                     count: usize::try_from(whole(field(item, "anzahl"))).unwrap_or(0).max(1),
                     examples,
                     reader_note: text(item, "hinweis") == "leser_geaendert",
+                    respelled: text(item, "hinweis") == "nur_schreibweise",
                     kinds,
                 };
                 extras.rows.insert((area.clone(), mark, text(item, "id")), row);

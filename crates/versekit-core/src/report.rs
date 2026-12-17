@@ -849,7 +849,8 @@ mod tests {
     }
 
     fn redactor() -> Redactor {
-        let home = [("HOME", "/home/spieler"), ("USERPROFILE", "/home/spieler")];
+        let data = crate::testdir::fresh("bericht-daten").to_string_lossy().into_owned();
+        let home = [("HOME", "/home/spieler"), ("USERPROFILE", "/home/spieler"), ("VERSEKIT_HOME", data.as_str())];
         Redactor::new(&Paths::new(Host::new(Flavor::Posix, &home, "/")))
     }
 

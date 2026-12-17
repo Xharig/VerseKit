@@ -26,6 +26,7 @@ use versekit_core::game_picture::{self, Fetched};
 use versekit_core::language::{self, Lang};
 use versekit_core::paths::Paths;
 use versekit_core::scan_notice::{Notice, NoticeKind};
+use versekit_core::screen_grab::ScreenUse;
 use versekit_core::signature_watch::Screen;
 use versekit_core::writeguard;
 
@@ -80,7 +81,7 @@ pub fn take(paths: Paths, guard: writeguard::State, done: Sender<Outcome>, wake:
     let refused = done.clone();
     let started = std::thread::Builder::new().name("spielbild-hotkey".into()).spawn(move || {
         writeguard::adopt(&guard);
-        let fetched = game_picture::take_now(&mut Screen, &paths.app_file(game_picture::FILE));
+        let fetched = game_picture::take_now(&mut Screen(ScreenUse::OnePicture), &paths.app_file(game_picture::FILE));
         if let Fetched::Failed(error) = &fetched {
             versekit_core::errors::record("overlay.spielbild_hotkey", &error.key());
         }

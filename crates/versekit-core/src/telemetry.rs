@@ -67,7 +67,7 @@ pub const FRESH: Duration = Duration::from_millis(1500);
 #[derive(Clone, Debug, Default)]
 pub struct State {
     /// The bytes of each group of `TelemetryStreamResponse` by its field number, with the time they came.
-    groups: [Option<(Vec<u8>, Instant)>; 9],
+    groups: [Option<(Vec<u8>, Instant)>; 10],
     events: [u32; 7],
     last_event: Option<u8>,
     messages: u64,
@@ -86,7 +86,7 @@ impl State {
             let Raw::Bytes(bytes) = raw else { continue };
             match number {
                 5 => self.count_events(bytes),
-                3 | 4 | 6 | 7 | 8 => self.groups[number as usize] = Some((bytes.to_vec(), now)),
+                1 | 3 | 4 | 6 | 7 | 8 | 9 => self.groups[number as usize] = Some((bytes.to_vec(), now)),
                 _ => {}
             }
         }
@@ -134,6 +134,11 @@ impl State {
         (now.saturating_duration_since(*at) <= FRESH).then_some(bytes.as_slice())
     }
 
+    /// Whether the stream is one of 5.0 at `now`: only that one carries a header.
+    fn is_5_0(&self, now: Instant) -> bool {
+        self.group(1, now).is_some()
+    }
+
     /// The message at `path` below the group (the first number): `None` when a message on the way is missing.
     fn message(&self, path: &[u32], now: Instant) -> Option<Vec<(u32, Raw<'_>)>> {
         let (first, rest) = path.split_first()?;
@@ -167,15 +172,73 @@ impl State {
             }
             Source::ShipFloat(path) => {
                 let (fields, leaf) = self.parent(path, now)?;
+                // 5.0 writes these only where it has them (`optional`): there a missing one is no 0.
                 let value = match wire::last(&fields, leaf) {
                     Some(Raw::Fixed32(bits)) => f32::from_bits(bits),
+                    None if self.is_5_0(now) => return None,
                     None => 0.0,
                     Some(_) => return None,
                 };
                 let ship = self.message(&[3, 2], now)?;
-                let of_5_0 = [10, 12].iter().any(|n| wire::last(&ship, *n).is_some());
+                let of_5_0 = self.is_5_0(now) || [10, 12].iter().any(|n| wire::last(&ship, *n).is_some());
                 (value.is_finite() && value.abs() < 1e30 && (value > 0.0 || of_5_0))
                     .then_some(Reading::Number(f64::from(value)))
+            }
+            Source::OptFloat(path) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                let value = match wire::last(&fields, leaf) {
+                    Some(Raw::Fixed32(bits)) => f32::from_bits(bits),
+                    None if self.is_5_0(now) => return None,
+                    None => 0.0,
+                    Some(_) => return None,
+                };
+                (value.is_finite() && value.abs() < 1e30).then_some(Reading::Number(f64::from(value)))
+            }
+            Source::Double(path) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                let Some(Raw::Fixed64(bits)) = wire::last(&fields, leaf) else { return None };
+                let value = f64::from_bits(bits);
+                (value.is_finite() && value.abs() < 1e30).then_some(Reading::Number(value))
+            }
+            Source::IntFrom5(path) => {
+                if !self.is_5_0(now) {
+                    return None;
+                }
+                let (fields, leaf) = self.parent(path, now)?;
+                match wire::last(&fields, leaf) {
+                    Some(Raw::Varint(v)) => Some(Reading::Whole(v as i64)),
+                    None => Some(Reading::Whole(0)),
+                    Some(_) => None,
+                }
+            }
+            Source::Names(path) => {
+                let names: Vec<String> = wire::all(&self.message(path, now)?, 1)
+                    .into_iter()
+                    .filter_map(|raw| {
+                        let Raw::Bytes(inner) = raw else { return None };
+                        let fields = wire::fields(inner)?;
+                        let Some(Raw::Bytes(name)) = wire::last(&fields, 2) else { return None };
+                        (!name.is_empty()).then(|| String::from_utf8_lossy(name).into_owned())
+                    })
+                    .collect();
+                (!names.is_empty()).then(|| Reading::Text(names.join(" › ")))
+            }
+            Source::Progress(path, done, total) => {
+                let fields = self.message(path, now)?;
+                let count = |n| match wire::last(&fields, n) {
+                    Some(Raw::Varint(v)) => v,
+                    _ => 0,
+                };
+                let (done, total) = (count(done), count(total));
+                (total > 0).then(|| Reading::Text(format!("{done}/{total}")))
+            }
+            Source::Until(path) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                let Some(Raw::Varint(end)) = wire::last(&fields, leaf) else { return None };
+                let end = i64::try_from(end).ok().filter(|end| *end > 0)?;
+                let today = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
+                let left = end.saturating_sub(i64::try_from(today.as_millis()).ok()?);
+                Some(Reading::Number((left.max(0) as f64) / 1000.0))
             }
             Source::Int(path) => {
                 let (fields, leaf) = self.parent(path, now)?;

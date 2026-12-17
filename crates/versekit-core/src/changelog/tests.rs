@@ -300,3 +300,36 @@ fn the_built_in_logs_have_the_same_versions_in_both_languages_and_a_current_bloc
     assert!(!points_by_kind(&german[0].text).is_empty());
     assert!(!history(Lang::En, &[]).is_empty());
 }
+
+#[test]
+fn a_point_is_split_into_name_first_sentence_and_rest() {
+    let point = split_point("**Tastaturkarte:** Die Seite hat zwei Reiter, z. B. am 3. Dezember. Der neue zeigt mehr.");
+    assert_eq!(point.name, "Tastaturkarte");
+    assert_eq!(point.first, "Die Seite hat zwei Reiter, z. B. am 3. Dezember.");
+    assert_eq!(point.rest, "Der neue zeigt mehr.");
+    // A mark inside brackets or quotes ends no sentence, a version number with a dot at the end does.
+    let point = split_point("**Neu:** Er heißt „Los. Jetzt“ (siehe oben. Unten) und gilt bis 5.0. Danach nicht.");
+    assert_eq!(point.first, "Er heißt „Los. Jetzt“ (siehe oben. Unten) und gilt bis 5.0.");
+    assert_eq!(point.rest, "Danach nicht.");
+    // A sentence may begin with a version number, a day number ends none.
+    assert_eq!(split_point("Kommt am 3. Dezember dazwischen. 5.9.0 bringt mehr.").first, "Kommt am 3. Dezember dazwischen.");
+    // Without a name, and with one sentence only.
+    let point = split_point("Ein einziger Satz ohne Namen.");
+    assert_eq!((point.name.as_str(), point.rest.as_str()), ("", ""));
+    assert_eq!(point.first, "Ein einziger Satz ohne Namen.");
+    // A colon far in, or after a whole sentence, names nothing.
+    assert_eq!(split_point("Es ging. Und zwar so: gut.").name, "");
+}
+
+#[test]
+fn every_point_of_the_newest_version_has_a_name_and_a_short_first_sentence() {
+    for lang in [Lang::De, Lang::En] {
+        let newest = history(lang, &[]).into_iter().find(|e| e.version == "v5.10.0").expect("the version");
+        for (_, line) in points_by_kind(&newest.text) {
+            let point = split_point(&line);
+            assert!(!point.name.is_empty(), "a name: {line}");
+            let length = line.chars().count();
+            assert!(length <= 300, "short ({length}): {line}");
+        }
+    }
+}

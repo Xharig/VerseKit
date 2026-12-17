@@ -145,7 +145,7 @@ fn a_statistics_file_of_format_6_reads_its_logs_again_and_keeps_the_sessions_of_
     let src = LogSource::new(&paths, LogSource::sources_of(&paths));
     assert_eq!(play_stats::catch_up(&src, std::slice::from_ref(&log), &|| 0.0), 1, "the log is read again");
     let after = read(&file);
-    assert_eq!(number(&after, "format"), Some(7.0));
+    assert_eq!(number(&after, "format"), Some(play_stats::FORMAT as f64));
     let all = sessions_text(&after);
     assert!(all.contains(kept.trim_matches(['{', '}'])), "the session of the gone log stays: {all}");
     assert!(all.contains("\"erstickt\": 1"), "{all}");

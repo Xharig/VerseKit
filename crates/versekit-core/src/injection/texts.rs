@@ -46,6 +46,7 @@ pub struct Words {
     pub chance: &'static str,
     pub rep_min: &'static str,
     pub rep_max: &'static str,
+    pub rank_gone: &'static str,
     pub payout: &'static str,
     /// Said before an amount that is only a guide: `Belohnung: ca. 34.000 aUEC`.
     pub approx: &'static str,
@@ -114,6 +115,7 @@ pub const GERMAN: Words = Words {
     chance: "Chance auf Bauplan",
     rep_min: "Min. Reputation",
     rep_max: "Max. Reputation",
+    rank_gone: "Rang nicht erreichbar",
     payout: "Belohnung",
     approx: "ca.",
     gain: "Rufpunkte",
@@ -171,6 +173,7 @@ pub const ENGLISH: Words = Words {
     chance: "Blueprint chance",
     rep_min: "Min. reputation",
     rep_max: "Max. reputation",
+    rank_gone: "Rank cannot be reached",
     payout: "Payout",
     approx: "approx.",
     gain: "Reputation gain",

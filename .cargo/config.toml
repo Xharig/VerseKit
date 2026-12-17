@@ -8,11 +8,12 @@ git-fetch-with-cli = true
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
 
-# Every process cargo starts (tests, examples, `cargo run`) works on a machine of its own below `target/`:
-# `paths::Host::current` puts home, Documents, the configuration and the local folders there and leaves the
-# registry alone. A program file started directly does not get it.
+# Every process cargo starts (tests, examples, `cargo run`) works on a machine of its own in the temporary folder:
+# for this bare name `paths::Host::current` takes `<temp>\versekit-testumgebung-<working folder>` and puts home,
+# Documents, the configuration and the local folders there, and leaves the registry alone. A path given instead (in
+# the environment) is taken as it is. A program file started directly does not get it.
 [env]
-VERSEKIT_TESTUMGEBUNG = { value = "target/testumgebung", relative = true }
+VERSEKIT_TESTUMGEBUNG = "versekit-testumgebung"
 # Every test runs on a thread of the test runner with 2 MiB of stack; a whole page drawn in a debug build (frames
 # without optimisation) can need more. 8 MiB for those threads, so a check fails on its asserts, not on the stack.
 RUST_MIN_STACK = "8388608"

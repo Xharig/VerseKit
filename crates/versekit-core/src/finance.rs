@@ -261,6 +261,8 @@ pub struct Totals {
     pub transfers_in: Flow,
     /// Transfers sent to other players.
     pub transfers_out: Flow,
+    /// Payments per kill of standing contracts.
+    pub bounties: Flow,
     /// Contracts completed.
     pub contracts: usize,
     /// Of them, those whose catalog entry states a reward, and what these add up to.
@@ -284,7 +286,7 @@ pub struct Totals {
 impl Totals {
     /// What was earned: goods and items sold, contracts that state their reward. Transfers are no earnings.
     pub fn income(&self) -> f64 {
-        self.trade.sum + self.shop_sales.sum + self.contracts_reward + self.telemetry_in.sum
+        self.trade.sum + self.shop_sales.sum + self.contracts_reward + self.bounties.sum + self.telemetry_in.sum
     }
 
     /// The changes of the balance the telemetry shows without a booking of the log (`entries`: the account) that
@@ -371,6 +373,9 @@ pub fn totals(sessions: &[Session], contracts: Contracts<'_>, window: Window) ->
         for transfer in session.transfers.iter().filter(|t| window.contains(t.time)) {
             let flow = if transfer.incoming { &mut out.transfers_in } else { &mut out.transfers_out };
             flow.add(transfer.amount as f64, true);
+        }
+        for award in session.awards.iter().filter(|a| window.contains(a.time)) {
+            out.bounties.add(award.amount as f64, true);
         }
     }
     for contract in contracts.iter().filter(|contract| window.contains(contract.time)) {
@@ -525,6 +530,8 @@ pub enum Booking {
     GoodsBought,
     TransferIn,
     TransferOut,
+    /// A payment per kill of a standing contract.
+    Bounty,
     /// A contract completed that states a reward.
     ContractDone,
     /// A contract others were on, completed: the share paid is not known, nothing is booked.
@@ -607,11 +614,24 @@ pub fn account_real(
     contracts: Contracts<'_>,
     namer: &Namer<'_>,
 ) -> Account {
+    account_by_day(counts, steps, sessions, contracts, namer, &local_offset)
+}
+
+/// [`account_real`] with the time zone given: the payments per kill make one line for each calendar day of it.
+fn account_by_day(
+    counts: &[Count],
+    steps: &[telemetry::Step],
+    sessions: &[Session],
+    contracts: Contracts<'_>,
+    namer: &Namer<'_>,
+    offset: &dyn Fn(i64) -> i64,
+) -> Account {
     let mut counts = counts.to_vec();
     counts.sort_by_key(|c| c.time);
     let Some((first, later)) = counts.split_first() else { return Account::default() };
     let mut lines = bookings(sessions, contracts, namer, first.time);
     telemetry::attribute(&mut lines, steps, first.time);
+    let lines = merge_bounties(lines, later, offset);
     let opening = if first.telemetry { Booking::TelemetryOpening } else { Booking::Opening };
     let mut entries = vec![Entry { balance: first.balance as f64, ..line(first.time, opening, first.balance as f64) }];
     let mut running = first.balance as f64;
@@ -638,6 +658,57 @@ pub fn account_real(
         check(&mut entries, &mut running, count);
     }
     Account { entries }
+}
+
+/// The payments per kill, one line for each calendar day (of the time zone `offset` gives): the sum, dated at the
+/// last payment of the day, with the number of kills as its quantity. The telemetry has attributed its real amounts
+/// to the single payments before. A later count ends a line, so that the line never holds what the count already
+/// holds: the balances stay what they were with one line per payment.
+fn merge_bounties(lines: Vec<Entry>, later: &[Count], offset: &dyn Fn(i64) -> i64) -> Vec<Entry> {
+    struct Day {
+        sum: f64,
+        kills: u32,
+        real: bool,
+        expected: f64,
+        last: usize,
+    }
+    let key = |entry: &Entry| (day_number(entry.time, offset), later.iter().filter(|c| c.time < entry.time).count());
+    let mut days: Vec<((i64, usize), Day)> = Vec::new();
+    for (at, entry) in lines.iter().enumerate().filter(|(_, e)| e.kind == Booking::Bounty) {
+        let key = key(entry);
+        let slot = match days.iter().position(|(k, _)| *k == key) {
+            Some(slot) => slot,
+            None => {
+                days.push((key, Day { sum: 0.0, kills: 0, real: false, expected: 0.0, last: at }));
+                days.len() - 1
+            }
+        };
+        let day = &mut days[slot].1;
+        day.sum += entry.amount;
+        day.kills += 1;
+        day.real |= entry.real;
+        day.expected += entry.expected.unwrap_or(entry.amount);
+        day.last = at;
+    }
+    let mut out = Vec::with_capacity(lines.len());
+    for (at, entry) in lines.into_iter().enumerate() {
+        if entry.kind != Booking::Bounty {
+            out.push(entry);
+            continue;
+        }
+        let key = key(&entry);
+        let Some((_, day)) = days.iter().find(|(k, _)| *k == key) else { continue };
+        if day.last != at {
+            continue;
+        }
+        out.push(Entry {
+            quantity: day.kills,
+            real: day.real,
+            expected: day.real.then_some(day.expected),
+            ..line(entry.time, Booking::Bounty, day.sum)
+        });
+    }
+    out
 }
 
 /// A line of the statement without balance, names or counts.
@@ -716,6 +787,9 @@ pub fn bookings(sessions: &[Session], contracts: Contracts<'_>, namer: &Namer<'_
         for transfer in session.transfers.iter().filter(|t| t.time > first.time) {
             let (kind, sign) = if transfer.incoming { (Booking::TransferIn, 1.0) } else { (Booking::TransferOut, -1.0) };
             lines.push(line(transfer.time, kind, sign * transfer.amount as f64));
+        }
+        for award in session.awards.iter().filter(|a| a.time > first.time) {
+            lines.push(line(award.time, Booking::Bounty, award.amount as f64));
         }
     }
     // Stable: what the journal lists first stays first at one moment.

@@ -302,7 +302,7 @@ fn kind_key(kind: Kind) -> &'static str {
 fn highlight_page(ui: &mut Ui, scheme: &Scheme, point: &Highlight, texture: Option<&TextureHandle>, room: f32) -> f32 {
     let width = ui.available_width();
     if let Some(texture) = texture {
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let scale = (width / size.x).min(room / size.y).min(1.0);
         let shown = size * scale;
         ui.vertical_centered(|ui| {
@@ -571,7 +571,7 @@ mod tests {
                 let picture = bench.state.pictures.last().expect("a picture");
                 assert_eq!((picture.name, picture.lang), (point.picture, lang));
                 let texture = picture.texture.clone().expect("the picture is loaded");
-                assert_eq!(texture.size(), [700, 430], "{}", point.picture);
+                assert_eq!(texture.resolution(), [700, 430], "{}", point.picture);
                 assert!(shown.textures.contains(&texture.id()), "{lang:?} {}", point.picture);
             }
         }
@@ -599,7 +599,7 @@ mod tests {
             );
         }
         let texture = bench.state.pictures.iter().find_map(|p| p.texture.clone()).expect("the picture is loaded");
-        assert_eq!(texture.size(), [700, 430]);
+        assert_eq!(texture.resolution(), [700, 430]);
         assert!(shown.textures.contains(&texture.id()), "the picture is painted");
         // The card view is tried, not looked at; the first page has no way back.
         assert!(shown.shows(&label(&t("gal_ausprobieren"), ButtonKind::Strong)));

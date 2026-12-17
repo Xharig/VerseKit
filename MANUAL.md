@@ -84,6 +84,14 @@ Liegt dein Präfix woanders, trägst du den Ordner des Spiels im Assistenten ode
 
 **Tastenkombination.** Unter X11 greift sie überall. Unter Wayland kann kein Programm eine Taste für den ganzen Desktop belegen; VerseKit läuft dort über XWayland, und die Taste greift, solange das Spiel vorn ist. Für überall zeigt *Einstellungen → Overlay* unter der Tastenkombination einen fertigen Befehl, den du im System auf ein eigenes Kürzel legst (KDE Plasma: *Systemeinstellungen → Tastatur → Kurzbefehle → Neu hinzufügen → Befehl oder Skript*). Läuft VerseKit schon, öffnet der Befehl das Hauptfenster, statt VerseKit ein zweites Mal zu starten.
 
+**Spieltasten über `/dev/uinput`.** Schickt VerseKit eine Spieltaste ins Spiel (etwa von einer Stream-Deck-Taste), geht sie über `/dev/uinput` wie von einer echten Tastatur, unter X11 und Wayland, auch in Wine und Proton. Unter X11 (auch XWayland) erkennt VerseKit, ob das Spiel vorn liegt. Dein Konto braucht dafür Schreibrecht auf `/dev/uinput`; fehlt es, sagt das der Inspektor der Taste. Einmal einrichten, dann abmelden, wieder anmelden und VerseKit neu starten:
+
+```
+echo 'KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-versekit-uinput.rules
+sudo usermod -aG input $USER
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
 **Nur unter Windows:** das Symbol in der Ablage neben der Uhr, der Bauplan-, der Raffinerie- und der Lager-Scan, das Lesen von FPS und Spielerzahl, Touch Portal, das Stream-Deck-Plugin und Anti-AFK. Der Signatur-Scanner läuft auch unter X11. Die Einstellungen sagen das an der jeweiligen Stelle.
 
 ### Auf bestimmte Gegenstände warten
@@ -128,7 +136,7 @@ VerseKit holt neue Fassungen selbst. Vor dem Ersetzen werden bis zu drei früher
 
 Unter **Spiel-Einstellungen → Spiel → Spieltexte** schreibt VerseKit in die Texte des Spiels, jeder Teil einzeln abschaltbar:
 
-- **Auftragstexte:** im Titel `[BP]`, auf Wunsch mit der nötigen Rufschwelle und, wenn du „Ruf-Belohnung im Auftragstitel“ einschaltest (aus, bis du es tust), dahinter dem Ruf, den der Auftrag bringt, wie „(+200/400/800 Ruf)“, in der Beschreibung die Baupläne mit Kästchen für deinen Bestand, dazu Rang, Chance, Ruf, Belohnung, Wartezeit und teilbar oder wiederholbar.
+- **Auftragstexte:** im Titel `[BP]`, auf Wunsch mit der nötigen Rufschwelle und, solange „Ruf-Belohnung im Auftragstitel“ an ist (von Haus aus an, abschaltbar), dahinter dem Ruf, den der Auftrag bringt, wie „+200/400/800 XP“, in der Beschreibung die Baupläne mit Kästchen für deinen Bestand, dazu Rang, Chance, Ruf, Belohnung, Wartezeit und teilbar oder wiederholbar.
 - **Gegenstände:** Klasse, Größe und Gütegrad am Namen, unter der Beschreibung Bauplan, Herstellung und Werte ab Werk.
 - **Ränge:** die Ruf-Stufen.
 

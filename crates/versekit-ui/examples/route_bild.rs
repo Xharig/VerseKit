@@ -81,8 +81,8 @@ impl eframe::App for Shots {
             if let Err(error) = image::save_buffer(
                 &path,
                 image.as_raw(),
-                image.size[0] as u32,
-                image.size[1] as u32,
+                image.resolution()[0] as u32,
+                image.resolution()[1] as u32,
                 image::ColorType::Rgba8,
             ) {
                 eprintln!("{}: {error}", path.display());

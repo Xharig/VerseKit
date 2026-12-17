@@ -16,7 +16,7 @@ path = "src/main.rs"
 # The key pictures in the house style: symbols through resvg, the writing in Lato through ab_glyph (both already
 # in the workspace through egui).
 ab_glyph = "0.2.32"
-resvg = { version = "0.45.1", default-features = false }
+resvg = { version = "0.51", default-features = false }
 base64.workspace = true
 getrandom.workspace = true
 ring.workspace = true

@@ -3,8 +3,8 @@
 [Deutsch](PRIVACY.md) · **English**
 
 VerseKit runs on your computer. There is no account, no advertising and no
-tracking. Once a day the program reports that it is running and which pages
-were used, without any ID, on by default and switchable off under Settings › General › Privacy (see *Count usage*). This page states in full
+tracking. Only if you agreed, the program reports once a day that it is running and which pages
+were used, without any ID. You are asked once; you can change the answer at any time under Settings › General › Privacy (see *Count usage*). This page states in full
 what the program reads, what it writes, what it fetches from the internet and what it sends.
 The same details, with links to the source code, are on
 [versekit.xharig.com/en/deine-daten](https://versekit.xharig.com/en/deine-daten/).
@@ -64,9 +64,11 @@ not see other keys.
 
 ### Screen
 
-Windows only, and only while Star Citizen is the window in front; if something
-else is in front, VerseKit takes no picture. If another window lies on top of
-the game, it is in the picture too. On Linux VerseKit does not read the screen.
+On Windows and on Linux with X11 (XWayland too), and only while Star Citizen is
+the window in front; if something else is in front, VerseKit takes no picture.
+If another window lies on top of the game, it is in the picture too. On Linux
+only the signature scanner and the game picture for the signature window read
+the screen, the frame rate and the refinery do not.
 
 | What | When | What it reads | What stays |
 |---|---|---|---|
@@ -145,7 +147,7 @@ With the environment variable `VERSEKIT_NO_NET=1` (any value except empty and
 
 ## Count usage
 
-Once a day VerseKit sends exactly these details to `nutzung-versekit.xharig.com`:
+Only if you agreed, VerseKit sends exactly these details once a day to `nutzung-versekit.xharig.com`:
 
 | Detail | Example |
 |---|---|
@@ -208,9 +210,15 @@ This counts how many people use VerseKit on a given day and which
 parts, but not who, and no single installation can be followed across days.
 Only the developer sees the numbers.
 
-The report is on by default. Under Settings › General › Privacy you switch off
-"Count usage" (key `nutzung_melden`); then nothing is sent and nothing more is
-counted, and VerseKit deletes the counters so far at the next counting attempt.
+The report is off by default. At the first start, and once after the update to
+VerseKit 5.11 for an installation that had it on before, VerseKit asks in a
+window with the equally sized buttons "Yes, count" and "No". Whoever had it
+switched off before is not asked and stays off. Until you answer, nothing is
+sent and nothing is counted; VerseKit keeps the answer (`nutzung_melden` and
+`nutzung_gefragt` in your settings) and never asks again. Under Settings ›
+General › Privacy you change it at any time with the switch "Count usage". When
+you switch it off, nothing is sent and nothing more is counted, and VerseKit
+deletes the counters so far at the next counting attempt.
 `VERSEKIT_NO_NET=1` stops it as well.
 
 The same section of the settings holds the switch "Note about a star on

@@ -8,7 +8,9 @@ Geprüft wird, ohne YAML-Bibliothek (nur die Schreibweise dieser Datei), im Job 
 1. ein Schritt baut das ZIP mit `tools/streamdeck_profile_zip.py` an seinen festen Ort, vor den Prüfsummen;
 2. `SHA256SUMS.txt` bekommt eine Zeile für das ZIP (bloßer Dateiname) und die Zeilenzahl-Probe zählt alle Anhänge;
 3. das ZIP steht in der Herkunft (`subject-path`), in den Anhängen (`files:`) und in der Liste beim Nachprüfen
-   (`files="…"`), jeweils neben Setup, `VerseKit.tpp` (mit eigener Prüfsumme), AppImage und `SHA256SUMS.txt`.
+   (`files="…"`), jeweils neben Setup, `VerseKit.tpp` (mit eigener Prüfsumme), AppImage und `SHA256SUMS.txt`;
+4. der Herkunftsnachweis läuft ohne `continue-on-error`, und kein Schritt fängt sein Scheitern ab
+   (`steps.herkunft.outcome`): ab 5.3.0 installiert das Programm kein Update ohne ihn.
 """
 import re
 import sys
@@ -68,6 +70,13 @@ def pruefe(text):
     for datei in ANHAENGE:
         if not nach or datei not in nach.group(1).split():
             funde.append(f'{datei} fehlt in der Liste beim Nachprüfen (files="…")')
+    nachweis = re.search(r'^\s*- name: Build provenance\n(.*?)(?=^\s*- (?:name|uses):|\Z)', job, re.M | re.S)
+    if not nachweis or 'uses: actions/attest-build-provenance@' not in nachweis.group(1):
+        funde.append('kein Schritt Build provenance mit actions/attest-build-provenance')
+    elif re.search(r'^\s*continue-on-error:', nachweis.group(1), re.M):
+        funde.append('der Herkunftsnachweis hat continue-on-error (ohne ihn installiert das Programm kein Update)')
+    if 'steps.herkunft.outcome' in job:
+        funde.append('ein Schritt fängt das Scheitern des Herkunftsnachweises ab')
     return funde
 
 
@@ -83,8 +92,18 @@ def selbsttest(text):
         'Zeilenzahl alt': ('test "$(wc -l < SHA256SUMS.txt)" = "4"', 'test "$(wc -l < SHA256SUMS.txt)" = "3"'),
         'keine Prüfsumme der .tpp': ('          ( cd dateien/windows && sha256sum VerseKit.tpp ) >> SHA256SUMS.txt\n', ''),
         '.tpp nicht nachgeprüft': (f' {TPP} dateien/linux', ' dateien/linux'),
-        'ZIP nicht in der Herkunft': (f'            {ORT}\n            SHA256SUMS.txt\n\n      - name: Build provenance failed',
-                                      '            SHA256SUMS.txt\n\n      - name: Build provenance failed'),
+        'ZIP nicht in der Herkunft': (f'            {ORT}\n            SHA256SUMS.txt\n\n      # A fault of GitHub',
+                                      '            SHA256SUMS.txt\n\n      # A fault of GitHub'),
+        'Herkunft mit continue-on-error': ('        id: herkunft\n', '        id: herkunft\n        continue-on-error: true\n'),
+        'Herkunft fehlt': ('        uses: actions/attest-build-provenance@', '        uses: actions/fremd@'),
+        'alte Warnung statt Abbruch': (
+            '      # A fault of GitHub during the upload',
+            '      - name: Build provenance failed\n'
+            "        if: steps.herkunft.outcome == 'failure'\n"
+            '        run: |\n'
+            '          echo "::warning title=Build provenance::No build provenance for $TAG - the release goes out without it"\n'
+            '\n'
+            '      # A fault of GitHub during the upload'),
         'ZIP nicht angehängt': (f'            {ORT}\n            SHA256SUMS.txt\n\n      # Every attachment',
                                 '            SHA256SUMS.txt\n\n      # Every attachment'),
         'ZIP nicht nachgeprüft': (f' {ORT} SHA256SUMS.txt"', ' SHA256SUMS.txt"'),

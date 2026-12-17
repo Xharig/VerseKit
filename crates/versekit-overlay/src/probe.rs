@@ -510,7 +510,7 @@ impl Probe {
             .map(|(i, &(frame, _))| {
                 let end = changes.get(i + 1).map_or(u64::MAX, |c| c.0);
                 match (at(frame), last_between(frame, end).and_then(at)) {
-                    (Some(first), Some(rest)) if first.size == rest.size => share_off(&argb(&rest), &argb(&first)),
+                    (Some(first), Some(rest)) if first.resolution() == rest.resolution() => share_off(&argb(&rest), &argb(&first)),
                     _ => 1.0,
                 }
             })
@@ -527,9 +527,9 @@ impl Probe {
             .filter_map(|(n, image)| {
                 let &(_, _, part) = self.frames.iter().find(|f| f.0 == *n)?;
                 let around = Rect::new(part.x - 1, part.y - 1, part.w + 2, part.h + 2);
-                let width = image.size[0];
+                let width = image.resolution()[0];
                 let at = |i: usize| ((i % width) as i32, (i / width) as i32);
-                let pixels = image.pixels.iter().enumerate();
+                let pixels = image.pixels().iter().enumerate();
                 let beside = pixels.clone().filter(|&(i, c)| c.a() > 0 && !around.contains(at(i).0, at(i).1)).count();
                 let inside = pixels.filter(|&(i, c)| c.a() > 0 && part.contains(at(i).0, at(i).1)).count();
                 Some((beside, inside))
@@ -548,13 +548,13 @@ impl Probe {
             .iter()
             .filter(|(n, image)| {
                 let Some(&(_, _, part)) = self.frames.iter().find(|f| f.0 == *n) else { return false };
-                let [width, height] = image.size;
+                let [width, height] = image.resolution();
                 corner_pixels(part, inset).iter().any(|&(x, y)| {
                     x >= 0
                         && y >= 0
                         && (x as usize) < width
                         && (y as usize) < height
-                        && image.pixels[y as usize * width + x as usize].a() > 0
+                        && image.pixels()[y as usize * width + x as usize].a() > 0
                 })
             })
             .count()
@@ -694,7 +694,7 @@ fn cut_off(
 
 /// A painted picture as the photos hold it, one `u32` per pixel.
 fn argb(image: &egui::ColorImage) -> Vec<u32> {
-    image.pixels.iter().map(|c| u32::from_le_bytes(c.to_array())).collect()
+    image.pixels().iter().map(|c| u32::from_le_bytes(c.to_array())).collect()
 }
 
 /// Pixels in the text color of the rows in a photo of the window.
@@ -739,6 +739,7 @@ const TOUCHED: [&str; 5] = [keys::CORNER, keys::BAR, keys::CLICK_THROUGH, keys::
 /// objectives, a silent one (grey) and a bare title.
 fn sample_contracts() -> Vec<ContractLine> {
     let line = |title: &str, text: &str, goals: &[&str], grey: bool| ContractLine {
+        bounty: None,
         title: title.to_string(),
         text: Message::Plain(text.to_string()),
         goals: goals.iter().map(|g| g.to_string()).collect(),

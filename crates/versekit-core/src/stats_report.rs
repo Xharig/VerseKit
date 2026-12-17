@@ -132,6 +132,9 @@ pub struct Session {
     /// How often suffocating and pressure loss began, and the fatal collisions as pilot (none in an entry of an
     /// older version).
     pub hazards: [i64; 3],
+    /// The jurisdictions entered: number key (`jurisdictions::number_key`) or name → how often (none in an entry of
+    /// an older version).
+    pub zones: Vec<(String, i64)>,
     /// Which of the exported counts the entry holds at all (an older format
     /// lacks some; the export tells none from zero).
     pub present: Present,
@@ -187,6 +190,7 @@ impl Session {
                 _ => [0; 3],
             },
             hazards: ["erstickt", "druckverlust", "kollisionen"].map(|key| int(entry, key)),
+            zones: count_pairs(get(entry, "rechtsgebiete")),
             present: Present {
                 contracts: get(entry, "auftraege").is_some(),
                 failed: get(entry, "fehlgeschlagen").is_some(),
@@ -459,6 +463,8 @@ pub struct Summary {
     pub injuries: [i64; 3],
     /// [`Session::hazards`] of the own sessions.
     pub hazards: [i64; 3],
+    /// [`Session::zones`] of the own sessions added up, the most entered first.
+    pub zones: Vec<(String, i64)>,
     pub lost: i64,
     pub most_lost: Option<String>,
     /// How many sessions are evaluated: the base of "per session". Not
@@ -487,6 +493,10 @@ pub fn summary(stats: &[Session], spans: &[(i64, i64)], running: Option<(i64, i6
         }
     }
     let deaths: Vec<i64> = mine.iter().flat_map(|s| s.deaths.iter().copied()).collect();
+    let mut zones: HashMap<String, i64> = HashMap::new();
+    for (zone, n) in mine.iter().flat_map(|s| s.zones.iter()) {
+        add(&mut zones, zone, *n);
+    }
     Summary {
         playtime: total,
         sessions,
@@ -499,6 +509,7 @@ pub fn summary(stats: &[Session], spans: &[(i64, i64)], running: Option<(i64, i6
         last_death: deaths.iter().copied().max(),
         injuries: mine.iter().fold([0; 3], |sum, s| [0, 1, 2].map(|i| sum[i] + s.injuries[i])),
         hazards: mine.iter().fold([0; 3], |sum, s| [0, 1, 2].map(|i| sum[i] + s.hazards[i])),
+        zones: top(&zones, usize::MAX),
         lost: lost.values().sum(),
         most_lost: top(&lost, 1).into_iter().next().map(|(name, _)| name),
         recorded: mine.len() as i64,
@@ -802,9 +813,42 @@ static RS_POINT: LazyLock<Regex> =
 static RS_JUMP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^rs_ext_([a-z]+)-([a-z]+)_jp\d*$").expect("fester Ausdruck"));
 static RR_POINT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^rr_s(\d)_(l\d)$").expect("fester Ausdruck"));
+/// An assembled rest stop in a belt (`rs_asmbl_keeger_01`), by the belt and its number.
+static RS_ASSEMBLED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^rs_asmbl_([a-z]+)_(\d+)$").expect("fester Ausdruck"));
 static OOC: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^ooc_.*_([A-Za-z][A-Za-z0-9]+)$").expect("fester Ausdruck"));
 static SYSTEM_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+System$").expect("fester Ausdruck"));
+/// A cluster of a company on a surface, by its base key ([`generated_base`]): `hurdyn_cluster_001_sand_red` is the
+/// cluster 1 of Hurston Dynamics in sand; only the first word of the ground counts (`red` is a shade).
+static OWNED_CLUSTER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([a-z]+)_cluster_(\d+)_([a-z]+)(?:_[a-z0-9_]*)?$").expect("fester Ausdruck"));
+
+/// The key of a place the game generates, without the id and the file ending it writes behind it:
+/// `hurdyn_cluster_001_sand_red` of `hurdyn_cluster_001_sand_red_{F96B6C12-…}.socpak`. `None` for a key without either.
+fn generated_base(low: &str) -> Option<&str> {
+    let without_file = low.strip_suffix(".socpak");
+    let rest = without_file.unwrap_or(low);
+    let without_id = rest.strip_suffix('}').and_then(|open| {
+        let (base, id) = open.rsplit_once('{')?;
+        (!id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')).then_some(base)
+    });
+    if without_file.is_none() && without_id.is_none() {
+        return None;
+    }
+    Some(without_id.unwrap_or(rest).trim_end_matches('_')).filter(|base| !base.is_empty())
+}
+
+/// The name of the company a generated cluster belongs to, by the short word of its key.
+fn owner_name(short: &str) -> String {
+    match short {
+        "hurdyn" => "Hurston Dynamics".to_string(),
+        "shubin" => "Shubin".to_string(),
+        "arccorp" => "ArcCorp".to_string(),
+        "microtech" => "microTech".to_string(),
+        other => capitalize(other),
+    }
+}
 
 /// Python's `str.capitalize`: the first letter up, the rest down.
 fn capitalize(word: &str) -> String {
@@ -876,8 +920,13 @@ pub fn place_parts(key: &str, names: &Names) -> Place {
             .get(&format!("stanton{}_{}", &found[1], &found[2]))
             .filter(|n| !n.is_empty())
             .cloned()
-            .unwrap_or_else(|| key.to_string());
+            .unwrap_or_else(|| readable_key(key));
         return Place { text_key: Some("s_sq_o_punkt"), name };
+    }
+    if let Some(found) = RS_ASSEMBLED.captures(&low) {
+        let number = found[2].trim_start_matches('0');
+        let number = if number.is_empty() { "0" } else { number };
+        return Place { text_key: Some("s_sq_o_asmbl"), name: format!("{} {number}", body(&found[1])) };
     }
     if let Some(name) = names.get(&low).filter(|n| !n.is_empty()) {
         return Place { text_key: None, name: name.clone() };
@@ -888,7 +937,25 @@ pub fn place_parts(key: &str, names: &Names) -> Place {
     if let Some(found) = OOC.captures(key) {
         return Place { text_key: None, name: found[1].to_string() };
     }
-    Place { text_key: None, name: key.to_string() }
+    // 4.x writes some surface places as the file of the generated object: the id and the file ending say nothing.
+    if let Some(base) = generated_base(&low) {
+        if let Some(name) = names.get(base).filter(|n| !n.is_empty()) {
+            return Place { text_key: None, name: name.clone() };
+        }
+        if let Some(found) = OWNED_CLUSTER.captures(base) {
+            let number = found[2].trim_start_matches('0');
+            let number = if number.is_empty() { "0" } else { number };
+            let name = format!("{} {number} ({})", owner_name(&found[1]), capitalize(&found[3]));
+            return Place { text_key: Some("s_sq_o_cluster"), name };
+        }
+        return Place { text_key: None, name: base.replace('_', " ") };
+    }
+    Place { text_key: None, name: readable_key(key) }
+}
+
+/// A key no pattern knows, in words: the underscores as spaces, never the key as the game writes it.
+fn readable_key(key: &str) -> String {
+    key.replace('_', " ")
 }
 
 /// The saved names of a file as `{key in lower case: text}`; nothing for a
@@ -956,9 +1023,14 @@ pub fn place_name_keys(key: &str) -> Vec<String> {
     } else if let Some(found) = RS_JUMP.captures(&low) {
         out.push(body(&found[1]));
         out.push(body(&found[2]));
+    } else if let Some(found) = RS_ASSEMBLED.captures(&low) {
+        out.push(body(&found[1]));
     } else if let Some(found) = RR_POINT.captures(&low) {
         out.push(format!("stanton{}_{}", &found[1], &found[2]));
     } else {
+        if let Some(base) = generated_base(&low) {
+            out.push(base.to_string());
+        }
         out.push(low);
     }
     out
@@ -1439,14 +1511,17 @@ mod tests {
         assert_eq!(read("rs_ext_cru-leo1"), (Some("s_sq_o_orbit"), "Crusader".to_string()));
         assert_eq!(read("rs_ext_pyro2_l4"), (Some("s_sq_o_punkt"), "PYR2 L4".to_string()));
         assert_eq!(read("RR_S1_L2"), (Some("s_sq_o_punkt"), "HUR L2".to_string()));
-        assert_eq!(read("RR_S9_L2"), (Some("s_sq_o_punkt"), "RR_S9_L2".to_string()), "no name: the key");
+        assert_eq!(read("RR_S9_L2"), (Some("s_sq_o_punkt"), "RR S9 L2".to_string()), "no name: the key in words");
         assert_eq!(read("rs_ext_stan-magnus_jp1"), (Some("s_sq_o_sprung"), "Stanton – Magnus".to_string()));
         assert_eq!(read("OOC_Stanton_2b_Daymar"), (None, "Daymar".to_string()));
         assert_eq!(read("levski_all-001"), (None, "Levski".to_string()));
         assert_eq!(read("NavPoint_Dynamic"), (Some("s_sq_p_wegpunkt"), String::new()));
         assert_eq!(read("MISSION_QT"), (Some("s_sq_p_auftrag"), String::new()));
         assert_eq!(read("rs_ext_nyx6_leo"), (Some("s_sq_o_orbit"), "Nyx6".to_string()), "no name: capitalised");
-        assert_eq!(read("bunker_x"), (None, "bunker_x".to_string()));
+        assert_eq!(read("bunker_x"), (None, "bunker x".to_string()));
+        // An assembled rest stop of a belt: the belt and its number, never the key.
+        assert_eq!(read("rs_asmbl_keeger_01"), (Some("s_sq_o_asmbl"), "Keeger 1".to_string()));
+        assert_eq!(read("RS_ASMBL_Keeger_04"), (Some("s_sq_o_asmbl"), "Keeger 4".to_string()));
         // A target no line named and a number kept by an older session are an unknown place, never the number.
         assert_eq!(read("?"), (Some("s_uv_ort_unbekannt"), String::new()));
         assert_eq!(read("879560529052"), (Some("s_uv_ort_unbekannt"), String::new()));
@@ -1464,12 +1539,49 @@ mod tests {
         let read = |key: &str| place_parts(key, &names).name;
         assert_eq!(read("Starchitect_Cluster_Prefix_0012"), "Echo");
         assert_eq!(read("Starchitect_Sector_Nyx1_0001"), "Unified Autonomous Region");
-        assert_eq!(read("Starchitect_Cluster_Prefix_0099"), "Starchitect_Cluster_Prefix_0099");
+        assert_eq!(read("Starchitect_Cluster_Prefix_0099"), "Starchitect Cluster Prefix 0099");
         assert_eq!(place_name_keys("Starchitect_Cluster_Prefix_0012"), ["starchitect_cluster_prefix_0012"]);
         // As the log of 5.0 names a generated place: the composed name of the game stands behind the key.
         assert_eq!(read("cluster_ht_a_habitation_l_008_remote_farming_low (Fiddler's Fields)"), "Fiddler's Fields");
         assert_eq!(read("location_ht_a_agriculture_m_002 (Forsyth's Farm)"), "Forsyth's Farm");
-        assert_eq!(read("cluster_ht_a_extraction_l_001"), "cluster_ht_a_extraction_l_001", "no name: the key");
+        assert_eq!(read("cluster_ht_a_extraction_l_001"), "cluster ht a extraction l 001", "no name: the key in words");
+    }
+
+    /// A surface place the log names by the file of the generated object (LIVE 4.10.3, Game.log of 11.12.2026) shows
+    /// without the id and the file ending: a cluster of a company by its owner, number and ground, any other by its
+    /// key in words; a name the saved names hold for the key without the id wins.
+    #[test]
+    fn a_generated_object_file_is_shown_without_its_id_and_file_ending() {
+        let names: Names = [("pyro_asteroid_cluster_001", "Cluster TYS-098")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let read = |key: &str| {
+            let p = place_parts(key, &names);
+            (p.text_key, p.name)
+        };
+        assert_eq!(
+            read("hurdyn_cluster_001_sand_red_{F96B6C12-F323-4F8D-AAC4-219797C93866}.socpak"),
+            (Some("s_sq_o_cluster"), "Hurston Dynamics 1 (Sand)".to_string())
+        );
+        assert_eq!(
+            read("shubin_cluster_002_frost_{BDA2AFC9-17FB-4E0C-A5BD-A0707821B381}.socpak"),
+            (Some("s_sq_o_cluster"), "Shubin 2 (Frost)".to_string())
+        );
+        assert_eq!(read("pyro_asteroid_cluster_001_{BDA2AFC9-17FB}.socpak"), (None, "Cluster TYS-098".to_string()));
+        assert_eq!(read("derelict_outpost_{BDA2AFC9-17FB}.socpak"), (None, "derelict outpost".to_string()));
+        assert_eq!(read("derelict_outpost.socpak"), (None, "derelict outpost".to_string()));
+        assert_eq!(read("bunker_{not an id}"), (None, "bunker {not an id}".to_string()), "no id: the key in words");
+        assert_eq!(
+            place_name_keys("Pyro_Asteroid_Cluster_001_{AB-12}.socpak"),
+            ["pyro_asteroid_cluster_001", "pyro_asteroid_cluster_001_{ab-12}.socpak"]
+        );
+        let shown = |lang| {
+            let place = place_parts("shubin_cluster_002_frost_{BDA2AFC9}.socpak", &names);
+            crate::language::tf_in(lang, place.text_key.unwrap(), &[("0", place.name.as_str().into())])
+        };
+        assert_eq!(shown(crate::language::Lang::De), "Cluster Shubin 2 (Frost)");
+        assert_eq!(shown(crate::language::Lang::En), "Cluster Shubin 2 (Frost)");
     }
 
     #[test]

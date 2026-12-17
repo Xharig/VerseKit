@@ -910,7 +910,7 @@ pub fn show_game(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) -> Op
             (injection::SETTING_DETAILS, "s_sp_angaben", "s_sp_angaben_h", "s_sp_angaben_sagen", true),
             (ranks::SETTING, "s_sp_rang", "s_sp_rang_h", "s_sp_rang_sagen", true),
             (injection::SETTING_TITLE_REP, "s_sp_titelruf", "s_sp_titelruf_h", "s_sp_titelruf_sagen", true),
-            (injection::SETTING_TITLE_REWARD, "s_sp_titelbelohnung", "s_sp_titelbelohnung_h", "s_sp_titelbelohnung_sagen", false),
+            (injection::SETTING_TITLE_REWARD, "s_sp_titelbelohnung", "s_sp_titelbelohnung_h", "s_sp_titelbelohnung_sagen", true),
             (item_info::SETTING, "s_sp_itinfo", "s_sp_itinfo_h", "s_sp_itinfo_sagen", true),
             (item_stats::SETTING, "s_sp_werte", "s_sp_werte_h", "s_sp_werte_sagen", true),
         ];
@@ -2219,11 +2219,11 @@ mod tests {
             settle(&mut state);
             assert!(!game.paths.setting_bool(setting, true), "{label}");
         }
-        // The reputation reward in the title starts off and comes on with a click.
-        assert!(!game.paths.setting_bool(injection::SETTING_TITLE_REWARD, false));
+        // The reputation reward in the title starts on although nothing is stored, and goes off with a click.
+        assert!(game.paths.setting(injection::SETTING_TITLE_REWARD).is_none());
         assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_sp_titelbelohnung")));
         settle(&mut state);
-        assert!(game.paths.setting_bool(injection::SETTING_TITLE_REWARD, false));
+        assert!(!game.paths.setting_bool(injection::SETTING_TITLE_REWARD, true));
         assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_sp_auto")));
         assert!(!game.paths.setting_bool(game_texts::SETTING_AUTO, true));
     }
@@ -3416,6 +3416,19 @@ mod tests {
         );
         assert!(fs::read_to_string(format!("{ptu}/USER/Client/0/Profiles/default/attributes.xml")).is_ok());
         assert_eq!(read_cfg(&game), CFG.replace("\r\n", "\n"), "LIVE is untouched");
+    }
+
+    #[test]
+    fn the_copy_asks_in_a_window() {
+        let _language = crate::language_lock();
+        let (game, ptu) = two_channels("kopie-fenster");
+        let mut state = cfg_state(&game.paths);
+        state.channel_copy.parts = [true, false, true];
+        let scheme = versekit_core::theme::current();
+        let add = |ui: &mut Ui, state: &mut GameTextsState| channel_copy::show(ui, scheme, state);
+        let (trigger, yes) = (t("s_kk_kopieren"), t("s_kk_ja"));
+        crate::question_check::asks_in_a_window_with("Kanal-Kopie", state, add, &[], &trigger, true, &yes);
+        assert!(!std::path::Path::new(&format!("{ptu}/user.cfg")).exists(), "Esc writes nothing");
     }
 
     #[test]

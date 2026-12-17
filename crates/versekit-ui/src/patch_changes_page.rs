@@ -318,6 +318,7 @@ impl PatchChangesState {
                 count: 1892,
                 examples: vec!["DRAK_Cutter".into(), "DRAK_Cutter_Rn".into(), "DRAK_Cutter_Scout".into()],
                 reader_note: false,
+                respelled: false,
                 kinds: vec![
                     ("precomputed.fuel.hydrogenCapacity".into(), "wert".into()),
                     ("precomputed.fuel.burnRate.main".into(), "wert".into()),
@@ -330,6 +331,7 @@ impl PatchChangesState {
                 count: 1,
                 examples: Vec::new(),
                 reader_note: false,
+                respelled: false,
                 kinds: vec![
                     ("weapon.ammo.speed".into(), "wert".into()),
                     ("weapon.ammo.impactRadius".into(), "form".into()),
@@ -375,7 +377,7 @@ impl PatchChangesState {
         let mut rows = std::collections::BTreeMap::new();
         rows.insert(
             ("ships".to_string(), '+', "Example Ship".to_string()),
-            RowExtra { count: 1, examples: Vec::new(), reader_note: true, kinds: Vec::new() },
+            RowExtra { count: 1, examples: Vec::new(), reader_note: true, respelled: false, kinds: Vec::new() },
         );
         OwnExtras {
             from: "4.10.0-LIVE.12519617".into(),
@@ -1115,6 +1117,7 @@ fn art_of(change: &Change, extra: Option<&RowExtra>) -> &'static str {
     match change.fate {
         Fate::New => "neu",
         Fate::Gone => "weg",
+        Fate::Changed if extra.is_some_and(|e| e.respelled) => "text",
         Fate::Changed => {
             let kinds = extra.map(|e| e.kinds.as_slice()).unwrap_or_default();
             ["form", "text"].into_iter().find(|k| kinds.iter().any(|(_, art)| art == k)).unwrap_or("wert")
@@ -1442,7 +1445,8 @@ fn item(ui: &mut Ui, scheme: &Scheme, change: &Change, extra: Option<&RowExtra>,
                 Fate::Changed => (t("s_pa_zustand_geae"), scheme.sub),
             };
             widgets::badge(row, scheme, tone, &word);
-            row.add(egui::Label::new(RichText::new(&change.name).strong()).wrap());
+            let shown = widgets::bold(row, change.name.clone(), egui::TextStyle::Body);
+            crate::links::name_link_text(row, &[crate::links::Kind::Ore, crate::links::Kind::Item], &change.name, shown, None);
             if let Some(size) = &change.size {
                 let size = patch_changes::number_text(Some(size), 4);
                 row.add(egui::Label::new(
@@ -1470,12 +1474,15 @@ fn item(ui: &mut Ui, scheme: &Scheme, change: &Change, extra: Option<&RowExtra>,
                     }
                 });
             }
-            if extra.reader_note {
+            let note = if extra.respelled {
+                Some("s_pv_nur_schreibweise")
+            } else {
+                extra.reader_note.then_some("s_pv_leser_geaendert")
+            };
+            if let Some(note) = note {
                 ui.horizontal_wrapped(|row| {
                     row.add_space(12.0);
-                    row.add(egui::Label::new(
-                        RichText::new(t("s_pv_leser_geaendert")).small().color(color(scheme.gold)),
-                    ).wrap());
+                    row.add(egui::Label::new(RichText::new(t(note)).small().color(color(scheme.gold))).wrap());
                 });
             }
         }

@@ -42,6 +42,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::paths::Paths;
 use crate::pypath::Flavor;
@@ -226,8 +227,35 @@ pub fn total_by_kind(targets: &[Target]) -> (u64, u64, u64) {
     (sum(Kind::Game), sum(Kind::Crash), sum(Kind::Driver))
 }
 
-/// Empties `path` and leaves the folder itself. Gives (bytes freed, files skipped).
-fn clear_dir(path: &Path) -> (u64, u64) {
+/// How far an emptying is: written by the thread that empties, read by whoever shows it.
+#[derive(Debug, Default)]
+pub struct Progress {
+    /// The files to go through; 0 while they are still counted (and where there is none).
+    pub total: AtomicU64,
+    /// The files gone through, deleted or in use.
+    pub done: AtomicU64,
+    /// The bytes freed so far.
+    pub freed: AtomicU64,
+}
+
+/// The files [`clear_dir`] goes through below `path` (a link counts as one, it is not followed).
+fn count_files(path: &Path) -> u64 {
+    if !is_real_dir(path) {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(path) else { return 0 };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => count_files(&entry.path()),
+            _ => 1,
+        })
+        .sum()
+}
+
+/// Empties `path` and leaves the folder itself. Gives (bytes freed, files skipped) and counts each file in
+/// `progress` as it goes.
+fn clear_dir(path: &Path, progress: &Progress) -> (u64, u64) {
     let (mut freed, mut skipped) = (0, 0);
     // The folder was a folder when it was found; between the question and the yes it may have become a
     // link (or vanished): then nothing is emptied.
@@ -239,7 +267,7 @@ fn clear_dir(path: &Path) -> (u64, u64) {
         let full = entry.path();
         let is_link = fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_symlink());
         if full.is_dir() && !is_link {
-            let (sub_freed, sub_skipped) = clear_dir(&full);
+            let (sub_freed, sub_skipped) = clear_dir(&full, progress);
             freed += sub_freed;
             skipped += sub_skipped;
             // Only a folder that is empty now goes; one with a file in use stays.
@@ -250,16 +278,24 @@ fn clear_dir(path: &Path) -> (u64, u64) {
         }
         let size = fs::metadata(&full).map_or(0, |m| m.len());
         match fs::remove_file(&full) {
-            Ok(()) => freed += size,
+            Ok(()) => {
+                freed += size;
+                progress.freed.fetch_add(size, Ordering::Relaxed);
+            }
             Err(_) => skipped += 1,
         }
+        progress.done.fetch_add(1, Ordering::Relaxed);
     }
     (freed, skipped)
 }
 
 /// Empties every folder of [`find`]. Gives (bytes freed, files skipped).
 pub fn clear(targets: &[Target]) -> (u64, u64) {
-    targets.iter().map(|t| clear_dir(Path::new(&t.folder))).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
+    clear_counted(targets, &Progress::default())
+}
+
+fn clear_counted(targets: &[Target], progress: &Progress) -> (u64, u64) {
+    targets.iter().map(|t| clear_dir(Path::new(&t.folder), progress)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
 }
 
 /// Where a cache lies, as the player picks it: one version of the game, the crash reports, or one maker of
@@ -514,23 +550,43 @@ pub struct Cleared {
 
 /// Empties the places `chosen` (indices into `places`) and tells, for each, what happened. With `only_old` given
 /// a place is emptied **only** when it is a version folder that `only_old` calls [`Age::Old`] right now; whatever
-/// else was chosen is left alone (`kept`), however it got into the choice.
-pub fn clear_places(places: &[Place], chosen: &[usize], only_old: Option<&Branches>) -> Vec<(usize, Cleared)> {
-    let mut done = Vec::new();
-    for &at in chosen {
-        let Some(place) = places.get(at) else { continue };
-        if let Some(branches) = only_old {
-            let name = Path::new(&place.folder).file_name().map(|n| n.to_string_lossy().into_owned());
-            let old = place.kind == PlaceKind::Game && name.is_some_and(|n| branches.classify(&n) == Age::Old);
-            if !old {
-                done.push((at, Cleared { freed: 0, skipped: 0, kept: true }));
-                continue;
+/// else was chosen is left alone (`kept`), however it got into the choice. `progress` first gets the number of
+/// files of the places that are emptied and then moves with each of them.
+pub fn clear_places(
+    places: &[Place],
+    chosen: &[usize],
+    only_old: Option<&Branches>,
+    progress: &Progress,
+) -> Vec<(usize, Cleared)> {
+    // Each chosen place and whether it is emptied.
+    let asked: Vec<(usize, &Place, bool)> = chosen
+        .iter()
+        .filter_map(|&at| places.get(at).map(|place| (at, place)))
+        .map(|(at, place)| {
+            let empty = only_old.is_none_or(|branches| {
+                let name = Path::new(&place.folder).file_name().map(|n| n.to_string_lossy().into_owned());
+                place.kind == PlaceKind::Game && name.is_some_and(|n| branches.classify(&n) == Age::Old)
+            });
+            (at, place, empty)
+        })
+        .collect();
+    let total = asked
+        .iter()
+        .filter(|(.., empty)| *empty)
+        .flat_map(|(_, place, _)| &place.targets)
+        .map(|target| count_files(Path::new(&target.folder)))
+        .sum();
+    progress.total.store(total, Ordering::Relaxed);
+    asked
+        .into_iter()
+        .map(|(at, place, empty)| {
+            if !empty {
+                return (at, Cleared { freed: 0, skipped: 0, kept: true });
             }
-        }
-        let (freed, skipped) = clear(&place.targets);
-        done.push((at, Cleared { freed, skipped, kept: false }));
-    }
-    done
+            let (freed, skipped) = clear_counted(&place.targets, progress);
+            (at, Cleared { freed, skipped, kept: false })
+        })
+        .collect()
 }
 
 /// Bytes as a readable size: `740 MB`, `14,9 GB` (with `decimal` as the decimal sign).
@@ -838,7 +894,7 @@ mod tests {
         let places = find_places(std::slice::from_ref(&root), std::slice::from_ref(&driver), &branches);
         // Everything is chosen, as a click on all of them or a mistake in the page would do.
         let every: Vec<usize> = (0..places.len()).collect();
-        let done = clear_places(&places, &every, Some(&branches));
+        let done = clear_places(&places, &every, Some(&branches), &Progress::default());
         let freed: u64 = done.iter().map(|(_, c)| c.freed).sum();
         assert_eq!(freed, 300, "only the folder of 4.0.0");
         for (at, cleared) in &done {
@@ -872,7 +928,7 @@ mod tests {
             places.iter().filter(|p| p.kind == PlaceKind::Game).map(|p| (p.version(), p.age)).collect();
         assert_eq!(ages, [("4.2.0", Age::Current), ("4.1.0", Age::Old), ("4.0.0", Age::Current)]);
         let every: Vec<usize> = (0..places.len()).collect();
-        let done = clear_places(&places, &every, Some(&branches));
+        let done = clear_places(&places, &every, Some(&branches), &Progress::default());
         assert_eq!(done.iter().map(|(_, c)| c.freed).sum::<u64>(), 3000, "only the folder of 4.1.0");
         assert!(Path::new(&format!("{root}/STARCITIZEN_(sc-alpha-4.0.0)_old/shaders/c.bin")).is_file(), "installed");
         assert!(Path::new(&format!("{root}/starcitizen_(sc-alpha-4.2.0)_new/shaders/n.bin")).is_file(), "newest");
@@ -889,15 +945,37 @@ mod tests {
         let places = find_places(std::slice::from_ref(&root), &[], &installed(&["sc-alpha-4.1.0"]));
         let now = installed(&["sc-alpha-4.0.0"]);
         let every: Vec<usize> = (0..places.len()).collect();
-        let done = clear_places(&places, &every, Some(&now));
+        let done = clear_places(&places, &every, Some(&now), &Progress::default());
         assert!(done.iter().all(|(_, c)| c.kept && c.freed == 0), "{done:?}");
         assert!(Path::new(&format!("{root}/STARCITIZEN_(sc-alpha-4.0.0)_old/shaders/c.bin")).is_file());
         assert!(Path::new(&format!("{root}/starcitizen_(sc-alpha-4.1.0)_abc/shaders/a.bin")).is_file());
         // The same choice for everything (no `only_old`) empties what was chosen and only that.
-        let done = clear_places(&places, &[1], None);
+        let done = clear_places(&places, &[1], None, &Progress::default());
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].1.freed, 300, "{places:?}");
         assert!(Path::new(&format!("{root}/starcitizen_(sc-alpha-4.1.0)_abc/shaders/a.bin")).is_file(), "not chosen");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_progress_counts_the_files_and_bytes_of_the_places_that_are_emptied_and_of_no_other() {
+        let home = scratch("progress");
+        let root = tree(&home);
+        let branches = installed(&["sc-alpha-4.1.0"]);
+        let read = |p: &Progress| [&p.total, &p.done, &p.freed].map(|number| number.load(Ordering::Relaxed));
+        // Only old: the one file of 4.0.0, nothing of the installed version or the crash reports.
+        let places = find_places(std::slice::from_ref(&root), &[], &branches);
+        let every: Vec<usize> = (0..places.len()).collect();
+        let progress = Progress::default();
+        clear_places(&places, &every, Some(&branches), &progress);
+        assert_eq!(read(&progress), [1, 1, 300]);
+        // Everything: what is left (one of the files lies below a folder), one by one.
+        let places = find_places(std::slice::from_ref(&root), &[], &branches);
+        let every: Vec<usize> = (0..places.len()).collect();
+        let progress = Progress::default();
+        let done = clear_places(&places, &every, None, &progress);
+        let freed: u64 = done.iter().map(|(_, c)| c.freed).sum();
+        assert_eq!(read(&progress), [3, 3, freed]);
         let _ = fs::remove_dir_all(home);
     }
 

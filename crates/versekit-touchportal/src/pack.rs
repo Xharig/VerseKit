@@ -215,7 +215,7 @@ pub fn entry(actions: &[GameAction]) -> Value {
         "id": PLUGIN_ID,
         "configuration": {"colorDark": "#10141c", "colorLight": "#9ce430", "parentCategory": "games"},
         // Only the command for Windows: the package holds no program for another system, so Touch Portal on Linux or
-        // macOS starts nothing (VerseKit cannot send keys there yet, `anti_afk::send_player_keys`).
+        // macOS starts nothing (VerseKit sends keys on Windows and Linux, `anti_afk::send_player_keys`).
         "plugin_start_cmd_windows": format!("\"%TP_PLUGIN_FOLDER%{FOLDER}/{PROGRAM}\""),
         "categories": [{
             "id": format!("{PLUGIN_ID}.category"),

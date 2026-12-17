@@ -197,6 +197,14 @@ impl UexShips {
     }
 }
 
+/// The names the RSI store shows for the ship of a stored entry (`shop`).
+fn shop_names(entry: &Map) -> Vec<&str> {
+    match get(entry, "shop") {
+        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).filter(|s| !s.is_empty()).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// A ship name of the game data without the maker written twice: the game writes the maker's full name before a
 /// ship name that begins with the maker's brand (`Gatac Manufacture Gatac Hyun`, `Roberts Space Industries RSI
 /// Polaris`, `Consolidated Outland C.O. Nomad`). The brand is the first word of the maker or its initials; what
@@ -414,6 +422,8 @@ pub struct ErkulShips {
     codes: Vec<Code>,
     /// Slim maker name → erkul's code.
     makers: Vec<(String, String)>,
+    /// The slim keys of the ships a [`ErkulShips::merged`] list has from erkul alone, the game data lacking them.
+    fallback: std::collections::HashSet<String>,
 }
 
 /// Which hangar ship: name, maker, ship code and maker code.
@@ -448,8 +458,9 @@ impl ErkulShips {
     /// from erkul whole; a slot of the game data without what fits (`passt`) or without a size takes them from
     /// erkul's slot of the same path, where erkul knows the ship. The ports right on a ship are such slots:
     /// p4kx gives them no kind and size yet.
-    pub fn merged(game: ErkulShips, erkul: ErkulShips) -> ErkulShips {
-        if game.is_empty() {
+    pub fn merged(game: ErkulShips, erkul: ErkulShips) -> ErkulShips {        if game.is_empty() {
+            let mut erkul = erkul;
+            erkul.fallback = erkul.keys.keys().cloned().collect();
             return erkul;
         }
         let ErkulShips { version, ships: mut own, makers: mut own_makers, .. } = game;
@@ -473,14 +484,25 @@ impl ErkulShips {
             }
         }
         let known: std::collections::HashSet<String> = own.iter().map(|(k, _)| k.clone()).collect();
-        own.extend(erkul.ships.into_iter().filter(|(k, _)| !known.contains(k)));
+        let added: Vec<(String, Map)> = erkul.ships.into_iter().filter(|(k, _)| !known.contains(k)).collect();
+        let fallback = added.iter().map(|(k, _)| k.clone()).collect();
+        own.extend(added);
         for (name, code) in erkul.makers {
             if !own_makers.iter().any(|(k, _)| *k == name) {
                 own_makers.push((name, code));
             }
         }
         let version = if version.is_empty() { erkul.version } else { version };
-        ErkulShips::from_parts(version, own, own_makers)
+        ErkulShips { fallback, ..ErkulShips::from_parts(version, own, own_makers) }
+    }
+
+    /// Whether the slots of this ship come from erkul because the game data lack the ship.
+    pub fn from_fallback(&self, id: ShipId) -> bool {        self.ident(id).is_some_and(|at| self.fallback.contains(&self.ships[at].0))
+    }
+
+    /// Whether any ship of the list comes from the game data.
+    pub fn has_game_data(&self) -> bool {
+        self.fallback.len() < self.keys.len()
     }
 
     fn from_parts(version: String, ships: Vec<(String, Map)>, makers: Vec<(String, String)>) -> ErkulShips {
@@ -501,7 +523,7 @@ impl ErkulShips {
                 }
             }
         }
-        ErkulShips { version, ships, keys, codes, makers }
+        ErkulShips { version, ships, keys, codes, makers, fallback: std::collections::HashSet::new() }
     }
 
     /// The names of the ships as the file writes them (`name`: maker and name, the maker once, [`maker_once`]), a
@@ -527,6 +549,13 @@ impl ErkulShips {
     /// The stored entry of a ship (`erkul.load()['schiffe'][ident]`), `None` when erkul does not know it.
     pub fn entry(&self, id: ShipId) -> Option<&Map> {
         Some(&self.ships[self.ident(id)?].1)
+    }
+
+    /// The entry of the ship whose class name is the one of the plainer sister with `class_suffix` after it, for a
+    /// listed name that ends in a variant word: `Argo MPUV` + `1t` is `ARGO_MPUV_1T`, whatever name the game gives it.
+    pub fn entry_by_class_suffix(&self, base_name: &str, class_suffix: &str) -> Option<&Map> {
+        let wanted = format!("{}{class_suffix}", erkul_slim(base_name));
+        self.ships.iter().map(|(_, entry)| entry).find(|entry| erkul_slim(text(entry, "id")) == wanted)
     }
 
     /// `erkul.knows`: is there slot data for this ship at all?
@@ -584,10 +613,27 @@ impl ErkulShips {
         if wanted[0].is_empty() {
             return None;
         }
-        self.ships.iter().position(|(_, entry)| {
+        let by_name = self.ships.iter().position(|(_, entry)| {
             let name = text(entry, "name");
             !name.is_empty() && [erkul_slim(name), erkul_slim(&maker_once(name))].iter().any(|own| wanted.contains(own))
-        })
+        });
+        by_name.or_else(|| self.ident_by_shop(&wanted))
+    }
+
+    /// The ship the RSI store lists under one of the slim spellings asked for (`shop` of the entry): the pledge of a
+    /// ship carries the name of the store, which the game gives another name. `None` where two ships are listed
+    /// under it (editions share a store name).
+    fn ident_by_shop(&self, wanted: &[String; 2]) -> Option<usize> {
+        let mut found = self.ships.iter().enumerate().filter(|(_, (_, entry))| {
+            shop_names(entry).iter().any(|name| [erkul_slim(name), erkul_slim(&maker_once(name))].iter().any(|own| wanted.contains(own)))
+        });
+        let first = found.next()?.0;
+        found.next().is_none().then_some(first)
+    }
+
+    /// The names the RSI store shows for the ship of an entry, as the game data list them.
+    pub fn shop_names(entry: &Map) -> Vec<&str> {
+        shop_names(entry)
     }
 
     /// `erkul.slot_counts` summed: the number of slots, `None` when erkul
@@ -782,6 +828,37 @@ mod tests {
         assert_eq!(count("Drake Cutlass 2949 Best In Show Edition"), Some(46));
         assert_eq!(count("Anvil F7 Hornet Mk Wikelo"), Some(42));
         assert_eq!(count("Anvil F7 Hornet Mk"), None);
+    }
+
+    /// A pledge carries the name of the RSI store, which the game does not use for the ship: `shop` finds it, and
+    /// the name of the game still wins where both would fit.
+    #[test]
+    fn a_pledge_is_found_by_the_name_of_the_rsi_store() {
+        let entry = |name: &str, id: &str, shop: &[&str]| {
+            vec![
+                ("name".to_string(), Value::str(name)),
+                ("id".to_string(), Value::str(id)),
+                ("shop".to_string(), Value::Array(shop.iter().map(|s| Value::str(*s)).collect())),
+            ]
+        };
+        let game = ErkulShips::from_parts(
+            "5".into(),
+            vec![
+                ("aegsretaliatorbase".to_string(), entry("Aegis Retaliator Bomber", "AEGS_Retaliator", &["Retaliator Base"])),
+                ("anvlcarrack".to_string(), entry("Anvil Carrack", "ANVL_Carrack", &[])),
+                ("anvlvalkyrie".to_string(), entry("Anvil Valkyrie", "ANVL_Valkyrie", &["Liberator Twin", "Carrack"])),
+                ("rsiedition1".to_string(), entry("RSI Zephyr Alpha", "RSI_Zephyr_A", &["Zephyr Pack"])),
+                ("rsiedition2".to_string(), entry("RSI Zephyr Beta", "RSI_Zephyr_B", &["Zephyr Pack"])),
+            ],
+            Vec::new(),
+        );
+        let found = |name| game.entry(ShipId { name, maker: "", short: "", maker_short: "" }).map(|e| text(e, "id").to_string());
+        assert_eq!(found("Retaliator Base").as_deref(), Some("AEGS_Retaliator"), "by the name of the store");
+        assert_eq!(found("Aegis Retaliator Base").as_deref(), Some("AEGS_Retaliator"), "with the maker");
+        assert_eq!(found("Carrack").as_deref(), Some("ANVL_Carrack"), "the name of the game wins over a store name");
+        assert_eq!(found("Liberator Twin").as_deref(), Some("ANVL_Valkyrie"), "a store name beside a game name");
+        assert_eq!(found("Zephyr Pack"), None, "two ships under one store name are not guessed");
+        assert_eq!(found("Zeus Explorer"), None, "a name neither lists");
     }
 
     #[test]
@@ -989,9 +1066,16 @@ mod tests {
         // A ship only erkul knows comes from erkul, and erkul's makers come along.
         assert!(merged.knows(id("Gladius", "AEGS_Gladius")));
         assert!(merged.knows(ShipId { name: "Gladius", maker: "Aegis Dynamics", short: "", maker_short: "" }));
-        // Counter-check: without game data it is erkul alone.
+        // Only the ship the game data lack counts as erkul's fallback, whatever was filled into the other.
+        assert!(merged.from_fallback(id("Gladius", "AEGS_Gladius")));
+        assert!(!merged.from_fallback(id("Arrow", "ANVL_Arrow")));
+        assert!(!merged.from_fallback(id("Nobody", "")), "an unknown ship has no slots at all");
+        assert!(merged.has_game_data());
+        // Counter-check: without game data it is erkul alone, every ship of it a fallback.
         let erkul_only = ErkulShips::merged(ErkulShips::default(), ErkulShips::from_parts("e".into(), ships(r#"{"x": {"slots": []}}"#), vec![]));
         assert_eq!(erkul_only.game_version(), "e");
+        assert!(erkul_only.from_fallback(id("", "x")));
+        assert!(!erkul_only.has_game_data());
     }
 
     #[test]

@@ -274,24 +274,10 @@ test('die Übersicht hält das Design ein: eigene Schrift, kein Inline-Stil, kei
   assert.ok(!/[—–](?!['"])/.test(text.replace(/const NONE = '–';/, '')), 'Gedankenstrich im Text der Seite');
 });
 
-test('die Übersicht stellt genau sechs Fragen, in dieser Reihenfolge, und klappt den Rest unter „Rohdaten“ ein', async () => {
+test('die Übersicht hat eine Seitenleiste und EINEN Zeitraum für alles', async () => {
   const { dashboardHtml } = await import('./dashboard.js');
   const html = dashboardHtml('abc');
-  // Zeilen, die nur Kommentar sind, zählen nicht.
-  const code = html.split('<script nonce="abc">')[1].split('</script>')[0]
-    .split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
-  const asked = [...code.matchAll(/^\s*const b = block\('([^']+)', '[a-z]+'\);/gm)].map((m) => m[1]);
-  assert.deepEqual(asked, ['Läuft VerseKit?', 'Welche Funktionen tragen?', 'Bleiben sie?', 'Wo stolpern sie?',
-    'Kommen Updates an?', 'Wer nutzt VerseKit, woher kommen Neue?']);
-  assert.ok(asked.every((q) => q.endsWith('?')), 'jede Überschrift ist eine Frage');
-  // render ruft alle sechs Blöcke auf, in dieser Reihenfolge, danach die Rohdaten.
-  const body = code.split('function render(')[1].split('\nfunction ')[0];
-  const calls = [...body.matchAll(/^\s*(running|features|staying|stumbling|updates|who|raw)\(/gm)].map((m) => m[1]);
-  assert.deepEqual(calls, ['running', 'features', 'staying', 'stumbling', 'updates', 'who', 'raw']);
-  // Rohdaten zugeklappt, Wahl gemerkt, Knopf mit aria-expanded; alle Rohdaten-Abschnitte erst danach.
-  assert.ok(code.includes("localStorage.getItem('rohdaten') === '1'") && code.includes("class: 'faltet', 'aria-expanded'"), 'Rohdaten-Klappe');
-  const rawAt = code.indexOf('function raw(');
-  assert.ok(rawAt > 0 && [...code.matchAll(/card\('/g)].every((m) => m.index > rawAt), 'ein Rohdaten-Abschnitt steht vor der Klappe');
+  assert.ok(html.includes('<nav class="seitenleiste" id="leiste" aria-label="Bereiche der Statistik">'), 'Seitenleiste');
   // Ein Zeitraum für alles: 7, 30, 90 Tage oder eigener; Filter Plattform und Version.
   assert.deepEqual([...html.matchAll(/data-tage="([^"]+)"/g)].map((m) => m[1]), ['7', '30', '90', 'eigen']);
   assert.ok(html.includes('id="f-system"') && html.includes('id="f-version"') && html.includes('id="von"') && html.includes('id="bis"'));
@@ -795,7 +781,7 @@ test('Export über den echten Weg: Dienst-Zeichen bekommt alle Tabellen', async 
 // ---------------------------------------------------------------- Erfolg: Alter, Kanal, Vorwoche
 
 import { channel, MAX_AGE } from './worker.js';
-import { trend, activeSpan, newSpan, newSince, staySpan, downloadsSpan, topChannel, weeklyActive,
+import { trend, activeSpan, newSpan, newSince, downloadsSpan, topChannel, weeklyActive,
          releaseMarks, weekDays, dayBefore, ERFOLG } from './erfolg.js';
 
 test('Vorbedingung: das Alter der Installation wird je Tag und Alter gezählt (echtes SQLite)', async () => {
@@ -940,9 +926,8 @@ test('Neue bisher: ohne vollen Zeitraum zählen die Neuen ab dem ersten Meldetag
   assert.equal(newSpan(ages, W0, W1).jetzt, null);
 });
 
-test('Neue und Bleiben: ohne Alters-Meldungen null, mit Meldungen aus Alter 0 und 7', () => {
+test('Neue: ohne Alters-Meldungen null, mit Meldungen aus Alter 0 gezählt', () => {
   assert.deepEqual(newSpan([], W0, W1), { jetzt: null, vorher: null });
-  assert.deepEqual(staySpan([], W0, W1, HEUTE), { jetzt: null, vorher: null, neu: 0 });
   const ages = [];
   // Vorvorwoche: 10 Neue am 15.10., davon am 22.10. noch 5 da.
   ages.push({ tag: '2026-10-15', tage: 0, n: 10 }, { tag: '2026-10-22', tage: 7, n: 5 });
@@ -952,13 +937,6 @@ test('Neue und Bleiben: ohne Alters-Meldungen null, mit Meldungen aus Alter 0 un
   // Diese Woche: 6 Neue, heute zählt nicht mit; andere Alter zählen nicht als neu.
   ages.push({ tag: '2026-10-30', tage: 0, n: 6 }, { tag: HEUTE, tage: 0, n: 99 }, { tag: '2026-10-30', tage: 1, n: 50 });
   assert.deepEqual(newSpan(ages, W0, W1), { jetzt: 6, vorher: 8 });
-  // Bleiben zählt die Neuen, deren Tag 7 vorbei ist: aus diesem Zeitraum noch keine.
-  assert.equal(staySpan(ages, W0, W1, HEUTE).jetzt, null);
-  const st = staySpan(ages, W1, W2, HEUTE);
-  assert.equal(st.jetzt, 6 / 8);
-  assert.equal(st.vorher, 0.5);
-  assert.equal(st.neu, 8);
-  assert.equal(trend(st.jetzt, st.vorher, 'punkte').text, '+25 Punkte zum Vorzeitraum');
 });
 
 test('Neue: begann die Alters-Meldung mitten im Zeitraum, gibt es für ihn keine Zahl', () => {
@@ -1552,7 +1530,7 @@ test('die Rechnungen laufen auch als Kopie im Skript der Seite (ohne Konstanten 
     ['stumbles', [x, W0, pageNames, 5]], ['cohortTable', [ages, W0, HEUTE]], ['distinctUsers', [[{ tag: W0[0], pause: 2, n: 1 }], W0]],
     ['adoption', [[{ tag: W0[0], version: '5.9.0', n: 1 }], [{ tag: 'v5.9.0', am: W0[0] }], W0]],
     ['daysToShare', [[{ tag: W0[0], version: '5.9.0', n: 1 }], [{ tag: 'v5.9.0', am: W0[0] }], HEUTE, 0.8]],
-    ['featureShares', [[], [{ tag: W0[0], gruppe: 'neu', n: 1 }], W0]], ['staySpan', [ages, W1, W2, HEUTE]],
+    ['featureShares', [[], [{ tag: W0[0], gruppe: 'neu', n: 1 }], W0]],
     ['activeSpan', [[{ tag: W0[0], n: 1 }], W0, W1]], ['weeklyActive', [[{ tag: W0[0], n: 1 }], HEUTE]],
   ];
   for (const [fn, args] of calls) {
@@ -1564,7 +1542,44 @@ test('die Rechnungen laufen auch als Kopie im Skript der Seite (ohne Konstanten 
 // ---------------------------------------------------------------- Rechnungen der neuen Seite
 
 import { MERGED } from './pages.js';
-import { distinctUsers, featureShares, cohortTable, adoption, daysToShare, stumbles, cmpVersion, median } from './erfolg.js';
+import { distinctUsers, featureShares, cohortTable, adoption, daysToShare, newestCard, adoptionDays, stumbles, cmpVersion, median } from './erfolg.js';
+
+// Ten reports yesterday, nine of them on 5.9.0; 5.9.0 came out three days before HEUTE.
+const CARD_TAGE = [
+  { tag: dayBefore(HEUTE, 3), version: '5.9.0', n: 10 },
+  { tag: dayBefore(HEUTE, 1), version: '5.9.0', n: 9 }, { tag: dayBefore(HEUTE, 1), version: '5.8.0', n: 1 },
+  { tag: HEUTE, version: '5.10.0', n: 4 },
+];
+const OLD = { tag: 'v5.9.0', am: dayBefore(HEUTE, 3) };
+
+test('newest version card: a release of today shows with „seit heute“ and yesterday\'s share', () => {
+  const marks = [OLD, { tag: 'v5.10.0', am: HEUTE }];
+  assert.deepEqual(newestCard(CARD_TAGE, marks, HEUTE), { wert: 'v5.10.0 · seit heute',
+    text: 'Seit heute draußen; wie viele umgestiegen sind, zeigt sich ab morgen. Gestern liefen 90 % auf v5.9.0 oder neuer.' });
+  assert.equal(newestCard([], marks, HEUTE).text, 'Seit heute draußen; wie viele umgestiegen sind, zeigt sich ab morgen. Gestern kam keine Meldung.');
+  assert.equal(newestCard(CARD_TAGE, [{ tag: 'v5.10.0', am: HEUTE }], HEUTE).text,
+    'Seit heute draußen; wie viele umgestiegen sind, zeigt sich ab morgen.', 'first release ever');
+});
+
+test('newest version card: a release of yesterday or older reads as before', () => {
+  const marks = [OLD, { tag: 'v5.10.0', am: dayBefore(HEUTE, 1) }];
+  assert.deepEqual(newestCard(CARD_TAGE, marks, HEUTE),
+    { wert: 'v5.10.0', text: 'Gestern liefen 0 % der Aktiven auf v5.10.0 oder neuer, seit 04.11.' });
+  assert.deepEqual(newestCard(CARD_TAGE, [OLD], HEUTE),
+    { wert: 'v5.9.0', text: 'Gestern liefen 90 % der Aktiven auf v5.9.0 oder neuer, 80 % waren nach 0 Tagen erreicht.' });
+  assert.equal(newestCard(CARD_TAGE, [{ tag: 'v5.9.0', am: '2026-01-01' }], HEUTE).wert, 'v5.9.0', 'older than the loaded days');
+  assert.equal(newestCard([], [OLD], HEUTE).text, 'Gestern kam keine Meldung.');
+  assert.equal(newestCard(CARD_TAGE, [], HEUTE), null);
+});
+
+test('adoption chart: a release of today adds today at the right edge', () => {
+  const days = lastDays(HEUTE, 7);
+  const marks = [OLD, { tag: 'v5.10.0', am: HEUTE }];
+  assert.deepEqual(adoptionDays(days, marks, HEUTE), days.concat(HEUTE));
+  assert.deepEqual(adoptionDays(days, [OLD], HEUTE), days);
+  const old = days.slice(0, -1);
+  assert.deepEqual(adoptionDays(old, marks, HEUTE), old, 'a period ending earlier stays as it is');
+});
 
 test('verschiedene Nutzer aus der Pause: nur die erste Meldung je Installation im Fenster zählt', () => {
   const days = lastDays(HEUTE, 7);   // 29.10. bis 04.11.
@@ -1591,16 +1606,12 @@ test('Anteil je Funktion: geteilt durch alle Meldungen im Zeitraum, getrennt je 
   assert.equal(featureShares(f, [], W0).je.lager.anteil, null, 'ohne Grundmenge kein Anteil');
 });
 
-test('Startwochen: Tag k zählt nur Starttage, deren Tag t+k schon vorbei ist', () => {
+test('Startwochen: nur die Neuen (Alter 0) je Woche, neueste zuerst, ohne Tageswerte „genau am Tag k“', () => {
   // Woche ab Mo 26.10.: 10 Neue am 26.10., 6 am 02.11. (nächste Woche); heute 05.11.
   const ages = [{ tag: '2026-10-26', tage: 0, n: 10 }, { tag: '2026-10-27', tage: 1, n: 7 }, { tag: '2026-11-02', tage: 7, n: 4 },
                 { tag: '2026-11-02', tage: 0, n: 6 }, { tag: '2026-11-03', tage: 1, n: 3 }, { tag: '2026-10-26', tage: 30, n: 99 }];
   const rows = cohortTable(ages, W0, HEUTE);
-  assert.deepEqual(rows.map((r) => [r.ab, r.neu]), [['2026-11-02', 6], ['2026-10-26', 10]], 'neueste zuerst');
-  assert.deepEqual(rows[1].schritte[1], { anteil: 0.7, n: 7, neu: 10, teil: false });
-  assert.deepEqual(rows[1].schritte[7], { anteil: 0.4, n: 4, neu: 10, teil: true }, 'nur 26.10. bis 28.10. sind schon 7 Tage her');
-  assert.equal(rows[1].schritte[30], null, 'Tag 30 ist noch nicht erreicht, die 99 vom Vortag zählen nicht');
-  assert.deepEqual(rows[0].schritte[1], { anteil: 0.5, n: 3, neu: 6, teil: true });
+  assert.deepEqual(rows, [{ ab: '2026-11-02', neu: 6 }, { ab: '2026-10-26', neu: 10 }], 'neueste zuerst, nur ab und neu');
 });
 
 test('Update-Annahme bricht nach jedem Release ein und steigt wieder', () => {
@@ -1662,7 +1673,7 @@ test('Stolpersteine: Klartext, größte zuerst, höchstens fünf, Einrichtungssc
     [['einrichtung', 12], ['suche', 9], ['einrichtung', 8], ['fehlgriff', 7], ['klicks', 3]]);
   assert.equal(list[0].titel, 'Neue schaffen „Erstes Ereignis erkannt (Bauplan, Auftrag, Ort …)“ nicht');
   // Die alte Kennung lager zählt unter Mein Lager (MERGED).
-  assert.equal(list[3].titel, 'Öffnen „Mein Lager“ und wechseln gleich zu „Bauplan-Liste“');
+  assert.equal(list[3].titel, 'Öffnen „Mein Lager“ und wechseln gleich zu „Bauplan-Katalog“');
   assert.equal(stumbles(x, W0, names, 2).length, 2);
   assert.deepEqual(stumbles({}, W0, names, 5), [], 'ohne Daten nichts');
 });
@@ -1747,8 +1758,8 @@ test('Meldungen je Version: größte zuerst, mit Anteil der letzten 7 Tage und T
 
 test('die Seite benutzt die Korrekturen: Nutzerzeile, Überschrift je Version, Vergleich nur bei vollem Vorzeitraum', () => {
   const js = readFileSync(new URL('./client.js', import.meta.url), 'utf8');
-  assert.match(js, /function running\([^)]*\) \{[^]*?userLine\(b, d\);/, 'running zeigt die Nutzerzeile');
-  assert.ok(js.includes("card('Meldungen je Version', 'halb')"), 'Überschrift je Version');
+  assert.match(js, /function running\([^)]*\) \{[^]*?userLine\(d\)/, 'running zeigt die Nutzerzeile beim Überfahren der Kachel');
+  assert.ok(js.includes("card(parent, 'reports', 'Meldungen je Version'"), 'Überschrift je Version');
   assert.ok(!js.includes('Versionen im Zeitraum (Anteil der Meldungen)'), 'alte Überschrift');
   assert.ok(js.includes('before.voll && before.basis'), 'kein Vergleich mit einem halb gezählten Vorzeitraum');
   assert.ok(js.includes('if (now.voll && !before.voll)') && js.includes('Gezählt wird erst seit'), 'Hinweise zur Abdeckung');
@@ -1995,10 +2006,12 @@ test('Beschriftung: „1 Tag“ statt „1 Tage“, beide Tagesschnitte sagen, w
   assert.ok(js.includes('nicht über den ganzen Zeitraum'), 'Schnitt der Nutzerzeile');
 });
 
-test('Bleiben sie?: Hauptzahl „kam in Woche 2 wieder“, alte Zahl klein als „genau am Tag 7“, Monat 2 nicht messbar', () => {
+test('Bleiben sie?: Hauptzahl „kam in Woche 2 wieder“, die Zahl „genau am Tag 7“ gibt es nirgends mehr, Monat 2 nicht messbar', () => {
   const js = readFileSync(new URL('./client.js', import.meta.url), 'utf8');
+  const erfolg = readFileSync(new URL('./erfolg.js', import.meta.url), 'utf8');
   assert.ok(js.includes('kamen in Woche 2'), 'Hauptzahl');
-  assert.ok(js.includes("'Genau am Tag 7: '"), 'alte Zahl daneben');
+  assert.ok(!/genau (am )?Tag|Genau am Tag|schritte\[/.test(js), 'keine Tageszahl im Skript der Seite');
+  assert.ok(!/staySpan|row\.schritte|schritte: \{\}/.test(erfolg), 'keine Tageswerte in den Rechnungen');
   assert.ok(js.includes('Monat 2 (Tag 30 bis 59)') && js.includes("'ab 5.10.0'"), 'Monat 2 wartet auf 5.10.0');
   assert.ok(js.includes('noch nicht berechenbar'), 'wartet auf Zähler');
 });

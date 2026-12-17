@@ -161,10 +161,11 @@ fn order_part(ui: &mut Ui, scheme: &Scheme, order: &JobOrder) {
     ui.label(RichText::new(units).small().color(color(scheme.sub)));
     for line in &order.lines {
         let progress = format!("{} / {} {}", amount(line.done), amount(line.wanted), line.unit.replace("PIECE", &t("s_au_stueck")));
-        ui.label(match line.name.as_str() {
+        let shown = match line.name.as_str() {
             "" => progress,
             name => format!("{name}: {progress}"),
-        });
+        };
+        crate::links::name_link_text(ui, &[crate::links::Kind::Ore, crate::links::Kind::Item], &line.name, RichText::new(shown), None);
     }
     if !order.comment.is_empty() {
         // The author's words: shown as text only.

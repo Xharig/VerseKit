@@ -641,6 +641,8 @@ mod tests {
 
     #[test]
     fn a_start_the_system_refuses_is_an_error_and_not_a_started_program() {
+        // The reasons are texts of the program: German here, whatever the system speaks.
+        crate::language::set_thread_language(crate::language::Choice::De);
         let home = scratch("verweigert");
         let file = file_in(&home, "tool.exe");
         let spawner: Arc<dyn Spawner> = Arc::new(Refuses);

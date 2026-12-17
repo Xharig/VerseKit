@@ -454,6 +454,28 @@ pub const PAUSE_NOTE_AFTER: std::time::Duration = std::time::Duration::from_secs
 /// At most so many lines of that kind per run: a player who plays with a browser beside the game does not flood the log.
 const PAUSE_NOTES_MAX: u32 = 5;
 
+/// What the picture of the game is read for: a pause is told in the log under the name of that reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenUse {
+    /// The signature scan and the watch of the rock's panel.
+    SignatureScan,
+    /// The frame rates beside the shard.
+    FrameRate,
+    /// A single picture asked for by hand: nothing runs that could pause.
+    OnePicture,
+}
+
+impl ScreenUse {
+    /// Where the line of a pause goes in the log, and how it begins.
+    fn pause(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            ScreenUse::SignatureScan => Some(("signature_watch.pause", "Signature scan paused")),
+            ScreenUse::FrameRate => Some(("fps_scan.pause", "Frame-rate reading paused")),
+            ScreenUse::OnePicture => None,
+        }
+    }
+}
+
 /// Remembers where the game stood while it was in front, to bridge the moments in which a window that passes has the
 /// front, and to say why it paused when it did not come back.
 #[derive(Debug, Default)]
@@ -493,13 +515,16 @@ impl FrontKeeper {
     }
 
     /// The line for the log when the game has been out of the front for [`PAUSE_NOTE_AFTER`] (`gave` is what
-    /// [`FrontKeeper::area`] gave): once per pause and at most a few per run. `what` says what is in front.
+    /// [`FrontKeeper::area`] gave): once per pause and at most a few per run. Gives the place in the log and the line,
+    /// both named after `reader`; `what` says what is in front.
     pub fn pause_note(
         &mut self,
         now: std::time::Instant,
         gave: Option<Area>,
+        reader: ScreenUse,
         what: impl FnOnce() -> String,
-    ) -> Option<String> {
+    ) -> Option<(&'static str, String)> {
+        let (place, paused) = reader.pause()?;
         let since = self.away_since?;
         let long = now.saturating_duration_since(since) >= PAUSE_NOTE_AFTER;
         if gave.is_some() || !long || self.told || self.notes >= PAUSE_NOTES_MAX || self.last.is_none() {
@@ -507,11 +532,12 @@ impl FrontKeeper {
         }
         self.told = true;
         self.notes += 1;
-        Some(format!(
-            "Signature scan paused: the game has not been in front for {:.1} s, in front is {}",
+        let line = format!(
+            "{paused}: the game has not been in front for {:.1} s, in front is {}",
             now.saturating_duration_since(since).as_secs_f64(),
             what()
-        ))
+        );
+        Some((place, line))
     }
 }
 
@@ -580,7 +606,9 @@ mod tests {
         let mut keeper = FrontKeeper::default();
         let note = |keeper: &mut FrontKeeper, s: f64, front: Option<Area>, passing: bool| {
             let gave = keeper.area(at(s), front, passing, || None);
-            keeper.pause_note(at(s), gave, || "firefox.exe (MozillaWindowClass)".to_string())
+            keeper
+                .pause_note(at(s), gave, ScreenUse::SignatureScan, || "firefox.exe (MozillaWindowClass)".to_string())
+                .map(|(_, line)| line)
         };
         assert_eq!(note(&mut keeper, 0.0, None, false), None, "the game was never in front: no pause");
         assert_eq!(note(&mut keeper, 1.0, Some(game), false), None);

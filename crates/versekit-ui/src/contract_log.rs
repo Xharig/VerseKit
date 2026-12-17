@@ -401,6 +401,24 @@ impl LogState {
         .collect()
     }
 
+    /// Brings a contract up: searched for its name in every state, its first row open.
+    pub fn open_contract(&mut self, data: &LogData, name: &str) {
+        let wanted = versekit_core::paths::name_key(name);
+        let found = data.missions.iter().position(|m| versekit_core::paths::name_key(&m.name) == wanted);
+        let Some(found) = found else { return };
+        self.search = data.missions[found].name.clone();
+        self.state = 0;
+        self.open = Some(found);
+        self.jump = None;
+        self.to_top = true;
+    }
+
+    /// Is the list searched for `name` with a row open?
+    #[cfg(test)]
+    pub(crate) fn shows(&self, name: &str) -> bool {
+        self.search == name && self.state == 0 && self.open.is_some()
+    }
+
     /// Search or a state toggle narrows the list.
     pub fn is_narrowed(&self) -> bool {
         !py_strip(&self.search).is_empty() || self.state != 0
@@ -919,6 +937,24 @@ fn sub_line(ui: &Ui, scheme: &Scheme, mission: &Mission) -> Option<LayoutJob> {
     (!job.text.is_empty()).then_some(job)
 }
 
+/// The blueprints of the open row, each a link where the list knows it; one wrapped line of text where it knows none.
+fn blueprint_names(ui: &mut Ui, scheme: &Scheme, mission: &Mission) {
+    let accent = color(scheme.accent);
+    let known = |name: &String| crate::links::leads(ui.ctx(), crate::links::Kind::Blueprint, name);
+    if !mission.blueprints.iter().any(known) {
+        ui.add(egui::Label::new(RichText::new(blueprint_text(mission)).small().color(accent)).wrap());
+        return;
+    }
+    let key = if mission.blueprints.len() == 1 { "s_al_bp" } else { "s_al_bp_mehr" };
+    ui.horizontal_wrapped(|row| {
+        row.label(RichText::new(tf(key, &[("0", Arg::from(""))]).trim_end()).small().color(accent));
+        for name in &mission.blueprints {
+            let shown = RichText::new(name).small();
+            crate::links::name_link_text(row, &[crate::links::Kind::Blueprint], name, shown, Some(accent));
+        }
+    });
+}
+
 fn blueprint_text(mission: &Mission) -> String {
     let key = if mission.blueprints.len() == 1 { "s_al_bp" } else { "s_al_bp_mehr" };
     tf(key, &[("0", Arg::from(mission.blueprints.join(" · ")))])
@@ -949,7 +985,7 @@ fn row_detail(
         ui.add(egui::Label::new(small(tf("s_al_quelle", &[("0", Arg::from(mission.source.as_str()))]))).wrap());
     }
     if !mission.blueprints.is_empty() {
-        ui.add(egui::Label::new(RichText::new(blueprint_text(mission)).small().color(color(scheme.accent))).wrap());
+        blueprint_names(ui, scheme, mission);
     }
     ui.add_space(4.0);
     match (jump, ready) {
@@ -1013,15 +1049,15 @@ mod tests {
             crate::install(&ctx);
             crate::apply(&ctx, scheme);
             crate::apply_size(&ctx, points);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 2000.0));
+            let sized = || egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            // The interface size takes effect with this frame; the frames measured after it are `width` points wide.
+            ctx.run_ui(sized(), |_| {}).textures_delta.clear();
             let mut worst: f32 = 0.0;
             for open in [None, Some(0), Some(3), Some(5)] {
                 let mut state = LogState { open, clock, ..LogState::default() };
                 for _ in 0..3 {
-                    let input = egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 2000.0))),
-                        ..Default::default()
-                    };
-                    let mut output = ctx.run_ui(input, |ui| {
+                    let mut output = ctx.run_ui(sized(), |ui| {
                         show(ui, scheme, data, catalog, &mut state);
                         // The outer area grows with what is drawn: measure against the window.
                         worst = worst.max(ui.min_rect().right() - ui.ctx().content_rect().right());

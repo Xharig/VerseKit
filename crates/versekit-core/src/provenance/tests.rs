@@ -67,13 +67,52 @@ fn a_bundle_about_another_file_is_refused() {
 }
 
 #[test]
-fn another_repository_workflow_or_tag_is_refused() {
+fn another_repository_or_workflow_is_refused() {
     let ours = Builder::release("v2.103.3");
     assert!(verify(&bundle(), FILE, &ours).is_err_and(|why| why.starts_with("built in another repository")));
     let other_workflow = Builder { workflow: ".github/workflows/release.yml".into(), ..builder() };
     assert!(verify(&bundle(), FILE, &other_workflow).is_err_and(|why| why.starts_with("built by another workflow")));
-    let other_ref = Builder { git_ref: "refs/tags/v2.103.3".into(), ..builder() };
-    assert!(verify(&bundle(), FILE, &other_ref).is_err_and(|why| why.starts_with("built by another workflow or tag")));
+}
+
+/// A run on a branch of the repository counts with its workflow file, whatever tag the release has: this bundle was
+/// signed on `refs/heads/trunk`.
+#[test]
+fn a_run_on_a_branch_of_the_repository_counts_for_any_tag() {
+    for git_ref in ["refs/tags/v2.103.3", "refs/tags/v9.0.0", "refs/heads/trunk"] {
+        let builder = Builder { git_ref: git_ref.into(), ..builder() };
+        assert_eq!(verify(&bundle(), FILE, &builder), Ok(()), "{git_ref}");
+    }
+}
+
+/// The signer of the certificate: the workflow file of the repository, for the tag or on a branch; never another tag,
+/// another workflow or another repository.
+#[test]
+fn the_signer_counts_for_the_tag_or_a_branch_only() {
+    let ours = Builder::release("v5.11.0");
+    let base = "https://github.com/Xharig/VerseKit/.github/workflows/release.yml@";
+    for (signer, counts) in [
+        (format!("{base}refs/tags/v5.11.0"), true),
+        (format!("{base}refs/heads/main"), true),
+        (format!("{base}refs/heads/claude/x"), true),
+        (format!("{base}refs/tags/v5.3.0"), false),
+        (format!("{base}refs/heads/"), false),
+        (format!("{base}refs/pull/1/merge"), false),
+        (format!("{base}refs/tags/v5.11.0x"), false),
+        ("https://github.com/Xharig/VerseKit/.github/workflows/beta.yml@refs/heads/main".to_string(), false),
+        ("https://github.com/Xharig/VerseKit/.github/workflows/beta.yml@refs/tags/v5.11.0".to_string(), false),
+        ("https://github.com/Fremd/VerseKit/.github/workflows/release.yml@refs/heads/main".to_string(), false),
+        ("https://github.com/Xharig/VerseKit-x/.github/workflows/release.yml@refs/heads/main".to_string(), false),
+        ("https://github.com/Xharig/VerseKit/.github/workflows/release.yml.evil@refs/heads/main".to_string(), false),
+        (String::new(), false),
+    ] {
+        assert_eq!(ours.signer_ok(&signer), counts, "{signer}");
+    }
+    // The beta workflow runs on tags only: its tag counts, a branch does not.
+    let beta = Builder::release("beta-v5.12.0-beta.1");
+    let beta_base = "https://github.com/Xharig/VerseKit/.github/workflows/beta.yml@";
+    assert!(beta.signer_ok(&format!("{beta_base}refs/tags/beta-v5.12.0-beta.1")));
+    assert!(!beta.signer_ok(&format!("{beta_base}refs/heads/main")));
+    assert!(!beta.signer_ok(&format!("{base}refs/heads/main")), "the release workflow is no beta");
 }
 
 #[test]
@@ -318,6 +357,25 @@ fn of_several_attestations_one_that_holds_is_enough() {
     assert!(matches!(check(&net, FILE, &builder()), Outcome::Unverified(why) if why.contains("promise")));
 }
 
+/// ⚠ GitHub's own attestation of a release never passes and is no refusal: beside a workflow bundle that cannot be
+/// fetched the outcome is „not reachable“ (tried again later), alone it is „missing“.
+#[test]
+fn githubs_own_attestation_is_no_refusal() {
+    let api = builder().api_url(FILE);
+    let gone = "https://tmaproduction.blob.core.windows.net/attestations/1/gone.json.sn";
+    let mut failing = bundle();
+    failing["verificationMaterial"]["tlogEntries"][0]["integratedTime"] = Value::String("1".into());
+    let github = format!(r#"{{"bundle":{failing},"initiator":"github"}}"#);
+    let entries = [format!(r#"{{"bundle_url":"{gone}","initiator":"user"}}"#), github.clone()].join(",");
+    let net = Fake::default().with(&api, list(&entries));
+    assert!(matches!(check(&net, FILE, &builder()), Outcome::Unreachable(_)), "{:?}", check(&net, FILE, &builder()));
+    let net = Fake::default().with(&api, list(&github));
+    assert_eq!(check(&net, FILE, &builder()), Outcome::Missing);
+    // The same bundle from a workflow is a refusal.
+    let net = Fake::default().with(&api, list(&github.replace("\"github\"", "\"user\"")));
+    assert!(matches!(check(&net, FILE, &builder()), Outcome::Unverified(_)));
+}
+
 // ------------------------------------------------------------ forged material
 
 #[test]
@@ -327,8 +385,8 @@ fn identity_is_compared_exactly_but_the_repository_in_any_case() {
         verify(&bundle(), FILE, &shouting).is_err_and(|why| why.starts_with("built by another workflow or tag")),
         "the repository passes in any case, the signer with it does not"
     );
-    let branch = Builder { git_ref: "refs/heads/TRUNK".into(), ..builder() };
-    assert!(verify(&bundle(), FILE, &branch).is_err_and(|why| why.starts_with("built by another workflow or tag")));
+    let workflow = Builder { workflow: ".github/workflows/DEPLOYMENT.yml".into(), ..builder() };
+    assert!(verify(&bundle(), FILE, &workflow).is_err_and(|why| why.starts_with("built by another workflow or tag")));
 }
 
 fn der_length(length: usize) -> Vec<u8> {

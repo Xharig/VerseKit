@@ -216,15 +216,23 @@ fn amount_text(value: f64) -> String {
 }
 
 /// One line of the list: a left part, a right part and a small line below.
-fn row(ui: &mut Ui, scheme: &Scheme, k: usize, left: (&str, bool), right: &str, below: &str) {
+fn row(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    k: usize,
+    kinds: &[crate::links::Kind],
+    left: (&str, bool),
+    right: &str,
+    below: &str,
+) {
     let frame = egui::Frame::new()
         .fill(if k % 2 == 1 { color(scheme.bar) } else { egui::Color32::TRANSPARENT })
         .inner_margin(egui::Margin::symmetric(8, 4));
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|top| {
-            let name = RichText::new(left.0).color(color(if left.1 { scheme.accent } else { scheme.fg }));
-            top.label(name);
+            let tone = color(if left.1 { scheme.accent } else { scheme.fg });
+            crate::links::name_link_text(top, kinds, left.0, RichText::new(left.0), Some(tone));
             if !right.is_empty() {
                 top.label(sub(scheme, right));
             }
@@ -287,7 +295,7 @@ fn material_row(ui: &mut Ui, scheme: &Scheme, k: usize, line: &Material, stock_r
         }
         parts.push(tn("s_bd_aus", &[Arg::from(ores)]));
     }
-    row(ui, scheme, k, (&line.name, have > 0.0), &right, &parts.join("  ·  "));
+    row(ui, scheme, k, &[crate::links::Kind::Ore], (&line.name, have > 0.0), &right, &parts.join("  ·  "));
 }
 
 fn order_rows(ui: &mut Ui, scheme: &Scheme, orders: &[Order]) {
@@ -345,7 +353,7 @@ fn order_row(ui: &mut Ui, scheme: &Scheme, k: usize, order: &Order) {
         }
         parts.push(tf("s_p9_kommentar", &[("0", Arg::from(comment))]));
     }
-    row(ui, scheme, k, (&head, false), &right, &parts.join("\n"));
+    row(ui, scheme, k, &[], (&head, false), &right, &parts.join("\n"));
 }
 
 /// Draws the page.
@@ -408,7 +416,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut DemandState) {
                     let piece = is_piece(&item.unit) || item.unit.is_empty();
                     let right = tn("s_bd_offen", &[Arg::from(amount_text(item.amount)), Arg::from(unit_word(piece))]);
                     let below = if item.craftable { t("s_bd_kannst_bauen") } else { String::new() };
-                    row(list, scheme, k, (&item.name, item.craftable), &right, &below);
+                    row(list, scheme, k, &[crate::links::Kind::Item], (&item.name, item.craftable), &right, &below);
                 }
             });
         }

@@ -17,14 +17,15 @@
 
 //! The page „Was ist neu“ on the user's own data (4.12 `pages._whats_new`): the versions from the change log
 //! built into the program and from the release texts of GitHub, a filter by kind, only the newest version open.
-//! The head of a version names the version only, no date: updates come almost daily.
+//! Every point of an open version is a card of its own with a stripe in the color of its kind: its name, its first
+//! sentence, and the rest behind a click.
 
 use std::collections::HashSet;
 
 use egui::{RichText, Sense, Ui};
-use versekit_core::changelog::{self, Entry, Kind, MOST_ENTRIES};
+use versekit_core::changelog::{self, Entry, Kind, MOST_ENTRIES, Point};
 use versekit_core::language::{Arg, Lang, current, t, tf};
-use versekit_core::theme::{IconTint, Scheme};
+use versekit_core::theme::{BRAND_GREEN, IconTint, Scheme, WARNING_ORANGE};
 use versekit_core::updater::Release;
 
 use crate::color;
@@ -35,7 +36,7 @@ use crate::widgets::{self, ButtonKind};
 struct Shown {
     entry: Entry,
     lead: String,
-    points: Vec<(Kind, String)>,
+    points: Vec<(Kind, Point)>,
 }
 
 /// What the page keeps: the filter, which versions were opened or closed by hand, and the history it built.
@@ -45,6 +46,8 @@ pub struct NewsState {
     filter: Option<Kind>,
     /// The versions (by place in the list) whose state is the opposite of the one the filter gives them.
     flipped: HashSet<usize>,
+    /// The points opened to their whole text: (place of the version, place of the point in it).
+    whole: HashSet<(usize, usize)>,
     built: Option<(Lang, Vec<String>, Vec<Shown>)>,
     /// Made-up versions stand in (checks only): the history is not built again.
     #[cfg(test)]
@@ -68,7 +71,10 @@ fn shown_of(entries: Vec<Entry>) -> Vec<Shown> {
         .take(MOST_ENTRIES)
         .map(|entry| Shown {
             lead: changelog::intro(&entry.text),
-            points: changelog::points_by_kind(&entry.text),
+            points: changelog::points_by_kind(&entry.text)
+                .into_iter()
+                .map(|(kind, line)| (kind, changelog::split_point(&line)))
+                .collect(),
             entry,
         })
         .collect()
@@ -91,6 +97,7 @@ impl NewsState {
             let names: Vec<String> = releases.iter().map(|r| r.version.clone()).collect();
             let shown = shown_of(changelog::listed(lang, releases));
             self.flipped.clear();
+            self.whole.clear();
             self.built = Some((lang, names, shown));
         }
     }
@@ -112,6 +119,7 @@ impl NewsState {
     pub(crate) fn set_entries(&mut self, entries: Vec<Entry>) {
         let shown = shown_of(entries);
         self.flipped.clear();
+        self.whole.clear();
         self.fixed = true;
         self.built = Some((current(), Vec::new(), shown));
     }
@@ -130,6 +138,7 @@ impl NewsState {
                     if row.add(widgets::Button::new(&word, button_kind, scheme)).clicked() && self.filter != kind {
                         self.filter = kind;
                         self.flipped.clear();
+                        self.whole.clear();
                     }
                 }
             });
@@ -146,13 +155,17 @@ impl NewsState {
         });
         ui.add_space(GAP);
         let filter = self.filter;
-        let width = badge_width(ui);
         let mut flip = None;
+        let mut unfold = None;
         let mut drawn = 0;
         let entries = self.built.as_ref().map_or(&[][..], |(_, _, shown)| shown.as_slice());
         for (place, shown) in entries.iter().enumerate() {
-            let points: Vec<&(Kind, String)> =
-                shown.points.iter().filter(|(kind, _)| filter.is_none_or(|wanted| wanted == *kind)).collect();
+            let points: Vec<(usize, &(Kind, Point))> = shown
+                .points
+                .iter()
+                .enumerate()
+                .filter(|(_, (kind, _))| filter.is_none_or(|wanted| wanted == *kind))
+                .collect();
             if points.is_empty() {
                 continue;
             }
@@ -161,8 +174,17 @@ impl NewsState {
             // left out and must not leave the page closed.
             let default_open = drawn == 1 || filter.is_some();
             let open = default_open != self.flipped.contains(&place);
-            if version_box(ui, scheme, shown, &points, open, width) {
+            if version_head(ui, scheme, shown, points.len(), open) {
                 flip = Some(place);
+            }
+            if open {
+                for (at, (kind, point)) in &points {
+                    ui.add_space(POINT_GAP);
+                    if point_card(ui, scheme, *kind, point, self.whole.contains(&(place, *at))) {
+                        unfold = Some((place, *at));
+                    }
+                }
+                ui.add_space(POINT_GAP);
             }
             ui.add_space(4.0);
         }
@@ -171,39 +193,55 @@ impl NewsState {
         {
             self.flipped.insert(place);
         }
+        if let Some(point) = unfold
+            && !self.whole.remove(&point)
+        {
+            self.whole.insert(point);
+        }
     }
 }
 
-/// The width every badge of the kinds gets: the widest word, so that the texts beside them start in one line.
-fn badge_width(ui: &Ui) -> f32 {
-    let font = egui::TextStyle::Small.resolve(ui.style());
-    let widest = Kind::ALL
-        .iter()
-        .map(|kind| {
-            ui.fonts_mut(|fonts| fonts.layout_no_wrap(t(kind.key()), font.clone(), egui::Color32::WHITE).size().x)
-        })
-        .fold(0.0_f32, f32::max);
-    widest + 12.0
-}
+/// The space between the cards of two points.
+const POINT_GAP: f32 = 6.0;
+/// The width of the stripe in the color of the kind, at the left of a card.
+const STRIPE: f32 = 4.0;
 
 fn kind_color(scheme: &Scheme, kind: Kind) -> versekit_core::theme::Color {
     match kind {
-        Kind::New => scheme.accent,
+        Kind::New => BRAND_GREEN,
         Kind::Better => scheme.blue,
-        Kind::Fix => scheme.gold,
+        Kind::Fix => WARNING_ORANGE,
     }
 }
 
-/// A version with its head (a click on any part of it folds it) and, when open, its lead and its points.
-/// Returns true when the head was clicked.
-fn version_box(
-    ui: &mut Ui,
-    scheme: &Scheme,
-    shown: &Shown,
-    points: &[&(Kind, String)],
-    open: bool,
-    width: f32,
-) -> bool {
+/// The release date as the language writes it (`2026-12-10` in the log).
+fn shown_date(date: &str) -> String {
+    let parts: Vec<&str> = date.split('-').collect();
+    match parts.as_slice() {
+        [year, month, day] if current() == Lang::De => format!("{day}.{month}.{year}"),
+        _ => date.to_string(),
+    }
+}
+
+/// A fill under the pointer and the focus ring for a card or a head that takes a click.
+fn clickable(ui: &mut Ui, scheme: &Scheme, response: &egui::Response, background: egui::layers::ShapeIdx) {
+    if response.hovered() {
+        let fill = egui::Shape::rect_filled(response.rect, crate::control_radius(scheme), color(scheme.hover));
+        ui.painter().set(background, fill);
+    }
+    widgets::focus_ring(ui, response, scheme, crate::control_radius(scheme));
+}
+
+fn chevron(ui: &mut Ui, scheme: &Scheme, open: bool) {
+    let name = if open { "chevron-down" } else { "chevron-right" };
+    if let Some(image) = crate::icons::themed(name, scheme, IconTint::Normal, 16.0) {
+        ui.add(image);
+    }
+}
+
+/// The head of a version (a click on any part of it folds it): its number, its date and how much it changed, below
+/// them the first sentence of its lead while closed and the whole lead while open. Returns true when clicked.
+fn version_head(ui: &mut Ui, scheme: &Scheme, shown: &Shown, changes: usize, open: bool) -> bool {
     let mut clicked = false;
     widgets::card(ui, scheme, |ui| {
         ui.set_width(ui.available_width());
@@ -211,64 +249,84 @@ fn version_box(
         let head = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| {
             // A label that can be selected takes the click away from the head.
             ui.style_mut().interaction.selectable_labels = false;
+            ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|row| {
-                if let Some(image) = crate::icons::themed(
-                    if open { "chevron-down" } else { "chevron-right" },
-                    scheme,
-                    IconTint::Normal,
-                    16.0,
-                ) {
-                    row.add(image);
-                }
+                chevron(row, scheme, open);
                 row.label(RichText::new(&shown.entry.version).strong().color(color(scheme.accent)));
-                let count = if points.len() == 1 {
+                if !shown.entry.date.is_empty() {
+                    row.label(RichText::new(shown_date(&shown.entry.date)).small().color(color(scheme.sub)));
+                }
+                let count = if changes == 1 {
                     t("s_wn_aenderung_eins")
                 } else {
-                    tf("s_wn_aenderungen", &[("0", Arg::from(points.len() as i64))])
+                    tf("s_wn_aenderungen", &[("0", Arg::from(changes as i64))])
                 };
                 row.label(RichText::new(count.trim()).small().color(color(scheme.sub)));
-            })
+            });
+            let lead = if open { shown.lead.as_str() } else { changelog::first_sentence(&shown.lead) };
+            if !lead.is_empty() {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(lead).small().color(color(scheme.sub))).wrap());
+            }
         });
         let response = head.response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        response
-            .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, shown.entry.version.clone()));
-        if response.hovered() {
-            let fill = egui::Shape::rect_filled(response.rect, crate::control_radius(scheme), color(scheme.hover));
-            ui.painter().set(background, fill);
-        }
-        widgets::focus_ring(ui, &response, scheme, crate::control_radius(scheme));
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, shown.entry.version.clone()));
+        clickable(ui, scheme, &response, background);
         clicked = response.clicked();
-        if open {
-            ui.add_space(6.0);
-            if !shown.lead.is_empty() {
-                ui.add(egui::Label::new(RichText::new(&shown.lead).small().color(color(scheme.sub))).wrap());
-                ui.add_space(6.0);
-            }
-            for (kind, line) in points {
-                ui.horizontal_top(|row| {
-                    kind_badge(row, scheme, *kind, width);
-                    row.add(egui::Label::new(changelog::clean_row(line)).wrap());
-                });
-                ui.add_space(2.0);
-            }
-        }
     });
     clicked
 }
 
-/// The mark of a kind, `width` points wide.
-fn kind_badge(ui: &mut Ui, scheme: &Scheme, kind: Kind, width: f32) {
-    let tone = color(kind_color(scheme, kind));
+/// One change as a card: the stripe of its kind, its name, its first sentence and, when `whole`, the rest. A card
+/// with a rest takes a click; returns true then.
+fn point_card(ui: &mut Ui, scheme: &Scheme, kind: Kind, point: &Point, whole: bool) -> bool {
+    let more = !point.rest.is_empty();
     let word = t(kind.key());
-    let font = egui::TextStyle::Small.resolve(ui.style());
-    let galley = ui.painter().layout_no_wrap(word.clone(), font, tone);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, galley.size().y + 2.0), Sense::hover());
-    ui.painter().rect_stroke(
-        rect,
-        crate::control_radius(scheme),
-        egui::Stroke::new(1.0, tone),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, tone);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &word));
+    let spoken = if point.name.is_empty() { &point.first } else { &point.name };
+    let spoken = format!("{word}: {spoken}");
+    let mut clicked = false;
+    let card = widgets::card(ui, scheme, |ui| {
+        ui.set_width(ui.available_width());
+        let background = ui.painter().add(egui::Shape::Noop);
+        let sense = if more { Sense::click() } else { Sense::hover() };
+        let body = ui.scope_builder(egui::UiBuilder::new().sense(sense), |ui| {
+            ui.style_mut().interaction.selectable_labels = !more;
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|row| {
+                if more {
+                    chevron(row, scheme, whole);
+                } else {
+                    row.add_space(16.0 + row.spacing().item_spacing.x);
+                }
+                row.vertical(|text| {
+                    if !point.name.is_empty() {
+                        text.add(egui::Label::new(widgets::bold(text, &point.name, egui::TextStyle::Body).color(color(scheme.fg))).wrap());
+                    }
+                    text.add(egui::Label::new(&point.first).wrap());
+                    if more && whole {
+                        text.add_space(4.0);
+                        text.add(egui::Label::new(&point.rest).wrap());
+                    }
+                });
+            });
+        });
+        let mut response = body.response;
+        if more {
+            response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, whole, spoken.clone()));
+            clickable(ui, scheme, &response, background);
+            clicked = response.clicked();
+            let hint = if whole { "s_wn_weniger_h" } else { "s_wn_mehr_h" };
+            response.on_hover_text(tf(hint, &[("0", Arg::from(word.clone()))]));
+        } else {
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &spoken));
+            response.on_hover_text(word.as_str());
+        }
+    });
+    let rect = card.response.rect;
+    let radius = crate::control_radius(scheme);
+    let stripe = egui::Rect::from_min_size(rect.min, egui::vec2(STRIPE, rect.height()));
+    let corners = egui::CornerRadius { nw: radius.nw, sw: radius.sw, ne: 0, se: 0 };
+    ui.painter().rect_filled(stripe, corners, color(kind_color(scheme, kind)));
+    clicked
 }

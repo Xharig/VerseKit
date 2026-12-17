@@ -240,7 +240,15 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) {
     }
     ui.add_space(6.0);
     let reason = block.blocked(&paths, &channels);
-    if block.asking && reason.is_none() {
+    // A reason that comes up while the question is open takes the question away.
+    block.asking &= reason.is_none();
+    let label = t("s_kk_kopieren");
+    let button = widgets::Button::new(&label, ButtonKind::Strong, scheme).icon("copy").blocked(reason.as_deref());
+    if ui.add(button).clicked() {
+        block.said = None;
+        block.asking = true;
+    }
+    if block.asking {
         let question = tf(
             "s_kk_frage",
             &[
@@ -249,25 +257,15 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) {
                 ("2", Arg::from(channel_of(&channels, &block.target))),
             ],
         );
-        ui.add(egui::Label::new(question).wrap());
-        ui.horizontal_wrapped(|row| {
-            if row.add(widgets::Button::new(&t("s_kk_ja"), ButtonKind::Strong, scheme).icon("copy")).clicked() {
+        let (title, yes) = (t("s_kk_titel"), t("s_kk_ja"));
+        let ctx = ui.ctx();
+        match widgets::question_dialog_with(ctx, scheme, "kanal-kopie", &title, &question, false, &yes, None) {
+            Some(true) => {
                 block.asking = false;
                 block.run(&paths, &channels);
             }
-            if row.add(widgets::Button::new(&t("abbrechen"), ButtonKind::Normal, scheme)).clicked() {
-                block.asking = false;
-            }
-        });
-    } else {
-        block.asking = false;
-        let label = t("s_kk_kopieren");
-        let button = widgets::Button::new(&label, ButtonKind::Strong, scheme)
-            .icon("copy")
-            .blocked(reason.as_deref());
-        if ui.add(button).clicked() {
-            block.said = None;
-            block.asking = true;
+            Some(false) => block.asking = false,
+            None => {}
         }
     }
     if let Some((text, bad)) = &block.said {

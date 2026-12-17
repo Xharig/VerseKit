@@ -58,6 +58,7 @@ pub(super) fn tile_icon(tile: &str) -> &'static str {
     match tile {
         "spiel" => "gamepad-2",
         "standort" => "plane-landing",
+        "besucht" => "map-pin",
         "bauplaene" => "clipboard-list",
         "uebersetzung" => "languages",
         "spielzeit" => "chart-spline",

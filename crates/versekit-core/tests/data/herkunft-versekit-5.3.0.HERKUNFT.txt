@@ -1,0 +1,14 @@
+herkunft-versekit-5.3.0.json
+
+Der echte, öffentliche Herkunftsnachweis (Sigstore-Bündel v0.3, SLSA-Provenance v1) des VerseKit-Releases v5.3.0,
+abgerufen am 12.12.2026 über die öffentliche Schnittstelle
+https://api.github.com/repos/Xharig/VerseKit/attestations/sha256:4737c18d2c689ab8107915c22207020ffe9bea48849f9b99fc3235fc1609e11c
+(das Feld `bundle` der Antwort, unverändert, ohne Leerraum gespeichert).
+
+Signiert vom Workflow https://github.com/Xharig/VerseKit/.github/workflows/release.yml@refs/tags/v5.3.0, Zertifikat
+von sigstore-intermediate, Eintrag im öffentlichen Transparenzlog rekor.sigstore.dev. Unter den drei Dateien des
+Nachweises steht SHA256SUMS.txt (176 Bytes) mit
+sha256 4737c18d2c689ab8107915c22207020ffe9bea48849f9b99fc3235fc1609e11c; ihr Inhalt steht in
+`crates/versekit-core/src/update_flow/tests.rs` (`ATTESTED_FILE`).
+
+Keine Namen, keine Kennungen außer den öffentlichen des Repositorys Xharig/VerseKit.

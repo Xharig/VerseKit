@@ -33,12 +33,15 @@ pub mod basetool_page;
 pub mod biometrics_card;
 #[cfg(test)]
 mod test_picture;
+#[cfg(test)]
+mod question_check;
 pub mod blickwinkel_page;
 pub mod blueprint_list;
 pub mod blueprint_progress;
 pub mod book_view;
 pub mod catalog_progress;
 pub mod channel_question;
+pub mod channel_switch;
 pub mod close_writes;
 pub mod collection_tools;
 pub mod compass_band;
@@ -82,11 +85,13 @@ pub mod info_bar;
 pub mod joysticks_bind;
 pub mod joysticks_carry;
 pub mod joysticks_order;
+pub mod joysticks_remind;
 pub mod joysticks_list;
 pub mod joysticks_page;
 pub mod joysticks_tools;
 pub mod key_map_page;
 pub mod layout;
+pub mod links;
 pub mod mining_page;
 pub mod modules_page;
 pub mod news_page;
@@ -118,6 +123,8 @@ pub mod shops_page;
 pub mod slot_sync;
 pub mod startprograms_page;
 pub mod statistics_page;
+pub mod memo_list;
+pub mod memo_view;
 pub mod stock_page;
 pub mod stock_share;
 pub mod streamdeck_page;
@@ -142,10 +149,16 @@ use versekit_core::theme::{Color, Scheme};
 /// loaders for the icons and the filter of the streamer mode.
 pub fn install(ctx: &egui::Context) {
     fonts::install(ctx);
-    ctx.all_styles_mut(|style| style.text_styles = text_styles());
+    ctx.all_styles_mut(|style| {
+        style.text_styles = text_styles();
+        style.spacing.item_spacing = ITEM_SPACING;
+    });
     icons::install(ctx);
     streamer::install(ctx);
 }
+
+/// The room between neighbouring widgets; rows of lists and of the sidebar are laid out with it.
+pub const ITEM_SPACING: egui::Vec2 = egui::vec2(8.0, 3.0);
 
 /// Size of the text of rows, buttons and fields at the size `normal`, in points.
 pub const BODY_SIZE: f32 = 13.0;
@@ -304,7 +317,7 @@ pub fn visuals(scheme: &Scheme) -> Visuals {
     v.faint_bg_color = color(scheme.bar);
     v.extreme_bg_color = color(scheme.field);
     v.text_edit_bg_color = Some(color(scheme.field));
-    v.code_bg_color = color(scheme.field);
+    v.code.bg_color = color(scheme.field);
     v.weak_text_color = Some(color(scheme.sub));
     v.hyperlink_color = color(scheme.accent);
     v.warn_fg_color = color(scheme.yellow);

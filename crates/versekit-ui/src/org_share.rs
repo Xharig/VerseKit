@@ -202,15 +202,33 @@ fn card(ui: &mut Ui, scheme: &Scheme, state: &mut OrgShareState, link: &OrgLink,
         Card::End(org, thing) => (org.clone(), *thing),
     };
     let running = link.hub.shared(&org.id, thing).running;
+    // Stopping a share is only a question: a window. The two previews of what is sent stay cards.
+    if matches!(open, Card::End(..)) {
+        let title = tf("s_ot_beenden_name", &[("orga", Arg::from(org.name.as_str()))]);
+        let key = if thing == Thing::Stock { "s_ot_beenden_frage" } else { "s_ot_beenden_frage_bp" };
+        let text = format!(
+            "{}\n\n{}",
+            tf("s_ot_orga", &[("name", Arg::from(org.name.as_str())), ("adresse", Arg::from(org.id.as_str()))]),
+            t(key)
+        );
+        let busy = t("s_os_laeuft");
+        let blocked = running.then_some(busy.as_str());
+        let (ctx, yes) = (ui.ctx(), t("s_ot_beenden"));
+        match widgets::question_dialog_with(ctx, scheme, "org-teilen-beenden", &title, &text, true, &yes, blocked) {
+            Some(true) => send(state, link, now),
+            Some(false) => state.card = None,
+            None => {}
+        }
+        return;
+    }
     let mut go = false;
     let mut cancel = false;
     widgets::card(ui, scheme, |ui| {
         ui.set_width(ui.available_width());
         let orga = [("orga", Arg::from(org.name.as_str()))];
-        let title = match (open, thing) {
-            (Card::End(..), _) => tf("s_ot_beenden_name", &orga),
-            (_, Thing::Stock) => tf("s_ot_titel_bestand", &orga),
-            (_, Thing::Blueprints) => tf("s_ot_titel_bp", &orga),
+        let title = match thing {
+            Thing::Stock => tf("s_ot_titel_bestand", &orga),
+            Thing::Blueprints => tf("s_ot_titel_bp", &orga),
         };
         widgets::card_title(ui, scheme, &title);
         ui.add_space(4.0);
@@ -298,18 +316,13 @@ fn card(ui: &mut Ui, scheme: &Scheme, state: &mut OrgShareState, link: &OrgLink,
                     });
                 }
             }
-            Card::End(_, thing) => {
-                go_word = t("s_ot_beenden");
-                let key = if *thing == Thing::Stock { "s_ot_beenden_frage" } else { "s_ot_beenden_frage_bp" };
-                ui.label(t(key));
-            }
+            Card::End(..) => return,
         }
         ui.add_space(6.0);
         let busy = t("s_os_laeuft");
         let reason = if running { Some(busy.as_str()) } else { None };
-        let kind = if matches!(open, Card::End(..)) { ButtonKind::Danger } else { ButtonKind::Strong };
         ui.horizontal_wrapped(|row| {
-            let button = widgets::Button::new(&go_word, kind, scheme);
+            let button = widgets::Button::new(&go_word, ButtonKind::Strong, scheme);
             let blocked = cannot.as_deref().or(reason);
             if row.add(button.blocked(blocked)).clicked() {
                 go = true;

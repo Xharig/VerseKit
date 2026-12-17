@@ -1181,6 +1181,8 @@ mod tests {
 
     #[test]
     fn keys_show_the_sign_on_the_cap_of_the_active_layout() {
+        // The names of the keys are texts of the program: German here, whatever the system speaks.
+        let _guard = german();
         let key = Some(Kind::Keyboard);
         let de = |input: &str| input_readable_with(input, key, &german_layout);
         assert_eq!(de("y"), "Z");

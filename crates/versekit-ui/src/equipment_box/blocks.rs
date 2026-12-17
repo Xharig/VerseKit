@@ -736,8 +736,9 @@ fn built_details(
     }
     let recipe = recipe_for(ctx.extra, part.reference, part.name);
     line(ui, scheme, part.stacked, &t("s_wk_bauplan"), |row| {
+        let known = recipe.map(|r| r.basis.as_str()).unwrap_or_default();
         let text = recipe.map_or_else(|| t("s_wk_bauplan_fehlt"), |r| r.basis.clone());
-        row.add(egui::Label::new(text).wrap());
+        crate::links::name_link_text(row, &[crate::links::Kind::Blueprint], known, RichText::new(text), None);
     });
     let Some(recipe) = recipe else { return };
     for recipe_slot in &recipe.slots {

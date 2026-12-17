@@ -1,0 +1,76 @@
+# Labels that draw a name without a link (tests/standards.rs reads this file).
+# Every group starts with the reason. An entry the code no longer has must go.
+
+# The list or the open entry of the very page the name would lead to.
+blueprint_list.rs	RichText::new(&blueprint.name).color(color(tone))
+blueprint_progress.rs	&contract.title
+blueprint_progress.rs	RichText::new(contract.missing.to_string()).strong().color(color(scheme.accent))
+contract_log.rs	RichText::new(&mission.name).color(color(scheme.fg))
+contract_log.rs	RichText::new(&mission.name).strong()
+crafting_page.rs	widgets::bold(ui, &item.name, egui::TextStyle::Heading).color(color(scheme.accent))
+hangar_page.rs	RichText::new(name).strong()
+hangar_page.rs	name
+hangar_page.rs	widgets::bold(line, name.clone(), egui::TextStyle::Body)
+mining_page.rs	&place.name
+mining_page.rs	RichText::new(&ore.name).color(color(scheme.accent))
+mining_page.rs	RichText::new(name).color(color(scheme.accent))
+selling_page.rs	RichText::new(name).strong().color(color(scheme.accent))
+selling_page.rs	name
+shops_page.rs	&entry.name
+shops_page.rs	RichText::new(&chosen.name).strong()
+shops_page.rs	RichText::new(&outlet.name).strong()
+shops_page.rs	if row.shop.is_empty() { "?" } else { &row.shop }
+
+# A part of the plan the recipe book does not know, or one it struck: there is nothing to open.
+crafting_page/plan.rs	RichText::new(&line.name).color(color(scheme.sub))
+crafting_page/plan.rs	sub(scheme, tf("s_p9_gestrichen", &[("0", Arg::from(note.name.as_str()))]))
+
+# A sentence of a dialog that asks something: a link would leave the question.
+stock_page/book_tab.rs	tf("s_lsc_menge_frage", &[("0", Arg::from(open.name.as_str()))])
+
+# The place of a storage in the block that fills it: no page opens a storage.
+stock_page/fill_block.rs	RichText::new(&name).strong()
+
+# Names of things no page opens: axes, accounts of the bank, channels, areas of the contested zones,
+# pictures and lines of the diagnosis, game texts, handles and organizations, joystick profiles and
+# actions, keys, news, sets and lists of the user, settings, setup steps, server status, thanks, menu entries.
+axes_page.rs	RichText::new(name).small()
+bank_page.rs	sub(scheme, &name)
+channel_question.rs	egui::RichText::new(name).color(color(scheme.fg))
+channel_question.rs	tf("s_kn_da", &[("0", Arg::from(name.as_str()))])
+contested_page.rs	RichText::new(group.name).strong()
+contested_page.rs	RichText::new(name).strong()
+contested_page.rs	figure(column, t(name), phase_color(scheme, hangar.phase))
+contested_page.rs	sub(scheme, section.name)
+diagnose_page.rs	&picture.name
+diagnose_page.rs	name
+game_texts_page.rs	RichText::new(how_formed(name)).small().color(color(scheme.sub))
+handle_search.rs	RichText::new(name).font(big.clone()).color(color(tone))
+handle_search.rs	RichText::new(name).strong().color(color(tone))
+handle_search.rs	RichText::new(tf("s_hq_cm", &[("name", Arg::Text(profile.name.clone()))])).font(bold.clone())
+handle_search.rs	name
+joysticks_bind.rs	RichText::new(&open.name).strong()
+joysticks_list.rs	RichText::new(&line.name).color(hue)
+joysticks_page.rs	&row.name
+joysticks_tools.rs	tf("s_js_profil_ersetzen", &[("0", Arg::from(name.as_str()))])
+key_map_page.rs	cap.name, iso
+news_page.rs	widgets::bold(text, &point.name, egui::TextStyle::Body).color(color(scheme.fg))
+org_connect_page.rs	RichText::new(&name).small().color(color(scheme.sub))
+org_share.rs	name
+org_share.rs	tf("s_ot_orga", &[("name", Arg::from(org.name.as_str())), ("adresse", Arg::from(org.id.as_str()))])
+sample.rs	RichText::new(name).small().strong()
+sample.rs	name
+sample/setup_wizard.rs	RichText::new(name).strong()
+serverstatus_page.rs	name
+settings.rs	egui::RichText::new(name).small().color(color(scheme.sub))
+settings.rs	name
+ship_names.rs	RichText::new(&name).small()
+shopping_page.rs	widgets::bold(row, set.name.clone(), egui::TextStyle::Body)
+thanks_page.rs	RichText::new(credit.name).strong()
+thanks_page.rs	RichText::new(person.name).strong()
+widgets.rs	RichText::new(name).small().color(color(tone))
+
+# The window over the game and its preview: no page to switch.
+overlay.rs	RichText::new(&tile.name).small().color(color(s.sub))
+overlay.rs	RichText::new(name).color(color(name_color))
+overlay.rs	RichText::new(name).small().color(color(tone))

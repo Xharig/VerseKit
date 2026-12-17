@@ -35,7 +35,7 @@ pub fn png(icon: &str, size: u32, opacity: f32) -> Option<Vec<u8>> {
     let svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="-3 -3 30 30" fill="none" stroke="{BRAND}" color="{BRAND}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g opacity="{opacity}">{body}</g></svg>"##
     );
-    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
     let mut pixmap = tiny_skia::Pixmap::new(size, size)?;
     resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
     let straight: Vec<u8> = pixmap

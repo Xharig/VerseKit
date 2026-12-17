@@ -35,7 +35,7 @@ use std::time::SystemTime;
 use egui::{RichText, Ui};
 use versekit_core::basket;
 use versekit_core::language::{self, Arg, Lang, t, tf};
-use versekit_core::paths::Paths;
+use versekit_core::paths::{Paths, name_key};
 use versekit_core::ship_market::{self, Market};
 use versekit_core::shops::{self, Catalog, Shops};
 use versekit_core::stock_data::lower;
@@ -349,6 +349,32 @@ impl ShopsState {
     /// How far the list stuck out at the right in the last frame.
     pub fn list_overflow(&self) -> f32 {
         self.list_overflow
+    }
+
+    /// The names [`ShopsState::open_entry`] opens: the places and the shops of the catalog; none without a catalog.
+    pub fn link_names(&self) -> Vec<String> {
+        if !self.catalog.ready() {
+            return Vec::new();
+        }
+        let mut names = self.catalog.places();
+        names.extend(self.catalog.outlet_names());
+        names
+    }
+
+    /// Changes whenever [`ShopsState::link_names`] may have changed.
+    pub fn link_mark(&self) -> u64 {
+        ((self.catalog.outlets.len() as u64) << 32) | self.entries.len() as u64
+    }
+
+    /// Shows a place with its shops, or the whole offer of a shop, as its name typed into the field of the place
+    /// does; search and menus are emptied.
+    pub fn open_entry(&mut self, name: &str) {
+        let wanted = name_key(name);
+        let Some(found) = self.link_names().into_iter().find(|known| name_key(known) == wanted) else { return };
+        self.reset();
+        self.place_text = found;
+        self.take_place_text(true);
+        self.normalize();
     }
 
     /// Is something typed or chosen that "Reset" would undo?
@@ -1316,6 +1342,21 @@ impl ShopsState {
         self.place_text = text.to_string();
         self.take_place_text(true);
         self.normalize();
+    }
+
+    /// A catalog with one shop in one place.
+    pub(crate) fn with_a_shop() -> ShopsState {
+        let text = r#"{"teile": [{"n": "Arctic", "s": "u-Arctic", "o": ["Lorville"], "l": [[0, 100.0]]}],
+                       "laeden": [["Dumpers", "Lorville", "Stanton"]]}"#;
+        let catalog = Catalog::from_value(&versekit_core::jsonio::loads(text).expect("the catalog"));
+        let mut state = ShopsState { catalog, ..ShopsState::default() };
+        state.rebuild();
+        state
+    }
+
+    /// The place and the shop on screen.
+    pub(crate) fn opened(&self) -> (Option<&str>, Option<&str>) {
+        (self.place.as_deref(), self.outlet.as_ref().map(|o| o.name.as_str()))
     }
 
     /// The name of the open shop, if one is open.

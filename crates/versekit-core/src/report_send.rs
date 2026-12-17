@@ -571,7 +571,9 @@ mod tests {
     /// The archive for the support holds the report and the images, and the report holds no path of the player.
     #[test]
     fn the_archive_holds_the_redacted_report_and_the_images() {
-        let paths = crate::paths::Paths::new(Host::new(Flavor::Posix, &[("HOME", "/home/spieler")], "/"));
+        let data = crate::testdir::fresh("sendung-daten").to_string_lossy().into_owned();
+        let vars = [("HOME", "/home/spieler"), ("VERSEKIT_HOME", data.as_str())];
+        let paths = crate::paths::Paths::new(Host::new(Flavor::Posix, &vars, "/"));
         let redactor = Redactor::new(&paths);
         let images = vec![Attachment { name: "bild-1.png".into(), data: vec![1, 2, 3], mime: "image/png".into() }];
         let text = "Fehler in /home/spieler/Spiele/global.ini";

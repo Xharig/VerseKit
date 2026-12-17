@@ -20,7 +20,9 @@
 
 use std::path::Path;
 
-use egui::{Event, Pos2, Rect};
+use egui::{Event, Pos2, Rect, Role};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
 use versekit_core::language::{self, Choice};
 use versekit_core::paths::{ENV_INSTALL_DIR, Host};
 use versekit_core::pypath::Flavor;
@@ -100,9 +102,9 @@ struct Bench {
     state: ShaderState,
     size: egui::Vec2,
     /// Every named element of the last frame with its place.
-    nodes: Vec<(egui::Role, String, Rect)>,
+    nodes: Vec<(Role, String, Rect)>,
     /// The named elements of the last frame that do nothing now (grey).
-    grey: Vec<(egui::Role, String)>,
+    grey: Vec<(Role, String)>,
 }
 
 impl Bench {
@@ -167,8 +169,13 @@ impl Bench {
         texts
     }
 
+    /// Frames until the measuring of the size has ended (its line changes the height of the card), then four more.
     fn settle(&mut self, paths: &Paths) -> Texts {
-        let mut texts = Vec::new();
+        let mut texts = self.frame(paths, Vec::new());
+        crate::wait_for(|| {
+            texts = self.frame(paths, Vec::new());
+            self.state.size_job.is_none()
+        });
         for _ in 0..4 {
             texts = self.frame(paths, Vec::new());
         }
@@ -212,7 +219,7 @@ impl Bench {
     }
 
     /// The place of the named element of that kind.
-    fn place(&mut self, paths: &Paths, role: egui::Role, name: &str) -> Rect {
+    fn place(&mut self, paths: &Paths, role: Role, name: &str) -> Rect {
         let texts = self.settle(paths);
         self.nodes
             .iter()
@@ -222,13 +229,13 @@ impl Bench {
     }
 
     /// Whether the named element of that kind stands on the screen and does something (is not grey).
-    fn enabled(&self, role: egui::Role, name: &str) -> bool {
+    fn enabled(&self, role: Role, name: &str) -> bool {
         self.nodes.iter().any(|(r, n, _)| *r == role && n == name)
             && !self.grey.iter().any(|(r, n)| *r == role && n == name)
     }
 
     fn switch(&mut self, paths: &Paths, name: &str) {
-        let at = self.place(paths, egui::Role::CheckBox, name).center();
+        let at = self.place(paths, Role::CheckBox, name).center();
         self.press_at(paths, at);
     }
 }
@@ -290,8 +297,7 @@ fn the_card_tells_the_size_when_it_was_last_cleared_and_whether_that_was_before_
     w.paths.set_setting(SETTING_CLEARED, Value::int(1_000_000));
     ask(&mut bench, &w.paths, "s_sc_knopf");
     bench.click(&w.paths, &t("s_mlg_bestaetigen"));
-    let done = tf("s_sc_fertig", &[("0", Arg::from(size_of(11).as_str()))]);
-    bench.until(&w.paths, |texts| shows(texts, &done));
+    bench.until(&w.paths, |texts| shows(texts, &t("s_sc_erg_kopf")));
     assert!(cleared_at(&w.paths).is_some_and(|at| at >= versekit_core::export::now_unix() - 60), "kept");
     let _ = std::fs::remove_dir_all(w.home);
 }
@@ -317,7 +323,7 @@ fn clearing_everything_asks_with_a_switch_for_each_place_and_tells_the_result_fo
     ask(&mut bench, &w.paths, "s_sc_knopf");
     bench.click(&w.paths, &t("s_mlg_bestaetigen"));
     let done = tf("s_sc_fertig", &[("0", Arg::from(size_of(11).as_str()))]);
-    let texts = bench.until(&w.paths, |texts| shows(texts, &done));
+    let texts = bench.until(&w.paths, |texts| shows(texts, &t("s_sc_erg_kopf")));
     assert!(shows(&texts, &done), "the window tells what was freed: {texts:?}");
     let line = |name: &str, mib: usize| {
         tf("s_sc_erg_zeile", &[("0", Arg::from(name)), ("1", Arg::from(size_of(mib).as_str()))])
@@ -346,7 +352,7 @@ fn a_place_switched_off_stays_and_with_every_place_off_the_yes_does_nothing() {
     assert!(shows(&texts, &tf("s_sc_gewaehlt", &[("0", Arg::from(size_of(6).as_str()))])), "{texts:?}");
     bench.click(&w.paths, &t("s_mlg_bestaetigen"));
     let done = tf("s_sc_fertig", &[("0", Arg::from(size_of(6).as_str()))]);
-    let texts = bench.until(&w.paths, |texts| shows(texts, &done));
+    let texts = bench.until(&w.paths, |texts| shows(texts, &t("s_sc_erg_kopf")));
     assert!(shows(&texts, &done), "{texts:?}");
     assert!(Path::new(&w.current).is_file(), "switched off: stays");
     assert!(Path::new(&w.driver).is_file(), "switched off: stays");
@@ -394,11 +400,11 @@ fn only_old_lists_the_versions_offers_a_switch_only_at_the_old_one_and_keeps_the
     );
     assert!(shows(&texts, &tf("s_sc_gewaehlt", &[("0", Arg::from(size_of(5).as_str()))])), "{texts:?}");
     let switches: Vec<&str> =
-        bench.nodes.iter().filter(|n| n.0 == egui::Role::CheckBox).map(|n| n.1.as_str()).collect();
+        bench.nodes.iter().filter(|n| n.0 == Role::CheckBox).map(|n| n.1.as_str()).collect();
     assert_eq!(switches, [name_old().as_str()], "a switch only where the version is old");
     bench.click(&w.paths, &t("s_mlg_bestaetigen"));
     let done = tf("s_sc_fertig", &[("0", Arg::from(size_of(5).as_str()))]);
-    let texts = bench.until(&w.paths, |texts| shows(texts, &done));
+    let texts = bench.until(&w.paths, |texts| shows(texts, &t("s_sc_erg_kopf")));
     assert!(shows(&texts, &done), "{texts:?}");
     assert!(!Path::new(&w.old).exists(), "the old version is emptied");
     assert!(Path::new(&w.current).is_file(), "the installed version stays");
@@ -471,7 +477,7 @@ fn nothing_is_deleted_while_the_game_runs_or_when_nobody_can_say_by_either_way()
             let mut bench = Bench::new();
             // The button is grey (the reason on hover): a click starts nothing, there is nothing to answer.
             bench.settle(&w.paths);
-            assert!(!bench.enabled(egui::Role::Button, &t(button)), "{button} {name}: grey");
+            assert!(!bench.enabled(Role::Button, &t(button)), "{button} {name}: grey");
             bench.click(&w.paths, &t(button));
             let texts = bench.settle(&w.paths);
             assert!(!shows(&texts, &t("s_sc_sucht")) && !shows(&texts, &t("s_mlg_bestaetigen")), "{button} {name}");
@@ -485,7 +491,7 @@ fn nothing_is_deleted_while_the_game_runs_or_when_nobody_can_say_by_either_way()
         let w = world(&format!("{button}-ruhig"), Some(7200), Some("sc-alpha-4.1"));
         let mut bench = Bench::new();
         bench.settle(&w.paths);
-        assert!(bench.enabled(egui::Role::Button, &t(button)), "{button}: not grey while the game is quiet");
+        assert!(bench.enabled(Role::Button, &t(button)), "{button}: not grey while the game is quiet");
         let _ = std::fs::remove_dir_all(w.home);
     }
 }
@@ -561,8 +567,8 @@ fn long_places() -> Vec<Place> {
 }
 
 /// The question with a place of every kind and very long names, at the widths from far below the smallest window
-/// to a wide one, in every scheme and both languages, for both ways: nothing sticks out to the right, and the two
-/// ways to start and the first place are drawn.
+/// to a wide one, in every scheme and both languages, for both ways: the page does not stick out to the right, the
+/// two ways to start and the first place are drawn, and the two buttons of the question stand inside the screen.
 #[test]
 fn the_question_holds_long_names_at_every_width_scheme_and_language_and_nothing_sticks_out() {
     let _language = setup();
@@ -595,9 +601,12 @@ fn the_question_holds_long_names_at_every_width_scheme_and_language_and_nothing_
                         });
                         output.textures_delta.clear();
                         texts.clear();
-                        fn collect(shape: &egui::Shape, into: &mut Vec<String>) {
+                        fn collect(shape: &egui::Shape, into: &mut Vec<(String, Rect)>) {
                             match shape {
-                                egui::Shape::Text(text) => into.push(text.galley.text().to_string()),
+                                egui::Shape::Text(text) => into.push((
+                                    text.galley.text().to_string(),
+                                    text.galley.rect.translate(text.pos.to_vec2()),
+                                )),
                                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, into)),
                                 _ => {}
                             }
@@ -610,12 +619,19 @@ fn the_question_holds_long_names_at_every_width_scheme_and_language_and_nothing_
                     }
                     for (key, kind) in [("s_sc_knopf_alt", ButtonKind::Strong), ("s_sc_knopf", ButtonKind::Danger)] {
                         let label = widgets::button_label(scheme, kind, &t(key));
-                        if !texts.contains(&label) {
+                        if !texts.iter().any(|(text, _)| *text == label) {
                             findings.push(format!("{id}: {key} is not drawn"));
                         }
                     }
-                    if !texts.iter().any(|text| text.contains("4.10.2")) {
+                    if !texts.iter().any(|(text, _)| text.contains("4.10.2")) {
                         findings.push(format!("{id}: the first place is not drawn"));
+                    }
+                    let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 380.0));
+                    for (key, kind) in [("abbrechen", ButtonKind::Normal), ("s_mlg_bestaetigen", ButtonKind::Danger)] {
+                        let label = widgets::button_label(scheme, kind, &t(key));
+                        if !texts.iter().any(|(text, rect)| *text == label && screen.contains_rect(*rect)) {
+                            findings.push(format!("{id}: {key} is not inside the screen"));
+                        }
                     }
                 }
             }
@@ -637,13 +653,169 @@ fn the_two_ways_to_start_stand_in_equal_cells_side_by_side_and_under_each_other(
         let mut bench = Bench::new();
         bench.size = egui::vec2(width, 700.0);
         bench.settle(&w.paths);
-        let a = bench.place(&w.paths, egui::Role::Button, &t("s_sc_knopf_alt"));
-        let b = bench.place(&w.paths, egui::Role::Button, &t("s_sc_knopf"));
+        let a = bench.place(&w.paths, Role::Button, &t("s_sc_knopf_alt"));
+        let b = bench.place(&w.paths, Role::Button, &t("s_sc_knopf"));
         assert!((a.width() - b.width()).abs() < 0.5 && (a.height() - b.height()).abs() < 0.5, "{width}: {a:?} {b:?}");
         if side_by_side {
             assert!((a.top() - b.top()).abs() < 0.5 && a.right() < b.left(), "{width}: {a:?} {b:?}");
         } else {
             assert!((a.left() - b.left()).abs() < 0.5 && a.bottom() < b.top(), "{width}: {a:?} {b:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(w.home);
+}
+
+/// The card in a window of its own, drawn a few frames (a run turns its wheel for ever, so never until at rest).
+fn harness_for<'a>(paths: &'a Paths, state: ShaderState) -> Harness<'a, ShaderState> {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(900.0, 600.0))
+        .with_context_setup(crate::install)
+        .with_accessibility_check(false)
+        .allow_missing_glyphs()
+        .build_ui_state(
+            |ui, state: &mut ShaderState| show_page(ui, theme::current(), state, paths),
+            state,
+        );
+    harness.run_steps(3);
+    harness
+}
+
+fn greyed(harness: &Harness<'_, ShaderState>, key: &str) -> bool {
+    harness.get_by_role_and_label(Role::Button, &t(key)).accesskit_node().is_disabled()
+}
+
+#[test]
+fn while_a_run_is_under_way_the_card_says_what_it_does_and_the_two_ways_wait() {
+    let _language = setup();
+    let w = world("lauf", Some(7200), Some("sc-alpha-4.1"));
+    // The runs are held: their answer never comes.
+    let (found_sender, found) = mpsc::channel();
+    let state = ShaderState { phase: Phase::Searching(Scope::Everything, found), ..Default::default() };
+    let harness = harness_for(&w.paths, state);
+    assert!(harness.query_by_label(&t("s_sc_sucht")).is_some());
+    assert!(greyed(&harness, "s_sc_knopf_alt") && greyed(&harness, "s_sc_knopf"));
+    assert!(harness.query_by_label_contains(&t("s_sc_nie_geleert")).is_none(), "no size as if it stood");
+    drop((harness, found_sender));
+
+    for (scope, head) in [(Scope::OnlyOld, "s_sc_loescht_alt"), (Scope::Everything, "s_sc_loescht")] {
+        let (done_sender, done) = mpsc::channel();
+        let progress = Arc::new(Progress::default());
+        let shown = Arc::clone(&progress);
+        let state = ShaderState { phase: Phase::Clearing(scope, Vec::new(), done, progress), ..Default::default() };
+        let mut harness = harness_for(&w.paths, state);
+        // Still counting: only what is done.
+        assert!(harness.query_by_label(&t(head)).is_some(), "{head}");
+        shown.total.store(5678, Ordering::Relaxed);
+        shown.done.store(1234, Ordering::Relaxed);
+        shown.freed.store(2_254_857_830, Ordering::Relaxed);
+        harness.run_steps(2);
+        let line = format!("{} 1.234 von 5.678 Dateien (2,1 GB)", t(head));
+        assert!(harness.query_by_label(&line).is_some(), "{line}");
+        assert!(harness.get_by_role_and_label(Role::ProgressIndicator, &t(head)).accesskit_node().numeric_value() == Some(22.0));
+        assert!(greyed(&harness, "s_sc_knopf_alt") && greyed(&harness, "s_sc_knopf"));
+        assert!(harness.query_by_label_contains(&t("s_sc_nie_geleert")).is_none(), "no size as if it stood");
+        drop((harness, done_sender));
+    }
+    let _ = std::fs::remove_dir_all(w.home);
+}
+
+#[test]
+fn after_the_emptying_the_card_keeps_what_was_freed_and_measures_anew() {
+    let _language = setup();
+    let w = world("danach", Some(7200), Some("sc-alpha-4.1"));
+    let mut bench = Bench::new();
+    ask(&mut bench, &w.paths, "s_sc_knopf_alt");
+    bench.click(&w.paths, &t("s_mlg_bestaetigen"));
+    let freed = tf("s_sc_fertig", &[("0", Arg::from(size_of(5).as_str()))]);
+    bench.until(&w.paths, |texts| shows(texts, &t("s_sc_erg_kopf")));
+    bench.click(&w.paths, &t("e_ok"));
+    // 11 MB before, 5 MB of the old version gone.
+    let size = tf("s_sc_groesse", &[("0", Arg::from(size_of(6).as_str()))]);
+    let texts = bench.until(&w.paths, |texts| shows(texts, &size));
+    assert!(shows(&texts, &size) && shows(&texts, &freed), "{texts:?}");
+    let _ = std::fs::remove_dir_all(w.home);
+}
+
+/// The card is the last of its page: the question comes as a window in the middle, in view wherever the page
+/// stands, and Esc takes it away with nothing deleted.
+#[test]
+fn the_question_is_a_window_in_the_middle_that_esc_takes_away() {
+    let _language = setup();
+    let w = world("im-bild", Some(7200), Some("sc-alpha-4.1"));
+    let size = egui::vec2(900.0, 420.0);
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_context_setup(crate::install)
+        .with_accessibility_check(false)
+        .allow_missing_glyphs()
+        .build_ui_state(
+            |ui, state: &mut ShaderState| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_space(600.0);
+                    show_page(ui, theme::current(), state, &w.paths);
+                });
+            },
+            ShaderState::default(),
+        );
+    harness.run_steps(3);
+    harness.get_by_role_and_label(Role::Button, &t("s_sc_knopf_alt")).scroll_to_me();
+    harness.run_steps(20);
+    harness.get_by_role_and_label(Role::Button, &t("s_sc_knopf_alt")).click();
+    crate::wait_for(|| {
+        harness.run_steps(2);
+        harness.query_by_label(&t("s_mlg_bestaetigen")).is_some()
+    });
+    harness.run_steps(20);
+    let screen = Rect::from_min_size(Pos2::ZERO, size);
+    let yes = harness.get_by_label(&t("s_mlg_bestaetigen")).rect();
+    assert!(screen.contains_rect(yes), "the yes stands in view: {yes:?}");
+    assert!((yes.center().x - screen.center().x).abs() < 220.0, "in the middle, not in the card: {yes:?}");
+    assert!(harness.ctx.memory(|memory| memory.top_modal_layer().is_some()), "a window of its own");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(harness.state().phase_is_idle());
+    assert!(harness.query_by_label(&t("s_mlg_bestaetigen")).is_none());
+    assert!(Path::new(&w.old).is_file(), "nothing deleted");
+    drop(harness);
+    let _ = std::fs::remove_dir_all(w.home);
+}
+
+/// The card while the old shaders are emptied, and the question over it, as pictures; kept where
+/// `VERSEKIT_PICTURES` names a folder, to be looked at.
+#[test]
+fn the_card_during_a_run_and_the_question_in_pictures() {
+    use crate::test_picture::{frame, keep};
+    let _language = setup();
+    let w = world("bild", Some(7200), Some("sc-alpha-4.1"));
+    let scheme = theme::by_id("original").expect("original");
+    let places = shader_cache::find_places(
+        &shader_cache::sc_cache_roots(&w.paths),
+        &shader_cache::gpu_cache_dirs(&w.paths),
+        &Branches::read(&w.paths),
+    );
+    let chosen = vec![true; places.len()];
+    let (_sender, done) = mpsc::channel();
+    let progress = Arc::new(Progress::default());
+    progress.total.store(5678, Ordering::Relaxed);
+    progress.done.store(1234, Ordering::Relaxed);
+    progress.freed.store(2_254_857_830, Ordering::Relaxed);
+    for (name, height, phase) in [
+        ("lauf", 300.0, Phase::Clearing(Scope::OnlyOld, Vec::new(), done, progress)),
+        ("frage", 620.0, Phase::Asking(Asked { scope: Scope::Everything, places, chosen })),
+    ] {
+        let mut state = ShaderState { phase, ..Default::default() };
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        crate::apply(&ctx, scheme);
+        // No fading in: the window of the question is drawn whole in the first frames.
+        crate::apply_motion(&ctx, true);
+        let image = frame(&ctx, scheme, egui::vec2(760.0, height), 1.5, |ui| {
+            show_page(ui, scheme, &mut state, &w.paths);
+        });
+        let ground = *image.get_pixel(0, 0);
+        assert!(image.pixels().filter(|p| **p != ground).count() > 5_000, "{name}: drawn");
+        if let Some(path) = keep(&image, &format!("shader-karte-{name}.png")) {
+            eprintln!("picture: {}", path.display());
         }
     }
     let _ = std::fs::remove_dir_all(w.home);

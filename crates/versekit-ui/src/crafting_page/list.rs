@@ -28,6 +28,7 @@ use egui::accesskit::Role;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{CursorIcon, Rect, RichText, Sense, StrokeKind, Ui, Vec2, WidgetInfo, vec2};
 use versekit_core::fabricator::{CATEGORIES, Names, Place};
+use versekit_core::hangar;
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::stock_data::lower;
 use versekit_core::theme::Scheme;
@@ -496,6 +497,14 @@ fn ship_line(ui: &mut Ui, scheme: &Scheme, state: &CraftingState, marks: &[Have]
             let text =
                 tf("s_he_schiff_zeile", &[("schiff", ship), ("n", Arg::from(shown.len())), ("habe", Arg::from(held))]);
             ui.add(egui::Label::new(RichText::new(text).color(color(scheme.accent))).wrap());
+            let fallback = hangar::ships(&state.notes)
+                .iter()
+                .find(|e| hangar::field_text(e, "name").trim() == state.picks.ship)
+                .is_some_and(|entry| state.erkul.ships.from_fallback(versekit_core::erkul_slots::ship_id(entry)));
+            if fallback {
+                let note = t("s_he_schiff_rueckfall");
+                ui.add(egui::Label::new(RichText::new(note).color(color(scheme.gold))).wrap());
+            }
         }
     }
 }
@@ -786,7 +795,8 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState, mark
         } else {
             tn("s_he_aus", &[Arg::from(material.as_str()), Arg::from(names.len())])
         };
-        ui.label(sub(scheme, line));
+        let shown = RichText::new(line).small();
+        crate::links::name_link_text(ui, &[crate::links::Kind::Ore], material, shown, Some(color(scheme.sub)));
     }
     let used = ui.cursor().min.y - top;
     let room = (height - used - 12.0).max(super::list_min(ui));

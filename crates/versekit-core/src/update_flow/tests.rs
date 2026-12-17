@@ -262,6 +262,11 @@ fn the_percentage_rises_without_repeating_and_ends_at_a_hundred() {
     assert!(percents.len() > 3, "{percents:?}");
     assert!(percents.windows(2).all(|w| w[0] < w[1]), "rising, no value twice: {percents:?}");
     assert_eq!(percents.last(), Some(&100));
+    // After the download the backup is announced, with a count that is full once the installing is done.
+    let counts: Vec<_> = events.iter().filter_map(|e| if let Event::Backup(c) = e { Some(c) } else { None }).collect();
+    assert_eq!(counts.len(), 1, "{events:?}");
+    let (done, total) = counts[0].files.get();
+    assert!(counts[0].over() && total > 0 && done == total, "{done} of {total}");
     assert_eq!(fs::read(&c.appimage).unwrap(), b"a file of some length that comes in pieces");
 }
 
@@ -739,15 +744,59 @@ fn the_runner_says_when_no_version_is_known_and_a_test_version_needs_its_channel
     assert_eq!(wait_until_idle(&runner), State::Quit);
 }
 
-// ------------------------------------------------------------ build provenance (weak: noted, never a stop)
+// ------------------------------------------------------------ build provenance
 
 /// A real attestation of another project (cli/cli), as GitHub delivers it behind `bundle_url`.
 const FOREIGN_BUNDLE: &[u8] = include_bytes!("../../tests/data/herkunft-buendel.json.sn");
 const BUNDLE_URL: &str = "https://tmaproduction.blob.core.windows.net/attestations/1/2.json.sn?sig=x";
+/// The real attestation of the release v5.3.0 of VerseKit (its `bundle`), which names [`ATTESTED_FILE`].
+const OWN_BUNDLE: &str = include_str!("../../tests/data/herkunft-versekit-5.3.0.json");
+/// `SHA256SUMS.txt` of the release v5.3.0, one of the files its attestation names.
+const ATTESTED_FILE: &[u8] = b"78394fa596801e806d3210d7269fc8cab26e82fdba99ed694812a089cec5fa3f  VerseKit-Setup.exe\n\
+88452b5a6d33a1a4a334541d7fc3aaf261428d1210051fc386e04f63da27f182  VerseKit-x86_64.AppImage\n";
+/// The first release with attestations.
+const NEW: &str = "v5.3.0";
 
 /// Where the update asks GitHub for the attestations of a file with `content`.
 fn provenance_url(content: &[u8]) -> String {
-    provenance::Builder::release("v5.0.1").api_url(&sha(content))
+    provenance_url_of("v5.0.1", content)
+}
+
+fn provenance_url_of(tag: &str, content: &[u8]) -> String {
+    provenance::Builder::release(tag).api_url(&sha(content))
+}
+
+/// [`github`] with the release `tag` in place of 5.0.1.
+fn github_tag(tag: &str, content: &[u8]) -> Fake {
+    let swap = |text: &str| text.replace("v5.0.1", tag);
+    Fake {
+        bodies: github(content)
+            .bodies
+            .into_iter()
+            .map(|(url, body)| {
+                let body = if url == updater::API { swap(&String::from_utf8_lossy(&body)).into_bytes() } else { body };
+                (swap(&url), body)
+            })
+            .collect(),
+        ..Fake::default()
+    }
+}
+
+/// The answer of GitHub's API with the real attestation of v5.3.0.
+fn own_attestation() -> Vec<u8> {
+    format!(r#"{{"attestations":[{{"bundle":{OWN_BUNDLE},"bundle_url":null}}]}}"#).into_bytes()
+}
+
+/// The fetched file that waits for its installing: gone after a refusal.
+fn fragment(c: &Case) -> PathBuf {
+    c.dir.path().join(format!(".{IMAGE}.neu"))
+}
+
+/// [`run_quiet`] and what it wrote into the error log under `updates.provenance` (in this thread).
+fn run_logged(job: &Job<'_>, release: &Release) -> (Done, Vec<String>) {
+    let ((done, _), caught) = crate::errors::captured(|| run_quiet(job, release));
+    let errors = caught.into_iter().filter(|c| c.label == "updates.provenance").map(|c| c.text).collect();
+    (done, errors)
 }
 
 /// The update log of a case, as the report shows it under „Letzter Update-Versuch“.
@@ -766,8 +815,9 @@ fn job_asking<'a>(
 
 // ⚠ Every test of this part has `provenance` in its name: the checks of the workflows pick them by it.
 
+/// An old release (before the attestations) has none and installs as before.
 #[test]
-fn an_update_without_a_provenance_installs_and_says_so_in_the_report() {
+fn an_old_release_without_a_provenance_installs_and_says_so_in_the_report() {
     let c = case("flow-herkunft-ohne");
     let net = Arc::new(github(b"neu"));
     let release = release_of(&*net, &c.paths);
@@ -785,61 +835,276 @@ fn an_update_without_a_provenance_installs_and_says_so_in_the_report() {
 }
 
 #[test]
-fn an_update_runs_on_when_github_cannot_tell_the_provenance() {
+fn an_old_release_runs_on_when_github_cannot_tell_the_provenance() {
     let c = case("flow-herkunft-netz");
     let net = Arc::new(github(b"neu").with_rate_limit(&provenance_url(b"neu"), 900));
     let release = release_of(&*net, &c.paths);
     assert_eq!(run_quiet(&job_asking(&c, &net, &lives), &release).0, Done::Quit);
     assert_eq!(fs::read(&c.appimage).unwrap(), b"neu");
     let lines = report_lines(&c);
-    assert!(lines.contains("v5.0.1: Build provenance not checked, GitHub not reachable (rate limit"), "{lines}");
+    assert!(
+        lines.contains("v5.0.1: Build provenance not checked, GitHub not reachable (rate limit")
+            && lines.contains("- update continues"),
+        "{lines}"
+    );
 }
 
+/// ⚠ An attestation that is there and does not hold stops the update, of an old release as of a new one: the
+/// running version stays, the fetched file goes, the player is told, the error log has it. An automatic update does
+/// not fetch that version again for a day; a click may try again at once.
 #[test]
-fn a_provenance_of_someone_else_is_noted_and_the_update_runs_on() {
-    let c = case("flow-herkunft-fremd");
+fn a_provenance_of_someone_else_stops_the_update() {
+    use crate::language::{Choice, set_thread_language};
     let list = format!(r#"{{"attestations":[{{"bundle_url":"{BUNDLE_URL}","bundle":null}}]}}"#);
+    for tag in ["v5.0.1", NEW] {
+        let c = case("flow-herkunft-fremd");
+        let net = Arc::new(
+            github_tag(tag, b"neu")
+                .with(&provenance_url_of(tag, b"neu"), list.clone().into_bytes())
+                .with(BUNDLE_URL, FOREIGN_BUNDLE.to_vec()),
+        );
+        let release = release_of(&*net, &c.paths);
+        assert_eq!(release.version, tag);
+        let click = job_asking(&c, &net, &never);
+        let (done, errors) = run_logged(&click, &release);
+        let said = tf("up_herkunft_falsch", &[("0", Arg::from(updater::shown_version(tag)))]);
+        assert_eq!(done, Done::Refused(said), "{tag}");
+        assert_eq!(fs::read(&c.appimage).unwrap(), b"alt", "{tag}: the running version stays");
+        assert!(!fragment(&c).exists(), "{tag}: the fetched file is gone");
+        assert!(lock_free(&c), "{tag}");
+        assert!(!update_run::failed_recently(&c.paths, tag, click.now + 60.0), "{tag}: a click may try again");
+        assert_eq!(errors.len(), 1, "{tag}: {errors:?}");
+        assert!(errors[0].starts_with(&format!("{tag}: Build provenance NOT verified (")), "{errors:?}");
+        assert!(errors[0].ends_with(" - nothing installed"), "{errors:?}");
+        let lines = report_lines(&c);
+        assert!(lines.contains("Build provenance NOT verified (") && lines.contains("- nothing installed"), "{lines}");
+        assert!(!lines.contains("update continues"), "{lines}");
+        // By itself: the same, and a day's rest for this version.
+        let automatic = Job { automatic: true, ..job_asking(&c, &net, &never) };
+        assert!(matches!(run_quiet(&automatic, &release).0, Done::Refused(_)), "{tag}");
+        assert!(update_run::failed_recently(&c.paths, tag, automatic.now + 60.0), "{tag}: no new try by itself");
+        assert_eq!(fs::read(&c.appimage).unwrap(), b"alt");
+    }
+    // The sentence in both languages.
+    set_thread_language(Choice::En);
+    let english = tf("up_herkunft_falsch", &[("0", Arg::from("5.3.0".to_string()))]);
+    set_thread_language(Choice::De);
+    let german = tf("up_herkunft_falsch", &[("0", Arg::from("5.3.0".to_string()))]);
+    assert!(english != german && english.contains("5.3.0") && german.contains("5.3.0"), "{english} / {german}");
+}
+
+/// A release from the first attested one on must have a provenance: without one it is not installed.
+#[test]
+fn a_new_release_without_a_provenance_is_refused() {
+    let c = case("flow-herkunft-neu-ohne");
+    let net = Arc::new(github_tag(NEW, b"neu"));
+    let release = release_of(&*net, &c.paths);
+    let (done, errors) = run_logged(&job_asking(&c, &net, &never), &release);
+    assert!(matches!(done, Done::Refused(_)), "{done:?}");
+    assert_eq!(fs::read(&c.appimage).unwrap(), b"alt");
+    assert!(!fragment(&c).exists());
+    assert!(lock_free(&c));
+    assert_eq!(
+        errors,
+        ["v5.3.0: Build provenance: GitHub has no attestation for this file - nothing installed"],
+        "the missing attestation of a new release is an error"
+    );
+}
+
+/// The real attestation of v5.3.0 passes: a release of the workflow installs.
+#[test]
+fn a_real_provenance_of_versekit_lets_the_new_release_install() {
+    let c = case("flow-herkunft-echt");
+    let net = Arc::new(github_tag(NEW, ATTESTED_FILE).with(&provenance_url_of(NEW, ATTESTED_FILE), own_attestation()));
+    let release = release_of(&*net, &c.paths);
+    let (done, errors) = run_logged(&job_asking(&c, &net, &lives), &release);
+    assert_eq!(done, Done::Quit);
+    assert_eq!(fs::read(&c.appimage).unwrap(), ATTESTED_FILE, "installed");
+    assert!(errors.is_empty(), "{errors:?}");
+    let lines = report_lines(&c);
+    assert!(
+        lines.contains(
+            "v5.3.0: Build provenance verified: built by \
+             https://github.com/Xharig/VerseKit/.github/workflows/release.yml@refs/tags/v5.3.0 - update continues"
+        ),
+        "{lines}"
+    );
+}
+
+/// ⚠ A file attested for another tag does not pass as this release: the real file of v5.3.0 offered as v5.11.0 is
+/// refused.
+#[test]
+fn a_provenance_for_another_tag_does_not_pass_as_a_newer_release() {
+    let c = case("flow-herkunft-anderer-tag");
+    let tag = "v5.11.0";
+    let net = Arc::new(github_tag(tag, ATTESTED_FILE).with(&provenance_url_of(tag, ATTESTED_FILE), own_attestation()));
+    let release = release_of(&*net, &c.paths);
+    assert_eq!(release.version, tag);
+    let (done, errors) = run_logged(&job_asking(&c, &net, &never), &release);
+    assert!(matches!(done, Done::Refused(_)), "{done:?}");
+    assert_eq!(fs::read(&c.appimage).unwrap(), b"alt");
+    assert!(errors.iter().any(|e| e.contains("built by another workflow or tag")), "{errors:?}");
+}
+
+/// ⚠ GitHub cannot tell the provenance of a new release: nothing is installed without it, but nobody is locked out.
+/// The automatic update waits like after a failed download (longer each time, at most an hour), a click says why and
+/// may try again after half a minute, and once GitHub answers the update goes through.
+#[test]
+fn a_new_release_waits_while_github_cannot_tell_the_provenance_and_installs_once_it_can() {
+    let c = case("flow-herkunft-neu-netz");
+    let url = provenance_url_of(NEW, ATTESTED_FILE);
+    let down = Arc::new(github_tag(NEW, ATTESTED_FILE).with(&url, own_attestation()).with_rate_limit(&url, 900));
+    let release = release_of(&*down, &c.paths);
+    let left = |at: f64| update_run::download_pause_left(&c.paths, NEW, at + 60.0);
+    // The run itself takes real time, which the pause counts from: up to half a minute on a loaded computer.
+    let about = |left: Option<f64>, pause: f64| left.is_some_and(|l| l >= pause - 60.0 && l < pause - 30.0);
+    // A click: told why, nothing installed, no pause for the automatic update.
+    let click = job_asking(&c, &down, &never);
+    let (done, errors) = run_logged(&click, &release);
+    let said = tf("up_herkunft_offen", &[("0", Arg::from(updater::shown_version(NEW)))]);
+    assert_eq!(done, Done::Stopped(Some(said)));
+    assert!(errors.is_empty(), "no answer is no error: {errors:?}");
+    assert_eq!(fs::read(&c.appimage).unwrap(), b"alt");
+    assert!(!fragment(&c).exists());
+    assert!(lock_free(&c));
+    assert_eq!(left(click.now), None);
+    assert!(update_run::manual_wait_left(&c.paths, click.now + 10.0).is_some(), "the half minute of a click");
+    assert!(!update_run::failed_recently(&c.paths, NEW, click.now + 60.0));
+    // By itself: a pause of ten minutes, doubled by the next failure; never the day of a refusal.
+    let automatic = Job { automatic: true, ..job_asking(&c, &down, &never) };
+    assert!(matches!(run_quiet(&automatic, &release).0, Done::Stopped(Some(_))));
+    assert!(about(left(automatic.now), update_run::PAUSE_FIRST), "{:?}", left(automatic.now));
+    let later = Job { automatic: true, now: automatic.now + update_run::PAUSE_FIRST, ..job_asking(&c, &down, &never) };
+    run_quiet(&later, &release);
+    assert!(about(left(later.now), 2.0 * update_run::PAUSE_FIRST), "{:?}", left(later.now));
+    assert!(!update_run::failed_recently(&c.paths, NEW, later.now + 60.0));
+    let log = fs::read_to_string(c.paths.app_file(update_run::LOG_FILE)).unwrap();
+    assert!(
+        log.contains("v5.3.0: Build provenance not checked, GitHub not reachable (rate limit")
+            && log.contains("- nothing installed; next automatic try in 20 min"),
+        "{log}"
+    );
+    assert_eq!(fs::read(&c.appimage).unwrap(), b"alt");
+    // GitHub answers again: the update goes through and the pause is over.
+    let up = Arc::new(github_tag(NEW, ATTESTED_FILE).with(&url, own_attestation()));
+    let again = Job { automatic: true, now: later.now + 2.0 * update_run::PAUSE_FIRST, ..job_asking(&c, &up, &lives) };
+    assert_eq!(run_quiet(&again, &release).0, Done::Quit);
+    assert_eq!(fs::read(&c.appimage).unwrap(), ATTESTED_FILE);
+    assert_eq!(left(again.now), None);
+}
+
+/// The click on its thread: a refusal ends idle with the sentence for the player.
+#[test]
+fn the_runner_tells_a_refused_provenance() {
+    let c = case("flow-herkunft-runner");
+    let env = env_for(&c, Arc::new(github_tag(NEW, b"neu")), Arc::new(never));
+    let runner = Runner::default();
+    assert!(runner.start(&env, c.paths.host.clone(), false));
+    assert_eq!(wait_until_idle(&runner), State::Idle);
+    assert_eq!(runner.take_said(), [tf("up_herkunft_falsch", &[("0", Arg::from(updater::shown_version(NEW)))])]);
+    assert_eq!(fs::read(&c.appimage).unwrap(), b"alt");
+}
+
+/// ⚠ At the end of the program nobody hears of a refusal: it keeps no day's rest, so the next start fetches again and
+/// tells it. The installer is gone.
+#[cfg(windows)]
+#[test]
+fn under_windows_a_provenance_refused_at_the_end_keeps_no_rest() {
+    let c = case("flow-herkunft-ende");
+    let installer = "VerseKit-Setup.exe";
+    let base = BASE.replace("v5.0.1", NEW);
+    let assets = format!(
+        r#"{{"name":"{installer}","browser_download_url":"{base}/{installer}"}},{{"name":"SHA256SUMS.txt","browser_download_url":"{base}/SHA256SUMS.txt"}}"#
+    );
     let net = Arc::new(
-        github(b"neu").with(&provenance_url(b"neu"), list.into_bytes()).with(BUNDLE_URL, FOREIGN_BUNDLE.to_vec()),
+        Fake::default()
+            .with(updater::API, api("2026-11-20T09:00:00Z", &assets).replace("v5.0.1", NEW).into_bytes())
+            .with(&format!("{base}/SHA256SUMS.txt"), format!("{}  {installer}\n", sha(b"neu")).into_bytes())
+            .with(&format!("{base}/{installer}"), b"neu".to_vec()),
     );
     let release = release_of(&*net, &c.paths);
-    assert_eq!(run_quiet(&job_asking(&c, &net, &lives), &release).0, Done::Quit);
-    assert_eq!(fs::read(&c.appimage).unwrap(), b"neu");
-    let lines = report_lines(&c);
-    assert!(lines.contains("v5.0.1: Build provenance NOT verified ("), "{lines}");
-    assert!(lines.contains("update continues"), "{lines}");
+    let program = c.dir.path().join("VerseKit.exe");
+    let mut ended = Job { automatic: true, at_exit: true, ..job_asking(&c, &net, &never) };
+    ended.appimage = None;
+    ended.program = &program;
+    assert!(matches!(run_quiet(&ended, &release).0, Done::Refused(_)));
+    assert!(!update_run::failed_recently(&c.paths, NEW, ended.now + 60.0), "no day's rest at the end");
+    assert!(!updater::installer_folder(&c.paths).join(installer).exists(), "the installer is gone");
+    assert!(lock_free(&c));
 }
 
 #[test]
-fn only_a_provenance_that_does_not_hold_goes_into_the_error_log() {
-    let reported: Arc<Mutex<Vec<String>>> = Arc::default();
-    let sink = Arc::clone(&reported);
-    crate::errors::set_sink(move |label, message| {
-        if label == "updates.provenance" && message.starts_with("v9.9.") {
-            sink.lock().unwrap_or_else(PoisonError::into_inner).push(message.to_string());
-        }
-    });
+fn a_provenance_is_required_from_the_first_attested_release_and_for_every_beta() {
+    for (version, required) in [
+        ("v4.12.5", false),
+        ("v5.2.10", false),
+        ("5.2.99", false),
+        ("v5.3.0", true),
+        ("v5.11.0", true),
+        ("v6.0.0", true),
+        ("beta-v5.7.0-beta.1", true),
+        ("beta-v5.2.0-beta.1", true),
+        ("v5.3.0-rc1", true),
+        ("5.2.99-rc1", false),
+        ("v6", true),
+        ("v5.3", true),
+        ("", true),
+    ] {
+        assert_eq!(provenance_required(version), required, "{version}");
+    }
+}
+
+#[test]
+fn the_verdict_on_a_provenance() {
+    use provenance::Outcome;
+    let why = || "x".to_string();
+    for required in [false, true] {
+        assert_eq!(verdict(&Outcome::Verified, required), Verdict::Install);
+        assert_eq!(verdict(&Outcome::Unverified(why()), required), Verdict::Refuse, "old or new");
+    }
+    assert_eq!(verdict(&Outcome::Missing, false), Verdict::Install);
+    assert_eq!(verdict(&Outcome::Missing, true), Verdict::Refuse);
+    assert_eq!(verdict(&Outcome::Unreachable(why()), false), Verdict::Install);
+    assert_eq!(verdict(&Outcome::Unreachable(why()), true), Verdict::Later);
+}
+
+#[test]
+fn only_a_refused_provenance_goes_into_the_error_log() {
     let c = case("flow-herkunft-protokoll");
     let builder = provenance::Builder::release("v9.9.1");
-    write_provenance(&c.paths, "v9.9.1", &builder, &provenance::Outcome::Verified);
-    write_provenance(&c.paths, "v9.9.2", &builder, &provenance::Outcome::Missing);
-    write_provenance(&c.paths, "v9.9.3", &builder, &provenance::Outcome::Unreachable("HTTP 504".into()));
-    write_provenance(&c.paths, "v9.9.4", &builder, &provenance::Outcome::Unverified("built elsewhere".into()));
+    let ((), caught) = crate::errors::captured(|| {
+        write_provenance(&c.paths, "v9.9.1", &builder, &provenance::Outcome::Verified, Verdict::Install, None);
+        write_provenance(&c.paths, "v9.9.2", &builder, &provenance::Outcome::Missing, Verdict::Install, None);
+        let unreachable = provenance::Outcome::Unreachable("HTTP 504".into());
+        write_provenance(&c.paths, "v9.9.3", &builder, &unreachable, Verdict::Later, Some(600.0));
+        let unverified = provenance::Outcome::Unverified("built elsewhere".into());
+        write_provenance(&c.paths, "v9.9.4", &builder, &unverified, Verdict::Refuse, None);
+        write_provenance(&c.paths, "v9.9.5", &builder, &provenance::Outcome::Missing, Verdict::Refuse, None);
+    });
     let log = fs::read_to_string(c.paths.app_file(update_run::LOG_FILE)).unwrap();
     assert!(
         log.contains(
             "v9.9.1: Build provenance verified: built by \
-             https://github.com/Xharig/VerseKit/.github/workflows/release.yml@refs/tags/v9.9.1"
+             https://github.com/Xharig/VerseKit/.github/workflows/release.yml@refs/tags/v9.9.1 - update continues"
         ),
         "{log}"
     );
-    for version in ["v9.9.2: ", "v9.9.3: ", "v9.9.4: "] {
-        assert!(log.contains(version), "every outcome in the update log: {log}");
-    }
-    let reported = reported.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert!(log.contains("v9.9.2: Build provenance: GitHub has no attestation for this file - update continues"));
+    assert!(
+        log.contains(
+            "v9.9.3: Build provenance not checked, GitHub not reachable (HTTP 504) - nothing installed; \
+             next automatic try in 10 min"
+        ),
+        "{log}"
+    );
+    let reported: Vec<String> =
+        caught.into_iter().filter(|c| c.label == "updates.provenance").map(|c| c.text).collect();
     assert_eq!(
         reported,
-        ["v9.9.4: Build provenance NOT verified (built elsewhere) - update continues"],
-        "only an attestation that does not hold is an error"
+        [
+            "v9.9.4: Build provenance NOT verified (built elsewhere) - nothing installed",
+            "v9.9.5: Build provenance: GitHub has no attestation for this file - nothing installed",
+        ],
+        "only a refusal is an error"
     );
 }

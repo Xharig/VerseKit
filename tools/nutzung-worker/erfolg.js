@@ -111,28 +111,6 @@ export function newSince(ages, today) {
   return { n, seit: first };
 }
 
-// c) Bleiben sie: von den Neuen eines Tages t (Alter 0) wie viele am Tag t+7
-// noch aktiv sind (Alter 7). Gezählt werden die Neuen aus dem Zeitraum, deren
-// Tag t+7 schon vorbei ist. Anteile 0 … 1, null ohne Daten oder ohne Neue.
-export function staySpan(ages, days, prev, today) {
-  const first = firstAge(ages);
-  if (first === null) return { jetzt: null, vorher: null, neu: 0 };
-  const at = {};
-  for (const r of ages) at[r.tag + '|' + r.tage] = (at[r.tag + '|' + r.tage] || 0) + r.n;
-  const rate = (list) => {
-    if (first > list[0]) return { anteil: null, neu: 0 };
-    let fresh = 0, kept = 0;
-    for (const t of list) {
-      const later = dayBefore(t, -7);
-      if (later >= today) continue;
-      fresh += at[t + '|0'] || 0; kept += at[later + '|7'] || 0;
-    }
-    return { anteil: fresh ? Math.min(1, kept / fresh) : null, neu: fresh };
-  };
-  const now = rate(days), before = rate(prev);
-  return { jetzt: now.anteil, vorher: before.anteil, neu: now.neu };
-}
-
 // d) Downloads im Zeitraum aus dem Mitschreiben (`verlauf` = [{ tag, je_gesehen }],
 // je_gesehen sinkt nie): Stand am Ende des letzten Tags gegen den am Ende des
 // Tags vor dem Zeitraum. Fehlt eine Messung davor, gibt es keine Zahl.
@@ -358,30 +336,21 @@ export function featureWeekly(fn, groups, feature, today) {
   return out;
 }
 
-// g) Bleiben sie, je Startwoche: Neue der Woche (Alter 0) und wie viele davon
-// an Tag 1, 7 und 30 noch aktiv waren (Alter k am Tag t+k). Gezählt werden für
-// Tag k nur Starttage, deren Tag t+k schon vorbei ist; `teil` sagt, ob das nur
-// ein Teil der Woche war. Neueste Woche zuerst, nur Wochen, die den Zeitraum
-// berühren, und nur ab der ersten Alters-Meldung.
+// g) Bleiben sie, je Startwoche: die Neuen der Woche (Alter 0). Neueste Woche
+// zuerst, nur Wochen, die den Zeitraum berühren, und nur ab der ersten
+// Alters-Meldung.
 export function cohortTable(ages, days, today) {
   const first = firstAge(ages);
   if (first === null) return [];
   const at = {};
-  for (const r of ages) at[r.tag + '|' + r.tage] = (at[r.tag + '|' + r.tage] || 0) + r.n;
+  for (const r of ages) if (r.tage === 0) at[r.tag] = (at[r.tag] || 0) + r.n;
   const last = dayBefore(today, 1);
   const out = [];
   for (let start = monday(days[0]); start <= days[days.length - 1]; start = dayBefore(start, -7)) {
     const starts = [];
     for (let i = 0; i < 7; i++) { const t = dayBefore(start, -i); if (t >= first && t <= last) starts.push(t); }
     if (!starts.length) continue;
-    const row = { ab: start, neu: starts.reduce((a, t) => a + (at[t + '|0'] || 0), 0), schritte: {} };
-    for (const k of [1, 7, 30]) {
-      const ok = starts.filter((t) => dayBefore(t, -k) <= last);
-      const fresh = ok.reduce((a, t) => a + (at[t + '|0'] || 0), 0);
-      const kept = ok.reduce((a, t) => a + (at[dayBefore(t, -k) + '|' + k] || 0), 0);
-      row.schritte[k] = ok.length && fresh ? { anteil: Math.min(1, kept / fresh), n: kept, neu: fresh, teil: ok.length < starts.length } : null;
-    }
-    out.push(row);
+    out.push({ ab: start, neu: starts.reduce((a, t) => a + (at[t] || 0), 0) });
   }
   return out.reverse();
 }
@@ -425,6 +394,16 @@ export function comebackSpan(rows, ages, ab, today, days, key) {
   return { jetzt: comebackCount(rows, ages, ab, today, now, key, lo, hi),
            vorher: comebackCount(rows, ages, ab, today, before, key, lo, hi),
            von: now[0], bis: end, ab: ab === null ? null : dayBefore(ab, lo - hi - 1) };
+}
+
+// g3a) Der erste Tag, an dem Woche 2 einer ganzen Startwoche (Montag bis Sonntag)
+// gezählt ist. `ab` wie bei comebackCount. Vorher gibt es keine Zahl für Woche 2:
+// einzelne Starttage allein wären zu wenige und zeigten leicht 0 %.
+export function comebackFirstWeek(ab) {
+  const from = dayBefore(ab, 7);
+  let start = monday(from);
+  if (start < from) start = dayBefore(start, -7);
+  return dayBefore(start, -20);
 }
 
 // g3b) Ab wann Meldungen von Fassungen ab `ver` (zum Beispiel '5.10.0-rc0') den
@@ -521,6 +500,35 @@ export function daysToShare(tage, marks, today, goal) {
   return out.reverse();
 }
 
+// i2) The card for the newest finished release (last entry of `marks`), also when
+// it came out today. Returns { wert, text }, or null without any release. On the
+// release day the text says so and quotes yesterday's share of the release before.
+export function newestCard(tage, marks, today) {
+  const latest = marks.length ? marks[marks.length - 1] : null;
+  if (!latest) return null;
+  const yesterday = adoption(tage, marks, [dayBefore(today, 1)])[0];
+  const pct = (x) => Math.round(x * 100) + ' %';
+  if (latest.am >= today) {
+    const before = !yesterday.version ? '' : yesterday.anteil === null ? ' Gestern kam keine Meldung.'
+      : ' Gestern liefen ' + pct(yesterday.anteil) + ' auf ' + yesterday.version + ' oder neuer.';
+    return { wert: latest.tag + ' · seit heute',
+             text: 'Seit heute draußen; wie viele umgestiegen sind, zeigt sich ab morgen.' + before };
+  }
+  if (yesterday.anteil === null) return { wert: latest.tag, text: 'Gestern kam keine Meldung.' };
+  const own = daysToShare(tage, marks, today, 0.8)[0];
+  const reached = own && own.tag === latest.tag ? own.tage : null;
+  return { wert: latest.tag, text: 'Gestern liefen ' + pct(yesterday.anteil) + ' der Aktiven auf ' + latest.tag + ' oder neuer'
+    + (reached !== null ? ', 80 % waren nach ' + reached + (reached === 1 ? ' Tag' : ' Tagen') + ' erreicht.'
+      : ', seit ' + latest.am.slice(8, 10) + '.' + latest.am.slice(5, 7) + '.') };
+}
+
+// i3) The days of the adoption chart: a release of today adds today at the right
+// edge, if the period ends yesterday.
+export function adoptionDays(days, marks, today) {
+  const ends = days.length && days[days.length - 1] === dayBefore(today, 1);
+  return ends && marks.some((m) => m.am === today) ? days.concat(today) : days;
+}
+
 // Der Median einer Zahlenliste, null wenn leer.
 export function median(list) {
   if (!list.length) return null;
@@ -603,8 +611,21 @@ export function topVersion(tage, day) {
   return best === null ? null : { version: best, anteil: m[best] / all };
 }
 
+// m) Zeilen für sortierbare Tabellen und Listen nach der Spalte `key`
+// (`dir` 'auf' oder 'ab'). Text nach deutscher Reihenfolge, fehlende Werte
+// immer unten; bei Gleichstand bleibt die bisherige Reihenfolge.
+export function sortRows(rows, key, dir) {
+  const f = dir === 'ab' ? -1 : 1;
+  const none = (v) => v === null || v === undefined;
+  return rows.slice().sort((a, b) => {
+    const x = a[key], y = b[key];
+    if (none(x) || none(y)) return none(x) - none(y);
+    return f * (typeof x === 'string' ? x.localeCompare(y, 'de') : x - y);
+  });
+}
+
 // Alle Funktionen, in der Reihenfolge, in der client.js sie einsetzt.
 export const ERFOLG = [dayBefore, spanDays, lastDays, prevSpan, weekDays, monday, trend, activeSpan, firstAge,
-  newSpan, newSince, staySpan, downloadsSpan, sumDays, firstData, topChannel, channelList, weeklyActive,
+  newSpan, newSince, downloadsSpan, sumDays, firstData, topChannel, channelList, weeklyActive,
   releaseMarks, cmpVersion, distinctUsers, pauseStart, distinctSpan, distinctBoth, featureShares, featureWeekly,
-  cohortTable, comebackCount, comebackSpan, modernSince, comebackTable, perDayVersion, shareAtLeast, adoption, daysToShare, median, stumbles, versionShares, topVersion];
+  cohortTable, comebackCount, comebackSpan, comebackFirstWeek, modernSince, comebackTable, perDayVersion, shareAtLeast, adoption, daysToShare, newestCard, adoptionDays, median, stumbles, versionShares, topVersion, sortRows];

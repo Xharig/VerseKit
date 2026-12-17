@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::channel_question;
+use crate::channel_switch;
 use crate::detection_page;
 use crate::modules_page;
 use crate::scanner_ui;
@@ -50,6 +51,7 @@ mod card_width;
 #[cfg(test)]
 mod control_column;
 mod catch_up;
+mod channel;
 mod channel_states;
 mod controls;
 mod desktop_rows;
@@ -63,6 +65,8 @@ mod look_switches;
 mod silent_buttons;
 #[cfg(test)]
 mod back_bar;
+#[cfg(test)]
+mod name_links;
 #[cfg(test)]
 mod fehlgriffe;
 #[cfg(test)]
@@ -78,6 +82,7 @@ mod org_areas;
 mod crash_hint;
 mod first_backup_hint;
 mod star_hint;
+mod usage_question;
 mod glance;
 pub(crate) mod glance_tiles;
 mod layout_probe;
@@ -108,7 +113,8 @@ use crate::widgets::{self, ButtonKind};
 use crate::{
     apply, axes_page, bank_page, job_orders_page, basetool_page, blickwinkel_page, blueprint_list, blueprint_progress, color, contested_page,
     contract_log, crafting_page, data_folder, demand_page, diagnose_page, equipment_box, extension, farm_page,
-    finance_page, game_texts_page, grafik_page, hangar_page, highlight, icons, import_page, joysticks_order, joysticks_page, mining_page, notes_page,
+    finance_page, game_texts_page, grafik_page, hangar_page, highlight, icons, import_page, joysticks_order, joysticks_page,
+    joysticks_remind, links, mining_page, notes_page,
     org_stock_page, refineries_page, routes_page, salvage_page, selling_page, settings, shopping_page, shops_page,
     statistics_page, stock_page, stock_share, thanks_page, tiles, trade, update_page,
 };
@@ -375,8 +381,12 @@ pub struct SamplePage {
     mangohud: bool,
     /// Streamer mode: private details are hidden on the screen (`versekit_core::streamer`).
     streamer: bool,
-    /// The daily usage report and the counting for it are on (`usage::SETTING`).
+    /// The daily usage report and the counting for it are on (`usage::SETTING`): only after an agreement.
     usage_on: bool,
+    /// The question whether it may be on was answered, or the switch was used (`usage::ASKED_SETTING`).
+    usage_asked: bool,
+    /// The question is due and not answered yet.
+    usage_question: bool,
     /// A start by hand opens the main window (`overlay::keys::MAIN_AT_START`).
     main_at_start: bool,
     /// The page "Shader-Cache".
@@ -386,6 +396,8 @@ pub struct SamplePage {
     joysticks: joysticks_page::JoystickState,
     /// The one look at the start: is the order of the sticks as remembered? It only says so.
     order_hint: joysticks_order::StartHint,
+    /// The reminder after a patch: bindings lost or factory keys changed.
+    reminder: joysticks_remind::Reminder,
     axes: axes_page::AxesState,
     start_programs: startprograms_page::StartProgramsState,
     modules: modules_page::ModulesState,
@@ -394,6 +406,15 @@ pub struct SamplePage {
     module_hidden: Vec<&'static str>,
     /// The question after the game folder moved (LIVE became HOTFIX).
     channel_question: channel_question::ChannelQuestion,
+    /// The segments of the channels in the head bar, the question below it and the offer to clear test data.
+    channel_switch: channel_switch::ChannelSwitch,
+    /// A switch of the channel whose pages are still read in a thread of their own.
+    channel_job: Option<channel::ChannelJob>,
+    /// Waits for the pages of a switch right away, as the checks of this crate do.
+    channel_by_hand: bool,
+    /// Holds the next switch before it hands its pages over, until a check sends through it.
+    #[cfg(test)]
+    channel_gate: Option<std::sync::mpsc::Receiver<()>>,
     /// The own start command as typed on the folder page (stored with its button).
     start_command: String,
     /// Whether a way to start the game is there and MangoHud is set up, looked up in a thread of its own.
@@ -603,6 +624,11 @@ pub struct SamplePage {
     learn_hk_modifiers: [bool; 3],
     learn_hk_key: usize,
     learn_hk_on: bool,
+    /// The hotkey that shows and hides the memos over the game (`hotkey_haftzettel`, `hotkey_haftzettel_an`). No
+    /// default either.
+    sticky_hk_modifiers: [bool; 3],
+    sticky_hk_key: usize,
+    sticky_hk_on: bool,
     /// Whether the overlay runs: it registers the hotkeys, so only then a new one counts as registered.
     overlay_runs: fn() -> bool,
     /// The window shows a test build (sample page: a click on the version).
@@ -663,6 +689,8 @@ pub struct SamplePage {
     /// After a jump out of a page: (the page it came from, the page it led to). The way back stands
     /// above the page it led to while that page is open.
     came_from: Option<(String, String)>,
+    /// The names the links lead to, with how many of each kind there were when they were read.
+    known_links: Option<(links::Count, Arc<links::Known>)>,
     /// Giving out and resetting the blueprint collection on the page "Sichern".
     collection_tools: crate::collection_tools::CollectionTools,
     /// The result of reading all logs again, told as a notice that stays.
@@ -705,6 +733,8 @@ pub struct SamplePage {
     start: Option<start_page::Kept>,
     /// Where the player is, for the location tile, read beside the window.
     place_look: glance_tiles::PlaceLook,
+    /// The places of this session of the game, for their tile, read beside the window.
+    visited_look: glance_tiles::VisitedLook,
     /// How the game rated the computer, for its tile, read beside the window.
     machine_look: glance_tiles::MachineLook,
     /// The state of the servers of CIG, for the services tile, asked beside the window.
@@ -741,6 +771,7 @@ pub struct SamplePage {
     overlay_compass: bool,
     /// The line "earned today" under the balance (on until hidden).
     overlay_earned_today: bool,
+    overlay_bounty_line: bool,
     /// The small tiles of the dashboard name their value.
     overlay_tile_names: bool,
     /// The dashboard of the overlay shows rows instead of small tiles.
@@ -1563,19 +1594,27 @@ impl SamplePage {
             restart_later: false,
             mangohud: false,
             streamer: false,
-            usage_on: true,
+            usage_on: false,
+            usage_asked: false,
+            usage_question: false,
             main_at_start: versekit_core::overlay::MAIN_AT_START_DEFAULT,
             shader:shader_page::ShaderState::default(),
             grafik: grafik_page::GrafikState::default(),
             fov: blickwinkel_page::FovState::default(),
             joysticks: joysticks_page::JoystickState::default(),
             order_hint: joysticks_order::StartHint::default(),
+            reminder: joysticks_remind::Reminder::default(),
             axes: axes_page::AxesState::default(),
             start_programs: startprograms_page::StartProgramsState::default(),
             modules: modules_page::ModulesState::default(),
             detection: detection_page::DetectionState::default(),
             module_hidden: Vec::new(),
             channel_question: channel_question::ChannelQuestion::default(),
+            channel_switch: channel_switch::ChannelSwitch::default(),
+            channel_job: None,
+            channel_by_hand: cfg!(test),
+            #[cfg(test)]
+            channel_gate: None,
             start_command: String::new(),
             start_look: game_start::Look::default(),
             spawner: std::sync::Arc::new(game_start::System),
@@ -1698,6 +1737,9 @@ finance: finance_page::FinanceState::sample(),
             learn_hk_modifiers: [false; 3],
             learn_hk_key: 0,
             learn_hk_on: false,
+            sticky_hk_modifiers: [false; 3],
+            sticky_hk_key: 0,
+            sticky_hk_on: false,
             overlay_runs: || versekit_core::window_signal::find(versekit_core::window_signal::Role::Overlay).is_some(),
             test_build: false,
             news_index: 0,
@@ -1728,6 +1770,7 @@ finance: finance_page::FinanceState::sample(),
             play_head: true,
             check_interval: 3,
             came_from: None,
+            known_links: None,
             collection_tools: Default::default(),
             rescan_notice: Default::default(),
             groups_closed: [false; GROUP_SETTINGS.len()],
@@ -1764,6 +1807,7 @@ finance: finance_page::FinanceState::sample(),
             .collect(),
             start: None,
             place_look: glance_tiles::PlaceLook::default(),
+            visited_look: glance_tiles::VisitedLook::default(),
             machine_look: glance_tiles::MachineLook::default(),
             status_look: glance_tiles::StatusLook::default(),
             translation_memo: glance_tiles::TileMemo::default(),
@@ -1784,6 +1828,7 @@ finance: finance_page::FinanceState::sample(),
             overlay_dashboard: false,
             overlay_compass: false,
             overlay_earned_today: true,
+            overlay_bounty_line: true,
             overlay_tile_names: false,
             overlay_dash_rows: versekit_core::overlay_tabs::DASH_ROWS_FROM_THE_START,
             overlay_contracts_max: versekit_core::overlay::CONTRACTS_MAX_DEFAULT,
@@ -1933,6 +1978,14 @@ finance: finance_page::FinanceState::sample(),
         page
     }
 
+    /// [`Self::preview_still`] with one good and its amount on the trade page
+    /// ([`crate::selling_page::SellingState::picture_sample`]): for the picture of the questions page.
+    pub fn preview_still_sale() -> Self {
+        let mut page = Self::preview_still();
+        page.selling = selling_page::SellingState::picture_sample();
+        page
+    }
+
     /// [`Self::preview_still`] with the Stream Deck plugin connected and keys missing
     /// ([`crate::streamdeck_page::StreamDeckState::example`]), at the tab of the Stream Deck: for the picture of the
     /// page of keys, which shows what the page does for the Stream Deck.
@@ -2021,7 +2074,7 @@ finance: finance_page::FinanceState::sample(),
             _ => versekit_core::orgstd::store::folder(&paths.host),
         };
         let areas = versekit_core::orgstd::areas::Areas::in_settings(Paths::new(paths.host.clone()));
-        self.orgs = crate::org_connect_page::OrgConnectState::system(&paths.host, &folder).with_areas(areas);
+        self.orgs = crate::org_connect_page::OrgConnectState::system(paths, &folder).with_areas(areas);
     }
 
     /// Wires the connection page and the unit storage to a made-up Basetool
@@ -2206,6 +2259,11 @@ finance: finance_page::FinanceState::sample(),
         let learn_hk_before =
             learn_hk_on.then(|| hotkey_text(*learn_hk_modifiers, *learn_hk_key)).flatten();
         let mut learn_hk_refused = false;
+        let (sticky_hk_modifiers, sticky_hk_key, sticky_hk_on) =
+            (&mut self.sticky_hk_modifiers, &mut self.sticky_hk_key, &mut self.sticky_hk_on);
+        let sticky_hk_before =
+            sticky_hk_on.then(|| hotkey_text(*sticky_hk_modifiers, *sticky_hk_key)).flatten();
+        let mut sticky_hk_refused = false;
         // Anti-AFK presses keys: only where the system can (Windows).
         let antiafk_possible = versekit_core::anti_afk::supported();
         // The blueprint scan reads letters with the recognition of the system: only where it can.
@@ -2223,6 +2281,7 @@ finance: finance_page::FinanceState::sample(),
         let (overlay_tabs, overlay_dashboard) = (&mut self.overlay_tabs, &mut self.overlay_dashboard);
         let overlay_compass = &mut self.overlay_compass;
         let overlay_earned_today = &mut self.overlay_earned_today;
+        let overlay_bounty_line = &mut self.overlay_bounty_line;
         let overlay_tile_names = &mut self.overlay_tile_names;
         let overlay_dash_rows = &mut self.overlay_dash_rows;
         let contracts_max = &mut self.overlay_contracts_max;
@@ -2590,7 +2649,7 @@ finance: finance_page::FinanceState::sample(),
                     let names: Vec<String> = choices.iter().map(|w| label(w)).collect();
                     let keys = hotkey_names();
                     let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-                    // The six as the overlay registers them, before this frame's change.
+                    // The shortcuts as the overlay registers them, before this frame's change.
                     let rows_before = [
                         (*modifiers, *key, overlay_on),
                         (*scan_modifiers, *scan_key, *scan_on && scan_possible),
@@ -2604,6 +2663,7 @@ finance: finance_page::FinanceState::sample(),
                         (*scanner_hk_modifiers, *scanner_hk_key, *scanner_hk_on && picture_possible),
                         (*clear_hk_modifiers, *clear_hk_key, *clear_hk_on),
                         (*learn_hk_modifiers, *learn_hk_key, *learn_hk_on && picture_possible),
+                        (*sticky_hk_modifiers, *sticky_hk_key, *sticky_hk_on),
                     ];
                     let (switch, held, chosen, id): (Option<&mut bool>, &mut [bool; 3], &mut usize, &str) =
                         match r {
@@ -2638,11 +2698,17 @@ finance: finance_page::FinanceState::sample(),
                                 &mut *clear_hk_key,
                                 "overlay-leeren",
                             ),
-                            _ => (
+                            11 => (
                                 Some(&mut *learn_hk_on),
                                 &mut *learn_hk_modifiers,
                                 &mut *learn_hk_key,
                                 "overlay-anlernen",
+                            ),
+                            _ => (
+                                Some(&mut *sticky_hk_on),
+                                &mut *sticky_hk_modifiers,
+                                &mut *sticky_hk_key,
+                                "overlay-haftzettel",
                             ),
                         };
                     // The refinery scan, the picture of the game and the blueprint scan read the
@@ -2689,7 +2755,8 @@ finance: finance_page::FinanceState::sample(),
                         8 => antiafk_refused |= refused,
                         9 => scanner_hk_refused |= refused,
                         10 => clear_hk_refused |= refused,
-                        _ => learn_hk_refused |= refused,
+                        11 => learn_hk_refused |= refused,
+                        _ => sticky_hk_refused |= refused,
                     }
                     // A key another shortcut that is on holds already: the change goes back (a switch
                     // turned on goes off again), and the reason is said below the page. One press must
@@ -2707,6 +2774,7 @@ finance: finance_page::FinanceState::sample(),
                         (*scanner_hk_modifiers, *scanner_hk_key, *scanner_hk_on && picture_possible),
                         (*clear_hk_modifiers, *clear_hk_key, *clear_hk_on),
                         (*learn_hk_modifiers, *learn_hk_key, *learn_hk_on && picture_possible),
+                        (*sticky_hk_modifiers, *sticky_hk_key, *sticky_hk_on),
                     ];
                     let changed =(rows_now[r].0, rows_now[r].1) != before;
                     let turned_on = rows_now[r].2 && !rows_before[r].2;
@@ -2730,7 +2798,8 @@ finance: finance_page::FinanceState::sample(),
                             8 => (&mut *antiafk_modifiers, &mut *antiafk_key),
                             9 => (&mut *scanner_hk_modifiers, &mut *scanner_hk_key),
                             10 => (&mut *clear_hk_modifiers, &mut *clear_hk_key),
-                            _ => (&mut *learn_hk_modifiers, &mut *learn_hk_key),
+                            11 => (&mut *learn_hk_modifiers, &mut *learn_hk_key),
+                            _ => (&mut *sticky_hk_modifiers, &mut *sticky_hk_key),
                         };
                         (*held, *chosen) = (spare_modifiers, spare_key);
                     } else if (changed || turned_on)
@@ -2748,7 +2817,8 @@ finance: finance_page::FinanceState::sample(),
                             8 => (&mut *antiafk_modifiers, &mut *antiafk_key, Some(&mut *antiafk_on)),
                             9 => (&mut *scanner_hk_modifiers, &mut *scanner_hk_key, Some(&mut *scanner_hk_on)),
                             10 => (&mut *clear_hk_modifiers, &mut *clear_hk_key, Some(&mut *clear_hk_on)),
-                            _ => (&mut *learn_hk_modifiers, &mut *learn_hk_key, Some(&mut *learn_hk_on)),
+                            11 => (&mut *learn_hk_modifiers, &mut *learn_hk_key, Some(&mut *learn_hk_on)),
+                            _ => (&mut *sticky_hk_modifiers, &mut *sticky_hk_key, Some(&mut *sticky_hk_on)),
                         };
                         if changed {
                             (*held, *chosen) = before;
@@ -2890,8 +2960,12 @@ finance: finance_page::FinanceState::sample(),
                                 listen_button(row, scheme, &name, Cue::Warning, *volume, play_sound, sound_playing);
                             }
                             // The line "earned today" under the balance.
-                            _ => {
+                            6 => {
                                 row.add(widgets::Toggle::new(&mut *overlay_earned_today, scheme));
+                            }
+                            // The count under a standing bounty contract.
+                            _ => {
+                                row.add(widgets::Toggle::new(&mut *overlay_bounty_line, scheme));
                             }
                         }
                     });
@@ -3013,6 +3087,7 @@ finance: finance_page::FinanceState::sample(),
             (scanner_hk_refused, self.scanner_hk_modifiers, self.scanner_hk_key),
             (clear_hk_refused, self.clear_hk_modifiers, self.clear_hk_key),
             (learn_hk_refused, self.learn_hk_modifiers, self.learn_hk_key),
+            (sticky_hk_refused, self.sticky_hk_modifiers, self.sticky_hk_key),
         ] {
             if refused {
                 let saved = hotkey_text(modifiers, key).unwrap_or_default();
@@ -3035,6 +3110,7 @@ finance: finance_page::FinanceState::sample(),
                 (self.scanner_hk_modifiers, self.scanner_hk_key),
                 (self.clear_hk_modifiers, self.clear_hk_key),
                 (self.learn_hk_modifiers, self.learn_hk_key),
+                (self.sticky_hk_modifiers, self.sticky_hk_key),
             ];
             let (modifiers, key) = rows[by];
             let combination = hotkey_text(modifiers, key).unwrap_or_default();
@@ -3078,6 +3154,8 @@ finance: finance_page::FinanceState::sample(),
             self.clear_hk_on.then(|| hotkey_text(self.clear_hk_modifiers, self.clear_hk_key)).flatten();
         let learn_hk_now =
             self.learn_hk_on.then(|| hotkey_text(self.learn_hk_modifiers, self.learn_hk_key)).flatten();
+        let sticky_hk_now =
+            self.sticky_hk_on.then(|| hotkey_text(self.sticky_hk_modifiers, self.sticky_hk_key)).flatten();
         let now_hotkeys = [
             hotkey_text(self.hotkey_modifiers, self.hotkey_key),
             hotkey_text(self.scan_modifiers, self.scan_key),
@@ -3091,6 +3169,7 @@ finance: finance_page::FinanceState::sample(),
             scanner_hk_now,
             clear_hk_now,
             learn_hk_now,
+            sticky_hk_now,
         ];
         let before_hotkeys = [
             hotkey_before,
@@ -3105,6 +3184,7 @@ finance: finance_page::FinanceState::sample(),
             scanner_hk_before,
             clear_hk_before,
             learn_hk_before,
+            sticky_hk_before,
         ];
         for (before, now) in before_hotkeys.into_iter().zip(now_hotkeys) {
             if let Some(now) = now.filter(|now| before.as_ref() != Some(now))
@@ -3337,6 +3417,82 @@ finance: finance_page::FinanceState::sample(),
         self.mining.jump_to(name);
         self.mining_refineries = false;
         ("hf_bergbau".to_string(), "hf_gruppe_abbau")
+    }
+
+    /// Opens the entry a name stands for, in the view of its page that shows it; the page and its group to jump
+    /// to. Every link of [`crate::links`] ends here.
+    fn open_entry(&mut self, ctx: &egui::Context, kind: links::Kind, name: &str) -> (String, &'static str) {
+        let (page, group) = match kind {
+            links::Kind::Shop => {
+                self.shops.open_entry(name);
+                ("hf_laeden", "hf_gruppe_handel")
+            }
+            links::Kind::Station => {
+                self.routes.open_station(ctx, name);
+                self.trade_trips = true;
+                ("hf_verkauf", "hf_gruppe_handel")
+            }
+            links::Kind::Good => {
+                self.selling.open_good(name);
+                self.trade_trips = false;
+                ("hf_verkauf", "hf_gruppe_handel")
+            }
+            links::Kind::Ship => {
+                self.hangar.open_ship(name);
+                ("hf_hangar", group_of("hf_hangar").unwrap_or(""))
+            }
+            links::Kind::Contract => {
+                self.contract_view.open_contract(&self.contracts, name);
+                ("hf_auftragslog", group_of("hf_auftragslog").unwrap_or(""))
+            }
+            links::Kind::Ore | links::Kind::Place => return self.jump_to_mining(name),
+            links::Kind::Blueprint => {
+                self.open_blueprint(name);
+                (self.list_progress, self.list_scans) = (false, false);
+                ("hf_liste", "hf_gruppe_bp")
+            }
+            links::Kind::Item => {
+                self.crafting.jump_to(name);
+                (self.craft_farm, self.craft_history) = (false, false);
+                ("hf_herstellung", "hf_gruppe_herst")
+            }
+        };
+        (page.to_string(), group)
+    }
+
+    /// Tells the links which names the pages know; read anew only when one of them has more or less of it.
+    fn publish_links(&mut self, ctx: &egui::Context) {
+        let items = self.crafting.craftable();
+        let (ores, places) = self.mining.link_count();
+        let count = [
+            ((ores as u64) << 32) | places as u64,
+            self.blueprints.catalog.blueprints.len() as u64,
+            items.len() as u64,
+            self.shops.link_mark(),
+            self.routes.link_mark(),
+            self.hangar.link_mark(),
+            self.contracts.missions.len() as u64,
+            self.selling.link_mark(),
+        ];
+        if self.known_links.as_ref().is_none_or(|(of, _)| *of != count) {
+            let (ores, places) = self.mining.link_words();
+            let blueprints = self.blueprints.catalog.blueprints.iter().map(|b| b.key.clone()).collect();
+            let known = links::Known {
+                ores,
+                places,
+                blueprints,
+                items,
+                shops: links::keys(self.shops.link_names()),
+                stations: links::keys(self.routes.link_names()),
+                ships: links::keys(self.hangar.link_names()),
+                contracts: links::keys(self.contracts.missions.iter().map(|m| &m.name)),
+                goods: links::keys(self.selling.link_names()),
+            };
+            self.known_links = Some((count, Arc::new(known)));
+        }
+        if let Some((_, known)) = &self.known_links {
+            links::publish(ctx, known.clone());
+        }
     }
 
     /// Sets the handle search to `handle` and starts the search, in the tab of the search; the page and its group to
@@ -3638,11 +3794,14 @@ finance: finance_page::FinanceState::sample(),
         {
             self.reload_settings();
         }
+        self.follow_channel_switch(ui, scheme);
+        self.show_reminder(ui.ctx(), scheme);
         // The setup assistant above the window, and the questions of the data folder above it.
         self.show_setup(ui.ctx(), scheme);
         self.show_backup(ui.ctx(), scheme);
         self.show_first_backup_hint(ui.ctx(), scheme);
         self.show_crash_hint(ui.ctx(), scheme);
+        self.show_usage_question(ui.ctx(), scheme);
         self.show_star_hint(ui.ctx(), scheme);
         self.data_folder.dialogs(ui.ctx(), scheme, self.store.as_ref().map(|store| &store.paths));
         if self.dialog_open {
@@ -3788,13 +3947,7 @@ finance: finance_page::FinanceState::sample(),
         page.hangar = hangar_page::HangarState::with_file(&paths);
         page.game_texts = game_texts_page::GameTextsState::with_paths(&paths);
         page.stock = stock_page::StockState::with_files(&paths);
-        // The tests of this crate never ask the network for game values either.
-        #[cfg(test)]
-        let values_supply: std::sync::Arc<dyn versekit_gamedata::values_store::Supply> =
-            std::sync::Arc::new(versekit_gamedata::values_store::Offline);
-        #[cfg(not(test))]
-        let values_supply: std::sync::Arc<dyn versekit_gamedata::values_store::Supply> =
-            std::sync::Arc::new(versekit_gamedata::values_store::Runtime::for_host(&paths.host));
+        let values_supply = Self::values_supply(&paths);
         page.crafting = crafting_page::CraftingState::with_files(&paths, values_supply.clone());
         page.farm = farm_page::FarmState::with_files(&paths);
         page.mining = mining_page::MiningState::with_files(&paths).with_supply(values_supply);
@@ -3849,6 +4002,17 @@ finance: finance_page::FinanceState::sample(),
         page.load_start_page(&start_paths);
         page.apply_start_page();
         page
+    }
+
+    /// Where the game values come from; the tests of this crate never ask the network for them.
+    fn values_supply(paths: &Paths) -> std::sync::Arc<dyn versekit_gamedata::values_store::Supply> {
+        #[cfg(test)]
+        {
+            let _ = paths;
+            std::sync::Arc::new(versekit_gamedata::values_store::Offline)
+        }
+        #[cfg(not(test))]
+        std::sync::Arc::new(versekit_gamedata::values_store::Runtime::for_host(&paths.host))
     }
 
     /// What the choice of the start page offers: (page key, words), the overview first, then every page of the menu
@@ -4095,6 +4259,8 @@ finance: finance_page::FinanceState::sample(),
     }
 
     fn load_settings(&mut self, paths: &Paths) {
+        // Many questions in a row, maybe right after a write: one look at the file for all of them.
+        let paths = &paths.snapshot();
         self.module_hidden = versekit_core::modules::hidden_pages(paths);
         let data = paths.settings();
         if data.iter().any(|(key, _)| key == theme::SETTING) {
@@ -4136,6 +4302,7 @@ finance: finance_page::FinanceState::sample(),
         self.streamer = versekit_core::streamer::load(paths);
         self.apply_streamer(paths);
         self.usage_on = versekit_core::usage::enabled(paths);
+        self.usage_asked = paths.setting_bool(versekit_core::usage::ASKED_SETTING, false);
         self.star_on = paths.setting_bool(versekit_core::star_hint::SETTING, true);
         self.main_at_start = paths
             .setting_bool(versekit_core::overlay::keys::MAIN_AT_START, versekit_core::overlay::MAIN_AT_START_DEFAULT);
@@ -4159,6 +4326,7 @@ finance: finance_page::FinanceState::sample(),
         self.overlay_dashboard = paths.setting_bool(versekit_core::overlay_tabs::keys::DASHBOARD, false);
         self.overlay_compass = paths.setting_bool(versekit_core::overlay_tabs::keys::COMPASS, false);
         self.overlay_earned_today = paths.setting_bool(versekit_core::overlay::keys::SHOW_EARNED_TODAY, true);
+        self.overlay_bounty_line = paths.setting_bool(versekit_core::overlay::keys::SHOW_BOUNTY, true);
         self.overlay_tile_names = paths.setting_bool(versekit_core::overlay_tabs::keys::TILE_NAMES, false);
         self.overlay_dash_rows = paths.setting_bool(versekit_core::overlay_tabs::keys::DASH_ROWS, versekit_core::overlay_tabs::DASH_ROWS_FROM_THE_START);
         self.overlay_contracts_max = versekit_core::overlay::Settings::read(paths).contracts_max;
@@ -4188,7 +4356,7 @@ finance: finance_page::FinanceState::sample(),
             use versekit_core::overlay::{self, DEFAULT_SCAN_HOTKEY, HotkeyChoice, keys};
             // As the overlay registers them: one left at its default whose key an earlier one holds shows the spare
             // it takes instead.
-            let [_, scan, search, picture, main, blueprint, stock, unit_stock, anti_afk, scanner_hk, clear_hk, learn_hk] =
+            let [_, scan, search, picture, main, blueprint, stock, unit_stock, anti_afk, scanner_hk, clear_hk, learn_hk, sticky_hk] =
                 HotkeyChoice::read_all(paths).map(|c| c.combination().map(|h| h.text()));
             let stored = scan
                 .or_else(|| paths.setting(keys::HOTKEY_SCAN))
@@ -4264,6 +4432,12 @@ finance: finance_page::FinanceState::sample(),
                 (self.learn_hk_modifiers, self.learn_hk_key) = (modifiers, key);
             }
             self.learn_hk_on = overlay::learn_hotkey_on(paths) && stored.is_some();
+            // Nor have the memos over the game: the same.
+            let stored = sticky_hk.or_else(|| paths.setting(keys::HOTKEY_STICKY)).as_deref().and_then(parse_hotkey);
+            if let Some((modifiers, key)) = stored {
+                (self.sticky_hk_modifiers, self.sticky_hk_key) = (modifiers, key);
+            }
+            self.sticky_hk_on = overlay::sticky_hotkey_on(paths) && stored.is_some();
         }
         if let Some(place) = paths.setting("overlay_ecke").as_deref().and_then(corner_of) {
             self.overlay_place = place;
@@ -4354,6 +4528,7 @@ finance: finance_page::FinanceState::sample(),
             ("mangohud", Value::Bool(self.mangohud)),
             (versekit_core::streamer::SETTING, Value::Bool(self.streamer)),
             (versekit_core::usage::SETTING, Value::Bool(self.usage_on)),
+            (versekit_core::usage::ASKED_SETTING, Value::Bool(self.usage_asked)),
             (versekit_core::star_hint::SETTING, Value::Bool(self.star_on)),
             (versekit_core::overlay::keys::MAIN_AT_START, Value::Bool(self.main_at_start)),
             ("durchklickbar", Value::Bool(self.overlay_clickable)),
@@ -4421,6 +4596,7 @@ finance: finance_page::FinanceState::sample(),
         values.push((versekit_core::overlay_tabs::keys::DASHBOARD, Value::Bool(self.overlay_dashboard)));
         values.push((versekit_core::overlay_tabs::keys::COMPASS, Value::Bool(self.overlay_compass)));
         values.push((versekit_core::overlay::keys::SHOW_EARNED_TODAY, Value::Bool(self.overlay_earned_today)));
+        values.push((versekit_core::overlay::keys::SHOW_BOUNTY, Value::Bool(self.overlay_bounty_line)));
         values.push((versekit_core::overlay_tabs::keys::TILE_NAMES, Value::Bool(self.overlay_tile_names)));
         values.push((versekit_core::overlay_tabs::keys::DASH_ROWS, Value::Bool(self.overlay_dash_rows)));
         values.push((versekit_core::overlay::keys::FPS_LINE, Value::Bool(self.overlay_fps)));
@@ -4480,6 +4656,10 @@ finance: finance_page::FinanceState::sample(),
             values.push((versekit_core::overlay::keys::HOTKEY_LEARN, Value::str(hotkey)));
         }
         values.push((versekit_core::overlay::keys::HOTKEY_LEARN_ON, Value::Bool(self.learn_hk_on)));
+        if let Some(hotkey) = hotkey_text(self.sticky_hk_modifiers, self.sticky_hk_key) {
+            values.push((versekit_core::overlay::keys::HOTKEY_STICKY, Value::str(hotkey)));
+        }
+        values.push((versekit_core::overlay::keys::HOTKEY_STICKY_ON, Value::Bool(self.sticky_hk_on)));
         if let Some(window) = &self.window {
             values.extend(window.values());
         }
@@ -4561,6 +4741,9 @@ finance: finance_page::FinanceState::sample(),
     /// Writes every setting that changed since the last frame. The first
     /// frame only takes note: a size the screen capped is no change.
     fn save_changes(&mut self) {
+        // The switch turned on by hand is an agreement, as the answer of the question is: nothing is reported
+        // without it (`usage::enabled`).
+        self.usage_asked |= self.usage_on;
         let Some(store) = &self.store else { return };
         let now = self.setting_values();
         let Some(saved) = &store.saved else {
@@ -4953,6 +5136,14 @@ finance: finance_page::FinanceState::sample(),
                 right.add(image);
             }
         }
+        if self.real() {
+            right.add_space(8.0);
+            let switching = self.channel_switching().map(str::to_string);
+            let wish = self.channel_switch.segments(&mut right, scheme, switching.as_deref());
+            if let Some(channel_switch::Wish::Switch(channel)) = wish {
+                self.switch_channel(&channel);
+            }
+        }
         let left_rect = egui::Rect::from_min_max(inner.min, egui::pos2(right.min_rect().left() - 12.0, inner.max.y));
         let mut left = ui.new_child(
             egui::UiBuilder::new().max_rect(left_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
@@ -5000,15 +5191,16 @@ finance: finance_page::FinanceState::sample(),
                 self.usage_route = Some("sprung");
             }
         }
-        // The game of a test channel is followed: its sessions write into data of their own, and the head bar says
-        // so as long as it lasts; a click leads to the channels, where those data can be discarded.
+        // The game of a test channel is followed: its sessions write into data of their own and nothing is synced,
+        // and the head bar says so as long as it lasts; a click leads to the channels, where those data can be
+        // discarded.
         let test_channel = if self.real() { self.store.as_ref().and_then(|store| store.paths.test_channel()) } else { None };
         if let Some(channel) = test_channel
             && left.available_width() > 120.0
         {
             left.add_space(8.0);
-            let word = tf("kopf_kanaldaten", &[("0", Arg::from(channel))]);
-            let hint = tf("kopf_kanaldaten_h", &[("0", Arg::from(channel))]);
+            let word = tf("kopf_abgleich_aus", &[("0", Arg::from(channel))]);
+            let hint = tf("kopf_abgleich_aus_h", &[("0", Arg::from(channel))]);
             if widgets::bar_action(&mut left, scheme, "flask-conical", &word, &hint, widgets::Alarm::News).clicked() {
                 self.page = "hf_ordner".to_string();
                 self.usage_route = Some("sprung");
@@ -5065,6 +5257,24 @@ finance: finance_page::FinanceState::sample(),
             .and_then(|archive| versekit_core::archive_lock::test_channel_of(std::path::Path::new(&archive)));
         ctx.data_mut(|d| d.insert_temp(id, (now, answer)));
         answer
+    }
+
+    /// After a patch: bindings lost or factory keys changed, said once. Waits while another window of the start is
+    /// open; "Look" leads to the page of the controls.
+    fn show_reminder(&mut self, ctx: &egui::Context, scheme: &Scheme) {
+        let Some(store) = &self.store else { return };
+        self.reminder.poll(&store.paths);
+        if self.reminder.waiting() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
+        if self.setup_open() || self.backup_open() || self.channel_question.is_open() {
+            return;
+        }
+        if self.reminder.show(ctx, scheme, &store.paths) == Some(joysticks_remind::Answer::Look) {
+            self.page = "hf_joysticks".to_string();
+            self.joysticks.tab = joysticks_page::Tab::Bindings;
+            self.usage_route = Some("sprung");
+        }
     }
 
     /// Whether real data are open (not the sample page).
@@ -5308,6 +5518,8 @@ finance: finance_page::FinanceState::sample(),
             self.pin_fault = Some(said.clone());
             self.pin_notice = Some((now, said));
         }
+        // A switch of the channel comes first: the window waits for its pages, and the player for the window.
+        let switching = self.channel_switch_activity();
         // A version being fetched shows its real progress, before anything else that loads.
         let fetching = if self.real() { self.updates.activity() } else { None };
         // The catalogue being built (here or by the overlay) comes next: it is what the player waits for.
@@ -5315,6 +5527,9 @@ finance: finance_page::FinanceState::sample(),
         self.catalog_watch.poll(ui.ctx(), paths);
         let cataloguing = self.catalog_watch.seen().map(crate::catalog_progress::foot);
         let activity = match (&fetching, &cataloguing, &activity) {
+            _ if switching.is_some() => {
+                switching.as_deref().map(|text| widgets::Activity { text, done: None, icon: "arrow-left-right" })
+            }
             (Some((text, done)), _, _) => Some(widgets::Activity { text, done: *done, icon: "download" }),
             (None, Some((text, done)), _) => Some(widgets::Activity { text, done: *done, icon: "database" }),
             (None, None, Some((text, done))) => {
@@ -5409,6 +5624,7 @@ finance: finance_page::FinanceState::sample(),
         widgets::list_frame(ui, scheme, |ui| {
             ui.set_min_width(ui.available_width());
             self.head_bar(ui, scheme);
+            self.channel_strip(ui, scheme);
             let side = 220.0_f32.min(ui.available_width() * 0.45);
             let top = ui.cursor().min;
             let mut nav =
@@ -5953,6 +6169,7 @@ finance: finance_page::FinanceState::sample(),
             let mut jump_route = "sprung";
             // The widgets of the page frame the element the menu filter found.
             highlight::publish(page.ctx(), self.highlight.as_ref());
+            self.publish_links(page.ctx());
             let shown = widgets::scroll_area(&mut page, scheme, area, |page| {
                 // Like `layout::page`: a little room so rounding cannot push a full-width row out.
                 page.set_max_width(page.available_width() - layout::SAFETY);
@@ -7079,6 +7296,10 @@ finance: finance_page::FinanceState::sample(),
             for key in self.stock.take_counted() {
                 self.count_action(key);
             }
+            // A name clicked on the page just drawn.
+            if let Some((kind, name)) = links::take(ui.ctx()) {
+                jump = Some(self.open_entry(ui.ctx(), kind, &name));
+            }
             if let Some((target, group)) = jump {
                 // A jump out of a page with a row in the menu offers the way back; the overview, the pages
                 // outside the menu and a pinned card offer none.
@@ -7541,7 +7762,7 @@ type Row = (&'static str, &'static str, &'static [&'static str]);
 /// The setting groups of a page: (group title, rows).
 type Groups = &'static [(&'static str, &'static [Row])];
 
-/// The twelve shortcuts, one line each: switch, name, modifier keys, key. They stand on the page Tastenkürzel and are
+/// The thirteen shortcuts, one line each: switch, name, modifier keys, key. They stand on the page Tastenkürzel and are
 /// group 3 of [`OVERLAY_ALL`].
 const SHORTCUT_ROWS: (&str, &[Row]) = (
     "s_ov_gruppe_kuerzel",
@@ -7558,6 +7779,7 @@ const SHORTCUT_ROWS: (&str, &[Row]) = (
         ("s_hk_scanner", "s_hk_scanner_h", &["s_ei_taste_strg", "Alt", "s_ei_taste_umschalt"]),
         ("s_hk_leeren", "s_hk_leeren_h", &["s_ei_taste_strg", "Alt", "s_ei_taste_umschalt"]),
         ("s_hk_anlernen", "s_hk_anlernen_h", &["s_ei_taste_strg", "Alt", "s_ei_taste_umschalt"]),
+        ("s_hk_haftzettel", "s_hk_haftzettel_h", &["s_ei_taste_strg", "Alt", "s_ei_taste_umschalt"]),
     ],
 );
 
@@ -7637,6 +7859,7 @@ const OVERLAY_ALL: Groups = &[
             ("s_ov_zeige_kontostand", "s_ov_zeige_kontostand_h", &[]),
             ("s_ov_zeige_hunger_durst", "s_ov_zeige_hunger_durst_h", &[]),
             ("s_ov_zeige_gesundheit", "s_ov_zeige_gesundheit_h", &[]),
+            ("s_ov_zeige_kanalfrage", "s_ov_zeige_kanalfrage_h", &[]),
             // After the switches: the most contracts for the count in the head of the bar.
             ("s_ov_auftraege_max", "s_ov_auftraege_max_h", &[]),
             // Then the tabs of the overlay and the dashboard of the game telemetry.
@@ -7653,8 +7876,10 @@ const OVERLAY_ALL: Groups = &[
             ("s_ov_helm", "s_ov_helm_h", &[]),
             ("s_ov_helm_nach", "s_ov_helm_nach_h", &[]),
             ("s_ov_helm_ton", "s_ov_helm_ton_h", &["s_ton_anhoeren"]),
-            // The line "earned today" under the balance: last, so that no row before it moves.
+            // The line "earned today" under the balance, after every row that stood before it.
             ("s_ov_zeige_heute_verdient", "s_ov_zeige_heute_verdient_h", &[]),
+            // The count of the kills under a standing bounty contract: last, so that no row before it moves.
+            ("s_ov_zeige_abschuesse", "s_ov_zeige_abschuesse_h", &[]),
         ],
     ),
     // The info bar: a small window of its own over the game, with what it shows (the frame rates too).
@@ -8231,6 +8456,7 @@ const OVERLAY_PAGE: Groups = &[
             ("s_ov_zeige_ort", "s_ov_zeige_ort_h", &[]),
             ("s_ov_zeige_auftraege", "s_ov_zeige_auftraege_h", &[]),
             ("s_ov_auftraege_max", "s_ov_auftraege_max_h", &[]),
+            ("s_ov_zeige_abschuesse", "s_ov_zeige_abschuesse_h", &[]),
             ("s_ov_zeige_wartezeiten", "s_ov_zeige_wartezeiten_h", &[]),
             ("s_ov_zeige_raffinerie", "s_ov_zeige_raffinerie_h", &[]),
             ("s_ov_zeige_werkbank", "s_ov_zeige_werkbank_h", &[]),
@@ -8238,6 +8464,7 @@ const OVERLAY_PAGE: Groups = &[
             ("s_ov_zeige_schutzzone", "s_ov_zeige_schutzzone_h", &[]),
             ("s_ov_zeige_kartellbank", "s_ov_zeige_kartellbank_h", &[]),
             ("s_ov_reiter", "s_ov_reiter_h", &[]),
+            ("s_ov_zeige_kanalfrage", "s_ov_zeige_kanalfrage_h", &[]),
         ],
     ),
     // The displays of the telemetry: a card of their own, named for where the values come from.
@@ -11510,6 +11737,7 @@ mod tests {
             "hf_st_uebersicht",
             "spiel",
             "standort",
+            "besucht",
             "bauplaene",
             "rechner",
             "dienste",

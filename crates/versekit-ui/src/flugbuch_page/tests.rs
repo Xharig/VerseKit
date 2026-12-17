@@ -763,3 +763,17 @@ fn the_jumps_of_a_session_are_the_own_ones_only() {
     assert_eq!(jump_rows, 1, "one line of a jump");
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A view that is empty or turned (its bottom above its top, as while the list is out of sight) gives an empty
+/// range: the start never lies after the end, so the slice of the entries cannot fail.
+#[test]
+fn a_turned_view_of_the_list_shows_no_entry_and_does_not_fail() {
+    let tops: Vec<f32> = (0..=40).map(|i| i as f32 * 20.0).collect();
+    assert_eq!(super::visible_range(&tops, 40, 100.0, 200.0), (5, 11), "the entries in view and one beyond");
+    let (first, last) = super::visible_range(&tops, 40, 580.0, 520.0);
+    assert!(first <= last, "turned view: {first}..{last}");
+    assert_eq!(first, last, "a turned view shows nothing");
+    let (first, last) = super::visible_range(&tops, 40, 5_000.0, 6_000.0);
+    assert!(first <= last && last <= 40, "below the list: {first}..{last}");
+    assert_eq!(super::visible_range(&tops[..3], 40, 0.0, 100.0), (0, 2), "fewer tops than entries");
+}

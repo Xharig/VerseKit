@@ -40,6 +40,41 @@ fn unknown(value: u64) -> Option<Seen> {
     Some(Seen { value, known: false })
 }
 
+/// The frame-rate reading shares the screen with the signature scan; with the scan off, the log used to say
+/// "Signature scan paused" for it. Each use writes its pause under its own name, a single picture writes nothing.
+#[test]
+fn a_pause_is_told_under_the_name_of_what_reads_the_screen() {
+    let told = |reader: ScreenUse| {
+        // What is remembered of the game in front is kept per thread, as for each watch.
+        std::thread::spawn(move || {
+            let screen = Screen(reader);
+            let game: Area = (0, 0, 1920, 1080);
+            let t0 = Instant::now();
+            let look = |s: u64, front: Option<Area>| {
+                screen.look(t0 + Duration::from_secs(s), front, false, || None, || "other.exe (class x)".to_string())
+            };
+            crate::errors::captured(|| {
+                look(0, Some(game));
+                look(1, None);
+                look(10, None);
+            })
+            .1
+        })
+        .join()
+        .expect("the thread of the watch")
+    };
+    let frame_rate = told(ScreenUse::FrameRate);
+    assert_eq!(frame_rate.len(), 1, "{frame_rate:?}");
+    assert_eq!(frame_rate[0].label, "fps_scan.pause");
+    assert!(frame_rate[0].text.starts_with("Frame-rate reading paused: "), "{frame_rate:?}");
+    assert!(!frame_rate[0].text.to_lowercase().contains("signature"), "{frame_rate:?}");
+    let scan = told(ScreenUse::SignatureScan);
+    assert_eq!(scan.len(), 1, "{scan:?}");
+    assert_eq!(scan[0].label, "signature_watch.pause");
+    assert!(scan[0].text.starts_with("Signature scan paused: "), "{scan:?}");
+    assert_eq!(told(ScreenUse::OnePicture), Vec::new());
+}
+
 #[test]
 fn a_number_is_shown_at_the_second_equal_reading_of_the_last_three() {
     let mut v = voter();

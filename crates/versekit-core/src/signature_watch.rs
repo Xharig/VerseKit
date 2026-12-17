@@ -36,7 +36,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::mining_data::MiningData;
-use crate::screen_grab::{Area, GrabError};
+use crate::screen_grab::{Area, GrabError, ScreenUse};
 use crate::signature_scan::{self as scan, ByVariant, Found, Gray, Images, OwnFiles, Templates, Variant};
 use crate::signature_window::{self, Hint};
 
@@ -516,14 +516,37 @@ pub trait Source: Send {
     fn grab(&mut self, area: Area) -> Result<Vec<u8>, GrabError>;
 }
 
-/// The real screen.
-pub struct Screen;
+/// The real screen, read for the given use.
+pub struct Screen(pub ScreenUse);
 
 thread_local! {
     /// What the watch of this thread remembers of the game being in front ([`FrontKeeper`]). Per thread: the scan and
     /// the frame-rate reading each run in a thread of their own with their own `Screen`.
     static FRONT: std::cell::RefCell<crate::screen_grab::FrontKeeper> =
         std::cell::RefCell::new(crate::screen_grab::FrontKeeper::default());
+}
+
+impl Screen {
+    /// One look at the front ([`FrontKeeper::area`]); a pause that lasts is told in the log under the name of the use.
+    ///
+    /// [`FrontKeeper::area`]: crate::screen_grab::FrontKeeper::area
+    fn look(
+        &self,
+        now: Instant,
+        front: Option<Area>,
+        passing: bool,
+        anywhere: impl FnOnce() -> Option<Area>,
+        what: impl FnOnce() -> String,
+    ) -> Option<Area> {
+        FRONT.with(|keeper| {
+            let mut keeper = keeper.borrow_mut();
+            let area = keeper.area(now, front, passing, anywhere);
+            if let Some((place, line)) = keeper.pause_note(now, area, self.0, what) {
+                crate::errors::note(place, &line);
+            }
+            area
+        })
+    }
 }
 
 impl Source for Screen {
@@ -533,7 +556,6 @@ impl Source for Screen {
     /// in front. A pause that lasts says in the log what stood in front.
     fn game(&mut self) -> Option<Area> {
         use crate::screen_grab::{find_game_rect, foreground_window, game_rect, is_passing};
-        let now = Instant::now();
         let front = game_rect();
         let (passing, window) = if front.is_some() {
             (false, None)
@@ -541,18 +563,11 @@ impl Source for Screen {
             let window = foreground_window();
             (is_passing(window.as_ref()), window)
         };
-        FRONT.with(|keeper| {
-            let mut keeper = keeper.borrow_mut();
-            let area = keeper.area(now, front, passing, find_game_rect);
-            let what = || match &window {
-                Some(front) => format!("{} (class {})", front.program, front.class),
-                None => "no window".to_string(),
-            };
-            if let Some(line) = keeper.pause_note(now, area, what) {
-                crate::errors::note("signature_watch.pause", &line);
-            }
-            area
-        })
+        let what = || match &window {
+            Some(front) => format!("{} (class {})", front.program, front.class),
+            None => "no window".to_string(),
+        };
+        self.look(Instant::now(), front, passing, find_game_rect, what)
     }
     fn grab(&mut self, area: Area) -> Result<Vec<u8>, GrabError> {
         crate::screen_grab::grab_raw(area)

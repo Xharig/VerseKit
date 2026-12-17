@@ -78,7 +78,7 @@ pub(crate) fn agent(user_agent: &str) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .unversioned_rustls_crypto_provider(Arc::new(crate::net::tls_provider()))
         .build();
     ureq::Agent::config_builder()
         .http_status_as_error(false)

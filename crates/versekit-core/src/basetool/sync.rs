@@ -396,6 +396,10 @@ impl Engine {
         if self.conn.test_locked() {
             return Err(ApiError::new(crate::testmode::BASETOOL_LOCKED, 0));
         }
+        // A test channel is followed: no pass, so nothing of its data is planned or sent.
+        if self.conn.paused() {
+            return Err(ApiError::new(crate::basetool::connection::TEST_CHANNEL_PAUSED, 0));
+        }
         self.set_status(|s| {
             s.phase = Phase::Running;
             s.code.clear();
@@ -549,7 +553,8 @@ impl Engine {
         while !self.stop.load(Ordering::SeqCst) {
             // Settings and secret store are read outside the lock: a slow
             // keyring must not block the buttons.
-            let enabled = scopes::enabled(self.paths.as_ref());
+            // While a test channel is followed the worker rests like with every area off.
+            let enabled = scopes::enabled(self.paths.as_ref()) && !self.conn.paused();
             if enabled {
                 self.look_at_collection();
             }

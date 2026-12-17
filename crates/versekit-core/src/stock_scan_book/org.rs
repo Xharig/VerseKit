@@ -243,6 +243,7 @@ impl OrgLink {
         let conn = Arc::new(
             Connection::new(config, transport, secrets, keys, version, system_clock())
                 .with_test_lock(crate::testmode::basetool_locked(paths))
+                .with_channel_gate(paths.sync_gate())
                 .with_kept_key(crate::testmode::basetool_keeps_key(paths))
                 .with_write_budget(budget)
                 .with_journal(crate::basetool::guard::Journal::from_env(paths)),

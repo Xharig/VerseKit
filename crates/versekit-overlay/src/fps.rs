@@ -19,7 +19,13 @@
 //! switched it on in the settings, and only in a run that may grab the screen.
 
 use versekit_core::fps_scan::{self, Reader, Reading, System, Watch};
+use versekit_core::screen_grab::ScreenUse;
 use versekit_core::signature_watch::{Screen, Source};
+
+/// The screen as the watch of the frame rates reads it.
+fn screen() -> Screen {
+    Screen(ScreenUse::FrameRate)
+}
 
 pub struct FpsLine {
     /// A run that may grab the screen: real data, no self-check, a system that can.
@@ -34,7 +40,7 @@ impl FpsLine {
 
     /// Starts or ends the watch as the switch says.
     pub fn apply(&mut self, on: bool, ctx: &egui::Context) {
-        self.apply_from(on, ctx, || (Box::new(Screen), Box::new(System)));
+        self.apply_from(on, ctx, || (Box::new(screen()), Box::new(System)));
     }
 
     /// As [`FpsLine::apply`], with the pictures and the recognition from `parts` (the checks make them up).
@@ -72,6 +78,12 @@ impl FpsLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pause of this watch is told as one of the frame-rate reading, not of the signature scan.
+    #[test]
+    fn the_watch_reads_the_screen_as_the_frame_rate_reading() {
+        assert_eq!(screen().0, ScreenUse::FrameRate);
+    }
 
     /// A screen that must never be asked: the switch is off or the run may not grab.
     struct Never;

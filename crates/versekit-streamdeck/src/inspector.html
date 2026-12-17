@@ -63,6 +63,7 @@
   <div id="taste_zeigen_feld" hidden>
     <label class="check"><input id="taste_zeigen" type="checkbox" aria-describedby="taste_zeigen_hinweis"> <span id="taste_zeigen_titel"></span></label>
     <div id="taste_zeigen_hinweis" class="hint"></div>
+    <button id="taste_zeigen_alle" type="button" hidden></button>
   </div>
   <div id="anzeige_feld" hidden>
     <label for="anzeige" id="anzeige_titel"></label>
@@ -305,6 +306,13 @@ function fillColours() {
   $("farben_hinweis").textContent = text("sd_pi_farben_h");
 }
 
+// The box shows what the key does: its own choice, else the choice of VerseKit for all keys.
+function showKeyChoice() {
+  const own = typeof settings.taste_anzeigen === "boolean";
+  $("taste_zeigen").checked = own ? settings.taste_anzeigen : data.taste_alle === true;
+  $("taste_zeigen_alle").hidden = !own;
+}
+
 function show() {
   fillColours();
   $("getrennt").hidden = data.verbunden;
@@ -326,7 +334,9 @@ function show() {
   $("taste_zeigen_feld").hidden = !game || data.regler;
   $("taste_zeigen_titel").textContent = text("sd_pi_taste_zeigen");
   $("taste_zeigen_hinweis").textContent = text("sd_pi_taste_zeigen_h");
-  $("taste_zeigen").checked = settings.taste_anzeigen === true;
+  $("taste_zeigen_alle").textContent = text("sd_pi_farbe_wie_alle");
+  $("taste_zeigen_alle").setAttribute("aria-label", text("sd_pi_taste_zeigen") + ": " + text("sd_pi_farbe_wie_alle"));
+  showKeyChoice();
   $("nur_sendbar_titel").textContent = text("sd_pi_nur_sendbar");
   $("nur_sendbar_hinweis").textContent = text("sd_pi_nur_sendbar_h");
   $("anzeige_feld").hidden = !(data.aktion === "spielaktion" && data.regler);
@@ -357,7 +367,8 @@ $("anzeige").addEventListener("change", () => {
   save();
 });
 $("umschalter").addEventListener("change", () => { settings.umschalter = $("umschalter").checked; save(); });
-$("taste_zeigen").addEventListener("change", () => { settings.taste_anzeigen = $("taste_zeigen").checked; save(); });
+$("taste_zeigen").addEventListener("change", () => { settings.taste_anzeigen = $("taste_zeigen").checked; save(); showKeyChoice(); });
+$("taste_zeigen_alle").addEventListener("click", () => { delete settings.taste_anzeigen; save(); showKeyChoice(); });
 $("zurueck").addEventListener("change", () => {
   // Empty keeps the page; a number outside 1 to 99 is set to the nearest one the field shows.
   const n = parseInt($("zurueck").value, 10);

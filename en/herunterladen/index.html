@@ -29,7 +29,7 @@
 <link rel="preload" href="../../assets/schrift/xharig-sans-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../../assets/schrift/xharig-sans-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../../assets/basis.css?v=2">
-<link rel="stylesheet" href="../../assets/seite.css?v=14">
+<link rel="stylesheet" href="../../assets/seite.css?v=15">
 </head>
 <body>
 
@@ -42,7 +42,13 @@
       <a class="weg" href="../#merkmale" data-de="Funktionen" data-en="Features">Features</a>
       <a class="weg" href="../rundgang/" data-de="Rundgang" data-en="Tour">Tour</a>
       <a class="kopf-laden" href="./" aria-current="page" data-de="Herunterladen" data-en="Download">Download</a>
-      <a class="weg" href="../streamdeck/" data-de="Stream Deck" data-en="Stream Deck">Stream Deck</a>
+      <details class="geraete">
+        <summary data-de="Geräte" data-en="Devices">Devices</summary>
+        <div class="menue-liste">
+          <a href="../streamdeck/">Stream Deck</a>
+          <a href="../touchportal/">Touch Portal</a>
+        </div>
+      </details>
       <a class="weg weg-breit" href="../deine-daten/" data-de="Deine Daten" data-en="Your data">Your data</a>
       <a class="weg" href="../fragen/" data-de="FAQ" data-en="FAQ">FAQ</a>
       <a class="weg" href="../aenderungen/" data-de="Änderungen" data-en="Changelog">Changelog</a>
@@ -55,6 +61,7 @@
           <a href="#sicher" data-de="Ist das sicher?" data-en="Is it safe?">Is it safe?</a>
           <a href="../deine-daten/" data-de="Deine Daten" data-en="Your data">Your data</a>
           <a href="../streamdeck/" data-de="Stream Deck" data-en="Stream Deck">Stream Deck</a>
+          <a href="../touchportal/" data-de="Touch Portal" data-en="Touch Portal">Touch Portal</a>
           <a href="../fragen/" data-de="Häufige Fragen" data-en="FAQ">FAQ</a>
           <a href="../aenderungen/" data-de="Änderungen" data-en="Changelog">Changelog</a>
           <a href="https://xharig.com/">xharig.com</a>
@@ -201,8 +208,8 @@
       </li>
       <li>
         <h3 data-de="Bleibt bei dir" data-en="Stays with you">Stays with you</h3>
-        <p data-de="Kein Konto, keine Cloud, keine persönlichen Daten. VerseKit holt nur Nachschlagedaten von Adressen, die dafür freigegeben sind, und zählt einmal am Tag mit: ohne Kennung und abschaltbar. Eine Beziehungsliste deiner Org lädt es nur auf deinen Klick, von der Adresse, die du einträgst."
-           data-en="No account, no cloud, no personal data. VerseKit only fetches reference data from sources that are meant for it, and counts itself once a day: without any ID, and you can switch that off. Your org's relations list is only loaded when you click, from the address you enter.">No account, no cloud, no personal data. VerseKit only fetches reference data from sources that are meant for it, and counts itself once a day: without any ID, and you can switch that off. Your org's relations list is only loaded when you click, from the address you enter.</p>
+        <p data-de="Kein Konto, keine Cloud, keine persönlichen Daten. VerseKit holt nur Nachschlagedaten von Adressen, die dafür freigegeben sind, und zählt nur mit deiner Zustimmung einmal am Tag mit: ohne Kennung, einmal gefragt, jederzeit änderbar. Eine Beziehungsliste deiner Org lädt es nur auf deinen Klick, von der Adresse, die du einträgst."
+           data-en="No account, no cloud, no personal data. VerseKit only fetches reference data from sources that are meant for it, and counts itself once a day, only if you agree: without any ID, asked once, changeable at any time. Your org's relations list is only loaded when you click, from the address you enter.">No account, no cloud, no personal data. VerseKit only fetches reference data from sources that are meant for it, and counts itself once a day, only if you agree: without any ID, asked once, changeable at any time. Your org's relations list is only loaded when you click, from the address you enter.</p>
       </li>
     </ul>
     <p class="knopfreihe"><a class="knopf" href="../deine-daten/" data-de="Was mit deinen Daten passiert, Punkt für Punkt" data-en="What happens to your data, point by point">What happens to your data, point by point</a></p>
@@ -227,6 +234,7 @@
         <a href="#sicher" data-de="Ist das sicher?" data-en="Is it safe?">Is it safe?</a>
         <a href="../deine-daten/" data-de="Deine Daten" data-en="Your data">Your data</a>
         <a href="../streamdeck/" data-de="Stream Deck" data-en="Stream Deck">Stream Deck</a>
+        <a href="../touchportal/" data-de="Touch Portal" data-en="Touch Portal">Touch Portal</a>
         <a href="../fragen/" data-de="Häufige Fragen" data-en="FAQ">FAQ</a>
         <a href="../aenderungen/" data-de="Änderungen" data-en="Changelog">Changelog</a>
         <a href="https://github.com/Xharig/VerseKit">GitHub</a>
@@ -267,7 +275,7 @@
   </div>
 </footer>
 
-<script src="../../assets/seite.js?v=18"></script>
+<script src="../../assets/seite.js?v=19"></script>
 <script src="../../assets/besuch.js?v=1"></script>
 
 </body>

@@ -42,6 +42,11 @@ pub(super) struct TouchPortalState {
 }
 
 impl StreamDeckState {
+    /// For the example state of the website pictures: Touch Portal counts as installed, so the tab offers the setup.
+    pub(super) fn assume_touch_portal(&mut self) {
+        self.touch_portal.installed = Some((Instant::now(), true));
+    }
+
     fn touch_portal_status(&self) -> String {
         if self.copy {
             return t("sd_s_kopie");

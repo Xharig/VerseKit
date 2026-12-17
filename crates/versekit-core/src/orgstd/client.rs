@@ -34,7 +34,7 @@ use crate::orgstd::discovery::{Discovery, Origin};
 use crate::orgstd::store::Connection;
 use crate::orgstd::{
     CLIENT_ID, DEVICE_GRANT, E_ANSWER, E_DENIED, E_EXPIRED, E_FOREIGN, E_NETWORK, E_NO_STANDARD, E_RATE, E_RELOGIN,
-    E_SCOPE, E_SERVER, OrgError,
+    E_SCOPE, E_SERVER, E_TEST_CHANNEL, OrgError,
 };
 
 /// Seconds before its end at which an access token is refreshed ahead of a request.
@@ -105,6 +105,8 @@ pub struct Me {
 pub struct OrgClient {
     transport: Arc<dyn Transport>,
     user_agent: String,
+    /// While it answers `true` no request leaves.
+    gate: Option<crate::paths::SyncGate>,
 }
 
 fn json_of(response: &Response) -> Option<Value> {
@@ -149,7 +151,14 @@ fn tokens_of(body: &Value) -> Result<Tokens, OrgError> {
 impl OrgClient {
     /// `version` goes into the `User-Agent`.
     pub fn new(transport: Arc<dyn Transport>, version: &str) -> OrgClient {
-        OrgClient { transport, user_agent: user_agent(version) }
+        OrgClient { transport, user_agent: user_agent(version), gate: None }
+    }
+
+    /// Sends nothing while `gate` answers `true` (a test channel is followed, `Paths::sync_gate`): every request
+    /// fails with [`E_TEST_CHANNEL`].
+    pub fn with_channel_gate(mut self, gate: crate::paths::SyncGate) -> OrgClient {
+        self.gate = Some(gate);
+        self
     }
 
     fn send(&self, method: &str, url: &str, extra: &[(&str, &str)], body: Option<(&str, Vec<u8>)>) -> Result<Response, OrgError> {
@@ -159,6 +168,9 @@ impl OrgClient {
             headers.push(("Content-Type".into(), kind.to_string()));
             bytes
         });
+        if self.gate.as_ref().is_some_and(|gate| gate()) {
+            return Err(OrgError::new(E_TEST_CHANNEL));
+        }
         let request = Request { method: method.into(), url: url.into(), headers, body };
         self.transport.send(&request).map_err(|_| OrgError::new(E_NETWORK))
     }

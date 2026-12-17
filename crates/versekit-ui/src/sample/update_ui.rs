@@ -709,21 +709,52 @@ fn only_the_newest_version_is_open_and_the_head_opens_and_closes_one() {
     assert!(!shows(&bench.settle(), "an old thing"));
     // And the newest can be closed by hand.
     bench.click("v4.2");
-    assert!(!shows(&bench.settle(), "The lead of one"));
+    assert!(!shows(&bench.settle(), "one bug fixed"), "its points are gone, the first sentence of the lead stays");
+    assert!(shows(&bench.settle(), "The lead of one"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Updates come almost daily: the head of a version names the version only, for the eye and for a screen reader.
 #[test]
-fn the_head_of_a_version_shows_no_date_and_names_only_the_version() {
+fn a_closed_version_shows_its_date_and_the_first_sentence_of_its_lead() {
     let _language = crate::language_lock();
-    let (mut bench, dir) = news_window("news-ohne-datum", vec![entry("v4.2", TEXT_ONE), entry("v4.1", TEXT_TWO)]);
+    let two = "> What two was about. And more of it.\n### Added\n- **Named**: a first sentence. And the rest of it.";
+    let (mut bench, dir) = news_window("news-datum", vec![entry("v4.2", TEXT_ONE), entry("v4.1", two)]);
     let texts = bench.settle();
-    assert!(shows(&texts, "v4.2") && shows(&texts, "v4.1"), "the versions are listed");
-    assert!(!shows(&texts, "2026-10-19") && !shows(&texts, "2026"), "no date in the head: {texts:?}");
-    assert_eq!(bench.named("v4.2").len(), 1, "a screen reader hears the version only");
-    assert_eq!(bench.named("v4.1").len(), 1);
-    assert!(bench.named("v4.2 2026-10-19").is_empty(), "and not the date");
+    assert!(shows(&texts, "19.10.2026"), "the date in the head: {texts:?}");
+    assert!(shows(&texts, "What two was about.") && !shows(&texts, "And more of it"), "{texts:?}");
+    assert_eq!(bench.named("v4.1").len(), 1, "a screen reader hears the version only");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_point_shows_its_name_and_first_sentence_and_the_rest_after_a_click() {
+    let _language = crate::language_lock();
+    let two = "### Added\n- **Named**: a first sentence. And the rest of it.\n- **Short**: one sentence only.";
+    let (mut bench, dir) = news_window("news-punkt", vec![entry("v4.1", two)]);
+    let texts = bench.settle();
+    assert!(shows(&texts, "Named") && shows(&texts, "a first sentence."), "{texts:?}");
+    assert!(!shows(&texts, "And the rest of it"), "folded: {texts:?}");
+    let card = format!("{}: Named", t("s_wn_f_neu"));
+    assert_eq!(bench.named(&card).len(), 1, "a control for a screen reader");
+    bench.click("Named");
+    assert!(shows(&bench.settle(), "And the rest of it"));
+    bench.click("Named");
+    assert!(!shows(&bench.settle(), "And the rest of it"));
+    // The keyboard opens it too: Tab goes to the card and Enter works like a click.
+    let key = |key, pressed| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let reached = (0..300).any(|_| {
+        bench.frame(vec![key(egui::Key::Tab, true), key(egui::Key::Tab, false)]);
+        bench.focused_name().as_deref() == Some(card.as_str())
+    });
+    assert!(reached, "Tab reaches the card");
+    bench.frame(vec![key(egui::Key::Enter, true), key(egui::Key::Enter, false)]);
+    assert!(shows(&bench.settle(), "And the rest of it"), "Enter opens the focused card");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -764,32 +795,45 @@ fn a_filter_opens_every_version_shows_only_its_kind_and_drops_the_versions_witho
 }
 
 #[test]
-fn the_texts_beside_the_marks_start_in_one_line_and_at_most_twenty_five_versions_are_listed() {
+fn at_most_twenty_five_versions_are_listed() {
     let _language = crate::language_lock();
-    let (mut bench, dir) = news_window("news-spalte", vec![entry("v4.2", TEXT_ONE)]);
-    bench.click(&t("s_wn_f_alle"));
-    let texts = bench.settle();
-    let column = |part: &str| texts.iter().find(|(t, _)| t.contains(part)).map(|(_, at)| at.x).unwrap();
-    let (a, b, c) = (column("Bold new thing"), column("one bug fixed"), column("one thing better"));
-    assert!((a - b).abs() < 0.5 && (b - c).abs() < 0.5, "the marks are equally wide: {a} {b} {c}");
-    // And wide enough for the longest word: the text begins well to the right of where that word begins.
-    // The filter button of the same word stands higher up; the mark is the lowest one.
-    let word = t("s_wn_f_bess");
-    let widest = texts
-        .iter()
-        .filter(|(text, _)| *text == word)
-        .max_by(|a, b| a.1.y.total_cmp(&b.1.y))
-        .map(|(_, at)| at.x)
-        .unwrap();
-    assert!(a - widest > 55.0, "the mark holds its word: text at {a}, word at {widest}");
     let many: Vec<_> = (0..40).map(|n| entry(&format!("v3.{}", 100 - n), TEXT_TWO)).collect();
     let (mut long, dir2) = news_window("news-viele", many);
     long.settle();
     assert_eq!(long.page.news.listed(), 25, "exactly the most the page lists, not forty");
     assert_eq!(versekit_core::changelog::MOST_ENTRIES, 25);
-    for dir in [dir, dir2] {
+    let _ = std::fs::remove_dir_all(dir2);
+}
+
+/// The page with made-up changes of every kind, one of them open, in both languages: kept where
+/// `VERSEKIT_PICTURES` names a folder.
+#[test]
+fn the_news_page_in_pictures() {
+    use crate::test_picture::{frame, keep};
+    use versekit_core::language::{Choice, set_thread_language};
+    let _language = crate::language_lock();
+    for (lang, word) in [(Choice::De, "de"), (Choice::En, "en")] {
+        let mut real = versekit_core::changelog::history(
+            if word == "de" { versekit_core::language::Lang::De } else { versekit_core::language::Lang::En },
+            &[],
+        );
+        real.truncate(3);
+        let (mut bench, dir) = news_window(&format!("news-bild-{word}"), real);
+        set_thread_language(lang);
+        for (size, name) in [(egui::vec2(1280.0, 1400.0), "breit"), (egui::vec2(880.0, 900.0), "schmal")] {
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            let scheme = versekit_core::theme::current();
+            let image = frame(&ctx, scheme, size, 1.0, |ui| {
+                bench.page.show(ui);
+            });
+            if let Some(path) = keep(&image, &format!("wasistneu-{word}-{name}.png")) {
+                eprintln!("picture: {}", path.display());
+            }
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
+    set_thread_language(Choice::De);
 }
 
 #[test]
@@ -838,7 +882,11 @@ fn on_real_data_the_page_reads_the_built_in_log_in_the_language_of_the_window() 
     };
     let (de, en) = (first(versekit_core::language::Lang::De), first(versekit_core::language::Lang::En));
     assert_ne!(de, en, "the two logs differ");
-    let start = |texts: &[(String, Pos2)], line: &str| shows(texts, &line.chars().take(25).collect::<String>());
+    // The card draws the name and the sentence as two texts, so only the name (up to the colon) is looked for.
+    let start = |texts: &[(String, Pos2)], line: &str| {
+        let name = line.split(':').next().unwrap_or(line);
+        shows(texts, &name.chars().take(25).collect::<String>())
+    };
     assert!(start(&english, &en) && !start(&english, &de), "the English log is shown in English");
     versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
     let _ = std::fs::remove_dir_all(dir);

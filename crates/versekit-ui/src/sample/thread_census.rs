@@ -17,20 +17,39 @@
 
 //! The threads of this process by name, for the checks of what a page starts in the background.
 
-/// The names of the threads of this process (an empty text for a thread without a name), one entry per thread.
+/// The name of an unnamed thread that starts outside the image of this program (the thread pool of Windows, a driver).
+#[cfg(windows)]
+pub(super) const SYSTEM: &str = "(system)";
+
+/// The names of the threads of this process (an empty text for a thread of the program without a name, [`SYSTEM`]
+/// for an unnamed one that starts outside the image of the program), one entry per thread.
 #[cfg(windows)]
 pub(super) fn names() -> Vec<String> {
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationThread, ThreadQuerySetWin32StartAddress};
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, LocalFree};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
     };
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::ProcessStatus::{GetModuleInformation, MODULEINFO};
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcessId, GetThreadDescription, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
+        GetCurrentProcess, GetCurrentProcessId, GetThreadDescription, OpenThread, THREAD_QUERY_INFORMATION,
+        THREAD_QUERY_LIMITED_INFORMATION,
     };
     let mut found = Vec::new();
-    // SAFETY: plain calls of the system with handles opened and closed here; the entry has its size set.
+    // SAFETY: plain calls of the system with handles opened and closed here; the entry and the module info have
+    // their sizes set, the start address is written into a value of pointer size.
     unsafe {
         let pid = GetCurrentProcessId();
+        let mut image: MODULEINFO = std::mem::zeroed();
+        let image_known = GetModuleInformation(
+            GetCurrentProcess(),
+            GetModuleHandleW(std::ptr::null()),
+            &mut image,
+            std::mem::size_of::<MODULEINFO>() as u32,
+        ) != 0;
+        let image_start = image.lpBaseOfDll as usize;
+        let image_end = image_start + image.SizeOfImage as usize;
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
         if snapshot == INVALID_HANDLE_VALUE {
             return found;
@@ -41,7 +60,8 @@ pub(super) fn names() -> Vec<String> {
         while more {
             if entry.th32OwnerProcessID == pid {
                 let mut name = String::new();
-                let handle = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, entry.th32ThreadID);
+                let handle =
+                    OpenThread(THREAD_QUERY_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION, 0, entry.th32ThreadID);
                 if !handle.is_null() {
                     let mut text: *mut u16 = std::ptr::null_mut();
                     if GetThreadDescription(handle, &mut text) >= 0 && !text.is_null() {
@@ -51,6 +71,19 @@ pub(super) fn names() -> Vec<String> {
                         }
                         name = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
                         LocalFree(text.cast());
+                    }
+                    if name.is_empty() && image_known {
+                        let mut start: usize = 0;
+                        let asked = NtQueryInformationThread(
+                            handle,
+                            ThreadQuerySetWin32StartAddress,
+                            (&mut start as *mut usize).cast(),
+                            std::mem::size_of::<usize>() as u32,
+                            std::ptr::null_mut(),
+                        );
+                        if asked >= 0 && !(image_start..image_end).contains(&start) {
+                            name = SYSTEM.to_string();
+                        }
                     }
                     CloseHandle(handle);
                 }

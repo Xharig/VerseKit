@@ -395,7 +395,7 @@ fn pictures(ui: &mut Ui, scheme: &Scheme, view: &mut OwnView, files: &OwnFiles, 
         ui.horizontal_wrapped(|row| {
             for picture in shown {
                 let size = picture.texture.as_ref().map_or(vec2(PICTURE_MOST.0, 20.0), |texture| {
-                    let size = texture.size_vec2();
+                    let size = texture.resolution_vec2();
                     size * (PICTURE_MOST.0 / size.x).min(PICTURE_MOST.1 / size.y).clamp(0.5, 2.0)
                 });
                 let meaning = tf("scan_eigene_bild_loeschen", &[("0", Arg::from(picture.shown.as_str()))]);

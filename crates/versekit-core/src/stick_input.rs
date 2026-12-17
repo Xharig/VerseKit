@@ -722,7 +722,7 @@ mod system {
     fn value_cap(cap: &HIDP_VALUE_CAPS) -> ValueCap {
         // SAFETY: both parts of the union are plain numbers; `IsRange` says which one the parser filled.
         let (first_usage, first_index, last_index) = unsafe {
-            if cap.IsRange {
+            if cap.IsRange != 0 {
                 (cap.Anonymous.Range.UsageMin, cap.Anonymous.Range.DataIndexMin, cap.Anonymous.Range.DataIndexMax)
             } else {
                 (cap.Anonymous.NotRange.Usage, cap.Anonymous.NotRange.DataIndex, cap.Anonymous.NotRange.DataIndex)
@@ -731,7 +731,7 @@ mod system {
         ValueCap {
             page: cap.UsagePage,
             report: cap.ReportID,
-            range: cap.IsRange,
+            range: cap.IsRange != 0,
             first_usage,
             first_index,
             last_index,
@@ -745,7 +745,7 @@ mod system {
     fn button_cap(cap: &HIDP_BUTTON_CAPS) -> ButtonCap {
         // SAFETY: as in `value_cap`.
         let (first_index, last_index) = unsafe {
-            if cap.IsRange {
+            if cap.IsRange != 0 {
                 (cap.Anonymous.Range.DataIndexMin, cap.Anonymous.Range.DataIndexMax)
             } else {
                 (cap.Anonymous.NotRange.DataIndex, cap.Anonymous.NotRange.DataIndex)

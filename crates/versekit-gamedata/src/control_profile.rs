@@ -244,6 +244,15 @@ pub fn carry_sources(paths: &Paths) -> Vec<versekit_core::joysticks_carry::Sourc
     )
 }
 
+/// What the memory of the bindings says about the channel of `paths` ([`joysticks_memory::look`]).
+///
+/// [`joysticks_memory::look`]: versekit_core::joysticks_memory::look
+pub fn memory_look(paths: &Paths) -> Option<versekit_core::joysticks_memory::Found> {
+    let own = profile(paths);
+    let archive = paths.archive_file()?;
+    versekit_core::joysticks_memory::look(paths, &own, &mark(Path::new(&archive)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

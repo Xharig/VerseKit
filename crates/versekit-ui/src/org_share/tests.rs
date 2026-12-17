@@ -205,6 +205,13 @@ fn stopping_the_sharing_has_its_own_card_and_sends_the_empty_list_only_after_it(
     harness.run_steps(2);
     assert!(harness.query_all_by_label_contains(&t("s_ot_beenden_frage")).next().is_some());
     assert_eq!(puts(&sent).len(), 1, "no second request yet");
+    assert!(harness.ctx.memory(|memory| memory.top_modal_layer().is_some()), "the question is a window");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(8);
+    assert!(harness.query_all_by_label_contains(&t("s_ot_beenden_frage")).next().is_none(), "{}", puts(&sent).len());
+    assert_eq!(puts(&sent).len(), 1, "and nothing is sent");
+    harness.query_all_by_label(&tf("s_ot_beenden_name", &orga)).next().expect("the button to stop").click();
+    harness.run_steps(8);
     harness.get_by_label(&t("s_ot_beenden")).click();
     let start = std::time::Instant::now();
     while puts(&sent).len() < 2 && start.elapsed() < std::time::Duration::from_secs(10) {

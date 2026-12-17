@@ -298,3 +298,22 @@ tm_c_gravlev
 tm_c_nav
 tm_c_scm
 ov_reiter_dashboard
+
+# Telemetry of 5.0: words of the game and of computers (FPS, GPU, Quantum, Render, Server, Name, VRAM, Ping,
+# Shard, CrimeStat) read the same in both languages.
+tm_k_fps
+tm_k_grafikzeit
+tm_k_quantum_status
+tm_k_renderthread
+tm_k_server_bildzeit_max
+tm_k_server_bildzeit_min
+tm_k_server_fps
+tm_k_spielername
+tm_k_vram
+tm_k_vram_grenze
+tm_w_ping
+tm_w_shard
+tm_w_straftat
+
+# The statistics: a mining "Cluster {0}" is called a cluster in English as well, as the game names it.
+s_sq_o_cluster

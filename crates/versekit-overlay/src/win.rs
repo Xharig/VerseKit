@@ -764,16 +764,6 @@ pub fn message_box(title: &str, text: &str) {
     };
 }
 
-/// Asks the player a question in a message box of the system without an owner window: true for Yes. No is the
-/// default button, so a quick Enter answers No.
-pub fn ask_yes_no(title: &str, text: &str) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_YESNO};
-    let (title, text) = (wide(title), wide(text));
-    let style = MB_YESNO | MB_DEFBUTTON2 | MB_ICONEXCLAMATION | MB_SETFOREGROUND;
-    // SAFETY: both texts are NUL-terminated and live for the call; no owner window.
-    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), style) == IDYES }
-}
-
 /// The window as Windows draws it: width, height and the pixels (BGRA as
 /// `u32`), or `None`.
 pub fn photo(hwnd: isize) -> Option<(i32, i32, Vec<u32>)> {

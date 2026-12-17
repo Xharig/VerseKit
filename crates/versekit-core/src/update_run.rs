@@ -459,12 +459,13 @@ fn pause_read(paths: &Paths) -> Option<PauseMark> {
 
 /// Remember a failed download of `version` at `now`. An automatic one counts towards the pause; one by hand only
 /// sets the moment (for the half minute a click waits), so clicking never lengthens the automatic pause. The count
-/// starts again for another version or when the last failure is longer ago than [`PAUSE_MAX`]. Returns the pause
-/// until the automatic update tries again, `None` when it does not wait or the file could not be written.
+/// starts again for another version or a clock set back; the pause stays at [`PAUSE_MAX`] until a download works.
+/// Returns the pause until the automatic update tries again, `None` when it does not wait or the file could not be
+/// written.
 pub fn remember_download_failure(paths: &Paths, version: &str, now: f64, automatic: bool) -> Option<f64> {
     let version = norm(version);
     let before = pause_read(paths)
-        .filter(|mark| mark.version == version && (0.0..=PAUSE_MAX).contains(&(now - mark.at)))
+        .filter(|mark| mark.version == version && now >= mark.at)
         .map_or(0, |mark| mark.failures);
     let failures = if automatic { before.saturating_add(1) } else { before };
     let mark = json!({"version": version, "fehlschlaege": failures, "zeit": now});

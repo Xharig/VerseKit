@@ -158,6 +158,12 @@ const NAMES: &[(&str, Key)] = &[
     ("delete", extended(0x53)),
 ];
 
+/// Every key of the keyboard this module has a scan code for, and every mouse button and wheel step of
+/// [`MOUSE_KEYS`].
+pub fn known_keys() -> impl Iterator<Item = Key> {
+    NAMES.iter().map(|(_, key)| *key).chain(MOUSE_KEYS.iter().map(|(_, scan)| plain(*scan)))
+}
+
 /// The scan code of a key by the name the game gives it (`lalt`, `k`, `np_5`), in any case.
 pub fn key_of(name: &str) -> Option<Key> {
     let name = name.trim().to_ascii_lowercase();

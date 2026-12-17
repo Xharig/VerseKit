@@ -200,6 +200,9 @@ struct Token {
     until: f64,
 }
 
+/// The code of a request refused because a test channel is followed ([`Connection::with_channel_gate`]).
+pub const TEST_CHANNEL_PAUSED: &str = "TEST_CHANNEL_PAUSED";
+
 /// Records of what happened, for the start trace (rights granted).
 pub type Trail = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -220,6 +223,8 @@ pub struct Connection {
     /// The test mode (`testmode::basetool_locked`): no request leaves, the key is neither opened nor
     /// deleted.
     test_lock: bool,
+    /// While it answers `true` (a test channel is followed, `Paths::sync_gate`) no request leaves.
+    gate: Option<crate::paths::SyncGate>,
     /// The key of the player's real installation on a copy of the data (`testmode::basetool_keeps_key`):
     /// never deleted, not by "Disconnect" and not by `INSTALLATION_REVOKED`.
     keep_key: bool,
@@ -253,6 +258,7 @@ impl Connection {
             renewal: Mutex::new(()),
             opening: Mutex::new(()),
             test_lock: false,
+            gate: None,
             keep_key: false,
             write_budget: None,
             journal: None,
@@ -276,6 +282,18 @@ impl Connection {
     /// Whether the connection is locked for the test mode.
     pub fn test_locked(&self) -> bool {
         self.test_lock
+    }
+
+    /// Sends nothing while `gate` answers `true`: every request fails with [`TEST_CHANNEL_PAUSED`] before it
+    /// reaches the transport. A disconnect then forgets the token here and tells the server nothing.
+    pub fn with_channel_gate(mut self, gate: crate::paths::SyncGate) -> Connection {
+        self.gate = Some(gate);
+        self
+    }
+
+    /// Whether the connection sends nothing now ([`Connection::with_channel_gate`]).
+    pub fn paused(&self) -> bool {
+        self.gate.as_ref().is_some_and(|gate| gate())
     }
 
     /// Keeps the key of the installation (`true`): "Disconnect" and `INSTALLATION_REVOKED` forget the token
@@ -320,7 +338,13 @@ impl Connection {
     }
 
     fn refuse_in_test(&self) -> Result<(), ApiError> {
-        if self.test_lock { Err(ApiError::new(crate::testmode::BASETOOL_LOCKED, 0)) } else { Ok(()) }
+        if self.test_lock {
+            return Err(ApiError::new(crate::testmode::BASETOOL_LOCKED, 0));
+        }
+        if self.paused() {
+            return Err(ApiError::new(TEST_CHANNEL_PAUSED, 0));
+        }
+        Ok(())
     }
 
     pub fn config(&self) -> &Config {
@@ -793,6 +817,7 @@ impl Connection {
     /// kept (`with_kept_key`) the token is revoked and deleted, the key stays.
     pub fn disconnect(&self) {
         if !self.test_lock
+            && !self.paused()
             && let Ok(Some(refresh)) = self.secrets.load(REFRESH_SECRET)
             && !refresh.is_empty()
             && let Ok(endpoints) = self.endpoints()

@@ -361,72 +361,175 @@ mod tests {
         queue.submit([encoder.finish()]);
     }
 
-    /// The fault: egui-wgpu draws a frame on a device that is lost, and panics (the device is lost here
-    /// by `destroy`, a reset of the driver loses it by an error of DirectX; egui-wgpu finds the same invalid device).
-    /// Then the device tells the loss, the panic comes back as the loss, and the window starts anew.
+    const REAL_DEVICE_CHECKS: &str = "renderer::lost::tests::real_device::";
+    const REAL_DEVICE_COUNT: usize = 3;
+    /// How long the process of the checks on a real device may run before it is ended.
+    const REAL_DEVICE_LIMIT: Duration = Duration::from_secs(300);
+
+    /// The part of the message of [`bounded_for`] when the graphics driver gave no answer.
+    const DRIVER_SILENT: &str = "no answer of the graphics driver within";
+
+    /// The checks on a real device run alone in a process of their own, apart from the threads of the other tests;
+    /// the process is ended after [`REAL_DEVICE_LIMIT`]. Every one of them has to run and pass. A run that failed only
+    /// because the graphics driver gave no answer ([`only_driver_silent`]) is run once more.
     #[test]
-    fn a_lost_device_ends_the_window_for_a_new_start_instead_of_a_crash() {
-        bounded("lost-device-frame", || {
-            let Some((device, queue)) = device() else {
-                eprintln!("no graphics adapter here: the test has nothing to draw on");
-                return;
-            };
-            let loss: &'static Loss = Box::leak(Box::new(Loss::new()));
-            watch_into(loss, &device, None, || true);
-            let mut renderer = Renderer::new(&device, wgpu::TextureFormat::Rgba8Unorm, RendererOptions::default());
-            // A frame on the working device draws.
-            assert_eq!(loss.guard(|| frame(&mut renderer, &device, &queue)), Ok(()));
-            assert!(!loss.lost());
-
-            device.destroy();
-            settle(&device);
-            assert!(loss.lost(), "the device tells its loss");
-            assert!(loss.restarting());
-
-            let drawn = loss.guard(|| frame(&mut renderer, &device, &queue));
-            let text = drawn.expect_err("the frame on the lost device ends the window");
-            assert!(text.starts_with("Destroyed"), "{text}");
-        });
+    fn the_checks_on_a_real_device_pass_alone_in_a_process() {
+        let (mut status, mut text) = run_real_device_checks();
+        if status != Some(true) && only_driver_silent(status, &text) {
+            eprintln!("the graphics driver gave no answer, the checks on a real device run once more: {text}");
+            (status, text) = run_real_device_checks();
+        }
+        let status =
+            status.unwrap_or_else(|| panic!("the checks on a real device ran over {REAL_DEVICE_LIMIT:?}: {text}"));
+        assert!(status, "the checks on a real device failed: {text}");
+        let passed = format!("{REAL_DEVICE_COUNT} passed");
+        assert!(text.contains(&passed), "every check on a real device runs: {text}");
     }
 
-    /// A real device lost under a window that draws nothing (the overlay waiting hidden): no frame reaches the panic,
-    /// the window is closed by the loss itself and its end starts the program anew.
-    #[test]
-    fn a_lost_device_under_a_window_that_draws_nothing_closes_it_for_a_new_start() {
-        bounded("lost-device-idle", || {
-            let Some((device, _queue)) = device() else {
-                eprintln!("no graphics adapter here: the test has nothing to lose");
-                return;
-            };
-            let loss: &'static Loss = Box::leak(Box::new(Loss::new()));
-            let ctx = eframe::egui::Context::default();
-            watch_into(loss, &device, Some(ctx.clone()), || true);
-            device.destroy();
-            settle(&device);
-            let mut out = ctx.run_ui(Default::default(), |_| {});
-            out.textures_delta.clear();
-            let commands = out.viewport_output.get(&eframe::egui::ViewportId::ROOT).map(|v| v.commands.clone());
-            assert!(
-                commands.is_some_and(|c| c.contains(&eframe::egui::ViewportCommand::Close)),
-                "the window is closed for the new start"
-            );
-            assert!(matches!(after_run(Ok(Ok(())), loss), Err(text) if text.starts_with("Destroyed")));
-        });
+    /// Did a run of the checks on a real device (`success`, `None` when it was ended after [`REAL_DEVICE_LIMIT`])
+    /// fail only because the graphics driver gave no answer: ended for its time, or every failed check failed with
+    /// [`DRIVER_SILENT`]?
+    fn only_driver_silent(success: Option<bool>, text: &str) -> bool {
+        let Some(success) = success else { return true };
+        if success {
+            return false;
+        }
+        let failed = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("test result: FAILED."))
+            .filter_map(|rest| rest.split(';').find_map(|part| part.trim().strip_suffix(" failed")))
+            .filter_map(|n| n.trim().parse::<usize>().ok())
+            .next_back();
+        failed.is_some_and(|failed| failed > 0 && text.matches(DRIVER_SILENT).count() == failed)
     }
 
-    /// The panic of egui-wgpu itself on a lost device, which [`Loss::guard`] stands in for: should a later egui-wgpu
-    /// draw on without it, this fails and the guard can be looked at again.
     #[test]
-    fn egui_wgpu_panics_on_a_lost_device() {
-        bounded("lost-device-panic", || {
-            let Some((device, queue)) = device() else { return };
-            let mut renderer = Renderer::new(&device, wgpu::TextureFormat::Rgba8Unorm, RendererOptions::default());
-            device.destroy();
-            let drawn = catch_unwind(AssertUnwindSafe(|| frame(&mut renderer, &device, &queue)));
-            let payload = drawn.expect_err("egui-wgpu panics");
-            let text = payload.downcast_ref::<String>().cloned().unwrap_or_default();
-            assert!(text.starts_with("Failed to create staging buffer"), "{text}");
+    fn only_a_run_on_a_silent_driver_is_run_once_more() {
+        let silent = format!("lost-device-panic: {DRIVER_SILENT} 120s, the check is given up");
+        let result = |passed: usize, failed: usize| {
+            format!("test result: FAILED. {passed} passed; {failed} failed; 0 ignored; 0 measured; 9 filtered out")
+        };
+        assert!(only_driver_silent(None, ""), "a run ended for its time");
+        assert!(only_driver_silent(Some(false), &format!("{silent}\n{}", result(2, 1))));
+        assert!(!only_driver_silent(Some(true), &silent), "a run that passed");
+        assert!(!only_driver_silent(Some(false), &format!("assertion failed\n{}", result(2, 1))), "a real failure");
+        assert!(
+            !only_driver_silent(Some(false), &format!("{silent}\nassertion failed\n{}", result(1, 2))),
+            "a real failure beside a silent driver"
+        );
+        assert!(!only_driver_silent(Some(false), "error: no such test binary"), "a failure without a result");
+    }
+
+    /// Runs the checks on a real device in a process of their own: whether they passed (`None` when the process was
+    /// ended after [`REAL_DEVICE_LIMIT`]), and what it wrote.
+    fn run_real_device_checks() -> (Option<bool>, String) {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([REAL_DEVICE_CHECKS, "--ignored", "--test-threads=1"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let out = std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = std::io::Read::read_to_string(&mut stdout, &mut text);
+            text
         });
+        let err = std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = std::io::Read::read_to_string(&mut stderr, &mut text);
+            text
+        });
+        let until = Instant::now() + REAL_DEVICE_LIMIT;
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break Some(status.success());
+            }
+            if Instant::now() >= until {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        (status, format!("{}\n{}", out.join().unwrap_or_default(), err.join().unwrap_or_default()))
+    }
+
+    mod real_device {
+        use super::*;
+
+        /// The fault: egui-wgpu draws a frame on a device that is lost, and panics (the device is lost here
+        /// by `destroy`, a reset of the driver loses it by an error of DirectX; egui-wgpu finds the same invalid device).
+        /// Then the device tells the loss, the panic comes back as the loss, and the window starts anew.
+        #[test]
+        #[ignore = "run by the_checks_on_a_real_device_pass_alone_in_a_process, alone in a process"]
+        fn a_lost_device_ends_the_window_for_a_new_start_instead_of_a_crash() {
+            bounded("lost-device-frame", || {
+                let Some((device, queue)) = device() else {
+                    eprintln!("no graphics adapter here: the test has nothing to draw on");
+                    return;
+                };
+                let loss: &'static Loss = Box::leak(Box::new(Loss::new()));
+                watch_into(loss, &device, None, || true);
+                let mut renderer = Renderer::new(&device, wgpu::TextureFormat::Rgba8Unorm, RendererOptions::default());
+                // A frame on the working device draws.
+                assert_eq!(loss.guard(|| frame(&mut renderer, &device, &queue)), Ok(()));
+                assert!(!loss.lost());
+
+                device.destroy();
+                settle(&device);
+                assert!(loss.lost(), "the device tells its loss");
+                assert!(loss.restarting());
+
+                let drawn = loss.guard(|| frame(&mut renderer, &device, &queue));
+                let text = drawn.expect_err("the frame on the lost device ends the window");
+                assert!(text.starts_with("Destroyed"), "{text}");
+            });
+        }
+
+        /// A real device lost under a window that draws nothing (the overlay waiting hidden): no frame reaches the panic,
+        /// the window is closed by the loss itself and its end starts the program anew.
+        #[test]
+        #[ignore = "run by the_checks_on_a_real_device_pass_alone_in_a_process, alone in a process"]
+        fn a_lost_device_under_a_window_that_draws_nothing_closes_it_for_a_new_start() {
+            bounded("lost-device-idle", || {
+                let Some((device, _queue)) = device() else {
+                    eprintln!("no graphics adapter here: the test has nothing to lose");
+                    return;
+                };
+                let loss: &'static Loss = Box::leak(Box::new(Loss::new()));
+                let ctx = eframe::egui::Context::default();
+                watch_into(loss, &device, Some(ctx.clone()), || true);
+                device.destroy();
+                settle(&device);
+                let mut out = ctx.run_ui(Default::default(), |_| {});
+                out.textures_delta.clear();
+                let commands = out.viewport_output.get(&eframe::egui::ViewportId::ROOT).map(|v| v.commands.clone());
+                assert!(
+                    commands.is_some_and(|c| c.contains(&eframe::egui::ViewportCommand::Close)),
+                    "the window is closed for the new start"
+                );
+                assert!(matches!(after_run(Ok(Ok(())), loss), Err(text) if text.starts_with("Destroyed")));
+            });
+        }
+
+        /// The panic of egui-wgpu itself on a lost device, which [`Loss::guard`] stands in for: should a later egui-wgpu
+        /// draw on without it, this fails and the guard can be looked at again.
+        #[test]
+        #[ignore = "run by the_checks_on_a_real_device_pass_alone_in_a_process, alone in a process"]
+        fn egui_wgpu_panics_on_a_lost_device() {
+            bounded("lost-device-panic", || {
+                let Some((device, queue)) = device() else { return };
+                let mut renderer = Renderer::new(&device, wgpu::TextureFormat::Rgba8Unorm, RendererOptions::default());
+                device.destroy();
+                settle(&device);
+                let drawn = catch_unwind(AssertUnwindSafe(|| frame(&mut renderer, &device, &queue)));
+                let payload = drawn.expect_err("egui-wgpu panics");
+                let text = payload.downcast_ref::<String>().cloned().unwrap_or_default();
+                assert!(text.starts_with("Failed to create staging buffer"), "{text}");
+            });
+        }
     }
 
     #[test]

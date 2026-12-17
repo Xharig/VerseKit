@@ -27,6 +27,13 @@ use std::time::Duration;
 use crate::envvars::ENV_NO_NET;
 pub use crate::scmdb::FetchError;
 
+/// The TLS crypto of every connection: *ring*. rustls calls it deprecated for want of post-quantum key exchange; the
+/// other provider (aws-lc-rs) builds C code and is not taken yet.
+#[allow(deprecated)]
+pub fn tls_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// What the servers see of the program: `VerseKit/<version> (+<homepage>)`, the version of this build.
 /// The same text as [`crate::basetool::config::user_agent`] gives for it.
 pub const USER_AGENT: &str = concat!("VerseKit/", env!("VERSEKIT_VERSION"), " (+https://versekit.xharig.com)");
@@ -150,7 +157,7 @@ impl Web {
         let tls = ureq::tls::TlsConfig::builder()
             .provider(ureq::tls::TlsProvider::Rustls)
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .unversioned_rustls_crypto_provider(Arc::new(tls_provider()))
             .build();
         ureq::Agent::config_builder()
             .http_status_as_error(false)

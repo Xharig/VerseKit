@@ -522,6 +522,32 @@ fn a_question_waits_for_the_pick() {
     assert!(Journal::load(&paths).questions.is_empty());
 }
 
+/// A question keeps what each reading of the card gave (lines, how sure, which name); a file written before that
+/// existed still reads, with no readings.
+#[test]
+fn a_question_keeps_the_lines_and_certainty_of_every_reading() {
+    let dir = Dir::new("lagerscan-lesungen");
+    let paths = paths_in(&dir);
+    let pass = |line: &str, certainty: &str, name: &str| NamePass {
+        lines: vec![line.to_string(), "Multi-Tool".to_string()],
+        certainty: certainty.to_string(),
+        name: name.to_string(),
+    };
+    let passes = vec![pass("Pyro RYT \"Black Cherryn", "wahrscheinlich", "Pyro RYT Multi-Tool"), pass("Pyro RYT", "sicher", "")];
+    let item = ScannedItem { passes: passes.clone(), ..pieces("Parallx", 1.0) };
+    run(&context(&paths, Target::Own, None, 1), Reading::Unsure { item, candidates: vec!["Parallax".into()], picture: None });
+    let journal = Journal::load(&paths);
+    assert_eq!(journal.questions[0].item.passes, passes, "stored and read back");
+    // A file as an older version wrote it: no `lesungen` at all.
+    let old = r#"{"scans":[],"bestaetigungen":[],"fragen":[{"zeit":1,"ziel":"eigen","ort":"Orison","kandidaten":["Parallax"],"name":"Parallx","schluessel":"parallx","menge":1.0,"stueck":true}]}"#;
+    let file = dir.path().join("old-journal.json");
+    std::fs::write(&file, old).expect("write");
+    let journal = Journal::load_file(&file.to_string_lossy());
+    assert_eq!(journal.questions.len(), 1, "the old question reads");
+    assert!(journal.questions[0].item.passes.is_empty());
+    assert_eq!(journal.questions[0].candidates, vec!["Parallax".to_string()]);
+}
+
 /// Nothing read, an empty name or an amount of nothing is not booked.
 #[test]
 fn what_is_not_a_reading_is_not_booked() {

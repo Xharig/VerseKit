@@ -52,7 +52,8 @@ pub const ACTIONS: [Action; 19] = [
 
 /// The actions of the Stream Deck without a tile of their own, and why.
 #[cfg(test)]
-const LEFT_OUT: [(Action, &str); 7] = [
+const LEFT_OUT: [(Action, &str); 8] = [
+    (Action::StickyNotes, "not asked for yet: the memos over the game are a key of the Stream Deck plugin"),
     (Action::GameAction, "every game action is an action of its own"),
     (Action::Emote, "every emote is an action of its own"),
     (Action::Status, "a display: the state „status“; its page is in „open a page“"),
@@ -122,6 +123,7 @@ pub fn command(action: Action, data: &Value) -> Option<Command> {
         | Action::Health
         | Action::Version
         | Action::Telemetry
+        | Action::StickyNotes
         | Action::PageSwitch => None,
     }
 }

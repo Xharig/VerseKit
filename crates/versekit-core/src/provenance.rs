@@ -26,12 +26,13 @@
 //! 1. the statement names the file's SHA-256 and is a SLSA provenance;
 //! 2. its signature (DSSE) is made with the key of the certificate;
 //! 3. the certificate is signed by the Sigstore intermediate below ([`FULCIO_INTERMEDIATE`]);
-//! 4. the certificate names this repository, `release.yml` and the tag of the release;
+//! 4. the certificate names this repository, `release.yml` and the tag of the release or a branch of the
+//!    repository (a run started by `geplant.yml`; never another tag);
 //! 5. the transparency log ([`REKOR_KEY`]) promised the entry while the certificate was valid, and the entry
 //!    is this signature.
 //!
-//! ⚠ For now the result only goes into the logs: an update runs on whatever comes out ([`Outcome`]). Releases
-//! from before the attestations have none.
+//! What an update does with the result is decided in [`crate::update_flow::verdict`]: an attestation that does not
+//! hold stops it; releases from before the attestations have none and may go on without.
 
 mod der;
 mod snappy;
@@ -103,9 +104,22 @@ impl Builder {
         }
     }
 
-    /// The URI the certificate names as the signing workflow.
+    /// The URI the certificate names as the signing workflow when it ran for the tag.
     fn signer(&self) -> String {
         format!("https://github.com/{}/{}@{}", self.repo, self.workflow, self.git_ref)
+    }
+
+    /// Does the certificate's signing workflow `signer` count: this workflow file of this repository, run for the tag
+    /// ([`Builder::git_ref`]), or a workflow other than the beta one on a branch of the repository (a release built by `geplant.yml`
+    /// names the branch that run started from; the beta workflow runs on tags only). ⚠ Another tag never counts: a
+    /// file built for an older release would pass as a newer one.
+    fn signer_ok(&self, signer: &str) -> bool {
+        let Some(git_ref) = signer.strip_prefix(&format!("https://github.com/{}/{}@", self.repo, self.workflow)) else {
+            return false;
+        };
+        git_ref == self.git_ref
+            || (self.workflow != BETA_WORKFLOW
+                && git_ref.strip_prefix("refs/heads/").is_some_and(|branch| !branch.is_empty()))
     }
 
     fn repository(&self) -> String {
@@ -136,15 +150,13 @@ impl Outcome {
         matches!(self, Self::Verified)
     }
 
-    /// The line for the update log, in English like the installer's lines next to it.
+    /// The line for the update log, in English like the installer's lines next to it; what the update did follows it.
     pub fn log_text(&self, builder: &Builder) -> String {
         match self {
             Self::Verified => format!("Build provenance verified: built by {}", builder.signer()),
-            Self::Missing => "Build provenance: GitHub has no attestation for this file - update continues".into(),
-            Self::Unverified(why) => format!("Build provenance NOT verified ({}) - update continues", clean(why)),
-            Self::Unreachable(why) => {
-                format!("Build provenance not checked, GitHub not reachable ({}) - update continues", clean(why))
-            }
+            Self::Missing => "Build provenance: GitHub has no attestation for this file".into(),
+            Self::Unverified(why) => format!("Build provenance NOT verified ({})", clean(why)),
+            Self::Unreachable(why) => format!("Build provenance not checked, GitHub not reachable ({})", clean(why)),
         }
     }
 }
@@ -217,15 +229,21 @@ pub fn check(net: &dyn Net, sha256: &str, builder: &Builder) -> Outcome {
     let mut refused = None;
     let mut unreachable = None;
     for entry in list.iter().take(MAX_BUNDLES) {
+        let by_github = entry.get("initiator").and_then(Value::as_str) == Some("github");
         let bundle = match bundle_of(net, entry) {
             Ok(bundle) => bundle,
             Err(why) => {
-                unreachable.get_or_insert(why);
+                if !by_github {
+                    unreachable.get_or_insert(why);
+                }
                 continue;
             }
         };
         match verify(&bundle, &sha256, builder) {
             Ok(()) => return Outcome::Verified,
+            // ⚠ GitHub's own attestation of a release is no build provenance and never passes: it is no refusal, or
+            // a workflow bundle that could not be fetched would read as one that does not hold.
+            Err(_) if by_github => {}
             Err(why) => {
                 refused.get_or_insert(why);
             }
@@ -393,7 +411,7 @@ pub fn verify_with(bundle: &Value, sha256: &str, builder: &Builder, anchors: &An
     if !extension(EXT_SOURCE_REPOSITORY).is_some_and(|v| v.eq_ignore_ascii_case(&builder.repository())) {
         return Err(format!("built in another repository: {}", extension(EXT_SOURCE_REPOSITORY).unwrap_or("?")));
     }
-    if extension(EXT_BUILD_SIGNER) != Some(builder.signer().as_str()) {
+    if !extension(EXT_BUILD_SIGNER).is_some_and(|signer| builder.signer_ok(signer)) {
         return Err(format!("built by another workflow or tag: {}", extension(EXT_BUILD_SIGNER).unwrap_or("?")));
     }
 

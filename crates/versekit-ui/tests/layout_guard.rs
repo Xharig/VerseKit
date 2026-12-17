@@ -1497,7 +1497,7 @@ fn cards_of_two_passes(shift: f32) -> Vec<(Rect, Rect)> {
     drawn_cards::take_split();
     let input =
         egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, PASS_WINDOW)), ..Default::default() };
-    let _ = ctx.run_ui(input, |ui| {
+    let mut output = ctx.run_ui(input, |ui| {
         if ui.ctx().current_pass_index() == 0 {
             ui.add_space(shift);
             ui.ctx().request_discard("the check of the passes");
@@ -1509,6 +1509,8 @@ fn cards_of_two_passes(shift: f32) -> Vec<(Rect, Rect)> {
             });
         });
     });
+    // Nothing paints this frame: the texture changes are dropped on purpose.
+    output.textures_delta.clear();
     let (cards, _) = drawn_cards::take_split();
     drawn_cards::record(false);
     cards.into_iter().map(|(card, clip)| (card, card.intersect(clip))).collect()

@@ -429,7 +429,7 @@ fn history(ui: &mut Ui, scheme: &Scheme, state: &RouteState, act: &mut Option<Ac
         group_title(ui, scheme, &t("s_vk_ro_erledigt"));
         for (index, done) in state.done.iter().enumerate() {
             ui.horizontal_wrapped(|row| {
-                row.label(RichText::new(&done.name).color(color(scheme.sub)));
+                crate::links::name_link_text(row, &[crate::links::Kind::Station], &done.name, RichText::new(&done.name), Some(color(scheme.sub)));
                 let meaning = tf("s_vk_ro_zurueck", &[("name", Arg::from(done.name.as_str()))]);
                 if widgets::icon_button(row, scheme, "undo-2", &meaning).clicked() {
                     *act = Some(Act::Undo(index));
@@ -441,7 +441,7 @@ fn history(ui: &mut Ui, scheme: &Scheme, state: &RouteState, act: &mut Option<Ac
         group_title(ui, scheme, &t("s_vk_ro_gesperrt"));
         for (index, (_, name)) in state.blocked.iter().enumerate() {
             ui.horizontal_wrapped(|row| {
-                row.label(RichText::new(name).color(color(scheme.sub)));
+                crate::links::name_link_text(row, &[crate::links::Kind::Station], name, RichText::new(name), Some(color(scheme.sub)));
                 let meaning = tf("s_vk_ro_wieder", &[("name", Arg::from(name.as_str()))]);
                 if widgets::icon_button(row, scheme, "x", &meaning).clicked() {
                     *act = Some(Act::Unblock(index));
@@ -515,7 +515,7 @@ fn stop_card(
         ui.set_width(ui.available_width() - layout::SAFETY);
         ui.horizontal_wrapped(|row| {
             row.label(RichText::new(format!("{}.", index + 1)).strong().color(color(scheme.accent)));
-            row.label(RichText::new(&stop.name).strong());
+            crate::links::name_link_text(row, &[crate::links::Kind::Station], &stop.name, RichText::new(&stop.name).strong(), None);
             let location: Vec<&str> =
                 [stop.place.as_str(), stop.system.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
             if !location.is_empty() {
@@ -543,7 +543,11 @@ fn stop_card(
                     }
                     None => (line.good.clone(), scheme.sub),
                 };
-                grid.label(RichText::new(text).color(color(tone)));
+                let mut shown = RichText::new(text);
+                if line.fill.is_some() {
+                    shown = shown.color(color(tone));
+                }
+                crate::links::name_link_text(grid, &[crate::links::Kind::Ore], &line.good, shown, Some(color(tone)));
                 right(grid, |g| {
                     g.label(formats::amount(lang, line.scu, &t("s_vk_scu_kurz")));
                 });

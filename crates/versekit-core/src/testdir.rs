@@ -48,6 +48,19 @@ pub fn fresh(name: &str) -> PathBuf {
     dir
 }
 
+/// Panics where a check is about to make a folder outside the temporary folder (a `/home/x` taken as the home of
+/// a Windows host makes `<drive>:\home\x`). Called by `jsonio::make_dirs` in the tests of this crate. A relative
+/// path is left alone; it lies under the working folder of the check.
+pub fn assert_inside_temp(path: &str) {
+    let key = |text: &str| text.replace('\\', "/").trim_end_matches('/').to_lowercase();
+    let (given, temp) = (key(path), key(&std::env::temp_dir().to_string_lossy()));
+    let absolute = given.starts_with('/') || given.as_bytes().get(1) == Some(&b':');
+    assert!(
+        !absolute || given == temp || given.starts_with(&format!("{temp}/")),
+        "a check makes a folder outside the temporary folder: {path} (temporary: {temp})"
+    );
+}
+
 /// A link to a folder that needs no rights: a junction under Windows, a symbolic link elsewhere. `link` is the
 /// new name, `target` the folder it leads to.
 pub fn link_folder(link: &std::path::Path, target: &std::path::Path) {
@@ -105,6 +118,16 @@ impl Drop for Dir {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_outside_the_temporary_folder_is_refused() {
+        let inside = std::env::temp_dir().join("a").join("b");
+        assert_inside_temp(&inside.to_string_lossy());
+        assert_inside_temp("relative/folder");
+        for outside in ["/home/spieler/VerseKit", "/home/x", "E:\\Games", "C:\\Users\\x\\VerseKit"] {
+            assert!(std::panic::catch_unwind(|| assert_inside_temp(outside)).is_err(), "{outside}");
+        }
+    }
 
     #[test]
     fn a_folder_is_new_empty_and_goes_with_its_value() {

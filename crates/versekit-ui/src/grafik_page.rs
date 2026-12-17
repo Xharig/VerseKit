@@ -559,7 +559,6 @@ pub fn show_head(ui: &mut Ui, scheme: &Scheme, state: &mut GrafikState, paths: &
         let waiting = i64::try_from(state.pending.len()).unwrap_or(0);
         let one = waiting == 1;
         let text = match (state.queued, waiting) {
-            _ if state.discard_ask => t("s_gr_verwerfen_frage"),
             (true, n) if n > 0 => {
                 tf(if one { "s_gr_vorgemerkt_eins" } else { "s_gr_vorgemerkt" }, &[("0", Arg::from(n))])
             }
@@ -567,21 +566,14 @@ pub fn show_head(ui: &mut Ui, scheme: &Scheme, state: &mut GrafikState, paths: &
             _ => t("s_gr_alles_drin"),
         };
         let (write_word, discard_word) = (t("s_gr_schreiben"), t("s_gr_verwerfen"));
-        let (yes_word, no_word) = (t("s_mlg_bestaetigen"), t("abbrechen"));
-        let (mut write, mut discard, mut yes, mut no) = (false, false, false, false);
+        let (mut write, mut discard) = (false, false);
         widgets::card(ui, scheme, |ui| {
-            let hint = if state.discard_ask { String::new() } else { t("s_gr_schreiben_h") };
+            let hint = t("s_gr_schreiben_h");
             settings::setting_row(ui, scheme, &text, &hint, false, |row| {
-                if state.discard_ask {
-                    // The question stands in the row, no window of its own.
-                    no = row.add(widgets::Button::new(&no_word, ButtonKind::Normal, scheme)).clicked();
-                    yes = row.add(widgets::Button::new(&yes_word, ButtonKind::Danger, scheme)).clicked();
-                } else {
-                    if waiting > 0 {
-                        discard = row.add(widgets::Button::new(&discard_word, ButtonKind::Normal, scheme)).clicked();
-                    }
-                    write = row.add(widgets::Button::new(&write_word, ButtonKind::Strong, scheme)).clicked();
+                if waiting > 0 {
+                    discard = row.add(widgets::Button::new(&discard_word, ButtonKind::Normal, scheme)).clicked();
                 }
+                write = row.add(widgets::Button::new(&write_word, ButtonKind::Strong, scheme)).clicked();
             });
         });
         if write {
@@ -590,11 +582,13 @@ pub fn show_head(ui: &mut Ui, scheme: &Scheme, state: &mut GrafikState, paths: &
         if discard {
             state.discard_ask = true;
         }
-        if no {
-            state.discard_ask = false;
-        }
-        if yes {
-            state.discard(paths);
+        if state.discard_ask {
+            let question = t("s_gr_verwerfen_frage");
+            match widgets::question_dialog(ui.ctx(), scheme, "grafik-verwerfen", &discard_word, &question, true) {
+                Some(true) => state.discard(paths),
+                Some(false) => state.discard_ask = false,
+                None => {}
+            }
         }
         ui.add_space(8.0);
     });
@@ -1595,7 +1589,7 @@ mod tests {
     }
 
     #[test]
-    fn discarding_asks_in_the_row_and_drops_what_waits() {
+    fn discarding_asks_in_a_window_and_drops_what_waits() {
         let _guard = setup();
         let mut bench = Bench::new("verwerfen", Some(7200));
         bench.settle();
@@ -1649,6 +1643,21 @@ mod tests {
         }
         let texts = bench.settle().0;
         assert!(shows(&texts, "100 %") && shows(&texts, "0 %"), "{texts:?}");
+        let _ = std::fs::remove_dir_all(&bench.home);
+    }
+
+    /// The question before the waiting changes are discarded is a window.
+    #[test]
+    fn the_question_of_discarding_is_a_window() {
+        let _guard = setup();
+        let mut bench = Bench::new("verwerfen-fenster", Some(7200));
+        bench.settle();
+        bench.click_named(egui::Role::CheckBox, &t("s_gr_vsync"));
+        bench.settle();
+        let scheme = theme::by_id("original").expect("original");
+        let state = std::mem::take(&mut bench.state);
+        let add = |ui: &mut Ui, state: &mut GrafikState| show_head(ui, scheme, state, &bench.paths);
+        crate::question_check::asks_in_a_window("Grafik verwerfen", state, add, &[], &t("s_gr_verwerfen"), true);
         let _ = std::fs::remove_dir_all(&bench.home);
     }
 }

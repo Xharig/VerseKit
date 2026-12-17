@@ -31,7 +31,7 @@ fn table() -> reputation::Table {
         version: "4.10.3-live.1".into(),
         terms: object(
             r#"{"@Full_Title_001": {"rang": "Jr. Contractor", "rep": 800, "rang_max": "Elite Contractor", "rep_max": 95250,
-                "warte": [30, 45], "warte_streuung": 10, "teilbar": false, "auftraggeber": "Bit Zeros"},
+                "warte": [30, 45], "warte_streuung": 10, "teilbar": false, "auftraggeber": "Bit Zeros", "rang_weg": "Head Contractor"},
                 "quiet_title": {"warte_streuung": 5, "teilbar": true}}"#,
         ),
         contracts: object(
@@ -77,6 +77,7 @@ fn the_contracts_join_the_terms_the_reputation_the_regions_and_the_blueprints() 
     let full = by_key(&contracts, "full_title_001");
     assert_eq!(full.title.as_deref(), Some("Recover the [ITEM]"));
     assert_eq!(full.giver.as_deref(), Some("Bit Zeros"));
+    assert_eq!(full.rank_gone.as_deref(), Some("Head Contractor"));
     assert_eq!(
         full.gains,
         [

@@ -56,6 +56,8 @@ pub struct Terms {
     pub reward_base: Option<i64>,
     /// The English name of the faction that gives the contract, where the game data name one.
     pub giver: Option<String>,
+    /// The English name of a rank the contract asks for that is on no reputation scale any more: nobody can get it.
+    pub rank_gone: Option<String>,
 }
 
 /// The field of an entry with the faction that gives every contract of the title.
@@ -63,6 +65,9 @@ pub const GIVER: &str = "auftraggeber";
 
 /// The field of an entry with the lowest payout scmdb lists for the title, where the game data state no fixed one.
 pub const REWARD_BASE: &str = "belohnung_ca";
+
+/// The field of an entry with the rank no player can reach any more, where that is so for every contract of the title.
+pub const RANK_GONE: &str = "rang_weg";
 
 /// `own` (the terms of the game data by title key) with the base payouts of `theirs` (the terms of scmdb's file):
 /// an entry of `own` that has no `belohnung` and no `belohnung_ca` gets the `belohnung_ca` of the same title in
@@ -161,6 +166,12 @@ fn entry_of(list: &[&Terms]) -> Map {
             entry.push((name.to_string(), Value::Bool(*first)));
         }
     }
+    // Only where every contract of the title asks for such a rank: with one open way the title can still be had.
+    if let Some(first) = list.first().and_then(|t| t.rank_gone.as_deref())
+        && list.iter().all(|t| t.rank_gone.is_some())
+    {
+        entry.push((RANK_GONE.to_string(), Value::str(first)));
+    }
     // The giver only where every contract of the title names the same one.
     if let Some(Some(first)) = list.first().map(|t| t.giver.as_deref())
         && list.iter().all(|t| t.giver.as_deref() == Some(first))
@@ -257,6 +268,10 @@ pub fn lines(entry: &Map, words: &Words, skip_known: bool) -> Vec<String> {
         out.extend(rank("rang", "rep", words.rep_min, true));
         out.extend(rank("rang_max", "rep_max", words.rep_max, false));
     }
+    // Also in a blueprint block, which names ranks but not that one of them is gone.
+    if let Some(gone) = get(entry, RANK_GONE).and_then(Value::as_str).filter(|r| !r.is_empty()) {
+        out.push(format!("<EM4># {}: {gone}</EM4>", words.rank_gone));
+    }
     let spread = |name: &str| {
         get(entry, &format!("{name}_streuung"))
             .and_then(number)
@@ -336,10 +351,31 @@ mod tests {
             reward: None,
             reward_base: None,
             giver: None,
+            rank_gone: None,
         }
     }
 
     /// The giver stands only where every contract of the title names the same one.
+    /// A title carries the removed rank only where every contract of it asks for one; the notes say so, also in a
+    /// blueprint block.
+    #[test]
+    fn a_title_is_out_of_reach_only_where_every_contract_asks_for_a_removed_rank() {
+        let gone = |rank: Option<&str>| Terms { rank_gone: rank.map(str::to_string), ..Terms::default() };
+        let table = summarize(&[
+            ("all".into(), gone(Some("Head Contractor"))),
+            ("all".into(), gone(Some("Elite Contractor"))),
+            ("one_open".into(), gone(Some("Head Contractor"))),
+            ("one_open".into(), gone(None)),
+        ]);
+        let entry = |title: &str| entry_for(&table, title).cloned().unwrap_or_default();
+        assert_eq!(get(&entry("all"), RANK_GONE), Some(&Value::str("Head Contractor")));
+        assert_eq!(get(&entry("one_open"), RANK_GONE), None);
+        for skip_known in [false, true] {
+            let found = lines(&entry("all"), &super::super::texts::GERMAN, skip_known);
+            assert_eq!(found, ["<EM4># Rang nicht erreichbar: Head Contractor</EM4>"], "{skip_known}");
+        }
+    }
+
     #[test]
     fn the_giver_stands_only_where_every_contract_names_the_same() {
         let given = |giver: Option<&str>| Terms { giver: giver.map(str::to_string), ..Terms::default() };

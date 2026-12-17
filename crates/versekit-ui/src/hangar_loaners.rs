@@ -44,6 +44,30 @@ pub(crate) const SETTING_OFFERED: &str = "basetool_leih_angebot";
 /// writes with a later version, the reads (list, `possibleLoaners`, `typeStatus`) are on.
 const WRITES_OFFERED: bool = false;
 
+/// The sentence of `key` with the ships `names` filled in: where the hangar knows one of them, each is a link.
+fn named_sentence(ui: &mut Ui, scheme: &Scheme, key: &str, names: &[&str]) {
+    use crate::links::{Kind, leads};
+    if !names.iter().any(|name| leads(ui.ctx(), Kind::Ship, name)) {
+        ui.label(RichText::new(tf(key, &[("namen", Arg::from(names.join(", ")))])).color(color(scheme.gold)));
+        return;
+    }
+    const HERE: &str = "\u{1}";
+    let sentence = tf(key, &[("namen", Arg::from(HERE))]);
+    let (before, after) = sentence.split_once(HERE).unwrap_or((sentence.as_str(), ""));
+    let gold = color(scheme.gold);
+    ui.horizontal_wrapped(|line| {
+        line.spacing_mut().item_spacing.x = 0.0;
+        line.label(RichText::new(before).color(gold));
+        for (n, name) in names.iter().enumerate() {
+            if n > 0 {
+                line.label(RichText::new(", ").color(gold));
+            }
+            crate::links::name_link_text(line, &[Kind::Ship], name, RichText::new(*name), Some(gold));
+        }
+        line.label(RichText::new(after).color(gold));
+    });
+}
+
 #[cfg(test)]
 thread_local! {
     /// A test that clicks the write buttons switches them on for its own thread.
@@ -273,7 +297,7 @@ impl LoanerPart {
         }
         let names: Vec<&str> =
             places.iter().map(|&i| versekit_core::hangar::field_text(ships[i], "name")).collect();
-        ui.label(RichText::new(tf(title, &[("namen", Arg::from(names.join(", ")))])).color(color(scheme.gold)));
+        named_sentence(ui, scheme, title, &names);
         let mut keep = Some(keep);
         ui.horizontal_wrapped(|line| {
             let word = t("s_hg_leih_entfernen");
@@ -315,7 +339,7 @@ impl LoanerPart {
         let busy = self.job.is_some().then(|| t("s_hg_leih_sendet"));
         for loaner in self.held.iter().filter(|l| self.show_hidden || !l.hidden) {
             ui.push_id(&loaner.id, |ui| {
-                ui.label(RichText::new(&loaner.name).strong());
+                crate::links::name_link_text(ui, &[crate::links::Kind::Ship], &loaner.name, RichText::new(&loaner.name).strong(), None);
                 let mut line = Vec::new();
                 if !loaner.granted_by.is_empty() {
                     line.push(tf("s_hg_leih_fuer", &[("namen", Arg::from(loaner.granted_by.join(", ")))]));

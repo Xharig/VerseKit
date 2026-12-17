@@ -48,6 +48,8 @@ use crate::widgets::{self, ButtonKind};
 /// The cargo space and the money when nothing readable is typed.
 const FALLBACK_SCU: i64 = 96;
 const FALLBACK_MONEY: i64 = 500_000;
+/// The money the field holds until the balance of the account is known.
+const DEFAULT_MONEY_TEXT: &str = "500000";
 /// The trips shown of one start, of which are the single ones.
 const SINGLE_SHOWN: usize = 6;
 const SINGLE_ASKED: usize = 8;
@@ -92,6 +94,10 @@ pub struct RoutesState {
     system: usize,
     scu_text: String,
     money_text: String,
+    /// What the field for the money held when the page last filled it itself; "Reset" compares with it.
+    money_default: String,
+    /// The player typed in the field for the money: the balance of the account does not overwrite it any more.
+    money_touched: bool,
     ship_text: String,
     maker: usize,
     ship: Option<String>,
@@ -142,7 +148,9 @@ impl Default for RoutesState {
             dest_text: String::new(),
             system: 0,
             scu_text: "120".to_string(),
-            money_text: "500000".to_string(),
+            money_text: DEFAULT_MONEY_TEXT.to_string(),
+            money_default: DEFAULT_MONEY_TEXT.to_string(),
+            money_touched: false,
             ship_text: String::new(),
             maker: 0,
             ship: None,
@@ -225,6 +233,36 @@ impl RoutesState {
         posts
     }
 
+    /// A price list with the two trading posts of the sample of the selling page.
+    #[cfg(test)]
+    pub(crate) fn with_a_post() -> RoutesState {
+        let text = r#"{"terminals": {"7": {"o": "Area18", "s": "Stanton", "n": "TDD"},
+                       "8": {"o": "Lorville", "s": "Stanton", "n": "Teasa Spaceport"}}}"#;
+        let data = versekit_core::jsonio::loads(text).expect("the price list");
+        RoutesState { selling: Selling::from_value(&data), ..RoutesState::default() }
+    }
+
+    /// The names [`RoutesState::open_station`] opens: those of the trading posts on offer.
+    pub fn link_names(&self) -> Vec<String> {
+        self.posts().into_iter().map(|(_, name)| name).collect()
+    }
+
+    /// Changes whenever [`RoutesState::link_names`] may have changed.
+    pub fn link_mark(&self) -> u64 {
+        ((self.selling.terminals.len() as u64) << 1) | u64::from(self.stations_only)
+    }
+
+    /// Chooses a trading post as the start, as a click on its suggestion does; no destination and no system is
+    /// left chosen that could hide it.
+    pub fn open_station(&mut self, ctx: &egui::Context, name: &str) {
+        let wanted = versekit_core::paths::name_key(name);
+        let found = self.posts().into_iter().find(|(_, known)| versekit_core::paths::name_key(known) == wanted);
+        let Some((ident, name)) = found else { return };
+        self.clear_dest();
+        self.system = 0;
+        self.choose_start(ctx, &ident, &name);
+    }
+
     /// Space stations only, on or off: kept as a setting; a start or destination on the ground is dropped.
     pub(crate) fn set_stations_only(&mut self, on: bool) {
         if let Some(paths) = &self.paths {
@@ -295,7 +333,21 @@ impl RoutesState {
             || self.round
             || self.everywhere
             || self.scu_text != "120"
-            || self.money_text != "500000"
+            || self.money_text != self.money_default
+    }
+
+    /// Fills the field for the money with the balance of the account (the page of the finances), unless the
+    /// player typed there or no balance above nought is known: the field then keeps what it holds.
+    fn preset_money(&mut self) {
+        if self.money_touched {
+            return;
+        }
+        let Some(balance) = self.paths.as_deref().and_then(crate::finance_page::balance_of) else { return };
+        if !balance.is_finite() || balance < 1.0 {
+            return;
+        }
+        self.money_text = format!("{}", balance.trunc() as i64);
+        self.money_default = self.money_text.clone();
     }
 
     /// Back to the start: the stored trips stay.
@@ -555,6 +607,9 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState) {
     let pass = ui.ctx().cumulative_pass_nr();
     let opened = state.shown_pass.is_none_or(|last| pass > last + 1);
     state.shown_pass = Some(pass);
+    if opened {
+        state.preset_money();
+    }
     trade::quiet(ui, scheme, &t("s_hd_lead_rt"));
     ui.add_space(4.0);
     inputs(ui, scheme, state, opened);
@@ -625,10 +680,13 @@ fn inputs(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState, opened: bool) {
             );
         } else {
             ui.label(t("s_rt_geld"));
-            ui.add(
+            let field = ui.add(
                 widgets::text_field(&mut state.money_text, &t("s_pl_geld"), scheme)
                     .desired_width(ui.available_width() - layout::SAFETY),
             );
+            if field.changed() {
+                state.money_touched = true;
+            }
         }
     });
     ui.add_space(GAP);
@@ -920,11 +978,21 @@ fn from_start(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState, lang: Lang)
     trade::two_sided(
         ui,
         |left| {
-            let title = match &dest {
-                Some((_, dest_name)) => format!("{name} → {dest_name}"),
-                None => name.clone(),
+            let Some((_, dest_name)) = &dest else {
+                crate::links::name_link_text(left, &[crate::links::Kind::Station], &name, RichText::new(&name).strong(), None);
+                return;
             };
-            left.label(RichText::new(title).strong());
+            let station = crate::links::Kind::Station;
+            if !crate::links::leads(left.ctx(), station, &name) && !crate::links::leads(left.ctx(), station, dest_name) {
+                left.label(RichText::new(format!("{name} → {dest_name}")).strong());
+                return;
+            }
+            // Each end of the way is a link of its own.
+            left.horizontal_wrapped(|line| {
+                crate::links::name_link_text(line, &[station], &name, RichText::new(&name).strong(), None);
+                line.label(RichText::new("→").strong());
+                crate::links::name_link_text(line, &[station], dest_name, RichText::new(dest_name).strong(), None);
+            });
         },
         |side| {
             if let Some(age) = state.book.age(&ident, now) {
@@ -998,7 +1066,8 @@ fn to_dest(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState, lang: Lang, st
         routes::trips_between(&state.book, start_ident, dest_ident, state.scu(), state.money() as f64, DIRECT_SHOWN);
     ui.label(RichText::new(t("s_rt_direkt")).strong());
     if direct.is_empty() {
-        trade::quiet(ui, scheme, &tf("s_rt_ziel_nichts_direkt", &[("0", Arg::from(dest_name))]));
+        let said = RichText::new(tf("s_rt_ziel_nichts_direkt", &[("0", Arg::from(dest_name))])).small();
+        crate::links::name_link_text(ui, &[crate::links::Kind::Station], dest_name, said, Some(color(scheme.sub)));
     }
     for (n, leg) in direct.iter().enumerate() {
         route_card(ui, scheme, lang, leg.profit, std::slice::from_ref(leg), start_name, n == 0, false);
@@ -1023,7 +1092,8 @@ fn to_dest(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState, lang: Lang, st
         return;
     }
     ui.add_space(GAP);
-    ui.label(RichText::new(tf("s_rt_ziel_ketten", &[("0", Arg::from(dest_name))])).strong());
+    let head = RichText::new(tf("s_rt_ziel_ketten", &[("0", Arg::from(dest_name))])).strong();
+    crate::links::name_link_text(ui, &[crate::links::Kind::Station], dest_name, head, None);
     for (n, (profit, way)) in found.iter().enumerate() {
         route_card(ui, scheme, lang, *profit, way, start_name, n == 0, false);
         ui.add_space(4.0);
@@ -1192,7 +1262,12 @@ fn route_card(
                 for (row, cell) in rows.iter().zip(&cells) {
                     for (column, text) in cell.iter().enumerate() {
                         let shown = RichText::new(text);
-                        let response = if column == 4 { grid.label(shown.strong()) } else { grid.label(shown) };
+                        let response = match column {
+                            1 => crate::links::name_link_text(grid, &[crate::links::Kind::Ore, crate::links::Kind::Good], text, shown, None),
+                            4 => grid.label(shown.strong()),
+                            0 | 3 => crate::links::name_link_text(grid, &[crate::links::Kind::Station], text, shown, None),
+                            _ => grid.label(shown),
+                        };
                         match column {
                             1 if row.outlay != 0.0 => {
                                 response.on_hover_text(tf(
@@ -1216,7 +1291,20 @@ fn route_card(
                 }
                 for (column, (head, tip)) in heads.iter().enumerate() {
                     let tone = scheme.fg;
-                    let mut response = captioned(ui, scheme, &t(head), &cell[column], tone);
+                    let mut response = if column == 1 || ((column == 0 || column == 3) && crate::links::leads(ui.ctx(), crate::links::Kind::Station, &cell[column])) {
+                        let kinds: &[crate::links::Kind] = if column == 1 {
+                            &[crate::links::Kind::Ore, crate::links::Kind::Good]
+                        } else {
+                            &[crate::links::Kind::Station]
+                        };
+                        ui.horizontal_wrapped(|line| {
+                            line.label(RichText::new(format!("{} ", t(head))).small().color(color(scheme.sub)));
+                            crate::links::name_link_text(line, kinds, &cell[column], RichText::new(&cell[column]), None)
+                        })
+                        .inner
+                    } else {
+                        captioned(ui, scheme, &t(head), &cell[column], tone)
+                    };
                     response = response.on_hover_text(t(tip));
                     match column {
                         1 if row.outlay != 0.0 => {
@@ -1525,6 +1613,84 @@ mod tests {
         assert!(RoutesState::with_files(&paths).stations_only);
         state.set_stations_only(false);
         assert!(!RoutesState::with_files(&paths).stations_only);
+    }
+
+    /// A data folder whose account holds `balance` (entered a moment ago), or none when `balance` is `None`.
+    fn folder_with_balance(name: &str, balance: Option<i64>) -> (versekit_core::testdir::Dir, Paths) {
+        let dir = versekit_core::testdir::Dir::new(name);
+        let data = dir.path().to_string_lossy().into_owned();
+        let vars = [("VERSEKIT_HOME", data.as_str())];
+        let paths = Paths::new(versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &vars, "/"));
+        if let Some(balance) = balance {
+            let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64);
+            assert!(versekit_core::finance::save_counts(
+                &paths,
+                &[versekit_core::finance::count(None, balance, now - 60, &[])]
+            ));
+        }
+        (dir, paths)
+    }
+
+    /// The field for the money starts with the balance of the account, and "Reset" does not count it as changed.
+    #[test]
+    fn the_money_starts_with_the_balance_of_the_account() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (_dir, paths) = folder_with_balance("routen-geld", Some(2_345_678));
+        let mut rig = Rig::new();
+        rig.state = RoutesState::with_files(&paths);
+        assert_eq!(rig.state.money_text, "500000", "until the page is opened");
+        rig.settle();
+        assert_eq!(rig.state.money_text, "2345678");
+        assert_eq!(rig.state.money(), 2_345_678);
+        assert!(!rig.state.is_narrowed(), "the balance is the start, not a change of the player");
+        rig.state.reset();
+        rig.settle();
+        assert_eq!(rig.state.money_text, "2345678", "after Reset the page fills it again");
+    }
+
+    /// Without a known balance the field keeps its 500,000.
+    #[test]
+    fn the_money_stays_at_half_a_million_without_a_known_balance() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (_dir, paths) = folder_with_balance("routen-geld-leer", None);
+        let mut rig = Rig::new();
+        rig.state = RoutesState::with_files(&paths);
+        rig.settle();
+        assert_eq!(rig.state.money_text, "500000");
+        assert!(!rig.state.is_narrowed());
+    }
+
+    /// What the player typed in the field for the money is never overwritten by the balance, not even when the page
+    /// is opened anew.
+    #[test]
+    fn the_money_the_player_typed_is_not_overwritten() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (_dir, paths) = folder_with_balance("routen-geld-eigen", Some(2_345_678));
+        let mut rig = Rig::new();
+        rig.state = RoutesState::with_files(&paths);
+        rig.state.money_text.clear();
+        rig.state.money_touched = false;
+        rig.state.shown_pass = Some(u64::MAX / 2);
+        // The page is not opened anew here, so it leaves the empty field alone and shows its hint.
+        let frame = rig.settle();
+        let hint = frame.texts.iter().find(|(text, _)| *text == t("s_pl_geld")).map(|(_, rect)| *rect);
+        let hint = hint.expect("the hint of the field");
+        let click = |pressed| egui::Event::PointerButton {
+            pos: hint.center(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        rig.run(vec![egui::Event::PointerMoved(hint.center()), click(true)], true);
+        rig.run(vec![click(false)], true);
+        rig.type_text("7");
+        assert_eq!(rig.state.money_text, "7", "the player's own input");
+        rig.state.shown_pass = None;
+        rig.settle();
+        assert_eq!(rig.state.money_text, "7", "opened anew: the own input stays");
     }
 
     /// The old prices carry a warning in the line of the age; fresh ones do not.

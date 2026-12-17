@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use crate::auto_update::{self, InstallError, Installed, Request};
+use crate::auto_update::{self, BackupCount, InstallError, Installed, Request};
 use crate::language::{Arg, SpawnWithLanguage as _, t, tf};
 use crate::net::Net;
 use crate::paths::Paths;
@@ -80,6 +80,8 @@ pub enum Event {
     Progress(u8),
     /// A sentence for the player.
     Say(String),
+    /// The backup before the installing begins; its count is read while it runs.
+    Backup(Arc<BackupCount>),
 }
 
 /// How the sequence ended.
@@ -90,6 +92,9 @@ pub enum Done {
     Quit,
     /// Nothing was installed; the sentence for the player, if there is one.
     Stopped(Option<String>),
+    /// Nothing was installed because the build provenance of the file does not hold or is missing where it must be
+    /// there; the sentence for the player, told even after an automatic update.
+    Refused(String),
     /// The game started while the file came in; the automatic update waits for its end.
     GameStarted,
     /// A backup is at work (Windows); the automatic update looks again in a moment.
@@ -171,10 +176,7 @@ pub fn run(job: &Job<'_>, release: &Release, report: &mut dyn FnMut(Event)) -> D
         updater::download(job.download_net, release, asset, &target, &mut progress)
     };
     let downloaded = match fetched {
-        Ok(downloaded) => {
-            update_run::clear_download_failures(job.paths);
-            downloaded
-        }
+        Ok(downloaded) => downloaded,
         Err(error) => {
             // The report tells a click from the automatic update by the label and the line in the update log.
             let (label, who) =
@@ -204,7 +206,10 @@ pub fn run(job: &Job<'_>, release: &Release, report: &mut dyn FnMut(Event)) -> D
             return failed(&error.message());
         }
     };
-    note_provenance(job, release, &downloaded.checksum);
+    if let Some(stopped) = check_provenance(job, release, &downloaded, now()) {
+        update_run::release_lock(job.paths);
+        return stopped;
+    }
     // ⚠ Between the download and the installing the game may have started: seconds to minutes pass.
     if job.automatic && (job.game_running)() {
         update_run::release_lock(job.paths);
@@ -214,7 +219,10 @@ pub fn run(job: &Job<'_>, release: &Release, report: &mut dyn FnMut(Event)) -> D
         update_run::release_lock(job.paths);
         return backup_first(job);
     }
+    let count = Arc::new(BackupCount::default());
+    report(Event::Backup(Arc::clone(&count)));
     let installed = auto_update::install(Request {
+        backup: count,
         paths: job.paths,
         downloaded: &downloaded,
         program: &program,
@@ -271,21 +279,111 @@ pub fn run(job: &Job<'_>, release: &Release, report: &mut dyn FnMut(Event)) -> D
     }
 }
 
-/// Ask for the build provenance of the fetched file (at most [`provenance::DEADLINE`]) and write what came out into
-/// the update log; a provenance that does not hold also goes into the error log. ⚠ Only noted, never a reason to
-/// stop: releases from before the attestations have none, and GitHub may be out of reach while the file is already
-/// checked.
-fn note_provenance(job: &Job<'_>, release: &Release, checksum: &str) {
-    let builder = provenance::Builder::release(&release.version);
-    let outcome = provenance::check_within(Arc::clone(&job.net), checksum, &builder, provenance::DEADLINE);
-    write_provenance(job.paths, &release.version, &builder, &outcome);
+/// The first release whose files the release workflow attested (`actions/attest-build-provenance` in `release.yml`).
+/// Every beta release is attested.
+pub const FIRST_ATTESTED: (u64, u64, u64) = (5, 3, 0);
+
+/// Must the files of the release `version` carry a build provenance? Every beta, and every release from
+/// [`FIRST_ATTESTED`] on; older releases were published without one. A tag without a readable version must too.
+pub fn provenance_required(version: &str) -> bool {
+    let parts = crate::version::parts(version);
+    crate::beta::is_beta_tag(version) || parts >= FIRST_ATTESTED || parts == (0, 0, 0)
 }
 
-/// The lines [`note_provenance`] writes for `outcome` of the version `version`: always one in the update log; one in
-/// the error log only when an attestation is there and does not hold (no attestation and no answer are expected).
-fn write_provenance(paths: &Paths, version: &str, builder: &provenance::Builder, outcome: &provenance::Outcome) {
-    let line = format!("{version}: {}", outcome.log_text(builder));
-    if matches!(outcome, provenance::Outcome::Unverified(_)) {
+/// What an update does with the build provenance of its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Installed.
+    Install,
+    /// Not installed: an attestation is there and does not hold, or a release that must have one has none.
+    Refuse,
+    /// Not installed now: GitHub could not tell, and the release must have one. Tried again later.
+    Later,
+}
+
+/// The verdict on `outcome` for a release that must (`required`) or need not carry a build provenance. ⚠ An
+/// attestation that does not hold stops every release, old or new: only an unchecked or absent one is excused, and
+/// only for releases from before the attestations.
+pub fn verdict(outcome: &provenance::Outcome, required: bool) -> Verdict {
+    use provenance::Outcome;
+    match outcome {
+        Outcome::Verified => Verdict::Install,
+        Outcome::Unverified(_) => Verdict::Refuse,
+        Outcome::Missing if required => Verdict::Refuse,
+        Outcome::Unreachable(_) if required => Verdict::Later,
+        Outcome::Missing | Outcome::Unreachable(_) => Verdict::Install,
+    }
+}
+
+/// Ask for the build provenance of the fetched file (at most [`provenance::DEADLINE`]), write what came out into the
+/// update log and decide ([`verdict`]). `None` lets the update go on; otherwise how it ends. A file that is not
+/// installed is removed. A refused automatic update waits [`update_run::FAILED_PAUSE`] before it fetches that version
+/// again (not one at the end of the program); one GitHub could not answer for waits like a failed download. A click
+/// tries a refused version again at once, an unanswered one after [`update_run::MANUAL_PAUSE`].
+fn check_provenance(job: &Job<'_>, release: &Release, downloaded: &updater::Downloaded, now: f64) -> Option<Done> {
+    let builder = provenance::Builder::release(&release.version);
+    let outcome = provenance::check_within(Arc::clone(&job.net), &downloaded.checksum, &builder, provenance::DEADLINE);
+    let verdict = verdict(&outcome, provenance_required(&release.version));
+    // ⚠ Like a failed download: the pause of the automatic update and the half minute of a click, none at the end
+    // of the program (the next start tries at once).
+    let pause = if verdict == Verdict::Later && !job.at_exit {
+        update_run::remember_download_failure(job.paths, &release.version, now, job.automatic)
+    } else {
+        None
+    };
+    write_provenance(job.paths, &release.version, &builder, &outcome, verdict, pause);
+    let shown = || Arg::from(updater::shown_version(&release.version));
+    match verdict {
+        Verdict::Install => {
+            update_run::clear_download_failures(job.paths);
+            None
+        }
+        Verdict::Refuse => {
+            update_run::clear_download_failures(job.paths);
+            discard(&downloaded.path);
+            // ⚠ Not at the end of the program: nobody heard of the refusal there, and the next start must say it.
+            if job.automatic && !job.at_exit {
+                update_run::remember_failed_version(job.paths, &release.version, job.now);
+            }
+            Some(Done::Refused(tf("up_herkunft_falsch", &[("0", shown())])))
+        }
+        Verdict::Later => {
+            discard(&downloaded.path);
+            // A beta is not on the release page as a file to install by hand.
+            let key = if crate::beta::is_beta_tag(&release.version) { "up_herkunft_offen_beta" } else { "up_herkunft_offen" };
+            Some(Done::Stopped(Some(tf(key, &[("0", shown())]))))
+        }
+    }
+}
+
+/// Removes a fetched file that is not installed.
+fn discard(path: &Path) {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => errors::record("updates.provenance.remove", &error),
+        _ => {}
+    }
+}
+
+/// The lines [`check_provenance`] writes for `outcome` of the version `version` and what became of it (`verdict`,
+/// the pause of the automatic update in seconds): always one in the update log; one in the error log when the update
+/// is refused (an unanswered question and the missing attestation of an old release are expected).
+fn write_provenance(
+    paths: &Paths,
+    version: &str,
+    builder: &provenance::Builder,
+    outcome: &provenance::Outcome,
+    verdict: Verdict,
+    pause: Option<f64>,
+) {
+    let consequence = match (verdict, pause) {
+        (Verdict::Install, _) => "update continues".to_string(),
+        (Verdict::Refuse, _) | (Verdict::Later, None) => "nothing installed".to_string(),
+        (Verdict::Later, Some(pause)) => {
+            format!("nothing installed; next automatic try in {} min", (pause / 60.0).ceil() as u64)
+        }
+    };
+    let line = format!("{version}: {} - {consequence}", outcome.log_text(builder));
+    if verdict == Verdict::Refuse {
         errors::record("updates.provenance", &line);
     }
     update_run::log_line(Path::new(&paths.app_file(update_run::LOG_FILE)), &line);
@@ -311,10 +409,12 @@ pub struct Env {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
     Idle,
-    /// Fetching: the version once chosen, the percentage once the file is on its way.
+    /// Fetching: the version once chosen, the percentage once the file is on its way, the count of the backup
+    /// once that has begun.
     Busy {
         version: String,
         percent: Option<u8>,
+        backup: Option<Arc<BackupCount>>,
     },
     /// Every window of the program has to end now.
     Quit,
@@ -399,13 +499,14 @@ impl Runner {
             if matches!(shared.state, Some(State::Busy { .. })) {
                 return false;
             }
-            shared.state = Some(State::Busy { version: String::new(), percent: None });
+            shared.state = Some(State::Busy { version: String::new(), percent: None, backup: None });
         }
         let (runner, env) = (self.clone(), env.clone());
         let spawned = std::thread::Builder::new().name("update-fetch".into()).spawn_with_language(move || {
             let paths = Paths::new(host);
             let chosen = |version: &str| {
-                runner.lock().state = Some(State::Busy { version: version.to_string(), percent: None });
+                let version = version.to_string();
+                runner.lock().state = Some(State::Busy { version, percent: None, backup: None });
             };
             let done = fetch_newest(&env, &paths, fetch, &mut |event| runner.event(event), &chosen);
             runner.finish(done, fetch);
@@ -425,6 +526,11 @@ impl Runner {
                 }
             }
             Event::Say(text) => shared.said.push(text),
+            Event::Backup(count) => {
+                if let Some(State::Busy { backup, .. }) = &mut shared.state {
+                    *backup = Some(count);
+                }
+            }
         }
     }
 
@@ -443,6 +549,10 @@ impl Runner {
             Done::Quit => State::Quit,
             Done::Stopped(text) => {
                 shared.said.extend(text);
+                State::Idle
+            }
+            Done::Refused(text) => {
+                shared.said.push(text);
                 State::Idle
             }
             Done::GameStarted | Done::Postponed => State::Idle,

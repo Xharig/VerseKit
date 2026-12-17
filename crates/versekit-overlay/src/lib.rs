@@ -71,7 +71,7 @@ mod stock_keys;
 mod streamdeck_host;
 mod files;
 mod fps;
-mod hang_choice;
+pub mod hang_choice;
 mod notice;
 mod picture;
 #[cfg(windows)]

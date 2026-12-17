@@ -28,7 +28,7 @@
 <link rel="preload" href="../assets/schrift/xharig-sans-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../assets/schrift/xharig-sans-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../assets/basis.css?v=2">
-<link rel="stylesheet" href="../assets/seite.css?v=14">
+<link rel="stylesheet" href="../assets/seite.css?v=15">
 </head>
 <body>
 
@@ -41,7 +41,13 @@
       <a class="weg" href="../#merkmale" data-de="Funktionen" data-en="Features">Funktionen</a>
       <a class="weg" href="../rundgang/" data-de="Rundgang" data-en="Tour">Rundgang</a>
       <a class="kopf-laden" href="../herunterladen/" data-de="Herunterladen" data-en="Download">Herunterladen</a>
-      <a class="weg" href="../streamdeck/" data-de="Stream Deck" data-en="Stream Deck">Stream Deck</a>
+      <details class="geraete">
+        <summary data-de="Geräte" data-en="Devices">Geräte</summary>
+        <div class="menue-liste">
+          <a href="../streamdeck/">Stream Deck</a>
+          <a href="../touchportal/">Touch Portal</a>
+        </div>
+      </details>
       <a class="weg weg-breit" href="../deine-daten/" data-de="Deine Daten" data-en="Your data">Deine Daten</a>
       <a class="weg" href="./" aria-current="page" data-de="FAQ" data-en="FAQ">FAQ</a>
       <a class="weg" href="../aenderungen/" data-de="Änderungen" data-en="Changelog">Änderungen</a>
@@ -54,6 +60,7 @@
           <a href="../herunterladen/#sicher" data-de="Ist das sicher?" data-en="Is it safe?">Ist das sicher?</a>
           <a href="../deine-daten/" data-de="Deine Daten" data-en="Your data">Deine Daten</a>
           <a href="../streamdeck/" data-de="Stream Deck" data-en="Stream Deck">Stream Deck</a>
+          <a href="../touchportal/" data-de="Touch Portal" data-en="Touch Portal">Touch Portal</a>
           <a href="./" aria-current="page" data-de="Häufige Fragen" data-en="FAQ">Häufige Fragen</a>
           <a href="../aenderungen/" data-de="Änderungen" data-en="Changelog">Änderungen</a>
           <a href="https://xharig.com/">xharig.com</a>
@@ -100,13 +107,13 @@
         <ol>
           <li data-de="Läuft der Watcher von scmdb bei dir, beende ihn. Beide zusammen gehen nicht, VerseKit übernimmt seine Aufgabe."
               data-en="If scmdb's own watcher is running, close it. Both at once do not work, VerseKit takes over its job.">Läuft der Watcher von scmdb bei dir, beende ihn. Beide zusammen gehen nicht, VerseKit übernimmt seine Aufgabe.</li>
-          <li data-de="In VerseKit unter Einstellungen → Allgemein → Datenschutz „Mit scmdb.net verbinden“ einschalten. Das Overlay muss laufen."
-              data-en="In VerseKit, turn on “Connect to scmdb.net” under Settings → General → Privacy. The overlay has to be running.">In VerseKit unter Einstellungen → Allgemein → Datenschutz „Mit scmdb.net verbinden“ einschalten. Das Overlay muss laufen.</li>
+          <li data-de="In VerseKit unter Einstellungen → Verbindungen → Dienste „Mit scmdb.net verbinden“ einschalten. Das Overlay muss laufen."
+              data-en="In VerseKit, turn on “Connect to scmdb.net” under Settings → Connections → Services. The overlay has to be running.">In VerseKit unter Einstellungen → Verbindungen → Dienste „Mit scmdb.net verbinden“ einschalten. Das Overlay muss laufen.</li>
         </ol>
         <figure class="bild">
-          <img class="zoom" data-bild="faq-scmdb-schalter.png" src="../assets/faq-scmdb-schalter.png" width="950" height="305" loading="lazy"
-               alt="Die Gruppe Datenschutz in den Einstellungen von VerseKit: ein Pfeil mit der Nummer 2 zeigt auf den Schalter „Mit scmdb.net verbinden“"
-               data-en-alt="The Privacy group in VerseKit's settings: an arrow marked 2 points to the “Connect to scmdb.net” switch">
+          <img class="zoom" data-bild="faq-scmdb-schalter.png" src="../assets/faq-scmdb-schalter.png" width="950" height="344" loading="lazy"
+               alt="Der Reiter Dienste unter Verbindungen in VerseKit: ein Pfeil mit der Nummer 2 zeigt auf den Schalter „Mit scmdb.net verbinden“"
+               data-en-alt="The tab Services under Connections in VerseKit: an arrow marked 2 points to the “Connect to scmdb.net” switch">
           <figcaption data-de="Schritt 2: Der Schalter „Mit scmdb.net verbinden“ in VerseKit."
                       data-en="Step 2: the “Connect to scmdb.net” switch in VerseKit.">Schritt 2: Der Schalter „Mit scmdb.net verbinden“ in VerseKit.</figcaption>
         </figure>
@@ -136,8 +143,8 @@
         <p data-de="Geh der Reihe nach vor, meist klärt sich schon der erste oder zweite Punkt:"
            data-en="Go through these in order, the first or second one usually solves it:">Geh der Reihe nach vor, meist klärt sich schon der erste oder zweite Punkt:</p>
         <ol>
-          <li data-de="In VerseKit steht unter Einstellungen → Allgemein → Datenschutz bei „Mit scmdb.net verbinden“ der Schalter auf „an“. Steht dort „Anschluss belegt“, läuft noch der alte Watcher von scmdb, auch im Infobereich neben der Uhr. Beende ihn und schalte den Schalter aus und wieder ein."
-              data-en="In VerseKit, the switch “Connect to scmdb.net” under Settings → General → Privacy is on. If it says “Port in use”, scmdb's old watcher is still running, also in the notification area next to the clock. Close it and switch the setting off and on again.">In VerseKit steht unter Einstellungen → Allgemein → Datenschutz bei „Mit scmdb.net verbinden“ der Schalter auf „an“. Steht dort „Anschluss belegt“, läuft noch der alte Watcher von scmdb, auch im Infobereich neben der Uhr. Beende ihn und schalte den Schalter aus und wieder ein.</li>
+          <li data-de="In VerseKit steht unter Einstellungen → Verbindungen → Dienste bei „Mit scmdb.net verbinden“ der Schalter auf „an“. Steht dort „Anschluss belegt“, läuft noch der alte Watcher von scmdb, auch im Infobereich neben der Uhr. Beende ihn und schalte den Schalter aus und wieder ein."
+              data-en="In VerseKit, the switch “Connect to scmdb.net” under Settings → Connections → Services is on. If it says “Port in use”, scmdb's old watcher is still running, also in the notification area next to the clock. Close it and switch the setting off and on again.">In VerseKit steht unter Einstellungen → Verbindungen → Dienste bei „Mit scmdb.net verbinden“ der Schalter auf „an“. Steht dort „Anschluss belegt“, läuft noch der alte Watcher von scmdb, auch im Infobereich neben der Uhr. Beende ihn und schalte den Schalter aus und wieder ein.</li>
           <li data-de="Das VerseKit-Overlay muss laufen."
               data-en="The VerseKit overlay has to be running.">Das VerseKit-Overlay muss laufen.</li>
           <li data-de="Schnelltest: Öffne im selben Browser http://127.0.0.1:23456/ping. Erscheint eine Textzeile, ist VerseKit bereit."
@@ -235,7 +242,7 @@
         <p><a href="../streamdeck/" data-de="Profile, Einrichtung und weitere Fragen zum Stream Deck" data-en="Profiles, setup and more questions about the Stream Deck">Profile, Einrichtung und weitere Fragen zum Stream Deck</a></p>
       </details>
       <details>
-        <summary data-de="Stream Deck fragt „Profil installieren?“ – was tun?" data-en="Stream Deck asks “Install profile?” – what now?">Stream Deck fragt „Profil installieren?“ – was tun?</summary>
+        <summary data-de="Was tun, wenn Stream Deck „Profil installieren?“ fragt?" data-en="What now if Stream Deck asks “Install profile?”">Was tun, wenn Stream Deck „Profil installieren?“ fragt?</summary>
         <p data-de="Das fragt Stream Deck, wenn das VerseKit-Plugin eine Seite aufrufen will, dein VerseKit-Profil aber nicht mit dem Plugin verbunden ist (zum Beispiel ein älteres oder von Hand importiertes Profil). Einmal auf „Profil(e) installieren“ klicken: Du bekommst ein neues, verbundenes VerseKit-Profil mit den aktuellen Tasten, danach kommt die Frage nicht mehr. Das alte VerseKit-Profil in Stream Deck löschen, damit es nicht doppelt da ist, und beim neuen unter den Profil-Einstellungen wieder „Star Citizen“ als Programm wählen, falls du es dort verknüpft hattest. Ein Update des Plugins tauscht ein schon installiertes Profil nicht aus, deshalb kann die Frage nach einem Update einmal kommen."
            data-en="Stream Deck asks this when the VerseKit plugin wants to open a page but your VerseKit profile is not connected to the plugin (for example an older or hand-imported profile). Click “Install profile(s)” once: you get a new, connected VerseKit profile with the current keys, and the question no longer comes. Delete the old VerseKit profile in Stream Deck so it is not there twice, and in the profile settings of the new one choose “Star Citizen” as the program again if you had linked it. An update of the plugin does not replace a profile that is already installed, so the question can come once after an update.">Das fragt Stream Deck, wenn das VerseKit-Plugin eine Seite aufrufen will, dein VerseKit-Profil aber nicht mit dem Plugin verbunden ist (zum Beispiel ein älteres oder von Hand importiertes Profil). Einmal auf „Profil(e) installieren“ klicken: Du bekommst ein neues, verbundenes VerseKit-Profil mit den aktuellen Tasten, danach kommt die Frage nicht mehr. Das alte VerseKit-Profil in Stream Deck löschen, damit es nicht doppelt da ist, und beim neuen unter den Profil-Einstellungen wieder „Star Citizen“ als Programm wählen, falls du es dort verknüpft hattest. Ein Update des Plugins tauscht ein schon installiertes Profil nicht aus, deshalb kann die Frage nach einem Update einmal kommen.</p>
       </details>
@@ -246,18 +253,42 @@
       </details>
       <details>
         <summary data-de="Wie verbinde ich das KRT Profit Basetool?" data-en="How do I connect the KRT Profit Basetool?">Wie verbinde ich das KRT Profit Basetool?</summary>
-        <p data-de="Unter Einstellungen → Verbindung &amp; Abgleich die gewünschten Bereiche einschalten (Baupläne, Lager, Hangar, Bedarf, Lager der Einheit) und auf „Verbinden“ klicken. Im Browser tippst du einen Code ein und meldest dich mit deinem Basetool-Konto an. Die Seiten „Bedarf der Einheit“ und „Lager der Einheit“ erscheinen erst mit dieser Verbindung."
-           data-en="Under Settings → Connection &amp; sync, turn on the areas you want (blueprints, storage, hangar, demand, unit storage) and click “Connect”. In the browser you type in a code and sign in with your Basetool account. The “Unit demand” and “Unit storage” pages only appear with this connection.">Unter Einstellungen → Verbindung &amp; Abgleich die gewünschten Bereiche einschalten (Baupläne, Lager, Hangar, Bedarf, Lager der Einheit) und auf „Verbinden“ klicken. Im Browser tippst du einen Code ein und meldest dich mit deinem Basetool-Konto an. Die Seiten „Bedarf der Einheit“ und „Lager der Einheit“ erscheinen erst mit dieser Verbindung.</p>
+        <p data-de="Unter Einstellungen → Verbindungen → Basetool die gewünschten Bereiche einschalten (Baupläne, Lager, Hangar, Bedarf, Lager der Einheit) und auf „Verbinden“ klicken. Im Browser tippst du einen Code ein und meldest dich mit deinem Basetool-Konto an. Die Seiten zur Einheit wie „Bedarf der Einheit“ erscheinen erst mit dieser Verbindung."
+           data-en="Under Settings → Connections → Basetool, turn on the areas you want (blueprints, storage, hangar, demand, unit storage) and click “Connect”. In the browser you type in a code and sign in with your Basetool account. The unit pages such as “Unit demand” only appear with this connection.">Unter Einstellungen → Verbindungen → Basetool die gewünschten Bereiche einschalten (Baupläne, Lager, Hangar, Bedarf, Lager der Einheit) und auf „Verbinden“ klicken. Im Browser tippst du einen Code ein und meldest dich mit deinem Basetool-Konto an. Die Seiten zur Einheit wie „Bedarf der Einheit“ erscheinen erst mit dieser Verbindung.</p>
       </details>
       <details>
         <summary data-de="Wie bekomme ich einen UEX-Token?" data-en="How do I get a UEX token?">Wie bekomme ich einen UEX-Token?</summary>
-        <p data-de="Den Token brauchst du nicht, ohne ihn läuft alles. Mit deinem eigenen fragt VerseKit Preise, Shops und Schiffe unter deinem Namen bei UEX ab. Unter Einstellungen → Allgemein → Abrufe bei UEX öffnet „Token bei UEX holen“ die Seite „Meine Apps“ von UEX." data-en="You do not need the token, everything works without it. With your own, VerseKit asks UEX for prices, shops and ships in your name. Under Settings → General → Requests to UEX, “Get a token at UEX” opens the page My Apps at UEX.">Den Token brauchst du nicht, ohne ihn läuft alles. Mit deinem eigenen fragt VerseKit Preise, Shops und Schiffe unter deinem Namen bei UEX ab. Unter Einstellungen → Allgemein → Abrufe bei UEX öffnet „Token bei UEX holen“ die Seite „Meine Apps“ von UEX.</p>
+        <p data-de="Den Token brauchst du nicht, ohne ihn läuft alles. Mit deinem eigenen fragt VerseKit Preise, Shops und Schiffe unter deinem Namen bei UEX ab. Unter Einstellungen → Verbindungen → Dienste öffnet „Token bei UEX holen“ die Seite „Meine Apps“ von UEX." data-en="You do not need the token, everything works without it. With your own, VerseKit asks UEX for prices, shops and ships in your name. Under Settings → Connections → Services, “Get a token at UEX” opens the page My Apps at UEX.">Den Token brauchst du nicht, ohne ihn läuft alles. Mit deinem eigenen fragt VerseKit Preise, Shops und Schiffe unter deinem Namen bei UEX ab. Unter Einstellungen → Verbindungen → Dienste öffnet „Token bei UEX holen“ die Seite „Meine Apps“ von UEX.</p>
         <figure class="bild">
           <img class="zoom" src="../assets/faq-uex-token.png" width="1200" height="611" loading="lazy"
                alt="Die Seite „Meine Apps“ bei UEX: ein Pfeil mit der Nummer 1 zeigt auf die Überschrift „Meine Apps“, ein Pfeil mit der Nummer 2 auf die Zeile „Bearer-Token“ unten in der App"
                data-en-alt="The page My Apps at UEX: an arrow marked 1 points to the heading “My Apps”, an arrow marked 2 to the line “Bearer token” at the bottom of the app">
         </figure>
         <p data-de="Dort meldest du dich an und legst eine App an, der Name ist egal (1). Unten in der App klappst du „Bearer-Token“ auf und kopierst ihn (2). Zurück in VerseKit fügst du ihn ins Feld ein, drückst „Speichern“ und prüfst mit „Verbindung testen“. Der Token bleibt auf deinem Rechner und wird nie angezeigt." data-en="Sign in there and create an app, the name does not matter (1). At the bottom of the app, open “Bearer token” and copy it (2). Back in VerseKit, paste it into the field, press “Save” and check with “Test connection”. The token stays on your computer and is never shown.">Dort meldest du dich an und legst eine App an, der Name ist egal (1). Unten in der App klappst du „Bearer-Token“ auf und kopierst ihn (2). Zurück in VerseKit fügst du ihn ins Feld ein, drückst „Speichern“ und prüfst mit „Verbindung testen“. Der Token bleibt auf deinem Rechner und wird nie angezeigt.</p>
+      </details>
+      <details id="ware-verkaufen">
+        <summary data-de="Wo verkaufe ich meine Ware am besten, und welche Route fliege ich?" data-en="Where do I best sell my goods, and which route do I fly?">Wo verkaufe ich meine Ware am besten, und welche Route fliege ich?</summary>
+        <ol>
+          <li data-de="Öffne im Menü Handel → Handel den Reiter „Waren“ und lass „Verkaufen“ gewählt."
+              data-en="In the menu, open Trade → Trade, tab “Goods”, and leave “Sell” selected.">Öffne im Menü Handel → Handel den Reiter „Waren“ und lass „Verkaufen“ gewählt.</li>
+          <li data-de="Tippe die Ware bei „Ware suchen“ ein und wähle sie. Trag an der Ware die Menge in SCU ein. Weitere Waren fügst du genauso hinzu, „Aus Mein Lager“ übernimmt, was dort liegt."
+              data-en="Type the good into “Search a good” and pick it. Enter the amount in SCU next to the good. Add more goods the same way; “From My Inventory” takes over what is stored there.">Tippe die Ware bei „Ware suchen“ ein und wähle sie. Trag an der Ware die Menge in SCU ein. Weitere Waren fügst du genauso hinzu, „Aus Mein Lager“ übernimmt, was dort liegt.</li>
+          <li data-de="Die Ansicht „Orte“ zeigt, wo du verkaufen kannst. Oben stehen die Orte, die die meisten deiner Waren abnehmen, danach zählt der Preis. Du siehst den Preis je SCU und den Gesamtpreis für deine Menge."
+              data-en="The view “Places” shows where you can sell. The places that take the most of your goods come first, then the price counts. You see the price per SCU and the total for your amount.">Die Ansicht „Orte“ zeigt, wo du verkaufen kannst. Oben stehen die Orte, die die meisten deiner Waren abnehmen, danach zählt der Preis. Du siehst den Preis je SCU und den Gesamtpreis für deine Menge.</li>
+          <li data-de="Für die Reihenfolge wählst du „Route“. VerseKit verteilt deine Waren auf wenige Stationen, sodass möglichst viel dabei herauskommt. Wie viele es höchstens sein dürfen, stellst du ein, und bei „Start (freiwillig)“ gibst du an, wo du gerade bist. Zuerst kommt die nächste Station mit bekannter Strecke, wo keine bekannt ist, die mit dem größeren Erlös."
+              data-en="For the order, choose “Route”. VerseKit spreads your goods over a few stations so that as much as possible comes out of it. You set how many stations there may be at most, and under “Start (optional)” you enter where you are now. The nearest station with a known distance comes first; where none is known, the one with the larger proceeds does.">Für die Reihenfolge wählst du „Route“. VerseKit verteilt deine Waren auf wenige Stationen, sodass möglichst viel dabei herauskommt. Wie viele es höchstens sein dürfen, stellst du ein, und bei „Start (freiwillig)“ gibst du an, wo du gerade bist. Zuerst kommt die nächste Station mit bekannter Strecke, wo keine bekannt ist, die mit dem größeren Erlös.</li>
+          <li data-de="Nimmt eine Station nichts mehr ab, klick auf „Hier voll“. Nach einem Verkauf klick auf „Hier verkauft“. In beiden Fällen rechnet VerseKit die Route neu."
+              data-en="If a station takes no more, click “Full here”. After a sale, click “Sold here”. In both cases VerseKit calculates the route again.">Nimmt eine Station nichts mehr ab, klick auf „Hier voll“. Nach einem Verkauf klick auf „Hier verkauft“. In beiden Fällen rechnet VerseKit die Route neu.</li>
+        </ol>
+        <figure class="bild">
+          <img class="zoom" data-bild="faq-verkauf-ware.png" src="../assets/faq-verkauf-ware.png" width="950" height="602" loading="lazy"
+               alt="Der Reiter „Waren“ auf der Seite „Handel“: Pfeile zeigen auf die Warensuche (1), die Menge an der Ware (2) und die Umschaltung zwischen „Orte“ und „Route“ (3)"
+               data-en-alt="The tab “Goods” on the page “Trade”: arrows point to the goods search (1), the amount next to the good (2) and the switch between “Places” and “Route” (3)">
+          <figcaption data-de="1: Ware suchen. 2: Menge in SCU eintragen. 3: Zwischen Orten und Route wechseln."
+                      data-en="1: search the good. 2: enter the amount in SCU. 3: switch between places and route.">1: Ware suchen. 2: Menge in SCU eintragen. 3: Zwischen Orten und Route wechseln.</figcaption>
+        </figure>
+        <p data-de="Die Preise sind Meldungen von Spielern bei UEX. Wie alt sie sind, steht neben „Preise aktualisieren“. Wie viel eine Station gerade wirklich abnimmt, weiß vorher niemand sicher. Willst du erst einkaufen und dann verkaufen, nimm den Reiter „Fahrten“."
+           data-en="The prices are reports from players at UEX. Their age stands next to “Refresh prices”. How much a station really takes right now, nobody knows for sure in advance. If you want to buy first and sell afterwards, use the tab “Trade runs”.">Die Preise sind Meldungen von Spielern bei UEX. Wie alt sie sind, steht neben „Preise aktualisieren“. Wie viel eine Station gerade wirklich abnimmt, weiß vorher niemand sicher. Willst du erst einkaufen und dann verkaufen, nimm den Reiter „Fahrten“.</p>
       </details>
     </div>
 
@@ -299,6 +330,10 @@
       <details>
         <summary data-de="Das PTU zeigt eine andere Sprache als LIVE" data-en="PTU shows a different language than LIVE">Das PTU zeigt eine andere Sprache als LIVE</summary>
         <p data-de="Jeder Kanal hat seine eigene Textdatei. Unter Spiel-Einstellungen → Übersetzung hat PTU den Schalter „Wie LIVE“. Ist er an, nimmt PTU dieselbe Sprache und Quelle wie LIVE und zieht bei jeder Änderung mit. Ist er aus, behält PTU seine eigene Wahl. Eine neue Sprache gilt ab dem nächsten Spielstart." data-en="Every channel has its own text file. Under Game settings → Translation, PTU has the switch “Same as LIVE”. When it is on, PTU takes the same language and source as LIVE and follows every change. When it is off, PTU keeps its own choice. A new language applies from the next game start.">Jeder Kanal hat seine eigene Textdatei. Unter Spiel-Einstellungen → Übersetzung hat PTU den Schalter „Wie LIVE“. Ist er an, nimmt PTU dieselbe Sprache und Quelle wie LIVE und zieht bei jeder Änderung mit. Ist er aus, behält PTU seine eigene Wahl. Eine neue Sprache gilt ab dem nächsten Spielstart.</p>
+      </details>
+      <details>
+        <summary data-de="Wie schalte ich zwischen LIVE und PTU um?" data-en="How do I switch between LIVE and PTU?">Wie schalte ich zwischen LIVE und PTU um?</summary>
+        <p data-de="Oben in der Titelleiste stehen die Kanäle, die du installiert und schon gestartet hast. Ein Klick stellt VerseKit um, danach lesen alle Seiten, das Overlay und die Steuerung die Daten dieses Kanals. Läuft das Spiel in einem anderen Kanal, fragt VerseKit, ob es umschalten soll; ohne Klick schaltet nichts um. Solange ein Testkanal gelesen wird, geht nichts ans Basetool oder an Orga-Server, und deine LIVE-Daten bleiben unberührt." data-en="At the top of the title bar stand the channels you have installed and already started. A click switches VerseKit over, and all pages, the overlay and the controls read the data of that channel. If the game runs in another channel, VerseKit asks whether to switch; nothing switches without a click. While a test channel is read, nothing goes to the Basetool or to org servers, and your LIVE data stay untouched.">Oben in der Titelleiste stehen die Kanäle, die du installiert und schon gestartet hast. Ein Klick stellt VerseKit um, danach lesen alle Seiten, das Overlay und die Steuerung die Daten dieses Kanals. Läuft das Spiel in einem anderen Kanal, fragt VerseKit, ob es umschalten soll; ohne Klick schaltet nichts um. Solange ein Testkanal gelesen wird, geht nichts ans Basetool oder an Orga-Server, und deine LIVE-Daten bleiben unberührt.</p>
       </details>
       <details>
         <summary data-de="Der Signatur-Scanner zeigt beim Minen nichts an" data-en="The signature scanner shows nothing while mining">Der Signatur-Scanner zeigt beim Minen nichts an</summary>
@@ -424,6 +459,7 @@
         <a href="../herunterladen/#sicher" data-de="Ist das sicher?" data-en="Is it safe?">Ist das sicher?</a>
         <a href="../deine-daten/" data-de="Deine Daten" data-en="Your data">Deine Daten</a>
         <a href="../streamdeck/" data-de="Stream Deck" data-en="Stream Deck">Stream Deck</a>
+        <a href="../touchportal/" data-de="Touch Portal" data-en="Touch Portal">Touch Portal</a>
         <a href="./" data-de="Häufige Fragen" data-en="FAQ">Häufige Fragen</a>
         <a href="../aenderungen/" data-de="Änderungen" data-en="Changelog">Änderungen</a>
         <a href="https://github.com/Xharig/VerseKit">GitHub</a>
@@ -464,7 +500,7 @@
   </div>
 </footer>
 
-<script src="../assets/seite.js?v=18"></script>
+<script src="../assets/seite.js?v=19"></script>
 <script src="../assets/besuch.js?v=1"></script>
 
 </body>

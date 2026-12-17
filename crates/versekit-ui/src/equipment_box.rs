@@ -214,6 +214,8 @@ pub struct EquipmentState {
     pub(crate) order_loaded: bool,
     /// Every fold open (for the tests).
     pub(crate) open_all: bool,
+    /// The ship whose box opens, with its cart, when it is drawn next (a jump to the ship).
+    pub(crate) unfold: Option<String>,
     /// The parts of the open boxes that no shop price is known for, `(code, name)`: the page looks them up.
     pub(crate) missing: Vec<(String, String)>,
     /// The field for share codes, while one box has it open.
@@ -239,7 +241,7 @@ pub(crate) struct Ctx<'a> {
 pub(crate) type OthersOf<'a> = dyn Fn(&Map) -> Vec<(String, Equipment)> + 'a;
 
 /// A fold of the box. Its identifier is the ship, not the title: the count in the title changes with every tick.
-fn fold(title: &str, salt: &str, key: &str, open_all: bool) -> egui::CollapsingHeader {
+fn fold<'a>(title: &'a str, salt: &str, key: &str, open_all: bool) -> egui::CollapsingHeader<'a> {
     let header = widgets::collapsing(title).id_salt((salt.to_string(), key.to_string()));
     if open_all { header.open(Some(true)) } else { header }
 }
@@ -775,7 +777,11 @@ fn cart_item(ui: &mut Ui, scheme: &Scheme, line: &Line, actions: &mut Vec<Action
             }
             let name = if line.count > 1 { format!("{} × {}", line.count, line.name) } else { line.name.clone() };
             let tone = if line.done { scheme.sub } else { scheme.fg };
-            row.label(widgets::bold(row, name, egui::TextStyle::Body).color(color(tone)));
+            let mut shown = widgets::bold(row, name, egui::TextStyle::Body);
+            if line.done {
+                shown = shown.color(color(tone));
+            }
+            crate::links::name_link_text(row, &[crate::links::Kind::Item], &line.name, shown, Some(color(tone)));
             let hint = if line.done {
                 t("s_wk_eingebaut")
             } else if line.factory_name.is_empty() {
@@ -1303,7 +1309,8 @@ fn share_bar(
         row.add(widgets::Button::new(word, ButtonKind::Normal, scheme).icon(icon).spoken(&spoken)).on_hover_text(t(tip)).clicked()
     };
     ui.horizontal_wrapped(|row| {
-        row.label(widgets::bold(row, ship.to_string(), egui::TextStyle::Body));
+        let name = widgets::bold(row, ship.to_string(), egui::TextStyle::Body);
+        crate::links::name_link_text(row, &[crate::links::Kind::Ship], ship, name, None);
         let count = if to_get == 0 {
             sub(scheme, t("s_wk_zu_besorgen_keins"))
         } else {
@@ -1357,6 +1364,7 @@ fn share_bar(
 }
 
 /// The cart: the parts, those fitted, the sum and the route.
+#[allow(clippy::too_many_arguments)]
 fn cart_part(
     ui: &mut Ui,
     scheme: &Scheme,
@@ -1364,12 +1372,13 @@ fn cart_part(
     state: &mut EquipmentState,
     key: &str,
     lines: &[Line],
+    unfold: bool,
     actions: &mut Vec<Action>,
 ) {
     let (done, open): (Vec<Line>, Vec<Line>) = lines.iter().cloned().partition(|l| l.done);
     let title = tf("s_wk_posten", &[("n", Arg::from(open.len()))]);
     let open_all = state.open_all;
-    fold(&title, "equipment-cart", key, open_all).show(ui, |inner| {
+    fold(&title, "equipment-cart", key, open_all || unfold).show(ui, |inner| {
         for item in cart::group_items(&open) {
             cart_item(inner, scheme, &item, actions);
         }
@@ -1409,7 +1418,8 @@ pub(crate) fn show(
         Some((_, Value::Object(plan))) => plan.clone(),
         _ => Map::new(),
     };
-    fold(&t("s_wk_titel"), "equipment", key, state.open_all).show(ui, |inner| {
+    let unfold = !wishlist && state.unfold.take_if(|name| name == field_text(entry, "name")).is_some();
+    fold(&t("s_wk_titel"), "equipment", key, state.open_all || unfold).show(ui, |inner| {
         let slots = hardpoints(&ctx.stores.erkul.ships, &ctx.stores.erkul.parts, ship_id(entry), &chosen);
         if slots.is_empty() {
             // No data is not "nothing to get".
@@ -1450,7 +1460,7 @@ pub(crate) fn show(
                     inner.add(egui::Label::new(sub(scheme, t("s_wk_nichts_offen"))).wrap());
                 }
             }
-            _ => cart_part(inner, scheme, ctx, state, key, &lines, &mut actions),
+            _ => cart_part(inner, scheme, ctx, state, key, &lines, unfold, &mut actions),
         }
     });
     if actions.len() > 1 {
@@ -1879,6 +1889,58 @@ mod tests {
                 slot("s1", "Shield", 2, ""),
             ]
         }
+    }
+
+    /// A jump to a ship opens its box and the cart in it, once; the box of another ship stays shut.
+    #[test]
+    fn a_jump_opens_the_box_of_its_ship_and_the_cart_once() {
+        let stores = Stores::load(&folder_with("sprung-aufklappen", TURRET_SLOTS));
+        let ship = entry(
+            r#"{"name": "Test Ship", "hersteller": "", "kurz": "test_ship", "belegung": {
+                "s1": {"ref": "new-shield", "name": "New Shield", "weg": "bauen"}}}"#,
+        );
+        let recipes = vec![RecipeInfo {
+            entity: "new-shield".into(),
+            basis: "New Shield".into(),
+            blueprint: "bp-shield".into(),
+            slots: Vec::new(),
+        }];
+        let extra = Extra { recipes, ..Extra::default() };
+        let shown = |asked: &str| {
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            ctx.all_styles_mut(|style| style.animation_time = 0.0);
+            let scheme = versekit_core::theme::current();
+            let mut state = EquipmentState { unfold: Some(asked.to_string()), ..EquipmentState::default() };
+            let mut texts = Vec::new();
+            for _ in 0..4 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 2400.0))),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let box_ctx = Ctx { stores: &stores, extra: &extra, sources: &Fake, paths: None, others: None };
+                    show(ui, scheme, &box_ctx, &mut state, &ship, "key", false);
+                });
+                output.textures_delta.clear();
+                fn collect(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+                    match shape {
+                        egui::epaint::Shape::Text(text) => out.push(text.galley.text().to_string()),
+                        egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, out)),
+                        _ => {}
+                    }
+                }
+                texts.clear();
+                output.shapes.iter().for_each(|clipped| collect(&clipped.shape, &mut texts));
+            }
+            (texts, state.unfold)
+        };
+        let (open, left) = shown("Test Ship");
+        assert!(open.iter().any(|text| text.contains("20 aUEC Material")), "the cart is open: {open:?}");
+        assert_eq!(left, None, "asked for once");
+        let (shut, left) = shown("Another Ship");
+        assert!(!shut.iter().any(|text| text.contains("20 aUEC Material")), "{shut:?}");
+        assert_eq!(left.as_deref(), Some("Another Ship"), "waits for its own box");
     }
 
     /// One frame of the box, with its folds open.
@@ -2984,9 +3046,10 @@ mod tests {
         assert!(pods[..3].iter().zip(&pods[1..4]).all(|(a, b)| a.min.x < b.min.x), "{pods:?}");
         assert!(same(pods[4].min.x, pods[0].min.x), "the second row starts where the first does: {pods:?}");
         // Three modules are a line each, not a grid: they stand below one another.
-        let modules: Vec<egui::Rect> =
+        let mut modules: Vec<egui::Rect> =
             fields.iter().filter(|(name, _)| name.starts_with("Bergbaukopf 1 S2: Bergbau-Modul S1, Platz")).map(|(_, r)| *r).collect();
         assert_eq!(modules.len(), 3, "{:?}", fields.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>());
+        modules.sort_by(|a, b| a.min.y.partial_cmp(&b.min.y).expect("numbers"));
         assert!(modules.windows(2).all(|w| w[1].min.y > w[0].max.y - 1.0), "{modules:?}");
         // A narrow window has fewer in a row, never a slot cut off.
         let narrow = nodes_of(&ctx, &stores, &ship, &mut state, Role::ComboBox, 380.0);

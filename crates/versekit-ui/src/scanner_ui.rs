@@ -34,6 +34,7 @@ use versekit_core::jsonio::Value;
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::mining_data::MiningData;
 use versekit_core::paths::Paths;
+use versekit_core::screen_grab::ScreenUse;
 use versekit_core::signature_scan::{self, OwnFiles};
 use versekit_core::signature_watch::{self, Frame, Screen, Source};
 use versekit_core::signature_window::{self, Hint, Layout};
@@ -304,7 +305,7 @@ impl Default for ScannerState {
             delay: game_picture::DEFAULT_DELAY,
             hotkey: None,
             switch_hotkey: None,
-            screen: || Box::new(Screen),
+            screen: || Box::new(Screen(ScreenUse::OnePicture)),
             own: own_digits::OwnView::default(),
             queue: Vec::new(),
             queue_read: f64::NEG_INFINITY,

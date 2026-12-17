@@ -27,7 +27,7 @@ use versekit_core::stock_deductions::{self, Deduction, Taken};
 use versekit_core::theme::Scheme;
 use versekit_core::{formats, stock_use};
 
-use super::{CraftingState, g, rounded3, sub};
+use super::{CraftingState, g, rounded3};
 use crate::color;
 use crate::widgets::{self, ButtonKind};
 
@@ -125,9 +125,11 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState) {
 fn row(ui: &mut Ui, scheme: &Scheme, state: &CraftingState, entry: &Deduction) -> bool {
     let name = format!("{}× {}", entry.count, entry.blueprint);
     let head = format!("{} · {name}", when(entry.at));
-    ui.add(egui::Label::new(RichText::new(head).color(color(scheme.fg))).wrap());
+    crate::links::name_link_text(ui, &[crate::links::Kind::Blueprint], &entry.blueprint, RichText::new(head), Some(color(scheme.fg)));
     for taken in &entry.taken {
-        ui.add(egui::Label::new(sub(scheme, good(state, taken))).wrap());
+        let material = taken.entry.get("material").and_then(Value::as_str).unwrap_or_default();
+        let shown = RichText::new(good(state, taken)).small();
+        crate::links::name_link_text(ui, &[crate::links::Kind::Ore], material, shown, Some(color(scheme.sub)));
     }
     if entry.undone {
         ui.label(RichText::new(t("s_lg_verlauf_erledigt")).small().color(color(scheme.accent)));

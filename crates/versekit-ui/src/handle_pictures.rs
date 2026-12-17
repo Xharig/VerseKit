@@ -161,7 +161,7 @@ impl Pictures {
         let radius = box_radius(scheme);
         match texture {
             Some(texture) => {
-                let fit = fit(texture.size_vec2(), size);
+                let fit = fit(texture.resolution_vec2(), size);
                 egui::Image::from_texture(egui::load::SizedTexture::new(texture.id(), fit))
                     .corner_radius(radius)
                     .paint_at(ui, Rect::from_center_size(rect.center(), fit));
@@ -242,9 +242,9 @@ pub(crate) mod tests {
     #[test]
     fn a_picture_is_decoded_and_made_small_and_noise_is_none() {
         let small = decode(&png(40, 20)).expect("decoded");
-        assert_eq!(small.size, [40, 20]);
+        assert_eq!(small.resolution(), [40, 20]);
         let large = decode(&png(640, 320)).expect("decoded");
-        assert_eq!(large.size, [SIDE_MAX as usize, SIDE_MAX as usize / 2]);
+        assert_eq!(large.resolution(), [SIDE_MAX as usize, SIDE_MAX as usize / 2]);
         assert!(decode(b"<html>kein Bild</html>").is_none());
         assert_eq!(fit(egui::vec2(200.0, 100.0), 36.0), egui::vec2(36.0, 18.0));
     }

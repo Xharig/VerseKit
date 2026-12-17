@@ -119,3 +119,5 @@ pub const E_LIMIT: &str = "LIMIT";
 pub const E_EMPTY: &str = "EMPTY";
 /// Fetching is switched off (`VERSEKIT_NO_NET`) and the org lies on another computer (only found here).
 pub const E_OFFLINE: &str = "OFFLINE";
+/// Nothing is sent while the game of a test channel is followed (only found here, `Paths::sync_gate`).
+pub const E_TEST_CHANNEL: &str = "TEST_CHANNEL";

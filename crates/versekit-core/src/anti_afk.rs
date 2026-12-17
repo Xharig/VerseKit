@@ -1196,7 +1196,9 @@ impl Runner {
 // The system
 // ---------------------------------------------------------------------------
 
-/// The real system: Windows does it all, elsewhere nothing is supported.
+/// The real system: Windows does it all. Linux sends keys ([`crate::linux_keys`]) and tells the game in front under
+/// X11 and XWayland, but cannot follow the input of the player, so anti-AFK stays unsupported there; elsewhere
+/// nothing is supported.
 pub struct System;
 
 /// Sends key events as the player's own (a key of the Stream Deck), not marked as anti-AFK's.
@@ -1209,10 +1211,27 @@ pub fn send_player_keys(events: &[KeyEvent]) -> Result<(), SendError> {
     {
         windows_system::send_unmarked(events)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_keys::send(events)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = events;
         Err(SendError("no api".into()))
+    }
+}
+
+/// Why keys cannot go into the game on this system whatever the rights of the processes: on Linux
+/// [`crate::linux_keys::BLOCK`] where this process may not write `/dev/uinput`; `None` otherwise.
+pub fn key_block() -> Option<&'static str> {
+    #[cfg(target_os = "linux")]
+    {
+        (!crate::linux_keys::writable()).then_some(crate::linux_keys::BLOCK)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
     }
 }
 
@@ -1241,7 +1260,29 @@ pub fn game_process_elevated() -> Option<bool> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+impl Platform for System {
+    fn supported(&self) -> bool {
+        false
+    }
+    fn game_in_front(&self) -> bool {
+        crate::screen_grab::foreground_is_game()
+    }
+    fn idle_seconds(&self) -> Option<f64> {
+        None
+    }
+    fn game_needs_admin(&self) -> Option<bool> {
+        None
+    }
+    fn press(&self, keys: &[Key]) -> Result<(), SendError> {
+        press_with(keys, HOLD, &mut |events| crate::linux_keys::send(events))
+    }
+    fn watch_sticks(&self) -> Option<Box<dyn StickWatch>> {
+        None
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 impl Platform for System {
     fn supported(&self) -> bool {
         false

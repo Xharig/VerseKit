@@ -62,6 +62,8 @@ pub struct View<'a> {
     pub contracts: &'a [ContractLine],
     /// The most contracts the game allows at a time, for the head of the bar (`3/10`).
     pub contracts_max: usize,
+    /// Whether a standing bounty contract shows its count of kills.
+    pub bounty_line: bool,
     /// The contracts that ended in this session and wait to be taken again, one finished line each ("title ·
     /// available in: 25:00"): in the bar of the contracts, below the running ones.
     pub cooldowns: &'a [String],
@@ -131,6 +133,18 @@ pub struct View<'a> {
     pub compass: Option<f64>,
     /// The band stands in the overlay above the tabs, not in a window of its own.
     pub compass_inside: bool,
+    /// The question whether to follow another channel of the game, above everything else; `None` while there is none.
+    pub channel: Option<&'a ChannelPrompt>,
+}
+
+/// The question about the channel of the game, with its two answers and their hints.
+#[derive(Clone, Debug)]
+pub struct ChannelPrompt {
+    pub text: String,
+    pub yes: String,
+    pub yes_hint: String,
+    pub no: String,
+    pub no_hint: String,
 }
 
 /// The lines of the overlay that come from the game telemetry.
@@ -386,6 +400,10 @@ pub struct Output {
     pub update_now: bool,
     /// That button in window points, and whether it can be used; `None` while the line is not drawn.
     pub update_button: Option<(Rect, bool)>,
+    /// The answer to the question about the channel: `true` to switch, `false` not to be asked again.
+    pub channel_answer: Option<bool>,
+    /// The two answer buttons in window points, empty while no question stands.
+    pub channel_buttons: Vec<Rect>,
     /// A tab was clicked.
     pub tab: Option<Pane>,
     /// A tab was dragged out of the window and let go there, or its button asked for a window of its own.
@@ -700,6 +718,28 @@ fn hangar_line(ui: &mut Ui, s: &Scheme, line: &OverlayLine, out: &mut Output) {
     out.drawn.push(format!("{} {}", line.label, line.text));
 }
 
+/// The question about the channel: its text and the two answers, in a line that wraps where the window is narrow.
+fn channel_prompt(ui: &mut Ui, s: &Scheme, prompt: &ChannelPrompt, out: &mut Output) {
+    ui.horizontal_wrapped(|row| {
+        row.spacing_mut().item_spacing.x = 6.0;
+        row.add(egui::Label::new(RichText::new(&prompt.text).small().strong().color(color(s.accent))).wrap());
+        let yes = crate::widgets::Button::new(&prompt.yes, crate::widgets::ButtonKind::Strong, s);
+        let yes = row.add(yes);
+        out.channel_buttons.push(yes.rect);
+        if hover_hint(row, yes, &prompt.yes_hint, &mut out.hint).clicked() {
+            out.channel_answer = Some(true);
+        }
+        let no = crate::widgets::Button::new(&prompt.no, crate::widgets::ButtonKind::Normal, s);
+        let no = row.add(no);
+        out.channel_buttons.push(no.rect);
+        if hover_hint(row, no, &prompt.no_hint, &mut out.hint).clicked() {
+            out.channel_answer = Some(false);
+        }
+    });
+    ui.add_space(4.0);
+    out.drawn.push(prompt.text.clone());
+}
+
 /// The line of an update that has waited `days` whole days, in yellow, with the button that installs it now at its
 /// right end. While the game runs the button is grey and its hint says why: the update never comes in the game.
 fn update_waiting_line(ui: &mut Ui, s: &Scheme, version: &str, days: u64, game: bool, out: &mut Output) {
@@ -963,6 +1003,14 @@ fn contracts_bar(ui: &mut Ui, view: &View, out: &mut Output) {
             out.hide = Some(line.title.clone());
         }
         out.contract_texts.push(text);
+        if let Some(tally) = line.bounty.filter(|_| view.bounty_line) {
+            let count = bounty_text(tally);
+            ui.horizontal_top(|ui| {
+                ui.add_space(indent);
+                quiet(ui, &count);
+            });
+            out.contract_texts.push(count);
+        }
         if line.grey {
             let why = t("ov_a_unklar");
             ui.horizontal_top(|ui| {
@@ -999,6 +1047,16 @@ fn contracts_bar(ui: &mut Ui, view: &View, out: &mut Output) {
     }
     cooldown_lines(ui, view, out);
     ui.add_space(2.0);
+}
+
+/// What a standing contract that pays per kill brought in this session; the money is covered in the streamer mode.
+fn bounty_text(tally: versekit_core::bounty::Tally) -> String {
+    let money = crate::finance_page::money(tally.amount as f64);
+    match tally.count {
+        0 => t("ov_a_dauer_leer"),
+        1 => tf("ov_a_dauer_1", &[("0", money.into())]),
+        count => tf("ov_a_dauer", &[("0", i64::from(count).into()), ("1", money.into())]),
+    }
 }
 
 /// The contracts that wait to be taken again, one quiet line each, under the running ones.
@@ -1174,6 +1232,9 @@ fn draw(ui: &mut Ui, view: &View) -> Output {
                 ui.add(egui::Label::new(text).wrap());
             });
         };
+        if let Some(prompt) = view.channel {
+            channel_prompt(&mut content, s, prompt, &mut out);
+        }
         let status = RichText::new(view.status.render()).small().color(color(s.sub));
         match view.shard.filter(|_| view.game) {
             Some(shard) => status_with_shard(&mut content, s, status, shard, view.shard_hint, view.anchored, &mut out),
@@ -1836,6 +1897,7 @@ mod tests {
             rows,
             contracts: &[],
             contracts_max: 10,
+            bounty_line: true,
             hidden: None,
             cooldowns: &[],
             refinery: &[],
@@ -1867,6 +1929,7 @@ mod tests {
             telemetry: None,
             compass: None,
             compass_inside: false,
+            channel: None,
         }
     }
 
@@ -2757,6 +2820,53 @@ mod tests {
     }
 
     /// The line "earned today" stands under the balance in the tab "Sonstiges", in green or red by its sign.
+    /// A standing bounty contract beside a normal one: its count stands under it, it is not counted as running, the
+    /// switch takes the line away and the streamer mode covers the money.
+    #[test]
+    fn a_standing_bounty_contract_shows_its_kills_under_it() {
+        use versekit_core::bounty::Tally;
+        use versekit_core::language::{Choice, set_thread_language};
+        use versekit_core::streamer;
+        let _language = crate::language_lock();
+        let scheme = theme::by_id("original").expect("scheme");
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        let mut standing = line("A Call to Arms", "A Call to Arms", &[], false);
+        standing.bounty = Some(Tally { count: 3, amount: 1500 });
+        let contracts = [standing, line("Cargo run", "Cargo run", &["Deliver the boxes"], false)];
+        let size = vec2(300.0, 300.0);
+        for (choice, name) in [(Choice::De, "de"), (Choice::En, "en")] {
+            set_thread_language(choice);
+            let mut v = view(scheme, &rows, &status, Shown::Open);
+            v.contracts = &contracts;
+            let count = bounty_text(Tally { count: 3, amount: 1500 });
+            let (out, painted) = frame(&v, size, None);
+            assert!(painted.contains(&count) && out.contract_texts.contains(&count), "{painted:?}");
+            assert!(count.contains('3') && count.contains("1"), "{count}");
+            assert!(out.contract_texts.contains(&contracts_head(1, 10)), "{:?}", out.contract_texts);
+            v.bounty_line = false;
+            let (out, painted) = frame(&v, size, None);
+            assert!(!painted.contains(&count) && out.contract_texts.contains(&contracts_head(1, 10)), "{painted:?}");
+            v.bounty_line = true;
+            streamer::set_thread_active(Some(true));
+            let covered = bounty_text(Tally { count: 3, amount: 1500 });
+            assert!(covered.contains(&streamer::placeholder()) && !covered.contains("500"), "{covered}");
+            streamer::set_thread_active(None);
+            for (number, scheme) in crate::test_picture::dark_and_light().into_iter().enumerate() {
+                let ctx = egui::Context::default();
+                crate::install(&ctx);
+                crate::apply(&ctx, scheme);
+                let mut v = view(scheme, &rows, &status, Shown::Open);
+                v.contracts = &contracts;
+                v.opacity = 1.0;
+                let image = crate::test_picture::frame(&ctx, scheme, size, 2.0, |ui| {
+                    show(ui, &v);
+                });
+                crate::test_picture::keep(&image, &format!("abschuesse-{name}-{number}.png"));
+            }
+        }
+        set_thread_language(Choice::De);
+    }
+
     #[test]
     fn the_line_earned_today_stands_in_other() {
         let scheme = theme::by_id("original").expect("scheme");
@@ -3840,6 +3950,7 @@ mod tests {
 
     fn line(title: &str, text: &str, goals: &[&str], grey: bool) -> ContractLine {
         ContractLine {
+            bounty: None,
             title: title.into(),
             text: Message::Plain(text.into()),
             goals: goals.iter().map(|g| (*g).to_string()).collect(),

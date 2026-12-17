@@ -590,6 +590,12 @@ impl StockState {
         std::mem::take(&mut self.counted)
     }
 
+    /// The raw and the trade file the page reads and writes.
+    #[cfg(test)]
+    pub(crate) fn files(&self) -> Option<&(String, String)> {
+        self.files.as_ref()
+    }
+
     /// With own data: both stock files and the helper lists of the data folder.
     pub fn with_files(paths: &Paths) -> StockState {
         let raw = paths.app_file(stock::RAW_FILE);
@@ -600,7 +606,7 @@ impl StockState {
             raw: Vec::new(),
             trade: Vec::new(),
             data: StockData::load(|name| paths.app_file(name)),
-            tags: versekit_core::catalog_cache::load_current(paths)
+            tags: versekit_core::catalog_cache::load_current_shared(paths)
                 .map(|catalog| versekit_core::stock_data::item_tags(&catalog))
                 .unwrap_or_default(),
             mining: MiningData::load(&paths.app_file(versekit_core::mining_data::FILE)),
@@ -2894,9 +2900,15 @@ fn draw_line(
         + if marks.len() > full { rest_width(marks.len() - full) } else { 0.0 };
     if !nested {
         let room = (cell.available_width() - marks_width - tag_width).max(40.0);
+        let known = match line {
+            Line::Group(_, rows, _) => &rows[0].name,
+            Line::Post(row, _) => &row.name,
+        };
         cell.scope(|c| {
             c.set_max_width(room);
-            c.add(egui::Label::new(RichText::new(&name).strong()).truncate());
+            c.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+            let shown = widgets::bold(c, name.clone(), egui::TextStyle::Body);
+            crate::links::name_link_text(c, &[crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good], known, shown, None);
         });
     }
     // The tag right behind the name, how it is mined after the badges; the latter gives way first.
@@ -3028,7 +3040,7 @@ fn summaries(ui: &mut Ui, scheme: &Scheme, state: &StockState, shown: &[Row], la
 }
 
 /// The panel of the open action, framed under the tab row: writing each
-/// part out, or clearing it after a question in the row.
+/// part out, or clearing it after a question.
 fn action_panel(ui: &mut Ui, scheme: &Scheme, state: &mut StockState) {
     let Some(panel) = state.panel else { return };
     if panel == Panel::Move {
@@ -3070,25 +3082,12 @@ fn action_panel(ui: &mut Ui, scheme: &Scheme, state: &mut StockState) {
                 Panel::Clear => {
                     for (part, key) in parts {
                         let count = state.count(*part);
-                        if state.confirm == Some(*part) {
-                            let question = tf("s_mlg_frage", &[("n", Arg::from(count))]);
-                            row.label(RichText::new(question).color(color(scheme.red_text())));
-                            let sure = t("s_mlg_bestaetigen");
-                            if row.add(widgets::Button::new(&sure, ButtonKind::Danger, scheme)).clicked() {
-                                run = Some(*part);
-                            }
-                            if row.add(widgets::Button::new(&t("s_lg_abbrechen"), ButtonKind::Normal, scheme)).clicked()
-                            {
-                                state.confirm = None;
-                            }
-                        } else {
-                            let empty = if *part == Part::Items { t("s_mlg_keine_items") } else { t("s_ml_leer") };
-                            let word = t(key);
-                            let button = widgets::Button::new(&word, ButtonKind::Danger, scheme)
-                                .blocked((count == 0).then_some(empty.as_str()));
-                            if row.add(button).clicked() {
-                                state.confirm = Some(*part);
-                            }
+                        let empty = if *part == Part::Items { t("s_mlg_keine_items") } else { t("s_ml_leer") };
+                        let word = t(key);
+                        let button = widgets::Button::new(&word, ButtonKind::Danger, scheme)
+                            .blocked((count == 0).then_some(empty.as_str()));
+                        if row.add(button).clicked() {
+                            state.confirm = Some(*part);
                         }
                     }
                 }
@@ -3104,6 +3103,21 @@ fn action_panel(ui: &mut Ui, scheme: &Scheme, state: &mut StockState) {
             ui.add(egui::Label::new(RichText::new(t("s_mlg_patch_hilfe")).small().color(color(scheme.sub))).wrap());
         }
     });
+    if panel == Panel::Clear
+        && let Some(part) = state.confirm
+    {
+        let key = match part {
+            Part::Raw => "s_lg_leeren",
+            Part::Goods => "s_ml_ware_leeren",
+            Part::Items => "s_ml_items_leeren",
+        };
+        let question = tf("s_mlg_frage", &[("n", Arg::from(state.count(part)))]);
+        match widgets::question_dialog(ui.ctx(), scheme, "lager-leeren", &t(key), &question, true) {
+            Some(true) => run = Some(part),
+            Some(false) => state.confirm = None,
+            None => {}
+        }
+    }
     if let Some(job) = ask {
         state.ask_file(ui.ctx(), job);
     }
@@ -4313,5 +4327,18 @@ mod tests {
         assert_eq!(kept(&state).0, Some(Value::Bool(false)));
         let _ = std::fs::remove_dir_all(&home);
         let _ = std::fs::remove_dir_all(&again_home);
+    }
+
+    /// The questions before a stock is emptied are windows.
+    #[test]
+    fn the_questions_before_a_stock_is_emptied_are_windows() {
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let scheme = versekit_core::theme::current();
+        for key in ["s_lg_leeren", "s_ml_ware_leeren"] {
+            let state = StockState { panel: Some(Panel::Clear), ..StockState::default() };
+            let add = |ui: &mut Ui, state: &mut StockState| action_panel(ui, scheme, state);
+            crate::question_check::asks_in_a_window(&format!("Lager {key}"), state, add, &[], &t(key), true);
+        }
     }
 }

@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use versekit_core::basetool::blueprint_area::{BlueprintArea, FileBlueprintHost};
 use versekit_core::basetool::config::Config;
-use versekit_core::basetool::connection::{Connection, system_clock};
+use versekit_core::basetool::connection::{Connection, TEST_CHANNEL_PAUSED, system_clock};
 use versekit_core::basetool::demand::{DemandArea, DemandStore};
 use versekit_core::basetool::error::ApiError;
 use versekit_core::basetool::exchange_double::{API, ExchangeDouble, ISSUER};
@@ -93,11 +93,23 @@ fn bench(name: &str, vars: &[(&str, &str)]) -> Bench {
 
 /// `bench` with the transport wrapped (a spy that keeps what really went out).
 fn bench_via(name: &str, vars: &[(&str, &str)], wrap: impl FnOnce(Arc<ExchangeDouble>) -> Arc<dyn Transport>) -> Bench {
+    bench_in(name, vars, "Spiel", wrap)
+}
+
+/// `bench_via` with the game folder named `folder`: `PTU` follows a test channel.
+fn bench_in(
+    name: &str,
+    vars: &[(&str, &str)],
+    folder: &str,
+    wrap: impl FnOnce(Arc<ExchangeDouble>) -> Arc<dyn Transport>,
+) -> Bench {
     let root = versekit_core::testdir::fresh(&format!("basetool-testbetrieb-{name}"));
     std::fs::create_dir_all(root.join(COPY_DATA_FOLDER)).expect("data folder");
     // An empty game folder of its own: the logs of the machine are not read.
-    let game = root.join("Spiel");
+    let game = root.join(folder);
     std::fs::create_dir_all(&game).expect("game folder");
+    // A channel is followed once it has a log.
+    std::fs::write(game.join("Game.log"), "").expect("log");
     let text = root.to_string_lossy().into_owned();
     let game = game.to_string_lossy().into_owned();
     let mut all = vec![(ENV_INSTALL_DIR, game.as_str())];
@@ -125,6 +137,7 @@ fn bench_via(name: &str, vars: &[(&str, &str)], wrap: impl FnOnce(Arc<ExchangeDo
         // Wired as the program wires it (`Wire::system`): lock, kept key, write guard and journal from the host's
         // variables. The budget is the bench's own (the program shares one per run, `guard::run_budget`).
         .with_test_lock(testmode::basetool_locked(&paths))
+        .with_channel_gate(paths.sync_gate())
         .with_kept_key(testmode::basetool_keeps_key(&paths))
         .with_write_guard(testmode::basetool_write_ceiling(&paths))
         .with_journal(Journal::from_env(&paths));
@@ -556,4 +569,22 @@ fn the_journal_notes_only_the_allowed_facts_and_never_a_token() {
     {
         assert!(!text.contains(word), "the journal holds {word:?}");
     }
+}
+
+/// The opened copy of the test above, but its game folder is that of a test channel: every way to the Basetool is
+/// refused before the transport, and the pass does not even start.
+#[test]
+fn while_a_test_channel_is_followed_nothing_reaches_the_basetool() {
+    let vars = [(ENV_BASETOOL_IN_TEST, "1"), OWN_KEY, (ENV_BASETOOL_WRITE_MAX, "1000")];
+    let bench = bench_in("testkanal", &vars, "PTU", |double| double);
+    let conn = bench.sync.connection().clone();
+    assert!(!conn.test_locked() && conn.paused(), "{:?}", bench.paths.test_channel());
+    let refused = bench.sync.pass_now().expect_err("no pass on a test channel");
+    assert_eq!(refused.code, TEST_CHANNEL_PAUSED);
+    for (what, code) in every_write(&conn) {
+        assert_eq!(code.as_deref(), Some(TEST_CHANNEL_PAUSED), "{what}");
+    }
+    bench.sync.disconnect().wait(std::time::Duration::from_secs(10)).expect("disconnected");
+    assert_eq!(bench.double.seen(), Vec::<String>::new(), "not one request reached the transport");
+    assert!(!conn.connected(), "the token is forgotten here");
 }

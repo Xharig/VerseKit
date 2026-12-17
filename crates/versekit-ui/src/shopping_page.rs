@@ -547,6 +547,12 @@ pub(crate) fn sub(scheme: &Scheme, text: impl Into<String>) -> RichText {
     RichText::new(text.into()).small().color(color(scheme.sub))
 }
 
+/// The name the shops page knows a shop by: with its place where several shops carry the name.
+fn shop_name(ctx: &egui::Context, shop: &str, place: &str) -> String {
+    let labelled = format!("{shop} · {place}");
+    if crate::links::leads(ctx, crate::links::Kind::Shop, &labelled) { labelled } else { shop.to_string() }
+}
+
 pub(crate) fn auec(value: f64) -> String {
     trade::auec(language::current(), value)
 }
@@ -671,7 +677,11 @@ fn row(ui: &mut Ui, scheme: &Scheme, k: usize, line: &Line, ticks: &mut Vec<(Lin
                 cell(row, POSITION_WIDTH, sub(scheme, position));
                 cell(row, way_width, sub(scheme, way));
                 let tone = if line.done { scheme.sub } else { scheme.fg };
-                row.label(RichText::new(name).color(color(tone)));
+                let mut shown = RichText::new(name);
+                if line.done {
+                    shown = shown.color(color(tone));
+                }
+                crate::links::name_link_text(row, &[crate::links::Kind::Item], &line.name, shown, Some(color(tone)));
             },
             |right| {
                 right.label(RichText::new(amount).small().color(color(amount_tone)));
@@ -688,7 +698,8 @@ fn ships(ui: &mut Ui, scheme: &Scheme, lines: &[Line], ticks: &mut Vec<(Line, bo
         let end = lines[start..].iter().position(|l| l.ship != ship.ship).map_or(lines.len(), |n| start + n);
         ui.add_space(8.0);
         ui.horizontal_wrapped(|head| {
-            head.label(widgets::bold(head, ship.ship.clone(), egui::TextStyle::Body));
+            let name = widgets::bold(head, ship.ship.clone(), egui::TextStyle::Body);
+            crate::links::name_link_text(head, &[crate::links::Kind::Ship], &ship.ship, name, None);
             let origin = if ship.origin == Origin::Wishlist { "s_ek_aus_wunsch" } else { "s_ek_aus_hangar" };
             head.label(sub(scheme, t(origin)));
         });
@@ -891,7 +902,9 @@ fn stop_block(
                         drag.moves = Some((k, k + 1));
                     }
                 }
-                row.label(widgets::bold(row, title.clone(), egui::TextStyle::Body).color(color(tone)));
+                let head = widgets::bold(row, title.clone(), egui::TextStyle::Body);
+                let item = lines.first().map_or("", |line| line.name.as_str());
+                crate::links::name_link_text(row, &[crate::links::Kind::Item], item, head, Some(color(tone)));
             },
             |right| {
                 right.label(RichText::new(first_price.clone()).color(color(tone)));
@@ -899,7 +912,7 @@ fn stop_block(
         );
         // The further parts in the same weight as the first, under its name.
         let indent = arrows_width + text_width(ui, &format!("{}  ", k + 1), egui::TextStyle::Body, true);
-        for (name, price) in parts.iter().skip(1) {
+        for ((name, price), line) in parts.iter().zip(&lines).skip(1) {
             spread(
                 ui,
                 indent + text_width(ui, name, egui::TextStyle::Body, true),
@@ -907,7 +920,8 @@ fn stop_block(
                 indent,
                 |row| {
                     row.add_space(indent);
-                    row.label(widgets::bold(row, name.clone(), egui::TextStyle::Body).color(color(tone)));
+                    let shown = widgets::bold(row, name.clone(), egui::TextStyle::Body);
+                    crate::links::name_link_text(row, &[crate::links::Kind::Item], &line.name, shown, Some(color(tone)));
                 },
                 |right| {
                     right.label(RichText::new(price.clone()).color(color(tone)));
@@ -1239,7 +1253,11 @@ fn basket_row(
                 *count = Some((line.reference.clone(), n));
             }
             let name_tone = if line.done { scheme.sub } else { scheme.fg };
-            row.label(RichText::new(&line.name).color(color(name_tone)));
+            let mut shown = RichText::new(&line.name);
+            if line.done {
+                shown = shown.color(color(name_tone));
+            }
+            crate::links::name_link_text(row, &[crate::links::Kind::Item], &line.name, shown, Some(color(name_tone)));
             if !one_line {
                 row.end_row();
             }
@@ -1257,7 +1275,8 @@ fn basket_row(
                     ("ort", Arg::from(line.buy.place.as_str())),
                 ],
             );
-            ui.label(sub(scheme, best));
+            let shop = shop_name(ui.ctx(), &line.buy.shop, &line.buy.place);
+            crate::links::name_link_text(ui, &[crate::links::Kind::Shop], &shop, RichText::new(best).small(), Some(color(scheme.sub)));
         }
         // Every shop that sells it, not only the cheapest: the route may pass another one.
         let offers = sources.shops_for(&line.reference);
@@ -1267,7 +1286,9 @@ fn basket_row(
                 for offer in &offers {
                     let place: Vec<&str> =
                         [offer.place.as_str(), offer.system.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
-                    inner.label(sub(scheme, format!("{} · {} · {}", auec(offer.price), offer.shop, place.join(" · "))));
+                    let text = format!("{} · {} · {}", auec(offer.price), offer.shop, place.join(" · "));
+                    let shop = shop_name(inner.ctx(), &offer.shop, &offer.place);
+                    crate::links::name_link_text(inner, &[crate::links::Kind::Shop], &shop, RichText::new(text).small(), Some(color(scheme.sub)));
                 }
             });
         }
@@ -1655,7 +1676,7 @@ fn template_parts(
                     if row_button(row, scheme, "plus", &t("s_ek_vorlage_hinzufuegen"), &part.name, true) {
                         *action = Some(SetAction::Add(set.name.clone(), part.code.clone(), part.name.clone()));
                     }
-                    row.label(&part.name);
+                    crate::links::name_link_text(row, &[crate::links::Kind::Item], &part.name, RichText::new(&part.name), None);
                     let group = shops::group_label(&part.group);
                     let what: Vec<&str> =
                         [group.as_str(), part.maker.as_str()].into_iter().filter(|s| !s.trim().is_empty()).collect();
@@ -1693,7 +1714,7 @@ fn template_part_row(
             if widgets::number_field(row, scheme, &id, &mut n, 1..=999, "") {
                 count = Some(n);
             }
-            row.label(&item.name);
+            crate::links::name_link_text(row, &[crate::links::Kind::Item], &item.name, RichText::new(&item.name), None);
         });
         // The price and where below the name, the bin at the right edge (or under the price where both do
         // not fit side by side).

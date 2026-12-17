@@ -48,7 +48,7 @@ fn deal(time: i64, price: f64, proof: Proof, goods: bool) -> Deal {
 }
 
 fn session(start: i64) -> Session {
-    Session { start, purchases: Vec::new(), sales: Vec::new(), movements: Vec::new(), transfers: Vec::new() }
+    Session { start, purchases: Vec::new(), sales: Vec::new(), movements: Vec::new(), transfers: Vec::new(), awards: Vec::new() }
 }
 
 fn ask(period: Period) -> Ask<'static> {
@@ -609,4 +609,90 @@ fn goods_bought_at_a_terminal_are_a_requested_spending_of_the_trade() {
     assert_eq!((held.trade_purchases.sum, held.trade_purchases.requested_count), (115_710.0, 1));
     assert_eq!((held.shop_purchases.count, held.trade.count), (0, 0));
     assert_eq!(held.spent(), 115_710.0);
+}
+
+fn awards(times: &[i64]) -> Session {
+    let mut one = session(times[0]);
+    one.awards = times.iter().map(|&time| crate::bounty::Award { time, amount: 500 }).collect();
+    one
+}
+
+/// The lines of the bounties: (time, amount, kills, balance).
+fn bounty_lines(account: &Account) -> Vec<(i64, f64, u32, f64)> {
+    let bounties = account.entries.iter().filter(|e| e.kind == Booking::Bounty);
+    bounties.map(|e| (e.time, e.amount, e.quantity, e.balance)).collect()
+}
+
+#[test]
+fn the_payments_of_one_day_are_one_line_dated_at_the_last_payment() {
+    let day = at(2026, 11, 21);
+    let (first, last, next) = (day + 10 * 3600, day + 11 * 3600, day + DAY + 9 * 3600);
+    let sessions = [awards(&[first, last, next])];
+    let account = account_by_day(&[opening(1000, day)], &[], &sessions, &[], &namer(), &utc);
+    assert_eq!(bounty_lines(&account), vec![(last, 1000.0, 2, 2000.0), (next, 500.0, 1, 2500.0)]);
+    assert_eq!(account.entries.len(), 3);
+    assert_eq!(account.balance(), Some(2500.0));
+}
+
+#[test]
+fn the_day_ends_at_local_midnight_of_the_time_zone() {
+    let day = at(2026, 11, 21);
+    // 22:59:59 and 23:00:00 UTC.
+    let times = [day + 23 * 3600 - 1, day + 23 * 3600];
+    let sessions = [awards(&times)];
+    let account =
+        |offset: &dyn Fn(i64) -> i64| account_by_day(&[opening(0, day)], &[], &sessions, &[], &namer(), offset);
+    assert_eq!(bounty_lines(&account(&utc)), vec![(times[1], 1000.0, 2, 1000.0)]);
+    assert_eq!(bounty_lines(&account(&ahead)), vec![(times[0], 500.0, 1, 500.0), (times[1], 500.0, 1, 1000.0)]);
+}
+
+#[test]
+fn sessions_of_the_same_day_share_the_line() {
+    let day = at(2026, 11, 21);
+    let sessions = [awards(&[day + 3600, day + 7200]), awards(&[day + 20 * 3600])];
+    let account = account_by_day(&[opening(0, day)], &[], &sessions, &[], &namer(), &utc);
+    assert_eq!(bounty_lines(&account), vec![(day + 20 * 3600, 1500.0, 3, 1500.0)]);
+}
+
+#[test]
+fn payments_before_the_opening_count_make_no_line() {
+    let day = at(2026, 11, 21);
+    let sessions = [awards(&[day + 100, day + 200, day + 400])];
+    let account = account_by_day(&[opening(0, day + 300)], &[], &sessions, &[], &namer(), &utc);
+    assert_eq!(bounty_lines(&account), vec![(day + 400, 500.0, 1, 500.0)]);
+}
+
+#[test]
+fn a_later_count_ends_the_line_so_that_no_payment_is_booked_twice() {
+    let day = at(2026, 11, 21);
+    let sessions = [awards(&[day + 100, day + 200, day + 400, day + 500])];
+    // The player enters 1300 after the second payment: 1000 from the payments and 300 the log does not see.
+    let counts = [opening(0, day), count(None, 1300, day + 300, &[])];
+    let merged = account_by_day(&counts, &[], &sessions, &[], &namer(), &utc);
+    assert_eq!(bounty_lines(&merged), vec![(day + 200, 1000.0, 2, 1000.0), (day + 500, 1000.0, 2, 2300.0)]);
+    // The balance is the one of a line for each payment.
+    let each = bookings(&sessions, &[], &namer(), day);
+    let mut running = 0.0;
+    for entry in &each {
+        running += entry.amount;
+        if entry.time == day + 200 {
+            running = 1300.0;
+        }
+    }
+    assert_eq!(merged.balance(), Some(running));
+}
+
+#[test]
+fn the_sums_of_the_account_and_of_the_totals_do_not_change() {
+    let day = at(2026, 11, 21);
+    let times: Vec<i64> = (0..40).map(|n| day + n * 5000).collect();
+    let sessions = [awards(&times[..25]), awards(&times[25..])];
+    let account = account_by_day(&[opening(0, day - 1)], &[], &sessions, &[], &namer(), &ahead);
+    let lines = bounty_lines(&account);
+    assert!(lines.len() < times.len() && lines.len() >= 2);
+    let kills: u32 = lines.iter().map(|l| l.2).sum();
+    let sum: f64 = lines.iter().map(|l| l.1).sum();
+    let all = totals(&sessions, &[], Window { from: 0, to: i64::MAX });
+    assert_eq!((kills as usize, sum), (all.bounties.count, all.bounties.sum));
+    assert_eq!(account.balance(), Some(sum));
 }

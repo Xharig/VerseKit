@@ -103,18 +103,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ISCC ended with $LASTEXITCODE" }
           Get-ChildItem dist
 
-      # The provenance over the PLAIN installer; the file itself goes no further than this job.
+      # The provenance over the PLAIN installer; the file itself goes no further than this job. ⚠ No
+      # continue-on-error: the program installs no beta without it, so the run stops here when it fails.
       - name: Build provenance
         id: herkunft
-        continue-on-error: true
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: dist/VerseKit-Setup.exe
-
-      - name: Build provenance failed
-        if: steps.herkunft.outcome == 'failure'
-        run: |
-          echo "::warning title=Build provenance::No build provenance for $env:TAG - the beta goes out without it"
 
       - name: Encrypt the installer
         shell: pwsh
@@ -215,16 +210,12 @@ jobs:
       - name: Pack the AppImage
         run: bash packaging/appimage.sh --pack
 
+      # ⚠ No continue-on-error: the program installs no beta without the provenance.
       - name: Build provenance
         id: herkunft
-        continue-on-error: true
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: dist/VerseKit-x86_64.AppImage
-
-      - name: Build provenance failed
-        if: steps.herkunft.outcome == 'failure'
-        run: echo "::warning title=Build provenance::No build provenance for $TAG - the beta goes out without it"
 
       - name: Encrypt the AppImage
         env:

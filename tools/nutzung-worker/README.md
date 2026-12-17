@@ -94,28 +94,26 @@ Content-Security-Policy (Cloudflare-Regel `VerseKit-Schutz-Header`) im
 
 ## Aufbau der Übersicht
 
-Sechs Blöcke, jeder mit einer Frage als Überschrift, für EINEN Zeitraum oben
-(7, 30, 90 volle Tage bis gestern oder eigener von/bis) mit Vergleich zum gleich
-langen Vorzeitraum. Jede Kachel sagt in einem Satz „Was heißt das?".
+Links eine Seitenleiste (auf dem Handy oben), rechts nur die gewählte Seite, für
+EINEN Zeitraum oben (7, 30, 90 volle Tage bis gestern oder eigener von/bis) mit
+Vergleich zum gleich langen Vorzeitraum. Die gewählte Seite steht in der Adresse
+(`#wachstum-bleiben`), wird gemerkt, und die Zurück-Taste geht zurück.
 
-1. **Läuft VerseKit?** aktive je Tag, Neue, Bleiben nach 7 Tagen, Reichweite;
-   verschiedene Nutzer in 7/30 Tagen (aus `pause`, ehrlich mit dem Anteil der
-   Meldungen ab 5.8.2); Tageskurve mit gestricheltem Vorzeitraum, Wochenkurve auf Klick.
-2. **Welche Funktionen tragen?** Anteil der Meldungen je Funktion mit Trend,
-   Klick zeigt den Wochenverlauf; daneben Neue gegen Treue.
-3. **Bleiben sie?** je Startwoche die Neuen und wie viele an Tag 1, 7, 30 wieder da waren.
-4. **Wo stolpern sie?** die fünf größten Hürden in Klartext (Fehlgriffe, Suche
-   ohne Treffer, viele Klicks, Einrichtungsschritte der Neuen).
-5. **Kommen Updates an?** Update-Annahme als Kurve, „nach X Tagen 80 %“,
-   Downloads je Tag mit den Versionen.
-6. **Wer nutzt VerseKit, woher kommen Neue?** Linux-Anteil, Sprache,
-   Übersetzung; Rest, Herkunft und Länder auf Klick.
+| Gruppe | Seiten |
+|---|---|
+| (oben) | **Auf einen Blick**: vier Kacheln „Wächst VerseKit? / Kommen Updates an? / Was wird genutzt? / Wo hakt es?“, Klick springt in den Bereich |
+| Wachstum | Nutzer und Neue · Aktive je Tag und Woche · Bleiben sie? · Woher kommen Neue? (mit Ländern) |
+| Updates | Update-Annahme (mit Downloads je Tag) · Meldungen je Version · Downloads je Version |
+| Nutzung | Funktionen · Sprache und Übersetzung · Module und Einstellungen · Seiten und Wege · Handlungen und Ereignisse |
+| Probleme | Größte Hürden · Klicks bis zum Ziel · Fehlgriffe · Suche |
+| Rohdaten | alle Rohlisten in einer Tabelle mit Suchfeld und sortierbaren Spalten |
 
-Darunter eingeklappt die **Rohdaten** (Downloads je Version, Seiten, Wege,
-Klicks, Fehlgriffe, Suche, Handlungen, Ereignisse, Fensterdauer). Die Filter
-Plattform und Version greifen nur, wo die Daten sie tragen (`tage` kennt System
-und Version); in den anderen Blöcken sagt die Seite sichtbar, dass der Filter
-dort nicht greift. Sprache ist kein Filter, sie wird getrennt gezählt.
+Listen zeigen zuerst fünf Zeilen („Alle zeigen (N)“), „So wird gezählt“ ist ein
+Knopf je Karte, Zeilen mit Einzelheiten sind klickbar. Die Filter Plattform und
+Version greifen nur, wo die Daten sie tragen (`tage` kennt System und Version);
+sonst sagt die Karte sichtbar, dass der Filter dort nicht greift. Sprache ist
+kein Filter, sie wird getrennt gezählt. Welcher Baustein wo steht:
+`PRUEFLISTE.md`.
 
 Die Rechnungen stehen als reine Funktionen in `erfolg.js` und sind in
 `worker.test.mjs` geprüft. `/daten?tage=N` liefert die Tage ab heute minus N,
@@ -269,5 +267,5 @@ Mutterkopie ändert; dann dort kopieren, nicht hier anpassen.
 ## Prüfen (Code)
 
 ```
-node --test worker.test.mjs
+node --test
 ```

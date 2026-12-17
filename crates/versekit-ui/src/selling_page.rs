@@ -232,6 +232,31 @@ impl SellingState {
         state
     }
 
+    /// One good with its amount in SCU, sold at three stations: for the picture of the questions page.
+    pub fn picture_sample() -> SellingState {
+        let now = trade::now() as i64;
+        let offer = |terminal: &str, price: f64| {
+            format!(r#"{{"t":"{terminal}","n":"TDD","p":{price},"d":{now},"k":"","z":3}}"#)
+        };
+        let text = format!(
+            r#"{{"terminals":{{
+                "7":{{"o":"Area18","s":"Stanton","n":"TDD","q":false}},
+                "8":{{"o":"Lorville","s":"Stanton","n":"TDD","q":false}},
+                "9":{{"o":"Orison","s":"Stanton","n":"TDD","q":false}}}},"geholt":{now},"waren":{{
+                "Laranite":[{},{},{}]}}}}"#,
+            offer("7", 9_200.0),
+            offer("8", 9_000.0),
+            offer("9", 8_700.0),
+        );
+        let mut state = SellingState::default();
+        if let Ok(data) = versekit_core::jsonio::loads(&text) {
+            state.data = Selling::from_value(&data);
+        }
+        state.picks.push("Laranite".to_string());
+        state.amounts.insert("Laranite".to_string(), "200".to_string());
+        state
+    }
+
     /// The route view over two stations, for the layout check: each good sells best at the other one, and the
     /// stations lack a known distance.
     pub fn show_route_sample(&mut self) -> bool {
@@ -408,6 +433,44 @@ impl SellingState {
             Mode::Buy => self.buy_good = Some(name.to_string()),
         }
         self.search.clear();
+    }
+
+    /// The names [`SellingState::open_good`] opens: every good of the price list.
+    pub fn link_names(&self) -> Vec<String> {
+        let mut names = self.data.goods();
+        names.extend(self.data.buy_goods());
+        names
+    }
+
+    /// Changes whenever [`SellingState::link_names`] may have changed.
+    pub fn link_mark(&self) -> u64 {
+        ((self.data.goods.len() as u64) << 32) | self.data.buys.len() as u64
+    }
+
+    /// Shows where a good goes, in the view of the places: it joins the goods chosen for selling, before the
+    /// others; a good nobody buys opens among the goods to buy.
+    pub fn open_good(&mut self, name: &str) {
+        let wanted = versekit_core::paths::name_key(name);
+        let Some(found) = self.link_names().into_iter().find(|n| versekit_core::paths::name_key(n) == wanted) else {
+            return;
+        };
+        self.view = View::Places;
+        self.search.clear();
+        if self.data.known(&found) {
+            self.mode = Mode::Sell;
+            if !self.picks.contains(&found) {
+                self.picks.insert(0, found);
+            }
+        } else {
+            self.mode = Mode::Buy;
+            self.buy_good = Some(found);
+        }
+    }
+
+    /// Is `good` the first of the goods to sell, in the view of the places?
+    #[cfg(test)]
+    pub(crate) fn shows_good(&self, good: &str) -> bool {
+        self.view == View::Places && self.mode == Mode::Sell && self.picks.first().is_some_and(|p| p == good)
     }
 
     /// Buying or selling, without a good chosen (for the tests of the page).
@@ -997,7 +1060,7 @@ fn place_card(
         ui.horizontal_wrapped(|row| {
             let tone = if place.count >= wanted { scheme.accent } else { scheme.sub };
             row.label(RichText::new(format!("{}/{}", place.count, wanted)).strong().color(color(tone)));
-            row.label(RichText::new(&place.terminal).strong());
+            crate::links::name_link_text(row, &[crate::links::Kind::Station], &place.terminal, RichText::new(&place.terminal).strong(), None);
             let location: Vec<&str> =
                 [place.place.as_str(), place.system.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
             if !location.is_empty() {
@@ -1049,7 +1112,11 @@ fn place_card(
                     }
                     None => (hit.good.clone(), scheme.sub),
                 };
-                grid.label(RichText::new(text).color(color(tone)));
+                let mut shown = RichText::new(text);
+                if hit.fill.is_some() {
+                    shown = shown.color(color(tone));
+                }
+                crate::links::name_link_text(grid, &[crate::links::Kind::Ore], &hit.good, shown, Some(color(tone)));
                 right(grid, |g| {
                     if let Some(pieces) = pieces {
                         g.label(formats::amount(lang, pieces, &t("s_lg_stueck")));
@@ -1158,7 +1225,9 @@ fn buy_places(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState, name: &str
     trade::two_sided(
         ui,
         |left| {
-            left.label(RichText::new(tf("s_hd_k_orte", &[("ware", Arg::from(name))])).strong());
+            let head = tf("s_hd_k_orte", &[("ware", Arg::from(name))]);
+            let head = widgets::bold(left, head, egui::TextStyle::Body);
+            crate::links::name_link_text(left, &[crate::links::Kind::Ore], name, head, None);
         },
         |side| {
             if side.add(widgets::Button::new(&t("s_vk_k_uebersicht"), ButtonKind::Normal, scheme)).clicked() {
@@ -1178,7 +1247,7 @@ fn buy_places(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState, name: &str
             ui.set_min_width(ui.available_width() - layout::SAFETY);
             ui.horizontal_wrapped(|row| {
                 row.label(RichText::new(price).color(color(scheme.accent)));
-                row.label(&place.terminal);
+                crate::links::name_link_text(row, &[crate::links::Kind::Station], &place.terminal, RichText::new(&place.terminal), None);
                 let location: Vec<&str> =
                     [place.place.as_str(), place.system.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
                 if !location.is_empty() {

@@ -124,6 +124,7 @@ fn the_values_of_a_contract_read_unknown_where_the_data_state_none() {
     let capped = Contract {
         rank: Some(Rank { name: "Contractor".into(), reputation: 2200 }),
         rank_max: Some(Rank { name: "Elite Contractor".into(), reputation: 95250 }),
+        rank_gone: None,
         ..Contract::default()
     };
     assert_eq!(facts(&capped)[4], "ab Contractor bis Elite Contractor (2.200 bis 95.250 Ruf)");

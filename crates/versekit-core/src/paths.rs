@@ -35,7 +35,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -152,6 +152,21 @@ pub const ENV_INSTALL_DIR: &str = "SC_INSTALL_DIR";
 /// Environment variable that puts every place of the user into one folder (`Host::contained`): cargo sets it for
 /// every test run (`.cargo/config.toml`), so no test reaches the real configuration folder or Documents.
 pub const ENV_TEST_MACHINE: &str = "VERSEKIT_TESTUMGEBUNG";
+
+/// Where the machine of a test run stands for the value `given` of [`ENV_TEST_MACHINE`]: a bare name (no separator,
+/// as `.cargo/config.toml` gives it) is a folder of that name in the temporary folder, one for each working folder
+/// `cwd` (each crate of each worktree has its own, so that runs side by side do not share one); a path stays the path.
+/// The checks make their folders inside the temporary folder only (`testdir::assert_inside_temp`).
+pub fn test_machine_root(given: &str, cwd: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    if given.is_empty() || given.contains(['/', '\\']) || given.contains(':') {
+        return given.to_string();
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    cwd.to_lowercase().hash(&mut hasher);
+    let folder = format!("{given}-{:08x}", hasher.finish() & 0xFFFF_FFFF);
+    std::env::temp_dir().join(folder).to_string_lossy().into_owned()
+}
 
 /// The folders chosen for the other channels on the page „Installation &
 /// Pfade“, `{"PTU": folder, …}`. New in v5: 4.12 only finds them next to
@@ -413,7 +428,11 @@ impl Host {
         }
         legacy::take_over_old_env(&mut host);
         match host.var_set(ENV_TEST_MACHINE).map(String::from) {
-            Some(root) => host.contained(&root),
+            Some(given) => {
+                let root = test_machine_root(&given, &host.cwd);
+                host.set_var(ENV_TEST_MACHINE, &root);
+                host.contained(&root)
+            }
             None => host,
         }
     }
@@ -839,8 +858,13 @@ struct State {
     /// The game folder of the side channel these paths belong to ([`Paths::for_channel`]).
     channel_root: Option<String>,
     /// The test channel the game folder stood on at the last look ([`Paths::test_channel`]), and when.
-    test_channel_memo: Option<(Instant, Option<&'static str>)>,
+    test_channel_memo: Option<(Instant, u64, Option<&'static str>)>,
+    /// The settings as one look read them, for every question these paths are asked ([`Paths::snapshot`]).
+    settings_held: Option<Map>,
 }
+
+/// Answers whether nothing may be sent to the Basetool or an org server ([`Paths::sync_gate`]).
+pub type SyncGate = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// A game channel with a Game.log: name, folder, modification time of the Game.log.
 pub type Channel = (String, String, f64);
@@ -871,6 +895,10 @@ pub const TEST_DATA_FOLDER: &str = "Spieldaten";
 
 /// How long a look at the channel of the game folder holds ([`Paths::test_channel`]).
 const TEST_CHANNEL_MEMO: Duration = Duration::from_secs(2);
+
+/// Counts the switches of the channel made here: every copy of the paths looks anew after one
+/// ([`Paths::forget_channel_memos`]).
+static CHANNEL_SWITCHES: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     /// Set while [`Paths::test_channel`] looks for the game folder on this thread.
@@ -1037,7 +1065,9 @@ impl Paths {
         if self.state().channel_root.is_some() {
             return None;
         }
-        if let Some((at, channel)) = self.state().test_channel_memo
+        let switches = CHANNEL_SWITCHES.load(Ordering::SeqCst);
+        if let Some((at, seen, channel)) = self.state().test_channel_memo
+            && seen == switches
             && at.elapsed() < TEST_CHANNEL_MEMO
         {
             return channel;
@@ -1048,8 +1078,23 @@ impl Paths {
         }
         let channel = self.game_folder().and_then(|folder| test_channel_of(self.host.flavor, &folder));
         LOOKING_FOR_CHANNEL.with(|looking| looking.set(false));
-        self.state().test_channel_memo = Some((Instant::now(), channel));
+        self.state().test_channel_memo = Some((Instant::now(), switches, channel));
         channel
+    }
+
+    /// Forgets which channel and which game folder the last look found, after the game folder was changed here.
+    pub fn forget_channel_memos(&self) {
+        CHANNEL_SWITCHES.fetch_add(1, Ordering::SeqCst);
+        let mut state = self.state();
+        state.test_channel_memo = None;
+        state.auto_scan = None;
+    }
+
+    /// Whether the Basetool and org syncs must send nothing: a test channel is followed. For a thread of its own,
+    /// asked again at every request.
+    pub fn sync_gate(&self) -> SyncGate {
+        let own = self.working_copy();
+        std::sync::Arc::new(move || own.test_channel().is_some())
     }
 
     /// The own data area of the test channel `channel`: `Kanaele/<channel>/Spieldaten` in the data folder.
@@ -1735,7 +1780,20 @@ impl Paths {
     /// file whatever its stamp says. For a change another program reported;
     /// on a network share the stamp can lag behind the content.
     pub fn forget_settings(&self) {
-        self.state().settings_memo = None;
+        let mut state = self.state();
+        state.settings_memo = None;
+        state.settings_held = None;
+    }
+
+    /// A [`Paths::working_copy`] that reads the settings once, now, and answers every question from that look until
+    /// it writes a setting itself. For many questions in a row right after a write: the file is read again on every
+    /// question while it is fresher than [`SETTINGS_FRESH_SEC`]. ⚠ Only for one run of reading; the paths a page
+    /// keeps must see later changes.
+    pub fn snapshot(&self) -> Paths {
+        let copy = self.working_copy();
+        let held = self.settings();
+        copy.state().settings_held = Some(held);
+        copy
     }
 
     /// The settings entered by the user; if the file is missing, they are empty.
@@ -1743,6 +1801,9 @@ impl Paths {
     /// Re-read only if the stamp has changed. Only what was readable is
     /// cached.
     pub fn settings(&self) -> Map {
+        if let Some(held) = &self.state().settings_held {
+            return held.clone();
+        }
         let target = self.settings_file();
         let stamp = Self::settings_stamp(&target);
         if let Some(stamp) = &stamp
@@ -1759,6 +1820,9 @@ impl Paths {
     }
 
     pub(crate) fn settings_value(&self, name: &str) -> Option<Value> {
+        if let Some(held) = &self.state().settings_held {
+            return held.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        }
         self.settings().into_iter().find(|(k, _)| k == name).map(|(_, v)| v)
     }
 
@@ -1806,6 +1870,8 @@ impl Paths {
             // lasts until restart.
             return self.set_storage_folder(&value);
         }
+        // What these paths write, they read back from the file from now on.
+        self.state().settings_held = None;
         let target = self.settings_file();
         let began = now_seconds();
         // Wait out a short lock before taking the write lock.
@@ -2980,6 +3046,24 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_answers_from_one_look_until_it_writes() {
+        let home = scratch("schnappschuss");
+        let p = linux(&home);
+        touch(&p.settings_file(), r#"{"spiel_ordner": "/a", "zahl": 1}"#);
+        let held = p.snapshot();
+        assert_eq!(held.setting("spiel_ordner").as_deref(), Some("/a"));
+        // Another writer changes the file: the snapshot keeps its look, the paths it came from see the change.
+        touch(&p.settings_file(), r#"{"spiel_ordner": "/b", "zahl": 1}"#);
+        p.forget_settings();
+        assert_eq!(held.setting("spiel_ordner").as_deref(), Some("/a"));
+        assert_eq!(p.setting("spiel_ordner").as_deref(), Some("/b"));
+        // A write of its own: from then on it reads the file.
+        assert!(held.set_setting("zahl", Value::int(2)));
+        assert_eq!(held.setting("spiel_ordner").as_deref(), Some("/b"));
+        assert_eq!(held.setting_int("zahl", 0, None, None), 2);
+    }
+
+    #[test]
     fn settings_values_like_python() {
         let home = scratch("values");
         let p = linux(&home);
@@ -3722,14 +3806,31 @@ mod tests {
         }
     }
 
+    /// A bare name is a folder in the temporary folder, one for each working folder; a path stays as it is.
+    #[test]
+    fn a_bare_name_for_the_test_machine_lies_in_the_temporary_folder_one_for_each_working_folder() {
+        let temp = std::env::temp_dir().to_string_lossy().into_owned();
+        let a = test_machine_root("versekit-testumgebung", "E:/wt/eins/crates/versekit-core");
+        let b = test_machine_root("versekit-testumgebung", "E:/wt/zwei/crates/versekit-core");
+        assert!(a.starts_with(&temp) && b.starts_with(&temp), "{a} / {b}");
+        assert_ne!(a, b, "two worktrees do not share one machine");
+        assert_eq!(a, test_machine_root("versekit-testumgebung", "e:/WT/eins/crates/versekit-core"), "the same folder");
+        crate::testdir::assert_inside_temp(&a);
+        for path in ["target/testumgebung", "C:\\x\\y", "/tmp/m", ""] {
+            assert_eq!(test_machine_root(path, "E:/wt"), path);
+        }
+    }
+
     /// ⚠ The guard of all test runs: cargo sets `ENV_TEST_MACHINE` (`.cargo/config.toml`), and the machine of the
     /// program then has no place outside it. Red here means the tests of this run can reach the real
     /// configuration folder and Documents.
     #[test]
     fn the_tests_run_on_a_machine_of_their_own() {
-        let root = std::env::var(ENV_TEST_MACHINE).unwrap_or_default();
-        assert!(!root.is_empty(), "{ENV_TEST_MACHINE} is not set: the tests run on the real machine");
+        let given = std::env::var(ENV_TEST_MACHINE).unwrap_or_default();
+        assert!(!given.is_empty(), "{ENV_TEST_MACHINE} is not set: the tests run on the real machine");
         let host = Host::current();
+        let root = host.var(ENV_TEST_MACHINE).unwrap_or_default().to_string();
+        crate::testdir::assert_inside_temp(&root);
         let p = Paths::new(host.clone());
         let f = Flavor::native();
         let norm = |x: &str| f.normcase(&f.abspath(x, &host.cwd));

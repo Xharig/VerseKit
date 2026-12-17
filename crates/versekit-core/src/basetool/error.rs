@@ -129,7 +129,10 @@ impl ApiError {
             Action::Relogin
         } else if code == "CLIENT_VERSION_UNSUPPORTED" {
             Action::Update
-        } else if code == crate::testmode::BASETOOL_LOCKED || code == crate::testmode::WRITE_GUARD {
+        } else if code == crate::testmode::BASETOOL_LOCKED
+            || code == crate::testmode::WRITE_GUARD
+            || code == crate::basetool::connection::TEST_CHANNEL_PAUSED
+        {
             // No answer came, but trying again would not change it.
             Action::Stop
         } else if RETRY.contains(&code) || self.status >= 500 || self.status == 0 {
@@ -159,7 +162,10 @@ impl ApiError {
     /// Into the error log under `label`, except what is no error of VerseKit: the lock of the test mode and what
     /// the server side caused ([`is_server_side`](Self::is_server_side)).
     pub fn record(&self, label: &str) {
-        if self.code != crate::testmode::BASETOOL_LOCKED && !self.is_server_side() {
+        if self.code != crate::testmode::BASETOOL_LOCKED
+            && self.code != crate::basetool::connection::TEST_CHANNEL_PAUSED
+            && !self.is_server_side()
+        {
             crate::errors::record(label, self);
         }
     }
@@ -324,6 +330,7 @@ pub fn error_text_key(code: &str) -> Option<&'static str> {
         "SECRET_UNSAFE" => "s_btv_f_datei_offen",
         crate::testmode::BASETOOL_LOCKED => "s_btv_testbetrieb",
         crate::testmode::WRITE_GUARD => "s_btv_f_schreibwache",
+        crate::basetool::connection::TEST_CHANNEL_PAUSED => "s_btv_testkanal",
         _ => return None,
     })
 }
@@ -457,6 +464,7 @@ mod tests {
             "SECRET_UNSAFE",
             crate::testmode::BASETOOL_LOCKED,
             crate::testmode::WRITE_GUARD,
+            crate::basetool::connection::TEST_CHANNEL_PAUSED,
         ];
         for code in codes {
             let key = error_text_key(code).unwrap_or_default();

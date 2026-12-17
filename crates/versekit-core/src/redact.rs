@@ -472,7 +472,9 @@ mod tests {
     use crate::pypath::Flavor;
 
     fn redactor(home: &str, vars: &[(&str, &str)]) -> Redactor {
-        let mut all = vec![("HOME", home)];
+        // The data folder lies in a folder of the temporary folder: a home of `/home/x` would be made on the drive.
+        let data = crate::testdir::fresh("redact-daten").to_string_lossy().into_owned();
+        let mut all = vec![("HOME", home), ("VERSEKIT_HOME", data.as_str())];
         all.extend_from_slice(vars);
         Redactor::new(&Paths::new(Host::new(Flavor::Posix, &all, "/")))
     }

@@ -29,7 +29,7 @@
 <link rel="preload" href="../../assets/schrift/xharig-sans-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../../assets/schrift/xharig-sans-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../../assets/basis.css?v=2">
-<link rel="stylesheet" href="../../assets/seite.css?v=14">
+<link rel="stylesheet" href="../../assets/seite.css?v=15">
 </head>
 <body>
 
@@ -42,7 +42,13 @@
       <a class="weg" href="../#merkmale" data-de="Funktionen" data-en="Features">Features</a>
       <a class="weg" href="../rundgang/" data-de="Rundgang" data-en="Tour">Tour</a>
       <a class="kopf-laden" href="../herunterladen/" data-de="Herunterladen" data-en="Download">Download</a>
-      <a class="weg" href="../streamdeck/" data-de="Stream Deck" data-en="Stream Deck">Stream Deck</a>
+      <details class="geraete">
+        <summary data-de="Geräte" data-en="Devices">Devices</summary>
+        <div class="menue-liste">
+          <a href="../streamdeck/">Stream Deck</a>
+          <a href="../touchportal/">Touch Portal</a>
+        </div>
+      </details>
       <a class="weg weg-breit" href="./" aria-current="page" data-de="Deine Daten" data-en="Your data">Your data</a>
       <a class="weg" href="../fragen/" data-de="FAQ" data-en="FAQ">FAQ</a>
       <a class="weg" href="../aenderungen/" data-de="Änderungen" data-en="Changelog">Changelog</a>
@@ -55,6 +61,7 @@
           <a href="../herunterladen/#sicher" data-de="Ist das sicher?" data-en="Is it safe?">Is it safe?</a>
           <a href="./" aria-current="page" data-de="Deine Daten" data-en="Your data">Your data</a>
           <a href="../streamdeck/" data-de="Stream Deck" data-en="Stream Deck">Stream Deck</a>
+          <a href="../touchportal/" data-de="Touch Portal" data-en="Touch Portal">Touch Portal</a>
           <a href="../fragen/" data-de="Häufige Fragen" data-en="FAQ">FAQ</a>
           <a href="../aenderungen/" data-de="Änderungen" data-en="Changelog">Changelog</a>
           <a href="https://xharig.com/">xharig.com</a>
@@ -100,8 +107,8 @@
           data-en="No account, no ads, no ID for you or your computer.">No account, no ads, no ID for you or your computer.</li>
       <li data-de="Deine Daten liegen in deinem VerseKit-Ordner auf deinem Rechner. Einen Server von VerseKit, auf dem sie liegen, gibt es nicht."
           data-en="Your data lives in your VerseKit folder on your computer. There is no VerseKit server it is kept on.">Your data lives in your VerseKit folder on your computer. There is no VerseKit server it is kept on.</li>
-      <li data-de="Von selbst geht nur dreierlei ins Netz: die Frage nach Updates, Abrufe öffentlicher Nachschlagedaten und einmal am Tag die Nutzungszählung ohne Kennung, die du abschalten kannst."
-          data-en="Only three things go out on their own: the check for updates, fetches of public reference data and, once a day, the usage count without any ID, which you can switch off.">Only three things go out on their own: the check for updates, fetches of public reference data and, once a day, the usage count without any ID, which you can switch off.</li>
+      <li data-de="Von selbst geht nur dreierlei ins Netz: die Frage nach Updates, Abrufe öffentlicher Nachschlagedaten und einmal am Tag, nur wenn du zugestimmt hast, die Nutzungszählung ohne Kennung."
+          data-en="Only three things go out on their own: the check for updates, fetches of public reference data and, once a day, only if you agreed, the usage count without any ID.">Only three things go out on their own: the check for updates, fetches of public reference data and, once a day, only if you agreed, the usage count without any ID.</li>
       <li data-de="Alles andere nur auf deinen Klick: Fehlerbericht, Handle-Suche, Basetool, scmdb und Links wie Discord."
           data-en="Everything else only on your click: error report, handle search, Basetool, scmdb and links such as Discord.">Everything else only on your click: error report, handle search, Basetool, scmdb and links such as Discord.</li>
       <li data-de="Die Spieltelemetrie wird nur auf deinem Rechner von 127.0.0.1 gelesen und nie gesendet."
@@ -122,6 +129,7 @@
       <li><a href="#anti-afk" data-de="Anti-AFK" data-en="Anti-AFK">Anti-AFK</a></li>
       <li><a href="#basetool" data-de="Basetool" data-en="Basetool">Basetool</a></li>
       <li><a href="#scmdb" data-de="scmdb.net" data-en="scmdb.net">scmdb.net</a></li>
+      <li><a href="#touchportal" data-de="Touch Portal" data-en="Touch Portal">Touch Portal</a></li>
       <li><a href="#hangar" data-de="Hangar-Exporter" data-en="Hangar Exporter">Hangar Exporter</a></li>
       <li><a href="#links" data-de="Links und Discord" data-en="Links and Discord">Links and Discord</a></li>
       <li><a href="#selbst-pruefen" data-de="Selbst prüfen" data-en="Check it yourself">Check it yourself</a></li>
@@ -284,8 +292,8 @@
       </div>
       <div class="zeile">
         <dt data-de="Herkunftsnachweis" data-en="Build provenance">Build provenance</dt>
-        <dd data-de="Nach dem Herunterladen fragt VerseKit bei GitHub den Herkunftsnachweis der Datei ab und prüft Signatur, Zertifikat, den Eintrag im öffentlichen Transparenzlog, Repository, Bau-Ablauf und Tag. Dafür geht die Prüfsumme der Datei an GitHub, das Nachweis-Paket kommt von GitHubs Speicher bei Microsoft Azure. Das Ergebnis steht im Update-Protokoll. Noch hält ein fehlender oder nicht bestätigter Nachweis kein Update auf, weil ältere Versionen keinen haben; die Prüfsumme dagegen muss immer stimmen."
-            data-en="After the download VerseKit asks GitHub for the file's build provenance and checks the signature, the certificate, the entry in the public transparency log, the repository, the build workflow and the tag. For that, the file's checksum goes to GitHub, and the provenance bundle comes from GitHub's storage at Microsoft Azure. The result is written to the update log. For now a missing or unconfirmed proof does not stop an update, because older versions have none; the checksum, however, always has to match.">After the download VerseKit asks GitHub for the file's build provenance and checks the signature, the certificate, the entry in the public transparency log, the repository, the build workflow and the tag. For that, the file's checksum goes to GitHub, and the provenance bundle comes from GitHub's storage at Microsoft Azure. The result is written to the update log. For now a missing or unconfirmed proof does not stop an update, because older versions have none; the checksum, however, always has to match.</dd>
+        <dd data-de="Nach dem Herunterladen fragt VerseKit bei GitHub den Herkunftsnachweis der Datei ab und prüft Signatur, Zertifikat, den Eintrag im öffentlichen Transparenzlog, Repository, Bau-Ablauf und Tag. Dafür geht die Prüfsumme der Datei an GitHub, das Nachweis-Paket kommt von GitHubs Speicher bei Microsoft Azure. Das Ergebnis steht im Update-Protokoll. Hält ein Nachweis der Prüfung nicht stand, oder fehlt er ab Version 5.3.0, wird das Update nicht eingespielt und du bekommst eine Meldung; ältere Versionen haben keinen. Liefert GitHub ihn gerade nicht, versucht VerseKit es später erneut, statt ungeprüft einzuspielen. Die Prüfsumme muss immer stimmen."
+            data-en="After the download VerseKit asks GitHub for the file's build provenance and checks the signature, the certificate, the entry in the public transparency log, the repository, the build workflow and the tag. For that, the file's checksum goes to GitHub, and the provenance bundle comes from GitHub's storage at Microsoft Azure. The result is written to the update log. If a proof does not hold up, or is missing from version 5.3.0 on, the update is not installed and you get a message; older versions have none. If GitHub cannot deliver it at the moment, VerseKit tries again later instead of installing unchecked. The checksum always has to match.">After the download VerseKit asks GitHub for the file's build provenance and checks the signature, the certificate, the entry in the public transparency log, the repository, the build workflow and the tag. For that, the file's checksum goes to GitHub, and the provenance bundle comes from GitHub's storage at Microsoft Azure. The result is written to the update log. If a proof does not hold up, or is missing from version 5.3.0 on, the update is not installed and you get a message; older versions have none. If GitHub cannot deliver it at the moment, VerseKit tries again later instead of installing unchecked. The checksum always has to match.</dd>
       </div>
       <div class="zeile">
         <dt data-de="Betatester" data-en="Beta tester">Beta tester</dt>
@@ -311,8 +319,8 @@
 <section class="datenweg" id="nutzung">
   <div class="mitte">
     <h2 data-de="Nutzungszählung" data-en="Usage count">Usage count</h2>
-    <p class="einleitung" data-de="Damit sich sehen lässt, wie viele VerseKit nutzen und welche Seiten gebraucht werden. Ab Werk an, abschaltbar unter Einstellungen → Allgemein → Datenschutz („Nutzung zählen lassen“)."
-       data-en="So it can be seen how many people use VerseKit and which pages are needed. On out of the box, can be switched off under Settings → General → Privacy (“Let usage be counted”).">So it can be seen how many people use VerseKit and which pages are needed. On out of the box, can be switched off under Settings → General → Privacy (“Let usage be counted”).</p>
+    <p class="einleitung" data-de="Damit sich sehen lässt, wie viele VerseKit nutzen und welche Seiten gebraucht werden. Nur mit deiner Zustimmung: VerseKit fragt einmal, die Antwort änderst du jederzeit unter Einstellungen → Allgemein → Datenschutz („Nutzung zählen lassen“)."
+       data-en="So it can be seen how many people use VerseKit and which pages are needed. Only with your consent: VerseKit asks once, and you can change the answer at any time under Settings → General → Privacy (“Let usage be counted”).">So it can be seen how many people use VerseKit and which pages are needed. Only with your consent: VerseKit asks once, and you can change the answer at any time under Settings → General → Privacy (“Let usage be counted”).</p>
     <dl class="weg-zeilen">
       <div class="zeile">
         <dt data-de="Sendet" data-en="Sends">Sends</dt>
@@ -348,9 +356,13 @@
             data-en="Only counters per day: version, system and the country Cloudflare detects (the country code only), every other detail on its own, the age apart from everything else. Your IP address only serves the rate limit for a moment and is not stored. Details that are not on the list are refused by the receiver.">Only counters per day: version, system and the country Cloudflare detects (the country code only), every other detail on its own, the age apart from everything else. Your IP address only serves the rate limit for a moment and is not stored. Details that are not on the list are refused by the receiver.</dd>
       </div>
       <div class="zeile">
-        <dt data-de="Abschalten" data-en="Switching off">Switching off</dt>
-        <dd data-de="Ist der Schalter aus, wird nichts gesendet und nichts mehr gezählt, und die vorhandenen Zähler löscht VerseKit beim nächsten Zählversuch. Mit VERSEKIT_NO_NET=1 entfällt die Meldung ebenso."
-            data-en="With the switch off, nothing is sent and nothing more is counted, and VerseKit deletes the existing counters at the next counting attempt. With VERSEKIT_NO_NET=1 the report is dropped as well.">With the switch off, nothing is sent and nothing more is counted, and VerseKit deletes the existing counters at the next counting attempt. With VERSEKIT_NO_NET=1 the report is dropped as well.</dd>
+        <dt data-de="Zustimmung und Abschalten" data-en="Consent and switching off">Consent and switching off</dt>
+        <dd data-de="Ab Werk ist die Zählung aus. VerseKit fragt einmal: beim ersten Start und, wenn sie bisher eingeschaltet war, einmal nach dem Update auf 5.11; wer sie schon ausgeschaltet hatte, wird nicht gefragt. Bis zur Antwort wird nichts gesendet und nichts gezählt. Ist der Schalter aus, wird nichts gesendet und nichts mehr gezählt, und die vorhandenen Zähler löscht VerseKit beim nächsten Zählversuch. Mit VERSEKIT_NO_NET=1 entfällt die Meldung ebenso."
+            data-en="The count is off by default. VerseKit asks once: at the first start and, if it was on before, once after the update to 5.11; whoever had it switched off is not asked. Until you answer, nothing is sent and nothing is counted. With the switch off, nothing is sent and nothing more is counted, and VerseKit deletes the existing counters at the next counting attempt. With VERSEKIT_NO_NET=1 the report is dropped as well.">The count is off by default. VerseKit asks once: at the first start and, if it was on before, once after the update to 5.11; whoever had it switched off is not asked. Until you answer, nothing is sent and nothing is counted. With the switch off, nothing is sent and nothing more is counted, and VerseKit deletes the existing counters at the next counting attempt. With VERSEKIT_NO_NET=1 the report is dropped as well.</dd>
+      </div>
+      <div class="zeile">
+        <dt data-de="Stern-Hinweis" data-en="Star hint">Star hint</dt>
+        <dd data-de="Nach zwei Wochen oder 10 Spielstunden fragt VerseKit ein einziges Mal nach einem Stern auf GitHub. Gesendet wird dabei nichts, abschaltbar unter Einstellungen → Allgemein → Datenschutz." data-en="After two weeks or 10 hours of play VerseKit asks once for a star on GitHub. Nothing is sent by this; switch it off under Settings → General → Privacy.">After two weeks or 10 hours of play VerseKit asks once for a star on GitHub. Nothing is sent by this; switch it off under Settings → General → Privacy.</dd>
       </div>
       <div class="zeile nie">
         <dt data-de="Nie" data-en="Never">Never</dt>
@@ -437,8 +449,8 @@
 <section class="datenweg" id="bildschirm">
   <div class="mitte">
     <h2 data-de="Bildschirm" data-en="Screen">Screen</h2>
-    <p class="einleitung" data-de="Nur unter Windows und nur, solange Star Citizen das Fenster im Vordergrund ist. Steht etwas anderes vorn, nimmt VerseKit kein Bild auf. Unter Linux liest VerseKit den Bildschirm gar nicht."
-       data-en="Windows only, and only while Star Citizen is the window in front. If something else is in front, VerseKit takes no picture. On Linux VerseKit does not read the screen at all.">Windows only, and only while Star Citizen is the window in front. If something else is in front, VerseKit takes no picture. On Linux VerseKit does not read the screen at all.</p>
+    <p class="einleitung" data-de="Unter Windows und unter Linux mit X11 (auch XWayland), und nur, solange Star Citizen das Fenster im Vordergrund ist. Steht etwas anderes vorn, nimmt VerseKit kein Bild auf. Unter Linux lesen nur der Signatur-Scanner und das Spielbild für das Signatur-Fenster den Bildschirm."
+       data-en="On Windows and on Linux with X11 (XWayland too), and only while Star Citizen is the window in front. If something else is in front, VerseKit takes no picture. On Linux only the signature scanner and the game picture for the signature window read the screen.">On Windows and on Linux with X11 (XWayland too), and only while Star Citizen is the window in front. If something else is in front, VerseKit takes no picture. On Linux only the signature scanner and the game picture for the signature window read the screen.</p>
     <dl class="weg-zeilen">
       <div class="zeile">
         <dt data-de="Liest" data-en="Reads">Reads</dt>
@@ -576,6 +588,29 @@
   </div>
 </section>
 
+<section class="datenweg" id="touchportal">
+  <div class="mitte">
+    <h2 data-de="Touch Portal" data-en="Touch Portal">Touch Portal</h2>
+    <dl class="weg-zeilen">
+      <div class="zeile">
+        <dt data-de="Spricht mit" data-en="Talks to">Talks to</dt>
+        <dd data-de="Das Plugin für Touch Portal (nur Windows) spricht nur auf deinem eigenen Rechner (127.0.0.1) mit Touch Portal und mit VerseKit. Eingeschaltet wird die Schnittstelle erst beim Einrichten." data-en="The plugin for Touch Portal (Windows only) talks only on your own computer (127.0.0.1) to Touch Portal and VerseKit. The interface is switched on only when you set it up.">The plugin for Touch Portal (Windows only) talks only on your own computer (127.0.0.1) to Touch Portal and VerseKit. The interface is switched on only when you set it up.</dd>
+      </div>
+      <div class="zeile">
+        <dt data-de="Schreibt" data-en="Writes">Writes</dt>
+        <dd data-de="Beim Einrichten Plugin, Symbolpaket und fertige Seiten in den Ordner von Touch Portal. Auf deiner Startseite (main) kommt eine Taste in ein freies Feld, vorher liegt eine Kopie der Seite daneben." data-en="On setup the plugin, the icon pack and ready pages into the folder of Touch Portal. Your start page (main) gets a button in a free place, with a copy of the page beside it first.">On setup the plugin, the icon pack and ready pages into the folder of Touch Portal. Your start page (main) gets a button in a free place, with a copy of the page beside it first.</dd>
+      </div>
+      <div class="zeile nie">
+        <dt data-de="Nie" data-en="Never">Never</dt>
+        <dd data-de="Nichts geht nach außen. Wie Touch Portal selbst mit deinem Tablet oder Handy verbunden ist, regelt Touch Portal." data-en="Nothing goes outside. How Touch Portal itself is connected to your tablet or phone is up to Touch Portal.">Nothing goes outside. How Touch Portal itself is connected to your tablet or phone is up to Touch Portal.</dd>
+      </div>
+    </dl>
+    <p class="code-links"><span class="titel" data-de="Im Quellcode:" data-en="In the source code:">In the source code:</span>
+      <a class="raus" href="https://github.com/Xharig/VerseKit/blob/main/crates/versekit-core/src/touchportal.rs">touchportal.rs</a>
+    </p>
+  </div>
+</section>
+
 <section class="datenweg" id="hangar">
   <div class="mitte">
     <h2 data-de="Hangar-Exporter" data-en="Hangar Exporter">Hangar Exporter</h2>
@@ -655,6 +690,7 @@
         <a href="../herunterladen/#sicher" data-de="Ist das sicher?" data-en="Is it safe?">Is it safe?</a>
         <a href="./" data-de="Deine Daten" data-en="Your data">Your data</a>
         <a href="../streamdeck/" data-de="Stream Deck" data-en="Stream Deck">Stream Deck</a>
+        <a href="../touchportal/" data-de="Touch Portal" data-en="Touch Portal">Touch Portal</a>
         <a href="../fragen/" data-de="Häufige Fragen" data-en="FAQ">FAQ</a>
         <a href="../aenderungen/" data-de="Änderungen" data-en="Changelog">Changelog</a>
         <a href="https://github.com/Xharig/VerseKit">GitHub</a>
@@ -695,7 +731,7 @@
   </div>
 </footer>
 
-<script src="../../assets/seite.js?v=18"></script>
+<script src="../../assets/seite.js?v=19"></script>
 <script src="../../assets/besuch.js?v=1"></script>
 
 </body>

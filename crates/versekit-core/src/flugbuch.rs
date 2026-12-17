@@ -576,6 +576,22 @@ pub fn read_log(path: &str, account: Option<&str>, phrases: &Phrases) -> Option<
     scan.finish()
 }
 
+/// [`Book::places_visited`] of the session in the `Game.log` of now; empty without a log. The numbers of places the
+/// log names beside their keys are learned first, as the page "Location" does it.
+pub fn visited_in_log(paths: &Paths) -> Vec<(Option<String>, i64)> {
+    let Some(log) = paths.game_log(None) else { return Vec::new() };
+    location::place(paths, Some(&log));
+    let phrases = Phrases::of(&LogSource::sources_of(paths));
+    let Some(session) = read_log(&log, None, &phrases) else { return Vec::new() };
+    let book = Book {
+        learned: location::learned(paths),
+        names: location::names(paths),
+        places: stats_report::saved_names(paths, stats_report::PLACE_FILE),
+        ..Book::default()
+    };
+    book.places_visited(&session)
+}
+
 /// The class of the last ship in `text` the player took or left the controls of, or chose a quantum target from;
 /// `None` when the text names none.
 pub fn last_ship_in(text: &str) -> Option<String> {
@@ -876,6 +892,10 @@ impl Book {
             let low = key.to_lowercase();
             match self.places.get(&low) {
                 Some(name) if low.starts_with("starchitect_") && !self.names.contains_key(&low) => name.clone(),
+                // A key the star map and the log of the game do not name: read by its pattern, never shown raw.
+                _ if !self.names.contains_key(&low) && location::in_game_name(key).is_none() => {
+                    self.place_text(crate::language::current(), key)
+                }
                 _ => location::display_name(key, &self.names),
             }
         })
@@ -884,12 +904,17 @@ impl Book {
     /// The readable name of a target the player chose, in `lang`; `None` for a target the log named by an unknown
     /// number.
     pub fn target_name(&self, lang: Lang, key: Option<&str>) -> Option<String> {
-        let place = stats_report::place_parts(key?, &self.places);
-        Some(match place.text_key {
+        Some(self.place_text(lang, key?))
+    }
+
+    /// The text of a place key by its pattern, in `lang`.
+    fn place_text(&self, lang: Lang, key: &str) -> String {
+        let place = stats_report::place_parts(key, &self.places);
+        match place.text_key {
             Some(text) if place.name.is_empty() => t_in(lang, text),
             Some(text) => tf_in(lang, text, &[("0", place.name.as_str().into())]),
             None => place.name,
-        })
+        }
     }
 
     /// The readable name of a ship class.
@@ -996,6 +1021,14 @@ impl Book {
             }
         }
         out
+    }
+
+    /// The places visited in a session, each once, the latest arrival first: (readable name, arrival). The name is
+    /// `None` while the book has not learned the number of the place.
+    pub fn places_visited(&self, session: &Session) -> Vec<(Option<String>, i64)> {
+        let mut seen = HashSet::new();
+        let stays = self.stays(session).into_iter().rev();
+        stays.filter(|(key, ..)| seen.insert(key.clone())).map(|(_, name, from, _)| (name, from)).collect()
     }
 
     /// The places visited in a session, in the order of the arrivals, each with the last earlier stay at it.

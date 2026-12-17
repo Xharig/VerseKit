@@ -46,10 +46,13 @@ Released artifacts:
 For both files and for `SHA256SUMS.txt`, the build run creates a **build
 provenance** (GitHub Artifact Attestation, signed through Sigstore and entered
 into the public transparency log). It proves that exactly this file was built
-by `.github/workflows/release.yml` in this repository for the tag of the
-release. This holds for releases made by pushing a tag, the usual way. When
-another workflow starts the build (`geplant.yml`), the provenance names its
-branch instead of the tag, and VerseKit does not accept it. GitHub keeps it
+by `.github/workflows/release.yml` in this repository. On the usual way,
+pushing a tag, it names the tag of the release. When `geplant.yml` starts the
+build, it names the branch that run started from; VerseKit accepts that too, as
+long as repository and workflow file match (for a beta only its tag). Whoever
+can have a branch of this repository built can also set a tag. A provenance for
+another tag is never accepted, so that an older file cannot pass as a newer
+version; a file built through `geplant.yml` is bound to no tag. GitHub keeps it
 apart from the release files: whoever only swaps the
 attachments of a release cannot forge it along with them.
 
@@ -63,14 +66,23 @@ gh attestation verify VerseKit-Setup.exe --repo Xharig/VerseKit
 VerseKit asks GitHub for the provenance itself after every update download
 (for that the file's checksum goes to api.github.com, and the provenance
 bundle comes from GitHub's storage at Microsoft Azure) and checks signature,
-certificate, the transparency log entry, repository, workflow and tag. The
+certificate, the transparency log entry, repository, workflow and tag or
+branch. The
 result is written to the update log `update-helfer.txt`; the problem report
-shows its last eight lines under “Last update attempt”. If a provenance exists
-but does not hold up, that also goes into the error log.
+shows its last eight lines under “Last update attempt”.
 
-For now the provenance does not stop an update, neither a missing nor a wrong
-one nor one GitHub cannot deliver at the moment, because older releases have
-none. The checksum, however, always has to match.
+If a provenance exists but does not hold up, VerseKit does not install the
+update: the file is deleted, your version keeps running, you get a message, and
+it goes into the error log. From version 5.3.0, the first release with a
+provenance, and for every beta the same holds when the provenance is missing.
+Older releases have none and may be installed without it. If GitHub cannot
+deliver the provenance at the moment (not reachable, time limit), a version
+from 5.3.0 on or a beta is not installed unchecked: VerseKit tries again later
+by itself, first after ten minutes, then less often, at most hourly. A click on
+“Get …” under “Update & About” says why it does not work right now and tries
+again after half a minute. If it keeps failing, download the version by hand
+from the release page (not a beta, its files there are encrypted). The checksum
+always has to match.
 
 ## Dependencies
 

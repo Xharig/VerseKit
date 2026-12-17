@@ -76,6 +76,8 @@ pub mod transfers;
 pub use fill::Fill;
 pub use transfers::Transfer;
 
+use crate::bounty::{self, Award, Words};
+use crate::mission_log::ini_files;
 use crate::jsonio::{self, Map, Value, map_set};
 use crate::location;
 use crate::logread;
@@ -92,7 +94,7 @@ pub const FILE: &str = "lagerjournal.json";
 /// 2 holds the sales (`verkaeufe`), 3 also the sales at a commodity terminal (`nachweis`), 4 also those without
 /// usable boxes, 5 also the transfers between players (`ueberweisungen`), 6 also the fill of the stock at a place
 /// (`fuellstaende`), 7 also the purchases at a commodity terminal; an older journal reads every log once more.
-pub const FORMAT: i64 = 7;
+pub const FORMAT: i64 = 8;
 /// A request at a commodity terminal that equals one this many seconds before it, still unproven, is the same sale.
 pub const REPEAT_SECONDS: i64 = 120;
 /// The list of the boxes before a request counts when it is at most this old.
@@ -265,6 +267,8 @@ pub enum Event {
     Movement(Movement),
     Transfer(Transfer),
     Fill(Fill),
+    /// A payment per kill of a standing contract.
+    Award(Award),
 }
 
 static QUEUED: LazyLock<Regex> = LazyLock::new(|| {
@@ -345,6 +349,8 @@ static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
         fill::MARK,
         "Added notification \"",
         " aUEC",
+        "CSessionManager::RequestFrontEnd]",
+        "<EndMission>",
     ];
     let escaped: Vec<String> = literals.iter().map(|l| regex::escape(l)).collect();
     Regex::new(&escaped.join("|")).expect("built from escaped parts")
@@ -457,6 +463,8 @@ struct Reading {
     last_transfer: Option<usize>,
     /// Place number → index into `events` of the fill of that place.
     fill_at: HashMap<String, usize>,
+    /// Which standing contract that pays per kill runs, for its payments.
+    bounty: bounty::Counter,
 }
 
 /// The sell requests at a commodity terminal of a log that do not have the usual form.
@@ -493,6 +501,9 @@ impl Odd {
 
 impl Reading {
     fn line(&mut self, line: &str, own: &dyn Fn(&str) -> bool) {
+        if let Some(award) = self.bounty.line(line) {
+            self.events.push((Event::Award(award), None));
+        }
         if line.contains("Queued Request[") {
             self.queued(line, own);
         } else if line.contains("<Player Inventory Request Complete>") {
@@ -825,9 +836,14 @@ pub fn parse_text(text: &str, account: Option<&str>) -> Vec<Event> {
 
 /// [`parse_text`] and the sell requests at a commodity terminal of the text that do not have the usual form.
 pub fn parse_text_odd(text: &str, account: Option<&str>) -> (Vec<Event>, Odd) {
+    parse_with(text, account, &Words::default())
+}
+
+/// [`parse_text_odd`] with the wording of the language files for the payments per kill.
+fn parse_with(text: &str, account: Option<&str>, words: &Words) -> (Vec<Event>, Odd) {
     let account = account.filter(|a| !a.is_empty()).map(str::to_lowercase);
     let own = |handle: &str| account.as_deref().is_none_or(|a| handle.to_lowercase() == a);
-    let mut reading = Reading::default();
+    let mut reading = Reading { bounty: bounty::Counter::new(words.clone()), ..Reading::default() };
     for line in candidate_lines(text, &MARKERS) {
         reading.line(line, &own);
     }
@@ -1011,7 +1027,7 @@ impl Movement {
 }
 
 /// The session entry of one log's text and its events: `von`, `bis` (seconds, UTC), `kaeufe`, `verkaeufe`,
-/// `bewegungen`, `ueberweisungen`, `fuellstaende`.
+/// `bewegungen`, `ueberweisungen`, `fuellstaende`, and `praemien` where a payment per kill came.
 /// `None` without an event, or when the stamps make no session.
 pub fn session_entry(text: &str, events: &[Event]) -> Option<Map> {
     if events.is_empty() {
@@ -1036,6 +1052,7 @@ fn entry_between(first: Option<&str>, last: Option<&str>, events: &[Event]) -> O
     let mut moved = Vec::new();
     let mut transferred = Vec::new();
     let mut filled = Vec::new();
+    let mut awarded = Vec::new();
     for event in events {
         match event {
             Event::Purchase(purchase) => bought.push(purchase.to_value()),
@@ -1043,9 +1060,13 @@ fn entry_between(first: Option<&str>, last: Option<&str>, events: &[Event]) -> O
             Event::Movement(movement) => moved.push(movement.to_value()),
             Event::Transfer(transfer) => transferred.push(transfer.to_value()),
             Event::Fill(fill) => filled.push(fill.to_value()),
+            Event::Award(award) => awarded.push(Value::Object(vec![
+                ("zeit".into(), Value::int(award.time)),
+                ("betrag".into(), Value::int(award.amount)),
+            ])),
         }
     }
-    Some(vec![
+    let mut entry: Map = vec![
         ("von".into(), Value::int(start)),
         ("bis".into(), Value::int(end)),
         ("kaeufe".into(), Value::Array(bought)),
@@ -1053,7 +1074,11 @@ fn entry_between(first: Option<&str>, last: Option<&str>, events: &[Event]) -> O
         ("bewegungen".into(), Value::Array(moved)),
         ("ueberweisungen".into(), Value::Array(transferred)),
         ("fuellstaende".into(), Value::Array(filled)),
-    ])
+    ];
+    if !awarded.is_empty() {
+        entry.push(("praemien".into(), Value::Array(awarded)));
+    }
+    Some(entry)
 }
 
 /// The session entry of one log's text; see [`parse_text`] for `account`.
@@ -1086,7 +1111,7 @@ impl Journaled {
 
     /// The session entry of what was read, with `rest` (the last line, not yet ended) after it, and its odd sell
     /// requests at a commodity terminal.
-    fn entry(&self, rest: &str, account: Option<&str>) -> (Option<Map>, Odd) {
+    fn entry(&self, rest: &str, account: Option<&str>, words: &Words) -> (Option<Map>, Odd) {
         let first = self.first.as_deref().or_else(|| first_stamp(rest));
         // Like `Facts::of`: a log without a first stamp has no last one either.
         let last = first.and(last_stamp(rest).or(self.last.as_deref()));
@@ -1096,7 +1121,7 @@ impl Journaled {
             all.push_str(line);
             all.push('\n');
         }
-        let (events, odd) = parse_text_odd(&lines, account);
+        let (events, odd) = parse_with(&lines, account, words);
         (entry_between(first, last, &events), odd)
     }
 }
@@ -1109,11 +1134,11 @@ static JOURNALED: logread::Kept<Journaled> = logread::Kept::new();
 /// ⚠ The file is read a piece at a time and only the lines worth a look are kept; a log read before in the
 /// same session is read on from where the last reading stopped.
 pub fn read_log(path: &str, account: Option<&str>) -> Option<Map> {
-    read_log_odd(path, account).0
+    read_log_odd(path, account, &Words::default()).0
 }
 
 /// [`read_log`] and the odd sell requests at a commodity terminal of the whole log.
-fn read_log_odd(path: &str, account: Option<&str>) -> (Option<Map>, Odd) {
+fn read_log_odd(path: &str, account: Option<&str>, words: &Words) -> (Option<Map>, Odd) {
     let read = || {
         let mut opened = logread::open(path).ok()?;
         let (mut seen, start) = match JOURNALED.take(&opened) {
@@ -1123,7 +1148,7 @@ fn read_log_odd(path: &str, account: Option<&str>) -> (Option<Map>, Odd) {
         let next = logread::read_lines(&mut opened.file, start, opened.size, false, |b| seen.piece(&decode_replace(b)))
             .ok()?;
         let rest = logread::read_rest(&mut opened.file, next, opened.size).ok()?;
-        let found = seen.entry(&decode_replace(&rest), account);
+        let found = seen.entry(&decode_replace(&rest), account, words);
         JOURNALED.put(logread::Followed { session: opened.session, next, state: seen });
         Some(found)
     };
@@ -1139,6 +1164,8 @@ pub struct Session {
     pub sales: Vec<Sale>,
     pub movements: Vec<Movement>,
     pub transfers: Vec<Transfer>,
+    /// The payments per kill of standing contracts.
+    pub awards: Vec<Award>,
 }
 
 /// The sessions of the journal, oldest first.
@@ -1157,6 +1184,16 @@ pub fn sessions(data: &Map) -> Vec<Session> {
                 sales: list("verkaeufe").iter().filter_map(Deal::from_value).collect(),
                 movements: list("bewegungen").iter().filter_map(Movement::from_value).collect(),
                 transfers: list("ueberweisungen").iter().filter_map(Transfer::from_value).collect(),
+                awards: list("praemien")
+                    .iter()
+                    .filter_map(|a| {
+                        let number = |key: &str| match a.get(key)? {
+                            Value::Int(text) => text.parse::<i64>().ok(),
+                            _ => None,
+                        };
+                        Some(Award { time: number("zeit")?, amount: number("betrag").filter(|n| *n > 0)? })
+                    })
+                    .collect(),
             })
         })
         .collect();
@@ -1234,7 +1271,9 @@ pub fn catch_up(src: &LogSource<'_>, files: &[String]) -> usize {
             jobs.push((path, identity.handle));
         }
     }
-    let found = parallel_map(&jobs, |(path, account)| ((*path).clone(), read_log_odd(path, account.as_deref())));
+    let words = Words::build(&ini_files(paths));
+    let found =
+        parallel_map(&jobs, |(path, account)| ((*path).clone(), read_log_odd(path, account.as_deref(), &words)));
     let mut odd: Vec<(String, Odd)> = Vec::new();
     let mut entries: Vec<Map> = Vec::new();
     for (path, (entry, counted)) in found {
@@ -2324,7 +2363,7 @@ mod tests {
             let sold: Vec<(&str, Proof)> = after[0].sales.iter().map(|s| (s.class.as_str(), s.proof)).collect();
             assert_eq!(sold, [("mag", Proof::Answer), ("", Proof::Requested)]);
             assert_eq!(number(get(&load(&setup.paths), "format")), Some(FORMAT as f64));
-            assert_eq!(FORMAT, 7);
+            assert_eq!(FORMAT, 8);
             assert_eq!(catch_up(&src, std::slice::from_ref(&file)), 0);
         }
 
@@ -2370,6 +2409,41 @@ mod tests {
             assert_eq!(after[0].start, start);
             let sold: Vec<(u32, Proof)> = after[0].sales.iter().map(|s| (s.quantity, s.proof)).collect();
             assert_eq!(sold, [(30, Proof::Requested)]);
+        }
+
+        #[test]
+        fn a_journal_from_before_the_bounties_reads_its_old_logs_again_and_books_them_once() {
+            let setup = Setup::new("praemien-rueckwirkend");
+            let note = |n: u32, text: &str, mission: &str| {
+                at(
+                    n,
+                    &format!(
+                        "[Notice] <SHUDEvent_OnNotification> Added notification \"{text}\" [54] to queue. \
+                         New queue size: 1, MissionId: [{mission}], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]"
+                    ),
+                )
+            };
+            let none = crate::contracts::NULL_ID;
+            let text = [
+                login(WHO),
+                note(5, "Auftrag angenommen:  A Call to Arms: ", "238f4b37-6f7d-464e-909a-8f4a735b0bb2"),
+                note(20, "500 aUEC erhalten: ", none),
+                note(30, "500 aUEC erhalten: ", none),
+            ]
+            .concat();
+            let file = setup.log("a.log", &text);
+            let size = fs::metadata(&file).expect("log").len();
+            // The journal as the version before the bounties left it: the log read, no payments in it.
+            let old = format!(r#"{{"format": {}, "sitzungen": {{}}, "gelesen": {{"a.log": {size}}}}}"#, FORMAT - 1);
+            fs::write(setup.paths.app_file(FILE), old).expect("file");
+            let src = LogSource::new(&setup.paths, LogSource::sources_of(&setup.paths));
+            assert_eq!(catch_up(&src, std::slice::from_ref(&file)), 1, "read again");
+            let amounts =
+                || setup.sessions().iter().flat_map(|s| s.awards.iter().map(|a| a.amount)).collect::<Vec<_>>();
+            assert_eq!(amounts(), [500, 500]);
+            assert_eq!(catch_up(&src, std::slice::from_ref(&file)), 0, "read once");
+            assert_eq!(rescan(&src, std::slice::from_ref(&file)), 0);
+            assert_eq!(amounts(), [500, 500], "a rescan replaces the session and books nothing twice");
         }
 
         #[test]

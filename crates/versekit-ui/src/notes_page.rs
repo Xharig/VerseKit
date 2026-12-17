@@ -20,13 +20,24 @@
 //! text of the chosen one in a large field next to it. A memo is named by its
 //! first line, saves a moment after typing and when it is left, and a deleted
 //! one can be taken back for a few seconds. A bar above the text gives it its
-//! look (see [`rich`]).
+//! look (see [`rich`]). A button shows the memo as a list with ticks instead ([`crate::memo_list`]); the text stays
+//! kept beside the list.
+//!
+//! A memo is put over the game by dragging its row out of the window, or with the button "Over the game" for the
+//! open one. The overlay then shows it in a small window of its own ([`crate::memo_view`]), where it can be written
+//! in as well; both write into the same file, and the page takes over what the overlay wrote within a second.
 
 mod rich;
 
+use std::collections::HashSet;
+use std::ops::Range;
+use std::time::{Duration, SystemTime};
+
 use egui::{RichText, Ui};
+use versekit_core::jsonio::Value;
 use versekit_core::language::{Arg, t, tf};
-use versekit_core::memo::{self, Memo, Memos};
+use versekit_core::memo::{self, Kind, Memo, Memos};
+use versekit_core::overlay::Rect as ScreenRect;
 use versekit_core::paths::Paths;
 use versekit_core::theme::Scheme;
 
@@ -46,6 +57,8 @@ const ROW_HEIGHT: f32 = 28.0;
 const STACKED_ROWS: f32 = 5.0;
 /// Fewest lines the field of the text has.
 const TEXT_ROWS: usize = 8;
+/// Seconds between two looks at the file for what the overlay wrote, while a memo stands over the game.
+const LOOK_EVERY: f64 = 1.0;
 
 /// Where a test finds the rectangles of the list and the text field of the last frame.
 const BOXES_ID: &str = "notizen-kaesten";
@@ -72,7 +85,22 @@ pub struct NotesState {
     caret: rich::Caret,
     /// The letters to mark again in the frame after a click on the bar (the field drops the marking when it
     /// gives up its cursor for the click).
-    reselect: Option<std::ops::Range<usize>>,
+    reselect: Option<Range<usize>>,
+    /// The ids of the memos changed here and not written yet: in them what is here wins over the file.
+    touched: HashSet<u64>,
+    /// When the file was last looked at for what the overlay wrote (the clock of the window), and its time then.
+    looked_at: Option<f64>,
+    file_stamp: Option<SystemTime>,
+    /// The memo whose row is being dragged.
+    dragging: Option<usize>,
+    /// Where the pointer stands on the screen, in pixels (the system's; the checks put their own in).
+    pointer: fn() -> Option<(i32, i32)>,
+    /// Whether the main button is held, as the system tells it (`None` where it cannot; the checks put their own in).
+    button_down: fn() -> Option<bool>,
+    /// Where the name of the dragged memo was drawn last, in points of the window.
+    drag_at: Option<egui::Pos2>,
+    /// When a memo was put over the game, for the notice that says so.
+    put_out_at: Option<f64>,
 }
 
 impl Default for NotesState {
@@ -92,9 +120,12 @@ fn text_id(epoch: u64) -> egui::Id {
 }
 
 impl NotesState {
-    /// The memos of the data folder.
+    /// The memos of the data folder (with the notes of an old sticky-note file taken over once).
     pub fn with_files(paths: &Paths) -> NotesState {
-        NotesState::kept_in(Some(Paths::new(paths.host.clone())), memo::load(paths))
+        memo::take_over_old_stickies(paths);
+        let mut state = NotesState::kept_in(Some(Paths::new(paths.host.clone())), memo::load(paths));
+        state.file_stamp = file_stamp(paths);
+        state
     }
 
     fn kept_in(paths: Option<Paths>, memos: Memos) -> NotesState {
@@ -110,6 +141,14 @@ impl NotesState {
             focus_text: false,
             caret: rich::Caret::default(),
             reselect: None,
+            touched: HashSet::new(),
+            looked_at: None,
+            file_stamp: None,
+            dragging: None,
+            pointer: versekit_core::screen::pointer_position,
+            button_down: versekit_core::screen::primary_button_down,
+            drag_at: None,
+            put_out_at: None,
         }
     }
 
@@ -125,11 +164,22 @@ impl NotesState {
         }
     }
 
+    /// Writes the memos as they stand here, with what the overlay wrote meanwhile into the memos not changed here.
     fn write(&mut self, now: Option<f64>) {
         self.changed_at = None;
         let Some(paths) = &self.paths else { return };
-        match memo::save(paths, &self.memos) {
-            Ok(()) => {
+        let (local, touched) = (self.memos.clone(), self.touched.clone());
+        let written = memo::update(paths, |file| {
+            let mut merged = local;
+            merged.take_from_file(file, |id| touched.contains(&id));
+            file.clone_from(&merged);
+            merged
+        });
+        match written {
+            Ok(merged) => {
+                self.memos = merged;
+                self.touched.clear();
+                self.file_stamp = file_stamp(paths);
                 self.failed = false;
                 self.saved_at = now;
             }
@@ -138,6 +188,81 @@ impl NotesState {
                 self.failed = true;
             }
         }
+    }
+
+    /// Takes over what the overlay wrote, once a second while a memo stands over the game (the overlay changes
+    /// nothing else) and only where the file changed since.
+    fn look_at_file(&mut self, now: f64, ctx: &egui::Context) {
+        let Some(paths) = &self.paths else { return };
+        if !self.memos.items.iter().any(|m| m.over_game) {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_secs_f64(LOOK_EVERY));
+        if self.looked_at.is_some_and(|at| (0.0..LOOK_EVERY).contains(&(now - at))) {
+            return;
+        }
+        self.looked_at = Some(now);
+        let stamp = file_stamp(paths);
+        if stamp == self.file_stamp {
+            return;
+        }
+        self.file_stamp = stamp;
+        let file = memo::load(paths);
+        let touched = &self.touched;
+        self.memos.take_from_file(&file, |id| touched.contains(&id));
+    }
+
+    /// The open memo was changed here: its id (where it has one) is kept from the file until it is written.
+    fn touch_selected(&mut self) {
+        if let Some(memo) = self.memos.items.get(self.selected)
+            && memo.id != 0
+        {
+            self.touched.insert(memo.id);
+        }
+    }
+
+    /// Puts the memo at `at` over the game, at `place` (where it was let go) or where it stood last, else at the
+    /// first free place; the overlay shows the memos over the game from now on.
+    fn put_over_game(&mut self, at: usize, place: Option<ScreenRect>, now: f64) {
+        self.flush(Some(now));
+        let Some(id) = self.memos.ensure_id(at) else { return };
+        let others = self.memos.over_game().filter(|m| m.id != id).count();
+        let memo = &mut self.memos.items[at];
+        memo.over_game = true;
+        memo.place = place.or(memo.place).or_else(|| Some(memo::first_place(others, work_area())));
+        self.touched.insert(id);
+        self.write(Some(now));
+        if let Some(paths) = &self.paths
+            && !versekit_core::overlay::sticky_shown(paths)
+        {
+            paths.set_setting(versekit_core::overlay::keys::STICKY_SHOWN, Value::Bool(true));
+        }
+        self.put_out_at = Some(now);
+    }
+
+    /// Are the memos over the game shown? They can be hidden all at once (the shortcut, the overlay's button, the
+    /// Stream Deck key); the preview without files shows them.
+    fn shown_over_game(&self) -> bool {
+        self.paths.as_ref().is_none_or(versekit_core::overlay::sticky_shown)
+    }
+
+    /// Shows the memos over the game again after they were hidden.
+    fn show_again(&mut self, now: f64) {
+        if let Some(paths) = &self.paths {
+            paths.set_setting(versekit_core::overlay::keys::STICKY_SHOWN, Value::Bool(true));
+        }
+        self.put_out_at = Some(now);
+    }
+
+    /// Takes the memo at `at` from the game: it stays on the page, and keeps where its window stood.
+    fn take_off_game(&mut self, at: usize, now: f64) {
+        self.flush(Some(now));
+        let Some(memo) = self.memos.items.get_mut(at) else { return };
+        memo.over_game = false;
+        if memo.id != 0 {
+            self.touched.insert(memo.id);
+        }
+        self.write(Some(now));
     }
 
     /// Writes the typed text once the pause after the last keystroke is over, and asks for a frame at that moment.
@@ -196,34 +321,33 @@ impl NotesState {
 
     /// [`NotesState::typed`] with where the cursor stands after it (in letters); new letters get the styles
     /// chosen for them.
+    #[cfg(test)]
     fn typed_at(&mut self, text: &str, cursor: Option<usize>, now: f64) {
         let typing = self.caret.pending.take();
         if self.memos.edit(self.selected, text, cursor, typing, versekit_core::export::now_unix()) {
             self.changed_at = Some(now);
-        }
-    }
-
-    /// Takes what a button or a key did into the open memo; the cursor goes where it says.
-    fn take(&mut self, outcome: rich::Outcome, now: f64) {
-        match outcome {
-            rich::Outcome::Typing => {}
-            rich::Outcome::Look(look) => self.restyled(look, now),
-            rich::Outcome::Moved(at) => self.caret.selection = at..at,
-            rich::Outcome::Rebuilt(text, look, at) => {
-                if self.memos.rebuild(self.selected, text, look, versekit_core::export::now_unix()) {
-                    self.changed_at = Some(now);
-                }
-                self.caret.selection = at..at;
-            }
+            self.touch_selected();
         }
     }
 
     /// The open memo got a new look.
+    #[cfg(test)]
     fn restyled(&mut self, look: versekit_core::memo::format::Formatting, now: f64) {
         if self.memos.set_look(self.selected, look, versekit_core::export::now_unix()) {
             self.changed_at = Some(now);
+            self.touch_selected();
         }
     }
+}
+
+/// When the file of the memos was last changed; `None` without one.
+fn file_stamp(paths: &Paths) -> Option<SystemTime> {
+    std::fs::metadata(paths.app_file(memo::FILE)).ok()?.modified().ok()
+}
+
+/// The work area of the main screen, where a memo without a place first stands over the game.
+fn work_area() -> ScreenRect {
+    versekit_core::screen::primary_area(true).map_or(ScreenRect::new(0, 0, 1920, 1040), ScreenRect::from_area)
 }
 
 fn sub(scheme: &Scheme, text: impl Into<String>) -> RichText {
@@ -255,6 +379,7 @@ fn title_end(text: &str) -> usize {
 pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState) {
     state.tick(ui);
     let now = ui.input(|i| i.time);
+    state.look_at_file(now, ui.ctx());
     ui.label(sub(scheme, t("s_nz_lead")));
     ui.add_space(6.0);
     if state.failed {
@@ -271,8 +396,11 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState) {
         if row.add_enabled(!state.memos.items.is_empty(), delete).clicked() {
             state.delete_selected(now);
         }
+        kind_button(row, scheme, state, now);
+        over_game_button(row, scheme, state, now);
         widgets::saved_hint(row, scheme, state.saved_at, &t("s_nz_gespeichert"));
     });
+    hidden_hint(ui, scheme, state, now);
     ui.add_space(6.0);
 
     let room = layout::list_room(ui, ROW_HEIGHT);
@@ -303,6 +431,14 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState) {
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(BOXES_ID), (list_rect, editor_rect)));
     }
 
+    follow_drag(ui, scheme, state, now);
+    if let Some(since) = state.put_out_at {
+        let shown = widgets::notice(ui.ctx(), scheme, since, "pin", &t("s_nz_liegt_draussen"), None);
+        if !shown.shown {
+            state.put_out_at = None;
+        }
+    }
+
     // A deleted memo can be taken back for a few seconds, to the place where it stood.
     if let Some((since, at, memo)) = state.deleted.take() {
         let said = tf("s_nz_geloescht", &[("0", Arg::from(name_of(&memo)))]);
@@ -331,6 +467,8 @@ fn list_block(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, height: f32,
             return;
         }
         let mut chosen = None;
+        let mut dragged = None;
+        let (hint, hint_out) = (t("s_nz_zeile_h"), t("s_nz_zeile_draussen_h"));
         egui::ScrollArea::vertical()
             .id_salt("notizen-liste")
             .max_height(inner)
@@ -338,18 +476,244 @@ fn list_block(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, height: f32,
             .auto_shrink([false, !fills])
             .show(list, |rows| {
                 for (at, memo) in state.memos.items.iter().enumerate() {
-                    let row = widgets::list_row(rows, scheme, at == state.selected, &name_of(memo));
+                    let mark = memo.over_game.then_some("pin");
+                    let row = widgets::list_row_with(
+                        rows,
+                        scheme,
+                        at == state.selected,
+                        &name_of(memo),
+                        egui::Sense::click_and_drag(),
+                        mark,
+                    );
+                    let row = row.on_hover_text(if memo.over_game { &hint_out } else { &hint });
                     if row.clicked() {
                         chosen = Some(at);
+                    }
+                    if row.drag_started() {
+                        dragged = Some(at);
                     }
                 }
             });
         if let Some(at) = chosen {
             state.select(at, now);
         }
+        if dragged.is_some() {
+            state.dragging = dragged;
+        }
     })
     .response
     .rect
+}
+
+/// The button that shows the open memo as a list with ticks, or as its text again; both stay kept.
+fn kind_button(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, now: f64) {
+    let kind = state.memos.items.get(state.selected).map_or(Kind::Text, |m| m.kind);
+    let (icon, word) = crate::memo_view::kind_button(kind);
+    let hint = if kind == Kind::Text { t("s_nz_als_liste_h") } else { t("s_nz_als_text_h") };
+    let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon(icon).wrapping();
+    let response = ui.add_enabled(!state.memos.items.is_empty(), button).on_hover_text(&hint);
+    if response.clicked()
+        && let Some(memo) = state.memos.items.get_mut(state.selected)
+        && memo.set_kind(kind.other(), versekit_core::export::now_unix())
+    {
+        state.touch_selected();
+        state.epoch += 1;
+        state.write(Some(now));
+    }
+}
+
+/// While memos stand over the game but all of them are hidden: a line that says so, with the button that shows them
+/// again (the way back from the shortcut, the overlay's button or the Stream Deck key, without taking them off).
+fn hidden_hint(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, now: f64) {
+    if !state.memos.items.iter().any(|m| m.over_game) || state.shown_over_game() {
+        return;
+    }
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|row| {
+        if let Some(image) = crate::icons::image("eye-off", scheme.sub, 14.0) {
+            row.add(image);
+        }
+        row.label(sub(scheme, t("s_nz_ausgeblendet")));
+        let word = t("s_nz_wieder_zeigen");
+        let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("eye").wrapping();
+        if row.add(button).on_hover_text(t("s_nz_wieder_zeigen_h")).clicked() {
+            state.show_again(now);
+        }
+    });
+}
+
+/// The button that puts the open memo over the game, or takes it from there. Where the memo stands over the game
+/// but the memos there are hidden, it shows them again instead.
+fn over_game_button(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, now: f64) {
+    let out = state.memos.items.get(state.selected).map(|m| m.over_game);
+    let hidden = out == Some(true) && !state.shown_over_game();
+    let (word, icon, hint) = if hidden {
+        (t("s_nz_ueber_spiel"), "pin", t("s_nz_wieder_zeigen_h"))
+    } else if out == Some(true) {
+        (t("s_nz_vom_spiel"), "pin-off", t("s_nz_vom_spiel_h"))
+    } else {
+        (t("s_nz_ueber_spiel"), "pin", t("s_nz_ueber_spiel_h"))
+    };
+    let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon(icon).wrapping();
+    let response = ui.add_enabled(out.is_some(), button).on_hover_text(&hint);
+    if response.clicked() {
+        match out {
+            Some(true) if hidden => state.show_again(now),
+            Some(true) => state.take_off_game(state.selected, now),
+            Some(false) => state.put_over_game(state.selected, None, now),
+            None => {}
+        }
+    }
+}
+
+/// Where the pointer stands in points of the window, from where the system says it stands on the screen (`screen`,
+/// in pixels) and where the window stands (`window`, in points); `None` where one of them is not known.
+fn local_pointer(screen: Option<(i32, i32)>, window: Option<egui::Rect>, ppp: f32) -> Option<egui::Pos2> {
+    let ((x, y), window) = (screen?, window?);
+    let ppp = ppp.max(0.01);
+    Some(egui::pos2(x as f32 / ppp, y as f32 / ppp) - window.min.to_vec2())
+}
+
+/// Where the window of the dragged name stands, in points of the screen: next to the pointer, which the system gives
+/// in pixels (`ppp` pixels to the point).
+fn ghost_place(screen: (i32, i32), ppp: f32) -> egui::Pos2 {
+    let ppp = ppp.max(0.01);
+    egui::pos2(screen.0 as f32 / ppp, screen.1 as f32 / ppp) + GHOST_OFFSET
+}
+
+/// How far the name of a dragged memo stands from the pointer, in points.
+const GHOST_OFFSET: egui::Vec2 = egui::vec2(14.0, 10.0);
+/// The widest the name of a dragged memo gets before it wraps, in points.
+const GHOST_MAX_WIDTH: f32 = 300.0;
+/// What the frame of the name around its lines takes, in points, sideways and up and down (margin and line).
+const GHOST_FRAME: egui::Vec2 = egui::vec2(18.0, 14.0);
+
+/// The size of the name and its hint in the window of the dragged memo, in points: measured here, so the window is
+/// made at its size at once.
+fn ghost_size(ctx: &egui::Context, title: &str, hint: &str) -> egui::Vec2 {
+    let style = ctx.global_style();
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    let ink = egui::Color32::WHITE;
+    let name = painter.layout(title.to_owned(), egui::TextStyle::Body.resolve(&style), ink, GHOST_MAX_WIDTH);
+    let small = painter.layout(hint.to_owned(), egui::TextStyle::Small.resolve(&style), ink, GHOST_MAX_WIDTH);
+    let spacing = style.spacing.item_spacing;
+    let head = egui::vec2(14.0 + spacing.x + name.size().x, name.size().y.max(14.0));
+    egui::vec2(head.x.max(small.size().x), head.y + spacing.y + small.size().y) + GHOST_FRAME
+}
+
+/// The id of the window of the dragged name.
+fn ghost_viewport() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("notizen-ziehen-fenster")
+}
+
+/// The window of the dragged name: without frame, bar button and taskbar entry, in front of everything, taking
+/// neither focus nor clicks, `size` big, next to the pointer.
+fn ghost_builder(size: egui::Vec2, screen: (i32, i32), ppp: f32) -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_title(versekit_core::language::window_title(&t("s_nz_ziehen_fenstertitel")))
+        .with_app_id(versekit_core::paths::WM_CLASS)
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_always_on_top()
+        .with_active(false)
+        .with_taskbar(false)
+        .with_position(ghost_place(screen, ppp))
+        .with_inner_size(size)
+        .with_mouse_passthrough(true)
+}
+
+/// The name of the dragged memo in a window of its own that follows the pointer (`screen`, in pixels) outside the
+/// window of the page, where nothing of the page can be drawn. It takes no click and no focus, stands in front, and
+/// closes by itself in the first frame it is not shown.
+fn show_ghost_window(ctx: &egui::Context, scheme: &Scheme, title: &str, hint: &str, screen: (i32, i32), ppp: f32) {
+    let size = ghost_size(ctx, title, hint);
+    ctx.show_viewport_immediate(ghost_viewport(), ghost_builder(size, screen, ppp), |ui, _class| {
+        egui::Frame::new()
+            .fill(color(scheme.bar))
+            .stroke(egui::Stroke::new(1.0, color(scheme.line)))
+            .corner_radius(4.0)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ghost| {
+                ghost.set_max_width((size.x - GHOST_FRAME.x).max(1.0));
+                ghost.horizontal(|line| {
+                    if let Some(image) = crate::icons::image("pin", scheme.accent, 14.0) {
+                        line.add(image);
+                    }
+                    line.label(RichText::new(title).strong().color(color(scheme.fg)));
+                });
+                ghost.label(sub(scheme, hint));
+            });
+    });
+}
+
+/// While a row of the list is dragged: its name follows the pointer, in the window while the pointer is in it, and
+/// in a window of its own ([`show_ghost_window`]) once the pointer left it, saying that letting go lays the memo
+/// over the game. Let go outside the window, the memo goes over the game where it was let go; let go inside,
+/// nothing happens. Where the system does not say where the pointer is, the name stays at the edge of the window.
+///
+/// Whether the button is still held is asked of the system where it can tell: once the pointer left the window, the
+/// window hears the button let go no more (egui-winit drops a button event without a place after `CursorLeft`), and
+/// no event comes to draw a frame, so a frame is asked for every moment while the drag lasts.
+fn follow_drag(ui: &Ui, scheme: &Scheme, state: &mut NotesState, now: f64) {
+    let Some(at) = state.dragging else { return };
+    let ctx = ui.ctx();
+    let (seen_down, pos, inside, ppp, window) = ctx.input(|i| {
+        (i.pointer.primary_down(), i.pointer.latest_pos(), i.viewport_rect(), i.pixels_per_point, i.viewport().inner_rect)
+    });
+    let Some(memo) = state.memos.items.get(at) else {
+        (state.dragging, state.drag_at) = (None, None);
+        return;
+    };
+    let down = (state.button_down)().unwrap_or(seen_down);
+    let screen = (state.pointer)();
+    let local = local_pointer(screen, window, ppp);
+    let outside = match local {
+        Some(local) => !inside.contains(local),
+        None => !pos.is_some_and(|p| inside.contains(p)),
+    };
+    if down {
+        ctx.request_repaint();
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        let spot = if outside { local.or(pos).or(state.drag_at) } else { pos.or(local) };
+        let Some(spot) = spot.map(|p| p.clamp(inside.min, inside.max)) else { return };
+        state.drag_at = Some(spot);
+        let (title, hint) = (name_of(memo), if outside { t("s_nz_ziehen_draussen") } else { t("s_nz_ziehen_loslassen") });
+        if outside && let Some(screen) = screen {
+            // Outside the window the name cannot be drawn in it: a small window of its own follows the pointer.
+            show_ghost_window(ctx, scheme, &title, &hint, screen, ppp);
+            return;
+        }
+        egui::Area::new(egui::Id::unique("notizen-ziehen"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(spot + egui::vec2(14.0, 10.0))
+            .constrain_to(inside)
+            .interactable(false)
+            .show(ctx, |ghost| {
+                egui::Frame::popup(ghost.style()).show(ghost, |ghost| {
+                    ghost.horizontal(|line| {
+                        if let Some(image) = crate::icons::image("pin", scheme.accent, 14.0) {
+                            line.add(image);
+                        }
+                        line.label(RichText::new(title).strong());
+                    });
+                    ghost.label(sub(scheme, hint));
+                });
+            });
+        return;
+    }
+    (state.dragging, state.drag_at) = (None, None);
+    if !outside {
+        return;
+    }
+    let screen = screen.or_else(|| {
+        let (window, p) = (window?, pos?);
+        let at = window.min + p.to_vec2();
+        Some(((at.x * ppp).round() as i32, (at.y * ppp).round() as i32))
+    });
+    let place = screen.map(|(x, y)| memo::dropped_at(x, y, memo.place));
+    state.put_over_game(at, place, now);
+    ctx.request_repaint();
 }
 
 /// The large field for the text of the open memo, at least `height` high; its rectangle, without a memo
@@ -359,44 +723,162 @@ fn editor(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, height: f32, now
         widgets::empty_state(ui, scheme, "sticky-note", &t("s_nz_nichts_offen"));
         return None;
     };
+    if open.kind == Kind::List {
+        return Some(list_editor(ui, scheme, state, height, now));
+    }
     let id = text_id(state.epoch);
     let (before, look_before) = (open.text.clone(), open.look.clone());
 
-    // The bar and the keys act on the text marked when the field last had the cursor.
+    // The bar acts on the text marked when the field last had the cursor.
     let bar_top = ui.cursor().top();
-    let mut action = rich::toolbar(ui, scheme, &before, &look_before, &state.caret);
+    let action = rich::toolbar(ui, scheme, &before, &look_before, &state.caret);
     ui.add_space(4.0);
     let height = (height - (ui.cursor().top() - bar_top)).max(0.0);
+    let selected = state.selected;
+    let field = Field { id, action, height, rows: TEXT_ROWS, interactive: true, framed: true };
+    let shown = memo_field(ui, scheme, &mut state.memos.items[selected], &field, &mut state.caret, &mut state.reselect);
+    if shown.changed {
+        state.changed_at = Some(now);
+        state.touch_selected();
+    }
+    if std::mem::take(&mut state.focus_text) {
+        shown.response.request_focus();
+    }
+    if shown.response.lost_focus() {
+        state.flush(Some(now));
+    }
+    Some(shown.response.rect)
+}
+
+/// The list with ticks of the open memo, in the frame of a field `height` high (more points scroll); its rectangle.
+/// The bar for the look is not there: a point has no look.
+fn list_editor(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, height: f32, now: f64) -> egui::Rect {
+    let visuals = ui.visuals().clone();
+    let frame = egui::Frame::new()
+        .fill(visuals.extreme_bg_color)
+        .stroke(visuals.widgets.inactive.bg_stroke)
+        .corner_radius(visuals.widgets.inactive.corner_radius)
+        .inner_margin(egui::Margin::symmetric(6, 4));
+    let extra = frame.total_margin().sum().y;
+    let inner = (height - extra).max(0.0);
+    let ink = crate::memo_list::ListInk {
+        ink: color(scheme.fg),
+        icon: scheme.fg,
+        faint: color(scheme.sub),
+        hover: visuals.widgets.hovered.weak_bg_fill,
+    };
+    let base = egui::Id::unique(("notizen-punkt", state.epoch));
+    let selected = state.selected;
+    let mut shown = crate::memo_list::ListShown::default();
+    let response = frame.show(ui, |inside| {
+        inside.set_width(inside.available_width());
+        egui::ScrollArea::vertical()
+            .id_salt(("notizen-punkte", state.epoch))
+            .max_height(inner)
+            .min_scrolled_height(inner)
+            .auto_shrink([false, false])
+            .show(inside, |list| {
+                shown = crate::memo_list::checklist(list, &ink, base, &mut state.memos.items[selected], true);
+            });
+    });
+    if cfg!(test) {
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(TICKS_ID), shown.boxes.clone()));
+    }
+    if shown.changed {
+        state.changed_at = Some(now);
+        state.touch_selected();
+    }
+    response.response.rect
+}
+
+/// Where a test finds the ticks of the list of the open memo in the last frame.
+const TICKS_ID: &str = "notizen-haken";
+
+/// How the field of a memo is drawn.
+pub(crate) struct Field {
+    pub id: egui::Id,
+    /// What a bar above the field asked for in this frame.
+    pub action: Option<rich::Action>,
+    /// The least height of the field, and the fewest lines it has.
+    pub height: f32,
+    pub rows: usize,
+    /// The field can be typed in.
+    pub interactive: bool,
+    /// The field has the frame of a field (else it lies bare on what is under it).
+    pub framed: bool,
+}
+
+/// What the field of a memo found out in one frame.
+pub(crate) struct FieldShown {
+    pub response: egui::Response,
+    /// The text or the look of the memo changed.
+    pub changed: bool,
+}
+
+/// Where the cursor of a memo's field stands, for a field drawn outside the page (see [`memo_field`]).
+#[derive(Default)]
+pub struct FieldState {
+    caret: rich::Caret,
+    reselect: Option<Range<usize>>,
+}
+
+impl FieldState {
+    pub(crate) fn parts(&mut self) -> (&mut rich::Caret, &mut Option<Range<usize>>) {
+        (&mut self.caret, &mut self.reselect)
+    }
+}
+
+/// The field of the text of `memo` in its look (the first line as the heading, styles, lists and tables), and the
+/// keys that change the look (Ctrl+B and the others, Enter and Backspace in a list, Tab in a table). What is typed
+/// changes the memo at once. The page draws it under its bar; the window of a memo over the game draws it alone.
+pub(crate) fn memo_field(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    memo: &mut Memo,
+    field: &Field,
+    caret: &mut rich::Caret,
+    reselect: &mut Option<Range<usize>>,
+) -> FieldShown {
+    let id = field.id;
+    let now = versekit_core::export::now_unix();
+    let mut changed = false;
+    let (before, look_before) = (memo.text.clone(), memo.look.clone());
+    let mut action = field.action;
     let mut outcome = None;
-    if ui.memory(|memory| memory.has_focus(id)) {
+    if field.interactive && ui.memory(|memory| memory.has_focus(id)) {
         action = action.or_else(|| rich::shortcut(ui));
-        if let Some(look) = rich::backspace_leaves_list(ui, &before, &look_before, &state.caret) {
+        if let Some(look) = rich::backspace_leaves_list(ui, &before, &look_before, caret) {
             outcome = Some(rich::Outcome::Look(look));
         }
-        outcome = outcome.or_else(|| rich::table_keys(ui, &before, &look_before, &state.caret));
+        outcome = outcome.or_else(|| rich::table_keys(ui, &before, &look_before, caret));
     }
     let acted = action.is_some() || outcome.is_some();
     if let Some(action) = action {
-        outcome = rich::apply(action, &before, &look_before, &mut state.caret);
+        outcome = rich::apply(action, &before, &look_before, caret);
     }
     if let Some(outcome) = outcome {
-        state.take(outcome, now);
+        match outcome {
+            rich::Outcome::Typing => {}
+            rich::Outcome::Look(look) => changed |= memo.set_look(look, now),
+            rich::Outcome::Moved(at) => caret.selection = at..at,
+            rich::Outcome::Rebuilt(text, look, at) => {
+                changed |= memo.rebuild(text, look, now);
+                caret.selection = at..at;
+            }
+        }
     }
     if acted {
         // A click on the bar gives the field its cursor back, with the same letters marked. The field gives
         // up both when it sees the click elsewhere, so they are given again in the next frame.
-        rich::restore_selection(ui.ctx(), id, &state.caret.selection);
-        state.reselect = Some(state.caret.selection.clone());
-    } else if let Some(marked) = state.reselect.take() {
+        rich::restore_selection(ui.ctx(), id, &caret.selection);
+        *reselect = Some(caret.selection.clone());
+    } else if let Some(marked) = reselect.take() {
         rich::restore_selection(ui.ctx(), id, &marked);
     }
 
-    let (before, look) = {
-        let open = &state.memos.items[state.selected];
-        (open.text.clone(), open.look.clone())
-    };
+    let (before, look) = (memo.text.clone(), memo.look.clone());
     let mut text = before.clone();
-    let in_table = state.caret.in_table(&before, &look);
+    let in_table = caret.in_table(&before, &look);
     let hint = t("s_nz_schreib_hier");
     let name = t("hf_notizen");
     // The line that names the memo stands as a heading: Lato Bold in the size and colour of a heading.
@@ -415,15 +897,17 @@ fn editor(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, height: f32, now
         rich::layout(ui, all, &before, &look, title_end(all), &fonts, wrap, &tables)
     };
     let edit = widgets::text_area(&mut text, &hint, scheme);
+    let edit = if field.framed { edit } else { edit.frame(egui::Frame::NONE) };
     // In a table Tab goes from cell to cell instead of to the next control.
     let filter = egui::EventFilter { tab: in_table, ..edit.get_event_filter() };
     let edit = edit
         .event_filter(filter)
         .layouter(&mut layouter)
         .id(id)
+        .interactive(field.interactive)
         .desired_width(f32::INFINITY)
-        .desired_rows(TEXT_ROWS)
-        .min_size(egui::vec2(0.0, height));
+        .desired_rows(field.rows)
+        .min_size(egui::vec2(0.0, field.height));
     let output = edit.show(ui);
     let response = output.response.response.clone();
     response.widget_info(|| {
@@ -431,18 +915,15 @@ fn editor(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, height: f32, now
         info.current_text_value = Some(text.clone());
         info
     });
-    if std::mem::take(&mut state.focus_text) {
-        response.request_focus();
-    }
     let cursor = output.cursor_range.map(|range| range.primary.index.0);
     if let Some(range) = output.cursor_range {
         let marked = range.as_sorted_char_range();
         let marked = marked.start.0..marked.end.0;
         // Moving the cursor forgets styles chosen for letters not typed yet.
-        if !response.changed() && marked != state.caret.selection {
-            state.caret.pending = None;
+        if !response.changed() && marked != caret.selection {
+            caret.pending = None;
         }
-        state.caret.selection = marked;
+        caret.selection = marked;
     }
     if response.changed() {
         match look.break_ends_list(&before, &text, cursor) {
@@ -450,25 +931,24 @@ fn editor(ui: &mut Ui, scheme: &Scheme, state: &mut NotesState, height: f32, now
             Some(line) => {
                 let mut ended = look.clone();
                 ended.set_lines(line..line + 1, versekit_core::memo::format::LineKind::Plain);
-                state.restyled(ended, now);
+                changed |= memo.set_look(ended, now);
                 let at = cursor.unwrap_or(1).saturating_sub(1);
-                state.caret.selection = at..at;
-                rich::restore_selection(ui.ctx(), id, &state.caret.selection);
+                caret.selection = at..at;
+                rich::restore_selection(ui.ctx(), id, &caret.selection);
                 ui.ctx().request_repaint();
             }
-            None => state.typed_at(&text, cursor, now),
+            None => {
+                let typing = caret.pending.take();
+                changed |= memo.edit(&text, cursor, typing, now);
+            }
         }
     }
-    let shown = &state.memos.items[state.selected];
-    if shown.text == text {
+    if memo.text == text {
         let (galley, at, clip) = (&output.galley, output.galley_pos, output.text_clip_rect);
-        rich::paint_markers(ui, galley, at, clip, &shown.look, &fonts);
+        rich::paint_markers(ui, galley, at, clip, &memo.look, &fonts);
         rich::paint_tables(ui, galley, at, clip, &tables.borrow(), &fonts);
     }
-    if response.lost_focus() {
-        state.flush(Some(now));
-    }
-    Some(response.rect)
+    FieldShown { response, changed }
 }
 
 #[cfg(test)]
@@ -1453,6 +1933,377 @@ mod tests {
         assert!(segments(&ctx, &mut again) > segments(&ctx, &mut plain), "drawn as a table");
         drop(state);
         drop(again);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn pointer_at_1500_300() -> Option<(i32, i32)> {
+        Some((1500, 300))
+    }
+
+    fn system_cannot_tell() -> Option<bool> {
+        None
+    }
+
+    /// The button as the system holds it in [`the_drag_ends_outside_even_when_the_window_never_hears_the_button_let_go`].
+    static SYSTEM_BUTTON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn system_button() -> Option<bool> {
+        Some(SYSTEM_BUTTON.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    /// Under Windows the window hears the button let go no more once the pointer left it (egui-winit forgets the
+    /// pointer at `CursorLeft` and drops the button event without a place): egui still thinks the button is held. The
+    /// system says it is up, so the memo goes over the game where the pointer of the system stands; while it was held
+    /// outside, the name stays in the window and says that letting go lays it over the game.
+    #[test]
+    fn the_drag_ends_outside_even_when_the_window_never_hears_the_button_let_go() {
+        use std::sync::atomic::Ordering;
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (paths, dir) = paths_in("loslassen-verloren");
+        let ctx = context();
+        let mut state = NotesState::with_files(&paths);
+        state.add(0.0);
+        state.typed("Erz", 0.0);
+        state.flush(Some(0.0));
+        state.pointer = pointer_at_1500_300;
+        state.button_down = system_button;
+        SYSTEM_BUTTON.store(true, Ordering::SeqCst);
+        frame(&ctx, &mut state, 900.0, 1.0, Vec::new());
+        let (list, _) = boxes(&ctx);
+        let from = egui::pos2(list.left() + 40.0, list.top() + 18.0);
+        frame(&ctx, &mut state, 900.0, 1.1, vec![Event::PointerMoved(from), press_at(from, true)]);
+        frame(&ctx, &mut state, 900.0, 1.2, vec![Event::PointerMoved(from + vec2(30.0, 10.0))]);
+        // The pointer leaves the window: the last place egui sees, then it forgets the pointer.
+        let (held, _) =
+            frame(&ctx, &mut state, 900.0, 1.3, vec![Event::PointerMoved(egui::pos2(899.0, 300.0)), Event::PointerGone]);
+        assert!(state.dragging.is_some(), "still held");
+        assert!(held.contains(&t("s_nz_ziehen_draussen")), "outside the name says what letting go does: {held:?}");
+        assert!(ctx.has_requested_repaint(), "a frame is asked for while the drag lasts, without any event");
+        // Let go outside: the window hears nothing, the system says the button is up.
+        SYSTEM_BUTTON.store(false, Ordering::SeqCst);
+        frame(&ctx, &mut state, 900.0, 1.4, Vec::new());
+        assert!(state.dragging.is_none());
+        let memo = &state.memos().items[0];
+        assert!(memo.over_game, "let go outside: over the game");
+        assert_eq!(memo.place, Some(memo::dropped_at(1500, 300, None)));
+        assert!(memo::load(&paths).items[0].over_game, "and in the file the overlay reads");
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    thread_local! {
+        /// The windows the page asked for in [`record_windows`]: how it was asked for and what it drew.
+        static WINDOWS: std::cell::RefCell<Vec<(egui::ViewportBuilder, Vec<String>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// Makes `ctx` hand out its own windows the way the app does, where the window of the system is not at hand: each
+    /// one is drawn in a pass of its own and noted in [`WINDOWS`].
+    fn record_windows(ctx: &egui::Context) {
+        ctx.set_embed_viewports(false);
+        egui::Context::set_immediate_viewport_renderer(|ctx, mut viewport| {
+            let input = egui::RawInput {
+                viewport_id: viewport.ids.this,
+                viewports: std::iter::once((viewport.ids.this, egui::ViewportInfo::default())).collect(),
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 300.0))),
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
+            WINDOWS.with(|all| all.borrow_mut().push((viewport.builder.clone(), texts(&output.shapes))));
+        });
+    }
+
+    /// The button as the system holds it in the check of the window of its own (apart from [`SYSTEM_BUTTON`], as
+    /// the checks run side by side).
+    static GHOST_BUTTON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn ghost_button() -> Option<bool> {
+        Some(GHOST_BUTTON.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    fn windows_asked_for() -> Vec<(egui::ViewportBuilder, Vec<String>)> {
+        WINDOWS.with(|all| std::mem::take(&mut *all.borrow_mut()))
+    }
+
+    /// The pointer of the system outside the window: the name of the dragged memo cannot be drawn in the window any
+    /// more, so it gets a window of its own next to the pointer, in front, taking no click and no focus; back in
+    /// the window it is drawn there again, and let go it is gone.
+    #[test]
+    fn the_name_of_the_dragged_memo_follows_the_pointer_out_of_the_window_in_a_window_of_its_own() {
+        use std::sync::atomic::Ordering;
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (paths, dir) = paths_in("ziehen-fenster");
+        let ctx = context();
+        record_windows(&ctx);
+        let mut state = NotesState::with_files(&paths);
+        state.add(0.0);
+        state.typed("Erz", 0.0);
+        state.flush(Some(0.0));
+        state.pointer = pointer_at_1500_300;
+        state.button_down = ghost_button;
+        GHOST_BUTTON.store(true, Ordering::SeqCst);
+        frame(&ctx, &mut state, 900.0, 1.0, Vec::new());
+        let (list, _) = boxes(&ctx);
+        let from = egui::pos2(list.left() + 40.0, list.top() + 18.0);
+        frame(&ctx, &mut state, 900.0, 1.1, vec![Event::PointerMoved(from), press_at(from, true)]);
+        // Inside the window: the name is drawn in it, no window of its own.
+        windows_asked_for();
+        let (inside, _) = frame(&ctx, &mut state, 900.0, 1.2, vec![Event::PointerMoved(from + vec2(30.0, 10.0))]);
+        assert!(inside.contains(&t("s_nz_ziehen_loslassen")), "{inside:?}");
+        assert!(windows_asked_for().is_empty(), "inside the window nothing needs a window of its own");
+        // The pointer leaves the window: the name goes into a window next to the pointer of the system.
+        let (held, _) = frame(&ctx, &mut state, 900.0, 1.3, vec![Event::PointerGone]);
+        assert!(!held.contains(&t("s_nz_ziehen_draussen")), "not drawn in the window any more: {held:?}");
+        let asked = windows_asked_for();
+        assert!(!asked.is_empty(), "a window of its own is asked for");
+        for (builder, drawn) in &asked {
+            assert_eq!(builder.position, Some(ghost_place((1500, 300), 1.0)), "next to the pointer of the system");
+            assert_eq!(builder.position, Some(egui::pos2(1514.0, 310.0)));
+            assert_eq!(builder.mouse_passthrough, Some(true), "takes no click");
+            assert_eq!(builder.window_level, Some(egui::viewport::WindowLevel::AlwaysOnTop), "in front of the game");
+            assert_eq!(builder.active, Some(false), "takes no focus");
+            assert_eq!(builder.decorations, Some(false));
+            assert_eq!(builder.taskbar, Some(false));
+            assert!(drawn.contains(&"Erz".to_string()), "the name: {drawn:?}");
+            assert!(drawn.contains(&t("s_nz_ziehen_draussen")), "what letting go does: {drawn:?}");
+            let size = builder.inner_size.expect("a size");
+            assert!(size.x > 40.0 && size.y > 20.0, "made at the size of its lines: {size:?}");
+        }
+        // The pointer moves on: the window moves with it.
+        frame(&ctx, &mut state, 900.0, 1.35, Vec::new());
+        assert!(!windows_asked_for().is_empty(), "asked for in every frame while it stands, or it closes");
+        // Back in the window: drawn there again, the window of its own is not asked for any more (it closes).
+        let (back, _) = frame(&ctx, &mut state, 900.0, 1.4, vec![Event::PointerMoved(from)]);
+        assert!(back.contains(&t("s_nz_ziehen_loslassen")), "{back:?}");
+        assert!(windows_asked_for().is_empty());
+        // Let go: it is gone as well.
+        GHOST_BUTTON.store(false, Ordering::SeqCst);
+        frame(&ctx, &mut state, 900.0, 1.5, vec![press_at(from, false)]);
+        assert!(windows_asked_for().is_empty());
+        assert!(state.dragging.is_none());
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn press_at(at: egui::Pos2, pressed: bool) -> Event {
+        Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }
+    }
+
+    /// Drags the first row of the list to `to` and lets go there; the texts drawn while it was held.
+    fn drag_first_row(ctx: &egui::Context, state: &mut NotesState, to: egui::Pos2, time: f64) -> Vec<String> {
+        frame(ctx, state, 900.0, time, Vec::new());
+        let (list, _) = boxes(ctx);
+        let from = egui::pos2(list.left() + 40.0, list.top() + 18.0);
+        frame(ctx, state, 900.0, time + 0.1, vec![Event::PointerMoved(from), press_at(from, true)]);
+        frame(ctx, state, 900.0, time + 0.2, vec![Event::PointerMoved(from + vec2(30.0, 10.0))]);
+        let (held, _) = frame(ctx, state, 900.0, time + 0.3, vec![Event::PointerMoved(to)]);
+        frame(ctx, state, 900.0, time + 0.4, vec![press_at(to, false)]);
+        held
+    }
+
+    /// A row dragged out of the window puts its memo over the game where it was let go, with an id that stays, in the
+    /// file the overlay reads; the overlay shows the memos over the game from now on. Let go inside, nothing happens.
+    #[test]
+    fn a_row_dragged_out_of_the_window_puts_the_memo_over_the_game_where_it_was_let_go() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (paths, dir) = paths_in("herausziehen");
+        let ctx = context();
+        let mut state = NotesState::with_files(&paths);
+        for (n, text) in ["Erz", "Einkauf"].into_iter().enumerate() {
+            state.add(n as f64);
+            state.typed(text, n as f64);
+            state.flush(Some(n as f64));
+        }
+        state.pointer = pointer_at_1500_300;
+        state.button_down = system_cannot_tell;
+        // Let go inside the window: nothing.
+        drag_first_row(&ctx, &mut state, egui::pos2(500.0, 400.0), 2.0);
+        assert!(!state.memos().items.iter().any(|m| m.over_game), "let go inside: nothing changes");
+        assert!(state.dragging.is_none());
+        assert!(!versekit_core::overlay::sticky_shown(&paths));
+        // Let go outside: over the game, at the pointer of the system.
+        let held = drag_first_row(&ctx, &mut state, egui::pos2(1200.0, 300.0), 3.0);
+        assert!(held.contains(&t("s_nz_ziehen_draussen")), "outside the name says what letting go does: {held:?}");
+        let memo = &state.memos().items[0];
+        assert_eq!((memo.title(), memo.over_game, memo.id), ("Einkauf", true, 1));
+        assert_eq!(memo.place, Some(memo::dropped_at(1500, 300, None)));
+        let file = memo::load(&paths);
+        assert_eq!(file.over_game().map(|m| m.title().to_string()).collect::<Vec<_>>(), ["Einkauf"]);
+        assert!(versekit_core::overlay::sticky_shown(&paths), "the overlay shows them from now on");
+        let (shown, _) = frame(&ctx, &mut state, 900.0, 3.6, Vec::new());
+        assert!(shown.contains(&t("s_nz_liegt_draussen")), "{shown:?}");
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Hidden all at once (shortcut, overlay, Stream Deck), the memos over the game get a way back on the page: a line
+    /// that says so with a button that shows them again, and "Over the game" shows them again too instead of asking
+    /// to take the memo off first.
+    #[test]
+    fn hidden_memos_over_the_game_get_a_way_back_on_the_page() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (paths, dir) = paths_in("ausgeblendet");
+        let ctx = context();
+        let mut state = NotesState::with_files(&paths);
+        state.add(0.0);
+        state.typed("Erz", 0.0);
+        state.put_over_game(0, None, 0.5);
+        let (shown, _) = frame(&ctx, &mut state, 900.0, 10.0, Vec::new());
+        assert!(!shown.contains(&t("s_nz_ausgeblendet")), "shown: no line: {shown:?}");
+        assert!(shown.contains(&t("s_nz_vom_spiel")), "{shown:?}");
+        // Hidden by the overlay.
+        paths.set_setting(versekit_core::overlay::keys::STICKY_SHOWN, Value::Bool(false));
+        let (shown, _) = frame(&ctx, &mut state, 900.0, 11.0, Vec::new());
+        assert!(shown.contains(&t("s_nz_ausgeblendet")) && shown.contains(&t("s_nz_wieder_zeigen")), "{shown:?}");
+        assert!(shown.contains(&t("s_nz_ueber_spiel")) && !shown.contains(&t("s_nz_vom_spiel")), "{shown:?}");
+        let at = find_text(&ctx, &mut state, &t("s_nz_wieder_zeigen"));
+        frame(&ctx, &mut state, 900.0, 12.0, vec![Event::PointerMoved(at), press_at(at, true)]);
+        frame(&ctx, &mut state, 900.0, 12.05, vec![press_at(at, false)]);
+        assert!(versekit_core::overlay::sticky_shown(&paths), "shown again");
+        assert!(state.memos().items[0].over_game, "and the memo still stands over the game");
+        // The page button does the same.
+        paths.set_setting(versekit_core::overlay::keys::STICKY_SHOWN, Value::Bool(false));
+        let at = find_text(&ctx, &mut state, &t("s_nz_ueber_spiel"));
+        frame(&ctx, &mut state, 900.0, 13.0, vec![Event::PointerMoved(at), press_at(at, true)]);
+        frame(&ctx, &mut state, 900.0, 13.05, vec![press_at(at, false)]);
+        assert!(versekit_core::overlay::sticky_shown(&paths));
+        assert!(state.memos().items[0].over_game);
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The button above the text shows the open memo as a list with ticks and the text again; a point added and
+    /// ticked on the page is kept in the file with its tick, and the text stays through both switches.
+    #[test]
+    fn the_kind_button_turns_the_memo_into_a_list_whose_ticks_are_kept() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (paths, dir) = paths_in("abhakliste");
+        let ctx = context();
+        let mut state = NotesState::with_files(&paths);
+        state.add(0.0);
+        state.typed("Einkauf", 0.0);
+        state.flush(Some(0.0));
+        let (shown, _) = frame(&ctx, &mut state, 900.0, 0.5, Vec::new());
+        assert!(shown.contains(&t("s_nz_als_liste")), "{shown:?}");
+        let click = |ctx: &egui::Context, state: &mut NotesState, at: egui::Pos2, time: f64| {
+            frame(ctx, state, 900.0, time, vec![Event::PointerMoved(at), press_at(at, true)]);
+            frame(ctx, state, 900.0, time + 0.05, vec![press_at(at, false)])
+        };
+        let at = find_text(&ctx, &mut state, &t("s_nz_als_liste"));
+        let (shown, _) = click(&ctx, &mut state, at, 1.0);
+        assert_eq!(state.memos().items[0].kind, Kind::List);
+        assert!(shown.contains(&t("s_nz_als_text")) && shown.contains(&t("s_nz_punkt_neu")), "{shown:?}");
+        assert_eq!(memo::load(&paths).items[0].kind, Kind::List, "kept at once");
+        // "Add a point", type, tick.
+        let add = find_text(&ctx, &mut state, &t("s_nz_punkt_neu"));
+        click(&ctx, &mut state, add, 2.0);
+        frame(&ctx, &mut state, 900.0, 2.2, type_text("Titanium"));
+        assert_eq!(state.memos().items[0].points[0].text, "Titanium");
+        let ticks: Vec<Rect> = ctx.data(|d| d.get_temp(egui::Id::unique(TICKS_ID))).expect("the list drew");
+        click(&ctx, &mut state, ticks[0].center(), 2.4);
+        assert!(state.memos().items[0].points[0].done);
+        frame(&ctx, &mut state, 900.0, 4.0, Vec::new());
+        let file = memo::load(&paths);
+        assert_eq!(file.items[0].points, [memo::Point { text: "Titanium".into(), done: true }]);
+        assert_eq!(file.items[0].title(), "Titanium", "a list is named by its first point");
+        // Back to the text: the text is there, the points stay kept.
+        let at = find_text(&ctx, &mut state, &t("s_nz_als_text"));
+        click(&ctx, &mut state, at, 5.0);
+        let file = memo::load(&paths);
+        assert_eq!((file.items[0].kind, file.items[0].text.as_str(), file.items[0].points.len()), (Kind::Text, "Einkauf", 1));
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The middle of the text `needle` drawn on the page.
+    fn find_text(ctx: &egui::Context, state: &mut NotesState, needle: &str) -> egui::Pos2 {
+        let scheme = versekit_core::theme::current();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 900.0))),
+                ..Default::default()
+            },
+            |ui| {
+                layout::page(ui, scheme, "notes-test", |ui| show_page(ui, scheme, state));
+            },
+        );
+        output.textures_delta.clear();
+        fn find(shape: &egui::epaint::Shape, needle: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::epaint::Shape::Text(text) if text.galley.text() == needle => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                egui::epaint::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, needle)),
+                _ => None,
+            }
+        }
+        output.shapes.iter().find_map(|c| find(&c.shape, needle)).unwrap_or_else(|| panic!("{needle} is drawn"))
+    }
+
+    /// The button does the same for the open memo, and takes it from the game again; the memo stays on the page and
+    /// keeps where its window stood.
+    #[test]
+    fn the_button_puts_the_open_memo_over_the_game_and_takes_it_off_again() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (paths, dir) = paths_in("knopf-ueber-spiel");
+        let ctx = context();
+        let mut state = NotesState::with_files(&paths);
+        state.add(0.0);
+        state.typed("Titanium", 0.0);
+        let (shown, _) = frame(&ctx, &mut state, 900.0, 0.5, Vec::new());
+        assert!(shown.contains(&t("s_nz_ueber_spiel")) && !shown.contains(&t("s_nz_vom_spiel")), "{shown:?}");
+        state.put_over_game(0, None, 1.0);
+        let place = state.memos().items[0].place.expect("a first place");
+        assert!(memo::load(&paths).items[0].over_game);
+        let (shown, _) = frame(&ctx, &mut state, 900.0, 1.1, Vec::new());
+        assert!(shown.contains(&t("s_nz_vom_spiel")), "{shown:?}");
+        state.take_off_game(0, 2.0);
+        let file = memo::load(&paths);
+        assert_eq!((file.items.len(), file.items[0].over_game, file.items[0].place), (1, false, Some(place)));
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the overlay writes into a memo over the game reaches the page within a second; a memo typed into here at
+    /// the same time keeps what is typed here, and writing keeps what the overlay wrote into the other one.
+    #[test]
+    fn what_the_overlay_wrote_reaches_the_page_and_what_is_typed_here_wins() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (paths, dir) = paths_in("abgleich");
+        let ctx = context();
+        let mut state = NotesState::with_files(&paths);
+        for (n, text) in ["eins", "zwei"].into_iter().enumerate() {
+            state.add(n as f64);
+            state.typed(text, n as f64);
+            state.put_over_game(0, None, n as f64);
+        }
+        let (two, one) = (state.memos().items[0].id, state.memos().items[1].id);
+        frame(&ctx, &mut state, 900.0, 5.0, Vec::new());
+        memo::update(&paths, |file| {
+            file.by_id_mut(one).unwrap().edit("eins vom Overlay", None, None, 9);
+            file.by_id_mut(two).unwrap().place = Some(ScreenRect::new(7, 8, 300, 200));
+        })
+        .unwrap();
+        // The page types into memo two (open) before it looked at the file.
+        state.typed("zwei hier", 5.1);
+        frame(&ctx, &mut state, 900.0, 6.2, Vec::new());
+        assert_eq!(state.memos().by_id(one).unwrap().text, "eins vom Overlay", "taken over within a second");
+        assert_eq!(state.memos().by_id(two).unwrap().text, "zwei hier", "typed here: stays");
+        state.flush(Some(6.3));
+        let file = memo::load(&paths);
+        assert_eq!(file.by_id(one).unwrap().text, "eins vom Overlay");
+        assert_eq!(file.by_id(two).unwrap().text, "zwei hier");
+        // The overlay closes memo one: the page sees it and the row loses its mark.
+        memo::update(&paths, |file| file.by_id_mut(one).unwrap().over_game = false).unwrap();
+        frame(&ctx, &mut state, 900.0, 7.5, Vec::new());
+        assert!(!state.memos().by_id(one).unwrap().over_game);
+        drop(state);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -355,11 +355,13 @@ def verlauf(bd, be):
     version = None
     for x, y in zip(bd, be):
         if x[0] == "h4":
-            if x[1] != y[1]:
+            # "5.8.0" or "5.8.0 (profile edition 4)": the number is the same in both, a note may be translated.
+            de, en = re.match(r"\d+\.\d+\.\d+", x[1]), re.match(r"\d+\.\d+\.\d+", y[1])
+            if not de or not en or de.group(0) != en.group(0):
                 raise Fehler("version history: %s / %s" % (x[1], y[1]))
             if version is None:
-                version = x[1]
-            teile.append([x[1], [], []])
+                version = de.group(0)
+            teile.append([(x[1], y[1]), [], []])
         elif teile:
             teile[-1][1].append(x)
             teile[-1][2].append(y)
@@ -368,8 +370,9 @@ def verlauf(bd, be):
     html_teile = []
     for nr, (v, ad, ae) in enumerate(teile):
         offen = " open" if nr == 0 else ""
-        html_teile.append('<details class="version"%s>\n  <summary><span class="nummer">%s</span></summary>\n'
-                          '  <div class="inhalt">\n%s\n  </div>\n</details>' % (offen, v, bloecke_html(ad, ae)))
+        titel = element("span", v[0], v[1], klasse="nummer")
+        html_teile.append('<details class="version"%s>\n  <summary>%s</summary>\n'
+                          '  <div class="inhalt">\n%s\n  </div>\n</details>' % (offen, titel, bloecke_html(ad, ae)))
     return '<div class="sd-verlauf">\n%s\n</div>' % "\n".join(html_teile), version
 
 

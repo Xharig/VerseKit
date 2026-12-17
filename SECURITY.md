@@ -48,11 +48,15 @@ Ausgeliefert werden:
 Zu den beiden Dateien und zur `SHA256SUMS.txt` erstellt der Bau-Lauf einen
 **Herkunftsnachweis** (GitHub Artifact Attestation, signiert über Sigstore und
 im öffentlichen Transparenzlog eingetragen). Er belegt, dass genau diese Datei
-von `.github/workflows/release.yml` in diesem Repository für den Tag des
-Releases gebaut wurde. Das gilt für Releases, die durch das Hochladen eines
-Tags entstehen, den üblichen Weg. Startet ein anderer Ablauf den Bau
-(`geplant.yml`), nennt der Nachweis dessen Zweig statt des Tags, und VerseKit
-erkennt ihn nicht an. GitHub hebt ihn getrennt von den Release-Dateien auf:
+von `.github/workflows/release.yml` in diesem Repository gebaut wurde. Beim
+üblichen Weg, dem Hochladen eines Tags, nennt er den Tag des Releases. Startet
+`geplant.yml` den Bau, nennt er den Zweig, von dem dieser Lauf ausging; auch
+den erkennt VerseKit an, solange Repository und Workflow-Datei stimmen (bei
+einer Beta nur ihren Tag). Wer in diesem Repository einen Zweig bauen lassen
+kann, kann auch einen Tag setzen. Einen Nachweis für einen anderen Tag erkennt
+VerseKit nie an, damit eine ältere Datei nicht als neuere Version durchgeht;
+eine über `geplant.yml` gebaute Datei ist an keinen Tag gebunden. GitHub hebt
+ihn getrennt von den Release-Dateien auf:
 Wer nur die Anhänge eines Releases austauscht, kann ihn nicht mitfälschen.
 
 Mit der [GitHub-Kommandozeile](https://cli.github.com) prüfst du eine
@@ -65,15 +69,24 @@ gh attestation verify VerseKit-Setup.exe --repo Xharig/VerseKit
 VerseKit fragt den Nachweis nach jedem Update-Download selbst bei GitHub ab
 (dafür geht die Prüfsumme der Datei an api.github.com, das Nachweis-Paket
 kommt aus GitHubs Speicher bei Microsoft Azure) und prüft Signatur,
-Zertifikat, den Eintrag im Transparenzlog, Repository, Workflow und Tag. Das
+Zertifikat, den Eintrag im Transparenzlog, Repository, Workflow und Tag
+oder Zweig. Das
 Ergebnis steht im Update-Protokoll `update-helfer.txt`; der Fehlerbericht
-zeigt unter „Letzter Update-Versuch“ dessen letzte acht Zeilen. Ist ein
-Nachweis da, hält aber der Prüfung nicht stand, kommt das zusätzlich ins
-Fehlerprotokoll.
+zeigt unter „Letzter Update-Versuch“ dessen letzte acht Zeilen.
 
-Noch hält der Nachweis kein Update auf, weder ein fehlender noch ein falscher
-oder einer, den GitHub gerade nicht liefert, denn ältere Releases haben keinen.
-Die Prüfsumme dagegen muss immer stimmen.
+Ist ein Nachweis da, hält aber der Prüfung nicht stand, spielt VerseKit das
+Update nicht ein: Die Datei wird gelöscht, deine Version läuft weiter, du
+bekommst eine Meldung, und es kommt ins Fehlerprotokoll. Ab Version 5.3.0, dem
+ersten Release mit Nachweis, und bei jeder Beta gilt dasselbe, wenn der
+Nachweis fehlt. Ältere Releases haben keinen und dürfen ohne ihn eingespielt
+werden. Liefert GitHub den Nachweis gerade nicht (nicht erreichbar, Zeitlimit),
+wird eine Version ab 5.3.0 oder eine Beta nicht ungeprüft eingespielt: VerseKit
+versucht es später von selbst wieder, zuerst nach zehn Minuten, dann seltener,
+höchstens stündlich. Ein Klick auf „… holen“ unter „Update & Über“ sagt, warum
+es gerade nicht geht, und versucht es nach einer halben Minute erneut. Klappt es
+länger nicht, holst du die Version von Hand von der Release-Seite (eine Beta
+nicht, ihre Dateien dort sind verschlüsselt). Die
+Prüfsumme muss immer stimmen.
 
 ## Fremde Bestandteile
 

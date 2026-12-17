@@ -19,7 +19,7 @@
 //! the unit was compared with the game. The dashboard, the overlay and the Stream Deck all choose from this list.
 //!
 //! A path starts with the field of `TelemetryStreamResponse` (3 vehicle, 4 weapons, 5 events, 6 actor, 7 force
-//! feedback, 8 turret) and follows the field numbers of `telemetry.proto` down to the value.
+//! feedback, 8 turret, 9 game; 1 is the header of 5.0) and follows the field numbers of `telemetry.proto` down to the value.
 
 use crate::formats;
 use crate::language::{self, Lang};
@@ -37,10 +37,12 @@ pub enum Group {
     Weapons,
     Events,
     Feedback,
+    Contract,
+    Game,
 }
 
 impl Group {
-    pub const ALL: [Group; 10] = [
+    pub const ALL: [Group; 12] = [
         Group::Player,
         Group::Vitals,
         Group::Environment,
@@ -51,6 +53,8 @@ impl Group {
         Group::Weapons,
         Group::Events,
         Group::Feedback,
+        Group::Contract,
+        Group::Game,
     ];
 
     /// The text key of the name of the group.
@@ -66,6 +70,8 @@ impl Group {
             Group::Weapons => "tm_g_waffen",
             Group::Events => "tm_g_ereignisse",
             Group::Feedback => "tm_g_rueckkopplung",
+            Group::Contract => "tm_g_auftrag",
+            Group::Game => "tm_g_spiel",
         }
     }
 }
@@ -86,6 +92,17 @@ pub enum Unit {
     Metres,
     Degrees,
     KgPerCubicMetre,
+    /// Seconds, written as minutes and seconds.
+    Duration,
+    /// Metres, written in kilometres from ten of them on.
+    Distance,
+    Millis,
+    Fps,
+    /// A share already in per cent.
+    Percent,
+    Megabytes,
+    /// Bits per second, written in kilobits.
+    Bits,
     Pieces,
     /// A switch: on or off.
     OnOff,
@@ -109,7 +126,12 @@ impl Unit {
             Unit::Metres => "m",
             Unit::Degrees => "°",
             Unit::KgPerCubicMetre => "kg/m³",
-            Unit::Plain | Unit::Pieces | Unit::OnOff | Unit::YesNo | Unit::Word => "",
+            Unit::Millis => "ms",
+            Unit::Fps => "FPS",
+            Unit::Percent => "%",
+            Unit::Megabytes => "MB",
+            Unit::Bits => "kbit/s",
+            Unit::Duration | Unit::Distance | Unit::Plain | Unit::Pieces | Unit::OnOff | Unit::YesNo | Unit::Word => "",
         }
     }
 }
@@ -145,8 +167,20 @@ pub enum Source {
     /// stream, so it counts only where the `VehicleState` holds a field of 5.0 (`shields` 10, `master_mode` 12) or the
     /// value is above 0. Otherwise every ship would read 0 %.
     ShipFloat(&'static [u32]),
+    /// A `float` that 5.0 writes only where it has it (`optional`): there a missing one is no value.
+    OptFloat(&'static [u32]),
+    /// An `optional double`.
+    Double(&'static [u32]),
     /// A varint (`int32`, `int64`, `uint32`).
     Int(&'static [u32]),
+    /// A varint of a field new in 5.0: no value from an older stream, where a missing one would read 0.
+    IntFrom5(&'static [u32]),
+    /// The display names of the repeated `LocationName` (field 1) of the message at the path, joined.
+    Names(&'static [u32]),
+    /// "done/total" of two counts of the message at the path.
+    Progress(&'static [u32], u32, u32),
+    /// The seconds left until a time in Unix milliseconds.
+    Until(&'static [u32]),
     /// A varint level the game leaves out while it is 0, and also where it does not track it: it counts only above
     /// 0, otherwise it is no value.
     Level(&'static [u32]),
@@ -211,7 +245,13 @@ impl Entry {
     /// Whether LIVE sends the value: the shields, the health of the ship, its quantum fuel and the master mode come
     /// with Star Citizen 5.0 only (the stream of LIVE has no field for them).
     pub fn live(&self) -> Live {
-        if self.group == Group::Shields || matches!(self.key, "zustand" | "quantum" | "modus" | "modus_bereit") {
+        let new_group = matches!(self.group, Group::Shields | Group::Contract | Group::Game);
+        let new_key = matches!(
+            self.key,
+            "zustand" | "quantum" | "modus" | "modus_bereit" | "arbeitsmodus" | "ort" | "hoheitsgebiet" | "schutzzone"
+                | "straftat" | "spielername"
+        );
+        if new_group || new_key || self.key.starts_with("quantum_") {
             Live::From5_0
         } else if self.checked {
             Live::Sends
@@ -339,6 +379,35 @@ pub const CATALOG: &[Entry] = &[
         false,
     ),
     e("sitz", G::Player, S::Text(&[6, 2, 3]), U::Word, true),
+    // New in 5.0, none of them seen from the game yet.
+    e(
+        "arbeitsmodus",
+        G::Player,
+        S::Choice(
+            &[6, 2, 5],
+            &[
+                "",
+                "tm_c_am_inaktiv",
+                "tm_c_am_flug",
+                "tm_c_am_kampf",
+                "tm_c_am_turm",
+                "tm_c_am_rakete",
+                "tm_c_am_scan",
+                "tm_c_am_bergbau",
+                "tm_c_am_quantennav",
+                "tm_c_am_tanken",
+                "",
+                "tm_c_am_bergung",
+            ],
+        ),
+        U::Word,
+        false,
+    ),
+    e("ort", G::Player, S::Names(&[6, 2, 6]), U::Word, false),
+    e("hoheitsgebiet", G::Player, S::Text(&[6, 2, 6, 2, 2]), U::Word, false),
+    e("schutzzone", G::Player, S::Flag(&[6, 2, 6, 3]), U::YesNo, false),
+    e("straftat", G::Player, S::IntFrom5(&[6, 2, 8]), U::Plain, false),
+    e("spielername", G::Player, S::Text(&[6, 2, 9]), U::Word, false),
     // Vitals: `ActorFrame.vitals` (6.1).
     e("gesundheit", G::Vitals, S::Gauge(&[6, 1, 1], GaugePart::Hundredth), U::Share, true),
     e("sauerstoff", G::Vitals, S::Gauge(&[6, 1, 2], GaugePart::Share), U::Share, true),
@@ -391,7 +460,7 @@ pub const CATALOG: &[Entry] = &[
     e("boost_leistung", G::Flight, S::Float(&[3, 2, 8, 3, 5, 2]), U::Share, false),
     e("boost_vorrat", G::Flight, S::Float(&[3, 2, 8, 3, 5, 3]), U::Share, false),
     e("boost_kritisch", G::Flight, S::Flag(&[3, 2, 8, 3, 5, 4]), U::YesNo, false),
-    e("hoehe", G::Flight, S::Float(&[3, 2, 8, 3, 6]), U::Metres, false),
+    e("hoehe", G::Flight, S::OptFloat(&[3, 2, 8, 3, 6]), U::Metres, false),
     e("radarhoehe", G::Flight, S::Float(&[3, 2, 8, 3, 7]), U::Metres, true),
     e("steigrate", G::Flight, S::Float(&[3, 2, 8, 3, 8]), U::MetresPerSecond, false),
     e("dichte", G::Flight, S::Float(&[3, 2, 8, 3, 9]), U::KgPerCubicMetre, false),
@@ -421,6 +490,22 @@ pub const CATALOG: &[Entry] = &[
     e("gsafe_boost_aus", G::Flight, S::Flag(&[3, 2, 8, 2, 17]), U::YesNo, false),
     e("ifcs_befehl", G::Flight, S::Availability(&[3, 2, 8, 2, 18]), U::Word, false),
     e("lichtverstaerkung", G::Flight, S::Flag(&[3, 2, 8, 2, 19]), U::OnOff, false),
+    // Quantum travel: `VehicleState.quantum_travel` (3.2.13), new in 5.0.
+    e(
+        "quantum_status",
+        G::Flight,
+        S::Choice(
+            &[3, 2, 13, 1],
+            &["", "tm_c_q_aus", "tm_c_q_bereit", "tm_c_q_ausrichten", "tm_c_q_reise", "tm_c_q_abkuehlen"],
+        ),
+        U::Word,
+        false,
+    ),
+    e("quantum_aufladen", G::Flight, S::Float(&[3, 2, 13, 2]), U::Share, false),
+    e("quantum_kalibrierung", G::Flight, S::Float(&[3, 2, 13, 3]), U::Share, false),
+    e("quantum_ziel", G::Flight, S::Text(&[3, 2, 13, 4, 2]), U::Word, false),
+    e("quantum_ankunft", G::Flight, S::OptFloat(&[3, 2, 13, 5]), U::Duration, false),
+    e("quantum_strecke", G::Flight, S::Double(&[3, 2, 13, 6]), U::Distance, false),
     // Power: `VehicleState.power` (3.2.9).
     e("strom_kraftwerke", G::Power, S::Flag(&[3, 2, 9, 1]), U::OnOff, true),
     e("strom_triebwerke", G::Power, S::Flag(&[3, 2, 9, 2]), U::OnOff, true),
@@ -476,6 +561,38 @@ pub const CATALOG: &[Entry] = &[
     e("rk_lauf_y_daempfung", G::Feedback, S::Float(&[7, 3, 2, 2]), U::Plain, false),
     e("rk_lauf_z_widerstand", G::Feedback, S::Float(&[7, 3, 3, 1]), U::Plain, false),
     e("rk_lauf_z_daempfung", G::Feedback, S::Float(&[7, 3, 3, 2]), U::Plain, false),
+    // The tracked contract: `ActorState.tracked_contract.details` (6.2.7.2), new in 5.0.
+    e("auftrag", G::Contract, S::Text(&[6, 2, 7, 2, 2]), U::Word, false),
+    e("auftrag_geber", G::Contract, S::Text(&[6, 2, 7, 2, 3]), U::Word, false),
+    e("auftrag_ziel", G::Contract, S::Text(&[6, 2, 7, 2, 4, 1]), U::Word, false),
+    e("auftrag_fortschritt", G::Contract, S::Progress(&[6, 2, 7, 2], 5, 6), U::Word, false),
+    e("auftrag_restzeit", G::Contract, S::Until(&[6, 2, 7, 2, 7]), U::Duration, false),
+    // The game: `GameFrame` (9), its numbers of performance and network (9.5), new in 5.0.
+    e(
+        "spielzustand",
+        G::Game,
+        S::Choice(&[9, 1], &["", "tm_c_spiel_menue", "tm_c_spiel_laedt", "tm_c_spiel_im_spiel"]),
+        U::Word,
+        false,
+    ),
+    e("spielmodus", G::Game, S::Text(&[9, 3]), U::Word, false),
+    e("menue_offen", G::Game, S::Flag(&[9, 2]), U::YesNo, false),
+    e("fps", G::Game, S::Float(&[9, 5, 1]), U::Fps, false),
+    e("bildzeit", G::Game, S::Float(&[9, 5, 2]), U::Millis, false),
+    e("hauptthread", G::Game, S::Float(&[9, 5, 3]), U::Millis, false),
+    e("renderthread", G::Game, S::Float(&[9, 5, 4]), U::Millis, false),
+    e("grafikzeit", G::Game, S::OptFloat(&[9, 5, 5]), U::Millis, false),
+    e("vram", G::Game, S::Int(&[9, 5, 6, 1]), U::Megabytes, false),
+    e("vram_grenze", G::Game, S::Int(&[9, 5, 6, 2]), U::Megabytes, false),
+    e("ping", G::Game, S::Float(&[9, 5, 7, 1]), U::Millis, false),
+    e("paketverlust", G::Game, S::Float(&[9, 5, 7, 2]), U::Percent, false),
+    e("netz_empfang", G::Game, S::Int(&[9, 5, 7, 3]), U::Bits, false),
+    e("netz_senden", G::Game, S::Int(&[9, 5, 7, 4]), U::Bits, false),
+    e("server_fps", G::Game, S::Float(&[9, 5, 8, 1]), U::Fps, false),
+    e("server_bildzeit_min", G::Game, S::Float(&[9, 5, 8, 2]), U::Millis, false),
+    e("server_bildzeit_max", G::Game, S::Float(&[9, 5, 8, 3]), U::Millis, false),
+    e("server_ruckler", G::Game, S::Int(&[9, 5, 8, 4]), U::Pieces, false),
+    e("shard", G::Game, S::Text(&[9, 5, 11]), U::Word, false),
 ];
 
 /// The Lucide symbol of a value (`tools/symbol-vorlagen/<name>.svg`).
@@ -485,6 +602,17 @@ pub fn icon(entry: &Entry) -> &'static str {
         "fortbewegung" => "footprints",
         "rolle" => "user",
         "sitz" | "ereignis_sitz_rein" | "ereignis_sitz_raus" => "armchair",
+        "ort" => "map-pin",
+        "hoheitsgebiet" => "landmark",
+        "schutzzone" => "shield-check",
+        "straftat" => "siren",
+        "arbeitsmodus" => "scan-eye",
+        "quantum_status" | "quantum_aufladen" | "quantum_kalibrierung" => "orbit",
+        "quantum_ziel" => "target",
+        "quantum_ankunft" => "timer",
+        "quantum_strecke" => "route",
+        "auftrag_restzeit" => "hourglass",
+        "fps" | "bildzeit" | "hauptthread" | "renderthread" | "grafikzeit" => "gauge",
         "gesundheit" => "heart-pulse",
         "sauerstoff" => "circle-gauge",
         "hunger" => "utensils",
@@ -536,6 +664,8 @@ pub fn icon(entry: &Entry) -> &'static str {
             Group::Weapons => "crosshair",
             Group::Events => "siren",
             Group::Feedback => "joystick",
+            Group::Contract => "clipboard-list",
+            Group::Game => "server",
         },
     }
 }
@@ -570,11 +700,27 @@ pub fn shown_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
         };
     }
     match reading {
+        Reading::Number(value) if entry.unit == Unit::Duration => {
+            let seconds = value.max(0.0).round() as i64;
+            let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+            if hours > 0 {
+                format!("{hours}:{minutes:02}:{seconds:02} h")
+            } else {
+                format!("{minutes}:{seconds:02} min")
+            }
+        }
+        Reading::Number(value) if entry.unit == Unit::Distance => {
+            if value.abs() < 10_000.0 {
+                format!("{} m", formats::count(lang, value.round() as i64))
+            } else {
+                format!("{} km", formats::count(lang, (value / 1000.0).round() as i64))
+            }
+        }
         Reading::Number(value) => {
             let (value, places) = match entry.unit {
                 Unit::Share => (value * 100.0, 0),
                 Unit::G | Unit::Atm | Unit::KgPerCubicMetre | Unit::Plain => (*value, 2),
-                Unit::Celsius => (*value, 1),
+                Unit::Celsius | Unit::Millis | Unit::Percent => (*value, 1),
                 Unit::Metres if value.abs() < 100.0 => (*value, 1),
                 _ => (*value, 0),
             };
@@ -585,6 +731,7 @@ pub fn shown_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
             };
             with_sign(text)
         }
+        Reading::Whole(value) if entry.unit == Unit::Bits => with_sign(formats::count(lang, value / 1000)),
         Reading::Whole(value) => with_sign(formats::count(lang, *value)),
         Reading::Flag(on) => {
             let key = match (entry.unit, on) {
@@ -620,6 +767,8 @@ fn example_text(key: &str) -> &'static str {
         "schiff_kennung" => "Gladius",
         "hersteller" => "Aegis Dynamics",
         "waffen_preset" => "Alle Waffen",
+        "ort" => "Stanton › Hurston › Lorville",
+        "auftrag_fortschritt" => "2/5",
         _ => "Text",
     }
 }
@@ -630,6 +779,7 @@ pub fn usual(entry: &Entry) -> Reading {
     let whole = matches!(
         entry.source,
         Source::Int(_)
+            | Source::IntFrom5(_)
             | Source::Level(_)
             | Source::Count(_)
             | Source::CountWhere(..)
@@ -639,7 +789,7 @@ pub fn usual(entry: &Entry) -> Reading {
     );
     match entry.source {
         Source::Flag(_) => Reading::Flag(true),
-        Source::Text(_) => Reading::Text(example_text(entry.key).to_string()),
+        Source::Text(_) | Source::Names(_) | Source::Progress(..) => Reading::Text(example_text(entry.key).to_string()),
         Source::Lamps => Reading::Text("1".repeat(LAMPS.len())),
         Source::Choice(_, names) => Reading::Choice(names.iter().copied().find(|n| !n.is_empty()).unwrap_or("")),
         Source::Availability(_) => Reading::Choice("tm_c_an"),
@@ -647,6 +797,8 @@ pub fn usual(entry: &Entry) -> Reading {
         _ if whole => Reading::Whole(match entry.unit {
             Unit::Auec => 1_234_567,
             Unit::Pieces => 4,
+            Unit::Megabytes => 7_800,
+            Unit::Bits => 480_000,
             _ => 2,
         }),
         _ => Reading::Number(match (entry.key, entry.unit) {
@@ -658,6 +810,11 @@ pub fn usual(entry: &Entry) -> Reading {
             (_, Unit::MetresPerSecond) => 216.0,
             (_, Unit::Metres) => 1234.0,
             (_, Unit::Degrees) => 274.0,
+            (_, Unit::Duration) => 95.0,
+            (_, Unit::Distance) => 12_500_000.0,
+            (_, Unit::Millis) => 8.3,
+            (_, Unit::Fps) => 60.0,
+            (_, Unit::Percent) => 0.4,
             (_, Unit::KgPerCubicMetre) => 1.2,
             _ => 0.42,
         }),

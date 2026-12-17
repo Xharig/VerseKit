@@ -499,6 +499,10 @@ pub fn run(args: &[String]) -> eframe::Result {
     page.open_crash_hint();
     // The one note about a star on GitHub, when it is due; it waits behind the notes above.
     page.open_star_hint();
+    // The one question whether the daily usage report may go out: only for the player's own data, once.
+    if wiring.own {
+        page.open_usage_question();
+    }
     let (width, height) = font_size::BASE_MIN_SIZE;
     let mut viewport = base_viewport(copy, (width, height));
     let mut placing: Option<Placing> = None;

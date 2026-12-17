@@ -110,7 +110,7 @@ mod tests {
         assert!(names.windows(2).all(|w| w[0] < w[1]));
         for name in &names {
             let image = render(&white_svg(source(name).unwrap_or_default()));
-            assert_eq!(image.size, [24, 24], "{name}");
+            assert_eq!(image.resolution(), [24, 24], "{name}");
         }
         assert!(source("gibt-es-nicht").is_none());
         assert!(image("gibt-es-nicht", Color::hex("#ffffff"), 16.0).is_none());
@@ -119,7 +119,7 @@ mod tests {
     #[test]
     fn strokes_are_white_so_tint_works() {
         let svg = source("activity").expect("activity exists");
-        let strongest = |image: &egui::ColorImage| image.pixels.iter().copied().max_by_key(|p| p.a()).expect("pixels");
+        let strongest = |image: &egui::ColorImage| image.pixels().iter().copied().max_by_key(|p| p.a()).expect("pixels");
         let white = strongest(&render(&white_svg(svg)));
         assert!(white.a() > 200 && white.r() > 200 && white.g() > 200 && white.b() > 200, "{white:?}");
         // Counter-check: untouched, the strokes come out black.

@@ -642,11 +642,28 @@ fn the_switch_of_verse_kit_shows_the_key_on_every_game_action_key_and_the_warnin
     assert_eq!(badge(&plugin, "K2").as_deref(), Some("L"));
     assert_eq!(badge(&plugin, "K3").as_deref(), Some("Alt Gr unsicher"), "the warning of Alt Gr stays");
     assert_eq!(badge(&plugin, "K4").as_deref(), Some(language::t_in(Lang::De, "sd_ga_nicht_belegt").as_str()), "unbound stays");
+    // A key that chose not to show it keeps that choice while all keys show theirs.
+    plugin.on_event(&appear("K6", Action::GameAction, json!({"aktion": "v_lights", "taste_anzeigen": false})), &mut verse);
+    assert_eq!(badge(&plugin, "K6"), None, "the choice of the key goes before the choice for all keys");
     // Off again: only a key that asks for it itself.
     verse.set(streamdeck::FIELD_KEYS_SHOWN, json!(false));
     plugin.on_event(&appear("K5", Action::GameAction, json!({"aktion": "v_lights", "taste_anzeigen": true})), &mut verse);
     plugin.poll(&mut verse);
     assert_eq!((badge(&plugin, "K2"), badge(&plugin, "K5").as_deref()), (None, Some("L")));
+}
+
+#[test]
+fn the_property_inspector_learns_the_choice_for_all_keys_to_show_it_on_a_key_without_its_own() {
+    let (mut plugin, mut verse) = ready();
+    plugin.on_event(&appear("K1", Action::GameAction, json!({"aktion": "v_lights"})), &mut verse);
+    let all = |plugin: &mut Plugin, verse: &mut FakeVerse| {
+        let out = plugin.on_event(&json!({"event": "propertyInspectorDidAppear", "context": "K1"}), verse);
+        out[0]["payload"]["taste_alle"].clone()
+    };
+    assert_eq!(all(&mut plugin, &mut verse), json!(false), "off unless VerseKit says otherwise");
+    verse.set(streamdeck::FIELD_KEYS_SHOWN, json!(true));
+    plugin.poll(&mut verse);
+    assert_eq!(all(&mut plugin, &mut verse), json!(true));
 }
 
 #[test]
@@ -742,6 +759,17 @@ fn a_game_action_is_blocked_while_verse_kit_runs_as_admin_and_the_key_says_why()
     assert!(without(&verse.commands).is_empty(), "the rights block it: no page of the keys");
 }
 
+/// On Linux without the right to `/dev/uinput` the key of a game action says so in a word of its own.
+#[test]
+fn a_game_action_without_the_right_to_send_keys_on_linux_says_so() {
+    let (mut plugin, mut verse) = ready();
+    verse.set("spielaktion", json!({"gesperrt": versekit_core::linux_keys::BLOCK}));
+    plugin.poll(&mut verse);
+    plugin.on_event(&appear("K1", Action::GameAction, json!({"aktion": "v_lights"})), &mut verse);
+    let look = plugin.look(&plugin.keys["K1"].clone());
+    assert_eq!((look.icon, look.badge.expect("badge").word.as_str()), ("shield-alert", "Kein Tastenrecht"));
+}
+
 #[test]
 fn the_inspector_of_a_game_key_tells_the_way_out_where_the_rights_block_the_keys() {
     for (lang, blocked, word) in [
@@ -749,6 +777,8 @@ fn the_inspector_of_a_game_key_tells_the_way_out_where_the_rights_block_the_keys
         ("de", "admin", "Starte VerseKit ohne"),
         ("en", "spiel_admin", "without \"Run as administrator\""),
         ("en", "admin", "start VerseKit without"),
+        ("de", "linux_rechte", "sudo usermod -aG input $USER"),
+        ("en", "linux_rechte", "/etc/udev/rules.d/60-versekit-uinput.rules"),
     ] {
         let (mut plugin, mut verse) = ready();
         verse.set("sprache", json!(lang));
@@ -2409,7 +2439,11 @@ fn the_mining_scanner_shows_its_state_and_switches_through_verse_kit() {
 #[test]
 fn click_through_and_sounds_show_their_state_and_switch_through_verse_kit() {
     for (action, field, command) in
-        [(Action::ClickThrough, "durchklick", Command::ClickThrough), (Action::Sounds, "toene", Command::Sounds)]
+        [
+            (Action::ClickThrough, "durchklick", Command::ClickThrough),
+            (Action::Sounds, "toene", Command::Sounds),
+            (Action::StickyNotes, "haftzettel", Command::StickyNotes),
+        ]
     {
         let (mut plugin, mut verse) = ready();
         plugin.on_event(&appear("S1", action, json!({})), &mut verse);

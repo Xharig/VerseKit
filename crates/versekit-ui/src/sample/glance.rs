@@ -181,7 +181,8 @@ impl SamplePage {
     /// is open, at once when it opens; between two counts a running refinery job
     /// counts its time down every second.
     pub(super) fn refresh_overview(&mut self, now: f64) {
-        if self.store.is_none() {
+        // A switch of the channel still reads its pages: the overview of before stays until they are taken over.
+        if self.store.is_none() || self.channel_job.is_some() {
             return;
         }
         let lang = language::current();

@@ -287,7 +287,7 @@ fn blueprint_line(have: bool, routes: Option<&Vec<Route>>, name: Option<&str>, c
         None => word.to_string(),
     };
     if have {
-        return format!("{}: {} {}", w.it_blueprint, super::form::BOX_HAVE, state(w.it_have));
+        return format!("{}: {} {}", w.it_blueprint, super::form::BOX_HAVE_ITEM, state(w.it_have));
     }
     let line = format!("{}: {} {}", w.it_blueprint, super::form::BOX_MISSING, state(w.it_missing));
     line + &route_part(routes, ctx)
@@ -333,7 +333,7 @@ fn counted_lines(rows: &[Rows], ctx: &ItemContext<'_>) -> Vec<String> {
             0 => {}
             1 => lines.push(group[0].named.clone()),
             count if have => {
-                lines.push(format!("{}: {} {count} {}", w.it_blueprint, super::form::BOX_HAVE, w.it_variants_have))
+                lines.push(format!("{}: {} {count} {}", w.it_blueprint, super::form::BOX_HAVE_ITEM, w.it_variants_have))
             }
             count => {
                 let mut routes: Vec<Route> = group.iter().flat_map(|r| r.routes.iter().cloned()).collect();
@@ -545,8 +545,8 @@ struct Rows {
 
 /// The block from its rows.
 fn block_of(rows: Vec<String>, words: &Words) -> String {
-    let mut parts =
-        vec![String::new(), super::texts::rule(), String::new(), format!("<EM4>{}</EM4>", words.it_heading)];
+    // The heading is plain text: the item window of the game shows emphasis tags raw.
+    let mut parts = vec![String::new(), super::texts::rule(), String::new(), words.it_heading.to_string()];
     parts.extend(rows.into_iter().filter(|row| !row.is_empty()));
     format!("\\n{}", parts.join("\\n"))
 }
@@ -907,7 +907,7 @@ mod tests {
         let blocks = build(&lines, &missions, &[item], &shops, &[], false, &ItemTexts::new(), &ctx);
         let block = &blocks["item_DescCOOL_JSPN_S01_FrostStar"];
         assert!(block.ends_with(
-            "VERSEKIT: BAUPLAN & HERSTELLUNG</EM4>\\nBauplan: [  ] fehlt — aus \"Wartungsauftrag\", ab Rang Junior\\nHerstellen: 3 Zutaten · 4 min\\nIm Laden: New Babbage · 12.400 aUEC"
+            "VERSEKIT: BAUPLAN & HERSTELLUNG\\nBauplan: [  ] fehlt — aus \"Wartungsauftrag\", ab Rang Junior\\nHerstellen: 3 Zutaten · 4 min\\nIm Laden: New Babbage · 12.400 aUEC"
         ), "{block}");
     }
 
@@ -976,13 +976,13 @@ mod tests {
     fn arms_get_the_description_the_game_shows_them() {
         let blocks = english_blocks(&ADP_MK4, &adp_mk4(true, false), &adp_mk4_texts());
         let shared = &blocks["item_Desc_cds_heavy_armor_01_Shared"];
-        assert!(shared.contains("\\nBlueprint: <EM4>[x]</EM4> ADP-mk4 Arms Woodland (owned)\\n"), "{shared}");
+        assert!(shared.contains("\\nBlueprint: [x] ADP-mk4 Arms Woodland (owned)\\n"), "{shared}");
         assert!(
             shared.contains("\\nBlueprint: [  ] ADP-mk4 Helmet Woodland (missing) — from \"Destroy Stolen Data\"\\n"),
             "{shared}"
         );
         assert!(shared.ends_with("\\nCrafting: 2 ingredients · 4 min"), "the same for both: {shared}");
-        assert!(blocks["item_Desc_cds_heavy_armor_01_core"].contains("\\nBlueprint: <EM4>[x]</EM4> owned\\n"));
+        assert!(blocks["item_Desc_cds_heavy_armor_01_core"].contains("\\nBlueprint: [x] owned\\n"));
         assert_eq!(blocks.len(), 2);
     }
 
@@ -1014,10 +1014,7 @@ mod tests {
         let blocks = english_blocks(&MODULES, &items, &module_texts());
         assert!(!blocks.contains_key("item_Mining_Modules_Passive_THCN_Power_BTGL_Name"), "{blocks:?}");
         assert!(!blocks.contains_key("item_Mining_Modules_Active_GRIN_Charge_BTGL_Name"), "{blocks:?}");
-        assert!(
-            blocks["item_Mining_Modules_Passive_THCN_Power_BTGL_Desc"].contains("Blueprint: <EM4>[x]</EM4>"),
-            "{blocks:?}"
-        );
+        assert!(blocks["item_Mining_Modules_Passive_THCN_Power_BTGL_Desc"].contains("Blueprint: [x]"), "{blocks:?}");
         assert_eq!(blocks.len(), 1, "the module without a description in the file gets nothing: {blocks:?}");
     }
 
@@ -1032,7 +1029,7 @@ mod tests {
     fn a_shared_description_that_reads_the_same_for_all_items_gets_the_plain_block() {
         let blocks = english_blocks(&ADP_MK4, &adp_mk4(true, true), &adp_mk4_texts());
         let shared = &blocks["item_Desc_cds_heavy_armor_01_Shared"];
-        assert!(shared.contains("\\nBlueprint: <EM4>[x]</EM4> owned\\n"), "{shared}");
+        assert!(shared.contains("\\nBlueprint: [x] owned\\n"), "{shared}");
         assert!(!shared.contains("Woodland"), "{shared}");
     }
 
@@ -1094,7 +1091,7 @@ mod tests {
         assert_eq!(
             blueprint_rows(&block),
             [
-                "Blueprint: <EM4>[x]</EM4> Gallant \"P2\" Rifle (owned)",
+                "Blueprint: [x] Gallant \"P2\" Rifle (owned)",
                 "Blueprint: [  ] 6 variants missing — from \"Destroy Stolen Data\"",
             ],
             "{block}"
@@ -1102,7 +1099,7 @@ mod tests {
         let block = arclight_blocks(&[0, 3], 7);
         assert_eq!(
             blueprint_rows(&block),
-            ["Blueprint: <EM4>[x]</EM4> 2 variants owned", "Blueprint: [  ] 5 variants missing — not from contracts"],
+            ["Blueprint: [x] 2 variants owned", "Blueprint: [  ] 5 variants missing — not from contracts"],
             "{block}"
         );
     }
@@ -1130,7 +1127,7 @@ mod tests {
         .collect();
         assert!(english_blocks(&lines, &items, &ItemTexts::new()).is_empty(), "4.12 finds no description");
         let blocks = english_blocks(&lines, &items, &texts);
-        assert!(blocks["item_Mining_MiningLaser_Thermyte_2_S2_Desc"].contains("\\nBlueprint: <EM4>[x]</EM4> owned"));
+        assert!(blocks["item_Mining_MiningLaser_Thermyte_2_S2_Desc"].contains("\\nBlueprint: [x] owned"));
     }
 
     #[test]

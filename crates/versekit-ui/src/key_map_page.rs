@@ -33,6 +33,7 @@ use versekit_core::keyboard_layout;
 use versekit_core::language::{self, Arg, Lang, t, tf};
 use versekit_core::theme::Scheme;
 
+use crate::joysticks_carry::Mark;
 use crate::joysticks_list::Names;
 use crate::widgets::{self, ButtonKind};
 use crate::{color, control_radius};
@@ -101,6 +102,8 @@ pub struct KeyMapState {
     labels: Option<(Lang, bool, Labels)>,
     /// The keys whose text did not fit their cap at the smallest size in the last frame.
     cut: Vec<&'static str>,
+    /// Keys the player should look at ([`crate::joysticks_carry::CarryState::marks`]): (input of the key, why).
+    pub(crate) marks: Vec<(String, Mark)>,
 }
 
 /// What the player asked for on the tab.
@@ -242,7 +245,7 @@ fn timing_text(timing: Timing) -> Option<String> {
 }
 
 /// The plain name of an action, where the game has one; else a readable form of its technical name.
-fn action_name(names: &Names, action: &str) -> String {
+pub(crate) fn action_name(names: &Names, action: &str) -> String {
     names.label(action).map_or_else(|| controls::technical_readable(action), |label| label.name.clone())
 }
 
@@ -416,6 +419,34 @@ fn next_key(caps: &[(Cap, Rect)], from: Rect, way: egui::Vec2) -> Option<&'stati
         .map(|(name, _)| name)
 }
 
+/// The marks of the key `cap`, each with the name of the modifier it needs (empty without one).
+fn marks_of(marks: &[(String, Mark)], cap: &str) -> Vec<(String, Mark)> {
+    marks
+        .iter()
+        .filter_map(|(input, mark)| {
+            let (key, _) = key_map::split(input)?;
+            (key == cap).then(|| {
+                let word = input.rsplit_once('+').map_or("", |(modifiers, _)| modifiers);
+                (word.to_string(), mark.clone())
+            })
+        })
+        .collect()
+}
+
+/// What a mark says in words.
+fn mark_text(modifiers: &str, mark: &Mark, names: &Names) -> String {
+    let with = if modifiers.is_empty() { String::new() } else { format!("{modifiers}: ") };
+    let said = match mark {
+        Mark::Lost(action) => tf("s_tk_verloren", &[("0", Arg::from(action_name(names, action).as_str()))]),
+        Mark::Moved { action, to } => {
+            let to = if to.is_empty() { t("s_bs_keine") } else { to.clone() };
+            let name = action_name(names, action);
+            tf("s_tk_verschoben", &[("0", Arg::from(name.as_str())), ("1", Arg::from(to.as_str()))])
+        }
+    };
+    format!("{with}{said}")
+}
+
 /// One key: framed in green where something lies on it, framed in the accent where it is chosen or under the mouse;
 /// a click shows it at the side. Only the key chosen (else the first) takes the focus of the Tab key.
 #[allow(clippy::too_many_arguments)]
@@ -434,7 +465,8 @@ fn key(
     let sense = if stop { Sense::click() } else { Sense::CLICK };
     let response = ui.interact(rect, key_id(cap.name), sense).on_hover_cursor(egui::CursorIcon::PointingHand);
     let (label, name) = state.label(cap.name, iso);
-    let spoken = match uses {
+    let marked = marks_of(&state.marks, cap.name);
+    let mut spoken = match uses {
         [] => tf("s_tk_taste_frei", &[("0", Arg::from(name.as_str()))]),
         _ => {
             let actions: Vec<String> = uses.iter().map(|u| action_name(names, &u.action)).collect();
@@ -442,6 +474,10 @@ fn key(
             tf("s_tk_taste_belegt", &[("0", Arg::from(name.as_str())), ("1", Arg::from(actions.as_str()))])
         }
     };
+    for (layer_word, mark) in &marked {
+        spoken.push_str(". ");
+        spoken.push_str(&mark_text(layer_word, mark, names));
+    }
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, &spoken));
     let hovered = response.hovered();
     let tone = color(if uses.is_empty() && !chosen && !hovered { scheme.sub } else { scheme.fg });
@@ -461,6 +497,13 @@ fn key(
             egui::Stroke::new(2.0, color(scheme.good))
         };
         ui.painter().rect(rect, radius, color(fill), stroke, egui::StrokeKind::Inside);
+        if !marked.is_empty() {
+            // Orange frame and corner: something about this key is not as it was.
+            let orange = color(versekit_core::theme::WARNING_ORANGE);
+            ui.painter().rect_stroke(rect, radius, egui::Stroke::new(2.0, orange), egui::StrokeKind::Inside);
+            let corner = rect.right_top() + vec2(-5.0, 5.0);
+            ui.painter().circle_filled(corner, 3.0, orange);
+        }
         if chosen || hovered {
             let width = if chosen { 2.0 } else { 1.0 };
             let ring = egui::Stroke::new(width, color(scheme.accent));
@@ -558,6 +601,10 @@ fn detail(
     if std::mem::take(&mut state.reveal) {
         head.scroll_to_me(Some(egui::Align::TOP));
     }
+    for (layer_word, mark) in marks_of(&state.marks, key) {
+        let text = mark_text(&layer_word, &mark, names);
+        widgets::reading(ui, RichText::new(text).color(color(versekit_core::theme::WARNING_ORANGE)));
+    }
     if on.is_empty() {
         widgets::hint(ui, scheme, &tf("s_tk_nichts", &[("0", Arg::from(title.as_str()))]));
         return None;
@@ -618,6 +665,17 @@ fn detail(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mark_lands_on_its_key_with_the_modifier_it_needs() {
+        let marks = vec![
+            ("lalt+o".to_string(), Mark::Lost("v_doors".into())),
+            ("n".to_string(), Mark::Moved { action: "v_gear".into(), to: "g".into() }),
+        ];
+        assert_eq!(marks_of(&marks, "o"), [("lalt".to_string(), marks[0].1.clone())]);
+        assert_eq!(marks_of(&marks, "n"), [(String::new(), marks[1].1.clone())]);
+        assert!(marks_of(&marks, "lalt").is_empty() && marks_of(&marks, "g").is_empty());
+    }
     use egui_kittest::kittest::{NodeT as _, Queryable as _};
     use versekit_core::controls::{Label, Profile};
     use versekit_core::language::Choice;

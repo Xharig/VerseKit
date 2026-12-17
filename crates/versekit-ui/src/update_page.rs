@@ -490,9 +490,14 @@ impl UpdateUi {
         self.runner.is_busy()
     }
 
-    /// What the foot bar shows while a version is fetched: the words and how far it is (none while unknown).
+    /// What the foot bar shows while a version is fetched, backed up for and installed: the words and how far it is
+    /// (none while unknown).
     pub fn activity(&self) -> Option<(String, Option<f32>)> {
-        let State::Busy { version, percent } = self.runner.state() else { return None };
+        let State::Busy { version, percent, backup } = self.runner.state() else { return None };
+        if let Some(count) = backup {
+            let (done, total) = count.files.get();
+            return Some(after_download(done, total, count.over()));
+        }
         // The foot bar writes the percentage beside its track itself.
         let words = if version.is_empty() {
             t("s_ub_sucht")
@@ -992,6 +997,19 @@ pub(crate) fn remember_rect(ui: &Ui, id: egui::Id, rect: egui::Rect) {
     ui.data_mut(|d| d.insert_temp(id, rect));
 }
 
+/// The foot bar once the file is there: the backup with its count (`total` 0 while the files are listed), then,
+/// with the backup `over`, the installing.
+fn after_download(done: usize, total: usize, over: bool) -> (String, Option<f32>) {
+    if over {
+        (t("up_wird_eingespielt"), None)
+    } else if total == 0 {
+        (t("up_sichert_beginnt"), None)
+    } else {
+        let words = tf("up_sichert", &[("0", Arg::from(done)), ("1", Arg::from(total))]);
+        (words, Some(done as f32 / total as f32))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -1030,6 +1048,25 @@ mod tests {
             drawn.push((page, DRAWN_BOXES.with(|boxes| boxes.borrow().clone())));
         }
         drawn
+    }
+
+    /// The foot bar from the first file of the backup to the installing, in both languages; a backup that failed
+    /// is over like a made one, whatever it had counted.
+    #[test]
+    fn the_foot_bar_counts_the_backup_before_the_update() {
+        let _language = crate::language_lock();
+        for choice in [Choice::De, Choice::En] {
+            set_thread_language(choice);
+            let files = |done: usize, total: usize| tf("up_sichert", &[("0", Arg::from(done)), ("1", Arg::from(total))]);
+            assert_eq!(after_download(0, 0, false), (t("up_sichert_beginnt"), None), "at the start");
+            assert_eq!(after_download(3, 8, false), (files(3, 8), Some(0.375)), "in the middle");
+            assert_eq!(after_download(8, 8, false), (files(8, 8), Some(1.0)), "at the last file");
+            assert!(files(3, 8).contains('3') && files(3, 8).contains('8'), "{}", files(3, 8));
+            assert_eq!(after_download(8, 8, true), (t("up_wird_eingespielt"), None), "made");
+            assert_eq!(after_download(0, 0, true), (t("up_wird_eingespielt"), None), "failed or not needed");
+            assert_ne!(t("up_sichert_beginnt"), "up_sichert_beginnt", "a sentence, no key");
+        }
+        set_thread_language(Choice::De);
     }
 
     /// A window without an updater (a copy of the data, a test run: its net answers nothing) looks at nobody: the

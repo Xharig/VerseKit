@@ -558,7 +558,9 @@ fn block_body(ui: &mut Ui, scheme: &Scheme, state: &StockState, list: &[Proposal
                         ask = Some(Ask::Adopt(vec![proposal.key.clone()]));
                     }
                     row.with_layout(Layout::left_to_right(Align::Center), |name| {
-                        name.add(egui::Label::new(RichText::new(&proposal.name).strong()).truncate());
+                        let things = [crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good];
+                        let shown = RichText::new(&proposal.name).strong();
+                        crate::links::name_link_cut(name, &things, &proposal.name, shown);
                     });
                 });
             });

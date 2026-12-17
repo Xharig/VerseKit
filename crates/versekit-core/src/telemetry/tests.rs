@@ -703,3 +703,96 @@ fn after_a_refusal_the_passphrase_is_read_anew_and_sent() {
     drop(reader);
     assert!(holds(&seen[1], b"Bearer pass-two"), "the new one went out");
 }
+
+/// The new fields of 5.0 come out of a message with the field numbers of `telemetry.proto`.
+#[test]
+fn the_new_fields_of_5_0_come_out_of_the_message() {
+    let now = Instant::now();
+    let state = state_of(&sample::flying(), now);
+    let text = |key: &str| match state.read_key(key, now) {
+        Some(Reading::Text(text)) => text,
+        other => panic!("{key}: {other:?}"),
+    };
+    assert_eq!(state.read_key("arbeitsmodus", now), Some(Reading::Choice("tm_c_am_flug")));
+    assert_eq!(text("ort"), "Stanton › Hurston › Lorville");
+    assert_eq!(text("hoheitsgebiet"), "Hurston Dynamics");
+    assert_eq!(state.read_key("schutzzone", now), Some(Reading::Flag(true)));
+    assert_eq!(state.read_key("straftat", now), Some(Reading::Whole(1)));
+    assert_eq!(text("spielername"), "Pilot_Example");
+    assert_eq!(state.read_key("quantum_status", now), Some(Reading::Choice("tm_c_q_reise")));
+    assert!((number(&state, "quantum_aufladen", now) - 1.0).abs() < 0.001);
+    assert!((number(&state, "quantum_kalibrierung", now) - 0.5).abs() < 0.001);
+    assert_eq!(text("quantum_ziel"), "Crusader");
+    assert!((number(&state, "quantum_ankunft", now) - 95.0).abs() < 0.001);
+    assert!((number(&state, "quantum_strecke", now) - 12_500_000.0).abs() < 0.5);
+    assert_eq!(text("auftrag"), "Cargo run");
+    assert_eq!(text("auftrag_geber"), "Covalex");
+    assert_eq!(text("auftrag_ziel"), "Deliver the boxes");
+    assert_eq!(text("auftrag_fortschritt"), "2/5");
+    assert!(number(&state, "auftrag_restzeit", now) > 3600.0);
+    assert_eq!(state.read_key("spielzustand", now), Some(Reading::Choice("tm_c_spiel_im_spiel")));
+    assert_eq!(text("spielmodus"), "SC_Default");
+    assert_eq!(state.read_key("menue_offen", now), Some(Reading::Flag(false)));
+    assert!((number(&state, "fps", now) - 61.0).abs() < 0.001);
+    assert!((number(&state, "grafikzeit", now) - 12.3).abs() < 0.001);
+    assert_eq!(state.read_key("vram", now), Some(Reading::Whole(7_800)));
+    assert!((number(&state, "ping", now) - 38.5).abs() < 0.001);
+    assert_eq!(state.read_key("netz_empfang", now), Some(Reading::Whole(480_000)));
+    assert!((number(&state, "server_fps", now) - 28.0).abs() < 0.001);
+    assert_eq!(state.read_key("server_ruckler", now), Some(Reading::Whole(2)));
+    assert_eq!(text("shard"), "eu_sample_1");
+    // The old values stay what they were beside the new ones.
+    assert_eq!(state.read_key("fortbewegung", now), Some(Reading::Choice("tm_c_sitzend")));
+    assert_eq!(state.read_key("konto", now), Some(Reading::Whole(sample::BALANCE)));
+}
+
+/// What LIVE does not send is not there: no CrimeStat of 0, no place, no contract, no game group. And a stream of 5.0
+/// that leaves the new messages out (on foot, no contract) has no value for them either.
+#[test]
+fn the_new_fields_are_missing_and_not_zero_where_the_game_sends_none() {
+    let now = Instant::now();
+    let new = [
+        "arbeitsmodus", "ort", "hoheitsgebiet", "schutzzone", "straftat", "spielername", "quantum_status",
+        "quantum_aufladen", "quantum_ankunft", "quantum_strecke", "auftrag", "auftrag_fortschritt", "auftrag_restzeit",
+        "spielzustand", "menue_offen", "fps", "vram", "ping",
+    ];
+    for messages in [sample::flying_live(), sample::on_foot()] {
+        let state = state_of(&messages, now);
+        for key in new {
+            assert_eq!(state.read_key(key, now), None, "{key}");
+        }
+    }
+    // 5.0 with a header and next to nothing: CrimeStat 0 is a value there, a missing health or height is not.
+    let header = Writer::new().int(1, 1);
+    let actor = Writer::new().message(2, Writer::new().int(1, 1));
+    let ship = Writer::new().text(2, "SHIP").message(8, Writer::new().message(3, Writer::new().float(1, 10.0)));
+    let bare = Writer::new().message(1, header).message(3, Writer::new().message(2, ship)).message(6, actor).finish();
+    let state = state_of(&[bare], now);
+    assert_eq!(state.read_key("straftat", now), Some(Reading::Whole(0)));
+    for key in ["zustand", "quantum", "hoehe", "quantum_status", "quantum_aufladen", "ort", "auftrag"] {
+        assert_eq!(state.read_key(key, now), None, "{key} not sent by 5.0");
+    }
+    // 5.0 writes a health of 0 where the ship has none left.
+    let wreck = Writer::new()
+        .message(1, Writer::new().int(1, 2))
+        .message(3, Writer::new().message(2, Writer::new().float(11, 0.0)))
+        .finish();
+    assert_eq!(state_of(&[wreck], now).read_key("zustand", now), Some(Reading::Number(0.0)));
+}
+
+#[test]
+fn times_distances_and_rates_of_5_0_are_written_for_people() {
+    let now = Instant::now();
+    let state = state_of(&sample::flying(), now);
+    let shown = |key: &str| {
+        let entry = catalog::entry(key).unwrap();
+        shown_in(Lang::De, entry, &state.read(entry, now).unwrap())
+    };
+    assert_eq!(shown("quantum_ankunft"), "1:35 min");
+    assert_eq!(shown("quantum_strecke"), "12.500 km");
+    assert_eq!(shown("ping"), "38,5 ms");
+    assert_eq!(shown("paketverlust"), "0,4 %");
+    assert_eq!(shown("fps"), "61 FPS");
+    assert_eq!(shown("vram"), "7.800 MB");
+    assert_eq!(shown("netz_empfang"), "480 kbit/s");
+}

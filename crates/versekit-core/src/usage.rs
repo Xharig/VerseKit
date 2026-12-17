@@ -21,8 +21,10 @@
 //! name, no handle, no paths; the counters are ids of pages, routes and
 //! actions only, and the age of the installation is a number of days.
 //!
-//! On by default; the setting `nutzung_melden` (as in 4.12, so old choices count) switches it off: nothing is sent
-//! and nothing is counted. `VERSEKIT_NO_NET` switches it off too, and with it the counting; a target that is
+//! Off until the player agreed (since 5.11 the question is asked once: [`needs_question`], [`answer`]): only
+//! `nutzung_melden` (as in 4.12) on **and** `nutzung_gefragt` set count as an agreement, so a choice of before
+//! 5.11 that says "on" is asked again and one that says "off" is never asked. Until then nothing is sent and
+//! nothing is counted. `VERSEKIT_NO_NET` switches it off too, and with it the counting; a target that is
 //! not `https://` (as `aus`) as well. Unlike 4.12, `http://` to the own
 //! computer counts as a target, for the made-up receiver of the checks. A
 //! version the receiver would not take (`5.0.0-dev`) sends nothing and
@@ -47,8 +49,11 @@ use crate::text::py_strip;
 pub const TARGET: &str = "https://nutzung-versekit.xharig.com/ping";
 /// Another target for checks; anything without `https://` switches off.
 pub const ENV_TARGET: &str = "VERSEKIT_NUTZUNG_ZIEL";
-/// The switch of the player (`usage_ping.SETTING`): on unless it says off.
+/// The switch of the player (`usage_ping.SETTING`): on only after the player agreed, see [`ASKED_SETTING`].
 pub const SETTING: &str = "nutzung_melden";
+/// Set once the player has answered the question (or switched the report on by hand in the settings); only
+/// together with [`SETTING`] on does anything go out.
+pub const ASKED_SETTING: &str = "nutzung_gefragt";
 /// The UTC day of the last report that arrived (`usage_ping.LAST`).
 pub const LAST_SETTING: &str = "nutzung_zuletzt";
 /// The counters until the next report (`page_usage.FILE`).
@@ -293,9 +298,23 @@ pub fn would_send(host: &Host, version: &str) -> bool {
     !no_net(host) && target(host).is_some() && version_ok(version)
 }
 
-/// Did the player leave the report on? On by default (`usage_ping.enabled`).
+/// Did the player agree to the report? Off until the question was answered with yes (`usage_ping.enabled`).
 pub fn enabled(paths: &Paths) -> bool {
-    paths.setting_bool(SETTING, true)
+    paths.setting_bool(SETTING, false) && paths.setting_bool(ASKED_SETTING, false)
+}
+
+/// Is the question still to be asked? Once for each installation: not after an answer, and not for a player
+/// whose settings say "off" (a choice of before 5.11 that stays).
+pub fn needs_question(paths: &Paths) -> bool {
+    !paths.setting_bool(ASKED_SETTING, false) && paths.setting_bool(SETTING, true)
+}
+
+/// Keeps the answer of the player: the switch and that the question was answered. `false` where a setting could
+/// not be written.
+pub fn answer(paths: &Paths, agreed: bool) -> bool {
+    let switch = paths.set_setting(SETTING, Value::Bool(agreed));
+    let asked = paths.set_setting(ASKED_SETTING, Value::Bool(true));
+    switch && asked
 }
 
 /// Today in UTC, as the receiver counts (`usage_ping.today`).
@@ -863,6 +882,12 @@ impl PageUsage {
             && target(&self.paths.host).is_some_and(|address| crate::testmode::usage_allowed(&self.paths, &address))
     }
 
+    /// Could a report go out at all, with or without the agreement of the player?
+    pub fn possible(&self) -> bool {
+        would_send(&self.paths.host, &self.version)
+            && target(&self.paths.host).is_some_and(|address| crate::testmode::usage_allowed(&self.paths, &address))
+    }
+
     fn file(&self) -> String {
         self.paths.app_file(FILE)
     }
@@ -1156,7 +1181,9 @@ pub fn wait_after(sent: Sent) -> Duration {
 /// thread of its own; nothing starts where no report would go out (switched off, a version the receiver
 /// does not take). The program that is "the one start" calls this for the player's own data.
 pub fn spawn_ping(paths: Paths, usage: std::sync::Arc<PageUsage>) {
-    if !usage.active() {
+    // Started without the agreement too: the hourly look sends only once the player said yes, which the
+    // window (another process) may do while this one runs.
+    if !usage.possible() {
         return;
     }
     register(&usage);

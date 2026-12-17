@@ -4,7 +4,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 // The messages of the game telemetry of Star Citizen 5.0, as far as VerseKit reads them. The field numbers are
-// what `telemetry/catalog.rs` follows; nothing is generated from this file. Only the reading method stands in the
+// taken from the descriptions built into the game (PTU 5.0.204.23110, 09.12.2026; no value of the new ones seen
+// yet) and are what `telemetry/catalog.rs` follows; nothing is generated from this file. Only the reading method stands in the
 // service: VerseKit triggers nothing in the game.
 
 syntax = "proto3";
@@ -17,12 +18,14 @@ service GameTelemetryService {
 message TelemetryStreamRequest {}
 
 message TelemetryStreamResponse {
+  FrameHeader header = 1;
   VehicleFrame vehicle = 3;
   WeaponsFrame weapons = 4;
   EventsFrame events = 5;
   ActorFrame actor = 6;
   ForceFeedbackFrame force_feedback = 7;
   TurretFrame turret = 8;
+  GameFrame game = 9;
 }
 
 message Availability { bool enabled = 1; bool active = 2; }
@@ -106,6 +109,16 @@ message VehicleState {
   optional VehicleShields shields = 10;
   float health = 11;
   optional VehicleMasterModeState master_mode = 12;
+  optional VehicleQuantumTravel quantum_travel = 13;
+}
+
+message VehicleQuantumTravel {
+  int32 state = 1;
+  float spool_ratio = 2;
+  float calibration_ratio = 3;
+  optional LocationName destination = 4;
+  optional float eta_seconds = 5;
+  optional double remaining_distance_m = 6;
 }
 
 message VehicleFrame { VehicleState state = 2; }
@@ -140,7 +153,56 @@ message ActorVitals {
 
 message ActorEnvironment { float external_temperature = 1; float ambient_radiation_rate = 2; bool breathable_atmosphere = 3; }
 
-message ActorState { int32 locomotion = 1; int32 crew_role = 2; string seat_name = 3; int64 uec_balance = 4; }
+message ActorState {
+  int32 locomotion = 1; int32 crew_role = 2; string seat_name = 3; int64 uec_balance = 4;
+  optional int32 operator_mode = 5;
+  optional ActorLocation location = 6;
+  optional ActorContract tracked_contract = 7;
+  uint32 crime_stat = 8;
+  string player_name = 9;
+}
+
+message LocationName { string id = 1; string display_name = 2; }
+message ActorLocation {
+  repeated LocationName hierarchy = 1;
+  optional LocationName jurisdiction = 2;
+  bool armistice_zone = 3;
+}
+
+message ContractObjective { string text = 1; }
+message ContractDetails {
+  string contract_id = 1; string title = 2; string giver_name = 3;
+  optional ContractObjective current_objective = 4;
+  uint32 objectives_completed = 5; uint32 objectives_total = 6;
+  optional int64 ends_at_unix_ms = 7;
+}
+message ActorContract { uint32 revision = 1; optional ContractDetails details = 2; }
 
 message ActorFrame { ActorVitals vitals = 1; ActorState state = 2; ActorEnvironment environment = 3; }
 message TurretFrame { bool light_amplification = 1; }
+
+// From 5.0: every message carries a header; VerseKit knows a stream of 5.0 by it.
+message FrameHeader { uint64 sequence = 1; int64 game_time_unix_ms = 2; }
+
+message VideoMemory { uint32 used_mb = 1; uint32 budget_mb = 2; }
+message NetworkStats {
+  float ping_ms = 1; float packet_loss_percent = 2;
+  uint32 bits_per_second_in = 3; uint32 bits_per_second_out = 4;
+}
+message ServerPerformance { float fps = 1; float min_frame_time_ms = 2; float max_frame_time_ms = 3; uint32 hitch_count = 4; }
+message GameDebugInfo {
+  float fps = 1; float frame_time_ms = 2; float main_thread_ms = 3; float render_thread_ms = 4;
+  optional float gpu_ms = 5;
+  optional VideoMemory vram = 6;
+  optional NetworkStats network = 7;
+  optional ServerPerformance server = 8;
+  int64 universe_time_unix_ms = 9;
+  optional string shard_id = 10;
+  optional string shard_name = 11;
+}
+message GameFrame {
+  int32 state = 1;
+  bool menu_open = 2;
+  string game_mode = 3;
+  optional GameDebugInfo debug = 5;
+}

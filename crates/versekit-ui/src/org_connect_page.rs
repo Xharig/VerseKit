@@ -36,7 +36,7 @@ use versekit_core::orgstd::discovery::{Discovery, Origin};
 use versekit_core::orgstd::hub::{ConnectionView, Hub, Kind, Login, Outcome, View, system_clock};
 use versekit_core::orgstd::store::{Connection, Store};
 use versekit_core::orgstd::{self, OrgError};
-use versekit_core::paths::Host;
+use versekit_core::paths::Paths;
 use versekit_core::theme::{Color, Scheme};
 
 use crate::color;
@@ -76,6 +76,8 @@ pub struct OrgConnectState {
     connecting: bool,
     copied_at: Option<f64>,
     notice: Option<(String, f64)>,
+    /// Whether a test channel of the game is followed, so nothing is sent.
+    paused: Option<versekit_core::paths::SyncGate>,
 }
 
 pub(crate) fn sample_connection() -> Connection {
@@ -118,6 +120,7 @@ impl OrgConnectState {
             connecting: false,
             copied_at: None,
             notice: None,
+            paused: None,
         }
     }
 
@@ -146,13 +149,16 @@ impl OrgConnectState {
 
     /// The real connections of this machine, kept in `folder` (the user's own folder, or one inside a copy of
     /// the data).
-    pub fn system(host: &Host, folder: &str) -> OrgConnectState {
+    pub fn system(paths: &Paths, folder: &str) -> OrgConnectState {
+        let host = &paths.host;
         let transport: Arc<dyn Transport> = match HttpTransport::new("", host) {
             Ok(transport) => Arc::new(transport),
             Err(_) => Arc::new(Offline),
         };
-        let client = OrgClient::new(transport, versekit_core::edition::VERSION);
-        OrgConnectState::with_hub(Hub::new(client, Store::in_folder(folder), system_clock()), false)
+        let client = OrgClient::new(transport, versekit_core::edition::VERSION).with_channel_gate(paths.sync_gate());
+        let mut state = OrgConnectState::with_hub(Hub::new(client, Store::in_folder(folder), system_clock()), false);
+        state.paused = Some(paths.sync_gate());
+        state
     }
 
     pub fn hub(&self) -> &Hub {
@@ -176,6 +182,7 @@ pub fn error_text(error: OrgError) -> String {
         orgstd::E_RATE => "s_os_f_zu_oft",
         orgstd::E_STORE => "s_os_f_speichern",
         orgstd::E_GONE => "s_os_f_weg",
+        orgstd::E_TEST_CHANNEL => "s_os_f_testkanal",
         orgstd::E_SERVER => return tf("s_os_f_server", &[("status", Arg::from(i64::from(error.status)))]),
         _ => "s_os_f_antwort",
     };
@@ -233,6 +240,9 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut OrgConnectState) {
     }
     let mut acts = Vec::new();
     small(ui, &t("s_os_lead"), scheme.sub);
+    if state.paused.as_ref().is_some_and(|paused| paused()) {
+        small(ui, &t("s_os_f_testkanal"), scheme.yellow);
+    }
     ui.add_space(GAP);
     // One column below the other when two do not fit, else up to three side by side; no card wider than
     // CARD_MOST. In two columns the privacy card goes under the shorter one.

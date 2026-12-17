@@ -37,25 +37,31 @@ var GRUPPEN = [
     {reiter:"liste", bild:"screenshot-liste.png", de:"Bauplan-Katalog", en:"Blueprint catalogue",
      bde:"Alle Baupläne durchsuchen, nach Art gruppiert, mit fünf Filtern und Häkchen per Klick. Drei Reiter: Liste, Fortschritt (je Art, wie weit du bist) und Scans. Am Crafting-Terminal trägt F10 den Bauplan unter der Maus ein, unsichere Treffer warten im Reiter Scans auf deine Wahl.",
      ben:"Search every blueprint, grouped by type, with five filters and tick boxes. Three tabs: List, Progress (per type, how far along you are) and Scans. At the crafting terminal F10 enters the blueprint under the mouse, unsure hits wait in the Scans tab for your choice."},
+    {reiter:"konten", bild:"screenshot-konten.png", de:"Baupläne je Account", en:"Blueprints per account",
+     bde:"Spielst du mit mehreren Accounts, hat jeder seine eigene Bauplan-Liste, auch rückwirkend aus den aufgehobenen Logs. Oben im Katalog schaltest du mit „Account:“ um, Overlay und Zähler folgen dem Account, der gerade spielt. Die Baupläne der anderen gehen nie ans Basetool.",
+     ben:"If you play with more than one account, each has its own blueprint list, also back through the logs you kept. At the top of the catalogue you switch with “Account:”, overlay and counters follow the account that is playing. The blueprints of the others never go to the Basetool."},
     {reiter:"auftragslog", bild:"screenshot-auftragslog.png", de:"Aufträge & Protokoll", en:"Missions & log",
      bde:"Welchen Auftrag du wann gespielt hast und welcher Bauplan dabei herauskam.",
      ben:"Which contract you played when, and which blueprint came out of it."}
   ]},
   {de:"Flotte & Logistik", en:"Fleet & Logistics", eintraege:[
     {reiter:"hangar", bild:"screenshot-hangar.png", de:"Mein Hangar", en:"My hangar",
-     bde:"Deine Flotte, in einem Zug aus dem Pledge-Store geholt. Jedes Schiff zeigt seine Steckplätze aus den Spieldaten, jeden Platz einzeln. Eine Ausstattung teilst du als Code oder Datei, Schiffe schiebst du zwischen Geplant und Mein Hangar.",
-     ben:"Your fleet, pulled in from the pledge store in one go. Every ship shows its slots from the game data, each slot on its own. Share a loadout as a code or a file, and move ships between Planned and My hangar."},
+     bde:"Deine Flotte: von Hand eintragen, aus dem Browser senden oder eine Datei einlesen, dazu der Reiter „Flottenanalyse“. Jedes Schiff zeigt seine Steckplätze aus den Spieldaten, jeden Platz einzeln. Eine Ausstattung teilst du als Code oder Datei, Schiffe schiebst du zwischen Geplant und Mein Hangar.",
+     ben:"Your fleet: enter ships by hand, send them from the browser or read a file, plus the tab “Fleet analysis”. Every ship shows its slots from the game data, each slot on its own. Share a loadout as a code or a file, and move ships between Planned and My hangar."},
     {reiter:"meinlager", bild:"screenshot-meinlager.png", de:"Mein Lager", en:"My Inventory",
      bde:"Rohstoffe, Verkaufsware und Items an einer Stelle, mit Art, Ort, Güte und Menge. Käufe und Verkäufe im Laden schlägt VerseKit aus dem Log vor. Liest es das Raffinerie-Terminal, wird die Station dein Lagerort, wenn sie sicher in der Ortsliste steht. Aus dem Game.log kennt die Seite den Füllstand je Ort („Stand hh:mm“). Nach einem Patch bringt „Umziehen“ alles an deinen neuen Heimatort und warnt, wenn ein Ort überfüllt wäre.",
      ben:"Materials, goods for sale and items in one place, with type, location, quality and amount. VerseKit suggests your purchases and sales in shops from the log. When it reads the refinery terminal, the station becomes your location if it is surely in the list of places. From the Game.log the page knows the fill level per location (“as of hh:mm”). After a patch, “Move home” takes everything to your new home location and warns if a place would be overfilled."},
     {reiter:"staffellager", bild:"screenshot-staffellager.png", de:"Lager der Einheit", en:"Unit storage",
      bde:"Mit dem KRT Profit Basetool verbunden: was im gemeinsamen Lager deiner Einheit liegt. Logistiker sehen, wem was gehört, und buchen direkt.",
-     ben:"Connected to the KRT Profit Basetool: what is in your unit's shared storage. Logisticians see who owns what and book directly."}
+     ben:"Connected to the KRT Profit Basetool: what is in your unit's shared storage. Logisticians see who owns what and book directly."},
+    {reiter:"orgalager", bild:"screenshot-orga-lager.png", de:"Orga-Lager", en:"Org stock",
+     bde:"Mit dem Panel deiner Orga verbunden: was die Mitglieder an Bestand geteilt haben, mit Menge, Güte, Ort und Mitglied, dazu die Summe je Ware. Dein eigenes Lager ändert das nie. Das Bild zeigt Beispieldaten.",
+     ben:"Connected to your org's panel: the stock the members have shared, with amount, quality, location and member, plus the total per item. It never changes your own inventory. The picture shows sample data."}
   ]},
   {de:"Herstellung", en:"Crafting", eintraege:[
     {reiter:"herstellung", bild:"screenshot-herstellung.png", de:"Herstellung", en:"Crafting",
-     bde:"Zutaten, Mengen und Herstellzeit zu jedem Gegenstand, und ob du den Bauplan dafür hast. Unter „Für Schiff“ stehen nur Teile, die in eines deiner Schiffe passen. Was am Fabrikator läuft, trägst du samt der Zeit aus dem Spiel ein: VerseKit zeigt die Restzeit und meldet „fertig“. Der Reiter „Was ich farmen muss“ rechnet dein Lager gegen alles, was du bauen willst, über alle Posten zusammen.",
-     ben:"Ingredients, amounts and crafting time for every item, and whether you have the blueprint. “For ship” shows only parts that fit one of your ships. Enter what runs at the fabricator with the time from the game: VerseKit shows the time left and tells you when it is done. The tab “What to farm” measures your storage against everything you want to build, across all items at once."}
+     bde:"Zutaten, Mengen und Herstellzeit zu jedem Gegenstand, und ob du den Bauplan dafür hast. Unter „Für Schiff“ stehen nur Teile, die in eines deiner Schiffe passen. Was am Fabrikator läuft, trägst du samt der Zeit aus dem Spiel ein: VerseKit zeigt die Restzeit und meldet „fertig“. Der Reiter „Was ich farmen muss“ rechnet dein Lager gegen alles, was du bauen willst, über alle Posten zusammen. Die Suche versteht auch „S3“ oder „Größe 3“, und der Reiter „Verlauf“ zeigt jedes Abziehen vom Lager und nimmt es auf Wunsch zurück.",
+     ben:"Ingredients, amounts and crafting time for every item, and whether you have the blueprint. “For ship” shows only parts that fit one of your ships. Enter what runs at the fabricator with the time from the game: VerseKit shows the time left and tells you when it is done. The tab “What to farm” measures your storage against everything you want to build, across all items at once. The search also understands “S3” or “size 3”, and the tab “History” lists every removal from storage and can undo it."}
   ]},
   {de:"Abbau & Bergung", en:"Mining & Salvage", eintraege:[
     {reiter:"bergbau", bild:"screenshot-bergbau.png", de:"Bergbau", en:"Mining",
@@ -70,8 +76,8 @@ var GRUPPEN = [
      bde:"Wo das fertige Teil im Regal steht und was es dort kostet. Der günstigste Laden steht oben. Oder du wählst einen Ort und siehst seine Shops, ein Klick zeigt das ganze Angebot mit Preis.",
      ben:"Where the finished part sits on the shelf and what it costs. Cheapest shop first. Or pick a location to see its shops, one click shows everything a shop sells with its price."},
     {reiter:"verkauf", bild:"screenshot-verkauf.png", de:"Handel: Waren", en:"Trade: Goods",
-     bde:"Eine Seite mit zwei Reitern. Unter „Waren“ siehst du, wo du deine Ware los wirst, sortiert danach, wie viel ein Ort auf einmal abnimmt, und wo du sie am günstigsten bekommst.",
-     ben:"One page with two tabs. Under “Goods” you see where to sell your cargo, sorted by how much a location takes at once, and where to buy it cheapest."},
+     bde:"Eine Seite mit zwei Reitern. Unter „Waren“ siehst du, wo du deine Ware los wirst, sortiert danach, wie viel ein Ort auf einmal abnimmt, und wo du sie am günstigsten bekommst. Auf Wunsch „Nur Raumstationen“, etwa für eine beladene Hull C.",
+     ben:"One page with two tabs. Under “Goods” you see where to sell your cargo, sorted by how much a location takes at once, and where to buy it cheapest. Optionally “Space stations only”, say for a loaded Hull C."},
     {reiter:"routen", bild:"screenshot-routen.png", de:"Handel: Fahrten", en:"Trade: Trade runs",
      bde:"Sag, wo du stehst, wie viel reinpasst und was du ausgeben willst, auf Wunsch auch wohin es gehen soll. Dann rechnet VerseKit, welche Fahrt sich lohnt, mit Zwischenstopp ab zwei Fahrten. Jede Route steht als Karte da, mit einer Zeile je Station.",
      ben:"Say where you are, how much fits and what you want to spend, and if you like where you want to go. VerseKit works out which run pays, with a stop in between from two runs on. Every route is a card with one line per station."},
@@ -86,6 +92,15 @@ var GRUPPEN = [
     {reiter:"bedarf", bild:"screenshot-bedarf.png", de:"Bedarf der Einheit", en:"Unit demand",
      bde:"Mit dem KRT Profit Basetool verbunden: was die offenen Aufträge deiner Einheit noch brauchen, und was du davon schon hast.",
      ben:"Connected to the KRT Profit Basetool: what your unit's open orders still need, and what of it you already have."},
+    {reiter:"wikelo", bild:"screenshot-wikelo.png", de:"Wikelo", en:"Wikelo",
+     bde:"Alle Angebote des Banu-Händlers Wikelo aus den Spieldaten, mit Belohnung, Abgabe, Ruf und Rang. Zu jeder Abgabe steht, ob dein Lager reicht, und ein Klick führt zu Bergbau oder Shops. Filter wie „machbar mit Lager“, dazu „Neu im Patch“ und „Mein Bedarf“.",
+     ben:"Every offer of the Banu trader Wikelo from the game data, with reward, hand-in, reputation and rank. For each hand-in you see whether your stock is enough, and a click leads to mining or the shops. Filters such as “doable from stock”, plus “New in the patch” and “My need”."},
+    {reiter:"auftraege_bt", bild:"screenshot-auftraege-bt.png", de:"Aufträge (Basetool)", en:"Job orders (Basetool)",
+     bde:"Mit dem KRT Profit Basetool verbunden: „Meine“, „Ich arbeite daran“ und „Zu bearbeiten“. Nur zum Lesen, geschrieben wird nichts.",
+     ben:"Connected to the KRT Profit Basetool: “Mine”, “I work on” and “To process”. Read only, nothing is written."},
+    {reiter:"orgaauftraege", bild:"screenshot-orga-auftraege.png", de:"Orga-Aufträge", en:"Org orders",
+     bde:"Die Aufträge deiner Orga mit ihrem Fortschritt. Eine Lieferung buchst du nur, wenn du das Recht dafür gegeben hast. Das Bild zeigt Beispieldaten.",
+     ben:"Your org's orders with their progress. You book a delivery only if you have granted that right. The picture shows sample data."},
     {reiter:"einkaufsliste", bild:"screenshot-einkaufsliste.png", de:"Einkaufsliste", en:"Shopping list",
      bde:"Die Rechnung über alle Schiffe: kaufen oder selbst bauen, mit Summe und Einkaufsroute. Hakst du den letzten Posten eines Schiffs ab, steht es auf Einsatzbereit.",
      ben:"The bill across all your ships: buy or build, with a total and a shopping route. Tick off the last item of a ship and it is set to Ready."},
@@ -95,8 +110,8 @@ var GRUPPEN = [
   ]},
   {de:"Statistik", en:"Statistics", eintraege:[
     {reiter:"statistik", bild:"screenshot-statistik.png", de:"Übersicht", en:"Overview",
-     bde:"Spielzeit, Sitzungen, abgeschlossene Aufträge und Quantensprünge, dazu deine Verletzungen nach leicht, mittel und schwer und eine Wärmekarte, wann du spielst. Bleibt erhalten, auch wenn die Logs gelöscht werden.",
-     ben:"Play time, sessions, completed contracts and quantum jumps, plus your injuries by minor, moderate and severe and a heat map of when you play. Kept even when the logs are deleted."},
+     bde:"Spielzeit, Sitzungen, abgeschlossene Aufträge und Quantensprünge, dazu deine Verletzungen nach leicht, mittel und schwer und eine Wärmekarte, wann du spielst. Für „7 Tage“, „30 Tage“, „Jahr“, „Alles“ oder einen eigenen Zeitraum, mit der Änderung zum Zeitraum davor. Bleibt erhalten, auch wenn die Logs gelöscht werden.",
+     ben:"Play time, sessions, completed contracts and quantum jumps, plus your injuries by minor, moderate and severe and a heat map of when you play. For “7 days”, “30 days”, “Year”, “All” or a range of your own, with the change against the period before. Kept even when the logs are deleted."},
     {reiter:"statistik_schiffe", bild:"screenshot-statistik-schiffe.png", de:"Schiffe & Ausrüstung", en:"Ships & equipment",
      bde:"Womit du fliegst, was du verlierst und welche Waffen du trägst.",
      ben:"What you fly, what you lose and which weapons you carry."},
@@ -147,8 +162,14 @@ var GRUPPEN = [
      bde:"Sitzt du richtig vor deinem Bildschirm? Breite mit einer Bankkarte messen, Abstand angeben, fertig. Auflösung und Sichtfeld trägst du wie im Spielmenü ein, VerseKit schreibt sie bei geschlossenem Spiel in die Einstellungsdatei, mit Sicherung.",
      ben:"Are you sitting right in front of your screen? Measure the width with a bank card, enter the distance, done. Enter resolution and field of view as in the game menu, VerseKit writes them into the settings file while the game is closed, with a backup."},
     {reiter:"joysticks", bild:"screenshot-joysticks.png", de:"Steuerung", en:"Controls",
-     bde:"Welcher Stick welche Nummer hat, ob alle verbunden sind, und was auf welcher Taste liegt. Der Reiter „Tastaturkarte“ zeigt Tastatur, Ziffernblock und Maus in deinem Layout: grün umrandet, was beim Fliegen, zu Fuß, im Bergbau oder im Fahrzeug etwas tut, ein Klick nennt die Aktion mit einem Satz für Einsteiger.",
-     ben:"Which stick has which number, whether all are connected, and what is bound to which button. The tab “Keyboard map” shows keyboard, number pad and mouse in your layout: outlined in green is what does something in flight, on foot, mining or in a vehicle, and a click names the action with a sentence for beginners."},
+     bde:"Welcher Stick welche Nummer hat, ob alle verbunden sind, und was auf welcher Taste liegt. Dazu der Reiter „Tastaturkarte“, siehe nächste Station.",
+     ben:"Which stick has which number, whether all are connected, and what is bound to which button. Plus the tab “Keyboard map”, see the next stop."},
+    {reiter:"tastaturkarte", bild:"screenshot-tastaturkarte.png", de:"Tastaturkarte", en:"Keyboard map",
+     bde:"Welche Taste tut was? Tastatur, Ziffernblock und Maus in deinem Layout, grün umrandet ist, was beim Fliegen, zu Fuß, im Bergbau oder im Fahrzeug etwas tut, auch mit Umschalt, Strg oder Alt. Ein Klick nennt die Aktion mit ihrem Namen aus dem Spiel und für viele einen Satz für Einsteiger. Nur zum Ansehen.",
+     ben:"Which key does what? Keyboard, number pad and mouse in your layout; outlined in green is what does something in flight, on foot, mining or in a vehicle, also with Shift, Ctrl or Alt. A click names the action as the game calls it, and for many a sentence for beginners. For looking only."},
+    {reiter:"belegung", bild:"screenshot-belegung.png", de:"Belegungen nach dem Patch", en:"Bindings after a patch",
+     bde:"Hat ein Patch deine Tasten oder Stick-Belegungen verworfen, zeigt die Seite „Steuerung“, was gegenüber einem anderen Kanal oder deinem gemerkten Stand fehlt. „Gewählte übernehmen“ holt sie zurück, belegte Tasten werden nicht überschrieben, vorher liegt eine Kopie der Datei daneben.",
+     ben:"If a patch dropped your key or stick bindings, the page “Controls” shows what is missing compared with another channel or the state VerseKit kept. “Apply selected” brings them back; keys that are taken are not overwritten, and a copy of the file is made first."},
     {reiter:"achsen", bild:"screenshot-achsen.png", de:"Achsen & Kurven", en:"Axes & curves",
      bde:"Je Gerät ein Reiter, links die Achsen, rechts die gewählte Achse mit großer Kurve. Totzone, Sättigung und Kurve stellst du je Achse ein und siehst, was im Spiel ankommt.",
      ben:"One tab per device, the axes on the left, the chosen axis with a large curve on the right. Set dead zone, saturation and curve per axis and see what reaches the game."}
@@ -475,6 +496,72 @@ var VERLAUF_ERSTE = 15;          // so viele Versionen stehen sofort da
 var verlaufDaten = {};           // Sprache -> Liste der Versionen
 var verlaufAlle = false;
 var verlaufGeladen = null;
+var verlaufFilter = "";          // "", "neu", "bess" oder "fix"
+
+/* Every change is a card of its own, as on the page "What's new" in the
+   program. The same rules as crates/versekit-core/src/changelog.rs: the
+   heading names the kind, the name stands before the first colon, the card
+   shows the first sentence and keeps the rest folded. */
+var ARTEN = [
+  ["fix", ["behoben", "fixed", "korrigiert", "bugfix"]],
+  ["bess", ["geändert", "changed", "verbessert", "improved", "entfernt", "removed", "bedienung"]],
+  ["neu", ["hinzugefügt", "added", "neu", "new"]]
+];
+var ART_WORT = {de:{neu:"Neu", bess:"Verbessert", fix:"Behoben"}, en:{neu:"New", bess:"Improved", fix:"Fixed"}};
+var KURZFORMEN = ["bzw", "ca", "Nr", "inkl", "evtl", "etc", "vs", "e.g", "i.e", "St"];
+
+function artVon(ueberschrift, bisher){
+  var klein = ueberschrift.toLowerCase();
+  for (var i = 0; i < ARTEN.length; i++){
+    for (var k = 0; k < ARTEN[i][1].length; k++)
+      if (klein.indexOf(ARTEN[i][1][k]) >= 0) return ARTEN[i][0];
+  }
+  return bisher;
+}
+
+// Where the first sentence ends (behind its mark) if another one follows,
+// else the whole length. Marks inside brackets or „quotes“ end none.
+function satzEnde(text){
+  var tiefe = 0, zitat = false;
+  for (var i = 0; i < text.length; i++){
+    var c = text.charAt(i);
+    if (c === "(") tiefe++;
+    else if (c === ")") tiefe--;
+    else if (c === "„") zitat = true;
+    else if (c === "“" && zitat) zitat = false;
+    else if ((c === "." || c === "!" || c === "?") && tiefe <= 0 && !zitat){
+      var hinten = text.slice(i + 1);
+      var naechstes = hinten.replace(/^\s+/, "").charAt(0);
+      var gross = naechstes && naechstes === naechstes.toUpperCase() && naechstes !== naechstes.toLowerCase();
+      var fassung = /^\s+\d+\.\d/.test(hinten);   // a sentence may begin with "5.9"
+      if (hinten.charAt(0) !== " " || !(gross || fassung || (naechstes && "„“\"(*".indexOf(naechstes) >= 0))) continue;
+      var wort = text.slice(0, i).split(/[ („]/).pop();
+      if (c === "." && (wort.length === 1 || /^\d{1,2}$/.test(wort) || KURZFORMEN.indexOf(wort) >= 0)) continue;
+      return i + 1;
+    }
+  }
+  return text.length;
+}
+
+function punktTeile(text){
+  var m = /^\*\*(.{1,90}?):\*\*\s*(.*)$/.exec(text) || /^([^.!?:]{1,90}):\s+(.*)$/.exec(text);
+  var name = m ? m[1] : "", leib = m ? m[2] : text;
+  var ende = satzEnde(leib);
+  return {name: name, satz: leib.slice(0, ende), rest: leib.slice(ende).trim()};
+}
+
+function karte(punkt, art){
+  var teile = punktTeile(punkt.text.join(" "));
+  var unter = "";
+  for (var k = 0; k < punkt.unter.length; k++) unter += "<li>" + zeile(punkt.unter[k].join(" ")) + "</li>";
+  var kopf = (teile.name ? '<strong class="name">' + zeile(teile.name) + "</strong>" : "") +
+    '<span class="satz">' + zeile(teile.satz) + "</span>";
+  var klasse = 'class="punkt ' + art + '" title="' + ART_WORT[sprLage][art] + '"';
+  if (!teile.rest && !unter) return "<div " + klasse + ">" + kopf + "</div>";
+  return "<details " + klasse + "><summary>" + kopf + '</summary><div class="rest">' +
+    (teile.rest ? "<p>" + zeile(teile.rest) + "</p>" : "") + (unter ? "<ul>" + unter + "</ul>" : "") +
+    "</div></details>";
+}
 
 function maske(s){
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -498,7 +585,7 @@ function zeile(s){
 }
 
 function umwandeln(zeilen){
-  var html = "", absatz = [], liste = null, zitat = null;
+  var html = "", absatz = [], liste = null, zitat = null, art = "neu";
 
   function absatzEnde(){
     if (absatz.length) html += "<p>" + zeile(absatz.join(" ")) + "</p>";
@@ -506,18 +593,7 @@ function umwandeln(zeilen){
   }
   function listeEnde(){
     if (!liste) return;
-    html += "<ul>";
-    for (var i = 0; i < liste.length; i++){
-      html += "<li>" + zeile(liste[i].text.join(" "));
-      if (liste[i].unter.length){
-        html += "<ul>";
-        for (var k = 0; k < liste[i].unter.length; k++)
-          html += "<li>" + zeile(liste[i].unter[k].join(" ")) + "</li>";
-        html += "</ul>";
-      }
-      html += "</li>";
-    }
-    html += "</ul>";
+    for (var i = 0; i < liste.length; i++) html += karte(liste[i], art);
     liste = null;
   }
   function zitatEnde(){
@@ -552,7 +628,12 @@ function umwandeln(zeilen){
       continue;
     }
     zitatEnde();
-    if (/^### /.test(z)){ allesEnde(); html += "<h3>" + zeile(z.slice(4)) + "</h3>"; continue; }
+    if (/^### /.test(z)){
+      allesEnde();
+      art = artVon(z.slice(4), art);
+      html += '<h3 data-art="' + art + '">' + zeile(z.slice(4)) + "</h3>";
+      continue;
+    }
     if (/^- /.test(z)){
       absatzEnde();
       if (!liste) liste = [];
@@ -585,6 +666,22 @@ var DATUM = {
   en: new Intl.DateTimeFormat("en-GB", {dateStyle: "medium", timeZone: "UTC"})
 };
 
+// The kinds of a version (for the filter) and the first sentence of its lead
+// (shown while it is closed).
+function versionLesen(v){
+  var art = "neu", vorspann = [], vorbei = false;
+  v.arten = {};
+  for (var n = 0; n < v.zeilen.length; n++){
+    var z = v.zeilen[n];
+    if (/^>/.test(z) && !vorbei){ vorspann.push(z.replace(/^> ?/, "").replace(/^\[!\w+\]\s*/, "").trim()); continue; }
+    if (vorspann.length) vorbei = true;
+    if (/^### /.test(z)) art = artVon(z.slice(4), art);
+    else if (/^[-*] /.test(z)) v.arten[art] = true;
+  }
+  var satz = vorspann.filter(Boolean).join(" ");
+  v.kurz = satz.slice(0, satzEnde(satz));
+}
+
 function zerlegen(text){
   var bloecke = text.split(/\n(?=## )/), liste = [];
   for (var i = 0; i < bloecke.length; i++){
@@ -599,6 +696,7 @@ function zerlegen(text){
       zeilen: bloecke[i].split("\n").slice(1),
       html: null
     });
+    versionLesen(liste[liste.length - 1]);
   }
   return liste;
 }
@@ -630,6 +728,11 @@ function verlaufLaden(){
     });
 }
 
+function filterWaehlen(art){
+  verlaufFilter = art;
+  verlaufZeigen();
+}
+
 function sucheLeeren(){
   var feld = document.getElementById("verlauf-suche");
   feld.value = "";
@@ -649,19 +752,25 @@ function verlaufZeigen(){
     if (alle[i].test && !mitTest) continue;
     sichtbar++;            // Grundmenge fuer „X von Y" — ohne ausgeblendete Testfassungen
     if (suche && alle[i].roh.indexOf(suche) < 0) continue;
+    if (verlaufFilter && !alle[i].arten[verlaufFilter]) continue;
     treffer.push(alle[i]);
   }
   // While searching every match, otherwise the newest ones first.
   var zeigen = (suche || verlaufAlle) ? treffer : treffer.slice(0, VERLAUF_ERSTE);
   var ziel = document.getElementById("verlauf");
   ziel.innerHTML = "";
+  ziel.setAttribute("data-filter", verlaufFilter);
+  var knoepfe = document.querySelectorAll("#verlauf-filter button");
+  for (var f = 0; f < knoepfe.length; f++)
+    knoepfe[f].setAttribute("aria-pressed", String(knoepfe[f].getAttribute("data-art") === verlaufFilter));
   for (var k = 0; k < zeigen.length; k++){
     var v = zeigen[k];
     var kasten = document.createElement("details");
     kasten.className = "version";
     var kopf = document.createElement("summary");
     kopf.innerHTML = '<span class="nummer">' + maske(v.nummer) + '</span><span class="datum">' +
-      v.datum + "</span>" + (v.test ? '<span class="test">' + (sprLage === "de" ? "Testfassung" : "Test build") + "</span>" : "");
+      v.datum + "</span>" + (v.test ? '<span class="test">' + (sprLage === "de" ? "Testfassung" : "Test build") + "</span>" : "") +
+      (v.kurz ? '<span class="kurz">' + zeile(v.kurz) + "</span>" : "");
     kasten.appendChild(kopf);
     var inhalt = document.createElement("div");
     inhalt.className = "inhalt";
@@ -674,7 +783,8 @@ function verlaufZeigen(){
         inhalt.innerHTML = v.html;
       };
     })(v, inhalt));
-    if (k === 0 && !suche) kasten.open = true;
+    // Only the newest version is open; a filter opens every version it lists.
+    if ((k === 0 && !suche) || verlaufFilter) kasten.open = true;
     ziel.appendChild(kasten);
   }
   var zahl = sprLage === "de"
@@ -773,6 +883,10 @@ beiEreignis("verlauf-suche", "input", verlaufZeigen);
 beiEreignis("verlauf-suche", "keydown", function(event){ if (event.key === "Escape") sucheLeeren(); });
 beiEreignis("verlauf-leeren", "click", sucheLeeren);
 beiEreignis("verlauf-test", "change", verlaufZeigen);
+beiEreignis("verlauf-filter", "click", function(event){
+  var knopf = event.target.closest("button");
+  if (knopf) filterWaehlen(knopf.getAttribute("data-art"));
+});
 
 /* Click to enlarge: every img.zoom opens in a plain lightbox. Enter or Space
    on the focused picture does the same; Escape, a click, the close button or

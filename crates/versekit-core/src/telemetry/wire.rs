@@ -169,6 +169,17 @@ impl Writer {
         self.bytes(number, &packed)
     }
 
+    /// Bytes that are fields already (a `double`, which has no method of its own).
+    pub(crate) fn raw(mut self, fields: &[u8]) -> Self {
+        self.bytes.extend_from_slice(fields);
+        self
+    }
+
+    /// The fields of `other` after these.
+    pub(crate) fn append(self, other: Writer) -> Self {
+        self.raw(&other.bytes)
+    }
+
     pub fn finish(self) -> Vec<u8> {
         self.bytes
     }

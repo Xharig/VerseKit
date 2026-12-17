@@ -112,6 +112,8 @@ pub struct Row {
     pub changes: Vec<FieldDiff>,
     /// A field of one reader only: the reader changed, not the game.
     pub reader_note: bool,
+    /// Entries whose texts the other reader only writes differently ([`respelled`]): the game did not change them.
+    pub respelled: bool,
 }
 
 impl Row {
@@ -124,7 +126,11 @@ impl Row {
     }
 
     pub fn class(&self) -> Class {
-        if self.reader_note || self.kind() == Kind::Shape { Class::LooksDifferent } else { Class::NewOrChanged }
+        if self.reader_note || self.respelled || self.kind() == Kind::Shape {
+            Class::LooksDifferent
+        } else {
+            Class::NewOrChanged
+        }
     }
 }
 
@@ -345,6 +351,13 @@ struct Common<'a> {
     new: &'a HashSet<String>,
 }
 
+/// Two texts that differ only in their writing, as a raw name and a readable one of the same thing do
+/// (`RSI_Ursa_CargoGrid_Rear` and `RSI Ursa CargoGrid Rear`): case, underscores and spacing.
+fn respelled(old: Option<&Leaf>, new: Option<&Leaf>) -> bool {
+    let plain = |text: &str| text.replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    matches!((old, new), (Some(Leaf::Text(a)), Some(Leaf::Text(b))) if a != b && plain(a) == plain(b))
+}
+
 /// The changed values of one entry, and the fields only one reader has.
 fn diff_entry(old: &Entry, new: &Entry, common: Option<&Common>, notes: &mut Vec<String>) -> Vec<FieldDiff> {
     let paths: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
@@ -401,6 +414,7 @@ fn rows_of(
             examples: keys.iter().take(EXAMPLES).cloned().collect(),
             changes: vec![FieldDiff { path: path.clone(), old: old.clone(), new: new.clone(), kind: *kind }],
             reader_note: false,
+            respelled: false,
         });
     }
     for (key, diffs) in changed {
@@ -415,6 +429,7 @@ fn rows_of(
                 count: 1,
                 changes: rest,
                 reader_note: false,
+                respelled: false,
             });
         }
     }
@@ -481,6 +496,7 @@ fn compare_area(cmp: &mut Comparison, name: &str, old: Option<&Area>, new: Optio
                 examples: vec![key.clone()],
                 changes: Vec::new(),
                 reader_note: false,
+                respelled: false,
             });
         }
     }
@@ -495,13 +511,22 @@ fn compare_area(cmp: &mut Comparison, name: &str, old: Option<&Area>, new: Optio
     let mut changed: Vec<(String, Vec<FieldDiff>)> = Vec::new();
     let mut notes: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut touched = 0usize;
+    // The entries nothing but the writing of the new reader changed: one row for all of them.
+    let mut rewritten: Vec<String> = Vec::new();
     for (key, old_entry) in &old.entries {
         let Some(new_entry) = new.entries.get(key) else { continue };
         if old_entry == new_entry {
             continue;
         }
         let mut found = Vec::new();
-        let diffs = diff_entry(old_entry, new_entry, common.as_ref(), &mut found);
+        let mut diffs = diff_entry(old_entry, new_entry, common.as_ref(), &mut found);
+        if reader_changed {
+            let before = diffs.len();
+            diffs.retain(|d| !respelled(d.old.as_ref(), d.new.as_ref()));
+            if diffs.is_empty() && before > 0 && found.is_empty() {
+                rewritten.push(key.clone());
+            }
+        }
         if !diffs.is_empty() || !found.is_empty() {
             touched += 1;
         }
@@ -527,6 +552,20 @@ fn compare_area(cmp: &mut Comparison, name: &str, old: Option<&Area>, new: Optio
             examples: keys.iter().take(EXAMPLES).cloned().collect(),
             changes: vec![FieldDiff { path, old: None, new: None, kind: Kind::Shape }],
             reader_note: true,
+            respelled: false,
+        });
+    }
+    if let Some(first) = rewritten.first() {
+        cmp.rows.push(Row {
+            area: name.to_string(),
+            fate: Fate::Changed,
+            id: first.clone(),
+            name: name_of(first),
+            count: rewritten.len(),
+            examples: rewritten.iter().take(EXAMPLES).cloned().collect(),
+            changes: Vec::new(),
+            reader_note: false,
+            respelled: true,
         });
     }
     cmp.counts.push(count);
@@ -616,6 +655,9 @@ fn row_value(row: &Row) -> Value {
         item.push(("beispiele".into(), Value::Array(examples)));
         if row.reader_note {
             item.push(("hinweis".into(), Value::str("leser_geaendert")));
+        }
+        if row.respelled {
+            item.push(("hinweis".into(), Value::str("nur_schreibweise")));
         }
     } else {
         item.push(("changes".into(), Value::Array(Vec::new())));

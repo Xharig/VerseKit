@@ -144,6 +144,8 @@ pub struct ListData {
     org_blueprints: std::sync::Arc<crate::org_data::BlueprintIndex>,
     /// The other accounts of the logs with how many blueprints each has (`bestand-konten.json`); empty: no switch.
     pub accounts: Vec<(String, usize)>,
+    /// Per entry of `accounts`: the test channel the account was seen in only; `None`: not known or seen in LIVE.
+    pub account_channels: Vec<Option<String>>,
     /// The account whose blueprints the list shows; `None`: the own one (the collection).
     pub account: Option<String>,
     /// The handle of the own account as the settings name it, for the switch; `None`: not set.
@@ -181,6 +183,27 @@ struct Follow {
 impl Follow {
     fn marks_now(&self) -> (FileMark, FileMark) {
         (self.archive.as_deref().and_then(file_mark), file_mark(std::path::Path::new(&self.cache_file)))
+    }
+}
+
+/// The catalog of the channel switched to, read in a thread of its own for [`ListData::follow_channel_with`]: its
+/// archive, its catalog file, their marks before the reading and what the reading found.
+pub struct ChannelCatalog {
+    archive: Option<std::path::PathBuf>,
+    cache_file: String,
+    marks: (FileMark, FileMark),
+    start: list::Start,
+}
+
+impl ChannelCatalog {
+    /// Reads the catalog of the channel `paths` follow, as the list does at its start.
+    pub fn read(paths: &Paths, supply: std::sync::Arc<dyn list::Supply>) -> ChannelCatalog {
+        let archive = paths.archive_file().map(std::path::PathBuf::from);
+        let cache_file = paths.app_file(list::CACHE_FILE);
+        // Taken before the reading: a write in between is seen at the next look.
+        let marks = (archive.as_deref().and_then(file_mark), file_mark(std::path::Path::new(&cache_file)));
+        let start = list::start_catalog_archive(paths, archive.as_deref(), &cache_file, supply);
+        ChannelCatalog { archive, cache_file, marks, start }
     }
 }
 
@@ -251,6 +274,7 @@ impl ListData {
             follow: None,
             org_blueprints: std::sync::Arc::default(),
             accounts: Vec::new(),
+            account_channels: Vec::new(),
             account: None,
             own_handle: None,
             accounts_seen: None,
@@ -274,6 +298,7 @@ impl ListData {
         self.accounts_seen = file_stamp(&account_stock::path(paths));
         let stock = AccountStock::load(paths);
         self.accounts = stock.summary().into_iter().map(|(h, n)| (versekit_core::streamer::private(h), n)).collect();
+        self.account_channels = stock.test_channels();
         self.own_handle = paths
             .setting(logsource::ACCOUNT_SETTING)
             .map(|h| h.trim().to_string())
@@ -485,6 +510,45 @@ impl ListData {
         match jsonio::read_json(&paths.app_file(collection::FILE_NAME)).ok() {
             Some(Value::Object(map)) => self.take_collection(&map),
             _ => self.take_collection(&jsonio::Map::new()),
+        }
+    }
+
+    /// Another channel is followed now: its collection is read.
+    pub fn follow_channel(&mut self) {
+        let Some(paths) = self.paths.take() else { return };
+        paths.forget_channel_memos();
+        self.reload_have(&paths);
+        self.paths = Some(paths);
+    }
+
+    /// The archive of the game the list builds its catalog from, `None` for a list that does not follow its files or
+    /// has no archive.
+    #[cfg(test)]
+    pub(crate) fn followed_archive(&self) -> Option<&std::path::Path> {
+        self.follow.as_ref().and_then(|follow| follow.archive.as_deref())
+    }
+
+    /// Where the list takes its catalog from while it follows the files, `None` for a list that does not.
+    pub fn catalog_supply(&self) -> Option<std::sync::Arc<dyn list::Supply>> {
+        self.follow.as_ref().map(|follow| std::sync::Arc::clone(&follow.supply))
+    }
+
+    /// Another channel is followed now: its collection is read, and the catalog comes from its archive and its catalog
+    /// file as `catalog` read them ([`ChannelCatalog::read`]). A build for the channel before is dropped: it would
+    /// bring the catalog of that one.
+    pub fn follow_channel_with(&mut self, catalog: Option<ChannelCatalog>, state: &mut ListState) {
+        self.follow_channel();
+        let (Some(channel), Some(follow)) = (catalog, self.follow.as_mut()) else { return };
+        follow.archive = channel.archive;
+        follow.cache_file = channel.cache_file;
+        follow.marks = Some(channel.marks);
+        follow.next = 0.0;
+        self.building = None;
+        if let Some(shown) = channel.start.catalog {
+            self.replace_catalog(shown, state);
+        }
+        if let Some(rebuild) = channel.start.rebuild {
+            self.building = rebuild.spawn();
         }
     }
 
@@ -1562,27 +1626,21 @@ fn account_switch(ui: &mut Ui, scheme: &Scheme, data: &mut ListData) {
     };
     let own_word = data.own_handle.clone().unwrap_or_else(|| t("s_bp_konto_eigen"));
     let mut accounts: Vec<(Option<String>, String, String)> = vec![(None, own_word, own_hint)];
-    accounts.extend(data.accounts.iter().map(|(handle, _)| {
-        let hint = tf("s_bp_konto_hover", &[("0", Arg::from(handle.as_str()))]);
-        (Some(handle.clone()), handle.clone(), hint)
+    accounts.extend(data.accounts.iter().enumerate().map(|(n, (handle, _))| {
+        let channel = data.account_channels.get(n).and_then(Option::as_deref);
+        let (word, hint) = account_label(handle, channel);
+        (Some(handle.clone()), word, hint)
     }));
     let mut chosen = None;
+    // One row of buttons side by side, all on the same line; the chosen one is the strong one.
     ui.horizontal_wrapped(|row| {
         row.label(RichText::new(t("s_bp_konto")).color(color(scheme.sub)));
-        for (n, (handle, word, hint)) in accounts.iter().enumerate() {
+        for (handle, word, hint) in &accounts {
             let on = data.account == *handle;
             let kind = if on { ButtonKind::Strong } else { ButtonKind::Normal };
             let key = if on { "s_bp_konto_gewaehlt" } else { "s_bp_konto_name" };
             let spoken = tf(key, &[("0", Arg::from(word.as_str()))]);
-            // The dot and the button after it stay on one line; the dot is painted, so a screen reader skips it.
-            let clicked = row
-                .horizontal(|pair| {
-                    if n > 0 {
-                        separator_dot(pair, scheme);
-                    }
-                    pair.add(widgets::Button::new(word, kind, scheme).spoken(&spoken)).on_hover_text(hint).clicked()
-                })
-                .inner;
+            let clicked = row.add(widgets::Button::new(word, kind, scheme).spoken(&spoken)).on_hover_text(hint).clicked();
             if clicked && !on {
                 chosen = Some(handle.clone());
             }
@@ -1594,16 +1652,16 @@ fn account_switch(ui: &mut Ui, scheme: &Scheme, data: &mut ListData) {
     ui.add_space(4.0);
 }
 
-/// A „·“ between two buttons of a row, painted without a widget of its own.
-fn separator_dot(ui: &mut Ui, scheme: &Scheme) {
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let galley = ui.painter().layout_no_wrap("·".to_string(), font, color(scheme.sub));
-    let height = ui.spacing().interact_size.y;
-    let at = ui.cursor().min;
-    let top = at.y + (height - galley.size().y) / 2.0;
-    let width = galley.size().x;
-    ui.painter().galley(egui::pos2(at.x, top), galley, color(scheme.sub));
-    ui.add_space(width);
+/// The text of the button of another account and its hover text: the handle, with the test channel after it where
+/// the account was seen in that channel only (it has the handle of the own account, so the channel tells them apart).
+pub fn account_label(handle: &str, channel: Option<&str>) -> (String, String) {
+    match channel {
+        Some(channel) => (
+            format!("{handle} ({channel})"),
+            tf("s_bp_konto_kanal_hover", &[("0", Arg::from(handle)), ("1", Arg::from(channel))]),
+        ),
+        None => (handle.to_string(), tf("s_bp_konto_hover", &[("0", Arg::from(handle))])),
+    }
 }
 
 /// [`show`] with the clock at `now`, the seconds of the periods are counted from.
@@ -2168,6 +2226,15 @@ fn origin_detail(
             }
         });
     }
+    if let Some(rank) = &blueprint.rank_gone {
+        ui.horizontal_wrapped(|line| {
+            if let Some(image) = icons::image("triangle-alert", scheme.gold, 14.0) {
+                line.add(image);
+            }
+            let text = tf("hk_rang_weg", &[("0", Arg::from(rank.as_str()))]);
+            line.add(egui::Label::new(RichText::new(text).small().color(color(scheme.gold))).wrap());
+        });
+    }
     let Some(best) = blueprint.ways.first() else {
         let text = if blueprint.start {
             t("hk_start")
@@ -2259,7 +2326,8 @@ fn further_way(ui: &mut Ui, scheme: &Scheme, lang: language::Lang, way: &Way) {
     let head: Vec<&str> = [way.faction.as_str(), way.kind.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
     ui.label(RichText::new(head.join(" · ")).small().color(color(scheme.gold)));
     if !way.contract.is_empty() {
-        ui.label(RichText::new(format!("„{}“", way.contract)).small());
+        let quoted = RichText::new(format!("„{}“", way.contract)).small();
+        crate::links::name_link_text(ui, &[crate::links::Kind::Contract], &way.contract, quoted, None);
     }
     let mut below = Vec::new();
     if let Some(rank) = &way.rank {
@@ -2310,7 +2378,8 @@ fn observations(ui: &mut Ui, scheme: &Scheme, data: &ListData) -> Option<usize> 
                                     dropped = Some(k);
                                 }
                                 right.with_layout(Layout::left_to_right(Align::Center), |text| {
-                                    text.add(egui::Label::new(&observation.title).truncate());
+                                    let title = RichText::new(&observation.title);
+                                    crate::links::name_link_cut(text, &[crate::links::Kind::Contract], &observation.title, title);
                                 });
                             });
                         });
@@ -2395,6 +2464,7 @@ fn sample_catalog() -> CatalogCache {
                     recipe_tag,
                     recipe_subtype: recipe_subtype.into(),
                     recipe_kind: recipe_kind.into(),
+                    rank_gone: None,
                 });
             }
         }
@@ -2867,6 +2937,90 @@ mod tests {
         assert_eq!(AccountStock::load(&paths).by_handle("Zweitkonto").map(|a| a.count()), Some(1));
         data.choose_account(None);
         assert_eq!(have(&data), ["arrow"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An account that has the handle of the own one and was seen in the PTU logs only is told by its channel: the
+    /// buttons read „Spieler“ and „Spieler (PTU)“, stand on one line, and no lone „·“ hangs in the row. With
+    /// `VERSEKIT_PICTURES` set the pictures are kept in that folder, to be looked at.
+    #[test]
+    fn an_account_of_a_test_channel_is_told_by_its_channel() {
+        use crate::test_picture::{dark_and_light, frame as picture, keep};
+        use versekit_core::paths::Host;
+        use versekit_core::pypath::Flavor;
+
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let dir = std::env::temp_dir().join(format!("versekit-kanalkonto-{}", versekit_core::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir_text = dir.to_string_lossy().into_owned();
+        std::fs::write(
+            dir.join(catalog_cache::CACHE_FILE),
+            r#"{"version": "4.3.1", "bauplaene": {"a": {"n": "Arrow", "a": "Rifle"}}}"#,
+        )
+        .unwrap();
+        let paths = Paths::new(Host::new(Flavor::native(), &[("VERSEKIT_HOME", &dir_text)], &dir_text));
+        assert!(paths.set_setting(logsource::ACCOUNT_SETTING, Value::str("Spieler")));
+        {
+            let _lock = jsonio::lock_saves();
+            let mut stock = AccountStock::load(&paths);
+            let names = NoEnglishNames;
+            let collection = Collection {
+                paths: &paths,
+                catalog: &NoCatalog,
+                names: &names,
+                exports: &versekit_core::collection::NoExports,
+                clock: collection::now_text,
+            };
+            let ptu = Identity { handle: Some("Spieler".into()), id: Some("99".into()) };
+            assert!(stock.add(&collection, &ptu, "Arrow", "log", None));
+            assert!(stock.note_channel(&ptu, "PTU"));
+            stock.save(&paths).unwrap();
+        }
+        let mut data = from_cache(&paths);
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let mut state = ListState::default();
+        let texts = frame(&ctx, &mut data, &mut state);
+        assert!(texts.iter().any(|t| t == "Spieler (PTU)"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t.trim() == "·"), "no lone dot: {texts:?}");
+        let (word, hint) = account_label("Spieler", Some("PTU"));
+        assert_eq!(word, "Spieler (PTU)");
+        assert!(hint.contains("PTU"), "{hint}");
+
+        // One line: every button of the row and the word before it stand at the same height.
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 200.0))),
+            ..Default::default()
+        };
+        let scheme = versekit_core::theme::current();
+        let output = ctx.run_ui(input, |ui| account_switch(ui, scheme, &mut data));
+        fn tops(shape: &egui::epaint::Shape, out: &mut Vec<(String, f32)>) {
+            match shape {
+                egui::epaint::Shape::Text(text) => {
+                    out.push((text.galley.text().to_string(), text.pos.y + text.galley.rect.center().y));
+                }
+                egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|s| tops(s, out)),
+                _ => {}
+            }
+        }
+        let mut words = Vec::new();
+        output.shapes.iter().for_each(|clipped| tops(&clipped.shape, &mut words));
+        let middles: Vec<f32> = words.iter().filter(|(t, _)| t.contains("Spieler")).map(|(_, y)| *y).collect();
+        assert_eq!(middles.len(), 2, "{words:?}");
+        assert!((middles[0] - middles[1]).abs() < 0.6, "the buttons stand on one line: {words:?}");
+
+        for scheme in dark_and_light() {
+            crate::apply(&ctx, scheme);
+            let image = picture(&ctx, scheme, egui::vec2(560.0, 90.0), 2.0, |ui| {
+                account_switch(ui, scheme, &mut data);
+                ui.label(RichText::new("484 von 1620 (30 %)").color(color(scheme.sub)));
+            });
+            if let Some(path) = keep(&image, &format!("konto-{}.png", scheme.id)) {
+                eprintln!("picture: {}", path.display());
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

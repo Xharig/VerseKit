@@ -122,7 +122,7 @@ fn struck_line(ui: &mut Ui, scheme: &Scheme, name: &str, amount: f64, piece: boo
     let lang = language::current();
     let place = if place.is_empty() { t("s_mlu_ohne_ort") } else { place.to_string() };
     ui.horizontal_wrapped(|row| {
-        row.label(RichText::new(name).strong());
+        crate::links::name_link_text(row, &[crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good], name, RichText::new(name).strong(), None);
         let rest = format!("{} · {place}", amount_with_unit(lang, amount, piece));
         row.add(egui::Label::new(RichText::new(rest).small().color(color(scheme.sub))).wrap());
     });
@@ -226,35 +226,31 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut StockState) {
     };
     let mut run = None;
     ui.horizontal_wrapped(|row| {
-        if state.reloc.ask == Some(Ask::Move)
-            && blocked.is_none()
-            && let Some(home) = &home
-        {
-            let mut question = tf("s_mlu_frage", &[("ort", Arg::from(home.as_str())), ("m", Arg::from(struck.len()))]);
-            if fit.as_ref().is_some_and(|fit| fit.over() > 0.0) {
-                question.push(' ');
-                question.push_str(&tf("s_mlf_frage_zuviel", &[("ort", Arg::from(home.as_str()))]));
-            }
-            row.add(egui::Label::new(RichText::new(question).color(color(scheme.red_text()))).wrap());
-            if row.add(widgets::Button::new(&t("s_mlg_bestaetigen"), ButtonKind::Danger, scheme)).clicked() {
-                run = Some(Ask::Move);
-            }
-            if row.add(widgets::Button::new(&t("s_lg_abbrechen"), ButtonKind::Normal, scheme)).clicked() {
-                state.reloc.ask = None;
-            }
-        } else {
-            let word = match &home {
-                Some(home) => tf("s_mlu_umziehen", &[("ort", Arg::from(home.as_str()))]),
-                None => t("s_mlg_aktion_umziehen"),
-            };
-            let button =
-                widgets::Button::new(&word, ButtonKind::Strong, scheme).icon("house").wrapping().blocked(blocked);
-            let clicked = row.add(button).clicked();
-            if clicked && home.is_some() {
-                state.reloc.ask = Some(Ask::Move);
-            }
+        let word = match &home {
+            Some(home) => tf("s_mlu_umziehen", &[("ort", Arg::from(home.as_str()))]),
+            None => t("s_mlg_aktion_umziehen"),
+        };
+        let button = widgets::Button::new(&word, ButtonKind::Strong, scheme).icon("house").wrapping().blocked(blocked);
+        if row.add(button).clicked() && home.is_some() {
+            state.reloc.ask = Some(Ask::Move);
         }
     });
+    if state.reloc.ask == Some(Ask::Move)
+        && blocked.is_none()
+        && let Some(home) = &home
+    {
+        let mut question = tf("s_mlu_frage", &[("ort", Arg::from(home.as_str())), ("m", Arg::from(struck.len()))]);
+        if fit.as_ref().is_some_and(|fit| fit.over() > 0.0) {
+            question.push(' ');
+            question.push_str(&tf("s_mlf_frage_zuviel", &[("ort", Arg::from(home.as_str()))]));
+        }
+        let title = t("s_mlg_aktion_umziehen");
+        match widgets::question_dialog(ui.ctx(), scheme, "lager-umzug", &title, &question, true) {
+            Some(true) => run = Some(Ask::Move),
+            Some(false) => state.reloc.ask = None,
+            None => {}
+        }
+    }
     report_section(ui, scheme, state, &mut run);
     match run {
         Some(Ask::Move) => move_home(state),
@@ -349,21 +345,20 @@ fn report_section(ui: &mut Ui, scheme: &Scheme, state: &mut StockState, run: &mu
     }
     ui.add_space(4.0);
     ui.horizontal_wrapped(|row| {
-        if state.reloc.ask == Some(Ask::Back) {
-            row.add(egui::Label::new(RichText::new(t("s_mlu_zurueck_frage")).color(color(scheme.red_text()))).wrap());
-            if row.add(widgets::Button::new(&t("s_mlg_bestaetigen"), ButtonKind::Danger, scheme)).clicked() {
-                *run = Some(Ask::Back);
-            }
-            if row.add(widgets::Button::new(&t("s_lg_abbrechen"), ButtonKind::Normal, scheme)).clicked() {
-                state.reloc.ask = None;
-            }
-        } else if row
-            .add(widgets::Button::new(&t("s_mlu_zuruecknehmen"), ButtonKind::Normal, scheme).icon("undo-2"))
-            .clicked()
-        {
+        let word = t("s_mlu_zuruecknehmen");
+        let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("undo-2");
+        if row.add(button).clicked() {
             state.reloc.ask = Some(Ask::Back);
         }
     });
+    if state.reloc.ask == Some(Ask::Back) {
+        let (title, question) = (t("s_mlu_zuruecknehmen"), t("s_mlu_zurueck_frage"));
+        match widgets::question_dialog(ui.ctx(), scheme, "lager-umzug-zurueck", &title, &question, true) {
+            Some(true) => *run = Some(Ask::Back),
+            Some(false) => state.reloc.ask = None,
+            None => {}
+        }
+    }
 }
 
 /// Says why writing a copy failed.
@@ -1035,5 +1030,27 @@ mod tests {
         assert!(denied.is_empty(), "writes outside the throwaway folder: {denied:?}");
         assert_eq!(before_files, after_files, "the copy stays as it was");
         let _ = std::fs::remove_dir_all(scratch);
+    }
+
+    /// The questions before the stock moves and before a move is taken back are windows.
+    #[test]
+    fn the_questions_of_the_move_are_windows() {
+        use crate::question_check::asks_in_a_window;
+        let _language = setup();
+        let scheme = theme::current();
+        let add = |ui: &mut Ui, state: &mut StockState| show(ui, scheme, state);
+        let (home, paths) = world("fenster-hin");
+        let mut state = page(&paths);
+        state.reloc.home = "Levski".into();
+        let word = tf("s_mlu_umziehen", &[("ort", Arg::from("Levski"))]);
+        asks_in_a_window("Umzug", state, add, &[], &word, true);
+        let _ = std::fs::remove_dir_all(home);
+        let (home, paths) = world("fenster-zurueck");
+        let mut state = page(&paths);
+        state.reloc.home = "Levski".into();
+        move_home(&mut state);
+        state.message = None;
+        asks_in_a_window("Umzug zurück", state, add, &[], &t("s_mlu_zuruecknehmen"), true);
+        let _ = std::fs::remove_dir_all(home);
     }
 }

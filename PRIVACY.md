@@ -3,8 +3,8 @@
 **Deutsch** · [English](PRIVACY.en.md)
 
 VerseKit läuft auf deinem Rechner. Es gibt kein Konto, keine Werbung und kein
-Tracking. Einmal am Tag meldet das Programm, dass es läuft und welche Seiten
-genutzt wurden, ohne Kennung, ab Werk an und unter Einstellungen › Allgemein › Datenschutz abschaltbar (siehe *Nutzung zählen*). Diese Seite sagt vollständig, was
+Tracking. Nur wenn du zugestimmt hast, meldet das Programm einmal am Tag, dass es läuft und welche Seiten
+genutzt wurden, ohne Kennung. Gefragt wirst du einmal; die Antwort lässt sich unter Einstellungen › Allgemein › Datenschutz jederzeit ändern (siehe *Nutzung zählen*). Diese Seite sagt vollständig, was
 das Programm liest, was es schreibt, was es aus dem Netz holt und was es verschickt.
 Dieselben Angaben, mit Links auf den Quellcode, stehen auf
 [versekit.xharig.com/deine-daten](https://versekit.xharig.com/deine-daten/).
@@ -67,10 +67,11 @@ eigenen Kürzel und sieht andere Tasten nicht.
 
 ### Bildschirm
 
-Nur unter Windows und nur, solange Star Citizen das Fenster im Vordergrund ist;
-steht etwas anderes vorn, nimmt VerseKit kein Bild auf. Liegt ein anderes
-Fenster über dem Spiel, ist es mit im Bild. Unter Linux liest VerseKit den
-Bildschirm nicht.
+Unter Windows und unter Linux mit X11 (auch XWayland), und nur, solange Star
+Citizen das Fenster im Vordergrund ist; steht etwas anderes vorn, nimmt VerseKit
+kein Bild auf. Liegt ein anderes Fenster über dem Spiel, ist es mit im Bild.
+Unter Linux lesen nur der Signatur-Scanner und das Spielbild für das
+Signatur-Fenster den Bildschirm, Bildrate und Raffinerie nicht.
 
 | Was | Wann | Was liest es | Was bleibt liegen |
 |---|---|---|---|
@@ -152,7 +153,7 @@ holt und sendet VerseKit gar nichts.
 
 ## Nutzung zählen
 
-Einmal am Tag schickt VerseKit an `nutzung-versekit.xharig.com` genau diese Angaben:
+Nur wenn du zugestimmt hast, schickt VerseKit einmal am Tag an `nutzung-versekit.xharig.com` genau diese Angaben:
 
 | Angabe | Beispiel |
 |---|---|
@@ -218,9 +219,15 @@ VerseKit an einem Tag nutzen und was davon, aber nicht, wer, und auch keine
 einzelne Installation über mehrere Tage verfolgen. Die Zahlen sieht nur der
 Entwickler.
 
-Die Meldung ist ab Werk an. Unter Einstellungen › Allgemein › Datenschutz
-schaltest du „Nutzung zählen lassen“ aus (Schlüssel `nutzung_melden`); dann
-wird nichts gesendet und nichts mehr gezählt, und die bisherigen Zähler löscht
+Die Meldung ist ab Werk aus. Beim ersten Start, bei einer Installation, die
+sie vor VerseKit 5.11 an hatte, einmal nach dem Update, fragt VerseKit in einem
+Fenster mit den gleich großen Knöpfen „Ja, zählen“ und „Nein“. Wer sie schon
+vorher ausgeschaltet hatte, wird nicht gefragt und bleibt aus. Bis du
+antwortest, wird nichts gesendet und nichts gezählt; die Antwort merkt sich
+VerseKit (`nutzung_melden` und `nutzung_gefragt` in deinen Einstellungen) und
+fragt nie wieder. Unter Einstellungen › Allgemein › Datenschutz änderst du sie
+jederzeit mit dem Schalter „Nutzung zählen lassen“. Schaltest du ihn aus, wird
+nichts gesendet und nichts mehr gezählt, und die bisherigen Zähler löscht
 VerseKit beim nächsten Zählversuch. Ebenso entfällt sie mit `VERSEKIT_NO_NET=1`.
 
 Im selben Abschnitt der Einstellungen steht der Schalter „Hinweis auf einen

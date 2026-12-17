@@ -23,6 +23,7 @@
 //! Unlike 4.12 the search and the filters stay when the page is left, and the page reads the mining data
 //! again as soon as the file changes (4.12 built itself anew only when it had no data).
 
+use std::collections::HashSet;
 use std::time::SystemTime;
 
 use egui::{RichText, Ui};
@@ -31,7 +32,7 @@ use versekit_core::jsonio::{self, Value};
 use versekit_core::language::{Arg, fill, t, tf};
 use versekit_core::mining_data::{self, MiningData, Ore, OrePlace, Place};
 use versekit_gamedata::farm;
-use versekit_core::paths::Paths;
+use versekit_core::paths::{Paths, name_key};
 use versekit_core::refining;
 use versekit_core::stock_data::lower;
 use versekit_core::stock_fetch::{self, Outcome, Reason};
@@ -301,17 +302,38 @@ impl MiningState {
     }
 
     /// Opens the page on a raw material or a place from another page (`jump_to_ore` of 4.12): an ore that
-    /// matches by its key stands open under its own name; anything else stands in the search.
+    /// matches by its key stands open under its own name, and so does a place; anything else stands in the search.
+    /// The tab of the mining comes up.
     pub fn jump_to(&mut self, name: &str) {
         self.reset();
+        self.tab = 0;
         let wanted = self.mining.material_key(name);
-        match self.mining.ores().iter().find(|o| self.mining.material_key(&o.name) == wanted) {
-            Some(ore) => {
-                self.search = ore.name.clone();
-                self.open = Some(format!("erz:{}", ore.name));
-            }
+        if let Some(ore) = self.mining.ores().iter().find(|o| self.mining.material_key(&o.name) == wanted) {
+            self.search = ore.name.clone();
+            self.open = Some(format!("erz:{}", ore.name));
+            return;
+        }
+        let key = name_key(name);
+        match self.mining.places().iter().find(|place| name_key(&place.name) == key).map(|place| place.name.clone()) {
+            Some(place) => self.show_place(&place),
             None => self.search = name.to_string(),
         }
+    }
+
+    /// The names the links to this page lead to: the words of the raw materials and the keys of the places.
+    pub fn link_words(&self) -> (HashSet<String>, HashSet<String>) {
+        (self.mining.ore_words(), self.mining.places().iter().map(|place| name_key(&place.name)).collect())
+    }
+
+    /// The row that stands open.
+    #[cfg(test)]
+    pub(crate) fn opened(&self) -> Option<&str> {
+        self.open.as_deref()
+    }
+
+    /// How much there is to link to, to know when the words are another set.
+    pub fn link_count(&self) -> (usize, usize) {
+        (self.mining.ores().len(), self.mining.places().len())
     }
 
     /// Shows one raw material as the choice in the raw-material menu does: the search is its name, its row
@@ -807,9 +829,9 @@ fn signature_body(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) {
             sides(
                 ui,
                 |left| {
-                    left.label(
-                        RichText::new(versekit_core::signature_window::display_name(name)).color(color(scheme.accent)),
-                    );
+                    let shown = versekit_core::signature_window::display_name(name);
+                    let text = RichText::new(shown.to_string());
+                    crate::links::name_link_text(left, &[crate::links::Kind::Ore], &shown, text, Some(color(scheme.accent)));
                 },
                 |right| {
                     right.label(sub(scheme, counts));

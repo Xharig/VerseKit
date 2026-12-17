@@ -33,6 +33,7 @@ use versekit_core::mining_data::{self, MiningData};
 use versekit_core::mining_gear::{self, Choice, Gear};
 use versekit_core::rock_crack::Loadout;
 use versekit_core::rock_watch;
+use versekit_core::screen_grab::ScreenUse;
 use versekit_core::overlay::ScanHits;
 use versekit_core::paths::Paths;
 use versekit_core::signature_scan::{self, ByVariant};
@@ -275,10 +276,10 @@ impl Scanner {
     ) {
         let wake = std::sync::Arc::new(wake);
         let signature_wake = wake.clone();
-        self.apply_from(on, layout, hint, lock_open, move || signature_wake(), || Box::new(Screen));
+        self.apply_from(on, layout, hint, lock_open, move || signature_wake(), || Box::new(Screen(ScreenUse::SignatureScan)));
         if self.active && self.watch.is_some() && self.rock.is_none() && versekit_core::win_ocr::supported() {
             self.rock = rock_watch::Watch::start(
-                Box::new(Screen),
+                Box::new(Screen(ScreenUse::SignatureScan)),
                 rock_watch::system_reader(),
                 self.rock_places.clone(),
                 move || wake(),

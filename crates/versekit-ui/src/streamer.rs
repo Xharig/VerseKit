@@ -85,6 +85,7 @@ fn covered_job(job: &Arc<LayoutJob>) -> Option<LayoutJob> {
         covered.text.push_str(&streamer::cover(piece));
         covered.sections.push(LayoutSection {
             leading_space: section.leading_space,
+            wrap_indent: section.wrap_indent,
             byte_range: ByteIndex(start)..ByteIndex(covered.text.len()),
             format: section.format.clone(),
         });
@@ -94,7 +95,7 @@ fn covered_job(job: &Arc<LayoutJob>) -> Option<LayoutJob> {
         let format = job.sections.first().map(|s| s.format.clone()).unwrap_or_default();
         let text = streamer::cover(&job.text);
         covered.sections =
-            vec![LayoutSection { leading_space: 0.0, byte_range: ByteIndex(0)..ByteIndex(text.len()), format }];
+            vec![LayoutSection::new(ByteIndex(0)..ByteIndex(text.len()), format)];
         covered.text = text;
     }
     Some(covered)

@@ -45,7 +45,7 @@ use crate::{GameData, Language, corrections, list, tech_values};
 
 /// The version of what [`read_stand`] reads; a new one when a list is added or read another way, so that the
 /// comparison of two stands knows the readers differ.
-pub const READER: &str = "archiv-7";
+pub const READER: &str = "archiv-8";
 
 /// Whether the builds of the catalog make stands. Not in the checks of this crate, which build catalogs of invented
 /// archives all the time.
@@ -262,6 +262,21 @@ fn lost(failed: &mut i64, what: &str, error: &dyn std::fmt::Display) {
     versekit_core::errors::record(&format!("stand_read.{what}"), error);
 }
 
+/// The reputation of the contracts in the shape of the cache file `auftragsruf.json` as `reputation::save` writes it:
+/// the tiers (`stufen`) only where there are some. A stand of a reading thus has the same areas as a stand of the kept
+/// caches; without the tiers the self-test saw `auftragsruf.stufen` go from every entry to none.
+fn reputation_root(read: crate::contract_reputation::Contracts) -> Value {
+    let mut root: Map = vec![
+        ("auftraege".into(), Value::Object(read.parties)),
+        ("regionen".into(), Value::Object(read.regions)),
+        ("angaben".into(), Value::Object(read.terms)),
+    ];
+    if !read.tiers.is_empty() {
+        root.push(("stufen".into(), Value::Object(read.tiers)));
+    }
+    Value::Object(root)
+}
+
 /// The stand of the build of `game`, read from the archive alone: `None` when the build or the channel is not
 /// known, or when no list could be read.
 pub fn read_stand(game: &GameData, date: &str) -> Option<Stand> {
@@ -306,14 +321,7 @@ pub fn read_stand(game: &GameData, date: &str) -> Option<Stand> {
                                 &catalog.reward_amounts,
                             ) {
                                 Err(error) => lost(&mut failed, "reputation", &error),
-                                Ok(read) => add(
-                                    "auftragsruf",
-                                    &Value::Object(vec![
-                                        ("auftraege".into(), Value::Object(read.parties)),
-                                        ("regionen".into(), Value::Object(read.regions)),
-                                        ("angaben".into(), Value::Object(read.terms)),
-                                    ]),
-                                ),
+                                Ok(read) => add("auftragsruf", &reputation_root(read)),
                             }
                         }
                     }
@@ -362,10 +370,16 @@ fn has_stand(paths: &Paths, channel: &str, build: &str) -> bool {
 
 /// Keeps the stand of the caches next to `cache_file` as the stand of the build the catalog cache names, before a
 /// rebuild writes them anew; not when that build has a stand already. Whether one was kept.
+///
+/// The channel is the one of the archive the caches were built from (`quelle.archiv`), `archive` only where they do
+/// not name one: around a change of the channel the caches can still hold the other channel, and a stand of LIVE
+/// kept as one of PTU became the base the self-test held the next PTU build against.
 pub fn keep_base(host: &Host, archive: &Path, cache_file: &str) -> bool {
-    let Some(channel) = channel_of_archive(archive) else { return false };
     let Some(folder) = Path::new(cache_file).parent() else { return false };
     let Ok(root) = jsonio::read_json(cache_file) else { return false };
+    let source =
+        root.get("quelle").and_then(|source| source.get("archiv")).and_then(Value::as_str).filter(|a| !a.is_empty());
+    let Some(channel) = channel_of_archive(source.map_or(archive, Path::new)) else { return false };
     let Some(build) = root.get("version").and_then(Value::as_str).filter(|b| !b.is_empty()) else { return false };
     let paths = Paths::new(host.clone());
     if has_stand(&paths, &channel, build) {

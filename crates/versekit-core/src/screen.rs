@@ -355,8 +355,17 @@ pub fn primary_area(work: bool) -> Option<Area> {
     current().primary_area(work)
 }
 
-/// Where the pointer is now (screen pixels), if the system tells; only
-/// elsewhere than Windows, whose pointer comes with its visibility.
+/// Where the pointer is now (screen pixels), if the system tells. (The overlay reads the pointer of Windows with its
+/// visibility on its own.)
+#[cfg(windows)]
+pub fn pointer_position() -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: `at` lives for the call.
+    (unsafe { GetCursorPos(&mut at) } != 0).then_some((at.x, at.y))
+}
+
 #[cfg(target_os = "macos")]
 pub fn pointer_position() -> Option<(i32, i32)> {
     if fixed_setup().is_some() {
@@ -375,6 +384,27 @@ pub fn pointer_position() -> Option<(i32, i32)> {
 
 #[cfg(not(any(windows, unix)))]
 pub fn pointer_position() -> Option<(i32, i32)> {
+    None
+}
+
+/// Whether the main mouse button is held now, as the system tells it, wherever the pointer is; `None` where the
+/// system cannot be asked (then the window's own events tell). A window does not hear the button let go outside it
+/// once the pointer left it, so a drag out of the window asks here. Windows: the left button, or the right one where
+/// the buttons are swapped for left hands.
+#[cfg(windows)]
+pub fn primary_button_down() -> Option<bool> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+    // SAFETY: both calls take plain numbers and only return a number.
+    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+    let key = if swapped { VK_RBUTTON } else { VK_LBUTTON };
+    // SAFETY: as above; the highest bit says "held now".
+    let state = unsafe { GetAsyncKeyState(i32::from(key)) };
+    Some(state < 0)
+}
+
+#[cfg(not(windows))]
+pub fn primary_button_down() -> Option<bool> {
     None
 }
 

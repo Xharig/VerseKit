@@ -70,10 +70,22 @@ pub fn folder_key(folder: &str) -> String {
     format!("{:012x}", hash & 0xFFFF_FFFF_FFFF)
 }
 
+/// A folder that is not there (yet): the part that is there as the system resolves it (a link, a short 8.3 name
+/// of Windows), the rest as written. So it has the same key before and after it is made.
+fn resolved_so_far(path: &Path) -> PathBuf {
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.into());
+    for there in full.ancestors().skip(1) {
+        if let Ok(real) = std::fs::canonicalize(there) {
+            return full.strip_prefix(there).map_or_else(|_| full.clone(), |rest| real.join(rest));
+        }
+    }
+    full
+}
+
 /// The folder as the system resolves it, in one spelling.
 fn resolved(folder: &str) -> String {
     let path = std::path::Path::new(folder);
-    let full = std::fs::canonicalize(path).or_else(|_| std::path::absolute(path)).unwrap_or_else(|_| path.into());
+    let full = std::fs::canonicalize(path).unwrap_or_else(|_| resolved_so_far(path));
     let mut text = full.to_string_lossy().into_owned();
     if cfg!(windows) {
         text = text.replace('/', "\\");
@@ -935,6 +947,33 @@ mod tests {
         let before = folder_key(&text(&later));
         std::fs::create_dir_all(&later).unwrap();
         assert_eq!(folder_key(&text(&later)), before);
+        // The same where the way to it has a second name, a link or a short 8.3 name of Windows: made here, so
+        // that every machine checks it, not only one whose temporary folder happens to have such a name.
+        let link = base.join("Verweis");
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&base)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(made.success(), "junction made");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&base, &link).unwrap();
+        assert_eq!(folder_key(&text(&link.join("Kopie-A"))), key, "a link to a folder that is there");
+        let deep = Path::new("Kopie-D").join("Daten");
+        let before = folder_key(&text(&link.join(&deep)));
+        assert_eq!(before, folder_key(&text(&base.join(&deep))), "through the link, not there yet");
+        std::fs::create_dir_all(base.join(&deep)).unwrap();
+        assert_eq!(folder_key(&text(&link.join(&deep))), before, "through the link, there now");
+        // The link first: removing the tree must not go through it.
+        #[cfg(windows)]
+        std::fs::remove_dir(&link).unwrap();
+        #[cfg(unix)]
+        std::fs::remove_file(&link).unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }
 

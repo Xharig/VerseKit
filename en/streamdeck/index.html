@@ -30,7 +30,7 @@
 <link rel="preload" href="../../assets/schrift/xharig-sans-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../../assets/schrift/xharig-sans-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../../assets/basis.css?v=2">
-<link rel="stylesheet" href="../../assets/seite.css?v=14">
+<link rel="stylesheet" href="../../assets/seite.css?v=15">
 </head>
 <body>
 
@@ -43,7 +43,13 @@
       <a class="weg" href="../#merkmale" data-de="Funktionen" data-en="Features">Features</a>
       <a class="weg" href="../rundgang/" data-de="Rundgang" data-en="Tour">Tour</a>
       <a class="kopf-laden" href="../herunterladen/" data-de="Herunterladen" data-en="Download">Download</a>
-      <a class="weg" href="./" aria-current="page" data-de="Stream Deck" data-en="Stream Deck">Stream Deck</a>
+      <details class="geraete aktiv">
+        <summary data-de="Geräte" data-en="Devices">Devices</summary>
+        <div class="menue-liste">
+          <a href="./" aria-current="page">Stream Deck</a>
+          <a href="../touchportal/">Touch Portal</a>
+        </div>
+      </details>
       <a class="weg weg-breit" href="../deine-daten/" data-de="Deine Daten" data-en="Your data">Your data</a>
       <a class="weg" href="../fragen/" data-de="FAQ" data-en="FAQ">FAQ</a>
       <a class="weg" href="../aenderungen/" data-de="Änderungen" data-en="Changelog">Changelog</a>
@@ -56,6 +62,7 @@
           <a href="../herunterladen/#sicher" data-de="Ist das sicher?" data-en="Is it safe?">Is it safe?</a>
           <a href="../deine-daten/" data-de="Deine Daten" data-en="Your data">Your data</a>
           <a href="./" aria-current="page" data-de="Stream Deck" data-en="Stream Deck">Stream Deck</a>
+          <a href="../touchportal/" data-de="Touch Portal" data-en="Touch Portal">Touch Portal</a>
           <a href="../fragen/" data-de="Häufige Fragen" data-en="FAQ">FAQ</a>
           <a href="../aenderungen/" data-de="Änderungen" data-en="Changelog">Changelog</a>
           <a href="https://xharig.com/">xharig.com</a>
@@ -266,21 +273,23 @@
         <a class="knopf voll" href="https://github.com/Xharig/VerseKit/releases/latest/download/VerseKit-StreamDeck-Profile.zip"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg><span data-de="ZIP herunterladen" data-en="Download ZIP">Download ZIP</span></a>
       </div>
     </div>
-    <p class="fassung"><span data-de="Profilstand" data-en="Profile version">Profile version</span> <strong>5.7.0</strong>
-      <a class="raus" href="https://github.com/Xharig/VerseKit/releases/tag/v5.7.0" data-de="Fassung auf GitHub ansehen" data-en="See the version on GitHub">See the version on GitHub</a></p>
+    <p class="fassung"><span data-de="Profilstand" data-en="Profile version">Profile version</span> <strong>5.8.0</strong>
+      <a class="raus" href="https://github.com/Xharig/VerseKit/releases/tag/v5.8.0" data-de="Fassung auf GitHub ansehen" data-en="See the version on GitHub">See the version on GitHub</a></p>
   </div>
 </section>
 
 <section id="ueberblick" class="sd-abschnitt">
   <div class="mitte">
 <h2 data-de="Was du wissen musst" data-en="What you need to know">What you need to know</h2>
-<p data-de="Profile für VerseKit 5.7.0." data-en="Profiles for VerseKit 5.7.0.">Profiles for VerseKit 5.7.0.</p>
+<p data-de="Profile für VerseKit 5.8.0 (Profil-Ausgabe 4)." data-en="Profiles for VerseKit 5.8.0 (profile edition 4).">Profiles for VerseKit 5.8.0 (profile edition 4).</p>
 <ul>
   <li><strong data-de="Spieltasten gehen sofort." data-en="Game keys work right away.">Game keys work right away.</strong><span data-de=" Jede Taste schickt die Tastenkombination, die Star Citizen ab Werk vorsieht. Du musst dafür nichts einstellen." data-en=" Every key sends the combination Star Citizen uses by default. Nothing to set up."> Every key sends the combination Star Citizen uses by default. Nothing to set up.</span></li>
   <li><strong data-de="Einige Kombinationen musst du im Spiel selbst eintragen" data-en="Some combinations you must enter in the game yourself">Some combinations you must enter in the game yourself</strong><span data-de=", weil das Spiel ab Werk keine Taste dafür hat (Liste unten). Ohne Eintrag passiert beim Druck nichts." data-en=", because the game has no default key for them (list below). Without that, pressing the key does nothing.">, because the game has no default key for them (list below). Without that, pressing the key does nothing.</span></li>
   <li><strong data-de="VerseKit-Tasten F13 bis F24" data-en="VerseKit keys F13 to F24">VerseKit keys F13 to F24</strong><span data-de=" (Overlay, Raffinerie lesen, Handle-Suche, Spielbild, Hauptfenster, Bauplan erfassen, Mein Lager scannen, Staffellager scannen, Anti-AFK, Mining Scanner, Overlay leeren, Signatur anlernen) gehen, sobald du die Kürzel in VerseKit einstellst (Tabelle unten). Overlay leeren (F23) und Signatur anlernen (F24) sind ab Werk ohne Belegung: in VerseKit unter Einstellungen › Tasten &amp; Stream Deck eintragen. Signatur anlernen gibt es nur unter Windows (VerseKit muss dafür den Bildschirm lesen)." data-en=" (overlay, read refinery, handle search, game picture, main window, capture blueprint, scan my stock, scan unit stock, anti-AFK, mining scanner, clear overlay, teach signature) work once you set the hotkeys in VerseKit (table below). Clear overlay (F23) and Teach signature (F24) have no hotkey by default: set them in VerseKit under Settings › Keys &amp; Stream Deck. Teach signature only exists on Windows (VerseKit has to read the screen for it)."> (overlay, read refinery, handle search, game picture, main window, capture blueprint, scan my stock, scan unit stock, anti-AFK, mining scanner, clear overlay, teach signature) work once you set the hotkeys in VerseKit (table below). Clear overlay (F23) and Teach signature (F24) have no hotkey by default: set them in VerseKit under Settings › Keys &amp; Stream Deck. Teach signature only exists on Windows (VerseKit has to read the screen for it).</span></li>
-  <li><strong data-de="Seitentasten in der Mitte der Startseite" data-en="Page keys in the middle of the start page">Page keys in the middle of the start page</strong><span data-de=" (Mein Hangar, Mein Lager, Bergbau, Bauplan-Katalog, Contested Zones und weitere) öffnen die Seiten in VerseKit. Sie brauchen das VerseKit-Plugin, das VerseKit selbst installiert (Knopf „Stream Deck einrichten“ auf „Tasten &amp; Stream Deck“). Contested Zones zeigt dazu den Zyklus des Executive Hangars. „aUEC“ bleibt gedimmt und kommt mit 5.8." data-en=" (My hangar, My inventory, Mining, Blueprint catalogue, Contested Zones and others) open the pages in VerseKit. They need the VerseKit plugin, which VerseKit installs itself (“Set up Stream Deck” button on “Keys &amp; Stream Deck”). Contested Zones also shows the Executive Hangar cycle. “aUEC” stays dimmed and arrives with 5.8."> (My hangar, My inventory, Mining, Blueprint catalogue, Contested Zones and others) open the pages in VerseKit. They need the VerseKit plugin, which VerseKit installs itself (“Set up Stream Deck” button on “Keys &amp; Stream Deck”). Contested Zones also shows the Executive Hangar cycle. “aUEC” stays dimmed and arrives with 5.8.</span></li>
+  <li><strong data-de="Seitentasten in der Mitte der Startseite" data-en="Page keys in the middle of the start page">Page keys in the middle of the start page</strong><span data-de=" (Mein Hangar, Mein Lager, Bergbau, Bauplan-Katalog, Contested Zones und weitere) öffnen die Seiten in VerseKit. Sie brauchen das VerseKit-Plugin, das VerseKit selbst installiert (Knopf „Stream Deck einrichten“ auf „Tasten &amp; Stream Deck“). Contested Zones zeigt dazu den Zyklus des Executive Hangars. „aUEC“ zeigt den Kontostand, wenn „Spieltelemetrie lesen“ in VerseKit an ist." data-en=" (My hangar, My inventory, Mining, Blueprint catalogue, Contested Zones and others) open the pages in VerseKit. They need the VerseKit plugin, which VerseKit installs itself (“Set up Stream Deck” button on “Keys &amp; Stream Deck”). Contested Zones also shows the Executive Hangar cycle. “aUEC” shows the account balance when “Spieltelemetrie lesen” (read game telemetry) is on in VerseKit."> (My hangar, My inventory, Mining, Blueprint catalogue, Contested Zones and others) open the pages in VerseKit. They need the VerseKit plugin, which VerseKit installs itself (“Set up Stream Deck” button on “Keys &amp; Stream Deck”). Contested Zones also shows the Executive Hangar cycle. “aUEC” shows the account balance when “Spieltelemetrie lesen” (read game telemetry) is on in VerseKit.</span></li>
   <li><strong data-de="Overlay an/aus, Hauptfenster an/aus, Anti-AFK an/aus und Mining Scanner" data-en="Overlay, Main window on/off, Anti-AFK and Mining Scanner">Overlay, Main window on/off, Anti-AFK and Mining Scanner</strong><span data-de=" (Startseite, Mining Scanner auch auf Bergbau) sind ebenfalls Plugin-Tasten und zeigen den Zustand (AN/AUS, OFFEN/ZU). Ohne Plugin oder wenn VerseKit nicht läuft, zeigen sie ein Stecker-Symbol und tun nichts." data-en=" (start page, Mining Scanner also on Mining) are plugin keys too and show their state (ON/OFF, OPEN/CLOSED). Without the plugin, or when VerseKit is not running, they show a plug icon and do nothing."> (start page, Mining Scanner also on Mining) are plugin keys too and show their state (ON/OFF, OPEN/CLOSED). Without the plugin, or when VerseKit is not running, they show a plug icon and do nothing.</span></li>
+  <li><strong data-de="Profil über VerseKit oder von Hand." data-en="Profile through VerseKit or by hand.">Profile through VerseKit or by hand.</strong><span data-de=" Installiert VerseKit das Plugin (Knopf „Stream Deck einrichten“), bietet das Plugin jedem Stream Deck einmal sein eigenes Profil an: Die Stream-Deck-Software fragt „Profil installieren?“, bei mehreren Geräten nacheinander. In diesem Profil wechselt das Plugin die Seiten selbst. Dadurch nehmen alle Tasten die Farben an, die du in den Einstellungen einer Taste wählst (bunt, eine Farbe für alle oder je Art). Die Profile in diesem ZIP wechseln die Seiten mit den Tasten der Stream-Deck-Software; sie gehen auch ohne Plugin, behalten aber bei den Seitentasten ihre Farben. Hast du dein bisheriges VerseKit-Profil geändert: Deine Änderungen wandern nicht ins neue Profil. Das alte bleibt in der Liste der Profile, bis du es löschst." data-en=" When VerseKit installs the plugin (“Set up Stream Deck” button), the plugin offers each Stream Deck its own profile once: the Stream Deck software asks “Install profile?”, one device after the other if you have several. In that profile the plugin switches the pages itself, so every key takes the colours you choose in the settings of a key (colourful, one colour for all, or per kind). The profiles in this ZIP switch pages with the keys of the Stream Deck software; they also work without the plugin, but their page keys keep their colours. If you changed your previous VerseKit profile: your changes do not move into the new profile. The old one stays in the list of profiles until you delete it."> When VerseKit installs the plugin (“Set up Stream Deck” button), the plugin offers each Stream Deck its own profile once: the Stream Deck software asks “Install profile?”, one device after the other if you have several. In that profile the plugin switches the pages itself, so every key takes the colours you choose in the settings of a key (colourful, one colour for all, or per kind). The profiles in this ZIP switch pages with the keys of the Stream Deck software; they also work without the plugin, but their page keys keep their colours. If you changed your previous VerseKit profile: your changes do not move into the new profile. The old one stays in the list of profiles until you delete it.</span></li>
+  <li><strong data-de="Seite „Telemetrie“" data-en="“Telemetry” page">“Telemetry” page</strong><span data-de=" (über Info) zeigt Werte aus der Spieltelemetrie. Sie braucht „Spieltelemetrie lesen“ in VerseKit (Einstellungen › Spiel &amp; Daten, ab Werk an). Das Deck folgt deinem Sitz: Die Seite wechselt zwischen Schiff und zu Fuß selbst." data-en=" (from Info) shows values from the game telemetry. It needs “Read game telemetry” in VerseKit (Settings › Game &amp; data, on by default). The deck follows your seat: the page switches between ship and on foot by itself."> (from Info) shows values from the game telemetry. It needs “Read game telemetry” in VerseKit (Settings › Game &amp; data, on by default). The deck follows your seat: the page switches between ship and on foot by itself.</span></li>
   <li data-de="Auf der Seite Info öffnen „VerseKit Webseite“ und „GitHub“ die Webseite und das GitHub-Projekt im Browser, „Anleitung öffnen“ die Stream-Deck-Seite der VerseKit-Webseite mit dieser Anleitung und „FAQ“ deren Abschnitt mit den häufigen Fragen." data-en="On the Info page, “VerseKit website” and “GitHub” open the website and the GitHub project in the browser, “Open guide” opens the Stream Deck page of the VerseKit website with this guide and “FAQ” its section with the frequent questions.">On the Info page, “VerseKit website” and “GitHub” open the website and the GitHub project in the browser, “Open guide” opens the Stream Deck page of the VerseKit website with this guide and “FAQ” its section with the frequent questions.</li>
 </ul>
   </div>
@@ -490,7 +499,18 @@
 <h2 data-de="Update-Verlauf" data-en="Version history">Version history</h2>
 <div class="sd-verlauf">
 <details class="version" open>
-  <summary><span class="nummer">5.7.0</span></summary>
+  <summary><span class="nummer" data-de="5.8.0 (Profil-Ausgabe 4)" data-en="5.8.0 (profile edition 4)">5.8.0 (profile edition 4)</span></summary>
+  <div class="inhalt">
+<ul>
+  <li data-de="Farben frei wählbar (bunt, eine Farbe, je Art oder je Taste); die Stream-Deck-Software fragt einmal je Gerät „Profil installieren?“." data-en="Free colours (colourful, one colour, per kind or per key); the Stream Deck software asks “Install profile?” once per device.">Free colours (colourful, one colour, per kind or per key); the Stream Deck software asks “Install profile?” once per device.</li>
+  <li data-de="Größere Schrift, Regler zeigen Werte, neue Seite „Telemetrie“, Tasten färben sich nach Stand, die Seite folgt deinem Sitz." data-en="Larger text, dials show values, new “Telemetry” page, keys change colour with the level, the page follows your seat.">Larger text, dials show values, new “Telemetry” page, keys change colour with the level, the page follows your seat.</li>
+  <li data-de="„aUEC“ zeigt den Kontostand." data-en="“aUEC” shows the account balance.">“aUEC” shows the account balance.</li>
+  <li data-de="Behoben: Tasten kamen bei geschlossenem VerseKit einzeln über Minuten, ein langsamer Seitenwechsel sperrte die Seitentasten, bei zwei Geräten bekam nur eines das neue Profil." data-en="Fixed: keys arrived one by one over minutes with VerseKit closed, a slow page switch locked the page keys, with two devices only one got the new profile.">Fixed: keys arrived one by one over minutes with VerseKit closed, a slow page switch locked the page keys, with two devices only one got the new profile.</li>
+</ul>
+  </div>
+</details>
+<details class="version">
+  <summary><span class="nummer" data-de="5.7.0" data-en="5.7.0">5.7.0</span></summary>
   <div class="inhalt">
 <ul>
   <li data-de="Erste Fassung: Profile für Stream Deck Mini, Neo, MK.2, XL, + XL und Mobile, je auf Deutsch und Englisch." data-en="First version: profiles for Stream Deck Mini, Neo, MK.2, XL, + XL and Mobile, each in English and German.">First version: profiles for Stream Deck Mini, Neo, MK.2, XL, + XL and Mobile, each in English and German.</li>
@@ -522,6 +542,7 @@
         <a href="../herunterladen/#sicher" data-de="Ist das sicher?" data-en="Is it safe?">Is it safe?</a>
         <a href="../deine-daten/" data-de="Deine Daten" data-en="Your data">Your data</a>
         <a href="./" data-de="Stream Deck" data-en="Stream Deck">Stream Deck</a>
+        <a href="../touchportal/" data-de="Touch Portal" data-en="Touch Portal">Touch Portal</a>
         <a href="../fragen/" data-de="Häufige Fragen" data-en="FAQ">FAQ</a>
         <a href="../aenderungen/" data-de="Änderungen" data-en="Changelog">Changelog</a>
         <a href="https://github.com/Xharig/VerseKit">GitHub</a>
@@ -562,7 +583,7 @@
   </div>
 </footer>
 
-<script src="../../assets/seite.js?v=18"></script>
+<script src="../../assets/seite.js?v=19"></script>
 <script src="../../assets/besuch.js?v=1"></script>
 
 </body>

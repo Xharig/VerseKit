@@ -43,10 +43,6 @@ pub(crate) enum OrderAct {
     Remember,
     /// Show the question before the correction.
     Ask,
-    /// Take the question back.
-    Cancel,
-    /// The yes: correct.
-    Confirm,
     /// Take the last correction back.
     Undo,
 }
@@ -59,25 +55,7 @@ pub(crate) struct View<'a> {
     pub(crate) file_state: FileState,
     /// Whether the binding names a stick at all.
     pub(crate) has_sticks: bool,
-    /// The question is on the screen.
-    pub(crate) asking: bool,
     pub(crate) undo: Option<&'a Applied>,
-}
-
-/// The question under the button and its two answers.
-fn question(ui: &mut Ui, scheme: &Scheme, text: &str) -> Option<OrderAct> {
-    ui.add(egui::Label::new(text).wrap());
-    ui.add_space(GAP / 2.0);
-    let mut answer = None;
-    ui.horizontal_wrapped(|ui| {
-        if ui.add(widgets::Button::new(&t("abbrechen"), ButtonKind::Normal, scheme)).clicked() {
-            answer = Some(OrderAct::Cancel);
-        }
-        if ui.add(widgets::Button::new(&t("s_mlg_bestaetigen"), ButtonKind::Strong, scheme)).clicked() {
-            answer = Some(OrderAct::Confirm);
-        }
-    });
-    answer
 }
 
 fn bindings_text(count: usize) -> String {
@@ -158,9 +136,6 @@ pub(crate) fn show(ui: &mut Ui, scheme: &Scheme, view: &View) -> Option<OrderAct
         ui.add_space(GAP / 2.0);
         if plan.conflict {
             small(ui, scheme, &t("s_jr_widerspruch"));
-        } else if view.asking {
-            let lines = i64::try_from(plan.lines()).unwrap_or(i64::MAX);
-            act = question(ui, scheme, &tf("s_jr_frage", &[("0", Arg::from(lines))]));
         } else {
             let label = t("s_jr_berichtigen");
             let button = widgets::Button::new(&label, ButtonKind::Strong, scheme).blocked(view.quiet);

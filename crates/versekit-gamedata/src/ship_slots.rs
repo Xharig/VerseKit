@@ -53,9 +53,11 @@ pub const SHIPS_FORMAT: i64 = versekit_core::ships::ERKUL_FILE_FORMAT;
 /// Which base values of the ships [`SHIPS_FILE`] holds (`werte_stand`, 1: size, SCM speed and cargo; 2: the cargo
 /// counts the mining pods of the Mole, the Prospector and the Golem, and the 135c and the Nomad have none; 3: the
 /// mining pods stand as ore (`erz`) beside the cargo, no longer in it; 4: ships whose cargo hangs on their modules
-/// name what they hold with cargo modules, `fracht_module`; 5: the kind of shield, `schild`). Its format is the one of
-/// erkul's file and stays; a file with another mark is read again once (`values_store`).
-pub const VALUES_MARK: i64 = 5;
+/// name what they hold with cargo modules, `fracht_module`; 5: the kind of shield, `schild`; 6: the claim times and the
+/// expedite fee, `claim_warten`, `claim_pflicht` and `claim_gebuehr`, and the names of the ship in the RSI store,
+/// `shop`). Its format is the one of erkul's file and stays; a file with another mark is read again once
+/// (`values_store`).
+pub const VALUES_MARK: i64 = 6;
 /// The format of [`PARTS_FILE`]: the one of `erkul-teile.json` with the class name and the tags a paint
 /// requires; a file of an older format is read again once (`values_store`).
 pub const PARTS_FORMAT: i64 = versekit_core::erkul_slots::GAME_PARTS_FORMAT;
@@ -172,6 +174,8 @@ pub struct Catalogs {
     items: HashMap<String, Json>,
     loadouts: HashMap<String, Json>,
     makers: HashMap<String, Json>,
+    /// Ship guid (lower case) → the names the RSI store shows for it (`shipStoreSlugs[].storeName`), each once.
+    store_names: HashMap<String, Vec<String>>,
     build: String,
     /// What the DataForge says about paints ([`PaintFacts::read`]); empty where it was not read.
     pub paints: PaintFacts,
@@ -197,6 +201,14 @@ impl Catalogs {
         for maker in list("manufacturers") {
             if let Some(guid) = maker.get("guid").and_then(Json::as_str) {
                 self.makers.insert(guid.to_string(), maker.clone());
+            }
+        }
+        for slug in list("shipStoreSlugs") {
+            let (Some(guid), Some(name)) = (slug["shipGuid"].as_str(), slug["storeName"].as_str()) else { continue };
+            let name = name.trim();
+            let names = self.store_names.entry(guid.to_ascii_lowercase()).or_default();
+            if !name.is_empty() && !names.iter().any(|n| n == name) {
+                names.push(name.to_string());
             }
         }
         if self.build.is_empty() {
@@ -518,6 +530,25 @@ fn fabricator_grids_below(catalogs: &Catalogs, ports: &[Json], in_fabricator: bo
     count
 }
 
+/// The claim of a ship from its insurance parameters (`ships[].insurance`): the wait in minutes
+/// (`baseWaitTimeMinutes`, `claim_warten`), the shortest wait (`mandatoryWaitTimeMinutes`, `claim_pflicht`) and the fee
+/// to expedite in aUEC (`expediteFee`, `claim_gebuehr`). A value the Record does not state is left out, as is one that
+/// is negative or not finite.
+fn claim_values(ship: &Json) -> Map {
+    let insurance = &ship["insurance"];
+    let mut out: Map = Vec::new();
+    for (source, key) in [
+        ("baseWaitTimeMinutes", "claim_warten"),
+        ("mandatoryWaitTimeMinutes", "claim_pflicht"),
+        ("expediteFee", "claim_gebuehr"),
+    ] {
+        if let Some(number) = insurance[source].as_f64().filter(|v| v.is_finite() && *v >= 0.0) {
+            out.push((key.to_string(), Value::Float(number)));
+        }
+    }
+    out
+}
+
 /// The slots of the player ships in the form of `erkul-schiffe.json`, each with its base values (`werte`, see
 /// [`ShipValues::of`]) where the data have them.
 pub fn ships_file(catalogs: &Catalogs) -> Value {
@@ -561,8 +592,18 @@ pub fn ships_file(catalogs: &Catalogs) -> Value {
                 _ => values = Some(Value::Object(vec![shield])),
             }
         }
+        let claim = claim_values(ship);
+        if !claim.is_empty() {
+            match &mut values {
+                Some(Value::Object(fields)) => fields.extend(claim),
+                _ => values = Some(Value::Object(claim)),
+            }
+        }
         if let Some(values) = values {
             entry.push(("werte".to_string(), values));
+        }
+        if let Some(names) = catalogs.store_names.get(&guid.to_ascii_lowercase()) {
+            entry.push(("shop".to_string(), Value::Array(names.iter().map(String::as_str).map(Value::str).collect())));
         }
         ships.push((key, Value::Object(entry)));
     }
@@ -1061,6 +1102,45 @@ mod tests {
         assert_eq!(shield("anvlhornetf7cmk2"), Some(Value::str("quadrant")), "deeper in the tree");
         assert_eq!(values("anvlhornetf7cmk2").and_then(|v| v.get("fracht").cloned()), Some(Value::Float(2.0)));
         assert_eq!(values("testplain"), None, "no controller, no values");
+    }
+
+    /// The claim comes from the insurance of the ship Record and the store names from the store slugs of its guid;
+    /// a value the Record does not state is left out, a retired slug (no ship) names nothing.
+    #[test]
+    fn the_claim_and_the_store_names_of_a_ship_come_from_the_catalog() {
+        let mut catalogs = Catalogs::default();
+        catalogs.add(&serde_json::json!({
+            "source": {"build": {"branch": "b", "changeNumber": "1"}},
+            "manufacturers": [],
+            "ships": [
+                {"guid": "S1", "className": "AEGS_Gladius", "name": {"en": "Gladius"}, "playability": "player",
+                 "insurance": {"baseWaitTimeMinutes": 90.0, "mandatoryWaitTimeMinutes": 30.0, "expediteFee": 18000}},
+                {"guid": "s2", "className": "TEST_Half", "name": {"en": "Half"}, "playability": "player",
+                 "insurance": {"baseWaitTimeMinutes": 12.5, "mandatoryWaitTimeMinutes": null, "expediteFee": -4}},
+                {"guid": "s3", "className": "TEST_None", "name": {"en": "None"}, "playability": "player", "insurance": null}
+            ],
+            "items": [],
+            "loadouts": [],
+            "shipStoreSlugs": [
+                {"slug": "Gladius", "rsiId": 1, "storeName": "Gladius", "className": "AEGS_Gladius", "shipGuid": "s1", "retired": false},
+                {"slug": "Gladius-Valiant", "rsiId": 2, "storeName": " Gladius Valiant ", "shipGuid": "s1", "retired": false},
+                {"slug": "Gladius-2", "rsiId": 3, "storeName": "Gladius", "shipGuid": "s1", "retired": false},
+                {"slug": "Old", "rsiId": 4, "storeName": "Old Ship", "shipGuid": null, "retired": true}
+            ]
+        }));
+        let file = ships_file(&catalogs);
+        let ship = |key: &str| file.get("schiffe").and_then(|ships| ships.get(key)).cloned();
+        let value = |key: &str, field: &str| ship(key).and_then(|s| s.get("werte").and_then(|v| v.get(field).cloned()));
+        assert_eq!(value("aegsgladius", "claim_warten"), Some(Value::Float(90.0)));
+        assert_eq!(value("aegsgladius", "claim_pflicht"), Some(Value::Float(30.0)));
+        assert_eq!(value("aegsgladius", "claim_gebuehr"), Some(Value::Float(18000.0)));
+        assert_eq!(value("testhalf", "claim_warten"), Some(Value::Float(12.5)));
+        assert_eq!(value("testhalf", "claim_pflicht"), None, "the Record states none");
+        assert_eq!(value("testhalf", "claim_gebuehr"), None, "a negative fee is no fee");
+        assert_eq!(ship("testnone").and_then(|s| s.get("werte").cloned()), None);
+        let shop = ship("aegsgladius").and_then(|s| s.get("shop").cloned());
+        assert_eq!(shop, Some(Value::Array(vec![Value::str("Gladius"), Value::str("Gladius Valiant")])));
+        assert_eq!(ship("testnone").and_then(|s| s.get("shop").cloned()), None);
     }
 
     #[test]

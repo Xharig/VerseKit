@@ -37,7 +37,15 @@ struct Setup {
 }
 
 impl Setup {
+    /// A player who agreed to the report (most tests are about what happens then).
     fn new(name: &str, vars: &[(&str, &str)], version: &str) -> Setup {
+        let setup = Setup::undecided(name, vars, version);
+        assert!(answer(setup.paths(), true));
+        setup
+    }
+
+    /// A player who was not asked yet: no setting at all.
+    fn undecided(name: &str, vars: &[(&str, &str)], version: &str) -> Setup {
         let root = std::env::temp_dir().join(format!("versekit-usage-{name}-{}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
@@ -66,6 +74,14 @@ impl Setup {
 
 impl Drop for Setup {
     fn drop(&mut self) {
+        // A read-only settings file would keep the folder from going.
+        let settings = self.root.join("einstellungen.json");
+        if let Ok(meta) = std::fs::metadata(&settings) {
+            let mut permissions = meta.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            let _ = std::fs::set_permissions(&settings, permissions);
+        }
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
@@ -1129,14 +1145,13 @@ fn no_net_a_switched_off_target_and_a_source_build_send_nothing() {
     assert_eq!(dev.paths().setting(LAST_SETTING), None);
 }
 
-/// The switch `nutzung_melden` of 4.12: on without a setting, off sends nothing and counts nothing, and an old
-/// "on" counts as it did.
+/// The switch `nutzung_melden` of 4.12: off sends nothing and counts nothing; on counts once the player agreed.
 #[test]
 fn the_switch_off_sends_no_ping_and_counts_nothing() {
     let receiver = Receiver::start(None);
     let t = transport();
     let s = send_setup("schalter", &receiver, "5.0.0", &[]);
-    assert!(enabled(s.paths()), "on by default");
+    assert!(enabled(s.paths()), "on after the agreement");
     s.usage.window_opened();
     s.usage.page_opened("uebersicht", Some("start"), Some(0.0));
     assert!(s.file_text().is_some(), "counted while on");
@@ -1157,12 +1172,56 @@ fn the_switch_off_sends_no_ping_and_counts_nothing() {
     assert_eq!(receiver.seen().len(), 1);
 }
 
+/// The question of 5.11: nothing goes out and nothing is counted before the answer, whatever the old settings say.
+#[test]
+fn nothing_is_sent_or_counted_before_the_player_agreed() {
+    let receiver = Receiver::start(None);
+    let t = transport();
+    // A new installation: no setting at all.
+    let fresh = Setup::undecided("zustimmung-neu", &[(ENV_TARGET, receiver.address.as_str())], "5.0.0");
+    assert!(!enabled(fresh.paths()) && !fresh.usage.active() && needs_question(fresh.paths()));
+    fresh.usage.window_opened();
+    fresh.usage.page_opened("uebersicht", Some("start"), Some(0.0));
+    fresh.usage.action("galerie_offen");
+    assert!(fresh.file_text().is_none(), "nothing is counted");
+    assert_eq!(send_if_due(&t, &fresh.usage, &plain_facts(), "2026-10-23"), Sent::Off);
+    // An update of a player who had it on (the old switch says "on", nobody was asked): asked, not counted.
+    let old = Setup::undecided("zustimmung-alt-an", &[(ENV_TARGET, receiver.address.as_str())], "5.0.0");
+    assert!(old.paths().set_setting(SETTING, Value::Bool(true)));
+    assert!(!enabled(old.paths()) && needs_question(old.paths()));
+    assert_eq!(send_if_due(&t, &old.usage, &plain_facts(), "2026-10-23"), Sent::Off);
+    // An update of a player who had it off: not asked, stays off.
+    let off = Setup::undecided("zustimmung-alt-aus", &[(ENV_TARGET, receiver.address.as_str())], "5.0.0");
+    assert!(off.paths().set_setting(SETTING, Value::Bool(false)));
+    assert!(!enabled(off.paths()) && !needs_question(off.paths()));
+    assert_eq!(send_if_due(&t, &off.usage, &plain_facts(), "2026-10-23"), Sent::Off);
+    assert!(receiver.seen().is_empty(), "not a single ping before an answer");
+    // The answer "yes" is kept, never asked again, and then the report goes out.
+    assert!(answer(old.paths(), true));
+    assert!(enabled(old.paths()) && !needs_question(old.paths()));
+    assert_eq!(send_if_due(&t, &old.usage, &plain_facts(), "2026-10-23"), Sent::Sent);
+    // The answer "no" is kept, never asked again, and nothing goes out.
+    assert!(answer(fresh.paths(), false));
+    assert!(!enabled(fresh.paths()) && !needs_question(fresh.paths()));
+    assert_eq!(send_if_due(&t, &fresh.usage, &plain_facts(), "2026-10-23"), Sent::Off);
+    assert_eq!(receiver.seen().len(), 1, "only the one who agreed");
+    // Only half an agreement is none: the switch alone (as 5.10 left it) or the mark alone.
+    assert!(off.paths().set_setting(SETTING, Value::Bool(true)));
+    assert!(!enabled(off.paths()));
+    assert!(off.paths().set_setting(SETTING, Value::Bool(false)));
+    assert!(off.paths().set_setting(ASKED_SETTING, Value::Bool(true)));
+    assert!(!enabled(off.paths()));
+}
+
 #[test]
 fn a_settings_file_that_refuses_the_day_sends_no_second_report() {
     let receiver = Receiver::start(None);
     let s = send_setup("refuses", &receiver, "5.0.0", &[]);
-    // The settings file is a folder: it can be neither read nor written.
-    std::fs::create_dir_all(s.root.join("einstellungen.json")).unwrap();
+    // The settings file cannot be written (read-only): the day stays in memory.
+    let file = s.root.join("einstellungen.json");
+    let mut permissions = std::fs::metadata(&file).expect("the agreement wrote the settings").permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&file, permissions).unwrap();
     let t = transport();
     assert_eq!(send_if_due(&t, &s.usage, &plain_facts(), "2026-10-23"), Sent::Sent);
     assert_eq!(send_if_due(&t, &s.usage, &plain_facts(), "2026-10-23"), Sent::Already);
@@ -1207,6 +1266,7 @@ fn copy_usage(name: &str, vars: &[(&str, &str)]) -> (PageUsage, std::path::PathB
     std::fs::create_dir_all(root.join(crate::paths::COPY_DATA_FOLDER)).unwrap();
     let text = root.to_string_lossy().into_owned();
     let paths = Paths::for_copy(Host::new(Flavor::native(), vars, &text), &text).expect("a copy");
+    assert!(answer(&paths, true), "the copy agreed, so that only its target holds it back");
     (PageUsage::new(paths, "5.0.0"), root)
 }
 

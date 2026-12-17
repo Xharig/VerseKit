@@ -70,6 +70,8 @@ mod hint_window;
 mod info_window;
 #[path = "pane_window.rs"]
 mod pane_window;
+#[path = "memo_window.rs"]
+mod memo_window;
 #[path = "x11.rs"]
 mod x11;
 
@@ -132,6 +134,8 @@ mod os {
 
 /// The id of the bell in the bar: it always stands there, green while a newer version is on offer.
 pub const BELL: &str = "bell";
+/// The id of the button that shows and hides the memos over the game.
+pub const STICKY: &str = "haftzettel";
 
 /// The bell: like the other buttons and meaning the history of versions, green and naming the version while one
 /// is on offer; a click opens „Update & Über“ in the main window either way.
@@ -141,6 +145,16 @@ fn bell(version: Option<&str>) -> view::Extra {
         None => (language::t("hinweis_versionen"), view::Tone::Normal),
     };
     view::Extra { action: Action::Extra(BELL), icon: "bell", meaning, id: BELL, tone }
+}
+
+/// The button of the memos over the game: lit while they are shown, its hint says what a click does.
+fn sticky_extra(on: bool) -> view::Extra {
+    let (meaning, tone) = if on {
+        (language::t("s_nz_draussen_ausblenden"), view::Tone::Lit)
+    } else {
+        (language::t("s_nz_draussen_einblenden"), view::Tone::Normal)
+    };
+    view::Extra { action: Action::Extra(STICKY), icon: "sticky-note", meaning, id: STICKY, tone }
 }
 
 /// How long the hiding of a contract can be taken back.
@@ -418,6 +432,9 @@ pub struct OverlayApp {
     /// The hotkey that opens the teaching of the signature scanner, read at every key, and its presses.
     learn_hotkey: Arc<Mutex<Option<Hotkey>>>,
     learn_presses: Receiver<()>,
+    /// The hotkey that shows and hides the memos over the game, read at every key, and its presses.
+    sticky_hotkey: Arc<Mutex<Option<Hotkey>>>,
+    sticky_presses: Receiver<()>,
     /// The hotkey of the blueprint scan at the crafting terminal and the scan it started.
     blueprint: crate::blueprint::BlueprintKey,
     /// The hotkeys of the stock scan into the own stock and into the stock of the unit, and the scans they started.
@@ -518,6 +535,12 @@ pub struct OverlayApp {
     was_waiting: bool,
     /// This frame's view is laid out.
     laid_out: bool,
+    /// The channels of the game and what to ask about them; looked at while the overlay runs.
+    channel: versekit_ui::channel_switch::ChannelSwitch,
+    /// The question the overlay showed last, to open a folded one for a new question.
+    channel_offered: Option<versekit_core::channel_watch::Offer>,
+    /// The answer buttons of that question in window points: they take clicks like the lock.
+    channel_buttons: Vec<egui::Rect>,
     /// The buttons of the bar in the last frame, the extras behind "⋯",
     /// the "⋯" button and where the title ends.
     pub buttons: Vec<(Action, egui::Rect)>,
@@ -546,6 +569,8 @@ pub struct OverlayApp {
     hint_window: hint_window::HintWindow,
     /// The tabs pulled out into windows of their own.
     pane_windows: Vec<pane_window::PaneWindow>,
+    /// The memos over the game: a window of its own for each, never inside the overlay.
+    sticky: memo_window::MemoWindows,
     /// The reader of the game telemetry, while the dashboard is on; it asks this switch before each connection.
     telemetry: Option<versekit_core::telemetry::Reader>,
     telemetry_allowed: Arc<AtomicBool>,
@@ -1063,6 +1088,7 @@ impl OverlayApp {
             *self.scanner_hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.scanner_hotkey;
             *self.clear_hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.clear_hotkey;
             *self.learn_hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.learn_hotkey;
+            *self.sticky_hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.sticky_hotkey;
             *self.blueprint.hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.blueprint_hotkey;
             *self.stock_own.hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.stock_hotkey;
             *self.stock_unit.hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.unit_stock_hotkey;
@@ -1526,6 +1552,15 @@ impl OverlayApp {
         if learn_asked {
             self.learn_by_key();
         }
+        // The hotkey of the memos over the game: the same as a click on their button in the bar. Several presses in one frame
+        // are one.
+        let mut sticky_asked = false;
+        while self.sticky_presses.try_recv().is_ok() {
+            sticky_asked = true;
+        }
+        if sticky_asked {
+            self.toggle_sticky_by_key();
+        }
         // What became of the hotkey grab under X11: taken, no such key, or a new one that works.
         for phrase in hotkey_x11::take_told() {
             self.rows.push(Row::Hint { text: phrase.into(), contract: None }, self.settings.rows);
@@ -1584,6 +1619,13 @@ impl OverlayApp {
     fn learn_by_key(&mut self) {
         self.learn_scanner();
         self.tell(Phrase::new("ov_anlernen_offen"));
+        self.key_pressed(true);
+    }
+
+    /// The hotkey of the memos over the game: the same as a click on their button in the bar (shown or hidden, said in the
+    /// status line), with the click of the sounds when they are on.
+    fn toggle_sticky_by_key(&mut self) {
+        self.toggle_sticky();
         self.key_pressed(true);
     }
 
@@ -2099,6 +2141,7 @@ impl OverlayApp {
             Action::Extra(BELL) => self.open_main(Signal::OpenAbout),
             Action::Extra(scanner::EYE) => self.toggle_scanner(),
             Action::Extra(scanner::LEARN) => self.learn_scanner(),
+            Action::Extra(STICKY) => self.toggle_sticky(),
             // An extra without a task does nothing (the placeholders of the self-check).
             Action::Extra(_) => {}
             Action::Rescan => match &self.asks {
@@ -2121,6 +2164,9 @@ impl OverlayApp {
         // Keys held for the Stream Deck come up, and its key file goes.
         if let Some(deck) = &self.deck {
             deck.stop();
+        }
+        if let Some(paths) = self.paths.as_ref() {
+            self.sticky.flush(paths);
         }
         self.scanner.close();
         self.fps.close();
@@ -2235,6 +2281,7 @@ impl OverlayApp {
             mining_scanner: self.settings.scanner,
             click_through: self.settings.click_through,
             sounds: self.settings.sound,
+            sticky_notes: self.settings.sticky_shown,
             game_runs: self.game_real,
             log_found: shared.log_found,
         };
@@ -2255,6 +2302,7 @@ impl OverlayApp {
                 crate::streamdeck_host::Order::PluginFile(file) => self.deck_plugin_waiting = Some(file),
                 crate::streamdeck_host::Order::ClickThrough => self.toggle_click_through(),
                 crate::streamdeck_host::Order::Sounds => self.toggle_sounds(),
+                crate::streamdeck_host::Order::StickyNotes => self.toggle_sticky(),
             }
         }
         // A window of the Stream Deck program never comes up over the game: the newer plugin waits for its end. Under
@@ -2491,9 +2539,71 @@ impl OverlayApp {
         })
     }
 
+    /// The question about the channel of the game for this frame, while its part is shown; a new question opens a
+    /// folded or waiting overlay for the time of a find.
+    fn channel_prompt(&mut self, ctx: &egui::Context, now: f64) -> Option<view::ChannelPrompt> {
+        use versekit_core::channel_watch::Offer;
+        let paths = self.paths.as_ref()?;
+        self.channel.poll(paths, ctx.input(|i| i.time), ctx);
+        let on = self.settings.sections.contains(Section::Channel);
+        let offer = self.channel.offer().filter(|_| on).cloned();
+        if offer != self.channel_offered {
+            if offer.is_some() {
+                self.vis.found(now, self.popup_seconds());
+            }
+            self.channel_offered = offer.clone();
+        }
+        let offer = offer?;
+        let (text, yes, yes_hint) = match &offer {
+            Offer::Switch(channel) => (
+                language::tf("kw_frage_laeuft", &[("0", Arg::from(channel.as_str()))]),
+                language::t("kw_umschalten"),
+                language::tf("kw_umschalten_h", &[("0", Arg::from(channel.as_str()))]),
+            ),
+            Offer::Back => (language::t("kw_frage_zurueck"), language::t("kw_zurueck"), language::t("kw_zurueck_h")),
+        };
+        Some(view::ChannelPrompt {
+            text,
+            yes,
+            yes_hint,
+            no: language::t("kw_nicht_fragen"),
+            no_hint: language::t("kw_nicht_fragen_h"),
+        })
+    }
+
+    /// The answer to the question: the game folder follows the channel, or the question is not asked again.
+    fn channel_answered(&mut self, yes: bool) {
+        let Some(paths) = self.paths.as_ref() else { return };
+        let Some(offer) = self.channel.offer().cloned() else { return };
+        if yes {
+            self.channel.switch_to(paths, offer.target());
+        } else {
+            self.channel.dismiss(paths);
+        }
+        self.channel_offered = None;
+    }
+
+    /// The answer button of the channel question under the pointer, in screen pixels.
+    fn channel_button_under(&self, pointer: Option<Pointer>, ppp: f32) -> Option<Rect> {
+        let pointer = pointer?;
+        self.channel_buttons.iter().map(|r| self.on_screen(*r, ppp)).find(|r| r.contains(pointer.x, pointer.y))
+    }
+
+    /// A rect of the window in screen pixels.
+    fn on_screen(&self, r: egui::Rect, ppp: f32) -> Rect {
+        Rect::new(
+            self.canvas.x + (r.min.x * ppp).round() as i32,
+            self.canvas.y + (r.min.y * ppp).round() as i32,
+            (r.width() * ppp).round() as i32,
+            (r.height() * ppp).round() as i32,
+        )
+    }
+
     /// Clicks through or not, as the lock, the pointer and the state say.
     fn pass_clicks(&mut self, ctx: &egui::Context, shown: Shown, pointer: Option<Pointer>) {
         let lock = self.lock_on_screen(ctx.pixels_per_point());
+        // The answers of the channel question take clicks as the lock does.
+        let lock = self.channel_button_under(pointer, ctx.pixels_per_point()).or(lock);
         // Opening the lock catches clicks again; only then the hidden pointer decides anew.
         let current = self.passing && !(self.was_locked && !self.settings.click_through);
         self.was_locked = self.settings.click_through;
@@ -2586,6 +2696,14 @@ impl OverlayApp {
         self.tell(Phrase::new(if on { "ov_v_schloss_zu" } else { "ov_schloss_offen" }));
     }
 
+    /// The memos over the game shown or hidden, said in the status line; kept for the next start.
+    fn toggle_sticky(&mut self) {
+        let on = !self.settings.sticky_shown;
+        self.settings.sticky_shown = on;
+        self.store(keys::STICKY_SHOWN, Value::Bool(on));
+        self.tell(Phrase::new("s_nz_draussen_sagen").with("0", Phrase::new(if on { "e_an" } else { "e_aus" })));
+    }
+
     /// The sounds of the overlay on or off, as the setting of the overlay page.
     fn toggle_sounds(&mut self) {
         let on = !self.settings.sound;
@@ -2654,6 +2772,7 @@ impl OverlayApp {
         }
         let mut extras: Vec<_> = self.afk.extra().into_iter().collect();
         extras.extend(self.scanner.extras());
+        extras.push(sticky_extra(self.settings.sticky_shown));
         extras.push(bell(self.update.as_deref()));
         if !self.extras_kept {
             self.extras = extras;
@@ -2767,6 +2886,7 @@ impl OverlayApp {
             self.settings.sections.contains(Section::Contracts) && self.counter.as_deref() != Some("ohne_leiste");
         let cooldowns =
             if contracts_shown && (shown == Shown::Open || windows_shown) { self.cooldown_lines(&ctx) } else { Vec::new() };
+        let channel_prompt = self.channel_prompt(&ctx, now);
         // Counter check: the content is lost after coming back from the strip.
         let lost = self.counter.as_deref() == Some("leer") && self.was_waiting;
         let empty = Rows::default();
@@ -2788,6 +2908,7 @@ impl OverlayApp {
             // Counter check: the bar is not drawn.
             contracts: if contracts_shown { self.contracts.as_slice() } else { &[] },
             contracts_max: self.settings.contracts_max as usize,
+            bounty_line: self.settings.bounty_line,
             hidden: self.hidden_note.as_ref().map(|n| n.title.as_str()).filter(|_| contracts_shown),
             cooldowns: &cooldowns,
             refinery: &refinery,
@@ -2828,6 +2949,7 @@ impl OverlayApp {
             telemetry: telemetry_lines.as_ref(),
             compass: heading,
             compass_inside: panes.compass_inside(),
+            channel: channel_prompt.as_ref(),
         };
         // The window of this frame; it gets its rect after the layout.
         let canvas = self.canvas_needed(&ctx, shown);
@@ -2873,6 +2995,10 @@ impl OverlayApp {
             self.choose_preset(index);
         }
         self.laid_out = true;
+        self.channel_buttons = out.channel_buttons.clone();
+        if let Some(yes) = out.channel_answer {
+            self.channel_answered(yes);
+        }
         if shown == Shown::Open && self.drag.is_none() {
             self.follow_contracts(&ctx, out.need());
         }
@@ -2932,6 +3058,7 @@ impl OverlayApp {
         self.pass_clicks(&ctx, shown, pointer);
         let pointer_now = self.pointer_override.or_else(os::pointer);
         self.step_info_bar(&ctx, pointer_now);
+        self.step_sticky(&ctx, pointer_now);
         // No hint while a drag runs: it would follow the pointer over the screen.
         let hint = self.hint.as_deref().filter(|_| self.drag.is_none() && !self.waits_hidden());
         let ppp = ctx.pixels_per_point();
@@ -3354,6 +3481,15 @@ impl OverlayApp {
         }
     }
 
+    /// The memos over the game: a window of its own for each while they are shown and the overlay is up (the lock of the
+    /// overlay is theirs: closed, clicks pass through), kept where the player moved them.
+    fn step_sticky(&mut self, ctx: &egui::Context, pointer: Option<Pointer>) {
+        let Some(paths) = self.paths.as_ref() else { return };
+        let on = self.settings.sticky_shown && !self.closed && !self.waits_hidden();
+        let movable = !self.settings.click_through;
+        self.sticky.step(ctx, paths, on, movable, self.settings.auto_through, pointer);
+    }
+
     /// The visible part in points of the window as it stands; `None` before it has a size.
     fn visible_points(&self, ppp: f32) -> Option<egui::Rect> {
         let part = self.current.relative_to(self.canvas.x, self.canvas.y);
@@ -3583,6 +3719,8 @@ struct Parts {
     clear_presses: Receiver<()>,
     learn_hotkey: Arc<Mutex<Option<Hotkey>>>,
     learn_presses: Receiver<()>,
+    sticky_hotkey: Arc<Mutex<Option<Hotkey>>>,
+    sticky_presses: Receiver<()>,
     blueprint: crate::blueprint::BlueprintKey,
     stock_own: crate::stock_keys::StockKey,
     stock_unit: crate::stock_keys::StockKey,
@@ -3773,6 +3911,8 @@ impl OverlayApp {
             clear_presses: p.clear_presses,
             learn_hotkey: p.learn_hotkey,
             learn_presses: p.learn_presses,
+            sticky_hotkey: p.sticky_hotkey,
+            sticky_presses: p.sticky_presses,
             blueprint: p.blueprint,
             stock_own: p.stock_own,
             stock_unit: p.stock_unit,
@@ -3830,6 +3970,9 @@ impl OverlayApp {
             probe: None,
             was_waiting: false,
             laid_out: false,
+            channel: versekit_ui::channel_switch::ChannelSwitch::looking_by_hand(cfg!(test)),
+            channel_offered: None,
+            channel_buttons: Vec::new(),
             buttons: Vec::new(),
             in_menu: Vec::new(),
             more: None,
@@ -3843,6 +3986,7 @@ impl OverlayApp {
             shard: Joins::default(),
             ship: None,
             info: info_window::InfoWindow::new(settings.info_bar_places.clone()),
+            sticky: memo_window::MemoWindows::new(),
             hint_window: hint_window::HintWindow::new(),
             pane_windows: Vec::new(),
             telemetry: None,
@@ -4314,6 +4458,28 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
             }
             #[cfg(target_os = "macos")]
             drop(learn_tx);
+            // The hotkey of the memos over the game: they are windows of the overlay, so wherever it runs.
+            let sticky_hotkey = Arc::new(Mutex::new(settings.sticky_hotkey));
+            let (sticky_tx, sticky_rx) = mpsc::channel();
+            #[cfg_attr(target_os = "macos", allow(unused_mut))]
+            let mut sticky_registered: Result<(), String> = Err("kein System, das es kann".into());
+            #[cfg(windows)]
+            if args.probe.is_none() {
+                let ctx = cc.egui_ctx.clone();
+                sticky_registered =
+                    crate::win::start_hotkeys(sticky_hotkey.clone(), sticky_tx, move || ctx.request_repaint())
+                        .then_some(())
+                        .ok_or_else(|| "Windows nimmt die Tastatur nicht an".to_string());
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            if args.probe.is_none() {
+                let ctx = cc.egui_ctx.clone();
+                sticky_registered = hotkey_x11::start(sticky_hotkey.clone(), sticky_tx, move || ctx.request_repaint())
+                    .then_some(())
+                    .ok_or_else(|| "kein X-Server".to_string());
+            }
+            #[cfg(target_os = "macos")]
+            drop(sticky_tx);
             // The hotkey of the blueprint scan reads letters with the recognition of Windows: only there.
             let (blueprint_tx, blueprint_rx) = mpsc::channel();
             let deck_blueprint = blueprint_tx.clone();
@@ -4396,6 +4562,8 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
                     versekit_core::trail::step(&overlay::clear_hotkey_trail(&clear, clear_registered));
                     let learn = overlay::HotkeyChoice::read_learn(paths);
                     versekit_core::trail::step(&overlay::learn_hotkey_trail(&learn, learn_registered));
+                    let sticky = overlay::HotkeyChoice::read_sticky(paths);
+                    versekit_core::trail::step(&overlay::sticky_hotkey_trail(&sticky, sticky_registered));
                     if cfg!(windows) {
                         let blueprint = overlay::HotkeyChoice::read_blueprint(paths);
                         versekit_core::trail::step(&overlay::blueprint_hotkey_trail(&blueprint, blueprint_registered));
@@ -4433,6 +4601,8 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
                 clear_presses: clear_rx,
                 learn_hotkey,
                 learn_presses: learn_rx,
+                sticky_hotkey,
+                sticky_presses: sticky_rx,
                 blueprint,
                 stock_own,
                 stock_unit,
@@ -4644,6 +4814,8 @@ mod tests {
         /// A press of the hotkey of the teaching (its check runs only under Windows, where the window starts).
         #[cfg_attr(not(windows), allow(dead_code))]
         learn_key: Sender<()>,
+        /// A press of the hotkey of the memos over the game.
+        sticky_key: Sender<()>,
         /// A press of the hotkey of the blueprint scan.
         blueprint_key: Sender<()>,
         /// A press of the hotkeys of the stock scan into the own stock and into the stock of the unit.
@@ -5201,6 +5373,7 @@ mod tests {
         let (scanner_key, scanner_rx) = mpsc::channel();
         let (clear_key, clear_rx) = mpsc::channel();
         let (learn_key, learn_rx) = mpsc::channel();
+        let (sticky_key, sticky_rx) = mpsc::channel();
         let (blueprint_key, blueprint_rx) = mpsc::channel();
         let (stock_own_key, stock_own_rx) = mpsc::channel();
         let (stock_unit_key, stock_unit_rx) = mpsc::channel();
@@ -5233,6 +5406,8 @@ mod tests {
             clear_presses: clear_rx,
             learn_hotkey: Arc::new(Mutex::new(None)),
             learn_presses: learn_rx,
+            sticky_hotkey: Arc::new(Mutex::new(None)),
+            sticky_presses: sticky_rx,
             blueprint: crate::blueprint::BlueprintKey::new(None, blueprint_rx),
             stock_own: crate::stock_keys::StockKey::new(None, stock_own_rx),
             stock_unit: crate::stock_keys::StockKey::new(None, stock_unit_rx),
@@ -5266,6 +5441,7 @@ mod tests {
             scanner_key,
             clear_key,
             learn_key,
+            sticky_key,
             blueprint_key,
             stock_own_key,
             stock_unit_key,
@@ -5491,6 +5667,98 @@ mod tests {
         out.viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.commands.clone()).unwrap_or_default()
     }
 
+    /// The overlay asks about a PTU that runs while LIVE is followed: with its part switched on only, nothing is
+    /// switched without the click, and the answer buttons take the mouse also with the lock closed.
+    #[test]
+    fn a_running_ptu_is_asked_about_and_the_click_switches() {
+        use versekit_core::channel_watch::Look;
+        let _screens = screen::fixed(laptop());
+        let root = scratch("kanalfrage");
+        let games = root.to_string_lossy().replace('\\', "/");
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let played = |channel: &str, at: std::time::SystemTime| {
+            let log = format!("{games}/{channel}/Game.log");
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(log).expect("log");
+            file.set_modified(at).expect("time");
+        };
+        for channel in ["LIVE", "PTU"] {
+            std::fs::create_dir_all(format!("{games}/{channel}")).expect("folder");
+            std::fs::write(format!("{games}/{channel}/Data.p4k"), "").expect("game");
+            played(channel, hour_ago);
+        }
+        let data = format!("{games}/data");
+        std::fs::create_dir_all(&data).expect("folder");
+        let vars = [(versekit_core::envvars::ENV_HOME, data.as_str()), ("HOME", games.as_str())];
+        let paths = Paths::new(Host::new(versekit_core::pypath::Flavor::native(), &vars, &games));
+        assert!(paths.set_setting("spiel_ordner", Value::str(format!("{games}/LIVE"))));
+        paths.forget_channel_memos();
+        let ctx = egui::Context::default();
+        versekit_ui::install(&ctx);
+        let mut bench = bench_at(Args { game: true, ..Args::default() }, true, Some(paths), 2.0);
+        let app = &mut bench.app;
+        app.pointer_override = Some(Pointer { hidden: false, x: -30_000, y: -30_000 });
+        let look = |app: &mut OverlayApp, process: bool| {
+            let paths = app.paths.as_ref().expect("data");
+            let look = Look::of(paths, Some(process));
+            app.channel.take(paths, look);
+        };
+        let followed = |app: &OverlayApp| {
+            let paths = app.paths.as_ref().expect("data");
+            paths.forget_channel_memos();
+            paths.test_channel()
+        };
+
+        look(app, false);
+        run_frame(app, &ctx);
+        assert!(app.channel_buttons.is_empty(), "no game: no question");
+
+        played("PTU", std::time::SystemTime::now());
+        look(app, true);
+        look(app, true);
+        let sections = app.settings.sections;
+        app.settings.sections = sections.with(Section::Channel, false);
+        run_frame(app, &ctx);
+        assert!(app.channel_buttons.is_empty(), "the part is switched off");
+        app.settings.sections = sections.with(Section::Channel, true);
+        run_frame(app, &ctx);
+        run_frame(app, &ctx);
+        assert_eq!(app.channel_buttons.len(), 2, "switch and do not ask again");
+        assert_eq!(followed(app), None, "asking switches nothing");
+
+        app.settings.click_through = true;
+        let yes = app.channel_buttons[0];
+        let on = app.on_screen(yes, ctx.pixels_per_point());
+        app.pointer_override = Some(Pointer { hidden: false, x: on.x + on.w / 2, y: on.y + on.h / 2 });
+        run_frame(app, &ctx);
+        assert!(!app.passing, "the button takes the mouse with the lock closed");
+        app.pointer_override = Some(Pointer { hidden: false, x: -30_000, y: -30_000 });
+        run_frame(app, &ctx);
+        assert!(app.passing, "beside the buttons the clicks go to the game");
+        app.settings.click_through = false;
+
+        let at = app.channel_buttons[0].center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], Vec::new()] {
+            let info = egui::ViewportInfo { native_pixels_per_point: Some(2.0), ..Default::default() };
+            let input = egui::RawInput {
+                viewports: std::iter::once((egui::ViewportId::ROOT, info)).collect(),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.frame(ui));
+            out.textures_delta.clear();
+        }
+        assert_eq!(followed(app), Some("PTU"), "the click switches");
+        run_frame(app, &ctx);
+        assert!(app.channel_buttons.is_empty(), "answered");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The info bar stands over the running game at first and goes and comes with its switch; the lock of the
     /// overlay locks it too and opens it again: one switch for both windows.
     #[test]
@@ -5627,6 +5895,7 @@ mod tests {
         let work = Rect::new(0, 0, 2732, 1456);
         let goals: Vec<String> = (1..=4).map(|n| format!("Ziel {n} mit einem etwas längeren Wortlaut")).collect();
         let contract = |n: usize| ContractLine {
+            bounty: None,
             title: format!("Auftrag {n}"),
             text: Message::Plain(format!("Auftrag {n}  →  Baupläne 1/3 · dir fehlt: Helm")),
             goals: goals.clone(),
@@ -6771,6 +7040,55 @@ mod tests {
         );
         assert_eq!(bench.app.status, Message::from(Phrase::new("ov_anlernen_offen")));
         assert_eq!(bench.app.played, [Cue::Press], "one click for two presses");
+    }
+
+    /// The button of the memos over the game stands in the bar (so behind "⋯" where the bar is narrow), its tone and hint
+    /// follow the state; a click and the hotkey do the same: shown or hidden, said in the status line, one click of
+    /// the sounds however many presses came in one frame.
+    #[test]
+    fn the_sticky_notes_button_and_hotkey_show_and_hide_them_and_say_so() {
+        let args = Args { probe: Some("probe.txt".into()), ..Args::default() };
+        let mut bench = bench(args, false, None);
+        let ctx = egui::Context::default();
+        bench.app.settings.sound = true;
+        bench.app.step_anti_afk(&ctx);
+        let off = bench.app.extras.iter().find(|e| e.id == STICKY).expect("the button");
+        assert_eq!(off.icon, "sticky-note");
+        assert_eq!((off.tone, off.meaning.as_str()), (view::Tone::Normal, language::t("s_nz_draussen_einblenden").as_str()));
+        assert!(!bench.app.settings.sticky_shown, "off until the player turns it on");
+        bench.app.act(&ctx, Action::Extra(STICKY));
+        assert!(bench.app.settings.sticky_shown);
+        assert_eq!(bench.app.status, Message::from(Phrase::new("s_nz_draussen_sagen").with("0", Phrase::new("e_an"))));
+        bench.app.step_anti_afk(&ctx);
+        let on = bench.app.extras.iter().find(|e| e.id == STICKY).expect("the button stays");
+        assert_eq!((on.tone, on.meaning.as_str()), (view::Tone::Lit, language::t("s_nz_draussen_ausblenden").as_str()));
+        // The hotkey: two presses in one frame are one, and it hides what is shown.
+        bench.app.played.clear();
+        bench.sticky_key.send(()).unwrap();
+        bench.sticky_key.send(()).unwrap();
+        bench.app.take_news();
+        assert!(!bench.app.settings.sticky_shown, "two presses are one press");
+        assert_eq!(bench.app.status, Message::from(Phrase::new("s_nz_draussen_sagen").with("0", Phrase::new("e_aus"))));
+        assert_eq!(bench.app.played, [Cue::Press]);
+    }
+
+    /// What the player chose is kept for the next start: showing and hiding both reach the file.
+    #[test]
+    fn showing_and_hiding_the_sticky_notes_is_kept_in_the_file_for_the_next_start() {
+        let root = scratch("haft-gemerkt");
+        std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
+        let host = Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
+        let reading = Paths::new(paths.host.clone());
+        let args = Args { counter: Some("im_bildfaden".into()), ..Args::default() };
+        let mut bench = bench(args, false, Some(paths));
+        let ctx = egui::Context::default();
+        assert!(!versekit_core::overlay::sticky_shown(&reading), "nothing written yet");
+        bench.app.act(&ctx, Action::Extra(STICKY));
+        assert!(versekit_core::overlay::sticky_shown(&reading), "shown: written");
+        bench.app.act(&ctx, Action::Extra(STICKY));
+        assert!(!versekit_core::overlay::sticky_shown(&reading), "hidden: written");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The teaching opens the small window: the program of the main window with the one switch exchanged.

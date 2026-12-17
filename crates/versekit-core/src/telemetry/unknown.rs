@@ -132,19 +132,19 @@ mod tests {
 
         // Known: the balance (6.2.4) and a vital value (6.1.1.1).
         let vitals = Writer::new().message(1, Writer::new().float(1, 80.0));
-        let state = Writer::new().int(4, 1000).int(7, 3).text(8, "Lorville");
+        let state = Writer::new().int(4, 1000).int(70, 3).text(80, "Lorville");
         let actor = Writer::new().message(1, vitals).message(2, state);
         // A group of its own at the top, with a number inside.
         let game = Writer::new().message(2, Writer::new().float(1, 59.5));
-        let message = Writer::new().message(6, actor).message(9, game).finish();
+        let message = Writer::new().message(6, actor).message(90, game).finish();
         let found = fields_of(&message);
         let found: Vec<(&str, &str)> = found.iter().map(|(p, v)| (p.as_str(), v.as_str())).collect();
         assert_eq!(
             found,
             [
-                ("6.2.7", "varint 3"),
-                ("6.2.8", "text \"Lorville\""),
-                ("9.2.1", "fixed32 1114505216 (float 59.5)"),
+                ("6.2.70", "varint 3"),
+                ("6.2.80", "text \"Lorville\""),
+                ("90.2.1", "fixed32 1114505216 (float 59.5)"),
             ]
         );
         assert!(fields_of(&Writer::new().message(6, Writer::new()).finish()).is_empty());

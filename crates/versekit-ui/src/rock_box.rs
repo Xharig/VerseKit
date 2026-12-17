@@ -278,7 +278,7 @@ pub fn show_box(ui: &mut Ui, scheme: &Scheme, state: &mut RockBox, ships: &[Hang
             }
         } else if let Some(ship) = ships.first() {
             labelled(ui, scheme, &t("s_stein_schiff"), |row| {
-                row.label(RichText::new(&ship.name).strong());
+                crate::links::name_link_text(row, &[crate::links::Kind::Ship], &ship.name, RichText::new(&ship.name).strong(), None);
             });
         }
         let fitted = state.fitted();
