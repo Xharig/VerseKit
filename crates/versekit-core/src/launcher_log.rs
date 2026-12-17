@@ -794,6 +794,9 @@ mod tests {
         assert_eq!(launched_folders(&paths, None), [("LIVE".to_string(), expected)]);
         // A line of a later time in the moved log counts by its time, not by the file it stands in.
         std::fs::write(logs.join(OLD_LOG_FILE), line("2026-12-01 10:00:00.000", &old)).unwrap();
+        // Same length as before: a later time stamp makes the change visible even within one tick of the clock.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options().write(true).open(logs.join(OLD_LOG_FILE)).unwrap().set_modified(later).unwrap();
         let expected = games.join("alt").join("StarCitizen").join("LIVE").to_string_lossy().into_owned();
         assert_eq!(launched_folders(&paths, None), [("LIVE".to_string(), expected)]);
         let _ = std::fs::remove_dir_all(home);
