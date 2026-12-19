@@ -245,13 +245,11 @@ mod tests {
             "",
             "   ",
             "ftp://orga.example.org",
-            "https://user@orga.example.org",
+            "https://user@orga.example.org", // privacy-ok: reserved example domain
             "orga example.org",
             "a\\b",
             "https://",
-        ]
-        // privacy-ok: reserved example domain
-        {
+        ] {
             assert_eq!(Origin::parse(bad).unwrap_err().code, E_ADDRESS, "{bad:?}");
         }
     }

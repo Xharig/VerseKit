@@ -112,6 +112,8 @@ ERLAUBT = (
     '@example.', '@beispiel.', '@invalid', '@dragonkeep.invalid',
     # Der SSH-Zugang zu GitHub in den Abläufen, keine Person.
     'ssh://git@github.com/',
+    # Die oeffentliche Kontaktadresse von CIG in deren Lizenztext (tools/symbol-vorlagen-cig/LICENSE.md).
+    'legal@cloudimperiumgames.com',
     # Die Kuerzungen aus `paths.redact()` — genau die sollen dastehen.
     '<heim>', '<benutzer>', '<user>', '<home>',
 )
