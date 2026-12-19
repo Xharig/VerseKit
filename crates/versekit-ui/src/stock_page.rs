@@ -481,7 +481,8 @@ impl StockState {
     /// Books goods for selling through the form (tests).
     #[cfg(test)]
     pub(crate) fn book_goods(&mut self, goods: &str, amount: &str, place: &str) {
-        self.trade_form = TradeForm { goods: goods.into(), amount: amount.into(), place: place.into(), ..TradeForm::default() };
+        self.trade_form =
+            TradeForm { goods: goods.into(), amount: amount.into(), place: place.into(), ..TradeForm::default() };
         self.save_trade();
     }
 
@@ -2467,7 +2468,8 @@ fn book_refinery(state: &mut StockState) {
         for y in &read.entries {
             state.split.booked(Store::Raw, &y.material, &place, Some(y.quality), false);
         }
-        let typed: Vec<(String, f64, i64)> = read.entries.iter().map(|y| (y.material.clone(), y.amount, y.quality)).collect();
+        let typed: Vec<(String, f64, i64)> =
+            read.entries.iter().map(|y| (y.material.clone(), y.amount, y.quality)).collect();
         scan::learn_from_booking(state, &typed);
         scan::picked_up(state, &read.entries.iter().map(|y| y.material.clone()).collect::<Vec<_>>());
         // A place that was left empty remembers nothing: the field starts on the last real one.
@@ -2908,7 +2910,13 @@ fn draw_line(
             c.set_max_width(room);
             c.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
             let shown = widgets::bold(c, name.clone(), egui::TextStyle::Body);
-            crate::links::name_link_text(c, &[crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good], known, shown, None);
+            crate::links::name_link_text(
+                c,
+                &[crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good],
+                known,
+                shown,
+                None,
+            );
         });
     }
     // The tag right behind the name, how it is mined after the badges; the latter gives way first.
@@ -3261,10 +3269,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
 
         // Already seen, or nothing entered yet: no card.
-        for (name, raw, settings) in [
-            ("gesehen", SAMPLE_RAW, "{\"lager_umzug_gesehen\": true}"),
-            ("leer", "{\"posten\": []}", "{}"),
-        ] {
+        for (name, raw, settings) in
+            [("gesehen", SAMPLE_RAW, "{\"lager_umzug_gesehen\": true}"), ("leer", "{\"posten\": []}", "{}")]
+        {
             let (paths, home) = moved_world(name, raw, settings);
             let mut state = StockState::with_files(&paths);
             let (texts, _) = moved_frames(&ctx, &mut state, None);
@@ -3547,8 +3554,13 @@ mod tests {
     fn tab_goes_from_the_amount_to_the_quality_and_the_unit_switch_comes_after_it() {
         use egui_kittest::kittest::Queryable;
         let mut state = StockState { form_open: true, form: Form::Raw, ..StockState::default() };
-        state.raw_form =
-            RawForm { material: "Iron".into(), amount: "AMT".into(), quality: "QLT".into(), place: "PLC".into(), ..RawForm::default() };
+        state.raw_form = RawForm {
+            material: "Iron".into(),
+            amount: "AMT".into(),
+            quality: "QLT".into(),
+            place: "PLC".into(),
+            ..RawForm::default()
+        };
         let mut harness = form_harness(state);
         field_with(&harness, "AMT").focus();
         harness.run_steps(2);
@@ -3588,12 +3600,17 @@ mod tests {
                     }
                 }
                 Form::Trade => {
-                    state.trade_form =
-                        TradeForm { goods: "Laranite".into(), amount: "4".into(), place: "Area18".into(), ..TradeForm::default() }
+                    state.trade_form = TradeForm {
+                        goods: "Laranite".into(),
+                        amount: "4".into(),
+                        place: "Area18".into(),
+                        ..TradeForm::default()
+                    }
                 }
                 Form::Item => {
                     let name = state.data.item_names().first().cloned().unwrap_or_default();
-                    state.item_form = ItemForm { name, amount: "2".into(), place: "Area18".into(), ..ItemForm::default() }
+                    state.item_form =
+                        ItemForm { name, amount: "2".into(), place: "Area18".into(), ..ItemForm::default() }
                 }
             }
             let mut harness = form_harness(state);
@@ -4164,7 +4181,11 @@ mod tests {
            "gestohlen": true, "stueck": true, "einkauf": 20190.0}]}"#;
         let (paths, home) = data_folder(
             "abzeichen-breite",
-            &[(versekit_core::catalog_cache::CACHE_FILE, catalog), (stock::RAW_FILE, EMPTY_STORE), (stock::TRADE_FILE, trade)],
+            &[
+                (versekit_core::catalog_cache::CACHE_FILE, catalog),
+                (stock::RAW_FILE, EMPTY_STORE),
+                (stock::TRADE_FILE, trade),
+            ],
         );
         let mut state = StockState::with_files(&paths);
         state.items = true;
@@ -4195,13 +4216,17 @@ mod tests {
                     .collect();
             }
             let place = found.iter().find(|(text, ..)| text == "Checkmate Station").map(|(_, rect, _)| *rect);
-            let place = place.unwrap_or_else(|| panic!("place painted at {width}: {:?}", found));            for (text, rect, clip) in &found {
+            let place = place.unwrap_or_else(|| panic!("place painted at {width}: {:?}", found));
+            for (text, rect, clip) in &found {
                 let same_row = (rect.center().y - place.center().y).abs() < place.height();
                 if !same_row || text == "Checkmate Station" || rect.min.x >= place.min.x {
                     continue;
                 }
                 let seen_right = rect.max.x.min(clip.max.x);
-                assert!(seen_right <= place.min.x + 0.5, "{text:?} reaches into the place at {width}: {rect:?} {place:?}");
+                assert!(
+                    seen_right <= place.min.x + 0.5,
+                    "{text:?} reaches into the place at {width}: {rect:?} {place:?}"
+                );
             }
             let shown = found.iter().any(|(text, ..)| *text == kind);
             let folded = found.iter().any(|(text, ..)| text.starts_with('+'));

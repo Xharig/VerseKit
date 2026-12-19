@@ -25,7 +25,8 @@ use versekit_core::theme;
 use super::*;
 
 fn finder() -> Finder {
-    let gain = |who: &str, high: i64| Gain { who: who.into(), kind: "Standing".into(), low: high, high, unknown: false };
+    let gain =
+        |who: &str, high: i64| Gain { who: who.into(), kind: "Standing".into(), low: high, high, unknown: false };
     Finder {
         contracts: vec![
             Contract {

@@ -63,11 +63,7 @@ fn built(codes: &[Code], bend: impl FnOnce(&mut Vec<u8>)) -> Built {
     let ring = Keyring::seal(TAG, Cost::LOWEST, codes, &key).unwrap().to_json();
     let mut encrypted = seal_file(&key, TAG, SETUP, PLAIN).unwrap();
     bend(&mut encrypted);
-    let sums = format!(
-        "{}  {KEYRING_FILE}\n{}  {SETUP}{SUFFIX}\n",
-        sha256(ring.as_bytes()),
-        sha256(&encrypted)
-    );
+    let sums = format!("{}  {KEYRING_FILE}\n{}  {SETUP}{SUFFIX}\n", sha256(ring.as_bytes()), sha256(&encrypted));
     let release = Release {
         version: TAG.into(),
         prerelease: true,
@@ -108,7 +104,13 @@ fn a_code_is_read_however_it_is_typed_and_never_printed() {
     }
     // O is 0, I and L are 1.
     assert_eq!(Code::parse("OOOO-IIII-LLLL-0000-1111"), Some(code("0000-1111-1111-0000-1111")));
-    for bad in ["", "QX4M-K7QM-2XRA-9FHD", "QX4M-K7QM-2XRA-9FHD-W3TB-A", "QX4M-K7QM-2XRA-9FHD-W3TU", "QX4M-K7QM-2XRA-9FHD-W3Tä"] {
+    for bad in [
+        "",
+        "QX4M-K7QM-2XRA-9FHD",
+        "QX4M-K7QM-2XRA-9FHD-W3TB-A",
+        "QX4M-K7QM-2XRA-9FHD-W3TU",
+        "QX4M-K7QM-2XRA-9FHD-W3Tä",
+    ] {
         assert_eq!(Code::parse(bad), None, "{bad}");
     }
     assert_eq!(plain.id(), "QX4M");
@@ -168,7 +170,10 @@ fn a_changed_or_odd_key_ring_opens_nothing() {
     // An entry moved to another tag: its binding to the release breaks.
     let mut moved: Json = serde_json::from_str(&json).unwrap();
     moved["tag"] = Json::from("beta-v5.7.0-beta.9");
-    assert_eq!(Keyring::parse(moved.to_string().as_bytes()).unwrap().unlock("beta-v5.7.0-beta.9", &codes[0]), Err(Problem::WrongCode));
+    assert_eq!(
+        Keyring::parse(moved.to_string().as_bytes()).unwrap().unlock("beta-v5.7.0-beta.9", &codes[0]),
+        Err(Problem::WrongCode)
+    );
     // A cost out of bounds, a cut-off file, something else: broken, never a hang.
     for (field, number) in [("speicher_kib", 4 * 1024 * 1024), ("durchlaeufe", 1000), ("spuren", 0)] {
         let mut costly: Json = serde_json::from_str(&json).unwrap();
@@ -228,9 +233,10 @@ fn the_right_code_brings_the_plain_installer_and_nothing_else_stays() {
 fn a_wrong_code_is_told_before_the_file_comes_and_leaves_nothing() {
     let codes = testers();
     let built = built(&codes, |_| {});
-    for (wrong, problem) in
-        [(code("QX4M-K7QM-2XRA-9FHD-W3TC"), Problem::WrongCode), (code("NEW1-K7QM-2XRA-9FHD-W3TB"), Problem::NotInRound)]
-    {
+    for (wrong, problem) in [
+        (code("QX4M-K7QM-2XRA-9FHD-W3TC"), Problem::WrongCode),
+        (code("NEW1-K7QM-2XRA-9FHD-W3TB"), Problem::NotInRound),
+    ] {
         let (folder, _, result) = fetch(&built, &wrong, "beta-falsch");
         assert_eq!(result, Err(UpdateError::Beta(problem)));
         assert!(left_in(folder.path()).is_empty(), "nothing stays: {:?}", left_in(folder.path()));
@@ -286,7 +292,10 @@ fn only_encrypted_files_of_this_project_are_taken() {
     let mut release = built(&testers(), |_| {}).release;
     release.assets.push(asset("VerseKit-x86_64.AppImage.vkbeta"));
     assert_eq!(matching_asset(&release, Packaging::Exe).map(|a| a.name.as_str()), Some("VerseKit-Setup.exe.vkbeta"));
-    assert_eq!(matching_asset(&release, Packaging::AppImage).map(|a| a.name.as_str()), Some("VerseKit-x86_64.AppImage.vkbeta"));
+    assert_eq!(
+        matching_asset(&release, Packaging::AppImage).map(|a| a.name.as_str()),
+        Some("VerseKit-x86_64.AppImage.vkbeta")
+    );
     assert_eq!(matching_asset(&release, Packaging::Source), None);
     // ⚠ The old way never takes an encrypted file for an installer.
     assert_eq!(updater::matching_asset(&release, Packaging::Exe), None);
@@ -415,7 +424,9 @@ fn a_click_on_a_beta_remembered_before_its_installer_was_up_asks_again_and_finds
     let mut early = full.release.clone();
     early.assets.retain(|a| !a.name.ends_with(SUFFIX));
     let now = updater::now();
-    let github = |release: &Release| Fake { bodies: full.net.bodies.clone(), ..Fake::default() }.with(updater::API, api_answer(release));
+    let github = |release: &Release| {
+        Fake { bodies: full.net.bodies.clone(), ..Fake::default() }.with(updater::API, api_answer(release))
+    };
     updater::check(&github(&early), &paths, "5.6.1", true, now);
     assert_eq!(status(&paths), Status::Fits(TAG.into()), "the key ring opened: the bar offers the beta");
     // The click soon after: the list is fresh, GitHub has every file now. The download is refused here (nothing
@@ -435,7 +446,10 @@ fn a_click_on_a_beta_remembered_before_its_installer_was_up_asks_again_and_finds
     let done = update_flow::fetch_newest(&env, &paths, fetch, &mut |_| {}, &|v: &str| assert_eq!(v, TAG));
     assert_ne!(done, Done::Stopped(Some(crate::language::t("selbst_holen"))), "never „fetch it yourself“ for a beta");
     assert!(matches!(done, Done::Stopped(Some(_))), "the download was tried and refused here: {done:?}");
-    assert!(cache_read(&paths)[0].assets.iter().any(|a| a.name.ends_with(SUFFIX)), "the remembered beta has its installer now");
+    assert!(
+        cache_read(&paths)[0].assets.iter().any(|a| a.name.ends_with(SUFFIX)),
+        "the remembered beta has its installer now"
+    );
 }
 
 #[test]

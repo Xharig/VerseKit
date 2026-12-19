@@ -539,7 +539,10 @@ fn write_value(memo: &Memo) -> Value {
             .points
             .iter()
             .map(|p| {
-                Value::Object(vec![("text".into(), Value::str(p.text.as_str())), ("erledigt".into(), Value::Bool(p.done))])
+                Value::Object(vec![
+                    ("text".into(), Value::str(p.text.as_str())),
+                    ("erledigt".into(), Value::Bool(p.done)),
+                ])
             })
             .collect();
         entry.push(("punkte".into(), Value::Array(points)));
@@ -696,7 +699,8 @@ mod tests {
 
     #[test]
     fn a_memo_is_named_by_its_first_line_with_something_in_it() {
-        let memo = Memo { text: "\n  \n  Titanium holen  \n\nLorville\nArea18\r\n".into(), edited: 0, ..Default::default() };
+        let memo =
+            Memo { text: "\n  \n  Titanium holen  \n\nLorville\nArea18\r\n".into(), edited: 0, ..Default::default() };
         assert_eq!(memo.title(), "Titanium holen");
         assert_eq!(memo.following(5), ["Lorville", "Area18"]);
         assert_eq!(memo.following(1), ["Lorville"]);
@@ -839,7 +843,10 @@ mod tests {
         )
         .unwrap();
         let read = load(&paths);
-        assert_eq!(read.items.iter().map(|m| (m.id, m.over_game)).collect::<Vec<_>>(), [(4, true), (0, false), (0, false)]);
+        assert_eq!(
+            read.items.iter().map(|m| (m.id, m.over_game)).collect::<Vec<_>>(),
+            [(4, true), (0, false), (0, false)]
+        );
         assert_eq!(read.items[0].place, Some(Rect::new(5, 6, MIN_SIZE.0, MIN_SIZE.1)), "never smaller than the least");
         assert_eq!(read.items[2].place, None, "a place with parts missing is no place");
         let _ = std::fs::remove_dir_all(&dir);
@@ -859,7 +866,8 @@ mod tests {
         let text = std::fs::read_to_string(paths.app_file(FILE)).unwrap();
         assert_eq!((text.matches("farbe").count(), text.matches("deckkraft").count()), (1, 1), "{text}");
         assert_eq!(load(&paths), memos);
-        std::fs::write(paths.app_file(FILE), r#"{"zettel": [{"text": "a", "deckkraft": 3, "farbe": "türkis"}]}"#).unwrap();
+        std::fs::write(paths.app_file(FILE), r#"{"zettel": [{"text": "a", "deckkraft": 3, "farbe": "türkis"}]}"#)
+            .unwrap();
         let read = load(&paths);
         assert_eq!((read.items[0].opacity, read.items[0].color), (40, Color::Yellow));
         assert_eq!([100, 85, 70, 55, 40].map(next_opacity), [85, 70, 55, 40, 100]);
@@ -967,13 +975,15 @@ mod tests {
         .unwrap();
         assert_eq!(take_over_old_stickies(&paths), 2);
         let read = load(&paths);
-        assert_eq!(read.items.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["Einkauf\nTitanium\nGold", "Erz", "schon da"]);
+        assert_eq!(
+            read.items.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+            ["Einkauf\nTitanium\nGold", "Erz", "schon da"]
+        );
         let first = &read.items[0].look;
-        assert_eq!((0..3).map(|l| first.line_kind(l)).collect::<Vec<_>>(), [
-            format::LineKind::Plain,
-            format::LineKind::Bullet,
-            format::LineKind::Bullet
-        ]);
+        assert_eq!(
+            (0..3).map(|l| first.line_kind(l)).collect::<Vec<_>>(),
+            [format::LineKind::Plain, format::LineKind::Bullet, format::LineKind::Bullet]
+        );
         assert!(first.all_have(8..16, format::STRIKE), "the ticked point is struck through");
         assert_eq!(first.style_at(17) & format::STRIKE, 0);
         assert_eq!(read.items[1].look.line_kind(0), format::LineKind::Bullet);

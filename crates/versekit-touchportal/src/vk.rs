@@ -28,7 +28,7 @@ use crate::pack::PLUGIN_ID;
 const PAGE_CONTRACT_LOG: &str = "hf_auftragslog";
 
 /// The actions of the Stream Deck that are a tile of Touch Portal too, in the order of the menu.
-pub const ACTIONS: [Action; 19] = [
+pub const ACTIONS: [Action; 18] = [
     Action::Overlay,
     Action::Main,
     Action::RefineryScan,
@@ -40,7 +40,6 @@ pub const ACTIONS: [Action; 19] = [
     Action::MiningScanner,
     Action::ClickThrough,
     Action::Sounds,
-    Action::AntiAfk,
     Action::BindingsFolder,
     Action::Page,
     Action::Refinery,
@@ -52,7 +51,21 @@ pub const ACTIONS: [Action; 19] = [
 
 /// The actions of the Stream Deck without a tile of their own, and why.
 #[cfg(test)]
-const LEFT_OUT: [(Action, &str); 8] = [
+const LEFT_OUT: [(Action, &str); 13] = [
+    (Action::CrimeStat, "a display: the state „straftat“ of the telemetry"),
+    (Action::Pilot, "a display with tabs on the touch strip of a Stream Deck +; Touch Portal has the values as states"),
+    (
+        Action::ContractCard,
+        "a display with tabs on the touch strip of a Stream Deck +; Touch Portal has the values as states",
+    ),
+    (
+        Action::Navigation,
+        "a display with tabs on the touch strip of a Stream Deck +; Touch Portal has the values as states",
+    ),
+    (
+        Action::Instruments,
+        "a display with tabs on the touch strip of a Stream Deck +; Touch Portal has the values as states",
+    ),
     (Action::StickyNotes, "not asked for yet: the memos over the game are a key of the Stream Deck plugin"),
     (Action::GameAction, "every game action is an action of its own"),
     (Action::Emote, "every emote is an action of its own"),
@@ -103,7 +116,6 @@ pub fn command(action: Action, data: &Value) -> Option<Command> {
         Action::UnitStock => Some(Command::UnitStock),
         Action::Search => Some(Command::Search),
         Action::Picture => Some(Command::Picture),
-        Action::AntiAfk => Some(Command::AntiAfk),
         Action::MiningScanner => Some(Command::MiningScanner),
         Action::ClickThrough => Some(Command::ClickThrough),
         Action::Sounds => Some(Command::Sounds),
@@ -124,7 +136,12 @@ pub fn command(action: Action, data: &Value) -> Option<Command> {
         | Action::Version
         | Action::Telemetry
         | Action::StickyNotes
-        | Action::PageSwitch => None,
+        | Action::PageSwitch
+        | Action::CrimeStat
+        | Action::Pilot
+        | Action::ContractCard
+        | Action::Navigation
+        | Action::Instruments => None,
     }
 }
 
@@ -134,10 +151,9 @@ pub fn from_action_id(id: &str) -> Option<Action> {
 }
 
 /// The states of what the keys of the Stream Deck show: (name, description).
-pub const STATES: [(&str, &str); 14] = [
+pub const STATES: [(&str, &str); 13] = [
     ("vk.overlay", "Overlay (on/off)"),
     ("vk.main", "Main window"),
-    ("vk.anti_afk", "Anti-AFK (on/off)"),
     ("vk.mining_scanner", "Mining scanner (on/off)"),
     ("vk.clickthrough", "Click-through (on/off)"),
     ("vk.sounds", "Sounds (on/off)"),
@@ -160,7 +176,8 @@ pub fn values(state: Option<&State>) -> Vec<Option<String>> {
         let on = state.and_then(|s| s.get(field)).and_then(|v| v["an"].as_bool());
         on_off(on, "sd_z_an", "sd_z_aus")
     };
-    let main = state.and_then(|s| s.get("hauptfenster")).and_then(Value::as_str).and_then(streamdeck::MainWindow::from_id);
+    let main =
+        state.and_then(|s| s.get("hauptfenster")).and_then(Value::as_str).and_then(streamdeck::MainWindow::from_id);
     let main = main.map(|window| {
         word(match window {
             streamdeck::MainWindow::Closed => "sd_z_zu",
@@ -187,7 +204,6 @@ pub fn values(state: Option<&State>) -> Vec<Option<String>> {
     vec![
         on_off(state.and_then(|s| s.flag("overlay")), "sd_z_an", "sd_z_aus"),
         main,
-        switched(Action::AntiAfk.id()),
         switched(Action::MiningScanner.id()),
         switched(Action::ClickThrough.id()),
         switched(Action::Sounds.id()),

@@ -49,7 +49,10 @@ fn maps(heads: &[(i64, &str, &str)], lines: &[(&str, &str)]) -> String {
 fn order(slots: &[(&str, &str, i64)]) -> Remembered {
     Remembered {
         stand: "2026-11-14 01:00".into(),
-        slots: slots.iter().map(|(id, name, number)| Slot { id: (*id).into(), name: (*name).into(), number: *number }).collect(),
+        slots: slots
+            .iter()
+            .map(|(id, name, number)| Slot { id: (*id).into(), name: (*name).into(), number: *number })
+            .collect(),
     }
 }
 
@@ -91,7 +94,8 @@ fn two_sticks_that_changed_places_are_found_and_every_action_goes_back_to_its_st
     assert_eq!(owner(&new, "v_boost").as_deref(), Some(B));
     assert!(new.contains("js2_button5") && new.contains("js2_y") && new.contains("js1_button1"), "{new}");
     // Nothing but the three numbers changed: heads, settings of the sticks and the comment stay.
-    let back = new.replace("js2_button5", "js1_button5").replace("js2_y", "js1_y").replace("js1_button1", "js2_button1");
+    let back =
+        new.replace("js2_button5", "js1_button5").replace("js2_y", "js1_y").replace("js1_button1", "js2_button1");
     assert_eq!(back, text);
 }
 
@@ -174,13 +178,23 @@ fn two_heads_under_one_number_are_no_order_and_a_broken_file_gives_no_plan() {
 fn only_the_prefix_of_a_stick_is_renumbered_and_nothing_that_looks_like_it() {
     let text = maps(
         &[(2, "Stick L", A), (1, "Stick R", B)],
-        &[("a", "js1_button1"), ("b", "kb1_js1_x"), ("c", "gp1_button1"), ("d", "mo1_mouse1"), ("e", "lalt+js2_button3")],
+        &[
+            ("a", "js1_button1"),
+            ("b", "kb1_js1_x"),
+            ("c", "gp1_button1"),
+            ("d", "mo1_mouse1"),
+            ("e", "lalt+js2_button3"),
+        ],
     );
     let plan = plan_from_text(&order(&[(A, "Stick L", 1), (B, "Stick R", 2)]), &text).expect("well formed");
     let (new, count) = rewrite_text(&text, &plan.shifts).expect("rewritten");
     assert_eq!(count, 2, "the keyboard line with a name that contains js1_ is no stick: {new}");
     assert!(new.contains("input=\"js2_button1\"") && new.contains("input=\"lalt+js1_button3\""));
-    assert!(new.contains("input=\"kb1_js1_x\"") && new.contains("input=\"gp1_button1\"") && new.contains("input=\"mo1_mouse1\""));
+    assert!(
+        new.contains("input=\"kb1_js1_x\"")
+            && new.contains("input=\"gp1_button1\"")
+            && new.contains("input=\"mo1_mouse1\"")
+    );
 }
 
 // ------------------------------------------------------------------ over files
@@ -201,7 +215,11 @@ fn world(name: &str, age: u64, body: &[u8]) -> (Paths, String) {
     std::fs::write(format!("{profile}/actionmaps.xml"), body).expect("maps");
     std::fs::write(format!("{game}/Game.log"), "x").expect("log");
     let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
-    std::fs::File::options().write(true).open(format!("{game}/Game.log")).and_then(|f| f.set_modified(at)).expect("age");
+    std::fs::File::options()
+        .write(true)
+        .open(format!("{game}/Game.log"))
+        .and_then(|f| f.set_modified(at))
+        .expect("age");
     let vars = [
         ("VERSEKIT_HOME", home.as_str()),
         ("HOME", home.as_str()),

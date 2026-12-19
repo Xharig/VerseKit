@@ -409,7 +409,9 @@ fn after_a_failed_download_a_click_waits_half_a_minute_and_says_so() {
     std::thread::sleep(Duration::from_millis(400));
     bench.settle();
     assert!(!bench.page.updates.is_busy() && !bench.page.update_quit);
-    let fetched = |net: &versekit_core::net::Fake| net.asked().iter().any(|url| url.ends_with("SHA256SUMS.txt") || url.ends_with(".AppImage"));
+    let fetched = |net: &versekit_core::net::Fake| {
+        net.asked().iter().any(|url| url.ends_with("SHA256SUMS.txt") || url.ends_with(".AppImage"))
+    };
     assert!(!fetched(&net), "nothing fetched: {:?}", net.asked());
     // Half a minute later the click fetches again; the window counts its own time from where the steps left it.
     versekit_core::update_run::clear_download_failures(&paths);

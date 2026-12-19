@@ -164,7 +164,10 @@ fn the_journal_keeps_the_payments_and_the_account_books_them() {
     ]
     .concat();
     let entry = stock_journal::read_log_text(&log, None).expect("a session");
-    let data = vec![("sitzungen".to_string(), crate::jsonio::Value::Object(vec![("1".to_string(), crate::jsonio::Value::Object(entry))]))];
+    let data = vec![(
+        "sitzungen".to_string(),
+        crate::jsonio::Value::Object(vec![("1".to_string(), crate::jsonio::Value::Object(entry))]),
+    )];
     let sessions = stock_journal::sessions(&data);
     assert_eq!(sessions[0].awards.iter().map(|a| a.amount).collect::<Vec<_>>(), [500, 500]);
     let totals = finance::totals(&sessions, &[], Window { from: 0, to: i64::MAX });

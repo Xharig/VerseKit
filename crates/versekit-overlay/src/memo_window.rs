@@ -90,7 +90,11 @@ impl MemoWindow {
     }
 
     fn title(&self) -> String {
-        versekit_core::language::window_title(&format!("{} {}", versekit_core::language::t("s_nz_fenstertitel"), self.id))
+        versekit_core::language::window_title(&format!(
+            "{} {}",
+            versekit_core::language::t("s_nz_fenstertitel"),
+            self.id
+        ))
     }
 
     /// May the window be on the screen yet? On Windows only once the guard is in (or the search gave up).
@@ -157,7 +161,13 @@ impl Default for MemoWindows {
 
 impl MemoWindows {
     pub fn new() -> MemoWindows {
-        MemoWindows { memos: Memos::default(), windows: Vec::new(), dirty: HashSet::new(), dirty_since: None, read_at: None }
+        MemoWindows {
+            memos: Memos::default(),
+            windows: Vec::new(),
+            dirty: HashSet::new(),
+            dirty_since: None,
+            read_at: None,
+        }
     }
 
     /// How many windows stand (read by the checks).
@@ -344,7 +354,14 @@ fn step_window(
     let zoom = own_zoom(ctx);
     versekit_ui::viewport_zoom::set(ctx, window.viewport, zoom);
     let place = place_scale(ctx, window.viewport, zoom, ppp);
-    window.passing = passes(movable, auto_through, window.passing, window.hold.is_some() || window.typing, pointer, (shown.x, shown.y, shown.w, shown.h));
+    window.passing = passes(
+        movable,
+        auto_through,
+        window.passing,
+        window.hold.is_some() || window.typing,
+        pointer,
+        (shown.x, shown.y, shown.w, shown.h),
+    );
     let builder = egui::ViewportBuilder::default()
         .with_title(window.title())
         .with_app_id(versekit_core::paths::WM_CLASS)
@@ -360,7 +377,13 @@ fn step_window(
         .with_visible(window.may_show());
     let field = &mut window.field;
     let (drawn, primary_down) = ctx.show_viewport_immediate(window.viewport, builder, |ui, _| {
-        let mut drawn = view::show(ui, scheme, &view::View { movable, transparent: versekit_ui::renderer::draws_transparent() }, memo, field);
+        let mut drawn = view::show(
+            ui,
+            scheme,
+            &view::View { movable, transparent: versekit_ui::renderer::draws_transparent() },
+            memo,
+            field,
+        );
         // The window lost the focus (a click into the game): egui keeps the cursor in the field, but the keyboard is
         // gone, so the cursor goes and the next click into the memo asks for the keyboard anew.
         let lost = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::WindowFocused(false))));
@@ -428,7 +451,8 @@ fn held_rect(rect: Rect, hold: Hold, p: Pointer) -> Rect {
 fn snapped(rect: Rect, others: &[Rect]) -> Rect {
     let (cx, cy) = (rect.x + rect.w / 2, rect.y + rect.h / 2);
     let screen = versekit_core::screen::monitor_area(cx, cy, false).map(Rect::from_area);
-    let work = versekit_core::screen::monitor_area(cx, cy, true).map(Rect::from_area).unwrap_or_else(|| work_at(cx, cy));
+    let work =
+        versekit_core::screen::monitor_area(cx, cy, true).map(Rect::from_area).unwrap_or_else(|| work_at(cx, cy));
     match screen {
         Some(screen) => versekit_core::overlay::snapped_to(rect, screen, work, others),
         None => rect,
@@ -456,7 +480,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("versekit-notizfenster-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
-        let host = versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let host =
+            versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
         (Paths::for_copy(host, &root.to_string_lossy()).expect("a copy"), root)
     }
 
@@ -516,11 +541,10 @@ mod tests {
         assert_eq!(windows.memos().by_id(mine).expect("mine").text, "Erz: Quantanium", "the change here stays");
         windows.flush(&paths);
         let file = memo::load(&paths);
-        assert_eq!(file.items.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), [
-            "neu von der Seite",
-            "Erz: Quantanium",
-            "Liste der Seite"
-        ]);
+        assert_eq!(
+            file.items.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+            ["neu von der Seite", "Erz: Quantanium", "Liste der Seite"]
+        );
         assert!(windows.dirty.is_empty() && windows.dirty_since.is_none());
         // A memo the page deleted meanwhile is not brought back by writing.
         windows.memos.by_id_mut(mine).expect("mine").edit("noch mehr", None, None, 7);
@@ -569,7 +593,10 @@ mod tests {
             let mut drawn = 0.0;
             let mut output = ctx.run_ui(input, |ui| drawn = ui.ctx().pixels_per_point());
             output.textures_delta.clear();
-            assert!((drawn - screen).abs() < 1e-4, "overlay {overlay}, screen {screen}: drawn at {drawn} pixels per point");
+            assert!(
+                (drawn - screen).abs() < 1e-4,
+                "overlay {overlay}, screen {screen}: drawn at {drawn} pixels per point"
+            );
             // The place goes to the window system in points of the context, as before.
             let place = place_scale(&ctx, viewport, zoom, 9.0);
             assert!((place - overlay * screen).abs() < 1e-4, "overlay {overlay}, screen {screen}: place scale {place}");

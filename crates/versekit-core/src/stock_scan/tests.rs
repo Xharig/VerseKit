@@ -193,10 +193,10 @@ fn a_tag_behind_a_name_is_checked_where_the_set_knows_it() {
 #[test]
 fn every_blueprint_of_the_catalog_is_a_name_of_the_scan() {
     let data = crate::stock_data::StockData::sample();
-    let catalog = crate::catalog_cache::parse(&crate::jsonio::loads(
-        r#"{"bauplaene": {"zzq rifle": {"n": "ZZQ-9 Test Rifle", "a": "WeaponPersonal"}}}"#,
-    )
-    .expect("json"));
+    let catalog = crate::catalog_cache::parse(
+        &crate::jsonio::loads(r#"{"bauplaene": {"zzq rifle": {"n": "ZZQ-9 Test Rifle", "a": "WeaponPersonal"}}}"#)
+            .expect("json"),
+    );
     assert!(stock_names(&data, None).entry("ZZQ-9 Test Rifle").is_none());
     let names = stock_names(&data, Some(&catalog));
     assert!(names.entry("ZZQ-9 Test Rifle").is_some(), "a blueprint the stock does not hold is a name too");
@@ -684,7 +684,9 @@ fn a_name_with_a_number_lists_its_siblings_nearest_first() {
     // A name given (a likely hit) stays a candidate and its siblings follow.
     let mut likely = asked(Certainty::Likely, Some("M8A Cannon"), &["M8A Cannon"]);
     widen_candidates(&mut likely, &set);
-    assert!(likely.candidates.contains(&"M6A Cannon".to_string()) && likely.candidates.contains(&"M8A Cannon".to_string()));
+    assert!(
+        likely.candidates.contains(&"M6A Cannon".to_string()) && likely.candidates.contains(&"M8A Cannon".to_string())
+    );
     // Read sure, nothing read, or no number in the name: nothing changes.
     for (certainty, name, listed) in [
         (Certainty::Sure, Some("M8A Cannon"), vec!["M8A Cannon"]),
@@ -1124,7 +1126,8 @@ fn the_shapes_of_the_digits_check_a_quality_the_recognition_read() {
     // What the best patterns speak for, however little they lead: only to put a reading in question.
     assert_eq!(best_goods(&picture, None, Some(field)), (None, Some(588)));
     // A digit half 6, half 8 leads neither by enough even to check one.
-    let mixed: Vec<f64> = pattern("quality", '6').iter().zip(&pattern("quality", '8')).map(|(a, b)| (a + b) / 2.0).collect();
+    let mixed: Vec<f64> =
+        pattern("quality", '6').iter().zip(&pattern("quality", '8')).map(|(a, b)| (a + b) / 2.0).collect();
     let (picture, field) = quality_box_of(&[pattern("quality", '5'), mixed, pattern("quality", '8')]);
     assert_eq!(checked_quality(&picture, field, &[568, 588]), None, "{:?}", judged("quality", &picture, field));
     // Gold without quality shows a lone nought.

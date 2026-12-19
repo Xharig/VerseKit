@@ -53,7 +53,8 @@ fn write_caches(dir: &Path, build: &str, health: i64, levels: i64) {
         ("spiel-teile.json", r#"{"format": 1, "teile": {"p1": {"size": 2}}}"#.to_string()),
         (
             "auftragsruf.json",
-            r#"{"format": 1, "version": "x", "auftraege": {"c1": {"rep": 5}}, "regionen": {}, "angaben": {}}"#.to_string(),
+            r#"{"format": 1, "version": "x", "auftraege": {"c1": {"rep": 5}}, "regionen": {}, "angaben": {}}"#
+                .to_string(),
         ),
         ("rufstufen.json", format!(r#"{{"format": 2, "version": "x", "stufen": {{{}}}}}"#, steps.join(", "))),
     ];
@@ -92,9 +93,14 @@ fn the_old_stand_is_taken_from_the_caches_before_they_are_overwritten() {
     write_caches(&dir, "4.10.0-live.200", 12, 3);
     let base = stands::load(&paths, "LIVE", "4.9.0-live.100").expect("base");
     assert_eq!(base.reader, stands::READER_CACHES);
-    assert_eq!(base.areas["werte.items"].entries["i1"]["hp"], Leaf::Int(10), "what the caches held, not what they hold now");
+    assert_eq!(
+        base.areas["werte.items"].entries["i1"]["hp"],
+        Leaf::Int(10),
+        "what the caches held, not what they hold now"
+    );
 
-    let comparison = finish(&paths, stand_of_caches(&dir, "LIVE", "4.10.0-live.200")).expect("a comparison with the base");
+    let comparison =
+        finish(&paths, stand_of_caches(&dir, "LIVE", "4.10.0-live.200")).expect("a comparison with the base");
     assert!(comparison.reader_changed, "the base is of the caches, the new one of a reading");
     assert_eq!(comparison.from.build, "4.9.0-live.100");
     assert_eq!(comparison.to.build, "4.10.0-live.200");
@@ -135,7 +141,9 @@ fn the_first_stand_only_lays_the_base() {
 fn stand_with_weapons(dir: &Path, build: &str, entries: usize, depth: i64) -> Stand {
     let mut stand = stand_of_caches(dir, "LIVE", build);
     let weapons = (0..entries)
-        .map(|i| (format!("gun{i}"), stands::Entry::from([("weapon.ammo.penetration.base".to_string(), Leaf::Int(depth))])))
+        .map(|i| {
+            (format!("gun{i}"), stands::Entry::from([("weapon.ammo.penetration.base".to_string(), Leaf::Int(depth))]))
+        })
         .collect();
     stand.areas.insert(tech_values::WEAPONS.to_string(), stands::Area { entries: weapons });
     stand
@@ -276,7 +284,8 @@ fn the_user_build_makes_no_stand_of_a_channel_it_does_not_know() {
 
 #[test]
 fn a_number_stays_what_the_reader_gave_it() {
-    let json = serde_json::json!({"whole": 1, "fraction": 2.5, "even": 10.0, "big": u64::MAX, "list": [true, null, "x"]});
+    let json =
+        serde_json::json!({"whole": 1, "fraction": 2.5, "even": 10.0, "big": u64::MAX, "list": [true, null, "x"]});
     let value = from_serde(&json);
     let read = jsonio::loads(&serde_json::to_string(&json).unwrap()).unwrap();
     assert_eq!(value.get("whole"), Some(&Value::int(1)));

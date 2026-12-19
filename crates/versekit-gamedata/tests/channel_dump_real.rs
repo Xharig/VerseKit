@@ -47,14 +47,22 @@ fn write(out: &Path, name: &str, bytes: &[u8]) {
 #[test]
 #[ignore = "reads the Data.p4k of the installed game"]
 fn everything_read_of_a_channel_is_written_for_a_comparison() {
-    let (Some(folder), Some(out)) = (std::env::var_os("VERSEKIT_CHANNEL_FOLDER"), std::env::var_os("VERSEKIT_DUMP_OUT")) else {
+    let (Some(folder), Some(out)) =
+        (std::env::var_os("VERSEKIT_CHANNEL_FOLDER"), std::env::var_os("VERSEKIT_DUMP_OUT"))
+    else {
         return;
     };
     let out = PathBuf::from(out);
     std::fs::create_dir_all(&out).expect("the output folder");
     game_closed("opening the archive");
     let game = GameData::open(&folder).expect("the archive");
-    println!("{}: {:?} {:?} scmdb {:?}", game.archive_path().display(), game.branch(), game.version(), game.scmdb_build());
+    println!(
+        "{}: {:?} {:?} scmdb {:?}",
+        game.archive_path().display(),
+        game.branch(),
+        game.version(),
+        game.scmdb_build()
+    );
     let started = Instant::now();
 
     game_closed("the texts");
@@ -86,7 +94,8 @@ fn everything_read_of_a_channel_is_written_for_a_comparison() {
 
     game_closed("the catalog");
     let archive = Archive::open(game.archive_path()).expect("the archive for p4kx");
-    let built = p4kx_export::build_catalog(&archive, &CatalogOptions::new(SystemTime::UNIX_EPOCH)).expect("the catalog");
+    let built =
+        p4kx_export::build_catalog(&archive, &CatalogOptions::new(SystemTime::UNIX_EPOCH)).expect("the catalog");
     let (json, summary) = built.into_parts();
     write(&out, "catalog.json", &json);
     write(&out, "catalog-summary.txt", format!("{summary:#?}").as_bytes());

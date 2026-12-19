@@ -95,7 +95,8 @@ fn state_with(entry: &Entry, reading: Option<&Reading>, limits: &Limits) -> Stat
         Some(reading) => json!({entry.key: streamdeck::telemetry_field(entry, reading, Lang::De, limits)}),
         None => Value::Null,
     };
-    let state = json!({"version": streamdeck::PROTOCOL, "rev": 1, "sprache": "de", streamdeck::FIELD_TELEMETRY: telemetry});
+    let state =
+        json!({"version": streamdeck::PROTOCOL, "rev": 1, "sprache": "de", streamdeck::FIELD_TELEMETRY: telemetry});
     State::parse(&state.to_string()).expect("state")
 }
 
@@ -143,7 +144,11 @@ fn key_picture(plugin: &Plugin, entry: &Entry) -> Vec<u8> {
 fn dial_picture(plugin: &Plugin, entry: &Entry) -> Vec<u8> {
     let mut list = vec![entry.key];
     list.extend(streamdeck::SUGGESTED_DIAL.iter().copied().filter(|k| *k != entry.key));
-    let key = key(Action::Telemetry, Controller::Encoder, json!({streamdeck::SETTING_VALUES: list, streamdeck::SETTING_AT: 0}));
+    let key = key(
+        Action::Telemetry,
+        Controller::Encoder,
+        json!({streamdeck::SETTING_VALUES: list, streamdeck::SETTING_AT: 0}),
+    );
     paint::info_png_in(&plugin.telemetry_dial_look(&key), &KeyColours::of(&plugin.scheme, &key.settings))
 }
 
@@ -200,7 +205,8 @@ fn place(sheet: &mut Pixmap, png: &[u8], x: u32, y: u32, width: u32, height: u32
     let full = sheet.width();
     for (px, py, p) in picture.enumerate_pixels() {
         let (sx, sy) = (x + px, y + py);
-        if sx < full && sy < sheet.height()
+        if sx < full
+            && sy < sheet.height()
             && let Some(c) = tiny_skia::PremultipliedColorU8::from_rgba(p[0], p[1], p[2], 255)
         {
             sheet.pixels_mut()[(sy * full + sx) as usize] = c;
@@ -225,7 +231,14 @@ fn sheet(title: &str, parts: &[Part], width: u32, height: u32) -> Pixmap {
     paint::line_at(&mut sheet, title, 20.0, 8.0 + paint::line_width(title, 20.0) / 2.0, 18.0, light);
     let mut top = head;
     for part in parts {
-        paint::line_at(&mut sheet, &part.heading, HEADING, 8.0 + paint::line_width(&part.heading, HEADING) / 2.0, top as f32 + 17.0, green);
+        paint::line_at(
+            &mut sheet,
+            &part.heading,
+            HEADING,
+            8.0 + paint::line_width(&part.heading, HEADING) / 2.0,
+            top as f32 + 17.0,
+            green,
+        );
         top += head;
         for (n, cell) in part.cells.iter().enumerate() {
             let (column, row) = (n as u32 % columns, n as u32 / columns);
@@ -254,7 +267,11 @@ fn parts_of(scheme: &Scheme, limits: &Limits, draw: impl Fn(&Plugin, &Entry) -> 
             for entry in CATALOG.iter().filter(|e| e.group == *group) {
                 for example in examples(entry, limits) {
                     plugin.state = Some(state_with(entry, example.reading.as_ref(), limits));
-                    cells.push(Cell { picture: draw(&plugin, entry), name: entry.name_in(Lang::De), caption: example.caption });
+                    cells.push(Cell {
+                        picture: draw(&plugin, entry),
+                        name: entry.name_in(Lang::De),
+                        caption: example.caption,
+                    });
                 }
             }
             Part { heading: language::t_in(Lang::De, group.text_key()), cells }
@@ -299,7 +316,9 @@ fn telemetry_sheets() {
         let keys = parts_of(&scheme, &limits, key_picture);
         for side in [72u32, 96, 120] {
             let title = format!("Telemetrie · Taste „Telemetriewert“ · {side} px · {words}");
-            sheet(&title, &keys, side, side).save_png(folder.join(format!("tasten-{side}px-{file}.png"))).expect("write");
+            sheet(&title, &keys, side, side)
+                .save_png(folder.join(format!("tasten-{side}px-{file}.png")))
+                .expect("write");
         }
         let mut dials = parts_of(&scheme, &limits, dial_picture);
         dials.push(game_dial_part(&scheme, &limits));
@@ -318,7 +337,8 @@ fn the_sheets_hold_every_value_with_and_without_telemetry() {
         assert!(all.len() >= 2, "{}", entry.key);
         assert_eq!(all.iter().filter(|e| e.reading.is_none()).count(), 1, "{}", entry.key);
     }
-    let health: Vec<String> = examples(catalog::entry("gesundheit").expect("entry"), &limits).into_iter().map(|e| e.caption).collect();
+    let health: Vec<String> =
+        examples(catalog::entry("gesundheit").expect("entry"), &limits).into_iter().map(|e| e.caption).collect();
     for level in ["gelb", "orange", "rot"] {
         assert!(health.iter().any(|c| c.ends_with(level)), "{level}: {health:?}");
     }

@@ -38,10 +38,8 @@ const SETTLE_FRAMES: usize = 6;
 const WINDOW: egui::Vec2 = vec2(1280.0, 820.0);
 
 /// Text that has a size of its own on purpose, each with its page and its reason.
-const OWN_SIZES: [(&str, &str); 1] = [(
-    "hf_overlay",
-    "the copy of the pill of the scanner in the game: its text is as high as the pill it copies",
-)];
+const OWN_SIZES: [(&str, &str); 1] =
+    [("hf_overlay", "the copy of the pill of the scanner in the game: its text is as high as the pill it copies")];
 
 /// One size of text on one page: how many lines have it and one example.
 #[derive(Default)]

@@ -299,7 +299,6 @@ impl SamplePage {
     fn shops_place(&mut self, place: &str) {
         self.shops.want_place(place);
     }
-
 }
 
 #[test]

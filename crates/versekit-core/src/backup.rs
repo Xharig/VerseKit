@@ -79,8 +79,8 @@ pub const RELOADABLE: [&str; 24] = [
     // What the self-test of the last build of this computer found.
     "Intern/selbsttest.json",
     "Intern/selbsttest-dateien.json",
-    // v5: what the overlay tells the main window about anti-AFK. A state of the running program, never a
-    // setting: a backup that took it along would bring a "on" back to a program that has it off.
+    // The state file of a removed feature ([`crate::retired::FILE`]), which may still lie in an old data folder: a
+    // state of a program that ran, never a setting.
     "Intern/anti-afk.json",
     // The mark of the backup at work ([`RUNNING_FILE`]): a state of the running program as well.
     "Intern/sicherung-laeuft.json",
@@ -248,7 +248,9 @@ pub fn include(rel: &str) -> bool {
     if RELOADABLE_FOLDERS.iter().any(|name| name.to_lowercase() == first) {
         return false;
     }
-    if first == crate::patch_changes::FOLDER.to_lowercase() && path.rsplit('/').next().is_some_and(|n| n.starts_with("eigen-")) {
+    if first == crate::patch_changes::FOLDER.to_lowercase()
+        && path.rsplit('/').next().is_some_and(|n| n.starts_with("eigen-"))
+    {
         return false;
     }
     // The backup itself not into the backup, if somebody puts it in the data folder; nor the files that are
@@ -575,7 +577,7 @@ pub const BEFORE_UPDATE_FOLDER: &str = "vor-update";
 /// How many backups before an update are kept.
 pub const BEFORE_UPDATE_KEEP: usize = 2;
 
-/// A backup of one's own data right before an update, without the controls, into `Intern/vor-update/`; the
+/// A backup of one's own data right before an update, with the controls of every channel, into `Intern/vor-update/`; the
 /// last [`BEFORE_UPDATE_KEEP`] stay. ⚠ It carries the mark of 4.12 (`legacy::BACKUP_MARKER`): 4.12 reads only
 /// that one, and the way back to it stays open in 5.0. It does not count as the player's last backup. Returns
 /// the file written.
@@ -630,8 +632,10 @@ pub fn write_before_test_start(paths: &Paths, version: &str) -> Result<String, W
     write_rotating(paths, BEFORE_TEST_START_FOLDER, "vor-testfassung", version, BEFORE_UPDATE_KEEP, None)
 }
 
-/// A backup without the controls into `Intern/<folder>/<prefix>-<time>-<version>.zip`, with the mark of 4.12; only
-/// the last `keep` of that kind stay.
+/// A backup into `Intern/<folder>/<prefix>-<time>-<version>.zip`, with the mark of 4.12; only the last `keep` of
+/// that kind stay. ⚠ The controls of every channel (`backup_game::bindings_all`: active binding, game settings and
+/// saved profiles) come along as in every other automatic backup; a state before an update or a start is exactly
+/// the one a player wants back when the controls are gone.
 ///
 /// ⚠ The files such a backup leaves out ([`Written::left_out`]: too large to be put back, or held) are NOT passed on:
 /// these backups run by themselves before an update or a start, there is no page that could show them. They stand
@@ -650,7 +654,8 @@ fn write_rotating(
     let version = if version.is_empty() { "unbekannt" } else { version };
     let name = format!("{prefix}-{year:04}-{month:02}-{day:02}-{hour:02}{minute:02}{second:02}-{version}.zip");
     let target = Path::new(&folder).join(name).to_string_lossy().into_owned();
-    write_marked_within(paths, &target, version, &[], legacy::BACKUP_MARKER, READER_LIMITS, progress)
+    let bindings = crate::backup_game::bindings_all(paths);
+    write_marked_within(paths, &target, version, &bindings, legacy::BACKUP_MARKER, READER_LIMITS, progress)
         .map_err(WriteError::from)?;
     let mut written: Vec<_> = fs::read_dir(&folder)
         .map(|entries| {
@@ -1459,9 +1464,8 @@ fn restore_within(
         }
     };
     let planned: Vec<(String, Vec<u8>)> = planned.into_iter().map(|(_, target, content)| (target, content)).collect();
-    let put_back_collection = planned
-        .iter()
-        .any(|(target, _)| flavor.basename(target).to_lowercase() == crate::collection::FILE_NAME);
+    let put_back_collection =
+        planned.iter().any(|(target, _)| flavor.basename(target).to_lowercase() == crate::collection::FILE_NAME);
     let outcome = (|| -> Result<(), String> {
         for (target, content) in &planned {
             if let Some(progress) = progress {
@@ -1642,7 +1646,10 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let text = dir.to_string_lossy().into_owned();
-        let host = Host::new(Flavor::native(), &[("HOME", &text), ("USERPROFILE", &text), ("APPDATA", &text)], &text);
+        // ⚠ No drives: a backup takes the controls of the game along, and this host must never find the game of the
+        // computer the test runs on.
+        let host = Host::new(Flavor::native(), &[("HOME", &text), ("USERPROFILE", &text), ("APPDATA", &text)], &text)
+            .with_drives(&[]);
         let paths = Paths::new(host);
         let root = paths.app_folder();
         assert!(root.starts_with(&text), "the data folder lies in the throwaway home: {root}");
@@ -1718,8 +1725,11 @@ mod tests {
         put(&paths, "Urlaub/anderes.json", "bleibt");
         let info = format!("{MARKER}\r\n\r\nErstellt am 01.01.2026 09:00 mit Verse-Kit 5.\r\n");
         let source = dir.join("alt.zip");
-        fs::write(&source, zip::tests::build(&[("Urlaub/liste.json", b"damals", true), (INFO_FILE, info.as_bytes(), true)]))
-            .unwrap();
+        fs::write(
+            &source,
+            zip::tests::build(&[("Urlaub/liste.json", b"damals", true), (INFO_FILE, info.as_bytes(), true)]),
+        )
+        .unwrap();
         let aside = dir.join("vorher.zip").to_string_lossy().into_owned();
         let restored = restore_with_copy(&paths, &source.to_string_lossy(), &[], &aside, None).unwrap();
         assert_eq!(fs::read_to_string(Path::new(&paths.app_folder()).join("Urlaub/liste.json")).unwrap(), "damals");
@@ -1744,8 +1754,12 @@ mod tests {
 
     #[test]
     fn what_comes_along_is_everything_except_what_can_be_loaded_again() {
-        for yes in ["Bauplaene/bauplaene.json", "Einstellungen/einstellungen.json", "Intern/neu/Datei.json", "Intern/eigen.json"]
-        {
+        for yes in [
+            "Bauplaene/bauplaene.json",
+            "Einstellungen/einstellungen.json",
+            "Intern/neu/Datei.json",
+            "Intern/eigen.json",
+        ] {
             assert!(include(yes), "{yes}");
         }
         for no in [
@@ -1754,7 +1768,7 @@ mod tests {
             "intern/Versionen.json",
             "Intern\\preise.json",
             "Intern/logstand.json",
-            // The state of anti-AFK that the overlay writes for the main window: of a run, never a setting.
+            // The state file of a removed feature: of a run, never a setting.
             "Intern/anti-afk.json",
             &format!("export/{}.json", crate::legacy::EXPORT_FULL),
             "Diagnose/fehler.txt",
@@ -1841,7 +1855,11 @@ mod tests {
     #[test]
     fn the_beta_code_does_not_go_into_a_backup() {
         let (paths, dir) = paths_in("betacode");
-        put(&paths, "Einstellungen/einstellungen.json", "{\"farbe\": \"rot\", \"beta_code\": \"QX4M-K7QM-2XRA-9FHD-W3TB\"}");
+        put(
+            &paths,
+            "Einstellungen/einstellungen.json",
+            "{\"farbe\": \"rot\", \"beta_code\": \"QX4M-K7QM-2XRA-9FHD-W3TB\"}",
+        );
         let target = dir.join("beta.zip").to_string_lossy().into_owned();
         write(&paths, &target, "5.6.1", &[]).unwrap();
         let data = fs::read(&target).unwrap();
@@ -1872,9 +1890,16 @@ mod tests {
         let data = fs::read(&target).unwrap();
         let entries = zip::entries(&data).unwrap();
         let mut seen = 0;
-        for entry in entries.iter().filter(|e| e.name.ends_with("einstellungen.json") || e.name.ends_with("einstellungen.bak.json")) {
+        for entry in entries
+            .iter()
+            .filter(|e| e.name.ends_with("einstellungen.json") || e.name.ends_with("einstellungen.bak.json"))
+        {
             let text = String::from_utf8(zip::read(&data, entry).unwrap()).unwrap();
-            assert!(!text.contains(hangar_inbox::SETTING_TOKEN) && !text.contains("k7Qm2Xra"), "{}: {text}", entry.name);
+            assert!(
+                !text.contains(hangar_inbox::SETTING_TOKEN) && !text.contains("k7Qm2Xra"),
+                "{}: {text}",
+                entry.name
+            );
             assert!(text.contains("\"farbe\"") && text.contains(hangar_inbox::SETTING_ON), "{}: {text}", entry.name);
             assert!(text.contains("47115"), "{}: the port goes along: {text}", entry.name);
             seen += 1;
@@ -1940,8 +1965,11 @@ mod tests {
         assert_eq!((found.count, found.when.as_str()), (1, "01.02.2026 10:11"));
         let english = format!("{MARKER}\r\n\r\nCreated on 03.04.2026 12:13 with Verse-Kit 5.0.\r\n");
         let source = dir.join("neu.zip");
-        fs::write(&source, zip::tests::build(&[("Bauplaene/x.json", b"3", true), (INFO_FILE, english.as_bytes(), true)]))
-            .unwrap();
+        fs::write(
+            &source,
+            zip::tests::build(&[("Bauplaene/x.json", b"3", true), (INFO_FILE, english.as_bytes(), true)]),
+        )
+        .unwrap();
         assert_eq!(check(&source.to_string_lossy()).unwrap().when, "03.04.2026 12:13");
         let _ = fs::remove_dir_all(dir);
     }
@@ -1974,20 +2002,22 @@ mod tests {
     fn a_backup_of_5_0_to_5_3_6_with_the_hyphen_is_found_and_restored_and_stays_as_it_is() {
         let (paths, dir) = paths_in("alter-name");
         put(&paths, "Bauplaene/bauplaene.json", "jetzt");
-        let info = format!(
-            "{}\r\n\r\nErstellt am 05.05.2026 10:00 mit Verse-Kit 5.2.0.\r\n",
-            legacy::BACKUP_MARKER_HYPHEN
-        );
+        let info =
+            format!("{}\r\n\r\nErstellt am 05.05.2026 10:00 mit Verse-Kit 5.2.0.\r\n", legacy::BACKUP_MARKER_HYPHEN);
         assert_ne!(legacy::BACKUP_MARKER_HYPHEN, MARKER);
         let source = dir.join(format!("{}-2026-05-05.zip", legacy::BACKUP_FILE_START));
-        let bytes = zip::tests::build(&[("Bauplaene/bauplaene.json", b"damals", true), (INFO_FILE, info.as_bytes(), true)]);
+        let bytes =
+            zip::tests::build(&[("Bauplaene/bauplaene.json", b"damals", true), (INFO_FILE, info.as_bytes(), true)]);
         fs::write(&source, &bytes).unwrap();
         let path = source.to_string_lossy().into_owned();
         let found = check(&path).expect("the mark with the hyphen is a backup of this program");
         assert_eq!((found.count, found.when.as_str()), (1, "05.05.2026 10:00"));
         let restored = restore(&paths, &path, &[]).unwrap();
         assert_eq!(restored.count, 1);
-        assert_eq!(fs::read_to_string(Path::new(&paths.app_folder()).join("Bauplaene/bauplaene.json")).unwrap(), "damals");
+        assert_eq!(
+            fs::read_to_string(Path::new(&paths.app_folder()).join("Bauplaene/bauplaene.json")).unwrap(),
+            "damals"
+        );
         // The old file is neither renamed nor changed; the copy of before carries the new name.
         assert_eq!(fs::read(&source).unwrap(), bytes);
         let aside = restored.fallback.expect("the state of before is put aside");
@@ -2152,7 +2182,8 @@ mod tests {
             assert_eq!(restore_rel(name, w), None, "{name:?}");
         }
         // Names that only look like those stay fine.
-        for name in ["Bauplaene/console.json", "Bauplaene/com10.json", "Bauplaene/x~y.json", "Bauplaene/computer.json"] {
+        for name in ["Bauplaene/console.json", "Bauplaene/com10.json", "Bauplaene/x~y.json", "Bauplaene/computer.json"]
+        {
             assert_eq!(restore_rel(name, w).as_deref(), Some(name), "{name:?}");
         }
         // More that Windows starts.
@@ -2238,8 +2269,11 @@ mod tests {
         put(&paths, "Bauplaene/a.json", "alt");
         let info = format!("{MARKER}\r\n\r\nErstellt am 01.01.2026 09:00 mit Verse-Kit 5.\r\n");
         let source = dir.join("neu.zip");
-        fs::write(&source, zip::tests::build(&[("Bauplaene/a.json", b"neu", true), (INFO_FILE, info.as_bytes(), true)]))
-            .unwrap();
+        fs::write(
+            &source,
+            zip::tests::build(&[("Bauplaene/a.json", b"neu", true), (INFO_FILE, info.as_bytes(), true)]),
+        )
+        .unwrap();
         // The copy cannot be written: its folder is not there.
         let nowhere = dir.join("gibt-es-nicht").join("vorher.zip").to_string_lossy().into_owned();
         let result = restore_with_copy(&paths, &source.to_string_lossy(), &[], &nowhere, None);
@@ -2328,8 +2362,11 @@ mod tests {
         put(&paths, "Bauplaene/a.json", "alt");
         let info = format!("{MARKER}\r\n\r\nErstellt am 01.01.2026 09:00 mit Verse-Kit 5.\r\n");
         let source = dir.join("neu.zip");
-        fs::write(&source, zip::tests::build(&[("Bauplaene/a.json", b"neu", true), (INFO_FILE, info.as_bytes(), true)]))
-            .unwrap();
+        fs::write(
+            &source,
+            zip::tests::build(&[("Bauplaene/a.json", b"neu", true), (INFO_FILE, info.as_bytes(), true)]),
+        )
+        .unwrap();
         let here = dir.join("vorher.zip").to_string_lossy().into_owned();
         let tiny = Limits { entry: READER_LIMITS.entry, total: 10 };
         let result = restore_within(&paths, &source.to_string_lossy(), &[], &here, tiny, None);
@@ -2372,8 +2409,11 @@ mod tests {
         fs::write(&mark, "{\"bauplaene\": 400}").unwrap();
         let info = format!("{MARKER}\r\n\r\nErstellt am 01.01.2026 09:00 mit Verse-Kit 5.\r\n");
         let source = dir.join("ohne.zip");
-        fs::write(&source, zip::tests::build(&[("Intern/notizen.json", b"{}", true), (INFO_FILE, info.as_bytes(), true)]))
-            .unwrap();
+        fs::write(
+            &source,
+            zip::tests::build(&[("Intern/notizen.json", b"{}", true), (INFO_FILE, info.as_bytes(), true)]),
+        )
+        .unwrap();
         let here = dir.join("vorher.zip").to_string_lossy().into_owned();
         restore_with_copy(&paths, &source.to_string_lossy(), &[], &here, None).unwrap();
         assert!(Path::new(&mark).exists(), "no collection came back, so the protection stays");
@@ -2518,7 +2558,10 @@ mod tests {
             fs::read_dir(&folder).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         kept.sort();
         assert_eq!(kept.len(), 3, "{kept:?}");
-        assert!(kept[0].starts_with("vor-testfassung-2020-01-03") && kept[1].starts_with("vor-testfassung-2"), "{kept:?}");
+        assert!(
+            kept[0].starts_with("vor-testfassung-2020-01-03") && kept[1].starts_with("vor-testfassung-2"),
+            "{kept:?}"
+        );
         assert!(kept[2].starts_with("vor-update-"), "the backups of another kind are not cut: {kept:?}");
         assert_eq!(paths.setting(LAST_SETTING), None, "it is not the backup of the player");
         let _ = fs::remove_dir_all(dir);
@@ -2754,7 +2797,7 @@ mod tests {
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with(start))
+            .filter(|name| name.starts_with(start) && !name.ends_with(".versekit-vorher"))
             .collect();
         found.sort();
         found
@@ -2961,7 +3004,8 @@ mod tests {
         let mut bindings: Vec<Binding> = ["Steuerung/attributes.xml", "Steuerung/Kanaele/PTU/attributes.xml"]
             .map(|name| Binding { full: full.clone(), name: name.to_string() })
             .into();
-        bindings.push(Binding { full: cfg.to_string_lossy().into_owned(), name: "Steuerung/Kanaele/PTU/user.cfg".into() });
+        bindings
+            .push(Binding { full: cfg.to_string_lossy().into_owned(), name: "Steuerung/Kanaele/PTU/user.cfg".into() });
         let target = root.join("sicherung.zip").to_string_lossy().into_owned();
         // The one pasted into VerseKit lies in the store of secrets, outside what a backup takes.
         let pasted = crate::telemetry::passphrase::Passphrase::new("pasted-open-sesame").unwrap();

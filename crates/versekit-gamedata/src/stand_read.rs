@@ -365,7 +365,9 @@ pub fn read_stand(game: &GameData, date: &str) -> Option<Stand> {
 /// A stand of this channel and build is kept already.
 fn has_stand(paths: &Paths, channel: &str, build: &str) -> bool {
     let build = patch_changes::safe_name(build);
-    stands::list(paths).iter().any(|i| i.channel.eq_ignore_ascii_case(channel) && patch_changes::same_version(&i.build, &build))
+    stands::list(paths)
+        .iter()
+        .any(|i| i.channel.eq_ignore_ascii_case(channel) && patch_changes::same_version(&i.build, &build))
 }
 
 /// Keeps the stand of the caches next to `cache_file` as the stand of the build the catalog cache names, before a

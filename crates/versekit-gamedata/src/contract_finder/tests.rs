@@ -102,7 +102,10 @@ fn the_contracts_join_the_terms_the_reputation_the_regions_and_the_blueprints() 
     assert_eq!(quiet.blueprints.as_deref(), Some(&[][..]), "the catalog knows no blueprint of it");
 
     let rep_only = by_key(&contracts, "rep_only_title");
-    assert_eq!(rep_only.gains, [Gain { who: "Headhunters".into(), kind: String::new(), low: 75, high: 75, unknown: false }]);
+    assert_eq!(
+        rep_only.gains,
+        [Gain { who: "Headhunters".into(), kind: String::new(), low: 75, high: 75, unknown: false }]
+    );
     assert_eq!(rep_only.region, None, "an empty region is none");
     assert_eq!(by_key(&contracts, "catalog_only_title").blueprints.as_deref(), Some(&["Beta Legs".to_string()][..]));
 

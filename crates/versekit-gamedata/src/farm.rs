@@ -183,10 +183,7 @@ pub fn plan_lines(
 
 /// The posts of the farm list for the lines of the plan.
 pub fn posts_of_plan(lines: &[PlanLine]) -> Vec<Post> {
-    lines
-        .iter()
-        .map(|l| Post { name: l.name.clone(), reference: l.reference.clone(), pieces: l.count })
-        .collect()
+    lines.iter().map(|l| Post { name: l.name.clone(), reference: l.reference.clone(), pieces: l.count }).collect()
 }
 
 /// How often one item of the craft book is planned: by the notes and by the ships (hangar and wish list).
@@ -206,7 +203,8 @@ impl PlanCount {
 /// of the part, else by the name the list shows, else by the name of the product.
 pub fn plan_counts(book: &CraftBook, lines: &[PlanLine]) -> HashMap<usize, PlanCount> {
     let mut by_entity: HashMap<&str, usize> = HashMap::new();
-    let (mut by_name, mut by_basis): (HashMap<String, usize>, HashMap<String, usize>) = (HashMap::new(), HashMap::new());
+    let (mut by_name, mut by_basis): (HashMap<String, usize>, HashMap<String, usize>) =
+        (HashMap::new(), HashMap::new());
     for (at, item) in book.items.iter().enumerate() {
         if !item.entity.is_empty() {
             by_entity.entry(item.entity.as_str()).or_insert(at);

@@ -329,7 +329,8 @@ pub fn merge(stored: &[Map], scanned: &[crate::refinery_scan::ScannedJob], now: 
         let place = crate::text::py_strip(&job.station).to_string();
         // The sum is shown, not a part of the job: it grows while the job runs. The same job is the one with the
         // same materials and sum, else the one with the same materials at the same place that ends with it.
-        let found = slot(&by_key, &key).or_else(|| same_materials(&by_key, &key.0, &place, job.remaining.map(|r| now + r as f64), now));
+        let found = slot(&by_key, &key)
+            .or_else(|| same_materials(&by_key, &key.0, &place, job.remaining.map(|r| now + r as f64), now));
         match (job.remaining, job.state) {
             (Some(remaining), state) if state != State::Done => {
                 let ends = now + remaining as f64;
@@ -348,7 +349,9 @@ pub fn merge(stored: &[Map], scanned: &[crate::refinery_scan::ScannedJob], now: 
                 {
                     let before: Vec<String> = known.iter().filter_map(Value::as_str).map(str::to_string).collect();
                     all = before.clone();
-                    all.extend(job.materials.iter().filter(|m| !before.iter().any(|b| b.eq_ignore_ascii_case(m))).cloned());
+                    all.extend(
+                        job.materials.iter().filter(|m| !before.iter().any(|b| b.eq_ignore_ascii_case(m))).cloned(),
+                    );
                 }
                 let materials = Value::Array(all.iter().map(|m| Value::str(m.clone())).collect());
                 let mut entry = vec![
@@ -400,7 +403,10 @@ pub fn merge(stored: &[Map], scanned: &[crate::refinery_scan::ScannedJob], now: 
                 // lines and place, so the pickup and the sync find it.
                 None => {
                     let mut entry = vec![
-                        ("materials".to_string(), Value::Array(job.materials.iter().map(|m| Value::str(m.clone())).collect())),
+                        (
+                            "materials".to_string(),
+                            Value::Array(job.materials.iter().map(|m| Value::str(m.clone())).collect()),
+                        ),
                         ("total".to_string(), Value::str(job.total.clone())),
                         ("ends".to_string(), Value::Float(now)),
                         ("notified".to_string(), Value::Bool(true)),
@@ -632,7 +638,8 @@ mod tests {
     fn a_job_read_before_and_after_scrolling_is_one_job_and_two_jobs_stay_two() {
         use crate::refinery_scan::State;
         let now = 1_000_000.0;
-        let first = merge(&[], &[scanned(&["Iron", "Quantainium", "Laranite"], "3.63", State::Running, Some(19_800))], now);
+        let first =
+            merge(&[], &[scanned(&["Iron", "Quantainium", "Laranite"], "3.63", State::Running, Some(19_800))], now);
         // Scrolled a minute later: one more material, a newer sum, the time left a minute less.
         let both = merge(
             &first,
@@ -678,10 +685,9 @@ mod tests {
     fn a_done_card_read_again_belongs_to_the_booked_job_and_a_running_one_stays_new() {
         use crate::refinery_scan::State;
         let now = 1_795_380_000.0;
-        let stored = [job(
-            r#"{"materials": ["Bexalite", "Bexalite", "Gold", "Borase"], "total": "122", "ends": 1795330508.8,
-                "ort": "Levski", "abgeholt": 1795330036.0, "notified": true}"#,
-        )];
+        let stored =
+            [job(r#"{"materials": ["Bexalite", "Bexalite", "Gold", "Borase"], "total": "122", "ends": 1795330508.8,
+                "ort": "Levski", "abgeholt": 1795330036.0, "notified": true}"#)];
         let mut done = scanned(&["Bexalite", "Bexalite", "Gold", "Borase"], "230", State::Done, None);
         done.station = "Levski".into();
         let jobs = merge(&stored, &[done.clone()], now);
@@ -699,14 +705,12 @@ mod tests {
     #[test]
     fn doubles_of_done_jobs_in_the_saved_data_become_one_and_the_newer_wins() {
         let now = 1_795_380_000.0;
-        let first = job(
-            r#"{"materials": ["Bexalite", "Bexalite", "Gold", "Borase"], "total": "122", "ends": 1795330508.8,
-                "ort": "Levski", "abgeholt": 1795330036.0}"#,
-        );
-        let second = job(
-            r#"{"materials": ["Borase", "Gold", "bexalite", "Bexalite"], "total": "230", "ends": 1795379273.7,
-                "ort": "Levski", "schluessel": "vk-rf-6ec1", "abgeholt": 1795379466.0}"#,
-        );
+        let first =
+            job(r#"{"materials": ["Bexalite", "Bexalite", "Gold", "Borase"], "total": "122", "ends": 1795330508.8,
+                "ort": "Levski", "abgeholt": 1795330036.0}"#);
+        let second =
+            job(r#"{"materials": ["Borase", "Gold", "bexalite", "Bexalite"], "total": "230", "ends": 1795379273.7,
+                "ort": "Levski", "schluessel": "vk-rf-6ec1", "abgeholt": 1795379466.0}"#);
         for jobs in [vec![first.clone(), second.clone()], vec![second.clone(), first.clone()]] {
             let one = join_doubles(jobs, now);
             assert_eq!(one.len(), 1, "{one:?}");
@@ -783,7 +787,8 @@ mod tests {
     #[test]
     fn the_lines_and_the_place_of_a_reading_stay_with_the_job_and_join_after_scrolling() {
         let now = 1_000_000.0;
-        let first = merge(&[], &[read(&["Gold", "Iron"], "Gold 512 1200\nIron 300 4,5 SCU\nkaputt", "CRU-L1", 600)], now);
+        let first =
+            merge(&[], &[read(&["Gold", "Iron"], "Gold 512 1200\nIron 300 4,5 SCU\nkaputt", "CRU-L1", 600)], now);
         assert_eq!(text(&first[0], PLACE), "CRU-L1");
         assert_eq!(
             goods(&first[0]),
@@ -800,7 +805,8 @@ mod tests {
         assert_eq!(text(&again[0], PLACE), "CRU-L1");
         assert_eq!(goods(&again[0]).len(), 2);
         // Scrolled: one more line joins.
-        let more = merge(&again, &[read(&["Gold", "Iron", "Tin"], "Iron 300 4,5 SCU\nTin 10 80 cSCU", "", 540)], now + 60.0);
+        let more =
+            merge(&again, &[read(&["Gold", "Iron", "Tin"], "Iron 300 4,5 SCU\nTin 10 80 cSCU", "", 540)], now + 60.0);
         assert_eq!(more.len(), 1);
         assert_eq!(goods(&more[0]).len(), 3);
         assert_eq!(text(&more[0], KEY), "vk-rf-1");

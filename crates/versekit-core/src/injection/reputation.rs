@@ -132,8 +132,11 @@ pub fn merge_parties(contracts: &[(String, Vec<Map>)]) -> Map {
             let rows: Vec<Value> = rows
                 .into_iter()
                 .map(|(who, what, _, amounts, error)| {
-                    let mut row: Map =
-                        vec![("wer".into(), Value::Str(who)), ("was".into(), Value::Str(what)), ("wieviel".into(), span(&amounts))];
+                    let mut row: Map = vec![
+                        ("wer".into(), Value::Str(who)),
+                        ("was".into(), Value::Str(what)),
+                        ("wieviel".into(), span(&amounts)),
+                    ];
                     if let Some(error) = error {
                         row.push(("datenfehler".into(), error));
                     }
@@ -236,7 +239,10 @@ fn span(amounts: &[Value]) -> Value {
         return amounts.first().cloned().unwrap_or(Value::Null);
     }
     let by_size = |a: &&Value, b: &&Value| {
-        as_number(a).unwrap_or(f64::NAN).partial_cmp(&as_number(b).unwrap_or(f64::NAN)).unwrap_or(std::cmp::Ordering::Equal)
+        as_number(a)
+            .unwrap_or(f64::NAN)
+            .partial_cmp(&as_number(b).unwrap_or(f64::NAN))
+            .unwrap_or(std::cmp::Ordering::Equal)
     };
     let least = amounts.iter().min_by(by_size).cloned().unwrap_or(Value::Null);
     let most = amounts.iter().max_by(by_size).cloned().unwrap_or(Value::Null);
@@ -277,7 +283,8 @@ pub fn line(table: &Table, raw_key: &str, word: &str, unknown: &str) -> String {
                 |name: &str| crate::text::py_strip(entry.get(name).and_then(Value::as_str).unwrap_or("")).to_string();
             let (who, what) = (text("wer"), text("was"));
             if matches!(entry.get("wieviel"), Some(Value::Null)) {
-                let named = [who.as_str(), what.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>();
+                let named =
+                    [who.as_str(), what.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>();
                 if !named.is_empty() {
                     parts.push(format!("{} ({unknown})", named.join(" ")));
                 }
@@ -383,10 +390,21 @@ mod tests {
     /// The variants of a title in any order give the same rows: one per party and kind, a span where they differ.
     #[test]
     fn the_variants_of_a_title_are_joined_whatever_their_order() {
-        let a = rows(r#"[{"wer": "HH", "was": "Standing", "wieviel": 75}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#);
-        let b = rows(r#"[{"wer": "HH", "was": "Affinity", "wieviel": 200}, {"wer": "HH", "was": "Standing", "wieviel": 75}]"#);
-        let c = rows(r#"[{"wer": "HH", "was": "Standing", "wieviel": 75}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#);
-        let one = merge_parties(&[("t".into(), a.clone()), ("t".into(), b.clone()), ("t".into(), c.clone()), ("e".into(), vec![])]);
+        let a = rows(
+            r#"[{"wer": "HH", "was": "Standing", "wieviel": 75}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#,
+        );
+        let b = rows(
+            r#"[{"wer": "HH", "was": "Affinity", "wieviel": 200}, {"wer": "HH", "was": "Standing", "wieviel": 75}]"#,
+        );
+        let c = rows(
+            r#"[{"wer": "HH", "was": "Standing", "wieviel": 75}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#,
+        );
+        let one = merge_parties(&[
+            ("t".into(), a.clone()),
+            ("t".into(), b.clone()),
+            ("t".into(), c.clone()),
+            ("e".into(), vec![]),
+        ]);
         let other = merge_parties(&[("t".into(), c), ("t".into(), b), ("t".into(), a)]);
         let text = |map: &Map| jsonio::dumps(&Value::Object(map.clone()), None, true);
         assert_eq!(text(&one), text(&other));
@@ -402,14 +420,12 @@ mod tests {
     /// is left out.
     #[test]
     fn a_row_not_every_contract_gives_is_left_out() {
-        let both = rows(r#"[{"wer": "HH", "was": "Standing", "wieviel": 75}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#);
+        let both = rows(
+            r#"[{"wer": "HH", "was": "Standing", "wieviel": 75}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#,
+        );
         let one = rows(r#"[{"wer": "HH", "was": "Standing", "wieviel": 100}]"#);
-        let merged = merge_parties(&[
-            ("t".into(), both.clone()),
-            ("t".into(), one),
-            ("n".into(), both),
-            ("n".into(), vec![]),
-        ]);
+        let merged =
+            merge_parties(&[("t".into(), both.clone()), ("t".into(), one), ("n".into(), both), ("n".into(), vec![])]);
         assert_eq!(
             jsonio::dumps(&Value::Object(merged), None, false),
             r#"{"t": [{"wer": "HH", "was": "Standing", "wieviel": [75, 100]}]}"#
@@ -422,7 +438,9 @@ mod tests {
         let table = Table {
             contracts: merge_parties(&[(
                 "t".into(),
-                rows(r#"[{"wer": "CFP", "was": "Standing", "wieviel": -50}, {"wer": "HH", "was": "Standing", "wieviel": 100}]"#),
+                rows(
+                    r#"[{"wer": "CFP", "was": "Standing", "wieviel": -50}, {"wer": "HH", "was": "Standing", "wieviel": 100}]"#,
+                ),
             )]),
             ..Table::default()
         };
@@ -443,14 +461,22 @@ mod tests {
     fn an_amount_that_is_not_known_is_said_and_not_left_out() {
         let table = Table {
             contracts: merge_parties(&[
-                ("u".into(), rows(r#"[{"wer": "Shubin", "was": "Standing", "wieviel": null}, {"wer": "HH", "was": "Standing", "wieviel": 5}]"#)),
+                (
+                    "u".into(),
+                    rows(
+                        r#"[{"wer": "Shubin", "was": "Standing", "wieviel": null}, {"wer": "HH", "was": "Standing", "wieviel": 5}]"#,
+                    ),
+                ),
                 ("m".into(), rows(r#"[{"wer": "Shubin", "was": "Standing", "wieviel": 50}]"#)),
                 ("m".into(), rows(r#"[{"wer": "Shubin", "was": "Standing", "wieviel": null}]"#)),
                 ("w".into(), rows(r#"[{"wer": "", "was": "Rep", "wieviel": null}]"#)),
             ]),
             ..Table::default()
         };
-        assert_eq!(line(&table, "u", "Ruf", "Menge unbekannt"), "# Ruf: Shubin Standing (Menge unbekannt), HH +5 Standing");
+        assert_eq!(
+            line(&table, "u", "Ruf", "Menge unbekannt"),
+            "# Ruf: Shubin Standing (Menge unbekannt), HH +5 Standing"
+        );
         assert_eq!(line(&table, "m", "Ruf", "Menge unbekannt"), "# Ruf: Shubin Standing (Menge unbekannt)");
         assert_eq!(line(&table, "w", "Ruf", "amount unknown"), "# Ruf: Rep (amount unknown)");
     }
@@ -460,11 +486,36 @@ mod tests {
     #[test]
     fn the_tiers_of_a_title_are_its_known_amounts_each_once_and_in_order() {
         let tiers = tiers_of(&[
-            ("t".into(), rows(r#"[{"wer": "HH", "was": "Standing", "wieviel": 800}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#)),
-            ("t".into(), rows(r#"[{"wer": "HH", "was": "Standing", "wieviel": 200}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#)),
-            ("t".into(), rows(r#"[{"wer": "HH", "was": "Standing", "wieviel": 400}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#)),
-            ("t".into(), rows(r#"[{"wer": "HH", "was": "Standing", "wieviel": 200}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#)),
-            ("u".into(), rows(r#"[{"wer": "Shubin", "was": "Standing", "wieviel": null}, {"wer": "HH", "was": "Standing", "wieviel": 5}]"#)),
+            (
+                "t".into(),
+                rows(
+                    r#"[{"wer": "HH", "was": "Standing", "wieviel": 800}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#,
+                ),
+            ),
+            (
+                "t".into(),
+                rows(
+                    r#"[{"wer": "HH", "was": "Standing", "wieviel": 200}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#,
+                ),
+            ),
+            (
+                "t".into(),
+                rows(
+                    r#"[{"wer": "HH", "was": "Standing", "wieviel": 400}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#,
+                ),
+            ),
+            (
+                "t".into(),
+                rows(
+                    r#"[{"wer": "HH", "was": "Standing", "wieviel": 200}, {"wer": "HH", "was": "Affinity", "wieviel": 50}]"#,
+                ),
+            ),
+            (
+                "u".into(),
+                rows(
+                    r#"[{"wer": "Shubin", "was": "Standing", "wieviel": null}, {"wer": "HH", "was": "Standing", "wieviel": 5}]"#,
+                ),
+            ),
             ("n".into(), rows(r#"[{"wer": "Shubin", "was": "Standing", "wieviel": null}]"#)),
             ("n".into(), rows(r#"[{"wer": "Shubin", "was": "Standing", "wieviel": null}]"#)),
             ("m".into(), rows(r#"[{"wer": "CFP", "was": "Standing", "wieviel": -50}]"#)),
@@ -562,7 +613,11 @@ mod tests {
         let paths = Paths::new(host);
         let with = Table {
             version: "5.10.0".into(),
-            contracts: jsonio::loads(r#"{"t": [{"wer": "HH", "was": "Standing", "wieviel": [200, 800]}]}"#).unwrap().as_object().unwrap().clone(),
+            contracts: jsonio::loads(r#"{"t": [{"wer": "HH", "was": "Standing", "wieviel": [200, 800]}]}"#)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .clone(),
             tiers: jsonio::loads(r#"{"t": [200, 400, 800]}"#).unwrap().as_object().unwrap().clone(),
             ..Table::default()
         };

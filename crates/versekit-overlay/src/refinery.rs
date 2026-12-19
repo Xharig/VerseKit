@@ -88,11 +88,7 @@ impl Outcome {
     /// The notice in `lang`: no material read, values to check, a job known already, or the materials taken.
     pub fn notice_in(self, lang: Lang) -> Notice {
         let count = |n: usize, one: &str, more: &str| {
-            if n == 1 {
-                language::t_in(lang, one)
-            } else {
-                language::tf_in(lang, more, &[("0", Arg::Int(n as i64))])
-            }
+            if n == 1 { language::t_in(lang, one) } else { language::tf_in(lang, more, &[("0", Arg::Int(n as i64))]) }
         };
         match self {
             Outcome::Read(found) if found.materials == 0 && found.covered => {
@@ -304,7 +300,10 @@ mod tests {
         assert_eq!(notice(one, Lang::De).2, "1 Material");
         // Known already: the job is not taken twice.
         let known = Found { known: true, ..found };
-        assert_eq!(notice(known, Lang::De), (NoticeKind::AlreadyThere, "Schon erfasst".into(), "dieser Auftrag".into()));
+        assert_eq!(
+            notice(known, Lang::De),
+            (NoticeKind::AlreadyThere, "Schon erfasst".into(), "dieser Auftrag".into())
+        );
         // Values to check come before known and taken.
         let unsure = Found::of(&[job(&["Gold", "Iron"], &["Gold", "Iron"])], true);
         assert_eq!(notice(unsure, Lang::De), (NoticeKind::Unsure, "Unsicher".into(), "2 Werte prüfen".into()));

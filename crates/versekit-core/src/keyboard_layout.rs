@@ -20,11 +20,11 @@
 //! name of the game into the sign on the cap, from any table of signs by scan code ([`system_char`] is the
 //! one of the system).
 //!
-//! The place is told by the scan code ([`crate::anti_afk_key::key_of`]): scan code to virtual key to sign. Only
+//! The place is told by the scan code ([`crate::game_keys::key_of`]): scan code to virtual key to sign. Only
 //! the keys of the main block that make a sign are handled; a name without a scan code, an extended key or
 //! the number block gets `None`.
 
-use crate::anti_afk_key::{self, Key};
+use crate::game_keys::{self, Key};
 
 /// The signs of the keys by name on a US keyboard, where the name is no letter or figure.
 const US_SIGNS: [(&str, char); 11] = [
@@ -50,7 +50,7 @@ fn makes_a_sign(scan: u16) -> bool {
 /// The sign the key `name` makes on a US keyboard, in capitals; `None` for a key that makes none.
 pub fn us_sign(name: &str) -> Option<char> {
     let name = name.trim().to_ascii_lowercase();
-    let key = anti_afk_key::key_of(&name)?;
+    let key = game_keys::key_of(&name)?;
     if key.extended || !makes_a_sign(key.scan) {
         return None;
     }
@@ -74,7 +74,7 @@ fn capital(sign: char) -> char {
 /// the US keyboard; `None` where it is the same sign, where the key makes no sign or the layout knows none.
 pub fn label(name: &str, layout: impl Fn(u16) -> Option<char>) -> Option<String> {
     let us = us_sign(name)?;
-    let key: Key = anti_afk_key::key_of(name)?;
+    let key: Key = game_keys::key_of(name)?;
     let sign = layout(key.scan).filter(|sign| !sign.is_control() && !sign.is_whitespace())?;
     let sign = capital(sign);
     (sign != us).then(|| sign.to_string())
@@ -112,7 +112,7 @@ mod tests {
     /// A layout table by key name; every key not listed makes its US sign.
     fn table(changed: &'static [(&'static str, char)]) -> impl Fn(u16) -> Option<char> {
         move |scan| {
-            let name = anti_afk_key::name_of(Key { scan, extended: false })?;
+            let name = game_keys::name_of(Key { scan, extended: false })?;
             changed.iter().find(|(known, _)| *known == name).map(|(_, sign)| *sign).or_else(|| us_sign(name))
         }
     }
@@ -146,11 +146,12 @@ mod tests {
     #[test]
     fn a_key_of_the_game_is_the_same_key_on_a_german_and_a_us_keyboard_only_its_cap_differs() {
         let (de, us) = (table(GERMAN), table(&[]));
-        let caps = [("lbracket", "Ü"), ("rbracket", "+"), ("semicolon", "Ö"), ("apostrophe", "Ä"), ("y", "Z"), ("z", "Y")];
+        let caps =
+            [("lbracket", "Ü"), ("rbracket", "+"), ("semicolon", "Ö"), ("apostrophe", "Ä"), ("y", "Z"), ("z", "Y")];
         for (name, german) in caps {
-            let key = anti_afk_key::key_of(name).expect("a key");
+            let key = game_keys::key_of(name).expect("a key");
             // What goes out is the scan code of the place: one and the same for both layouts.
-            assert_eq!(anti_afk_key::name_of(key), Some(name), "{name}");
+            assert_eq!(game_keys::name_of(key), Some(name), "{name}");
             assert_eq!(label(name, &de).as_deref(), Some(german), "{name} on a German keyboard");
             assert_eq!(label(name, &us), None, "{name} on a US keyboard is what the game says");
         }

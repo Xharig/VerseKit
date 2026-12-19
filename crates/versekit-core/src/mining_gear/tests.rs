@@ -99,7 +99,10 @@ fn the_choice_goes_through_the_settings_and_the_fitting_comes_from_the_hangar() 
     assert!(values.iter().all(|(k, _)| *k != "stein_laser"), "the fitting is not kept twice");
     let get = |key: &str| values.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone());
     let back = Choice::from_settings(get(keys::SHIP), get(keys::GADGET), get(keys::ACTIVE));
-    assert_eq!((back.ship.as_str(), back.gadget.as_str(), back.active.as_str()), ("MOLE\u{1f}Argo\u{1f}0", "sabir", "surge"));
+    assert_eq!(
+        (back.ship.as_str(), back.gadget.as_str(), back.active.as_str()),
+        ("MOLE\u{1f}Argo\u{1f}0", "sabir", "surge")
+    );
     let ships = vec![
         HangarShip {
             key: "Prospector\u{1f}MISC\u{1f}0".into(),
@@ -190,10 +193,7 @@ fn the_choice_turns_into_the_numbers_of_the_answer() {
 #[test]
 fn a_laser_switched_off_does_not_fire_and_the_choice_keeps_it_per_ship() {
     let gear = Gear::from_values(Some(&equipment()), None);
-    let two = vec![
-        Chosen { head: "h2".into(), modules: vec![] },
-        Chosen { head: "h1".into(), modules: vec![] },
-    ];
+    let two = vec![Chosen { head: "h2".into(), modules: vec![] }, Chosen { head: "h1".into(), modules: vec![] }];
     let mut choice = Choice { ship: "MOLE\u{1f}Argo\u{1f}0".into(), lasers: two, ..Choice::default() };
     assert!(choice.fires(0) && choice.fires(1), "every laser fires until one is switched off");
     choice.set_fires(1, false);
@@ -201,8 +201,7 @@ fn a_laser_switched_off_does_not_fire_and_the_choice_keeps_it_per_ship() {
     assert_eq!((loadout.lasers.len(), loadout.idle), (1, 1));
     let values = choice.setting_values();
     let get = |key: &str| values.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone());
-    let back = Choice { lasers: choice.lasers.clone(), ..Choice::default() }
-        .with_idle(get(keys::IDLE));
+    let back = Choice { lasers: choice.lasers.clone(), ..Choice::default() }.with_idle(get(keys::IDLE));
     let back = Choice { ship: choice.ship.clone(), ..back };
     assert!(back.fires(0) && !back.fires(1), "kept through the settings");
     let other = Choice { ship: "Prospector\u{1f}MISC\u{1f}0".into(), ..back.clone() };

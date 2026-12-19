@@ -47,9 +47,7 @@ use std::sync::LazyLock;
 
 use crate::basetool::secrets;
 use crate::jsonio::Value;
-use crate::paths::{
-    CONFIG_FOLDER_NAME, COPY_DATA_FOLDER, EARLIER_FOLDER_NAMES, NEW_FOLDER_NAME, Paths, SETTINGS_FILE,
-};
+use crate::paths::{CONFIG_FOLDER_NAME, COPY_DATA_FOLDER, EARLIER_FOLDER_NAMES, NEW_FOLDER_NAME, Paths, SETTINGS_FILE};
 use crate::{envvars, jsonio, legacy, orgstd, updater, writeguard};
 
 /// The switch of the program that removes the own data and ends; the uninstaller passes it.
@@ -77,7 +75,7 @@ const INNER_PARENT: &str = "Intern";
 /// (`refinery_scan::screen::keep`).
 pub const INNER_FOLDERS: [(&str, &str); 7] = [
     (crate::backup::BEFORE_UPDATE_FOLDER, r"^vor-update-\d{4}-\d{2}-\d{2}-\d{6}-[^\\/]+\.zip(\.teil)?$"),
-    (crate::backup_auto::FOLDER, r"^auto-\d{4}-\d{2}-\d{2}-\d{6}-(start|spielende)-[^\\/]+\.zip(\.teil)?$"),
+    (crate::backup_auto::FOLDER, r"^auto-\d{4}-\d{2}-\d{2}-\d{6}-(start|spielende|schreiben)-[^\\/]+\.zip(\.teil)?$"),
     (
         crate::backup::BEFORE_VERSION_CHANGE_FOLDER,
         r"^vor-versionswechsel-\d{4}-\d{2}-\d{2}-\d{6}-[^\\/]+\.zip(\.teil)?$",
@@ -143,6 +141,7 @@ pub const KNOWN_FILES: &[&str] = &[
     "erkul-teile.json",
     "erststart-sicherung.json",
     "fehler.json",
+    "flottenmanifest.json",
     "flugbuch.json",
     "fremde-funde.json",
     "fundorte-spieldaten.json",
@@ -571,7 +570,8 @@ pub fn places(paths: &Paths) -> Result<Vec<Place>, Refused> {
     }
     // The folder of the org connections, the same way.
     let org_folder = orgstd::store::folder(&paths.host);
-    if paths.host.var_set(orgstd::store::ENV_FOLDER).is_none() && last_part_is(&org_folder, orgstd::store::FOLDER_LEAF) {
+    if paths.host.var_set(orgstd::store::ENV_FOLDER).is_none() && last_part_is(&org_folder, orgstd::store::FOLDER_LEAF)
+    {
         add(org_folder, Kind::Program);
     }
     if let Some(local) = paths.host.var_set("LOCALAPPDATA") {
@@ -656,6 +656,85 @@ pub fn remove(paths: &Paths) -> Result<Removal, Refused> {
         }
     }
     Ok(out)
+}
+
+/// The switch of the program that makes a backup of the own data next to the data folder, writes the full path of
+/// the file into the file named after it, and ends; the uninstaller passes it before [`SWITCH`] when the player
+/// wants the backup. Exit codes: 0 made and read back, [`EXIT_REFUSED`], [`EXIT_BACKUP_FAILED`],
+/// [`EXIT_NOTHING_TO_SAVE`].
+pub const BACKUP_SWITCH: &str = "--eigene-daten-sichern";
+/// The exit code of [`BACKUP_SWITCH`] when the backup could not be made or did not read back.
+pub const EXIT_BACKUP_FAILED: i32 = 1;
+/// The exit code of [`BACKUP_SWITCH`] when there is no data of one's own to save.
+pub const EXIT_NOTHING_TO_SAVE: i32 = 3;
+
+/// Why the backup before the removal was not made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BackupFailure {
+    /// The data folder is named by the environment variable: not the user's installation.
+    NamedFromOutside,
+    /// There is no data of one's own to put in.
+    Nothing,
+    /// The backup could not be written or did not read back; the reason.
+    Failed(String),
+}
+
+impl BackupFailure {
+    /// The exit code of [`BACKUP_SWITCH`].
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            BackupFailure::NamedFromOutside => EXIT_REFUSED,
+            BackupFailure::Nothing => EXIT_NOTHING_TO_SAVE,
+            BackupFailure::Failed(_) => EXIT_BACKUP_FAILED,
+        }
+    }
+}
+
+/// Where the backup before the removal goes: next to the data folder, not in it (what is in it goes), under the
+/// name of a backup of the day; a file of that name already there is never overwritten, the name gets a number.
+pub fn backup_target(paths: &Paths) -> String {
+    let f = paths.host.flavor;
+    let folder = f.dirname(&paths.app_folder());
+    let suggested = crate::backup::suggestion();
+    let stem = suggested.strip_suffix(".zip").unwrap_or(&suggested).to_string();
+    let mut target = f.join(&folder, &suggested);
+    let mut number = 2;
+    while fs::symlink_metadata(&target).is_ok() {
+        target = f.join(&folder, &format!("{stem}-{number}.zip"));
+        number += 1;
+    }
+    target
+}
+
+/// Makes the backup the uninstaller offers before it removes the own data ([`BACKUP_SWITCH`]): everything a backup
+/// of the page holds, the controls of every channel with it, into [`backup_target`], read back afterwards. Returns
+/// the full path of the file.
+///
+/// ⚠ Nothing is removed by this; the uninstaller removes only when this says it worked, so a backup that failed
+/// never ends in data that are gone and no copy.
+///
+/// # Errors
+///
+/// [`BackupFailure`]; nothing is written then, or the half file is gone again.
+pub fn backup_before_removal(paths: &Paths, version: &str) -> Result<String, BackupFailure> {
+    if paths.host.var_set(envvars::ENV_HOME).is_some() {
+        return Err(BackupFailure::NamedFromOutside);
+    }
+    let target = backup_target(paths);
+    let bindings = crate::backup_game::bindings_all(paths);
+    let count = match crate::backup::write(paths, &target, version, &bindings) {
+        Ok(count) => count,
+        Err(crate::backup::WriteError::Empty) => return Err(BackupFailure::Nothing),
+        Err(crate::backup::WriteError::Failed(reason)) => return Err(BackupFailure::Failed(reason)),
+    };
+    // Read back: the file is there, a backup of this program, and holds what was written.
+    match crate::backup::check(&target) {
+        Some(found) if found.count >= count => Ok(target),
+        _ => {
+            let _ = jsonio::remove_file(&target);
+            Err(BackupFailure::Failed("not readable after writing".to_string()))
+        }
+    }
 }
 
 /// The mark at the start of a line of [`places_text`] for a place on the network that stays.

@@ -82,9 +82,6 @@ pub const DEFAULT_STOCK_HOTKEY: &str = "F8";
 /// The hotkey that does the same into the stock of the unit ("Lager der Einheit"); it works only for a logistician
 /// ([`keys::LOGISTICIAN`]). It is on until switched off ([`keys::HOTKEY_UNIT_STOCK_ON`]).
 pub const DEFAULT_UNIT_STOCK_HOTKEY: &str = "Umschalt+F8";
-/// The hotkey that switches Anti-AFK on and off has no default: it holds no key until the player sets one
-/// (every free combination of the game is somebody's). Empty here, [`Shortcut::AntiAfk`] reads it as "none".
-pub const DEFAULT_ANTI_AFK_HOTKEY: &str = "";
 /// The hotkey that switches the signature scanner on and off has no default either: empty, [`Shortcut::Scanner`]
 /// reads it as "none".
 pub const DEFAULT_SCANNER_HOTKEY: &str = "";
@@ -172,10 +169,6 @@ pub mod keys {
     /// The hotkey of the stock scan into the stock of the unit is registered (only a literal `false` switches it off).
     pub const HOTKEY_UNIT_STOCK_ON: &str = "hotkey_staffellager_an";
     pub const HOTKEY_UNIT_STOCK: &str = "hotkey_staffellager";
-    /// The hotkey that switches Anti-AFK on and off is registered (only a literal `false` switches it off). It has
-    /// no default key: without [`HOTKEY_ANTI_AFK`] it holds nothing.
-    pub const HOTKEY_ANTI_AFK_ON: &str = "hotkey_antiafk_an";
-    pub const HOTKEY_ANTI_AFK: &str = "hotkey_antiafk";
     /// The hotkey that switches the signature scanner on and off is registered (only a literal `false` switches it
     /// off). It has no default key: without [`HOTKEY_SCANNER`] it holds nothing.
     pub const HOTKEY_SCANNER_ON: &str = "hotkey_scanner_an";
@@ -578,17 +571,21 @@ pub fn snapped_to(r: Rect, screen: Rect, work: Rect, others: &[Rect]) -> Rect {
         edges.iter().copied().filter(|edge| (edge - at).abs() <= SNAP).min_by_key(|edge| (edge - at).abs())
     };
     let others: Vec<&Rect> = others.iter().filter(|o| **o != r).collect();
-    let beside: Vec<&Rect> = others.iter().copied().filter(|o| o.y - SNAP <= r.bottom() && r.y <= o.bottom() + SNAP).collect();
-    let above: Vec<&Rect> = others.iter().copied().filter(|o| o.x - SNAP <= r.right() && r.x <= o.right() + SNAP).collect();
+    let beside: Vec<&Rect> =
+        others.iter().copied().filter(|o| o.y - SNAP <= r.bottom() && r.y <= o.bottom() + SNAP).collect();
+    let above: Vec<&Rect> =
+        others.iter().copied().filter(|o| o.x - SNAP <= r.right() && r.x <= o.right() + SNAP).collect();
     let edges = |first: [i32; 2], spans: &[&Rect], start: fn(&Rect) -> i32, end: fn(&Rect) -> i32| {
         let mut all = first.to_vec();
         all.extend(spans.iter().flat_map(|o| [start(o), end(o)]));
         all
     };
-    let x = near(r.x, &edges([screen.x, work.x], &beside, |o| o.x, Rect::right))
-        .or_else(|| near(r.right(), &edges([screen.right(), work.right()], &beside, |o| o.x, Rect::right)).map(|e| e - r.w));
-    let y = near(r.y, &edges([screen.y, work.y], &above, |o| o.y, Rect::bottom))
-        .or_else(|| near(r.bottom(), &edges([screen.bottom(), work.bottom()], &above, |o| o.y, Rect::bottom)).map(|e| e - r.h));
+    let x = near(r.x, &edges([screen.x, work.x], &beside, |o| o.x, Rect::right)).or_else(|| {
+        near(r.right(), &edges([screen.right(), work.right()], &beside, |o| o.x, Rect::right)).map(|e| e - r.w)
+    });
+    let y = near(r.y, &edges([screen.y, work.y], &above, |o| o.y, Rect::bottom)).or_else(|| {
+        near(r.bottom(), &edges([screen.bottom(), work.bottom()], &above, |o| o.y, Rect::bottom)).map(|e| e - r.h)
+    });
     held_inside(Rect { x: x.unwrap_or(r.x), y: y.unwrap_or(r.y), ..r }, screen)
 }
 
@@ -1107,8 +1104,6 @@ pub enum Shortcut {
     Stock,
     /// Reads the info card under the pointer into the stock of the unit.
     UnitStock,
-    /// Switches Anti-AFK on and off, as a click on its button in the bar does. No default key.
-    AntiAfk,
     /// Switches the signature scanner on and off, as the eye in the bar does. No default key.
     Scanner,
     /// Clears the rows of the overlay, as the eraser in the bar does; the blueprints stay. No default key.
@@ -1120,7 +1115,7 @@ pub enum Shortcut {
 }
 
 /// How many shortcuts there are.
-pub const SHORTCUTS: usize = 13;
+pub const SHORTCUTS: usize = 12;
 
 impl Shortcut {
     pub const ALL: [Shortcut; SHORTCUTS] = [
@@ -1132,7 +1127,6 @@ impl Shortcut {
         Shortcut::Blueprint,
         Shortcut::Stock,
         Shortcut::UnitStock,
-        Shortcut::AntiAfk,
         Shortcut::Scanner,
         Shortcut::Clear,
         Shortcut::Learn,
@@ -1150,7 +1144,6 @@ impl Shortcut {
             Shortcut::Blueprint => "Bauplan-Hotkey",
             Shortcut::Stock => "Lager-Hotkey",
             Shortcut::UnitStock => "Staffellager-Hotkey",
-            Shortcut::AntiAfk => "Anti-AFK-Hotkey",
             Shortcut::Scanner => "Scanner-Hotkey",
             Shortcut::Clear => "Leeren-Hotkey",
             Shortcut::Learn => "Anlern-Hotkey",
@@ -1170,7 +1163,6 @@ impl Shortcut {
             Shortcut::Blueprint => "s_hk_kurz_bauplan",
             Shortcut::Stock => "s_hk_kurz_lager",
             Shortcut::UnitStock => "s_hk_kurz_staffellager",
-            Shortcut::AntiAfk => "s_hk_kurz_antiafk",
             Shortcut::Scanner => "s_hk_kurz_scanner",
             Shortcut::Clear => "s_hk_kurz_leeren",
             Shortcut::Learn => "s_hk_kurz_anlernen",
@@ -1189,7 +1181,6 @@ impl Shortcut {
             Shortcut::Blueprint => (keys::HOTKEY_BLUEPRINT, DEFAULT_BLUEPRINT_HOTKEY, keys::HOTKEY_BLUEPRINT_ON),
             Shortcut::Stock => (keys::HOTKEY_STOCK, DEFAULT_STOCK_HOTKEY, keys::HOTKEY_STOCK_ON),
             Shortcut::UnitStock => (keys::HOTKEY_UNIT_STOCK, DEFAULT_UNIT_STOCK_HOTKEY, keys::HOTKEY_UNIT_STOCK_ON),
-            Shortcut::AntiAfk => (keys::HOTKEY_ANTI_AFK, DEFAULT_ANTI_AFK_HOTKEY, keys::HOTKEY_ANTI_AFK_ON),
             Shortcut::Scanner => (keys::HOTKEY_SCANNER, DEFAULT_SCANNER_HOTKEY, keys::HOTKEY_SCANNER_ON),
             Shortcut::Clear => (keys::HOTKEY_CLEAR, DEFAULT_CLEAR_HOTKEY, keys::HOTKEY_CLEAR_ON),
             Shortcut::Learn => (keys::HOTKEY_LEARN, DEFAULT_LEARN_HOTKEY, keys::HOTKEY_LEARN_ON),
@@ -1234,8 +1225,6 @@ impl HotkeyChoice {
             blueprint,
             blueprint,
             blueprint,
-            // Anti-AFK presses keys only where the system can do it (Windows).
-            crate::anti_afk::supported(),
             // The signature scanner reads the screen: only where that works.
             crate::screen_grab::supported(),
             true,
@@ -1301,20 +1290,14 @@ impl HotkeyChoice {
 
     /// The hotkey of the stock scan into the own stock, [`DEFAULT_STOCK_HOTKEY`] where none is set.
     pub fn read_stock(paths: &Paths) -> HotkeyChoice {
-        let [.., stock, _, _, _, _, _, _] = HotkeyChoice::read_all(paths);
+        let [.., stock, _, _, _, _, _] = HotkeyChoice::read_all(paths);
         stock
     }
 
     /// The hotkey of the stock scan into the stock of the unit, [`DEFAULT_UNIT_STOCK_HOTKEY`] where none is set.
     pub fn read_unit_stock(paths: &Paths) -> HotkeyChoice {
-        let [.., unit_stock, _, _, _, _, _] = HotkeyChoice::read_all(paths);
+        let [.., unit_stock, _, _, _, _] = HotkeyChoice::read_all(paths);
         unit_stock
-    }
-
-    /// The hotkey that switches Anti-AFK on and off: [`HotkeyChoice::Off`] where none is set (it has no default).
-    pub fn read_anti_afk(paths: &Paths) -> HotkeyChoice {
-        let [.., anti_afk, _, _, _, _] = HotkeyChoice::read_all(paths);
-        anti_afk
     }
 
     /// The hotkey that switches the signature scanner on and off: [`HotkeyChoice::Off`] where none is set (it has no
@@ -1363,10 +1346,7 @@ impl HotkeyChoice {
 
 /// The shortcuts as read (the order of [`Shortcut::ALL`], each with whether it is left at its default) as they are
 /// registered: see [`HotkeyChoice::read_all`]. Only one that is `registered` on this system holds its key.
-pub fn resolve(
-    read: [(HotkeyChoice, bool); SHORTCUTS],
-    registered: [bool; SHORTCUTS],
-) -> [HotkeyChoice; SHORTCUTS] {
+pub fn resolve(read: [(HotkeyChoice, bool); SHORTCUTS], registered: [bool; SHORTCUTS]) -> [HotkeyChoice; SHORTCUTS] {
     let wanted: Vec<Option<Hotkey>> =
         read.iter().zip(registered).map(|((choice, _), on)| choice.hotkey().filter(|_| on)).collect();
     let mut done: Vec<HotkeyChoice> = Vec::with_capacity(read.len());
@@ -1379,9 +1359,10 @@ pub fn resolve(
                 None => HotkeyChoice::Combination(hotkey),
                 Some(by) => {
                     // A spare no earlier shortcut holds and no later one wants.
-                    let spare = SPARE_HOTKEYS.iter().filter_map(|text| Hotkey::parse(text)).find(|spare| {
-                        holder(*spare, &done).is_none() && !wanted[at + 1..].contains(&Some(*spare))
-                    });
+                    let spare = SPARE_HOTKEYS
+                        .iter()
+                        .filter_map(|text| Hotkey::parse(text))
+                        .find(|spare| holder(*spare, &done).is_none() && !wanted[at + 1..].contains(&Some(*spare)));
                     match spare.filter(|_| factory) {
                         Some(spare) => HotkeyChoice::Combination(spare),
                         None => HotkeyChoice::Taken(hotkey, Shortcut::ALL[by]),
@@ -1438,12 +1419,6 @@ pub fn stock_hotkey_on(paths: &Paths) -> bool {
 /// `false` (`hotkey_staffellager_an`).
 pub fn unit_stock_hotkey_on(paths: &Paths) -> bool {
     !literal_false(paths, keys::HOTKEY_UNIT_STOCK_ON)
-}
-
-/// Whether the hotkey of Anti-AFK is to be registered: off only by a literal `false` (`hotkey_antiafk_an`). Without a
-/// key set ([`keys::HOTKEY_ANTI_AFK`]) it holds nothing either way.
-pub fn anti_afk_hotkey_on(paths: &Paths) -> bool {
-    !literal_false(paths, keys::HOTKEY_ANTI_AFK_ON)
 }
 
 /// Whether the hotkey of the signature scanner is to be registered: off only by a literal `false`
@@ -1522,16 +1497,6 @@ pub fn stock_hotkey_trail(choice: &HotkeyChoice, registered: Result<(), String>)
 /// The line of the start trail about the hotkey of the stock scan into the stock of the unit.
 pub fn unit_stock_hotkey_trail(choice: &HotkeyChoice, registered: Result<(), String>) -> String {
     trail_line(Shortcut::UnitStock.trail_name(), choice, registered)
-}
-
-/// The line of the start trail about the hotkey of Anti-AFK: where the system cannot press keys (not Windows) it
-/// says so and registers nothing; else as the others.
-pub fn anti_afk_hotkey_trail(choice: &HotkeyChoice, registered: Result<(), String>) -> String {
-    let name = Shortcut::AntiAfk.trail_name();
-    if !crate::anti_afk::supported() {
-        return format!("{name}: entfaellt (Anti-AFK geht nur unter Windows)");
-    }
-    trail_line(name, choice, registered)
 }
 
 /// The line of the start trail about the hotkey of the signature scanner: where the screen cannot be read it says so
@@ -1615,8 +1580,6 @@ pub struct Settings {
     pub stock_hotkey: Option<Hotkey>,
     /// The hotkey that reads the info card under the pointer into the stock of the unit.
     pub unit_stock_hotkey: Option<Hotkey>,
-    /// The hotkey that switches Anti-AFK on and off; none until the player sets one.
-    pub anti_afk_hotkey: Option<Hotkey>,
     /// The hotkey that switches the signature scanner on and off; none until the player sets one.
     pub scanner_hotkey: Option<Hotkey>,
     /// The hotkey that clears the rows of the overlay; none until the player sets one.
@@ -1714,7 +1677,6 @@ impl Default for Settings {
             blueprint_hotkey: Hotkey::parse(DEFAULT_BLUEPRINT_HOTKEY),
             stock_hotkey: Hotkey::parse(DEFAULT_STOCK_HOTKEY),
             unit_stock_hotkey: Hotkey::parse(DEFAULT_UNIT_STOCK_HOTKEY),
-            anti_afk_hotkey: None,
             scanner_hotkey: None,
             clear_hotkey: None,
             learn_hotkey: None,
@@ -1783,7 +1745,6 @@ impl Settings {
             blueprint_hotkey,
             stock_hotkey,
             unit_stock_hotkey,
-            anti_afk_hotkey,
             scanner_hotkey,
             clear_hotkey,
             learn_hotkey,
@@ -1803,7 +1764,6 @@ impl Settings {
             blueprint_hotkey,
             stock_hotkey,
             unit_stock_hotkey,
-            anti_afk_hotkey,
             scanner_hotkey,
             clear_hotkey,
             learn_hotkey,
@@ -1845,7 +1805,8 @@ impl Settings {
             telemetry_board: crate::telemetry::board::Board::read(paths),
             telemetry_tab: paths.setting_int(crate::telemetry::board::SETTING_OVERLAY_TAB, 0, Some(0), None) as usize,
             tile_names: paths.setting_bool(crate::overlay_tabs::keys::TILE_NAMES, false),
-            dash_rows: paths.setting_bool(crate::overlay_tabs::keys::DASH_ROWS, crate::overlay_tabs::DASH_ROWS_FROM_THE_START),
+            dash_rows: paths
+                .setting_bool(crate::overlay_tabs::keys::DASH_ROWS, crate::overlay_tabs::DASH_ROWS_FROM_THE_START),
             warnings: crate::telemetry::warnings::Limits::read(paths),
             helmet: crate::helmet::Reminder::read(paths),
             contracts_max: paths.setting_int(
@@ -1990,32 +1951,68 @@ impl Row {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rows {
     list: VecDeque<Row>,
+    /// The texts of hints that came since the tab of the hints was last in sight, each once.
+    fresh: Vec<Message>,
 }
 
 impl Rows {
-    /// Puts a row on top and lets the oldest fall out beyond `max`.
+    /// Puts a row on top and lets the oldest fall out beyond `max`. A hint counts as unseen ([`Rows::unseen`]).
     pub fn push(&mut self, row: Row, max: usize) {
+        if let Row::Hint { text, .. } = &row
+            && !self.fresh.contains(text)
+        {
+            self.fresh.push(text.clone());
+        }
         self.list.push_front(row);
         self.trim(max);
     }
 
+    /// Like [`Rows::push`], but a hint does not count as unseen (one that stands again for the same cause).
+    pub fn push_quiet(&mut self, row: Row, max: usize) {
+        self.list.push_front(row);
+        self.trim(max);
+    }
+
+    /// How many different hints came since the tab of the hints was last in sight and still stand.
+    pub fn unseen(&self) -> usize {
+        self.fresh
+            .iter()
+            .filter(|text| self.list.iter().any(|row| matches!(row, Row::Hint { text: shown, .. } if shown == *text)))
+            .count()
+    }
+
+    /// The hints are in sight: none is unseen any more.
+    pub fn mark_seen(&mut self) {
+        self.fresh.clear();
+    }
+
     pub fn trim(&mut self, max: usize) {
         self.list.truncate(max.max(1));
+        self.forget_gone();
+    }
+
+    /// Forgets the unseen hints that no longer stand.
+    fn forget_gone(&mut self) {
+        let list = &self.list;
+        self.fresh.retain(|text| list.iter().any(|row| matches!(row, Row::Hint { text: shown, .. } if shown == text)));
     }
 
     /// Clears what is shown; the blueprints stay in the collection.
     pub fn clear(&mut self) {
         self.list.clear();
+        self.fresh.clear();
     }
 
     /// Takes away the hint rows of a contract that ended.
     pub fn remove_contract(&mut self, contract: &str) {
         self.list.retain(|r| !matches!(r, Row::Hint { contract: Some(c), .. } if c == contract));
+        self.forget_gone();
     }
 
     /// Takes away the hint rows without a contract whose text `gone` names.
     pub fn remove_hints(&mut self, gone: impl Fn(&Message) -> bool) {
         self.list.retain(|r| !matches!(r, Row::Hint { text, contract: None } if gone(text)));
+        self.forget_gone();
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Row> {
@@ -2222,8 +2219,8 @@ pub fn passes_clicks(
 pub fn game_running(process: Option<bool>, log_age: Option<f64>) -> bool {
     match process {
         Some(true) => true,
-        Some(false) => log_age.is_some_and(|age| age < EXIT_QUIET_SECONDS),
-        None => log_age.is_some_and(|age| age < crate::mission_log::GAME_IDLE_SEC),
+        Some(false) => log_age.is_some_and(|age| age < crate::game_start::quiet_after(true)),
+        None => log_age.is_some_and(|age| age < crate::game_start::quiet_after(false)),
     }
 }
 
@@ -2586,7 +2583,8 @@ mod tests {
             assert!(!Hotkey::stands_alone(code), "{code:#x}");
         }
         // Keys of typing are no hotkey at all.
-        for text in ["Space", "Leertaste", "Enter", "Esc", "Tab", "Links", "Left", "Up", "Entf", "Num", "Num+", "Num-"] {
+        for text in ["Space", "Leertaste", "Enter", "Esc", "Tab", "Links", "Left", "Up", "Entf", "Num", "Num+", "Num-"]
+        {
             assert_eq!(Hotkey::parse(text), None, "{text}");
             assert_eq!(Hotkey::parse(&format!("Strg+{text}")), None, "Strg+{text}");
         }
@@ -2604,6 +2602,50 @@ mod tests {
             assert_eq!(hotkey.key, 0x70 + n - 1, "{text}");
             assert_eq!(hotkey.text(), text, "written as read");
         }
+    }
+
+    #[test]
+    fn hints_count_as_unseen_once_each_until_they_are_seen_or_gone() {
+        let hint = |text: &str, contract: Option<&str>| Row::Hint {
+            text: Message::Plain(text.into()),
+            contract: contract.map(str::to_string),
+        };
+        let found = Row::Found {
+            name: "A".into(),
+            kind: String::new(),
+            code: String::new(),
+            time: String::new(),
+            caught_up: false,
+        };
+        let mut rows = Rows::default();
+        assert_eq!(rows.unseen(), 0);
+        rows.push(found, 9);
+        assert_eq!(rows.unseen(), 0, "finds do not count");
+        rows.push(hint("eins", None), 9);
+        assert_eq!(rows.unseen(), 1);
+        rows.push(hint("eins", None), 9);
+        assert_eq!(rows.unseen(), 1, "the same text counts once");
+        rows.push(hint("zwei", Some("Auftrag")), 9);
+        assert_eq!(rows.unseen(), 2, "a hint of a contract counts too");
+        rows.push_quiet(hint("drei", None), 9);
+        assert_eq!(rows.unseen(), 2, "a quiet one does not");
+        // What goes by itself no longer counts.
+        rows.remove_contract("Auftrag");
+        assert_eq!(rows.unseen(), 1);
+        rows.remove_hints(|text| text.render() == "eins");
+        assert_eq!(rows.unseen(), 0);
+        // Seen: none, and a hint that comes after counts again.
+        rows.push(hint("vier", None), 9);
+        rows.mark_seen();
+        assert_eq!(rows.unseen(), 0);
+        rows.push(hint("fuenf", None), 9);
+        assert_eq!(rows.unseen(), 1);
+        rows.clear();
+        assert_eq!(rows.unseen(), 0);
+        // A hint trimmed away no longer counts.
+        rows.push(hint("a", None), 1);
+        rows.push(hint("b", None), 1);
+        assert_eq!(rows.unseen(), 1);
     }
 
     #[test]
@@ -2806,7 +2848,9 @@ mod tests {
         assert_eq!(keys::SHOW_COOLDOWNS, "overlay_zeige_wartezeiten");
         paths.set_setting(keys::SHOW_COOLDOWNS, Value::Bool(false));
         let read = Settings::read(&paths).sections;
-        assert!(!read.contains(Section::Cooldowns) && read.contains(Section::Refinery) && read.contains(Section::Update));
+        assert!(
+            !read.contains(Section::Cooldowns) && read.contains(Section::Refinery) && read.contains(Section::Update)
+        );
         paths.set_setting(keys::SHOW_COOLDOWNS, Value::Bool(true));
         // The jobs of the fabricator by their own switch, the others stay.
         paths.set_setting(keys::SHOW_WORKBENCH, Value::Bool(false));
@@ -2841,7 +2885,9 @@ mod tests {
         assert!(read.contains(Section::Balance) && !read.contains(Section::Needs) && read.contains(Section::Health));
         paths.set_setting(keys::SHOW_HEALTH, Value::Bool(false));
         let read = Settings::read(&paths).sections;
-        assert!(!read.contains(Section::Health) && read.contains(Section::Balance) && read.contains(Section::Cooldowns));
+        assert!(
+            !read.contains(Section::Health) && read.contains(Section::Balance) && read.contains(Section::Cooldowns)
+        );
         assert!(Section::ALL.len() <= 16, "the set holds sixteen bits");
         // The line "earned today" is on until hidden, apart from the switches of the settings page.
         assert_eq!(keys::SHOW_EARNED_TODAY, "overlay_zeige_heute_verdient");
@@ -3007,65 +3053,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The hotkey that switches Anti-AFK has no default key: without one set it holds nothing, a literal `false`
-    /// switches it off, a key the player set is read like the others, and a key another shortcut holds is never
-    /// given up for it (there is no default to give way).
-    #[test]
-    fn the_hotkey_of_anti_afk_has_no_default_and_holds_only_a_key_the_player_set() {
-        let (paths, dir) = events_paths("antiafk-taste");
-        // Nothing set: nothing held, said so in the trail; the switch alone does not make a key.
-        assert_eq!(HotkeyChoice::read_anti_afk(&paths), HotkeyChoice::Off, "no default key");
-        assert_eq!(Settings::read(&paths).anti_afk_hotkey, None);
-        assert_eq!(Settings::default().anti_afk_hotkey, None);
-        assert!(DEFAULT_ANTI_AFK_HOTKEY.is_empty());
-        paths.set_setting(keys::HOTKEY_ANTI_AFK_ON, Value::Bool(true));
-        assert_eq!(HotkeyChoice::read_anti_afk(&paths), HotkeyChoice::Off, "on, but without a key");
-        assert_eq!(anti_afk_hotkey_trail(&HotkeyChoice::Off, Ok(())).contains("ausgeschaltet"), crate::anti_afk::supported());
-        // The names of the shortcut.
-        assert_eq!(Shortcut::AntiAfk.trail_name(), "Anti-AFK-Hotkey");
-        assert_eq!(Shortcut::AntiAfk.short_key(), "s_hk_kurz_antiafk");
-        assert_eq!(Shortcut::ALL.len(), SHORTCUTS);
-        assert_eq!(Shortcut::ALL[SHORTCUTS - 5], Shortcut::AntiAfk);
-        // A key the player set: registered, and the trail says so (where the system can press keys).
-        paths.set_setting(keys::HOTKEY_ANTI_AFK, Value::str("Alt+F9"));
-        let h = Hotkey::parse("Alt+F9").unwrap();
-        assert_eq!(HotkeyChoice::read_anti_afk(&paths), HotkeyChoice::Combination(h));
-        assert_eq!(Settings::read(&paths).anti_afk_hotkey, Some(h));
-        assert!(anti_afk_hotkey_on(&paths));
-        let trail = anti_afk_hotkey_trail(&HotkeyChoice::read_anti_afk(&paths), Ok(()));
-        if crate::anti_afk::supported() {
-            assert_eq!(trail, "Anti-AFK-Hotkey: Alt+F9 angemeldet (ok)");
-        } else {
-            assert_eq!(trail, "Anti-AFK-Hotkey: entfaellt (Anti-AFK geht nur unter Windows)");
-        }
-        // Switched off by a literal `false`: it holds nothing, the key stays in the settings.
-        paths.set_setting(keys::HOTKEY_ANTI_AFK_ON, Value::Bool(false));
-        assert!(!anti_afk_hotkey_on(&paths));
-        assert_eq!(HotkeyChoice::read_anti_afk(&paths), HotkeyChoice::Off);
-        assert_eq!(Settings::read(&paths).anti_afk_hotkey, None);
-        paths.set_setting(keys::HOTKEY_ANTI_AFK_ON, Value::Bool(true));
-        // A letter without a modifier is none.
-        paths.set_setting(keys::HOTKEY_ANTI_AFK, Value::str("A"));
-        assert_eq!(HotkeyChoice::read_anti_afk(&paths), HotkeyChoice::Wrong("A".into()));
-        assert_eq!(Settings::read(&paths).anti_afk_hotkey, None);
-        // The key of the overlay: taken, not given up and not moved to a spare, and the trail names the holder.
-        let overlay = Hotkey::parse(DEFAULT_HOTKEY).unwrap();
-        paths.set_setting(keys::HOTKEY_ANTI_AFK, Value::str(DEFAULT_HOTKEY));
-        assert_eq!(HotkeyChoice::read_anti_afk(&paths), HotkeyChoice::Taken(overlay, Shortcut::Overlay));
-        assert_eq!(Settings::read(&paths).anti_afk_hotkey, None);
-        assert_eq!(Settings::read(&paths).hotkey, Some(overlay), "the earlier shortcut keeps its key");
-        if crate::anti_afk::supported() {
-            let trail = anti_afk_hotkey_trail(&HotkeyChoice::read_anti_afk(&paths), Ok(()));
-            assert_eq!(trail, format!("Anti-AFK-Hotkey: {DEFAULT_HOTKEY} entfaellt (belegt durch Overlay-Hotkey)"));
-        }
-        // The key of the main window, left at its default: the same.
-        paths.set_setting(keys::HOTKEY_ANTI_AFK, Value::str(DEFAULT_MAIN_HOTKEY));
-        let main = Hotkey::parse(DEFAULT_MAIN_HOTKEY).unwrap();
-        assert_eq!(HotkeyChoice::read_anti_afk(&paths), HotkeyChoice::Taken(main, Shortcut::Main));
-        assert_eq!(HotkeyChoice::read_main(&paths), HotkeyChoice::Combination(main));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
     /// The hotkey that switches the signature scanner has no default key either: without one set it holds nothing,
     /// a literal `false` switches it off, a key the player set is read like the others (F22 by itself too, as the
     /// Stream Deck sends it), and a key another shortcut holds is never given up for it. Its own reading is the last
@@ -3095,9 +3082,9 @@ mod tests {
             assert_eq!(trail, "Scanner-Hotkey: entfaellt (der Scanner liest hier keinen Bildschirm)");
         }
         // The shortcuts before it keep their places in the reading.
-        paths.set_setting(keys::HOTKEY_ANTI_AFK, Value::str("Alt+F9"));
+        paths.set_setting(keys::HOTKEY_MAIN, Value::str("Alt+F9"));
         let alt_f9 = Hotkey::parse("Alt+F9").unwrap();
-        assert_eq!(HotkeyChoice::read_anti_afk(&paths), HotkeyChoice::Combination(alt_f9));
+        assert_eq!(HotkeyChoice::read_main(&paths), HotkeyChoice::Combination(alt_f9));
         assert_eq!(HotkeyChoice::read_scanner(&paths), HotkeyChoice::Combination(f22));
         assert_eq!(HotkeyChoice::read_stock(&paths).combination(), Hotkey::parse(DEFAULT_STOCK_HOTKEY));
         assert_eq!(HotkeyChoice::read_unit_stock(&paths).combination(), Hotkey::parse(DEFAULT_UNIT_STOCK_HOTKEY));
@@ -3107,10 +3094,10 @@ mod tests {
         assert_eq!(HotkeyChoice::read_scanner(&paths), HotkeyChoice::Off);
         assert_eq!(Settings::read(&paths).scanner_hotkey, None);
         paths.set_setting(keys::HOTKEY_SCANNER_ON, Value::Bool(true));
-        // The key of Anti-AFK: taken by the earlier one, never moved.
+        // The key of the main window: taken by the earlier one, never moved.
         paths.set_setting(keys::HOTKEY_SCANNER, Value::str("Alt+F9"));
-        if crate::anti_afk::supported() && crate::screen_grab::supported() {
-            assert_eq!(HotkeyChoice::read_scanner(&paths), HotkeyChoice::Taken(alt_f9, Shortcut::AntiAfk));
+        if crate::screen_grab::supported() {
+            assert_eq!(HotkeyChoice::read_scanner(&paths), HotkeyChoice::Taken(alt_f9, Shortcut::Main));
             assert_eq!(Settings::read(&paths).scanner_hotkey, None);
         }
         let _ = std::fs::remove_dir_all(dir);
@@ -3304,7 +3291,6 @@ mod tests {
         paths.set_setting(keys::HOTKEY_SEARCH_ON, Value::Bool(false));
         assert_eq!(HotkeyChoice::read_picture(&paths), HotkeyChoice::Combination(f9));
         // Every default and every spare apart: nothing moves without a collision.
-        // (Anti-AFK has no default key: it holds nothing.)
         let defaults = Shortcut::ALL.map(|s| match Hotkey::parse(s.setting().1) {
             Some(hotkey) => (HotkeyChoice::Combination(hotkey), true),
             None => (HotkeyChoice::Off, true),
@@ -3319,7 +3305,9 @@ mod tests {
         read[1] = (HotkeyChoice::Combination(f9), false);
         read[2] = (HotkeyChoice::Combination(f9), false);
         assert_eq!(resolve(read.clone(), [true; SHORTCUTS])[2], HotkeyChoice::Taken(f9, Shortcut::Scan));
-        assert_eq!(resolve(read, [true, false, true, true, true, true, true, true, true, true, true, true, true])[2], HotkeyChoice::Combination(f9));
+        let mut registered = [true; SHORTCUTS];
+        registered[1] = false;
+        assert_eq!(resolve(read, registered)[2], HotkeyChoice::Combination(f9));
         let spares: Vec<Hotkey> = SPARE_HOTKEYS.iter().filter_map(|s| Hotkey::parse(s)).collect();
         assert_eq!(spares.len(), SPARE_HOTKEYS.len());
         assert!(fresh.iter().filter_map(HotkeyChoice::hotkey).all(|h| !spares.contains(&h)));

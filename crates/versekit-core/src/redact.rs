@@ -495,7 +495,8 @@ mod tests {
         assert_eq!(r.redact("GET https://x.de/a?id=3&token=geheim&b=1"), "GET https://x.de/a?id=3&token=<geheim>&b=1");
         assert_eq!(r.redact("Authorization: Bearer abc.def"), "Authorization: <geheim>");
         assert_eq!(r.redact("DPoP-Nonce: n1"), "DPoP-Nonce: <geheim>");
-        for line in ["server.game.telemetry.passphrase = abc123", "name=\"GameTelemetryPassphrase\" value=\"abc123\"/>"] {
+        for line in ["server.game.telemetry.passphrase = abc123", "name=\"GameTelemetryPassphrase\" value=\"abc123\"/>"]
+        {
             assert!(!r.redact(line).contains("abc123"), "{}", r.redact(line));
         }
         assert_eq!(r.redact("t eyJhbGciOi.eyJzdWIiOi.sig"), "t <geheim>");

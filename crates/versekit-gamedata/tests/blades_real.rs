@@ -83,7 +83,8 @@ fn the_blade_slot_of_every_ship_offers_only_the_blades_of_that_ship() {
     assert!(several.is_empty(), "blades with more than one tag: {several:?}");
 
     // The F8C Lightning: the blades with the tag of the Lightning, never those of other ships.
-    let (slot, offered) = blades(&ships, &parts, "F8C Lightning", "ANVL_Lightning_F8C").expect("the F8C has a blade slot");
+    let (slot, offered) =
+        blades(&ships, &parts, "F8C Lightning", "ANVL_Lightning_F8C").expect("the F8C has a blade slot");
     let names: Vec<String> = offered.iter().map(|p| format!("{} ({})", p.name, p.class)).collect();
     println!("F8C: factory {:?}, offered {names:?}", slot.factory);
     assert!(offered.iter().all(|p| p.tags.iter().any(|t| t.eq_ignore_ascii_case("ANVL_Lighting_Blade"))), "{names:?}");

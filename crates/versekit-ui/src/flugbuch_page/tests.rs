@@ -37,7 +37,8 @@ const OWN: &str = "RSI_Polaris_465232524500";
 
 /// A data folder and a game folder of their own, so that nothing real is touched.
 fn world(tag: &str) -> (PathBuf, Paths) {
-    let root = std::env::temp_dir().join(format!("versekit-flugbuch-seite-{tag}-{}", versekit_core::testdir::run_tag()));
+    let root =
+        std::env::temp_dir().join(format!("versekit-flugbuch-seite-{tag}-{}", versekit_core::testdir::run_tag()));
     let _ = std::fs::remove_dir_all(&root);
     let (home, game) = (root.join("home"), root.join("LIVE"));
     std::fs::create_dir_all(&home).unwrap();
@@ -153,7 +154,10 @@ fn head_name(brief: &Brief) -> String {
 /// How many heads of sessions stand.
 fn heads(harness: &Harness<'static, FlightState>) -> usize {
     let view = harness.state().view.clone().expect("loaded");
-    view.briefs.iter().filter(|brief| harness.query_by_role_and_label(Role::Button, &head_name(brief)).is_some()).count()
+    view.briefs
+        .iter()
+        .filter(|brief| harness.query_by_role_and_label(Role::Button, &head_name(brief)).is_some())
+        .count()
 }
 
 /// Clicks the head of the session that began at `start`.
@@ -177,7 +181,10 @@ fn the_page_shows_a_box_per_session_the_newest_open() {
     assert_eq!(state.open, [view.briefs[0].start].into_iter().collect(), "only the newest is open");
     assert_eq!(state.selected, Some(view.briefs[0].start), "the export takes the newest");
     // The head of each box counts what happened; only the newest has the contract and its blueprint.
-    assert!(head_name(&view.briefs[0]).contains("1 Ort · Aufträge: 1 angenommen, 1 beendet · 1 Bauplan"), "the head of the newest");
+    assert!(
+        head_name(&view.briefs[0]).contains("1 Ort · Aufträge: 1 angenommen, 1 beendet · 1 Bauplan"),
+        "the head of the newest"
+    );
     assert!(!head_name(&view.briefs[1]).contains("Aufträge"), "the older one has no contract");
     assert_eq!(heads(&harness), 2, "a head per session");
     // The newest is open: its legs and below them what happened.
@@ -218,7 +225,7 @@ fn the_views_choose_the_lines_and_are_kept() {
     assert_eq!(labels(&harness, "Quantensprung nach"), 0, "no jump under contracts");
     assert!(labels(&harness, "Nyx Levski · ") > 0, "the contract stands under the leg it happened in");
     click_tab(&mut harness, "s_flb_l_reisen");
-    assert!(labels(&harness, "Quantensprung nach") > 0);
+    assert_eq!(labels(&harness, "Quantensprung nach"), 0, "the travels show the places, no line under them");
     assert_eq!(labels(&harness, "Auftrag angenommen"), 0, "no contract under travel");
     // Kept in the settings: the page opened anew starts with it.
     assert_eq!(paths.setting(SETTING_VIEW).as_deref(), Some("reisen"));
@@ -283,8 +290,101 @@ fn every_on_the_way_one_after_the_other_is_one_line_from_place_to_place() {
         .collect();
     assert_eq!(shown.len(), 5, "three legs and the two jumps: {shown:?}");
     assert!(shown[0].0 && shown[1].0 && shown[4].0, "{shown:?}");
-    assert!(shown[1].1.contains(" → ") && shown[1].1.contains("2 eigene Sprünge"), "one leg from place to place: {shown:?}");
+    assert!(
+        shown[1].1.contains(" → ") && shown[1].1.contains("2 eigene Sprünge"),
+        "one leg from place to place: {shown:?}"
+    );
     assert_eq!((shown[2], shown[3]), ((false, "Quantensprung"), (false, "Quantensprung")), "each jump below the way");
+}
+
+/// A session of two stays with jumps in both and a way between them.
+fn two_stays() -> Harness<'static, FlightState> {
+    let at = SAMPLE_START;
+    let place = |seconds: i64, number: &str| Event {
+        at: at + seconds,
+        kind: Kind::Place,
+        data: Data { place: Some(number.to_string()), ..Data::default() },
+    };
+    let jump = |seconds: i64| Event { at: at + seconds, kind: Kind::Jump, data: Data::default() };
+    let events = vec![place(100, "1"), jump(150), jump(180), place(300, "0"), place(400, "2"), jump(450)];
+    of_sessions(vec![Session { start: at, end: at + 1800, account: String::new(), events }])
+}
+
+fn entry_times(harness: &mut Harness<'static, FlightState>, lens: Lens) -> Vec<(bool, String)> {
+    harness.state_mut().set_lens(lens);
+    let view = harness.state().view.clone().expect("loaded");
+    let filtered = harness.state_mut().filtered(&view, SAMPLE_START, Lang::De).expect("worked out");
+    filtered
+        .entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Leg { text, .. } => (true, text.clone()),
+            Entry::Line { time, .. } => (false, time.clone()),
+        })
+        .collect()
+}
+
+#[test]
+fn the_newest_stands_on_top_in_every_view_and_the_export_keeps_the_time_order() {
+    let mut harness = two_stays();
+    let times = |seconds: &[i64]| -> Vec<String> { seconds.iter().map(|s| clock(SAMPLE_START + s)).collect() };
+    // All: the way and the second stay come before the first stay, and inside the first stay the later jump first.
+    let all = entry_times(&mut harness, Lens::All);
+    let lines: Vec<String> = all.iter().filter(|(leg, _)| !leg).map(|(_, time)| time.clone()).collect();
+    assert_eq!(lines, times(&[450, 180, 150]), "the lines stand newest first: {all:?}");
+    let legs: Vec<usize> = all.iter().enumerate().filter(|(_, (leg, _))| *leg).map(|(i, _)| i).collect();
+    assert_eq!(legs.len(), 3, "{all:?}");
+    assert!(!all[legs[2] + 1].0 && !all[legs[2] + 2].0, "the two jumps stand under the oldest leg: {all:?}");
+    // Contracts and danger keep the order too (here nothing of them: no line, the stays only where something was).
+    // The travels: the stays, newest first, and no line.
+    let travel = entry_times(&mut harness, Lens::Travel);
+    assert!(travel.iter().all(|(leg, _)| *leg), "no line under the travels: {travel:?}");
+    assert_eq!(travel.len(), 2, "{travel:?}");
+    // The export stays forward (in the view "All": the travels show the stays only).
+    harness.state_mut().set_lens(Lens::All);
+    let view = harness.state().view.clone().expect("loaded");
+    let filtered = harness.state_mut().filtered(&view, SAMPLE_START, Lang::De).expect("worked out");
+    let starts: Vec<i64> = filtered.sections.iter().map(|section| section.from).collect();
+    assert!(starts.windows(2).all(|pair| pair[0] <= pair[1]), "the export runs forward: {starts:?}");
+    assert_eq!(starts.len(), 3);
+}
+
+#[test]
+fn the_view_travels_shows_the_stays_and_no_line_keeps_the_head_and_is_kept() {
+    let (root, paths, mut harness) = loaded("stationen", 1100.0);
+    assert!(labels(&harness, "Quantensprung nach") > 0, "the other views show the jump");
+    let heads_of_all = heads(&harness);
+    assert!(heads_of_all > 0);
+    assert!(
+        harness.query_by_role_and_label(Role::Tab, "Nur Stationen").is_none(),
+        "no view of its own for the places any more"
+    );
+    click_tab(&mut harness, "s_flb_l_reisen");
+    assert_eq!(heads(&harness), heads_of_all, "the head of a session (places, jumps, ship) stays");
+    assert!(labels(&harness, "Nyx Levski · ") > 0, "the stay stands");
+    assert_eq!(labels(&harness, " → "), 0, "no way between the places");
+    assert_eq!(labels(&harness, "Quantensprung nach"), 0, "no line under a place");
+    assert_eq!(labels(&harness, "Auftrag angenommen"), 0);
+    // The technical switch adds no line to this view.
+    harness.state_mut().set_technical(true);
+    harness.run_steps(3);
+    assert_eq!(labels(&harness, "Quantensprung nach"), 0);
+    assert_eq!(labels(&harness, "Shard"), 0);
+    assert_eq!(paths.setting(SETTING_VIEW).as_deref(), Some("reisen"));
+    assert_eq!(FlightState::of(&paths).lens, Lens::Travel, "a new page reads it");
+    // Someone who kept the view "stationen" of the version before lands on the travels.
+    paths.set_setting(SETTING_VIEW, Value::str("stationen"));
+    assert_eq!(FlightState::of(&paths).lens, Lens::Travel, "the old name opens the travels");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_travels_view_has_only_legs_of_the_stays() {
+    let mut harness = two_stays();
+    let places = entry_times(&mut harness, Lens::Travel);
+    assert!(places.iter().all(|(leg, _)| *leg), "no line: {places:?}");
+    assert_eq!(places.len(), 2, "the two stays, not the way: {places:?}");
+    assert!(places.iter().all(|(_, text)| !text.contains(" → ")), "{places:?}");
 }
 
 #[test]
@@ -310,7 +410,12 @@ fn many_sessions_stand_in_pages() {
     let sessions: Vec<Session> = (0..45)
         .map(|n| {
             let start = SAMPLE_START + n * 86_400;
-            Session { start, end: start + 600, account: String::new(), events: vec![Event { at: start, kind: Kind::Start, data: Data::default() }] }
+            Session {
+                start,
+                end: start + 600,
+                account: String::new(),
+                events: vec![Event { at: start, kind: Kind::Start, data: Data::default() }],
+            }
         })
         .collect();
     let mut harness = of_sessions(sessions);
@@ -522,7 +627,11 @@ fn a_long_session_draws_only_the_lines_in_view() {
     let at = SAMPLE_START;
     // Two places by turns: every change is a leg of its own.
     let events = (0..4000)
-        .map(|n| Event { at: at + n, kind: Kind::Place, data: Data { place: Some((1 + n % 2).to_string()), ..Data::default() } })
+        .map(|n| Event {
+            at: at + n,
+            kind: Kind::Place,
+            data: Data { place: Some((1 + n % 2).to_string()), ..Data::default() },
+        })
         .collect();
     let harness = of_sessions(vec![Session { start: at, end: at + 4000, account: String::new(), events }]);
     let drawn = harness.query_all_by_label_contains(&t("s_uv_ort_unbekannt")).count();
@@ -590,7 +699,8 @@ fn the_saved_sessions_show_at_once_while_the_logs_are_read() {
 // The finishing touches: long lines wrap, the words, the own jumps
 // ---------------------------------------------------------------------------
 
-const LONG_CONTRACT: &str = "Retake the Outpost and hold it against every wave of the attackers until the relief arrives at last";
+const LONG_CONTRACT: &str =
+    "Retake the Outpost and hold it against every wave of the attackers until the relief arrives at last";
 const LONG_PLACE: &str = "Observation Platform on the far side of the moon with a name nobody can say in one breath";
 
 /// What the frame drew as text: each line with the number of its rows and whether the galley had to shorten it.
@@ -655,7 +765,8 @@ fn long_lines_wrap_and_nothing_is_cut_at_any_width_in_both_languages() {
         for width in [380.0, 520.0, 900.0] {
             let (texts, overflow) = draw_long(width, language, "lang", Lens::All);
             assert!(overflow <= 0.5, "{language:?} at {width}: {overflow}");
-            let cut: Vec<&str> = texts.iter().filter(|(_, _, elided)| *elided).map(|(text, ..)| text.as_str()).collect();
+            let cut: Vec<&str> =
+                texts.iter().filter(|(_, _, elided)| *elided).map(|(text, ..)| text.as_str()).collect();
             assert!(cut.is_empty(), "{language:?} at {width}: shortened {cut:?}");
             // The long lines are there whole.
             for part in [LONG_CONTRACT, LONG_PLACE] {
@@ -676,10 +787,17 @@ fn the_legs_of_the_travels_wrap_and_nothing_is_cut_at_any_width_in_both_language
         for width in [360.0, 380.0, 520.0, 900.0] {
             let (texts, overflow) = draw_long(width, language, "reisen-breit", Lens::Travel);
             assert!(overflow <= 0.5, "{language:?} at {width}: {overflow}");
-            let cut: Vec<&str> = texts.iter().filter(|(_, _, elided)| *elided).map(|(text, ..)| text.as_str()).collect();
+            let cut: Vec<&str> =
+                texts.iter().filter(|(_, _, elided)| *elided).map(|(text, ..)| text.as_str()).collect();
             assert!(cut.is_empty(), "{language:?} at {width}: shortened {cut:?}");
-            assert!(texts.iter().any(|(text, ..)| text.contains(LONG_PLACE)), "{language:?} at {width}: the place whole");
-            assert!(!texts.iter().any(|(text, ..)| text.contains(LONG_CONTRACT)), "{language:?} at {width}: no contract line under travel");
+            assert!(
+                texts.iter().any(|(text, ..)| text.contains(LONG_PLACE)),
+                "{language:?} at {width}: the place whole"
+            );
+            assert!(
+                !texts.iter().any(|(text, ..)| text.contains(LONG_CONTRACT)),
+                "{language:?} at {width}: no contract line under travel"
+            );
         }
     }
     set_thread_language(Choice::Auto);
@@ -691,7 +809,8 @@ fn the_rows_of_a_session_are_as_tall_as_their_text() {
     theme::set_thread_current("krt");
     let ctx = egui::Context::default();
     crate::install(&ctx);
-    let line = |text: &str| Entry::Line { time: "10:00:00".into(), icon: "map-pin", text: text.into(), tip: text.into() };
+    let line =
+        |text: &str| Entry::Line { time: "10:00:00".into(), icon: "map-pin", text: text.into(), tip: text.into() };
     let mut heights = (0.0, 0.0, 0.0);
     ctx.run_ui(egui::RawInput::default(), |ui| {
         heights = (

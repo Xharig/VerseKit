@@ -490,10 +490,34 @@ mod tests {
             gimbal("remote", "Remote Turret", 3, &["$GLSN_Shiv_Remote_Turret"]),
         ]);
         let shop = vec![
-            ShopPart { code: "m5a".into(), name: "M5A Cannon".into(), group: "Guns".into(), size: "3".into(), ..ShopPart::default() },
-            ShopPart { code: "big".into(), name: "Big Cannon".into(), group: "Guns".into(), size: "4".into(), ..ShopPart::default() },
-            ShopPart { code: "vp3".into(), name: "VariPuck S3 Gimbal Mount".into(), group: "Turrets".into(), size: "3".into(), ..ShopPart::default() },
-            ShopPart { code: "odd".into(), name: "Odd Turret".into(), group: "Turrets".into(), size: "3".into(), ..ShopPart::default() },
+            ShopPart {
+                code: "m5a".into(),
+                name: "M5A Cannon".into(),
+                group: "Guns".into(),
+                size: "3".into(),
+                ..ShopPart::default()
+            },
+            ShopPart {
+                code: "big".into(),
+                name: "Big Cannon".into(),
+                group: "Guns".into(),
+                size: "4".into(),
+                ..ShopPart::default()
+            },
+            ShopPart {
+                code: "vp3".into(),
+                name: "VariPuck S3 Gimbal Mount".into(),
+                group: "Turrets".into(),
+                size: "3".into(),
+                ..ShopPart::default()
+            },
+            ShopPart {
+                code: "odd".into(),
+                name: "Odd Turret".into(),
+                group: "Turrets".into(),
+                size: "3".into(),
+                ..ShopPart::default()
+            },
         ];
         let traits = HashMap::new();
         let sources = Sources { craft: &[], traits: &traits, shop: &shop, parts: &parts };
@@ -534,7 +558,13 @@ mod tests {
     }
 
     fn shop(code: &str, name: &str) -> ShopPart {
-        ShopPart { code: code.into(), name: name.into(), group: "Flight Blade".into(), size: "1".into(), ..ShopPart::default() }
+        ShopPart {
+            code: code.into(),
+            name: name.into(),
+            group: "Flight Blade".into(),
+            size: "1".into(),
+            ..ShopPart::default()
+        }
     }
 
     fn slot(factory: Option<(&str, &str)>) -> SlotInfo {
@@ -561,9 +591,24 @@ mod tests {
             blade("f8c", "Flight Blade", "Controller_Flight_ANVL_Lightning_F8C", &["ANVL_Lighting_Blade"]),
             blade("f8", "Flight Blade", "Controller_Flight_ANVL_Lightning_F8", &["ANVL_Lighting_Blade"]),
             blade("glad", "Gladius Standard Flight Blade", "Controller_Flight_AEGS_Gladius", &["AEGS_Gladius_Blade"]),
-            blade("glad-hnd", "Gladius PHB Flight Blade", "Controller_Flight_AEGS_Gladius_Blade_HND", &["AEGS_Gladius_Blade"]),
-            blade("asgard", "Anvil Asgard Standard Flight Blade", "Controller_Flight_ANVL_Asgard", &["ANVL_Asgard_Blade"]),
-            blade("stalker", "Avenger Stalker PHB Flight Blade", "Controller_Flight_AEGS_Avenger_Stalker_Flight_Blade_HND", &["AEGS_Avenger_Blade"]),
+            blade(
+                "glad-hnd",
+                "Gladius PHB Flight Blade",
+                "Controller_Flight_AEGS_Gladius_Blade_HND",
+                &["AEGS_Gladius_Blade"],
+            ),
+            blade(
+                "asgard",
+                "Anvil Asgard Standard Flight Blade",
+                "Controller_Flight_ANVL_Asgard",
+                &["ANVL_Asgard_Blade"],
+            ),
+            blade(
+                "stalker",
+                "Avenger Stalker PHB Flight Blade",
+                "Controller_Flight_AEGS_Avenger_Stalker_Flight_Blade_HND",
+                &["AEGS_Avenger_Blade"],
+            ),
         ]);
         let wares = [
             shop("id:1", "Anvil Asgard Standard Flight Blade"),
@@ -582,8 +627,12 @@ mod tests {
         assert_eq!(f8c[0].reference, "f8c", "the factory blade wins among those of the same name");
         assert_eq!(f8c[0].origin, Origin::ShipOnly, "no shop ware of the same name lends it price and shop");
         // The Gladius: its own two, the one in the shop with the shop's identifier and origin.
-        let gladius =
-            choices(&sources, "FlightController", Some(1), Some(&slot(Some(("glad", "Gladius Standard Flight Blade")))));
+        let gladius = choices(
+            &sources,
+            "FlightController",
+            Some(1),
+            Some(&slot(Some(("glad", "Gladius Standard Flight Blade")))),
+        );
         assert_eq!(names(&gladius), ["Gladius PHB Flight Blade", "Gladius Standard Flight Blade"]);
         let bought = gladius.iter().find(|c| c.name == "Gladius PHB Flight Blade").expect("in the list");
         assert_eq!((bought.reference.as_str(), bought.origin), ("id:3", Origin::Buyable));
@@ -643,7 +692,10 @@ mod tests {
             required: lightning,
             ..Default::default()
         };
-        assert_eq!(names(&choices(&sources, "Paints", None, Some(&slot(None, Some(fit))))), ["Lightning Platinum Livery"]);
+        assert_eq!(
+            names(&choices(&sources, "Paints", None, Some(&slot(None, Some(fit))))),
+            ["Lightning Platinum Livery"]
+        );
         // Counter-check: without the slot every paint stands there.
         assert_eq!(choices(&sources, "Paints", None, None).len(), 4);
     }

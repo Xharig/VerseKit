@@ -1630,7 +1630,8 @@ pub fn tab_row_line(ui: &Ui, scheme: &Scheme, row: Rect, chosen: Option<Rect>) {
     let painter = ui.painter();
     painter.hline(row.x_range(), row.bottom(), Stroke::new(1.0, color(scheme.accent)));
     if let Some(tab) = chosen.filter(|tab| (tab.bottom() - row.bottom()).abs() < 1.0) {
-        let gap = Rect::from_min_max(pos2(tab.left() + 1.0, tab.bottom() - 1.0), pos2(tab.right() - 1.0, tab.bottom() + 1.0));
+        let gap =
+            Rect::from_min_max(pos2(tab.left() + 1.0, tab.bottom() - 1.0), pos2(tab.right() - 1.0, tab.bottom() + 1.0));
         painter.rect_filled(gap, CornerRadius::ZERO, color(scheme.surface));
     }
 }
@@ -1751,15 +1752,62 @@ impl TabSize {
 /// A [`tab`] of the size `size`, at most `most` wide: a longer name ends with an ellipsis (the whole name is the name
 /// of the tab for screen readers).
 pub fn tab_in(ui: &mut Ui, scheme: &Scheme, on: bool, text: &str, size: TabSize, most: f32) -> Response {
-    tab_drawn(ui, scheme, on, text, size, most, egui::TextWrapMode::Truncate)
+    tab_drawn(ui, scheme, on, text, size, most, egui::TextWrapMode::Truncate, None)
+}
+
+/// A mark at the right of the name of a tab: a dot in the accent, with a short count in it where `shown` is not empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabMark<'a> {
+    /// The count written in the dot (`"3"`, `"9+"`); empty: the dot alone.
+    pub shown: &'a str,
+    /// What a screen reader says besides the name ("3 new notes").
+    pub spoken: &'a str,
+    /// The dot stands in the padding at the right edge of the tab and takes no room (for the count, never): where
+    /// the names would have to be cut to make room for it.
+    pub in_padding: bool,
+}
+
+/// The gap between the name of a tab and its mark.
+const TAB_MARK_GAP: f32 = 3.0;
+
+/// The width a [`TabMark`] takes beside the name in a tab of `size`: the dot (as high as the line, a little wider for
+/// a count) and the gap before it; `0` without a mark.
+pub fn tab_mark_width(ui: &Ui, size: TabSize, shown: Option<&str>) -> f32 {
+    let Some(shown) = shown else { return 0.0 };
+    TAB_MARK_GAP + tab_mark_diameter(ui, size, shown)
+}
+
+fn tab_mark_diameter(ui: &Ui, size: TabSize, shown: &str) -> f32 {
+    let (style, _) = size.style();
+    let line = line_galley(ui, "0", style.clone());
+    if shown.is_empty() {
+        (line.size().y * 0.55).round().max(6.0)
+    } else {
+        (line_galley(ui, shown, style).size().x + 6.0).max(line.size().y)
+    }
+}
+
+/// A [`tab_in`] with a [`TabMark`] after its name; the mark takes `tab_mark_width` of the `most`, the name keeps what
+/// is left.
+pub fn tab_marked(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    on: bool,
+    text: &str,
+    size: TabSize,
+    most: f32,
+    mark: Option<TabMark<'_>>,
+) -> Response {
+    tab_drawn(ui, scheme, on, text, size, most, egui::TextWrapMode::Truncate, mark)
 }
 
 /// A [`tab`] at most `most` wide whose longer name wraps into more lines (a name that has to stand whole, such as
 /// the name of a device).
 pub fn tab_wrapped(ui: &mut Ui, scheme: &Scheme, on: bool, text: &str, most: f32) -> Response {
-    tab_drawn(ui, scheme, on, text, TabSize::Page, most, egui::TextWrapMode::Wrap)
+    tab_drawn(ui, scheme, on, text, TabSize::Page, most, egui::TextWrapMode::Wrap, None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tab_drawn(
     ui: &mut Ui,
     scheme: &Scheme,
@@ -1768,12 +1816,23 @@ fn tab_drawn(
     size: TabSize,
     most: f32,
     wrap: egui::TextWrapMode,
+    mark: Option<TabMark<'_>>,
 ) -> Response {
     let (style, room) = size.style();
-    let galley = WidgetText::from(text).into_galley(ui, Some(wrap), (most - room.x).max(1.0), FontSelection::Style(style));
-    let (rect, response) = ui.allocate_exact_size(galley.size() + room, Sense::click());
+    let mark_room = tab_mark_width(ui, size, mark.filter(|m| !m.in_padding).map(|m| m.shown));
+    let galley = WidgetText::from(text).into_galley(
+        ui,
+        Some(wrap),
+        (most - room.x - mark_room).max(1.0),
+        FontSelection::Style(style.clone()),
+    );
+    let (rect, response) = ui.allocate_exact_size(galley.size() + room + vec2(mark_room, 0.0), Sense::click());
     let enabled = ui.is_enabled();
-    response.widget_info(|| WidgetInfo::selected(Role::Tab, enabled, on, text));
+    let spoken = match mark {
+        Some(mark) => format!("{text}, {}", mark.spoken),
+        None => text.to_string(),
+    };
+    response.widget_info(|| WidgetInfo::selected(Role::Tab, enabled, on, &spoken));
     if ui.is_rect_visible(rect) {
         let radius = control_radius(scheme).nw;
         let corners = CornerRadius { nw: radius, ne: radius, sw: 0, se: 0 };
@@ -1785,8 +1844,36 @@ fn tab_drawn(
             let top = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + 2.0));
             painter.rect_filled(top, corners, color(scheme.accent));
         }
-        let pos = pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0);
+        let content = galley.size().x + mark_room;
+        let left = rect.center().x - content / 2.0;
+        let pos = pos2(left, rect.center().y - galley.size().y / 2.0);
+        let name_width = galley.size().x;
         painter.galley(pos, galley, color(colors.text));
+        if let Some(mark) = mark {
+            let (d, center) = if mark.in_padding {
+                let d = tab_mark_diameter(ui, size, "").min(room.x / 2.0 - 1.0);
+                (d, pos2(rect.right() - d / 2.0 - 0.5, rect.center().y))
+            } else {
+                let d = tab_mark_diameter(ui, size, mark.shown);
+                (d, pos2(left + name_width + TAB_MARK_GAP + d / 2.0, rect.center().y))
+            };
+            ui.painter().circle_filled(center, d / 2.0, color(scheme.accent));
+            if !mark.shown.is_empty() {
+                // The count in the color of the scheme that reads better on the accent.
+                let ink = if scheme.bg.contrast(scheme.accent) >= scheme.fg.contrast(scheme.accent) {
+                    scheme.bg
+                } else {
+                    scheme.fg
+                };
+                ui.painter().text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    mark.shown,
+                    style.resolve(ui.style()),
+                    color(ink),
+                );
+            }
+        }
     }
     focus_ring(ui, &response, scheme, control_radius(scheme));
     crate::highlight::mark(ui, scheme, rect, &[text]);
@@ -1872,7 +1959,8 @@ pub fn progress(ui: &mut Ui, scheme: &Scheme, fraction: f32, width: f32, name: &
             info.value = Some(f64::from((fraction * 100.0).round()));
             info
         });
-        let radius = CornerRadius::same(if scheme.square || scheme.flat_gauges { 0 } else { (PROGRESS_HEIGHT / 2.0) as u8 });
+        let radius =
+            CornerRadius::same(if scheme.square || scheme.flat_gauges { 0 } else { (PROGRESS_HEIGHT / 2.0) as u8 });
         ui.painter().rect_filled(rect, radius, color(scheme.track));
         let mut done = rect;
         done.set_width(rect.width() * fraction);
@@ -2282,10 +2370,7 @@ pub fn nav_section<R>(
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), NAV_GROUP_HEIGHT), Sense::hover());
     let (name_rect, fold_rect) = {
         let split = (rect.right() - NAV_FOLD_WIDTH).max(rect.left());
-        (
-            Rect::from_min_max(rect.min, pos2(split, rect.max.y)),
-            Rect::from_min_max(pos2(split, rect.min.y), rect.max),
-        )
+        (Rect::from_min_max(rect.min, pos2(split, rect.max.y)), Rect::from_min_max(pos2(split, rect.min.y), rect.max))
     };
     // The name: a click opens a page of the group, dragging moves the whole group (click and drag, so a click
     // never starts a drag). The arrow beside it only folds.
@@ -3355,7 +3440,8 @@ pub mod drawn_cards {
     pub fn take_split() -> (Vec<(egui::Rect, egui::Rect)>, Vec<egui::Rect>) {
         let cards = CARDS.with(|cards| std::mem::take(&mut *cards.borrow_mut()));
         let last_of = |frame: u64| cards.iter().filter(|(.., (f, _))| *f == frame).map(|(.., (_, p))| *p).max();
-        let shown: Vec<_> = cards.iter().filter(|(.., (frame, pass))| last_of(*frame) == Some(*pass)).copied().collect();
+        let shown: Vec<_> =
+            cards.iter().filter(|(.., (frame, pass))| last_of(*frame) == Some(*pass)).copied().collect();
         let (floating, page): (Vec<_>, Vec<_>) = shown.into_iter().partition(|(_, _, floating, _)| *floating);
         (
             page.into_iter().map(|(rect, clip, ..)| (rect, clip)).collect(),
@@ -3446,7 +3532,12 @@ pub fn card<R>(ui: &mut Ui, scheme: &Scheme, add_contents: impl FnOnce(&mut Ui) 
         row_cards::end_card(added);
     }
     let rect = shown.response.rect;
-    drawn_cards::note(rect, ui.clip_rect(), ui.layer_id().order != egui::Order::Background, (ui.ctx().cumulative_frame_nr(), ui.ctx().cumulative_pass_nr()));
+    drawn_cards::note(
+        rect,
+        ui.clip_rect(),
+        ui.layer_id().order != egui::Order::Background,
+        (ui.ctx().cumulative_frame_nr(), ui.ctx().cumulative_pass_nr()),
+    );
     paint_corner_marks(ui, scheme, rect, radius);
     shown
 }
@@ -4188,11 +4279,10 @@ pub fn community_height(height: f32, pixels_per_point: f32) -> f32 {
     community_size(height * pixels_per_point) as f32 / pixels_per_point
 }
 
-/// The community mark: white, in the accent on hover,
-/// clickable (the caller opens the link), at most `height` points tall. It
-/// is drawn pixel for pixel on the pixel grid; a prepared size is never
-/// stretched, else it blurs at high resolutions.
-pub fn community_mark(ui: &mut Ui, scheme: &Scheme, height: f32) -> Response {
+/// The community mark: white, a picture and no link, at most `height` points
+/// tall. It is drawn pixel for pixel on the pixel grid; a prepared size is
+/// never stretched, else it blurs at high resolutions.
+pub fn community_mark(ui: &mut Ui, _scheme: &Scheme, height: f32) -> Response {
     use egui::emath::GuiRounding as _;
     let pixels_per_point = ui.ctx().pixels_per_point();
     let size = community_size(height * pixels_per_point);
@@ -4206,14 +4296,14 @@ pub fn community_mark(ui: &mut Ui, scheme: &Scheme, height: f32) -> Response {
         _ => include_bytes!("../../../assets/community/200.png"),
     };
     let points = Vec2::splat(size as f32 / pixels_per_point);
-    let (rect, response) = ui.allocate_exact_size(points, Sense::click());
+    let (rect, response) = ui.allocate_exact_size(points, Sense::hover());
     if ui.is_rect_visible(rect) {
         let exact = Rect::from_min_size(rect.min.round_to_pixels(pixels_per_point), points);
-        let tint = if response.hovered() { color(scheme.accent) } else { Color32::WHITE };
-        egui::Image::from_bytes(format!("bytes://community/{size}.png"), bytes).tint(tint).paint_at(ui, exact);
+        egui::Image::from_bytes(format!("bytes://community/{size}.png"), bytes)
+            .tint(Color32::WHITE)
+            .paint_at(ui, exact);
     }
-    focus_ring(ui, &response, scheme, control_radius(scheme));
-    response.on_hover_cursor(CursorIcon::PointingHand)
+    response
 }
 
 #[cfg(test)]

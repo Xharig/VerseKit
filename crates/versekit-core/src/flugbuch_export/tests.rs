@@ -42,10 +42,14 @@ fn session() -> Session {
             event(5, Kind::Shard, data(&|d| d.shard = Some(SHARD.to_string()))),
             event(10, Kind::Place, data(&|d| d.place = Some("5629".to_string()))),
             event(20, Kind::Target, data(&|d| d.target = Some("rs_ext_nyx-castra_jp1".to_string()))),
-            event(30, Kind::Jump, data(&|d| {
-                d.ship = Some("RSI_Polaris".to_string());
-                d.target = Some("rs_ext_nyx-castra_jp1".to_string());
-            })),
+            event(
+                30,
+                Kind::Jump,
+                data(&|d| {
+                    d.ship = Some("RSI_Polaris".to_string());
+                    d.target = Some("rs_ext_nyx-castra_jp1".to_string());
+                }),
+            ),
             event(40, Kind::Injury, data(&|d| d.severity = Some("schwer".to_string()))),
             event(50, Kind::Death, Data::default()),
             event(60, Kind::Place, data(&|d| d.place = Some("0".to_string()))),
@@ -130,7 +134,11 @@ fn a_place_without_a_name_is_no_number_and_the_shard_is_only_said_to_have_change
     let shard = found.iter().flat_map(|s| &s.lines).find(|l| l.what == What::ShardChanged).expect("a shard line");
     assert_eq!((shard.place.as_deref(), shard.title.as_deref()), (None, None));
     let stay = found.iter().find(|s| s.part == Part::Stay).expect("a stay");
-    assert_eq!(stay.place.as_deref(), Some(t_in(Lang::De, "s_uv_ort_unbekannt").as_str()), "a number nobody learned is no name");
+    assert_eq!(
+        stay.place.as_deref(),
+        Some(t_in(Lang::De, "s_uv_ort_unbekannt").as_str()),
+        "a number nobody learned is no name"
+    );
     let text = render_text(&found, &session, Lang::De);
     assert!(text.contains(&t_in(Lang::De, "s_uv_ort_unbekannt")), "{text}");
     assert!(text.contains("Shard"), "{text}");

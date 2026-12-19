@@ -33,37 +33,22 @@ var GRUPPEN = [
      bde:"Dein Notizblock im Programm. Fett, Kursiv, Aufzählung und kleine Tabellen per Knopf oder mit Strg+B, Strg+I und Strg+U. Die erste Zeile ist der Name der Notiz.",
      ben:"Your notepad inside the program. Bold, italic, lists and small tables with a button or with Ctrl+B, Ctrl+I and Ctrl+U. The first line is the name of the note."}
   ]},
-  {de:"Baupläne", en:"Blueprints", eintraege:[
+  {de:"Industrie", en:"Industry", eintraege:[
     {reiter:"liste", bild:"screenshot-liste.png", de:"Bauplan-Katalog", en:"Blueprint catalogue",
      bde:"Alle Baupläne durchsuchen, nach Art gruppiert, mit fünf Filtern und Häkchen per Klick. Drei Reiter: Liste, Fortschritt (je Art, wie weit du bist) und Scans. Am Crafting-Terminal trägt F10 den Bauplan unter der Maus ein, unsichere Treffer warten im Reiter Scans auf deine Wahl.",
      ben:"Search every blueprint, grouped by type, with five filters and tick boxes. Three tabs: List, Progress (per type, how far along you are) and Scans. At the crafting terminal F10 enters the blueprint under the mouse, unsure hits wait in the Scans tab for your choice."},
+    {reiter:"liste_scans", bild:"screenshot-liste-scans.png", de:"Bauplan-Katalog: Scans", en:"Blueprint catalogue: Scans",
+     bde:"Der Reiter „Scans“ der Liste. Oben stehen die offenen Rückfragen: Hat VerseKit am Crafting-Terminal einen Bauplan nicht sicher gelesen, siehst du Zeit, Bild und das Gelesene und wählst, welcher Bauplan es war, oder „Keiner davon“. „Alle verwerfen“ räumt die Rückfragen weg. Darunter steht, was du zuletzt gescannt hast, mit Zeit, Bauplan und Ergebnis (erfasst, schon da, Rückfrage oder nichts erkannt). Sicher gelesene Baupläne kommen direkt in die Liste.",
+     ben:"The “Scans” tab of the list. At the top are the open questions: if VerseKit did not read a blueprint with certainty at the crafting terminal, you see the time, the picture and what was read, and you choose which blueprint it was, or “None of these”. “Discard all” clears the questions. Below it is what you scanned last, with time, blueprint and result (captured, already there, question or nothing recognised). Blueprints read with certainty go straight into the list."},
     {reiter:"konten", bild:"screenshot-konten.png", de:"Baupläne je Account", en:"Blueprints per account",
      bde:"Spielst du mit mehreren Accounts, hat jeder seine eigene Bauplan-Liste, auch rückwirkend aus den aufgehobenen Logs. Oben im Katalog schaltest du mit „Account:“ um, Overlay und Zähler folgen dem Account, der gerade spielt. Die Baupläne der anderen gehen nie ans Basetool.",
      ben:"If you play with more than one account, each has its own blueprint list, also back through the logs you kept. At the top of the catalogue you switch with “Account:”, overlay and counters follow the account that is playing. The blueprints of the others never go to the Basetool."},
     {reiter:"auftragslog", bild:"screenshot-auftragslog.png", de:"Aufträge & Protokoll", en:"Missions & log",
      bde:"Welchen Auftrag du wann gespielt hast und welcher Bauplan dabei herauskam.",
-     ben:"Which contract you played when, and which blueprint came out of it."}
-  ]},
-  {de:"Flotte & Logistik", en:"Fleet & Logistics", eintraege:[
-    {reiter:"hangar", bild:"screenshot-hangar.png", de:"Mein Hangar", en:"My hangar",
-     bde:"Deine Flotte: von Hand eintragen, aus dem Browser senden oder eine Datei einlesen, dazu der Reiter „Flottenanalyse“. Jedes Schiff zeigt seine Steckplätze aus den Spieldaten, jeden Platz einzeln. Eine Ausstattung teilst du als Code oder Datei, Schiffe schiebst du zwischen Geplant und Mein Hangar.",
-     ben:"Your fleet: enter ships by hand, send them from the browser or read a file, plus the tab “Fleet analysis”. Every ship shows its slots from the game data, each slot on its own. Share a loadout as a code or a file, and move ships between Planned and My hangar."},
-    {reiter:"meinlager", bild:"screenshot-meinlager.png", de:"Mein Lager", en:"My Inventory",
-     bde:"Rohstoffe, Verkaufsware und Items an einer Stelle, mit Art, Ort, Güte und Menge. Käufe und Verkäufe im Laden schlägt VerseKit aus dem Log vor. Liest es das Raffinerie-Terminal, wird die Station dein Lagerort, wenn sie sicher in der Ortsliste steht. Aus dem Game.log kennt die Seite den Füllstand je Ort („Stand hh:mm“). Nach einem Patch bringt „Umziehen“ alles an deinen neuen Heimatort und warnt, wenn ein Ort überfüllt wäre.",
-     ben:"Materials, goods for sale and items in one place, with type, location, quality and amount. VerseKit suggests your purchases and sales in shops from the log. When it reads the refinery terminal, the station becomes your location if it is surely in the list of places. From the Game.log the page knows the fill level per location (“as of hh:mm”). After a patch, “Move home” takes everything to your new home location and warns if a place would be overfilled."},
-    {reiter:"staffellager", bild:"screenshot-staffellager.png", de:"Lager der Einheit", en:"Unit storage",
-     bde:"Mit dem KRT Profit Basetool verbunden: was im gemeinsamen Lager deiner Einheit liegt. Logistiker sehen, wem was gehört, und buchen direkt.",
-     ben:"Connected to the KRT Profit Basetool: what is in your unit's shared storage. Logisticians see who owns what and book directly."},
-    {reiter:"orgalager", bild:"screenshot-orga-lager.png", de:"Orga-Lager", en:"Org stock",
-     bde:"Mit dem Panel deiner Orga verbunden: was die Mitglieder an Bestand geteilt haben, mit Menge, Güte, Ort und Mitglied, dazu die Summe je Ware. Dein eigenes Lager ändert das nie. Das Bild zeigt Beispieldaten.",
-     ben:"Connected to your org's panel: the stock the members have shared, with amount, quality, location and member, plus the total per item. It never changes your own inventory. The picture shows sample data."}
-  ]},
-  {de:"Herstellung", en:"Crafting", eintraege:[
+     ben:"Which contract you played when, and which blueprint came out of it."},
     {reiter:"herstellung", bild:"screenshot-herstellung.png", de:"Herstellung", en:"Crafting",
      bde:"Zutaten, Mengen und Herstellzeit zu jedem Gegenstand, und ob du den Bauplan dafür hast. Unter „Für Schiff“ stehen nur Teile, die in eines deiner Schiffe passen. Was am Fabrikator läuft, trägst du samt der Zeit aus dem Spiel ein: VerseKit zeigt die Restzeit und meldet „fertig“. Der Reiter „Was ich farmen muss“ rechnet dein Lager gegen alles, was du bauen willst, über alle Posten zusammen. Die Suche versteht auch „S3“ oder „Größe 3“, und der Reiter „Verlauf“ zeigt jedes Abziehen vom Lager und nimmt es auf Wunsch zurück.",
-     ben:"Ingredients, amounts and crafting time for every item, and whether you have the blueprint. “For ship” shows only parts that fit one of your ships. Enter what runs at the fabricator with the time from the game: VerseKit shows the time left and tells you when it is done. The tab “What to farm” measures your storage against everything you want to build, across all items at once. The search also understands “S3” or “size 3”, and the tab “History” lists every removal from storage and can undo it."}
-  ]},
-  {de:"Abbau & Bergung", en:"Mining & Salvage", eintraege:[
+     ben:"Ingredients, amounts and crafting time for every item, and whether you have the blueprint. “For ship” shows only parts that fit one of your ships. Enter what runs at the fabricator with the time from the game: VerseKit shows the time left and tells you when it is done. The tab “What to farm” measures your storage against everything you want to build, across all items at once. The search also understands “S3” or “size 3”, and the tab “History” lists every removal from storage and can undo it."},
     {reiter:"bergbau", bild:"screenshot-bergbau.png", de:"Bergbau", en:"Mining",
      bde:"Rohstoff eintippen und die Fundorte sehen, oder den Ort eintippen und sehen, was es dort gibt. Darunter deine Raffinerie-Aufträge, je Erz einklappbar, und die neun Verfahren mit Ausbeute, Tempo und Kosten aus den Spieldaten. Der Reiter „Raffinerien“ zeigt, was jede Raffinerie aus deinem Erz macht, Aufschlag und Abschlag je Material, der beste Ort grün. Mehrere Rohstoffe mit Komma („Lindinium, Savrilium“) zeigen die Orte, an denen alles zusammen vorkommt, mit einem System davor nur dort. Fundorte und Erze sind anklickbar und springen hin. Der Reiter „Signatur-Tabelle“ nennt den Signaturwert je Rohstoff für 1 bis 4 Brocken; den Wert aus dem Spiel eintippen zeigt, was vor dir liegt. F9 liest das Raffinerie-Terminal im Spiel.",
      ben:"Type a material to see where it is found, or type a location to see what is there. Below it your refinery jobs, each ore folds away, and the nine methods with yield, speed and cost from the game data. The tab “Refineries” shows what every refinery makes of your ore, bonus and penalty per material, the best place in green. Several materials with commas (“Lindinium, Savrilium”) show the places where all of them occur, with a system in front only there. Locations and ores are links that jump to them. The tab “Signature table” gives the signature per material for 1 to 4 rocks; type the value from the game to see what is in front of you. F9 reads the refinery terminal in the game."},
@@ -71,7 +56,7 @@ var GRUPPEN = [
      bde:"Was ein Wrack ab Werk an Bord hat, was die Teile im Laden wert sind und was der Fabricator beim Zerlegen zurückgibt.",
      ben:"What a wreck carries from the factory, what those parts are worth in a shop and what the fabricator gives back when you dismantle."}
   ]},
-  {de:"Handel", en:"Trade", eintraege:[
+  {de:"Handel & Geld", en:"Trade & money", eintraege:[
     {reiter:"laeden", bild:"screenshot-laeden.png", de:"Shops", en:"Shops",
      bde:"Wo das fertige Teil im Regal steht und was es dort kostet. Der günstigste Laden steht oben. Oder du wählst einen Ort und siehst seine Shops, ein Klick zeigt das ganze Angebot mit Preis.",
      ben:"Where the finished part sits on the shelf and what it costs. Cheapest shop first. Or pick a location to see its shops, one click shows everything a shop sells with its price."},
@@ -88,10 +73,21 @@ var GRUPPEN = [
      bde:"Mit dem KRT Profit Basetool verbunden: deine Konten mit Stand und dem Verlauf der letzten 30 Tage. Einzahlungen, Auszahlungen und Überweisungen beantragst du hier. Das Bild zeigt Beispieldaten.",
      ben:"Connected to the KRT Profit Basetool: your accounts with balance and the history of the last 30 days. Request deposits, withdrawals and transfers here. The picture shows sample data."}
   ]},
-  {de:"Beschaffung", en:"Procurement", eintraege:[
-    {reiter:"bedarf", bild:"screenshot-bedarf.png", de:"Bedarf der Einheit", en:"Unit demand",
-     bde:"Mit dem KRT Profit Basetool verbunden: was die offenen Aufträge deiner Einheit noch brauchen, und was du davon schon hast.",
-     ben:"Connected to the KRT Profit Basetool: what your unit's open orders still need, and what of it you already have."},
+  {de:"Flotte & Lager", en:"Fleet & storage", eintraege:[
+    {reiter:"hangar", bild:"screenshot-hangar.png", de:"Mein Hangar", en:"My hangar",
+     bde:"Deine Flotte: von Hand eintragen, aus dem Browser senden oder eine Datei einlesen, dazu der Reiter „Flottenanalyse“. Jedes Schiff zeigt seine Steckplätze aus den Spieldaten, jeden Platz einzeln. Eine Ausstattung teilst du als Code oder Datei, Schiffe schiebst du zwischen Geplant und Mein Hangar.",
+     ben:"Your fleet: enter ships by hand, send them from the browser or read a file, plus the tab “Fleet analysis”. Every ship shows its slots from the game data, each slot on its own. Share a loadout as a code or a file, and move ships between Planned and My hangar."},
+    {reiter:"meinlager", bild:"screenshot-meinlager.png", de:"Mein Lager", en:"My Inventory",
+     bde:"Rohstoffe, Verkaufsware und Items an einer Stelle, mit Art, Ort, Güte und Menge. Käufe und Verkäufe im Laden schlägt VerseKit aus dem Log vor. Liest es das Raffinerie-Terminal, wird die Station dein Lagerort, wenn sie sicher in der Ortsliste steht. Aus dem Game.log kennt die Seite den Füllstand je Ort („Stand hh:mm“). Nach einem Patch bringt „Umziehen“ alles an deinen neuen Heimatort und warnt, wenn ein Ort überfüllt wäre.",
+     ben:"Materials, goods for sale and items in one place, with type, location, quality and amount. VerseKit suggests your purchases and sales in shops from the log. When it reads the refinery terminal, the station becomes your location if it is surely in the list of places. From the Game.log the page knows the fill level per location (“as of hh:mm”). After a patch, “Move home” takes everything to your new home location and warns if a place would be overfilled."},
+    {reiter:"staffellager", bild:"screenshot-staffellager.png", de:"Lager der Einheit", en:"Unit storage",
+     bde:"Mit dem KRT Profit Basetool verbunden: was im gemeinsamen Lager deiner Einheit liegt. Logistiker sehen, wem was gehört, und buchen direkt.",
+     ben:"Connected to the KRT Profit Basetool: what is in your unit's shared storage. Logisticians see who owns what and book directly."},
+    {reiter:"orgalager", bild:"screenshot-orga-lager.png", de:"Orga-Lager", en:"Org stock",
+     bde:"Mit dem Panel deiner Orga verbunden: was die Mitglieder an Bestand geteilt haben, mit Menge, Güte, Ort und Mitglied, dazu die Summe je Ware. Dein eigenes Lager ändert das nie. Das Bild zeigt Beispieldaten.",
+     ben:"Connected to your org's panel: the stock the members have shared, with amount, quality, location and member, plus the total per item. It never changes your own inventory. The picture shows sample data."}
+  ]},
+  {de:"Aufträge & NPCs", en:"Contracts & NPCs", eintraege:[
     {reiter:"wikelo", bild:"screenshot-wikelo.png", de:"Wikelo", en:"Wikelo",
      bde:"Alle Angebote des Banu-Händlers Wikelo aus den Spieldaten, mit Belohnung, Abgabe, Ruf und Rang. Zu jeder Abgabe steht, ob dein Lager reicht, und ein Klick führt zu Bergbau oder Shops. Filter wie „machbar mit Lager“, dazu „Neu im Patch“ und „Mein Bedarf“.",
      ben:"Every offer of the Banu trader Wikelo from the game data, with reward, hand-in, reputation and rank. For each hand-in you see whether your stock is enough, and a click leads to mining or the shops. Filters such as “doable from stock”, plus “New in the patch” and “My need”."},
@@ -101,9 +97,14 @@ var GRUPPEN = [
     {reiter:"orgaauftraege", bild:"screenshot-orga-auftraege.png", de:"Orga-Aufträge", en:"Org orders",
      bde:"Die Aufträge deiner Orga mit ihrem Fortschritt. Eine Lieferung buchst du nur, wenn du das Recht dafür gegeben hast. Das Bild zeigt Beispieldaten.",
      ben:"Your org's orders with their progress. You book a delivery only if you have granted that right. The picture shows sample data."},
+    {reiter:"bedarf", bild:"screenshot-bedarf.png", de:"Bedarf der Einheit", en:"Unit demand",
+     bde:"Mit dem KRT Profit Basetool verbunden: was die offenen Aufträge deiner Einheit noch brauchen, und was du davon schon hast.",
+     ben:"Connected to the KRT Profit Basetool: what your unit's open orders still need, and what of it you already have."},
     {reiter:"einkaufsliste", bild:"screenshot-einkaufsliste.png", de:"Einkaufsliste", en:"Shopping list",
      bde:"Die Rechnung über alle Schiffe: kaufen oder selbst bauen, mit Summe und Einkaufsroute. Hakst du den letzten Posten eines Schiffs ab, steht es auf Einsatzbereit.",
-     ben:"The bill across all your ships: buy or build, with a total and a shopping route. Tick off the last item of a ship and it is set to Ready."},
+     ben:"The bill across all your ships: buy or build, with a total and a shopping route. Tick off the last item of a ship and it is set to Ready."}
+  ]},
+  {de:"FPS", en:"FPS", eintraege:[
     {reiter:"contested", bild:"screenshot-contested.png", de:"Contested Zones", en:"Contested Zones",
      bde:"Wann der Executive Hangar öffnet, mit den fünf Lampen und den nächsten Öffnungen in deiner Ortszeit, dazu eigene Timer.",
      ben:"When the Executive Hangar opens, with the five lamps and the next openings in your local time, plus timers of your own."}
@@ -866,9 +867,6 @@ if (!gewaehlt && browserWill !== seitenSprache){
 }
 
 sprache(seitenSprache);
-
-/* The referral "Pass the link on" button is assets/teilen.js, the same file
-   as on xharig.com. */
 
 /* Event handlers instead of onclick and the like in the HTML: the content
    security policy of the page allows no inline code. */

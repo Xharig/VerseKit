@@ -339,8 +339,11 @@ mod tests {
         let appdata = dir.path().join("AppData").to_string_lossy().into_owned();
         let other = dir.path().join("andere").to_string_lossy().into_owned();
         let host = |home: &str| {
-            let vars =
-                [(crate::envvars::ENV_HOME, home), ("APPDATA", appdata.as_str()), ("XDG_CONFIG_HOME", appdata.as_str())];
+            let vars = [
+                (crate::envvars::ENV_HOME, home),
+                ("APPDATA", appdata.as_str()),
+                ("XDG_CONFIG_HOME", appdata.as_str()),
+            ];
             Host::new(crate::pypath::Flavor::native(), &vars, &root)
         };
         let paths = Paths::new(host(&root));

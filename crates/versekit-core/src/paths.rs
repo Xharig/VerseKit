@@ -373,9 +373,7 @@ fn without_linked<T>(found: Vec<T>, key: impl Fn(&T) -> (&str, &str)) -> Vec<T> 
         .filter(|(i, _)| {
             let (name, folder) = &keys[*i];
             !keys.iter().enumerate().any(|(j, (other, other_folder))| {
-                j != *i
-                    && (channel_rank(other), j) < (channel_rank(name), *i)
-                    && same_place(other_folder, folder)
+                j != *i && (channel_rank(other), j) < (channel_rank(name), *i) && same_place(other_folder, folder)
             })
         })
         .map(|(_, c)| c)
@@ -459,8 +457,7 @@ impl Host {
 
     /// A made-up machine for tests. No registry.
     pub fn new(flavor: Flavor, vars: &[(&str, &str)], cwd: &str) -> Host {
-        let mut host =
-            Host {
+        let mut host = Host {
             flavor,
             env: HashMap::new(),
             registry: false,
@@ -490,7 +487,7 @@ impl Host {
         self
     }
 
-    /// Whether the root `root` of a place (a drive `E:\`, a share `\\server\share\`, a mount point) answers: a
+    /// Whether the root `root` of a place (a drive `E:\`, a network share, a mount point) answers: a
     /// drive or share that is there and ready, a mount point with a file system on it.
     pub fn root_ready(&self, root: &str) -> bool {
         if let Some(left) = &self.unready_roots {
@@ -1026,7 +1023,10 @@ impl Paths {
         let set = self.state().given.clone();
         let data = set.data.or_else(|| {
             let value = self.host.var_set(crate::envvars::ENV_HOME)?;
-            Some(Fixed { folder: self.host.expanduser(value), by: GivenBy::Environment(crate::envvars::ENV_HOME.into()) })
+            Some(Fixed {
+                folder: self.host.expanduser(value),
+                by: GivenBy::Environment(crate::envvars::ENV_HOME.into()),
+            })
         });
         let game = set.game.or_else(|| {
             let value = self.host.var_set(ENV_INSTALL_DIR)?;
@@ -1107,7 +1107,9 @@ impl Paths {
     pub fn test_channels_with_data(&self) -> Vec<&'static str> {
         TEST_CHANNELS
             .into_iter()
-            .filter(|channel| fs::read_dir(self.test_data_folder(channel)).is_ok_and(|mut entries| entries.next().is_some()))
+            .filter(|channel| {
+                fs::read_dir(self.test_data_folder(channel)).is_ok_and(|mut entries| entries.next().is_some())
+            })
             .collect()
     }
 
@@ -1117,7 +1119,11 @@ impl Paths {
     /// # Errors
     ///
     /// A channel that is no test channel, and what `to_trash` reports.
-    pub fn discard_test_data(&self, channel: &str, to_trash: &dyn Fn(&str) -> std::io::Result<()>) -> std::io::Result<bool> {
+    pub fn discard_test_data(
+        &self,
+        channel: &str,
+        to_trash: &dyn Fn(&str) -> std::io::Result<()>,
+    ) -> std::io::Result<bool> {
         if !TEST_CHANNELS.contains(&channel) {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a test channel"));
         }
@@ -1895,6 +1901,33 @@ impl Paths {
                 false
             }
         }
+    }
+
+    /// Takes these settings out of the file, the rest and its order as they are. Gives how many stood there; 0
+    /// also where the file cannot be read now (nothing is written then), a failure is reported.
+    pub fn remove_settings(&self, names: &[&str]) -> usize {
+        self.state().settings_held = None;
+        let target = self.settings_file();
+        let began = now_seconds();
+        let _ = self.read_settings_waiting(&target);
+        let result = (|| -> io::Result<usize> {
+            let _lock = jsonio::lock_saves();
+            let (mut data, readable) = self.settings_read_since(began);
+            if !readable {
+                return Err(io::Error::other("Einstellungsdatei gerade nicht lesbar"));
+            }
+            let before = data.len();
+            data.retain(|(key, _)| !names.contains(&key.as_str()));
+            let gone = before - data.len();
+            if gone > 0 {
+                jsonio::save_json(&target, &Value::Object(data), 2, false)?;
+            }
+            Ok(gone)
+        })();
+        result.unwrap_or_else(|e| {
+            errors::record("paths.remove_settings", &e);
+            0
+        })
     }
 
     /// Write the storage folder to both pointer files, not into the storage
@@ -2701,7 +2734,8 @@ static CLASS_CODE_PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// (`[civ.s2.c] graupel`). A size (`-s1`) is required, so bracketed words
 /// like `[prototype]` stay part of the name.
 static BRACKET_CODE_PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"\A{PY_SPACE}*\[[a-z]{{1,5}}[-.]s\d{{1,2}}(?:[-.][a-d])?\]{PY_SPACE}+")).expect("fester Ausdruck")
+    Regex::new(&format!(r"\A{PY_SPACE}*\[[a-z]{{1,5}}[-.]s\d{{1,2}}(?:[-.][a-d])?\]{PY_SPACE}+"))
+        .expect("fester Ausdruck")
 });
 
 /// Quantity in parentheses: `(16 cap)`, `(16 Schuss)`; the number is kept.
@@ -2789,9 +2823,8 @@ mod tests {
     fn the_window_class_is_the_one_the_packaging_and_4_12_use() {
         // The desktop entry of the packaging finds the window by this class; a start menu entry that 4.12
         // wrote does too. Changing one of the two without the other makes a second, nameless icon.
-        let file =
-            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/versekit.desktop"))
-                .expect("the desktop entry of the packaging");
+        let file = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/versekit.desktop"))
+            .expect("the desktop entry of the packaging");
         let class = file
             .lines()
             .find_map(|line| line.strip_prefix("StartupWMClass="))
@@ -3214,6 +3247,29 @@ mod tests {
         let _ = fs::remove_dir_all(&home);
     }
 
+    /// A game folder entered in another spelling than the folder on the disk (small letters, a separator at the end,
+    /// blanks around it) is the same folder: as long as its `Game.log` is there, the channel question does not come.
+    #[cfg(windows)]
+    #[test]
+    fn the_channel_question_does_not_come_for_another_spelling_of_the_folder_that_holds_the_log() {
+        let home = scratch("spelling");
+        let vars = [("VERSEKIT_HOME", home.as_str()), ("USERPROFILE", home.as_str()), ("APPDATA", home.as_str())];
+        let p = Paths::new(Host::new(Flavor::Windows, &vars, &home));
+        let live = p.join_all(&home, &["Roberts Space Industries", "StarCitizen", "LIVE"]);
+        touch(&p.join(&live, "Game.log"), "");
+        touch(&p.join_all(&home, &["Roberts Space Industries", "StarCitizen", "PTU", "Game.log"]), "");
+        for entered in
+            [live.clone(), live.to_lowercase(), format!("{live}\\"), format!(" {live} "), live.replace('\\', "/")]
+        {
+            assert!(p.set_setting("spiel_ordner", Value::str(entered.as_str())));
+            assert_eq!(p.channel_mismatch(), None, "{entered}");
+        }
+        // The counter-check: without the log the question comes.
+        fs::remove_file(p.join(&live, "Game.log")).unwrap();
+        assert!(p.channel_mismatch().is_some(), "the entered folder holds no log");
+        let _ = fs::remove_dir_all(&home);
+    }
+
     /// One real folder is one channel: HOTFIX as a junction (or link) to LIVE is LIVE, whichever of the two the
     /// setting names, and the channel appears once, not twice.
     #[test]
@@ -3236,7 +3292,11 @@ mod tests {
             assert_eq!(with_log, ["LIVE"], "named {named}");
         }
         assert!(same_place(&p.join(&live, "Data.p4k"), &p.join(&hotfix, "Data.p4k")), "the same file through the link");
-        assert_eq!(leading_channel_folder_in(Flavor::Posix, &hotfix), live, "the first of the channels that lead there");
+        assert_eq!(
+            leading_channel_folder_in(Flavor::Posix, &hotfix),
+            live,
+            "the first of the channels that lead there"
+        );
         assert_eq!(leading_channel_folder_in(Flavor::Posix, &live), live);
         // A folder that is no link, and one that is no channel folder, stay as they are.
         let ptu = p.join(&sc, "PTU");

@@ -419,7 +419,8 @@ impl GrafikState {
     fn store_side(&mut self, paths: &Paths, folder: &str) {
         match game_start::run_state(paths) {
             RunState::Running => {
-                self.notice = Some(Said::fault(t("s_inst_seite_laeuft")));
+                let ended = versekit_core::game_files::just_ended(paths);
+                self.notice = Some(Said::fault(t(if ended { "s_gf_beendet" } else { "s_inst_seite_laeuft" })));
                 return;
             }
             RunState::Unknown => {
@@ -1370,7 +1371,7 @@ mod tests {
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.starts_with("attributes.xml.versekit-"))
+            .filter(|n| n.starts_with("attributes.xml.versekit-") && !n.ends_with("-vorher"))
             .collect();
         assert_eq!(copies.len(), 1, "{copies:?}");
         let _ = std::fs::remove_dir_all(&bench.home);

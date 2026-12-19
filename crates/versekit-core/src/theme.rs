@@ -716,15 +716,30 @@ mod tests {
             let grounds = [s.bg, s.surface, s.bar, s.field, s.control()];
             for ground in grounds {
                 let text = s.sub.contrast(ground);
-                assert!(text >= STRONG_TEXT_CONTRAST, "{}: sub {} at {text:.2}:1 on {}", s.id, s.sub.to_hex(), ground.to_hex());
+                assert!(
+                    text >= STRONG_TEXT_CONTRAST,
+                    "{}: sub {} at {text:.2}:1 on {}",
+                    s.id,
+                    s.sub.to_hex(),
+                    ground.to_hex()
+                );
                 for (name, edge) in [("line", s.line), ("control_border", s.control_border())] {
                     let c = edge.contrast(ground);
-                    assert!(c >= STRONG_LINE_CONTRAST, "{}: {name} {} at {c:.2}:1 on {}", s.id, edge.to_hex(), ground.to_hex());
+                    assert!(
+                        c >= STRONG_LINE_CONTRAST,
+                        "{}: {name} {} at {c:.2}:1 on {}",
+                        s.id,
+                        edge.to_hex(),
+                        ground.to_hex()
+                    );
                 }
             }
             assert!(s.scroll_grip.contrast(s.scroll_groove) >= STRONG_LINE_CONTRAST, "{}", s.id);
             assert!(s.sub.contrast(s.surface) >= plain.sub.contrast(plain.surface), "{}: never weaker", s.id);
-            assert_eq!((s.id, s.accent, s.good, s.warnings(), s.fg), (plain.id, plain.accent, plain.good, plain.warnings(), plain.fg));
+            assert_eq!(
+                (s.id, s.accent, s.good, s.warnings(), s.fg),
+                (plain.id, plain.accent, plain.good, plain.warnings(), plain.fg)
+            );
         }
         let original = by_id("original").expect("original").strengthened();
         assert_eq!((original.accent, original.good), (BRAND_GREEN, BRAND_GREEN));
@@ -749,7 +764,9 @@ mod tests {
         assert_eq!(current(), &plain);
         let with = |v: Value| vec![(CONTRAST_SETTING.to_string(), v)];
         assert!(contrast_of(&with(Value::Bool(true))));
-        assert!(!contrast_of(&with(Value::Bool(false))) && !contrast_of(&Vec::new()) && !contrast_of(&with(Value::int(1))));
+        assert!(
+            !contrast_of(&with(Value::Bool(false))) && !contrast_of(&Vec::new()) && !contrast_of(&with(Value::int(1)))
+        );
     }
 
     #[test]
@@ -823,13 +840,31 @@ mod tests {
             let good = s.good;
             for (warning, name) in s.warnings().into_iter().zip(["yellow", "orange", "red"]) {
                 let apart = good.distance(warning);
-                assert!(apart >= GOOD_APART, "{}: good {} only {apart:.1} from {name} {}", s.id, good.to_hex(), warning.to_hex());
+                assert!(
+                    apart >= GOOD_APART,
+                    "{}: good {} only {apart:.1} from {name} {}",
+                    s.id,
+                    good.to_hex(),
+                    warning.to_hex()
+                );
             }
             for ground in [s.bg, s.surface, s.field, s.bar] {
                 let contrast = good.contrast(ground);
-                assert!(contrast >= GOOD_CONTRAST, "{}: good {} at {contrast:.2}:1 on {}", s.id, good.to_hex(), ground.to_hex());
+                assert!(
+                    contrast >= GOOD_CONTRAST,
+                    "{}: good {} at {contrast:.2}:1 on {}",
+                    s.id,
+                    good.to_hex(),
+                    ground.to_hex()
+                );
             }
-            assert!((120.0..=170.0).contains(&good.hue()), "{}: good {} is no green (hue {:.0})", s.id, good.to_hex(), good.hue());
+            assert!(
+                (120.0..=170.0).contains(&good.hue()),
+                "{}: good {} is no green (hue {:.0})",
+                s.id,
+                good.to_hex(),
+                good.hue()
+            );
             let green_accent = (120.0..=170.0).contains(&s.accent.hue()) && s.accent.apart_from(&s.warnings());
             if green_accent {
                 assert_eq!(good, s.accent, "{}: a green accent is the good value", s.id);

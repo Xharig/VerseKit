@@ -43,8 +43,8 @@ use versekit_core::language::{t, tf};
 use versekit_core::window_signal::Signal;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, HFONT, HGDIOBJ};
-use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_SELECTED, ODT_MENU};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_SELECTED, ODT_MENU};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
     Shell_NotifyIconW,
@@ -361,7 +361,12 @@ impl Inner {
             // The ground around the entries (the edge inside the frame) in the color of the house as well.
             let ground = CreateSolidBrush(look.back);
             if font.is_some() {
-                let info = MENUINFO { cbSize: std::mem::size_of::<MENUINFO>() as u32, fMask: MIM_BACKGROUND, hbrBack: ground, ..Default::default() };
+                let info = MENUINFO {
+                    cbSize: std::mem::size_of::<MENUINFO>() as u32,
+                    fMask: MIM_BACKGROUND,
+                    hbrBack: ground,
+                    ..Default::default()
+                };
                 SetMenuInfo(handle, &info);
             }
             let mut at = POINT { x: 0, y: 0 };

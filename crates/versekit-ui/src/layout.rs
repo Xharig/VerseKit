@@ -54,8 +54,11 @@ pub fn capped<R>(ui: &mut Ui, most: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
 /// count): those are compared with the cards of their column only, which a card over the whole width is not.
 pub fn uneven_columns(cards: &[egui::Rect], tolerance: f32) -> Vec<(egui::Rect, egui::Rect)> {
     let inside = |inner: egui::Rect, outer: egui::Rect| outer.expand(tolerance).contains_rect(inner);
-    let own: Vec<egui::Rect> =
-        cards.iter().copied().filter(|card| !cards.iter().any(|other| other != card && inside(*card, *other))).collect();
+    let own: Vec<egui::Rect> = cards
+        .iter()
+        .copied()
+        .filter(|card| !cards.iter().any(|other| other != card && inside(*card, *other)))
+        .collect();
     let next_to = |card: egui::Rect| {
         own.iter().any(|other| {
             *other != card
@@ -63,9 +66,8 @@ pub fn uneven_columns(cards: &[egui::Rect], tolerance: f32) -> Vec<(egui::Rect, 
                 && other.max.y.min(card.max.y) - other.min.y.max(card.min.y) > tolerance
         })
     };
-    let same_x = |a: egui::Rect, b: egui::Rect| {
-        (a.min.x - b.min.x).abs() <= tolerance && (a.max.x - b.max.x).abs() <= tolerance
-    };
+    let same_x =
+        |a: egui::Rect, b: egui::Rect| (a.min.x - b.min.x).abs() <= tolerance && (a.max.x - b.max.x).abs() <= tolerance;
     let beside = |card: egui::Rect| next_to(card) || own.iter().any(|other| same_x(*other, card) && next_to(*other));
     let mut found = Vec::new();
     for (i, a) in own.iter().enumerate() {

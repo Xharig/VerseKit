@@ -47,8 +47,10 @@ const MAX_MODULES = 12;
 const OVERLAY = ['immer', 'popup'];
 const VIEWS = ['karten', 'reiter'];
 const FIELDS = ['actions', 'alter', 'autostart', 'clicks', 'einrichtung', 'entry', 'fenster', 'funktionen',
-                'game', 'misses', 'mods', 'os', 'overlay', 'pages', 'pause', 'rc', 'tiles_off', 'tr', 'ui',
-                'update', 'v', 'view'];
+                'game', 'misses', 'mods', 'os', 'overlay', 'pages', 'pause', 'rc', 'sd_verbunden', 'sd_version',
+                'tiles_off', 'tp_verbunden', 'tr', 'ui', 'update', 'v', 'view'];
+// Version des Stream-Deck-Plugins (drei oder vier Zahlen), nie mehr als das.
+const PLUGIN_VERSION_RE = /^\d{1,3}\.\d{1,3}\.\d{1,3}(?:\.\d{1,5})?$/;
 // Die gewählte Übersetzung als Kennung ihrer Quelle (`dymerz_de`, `luftwerft_nl`,
 // `original`, `eigene`, `ungewaehlt`, `nicht_anfassen`; vor 5.6 `keine`), nie eine Adresse.
 const SOURCE_RE = /^[a-z0-9_]{1,40}$/;
@@ -115,6 +117,15 @@ export async function check(request) {
   yesNo('rc');
   yesNo('autostart');
   yesNo('update');
+  // Ab VerseKit 5.12: war das Stream-Deck- bzw. Touch-Portal-Plugin verbunden, und welche Fassung hat das
+  // Stream-Deck-Plugin. Je Merkmal für sich gezählt, nicht mit Version, System oder Land verknüpft. Fehlt das
+  // Feld, bleibt es „unbekannt“ (keine Zeile), nicht „nein“.
+  yesNo('sd_verbunden');
+  yesNo('tp_verbunden');
+  if (d.sd_version !== undefined) {
+    if (typeof d.sd_version !== 'string' || !PLUGIN_VERSION_RE.test(d.sd_version)) throw { status: 400, text: 'sd_version' };
+    out.traits.push(['sd_version', d.sd_version]);
+  }
   if (d.overlay !== undefined) {
     if (!OVERLAY.includes(d.overlay)) throw { status: 400, text: 'overlay' };
     out.traits.push(['overlay', d.overlay]);

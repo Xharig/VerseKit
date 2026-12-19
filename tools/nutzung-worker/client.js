@@ -122,6 +122,7 @@ const SEITEN = [
   { id: 'nutzung-funktionen', gruppe: 'Nutzung', label: 'Funktionen', hint: 'Welche Funktionen tragen, Neue gegen Treue.', karten: ['features'] },
   { id: 'nutzung-sprache', gruppe: 'Nutzung', label: 'Sprache und Übersetzung', hint: 'Oberfläche, Spiel, Übersetzung, Linux-Anteil.', karten: ['who', 'languages'] },
   { id: 'nutzung-module', gruppe: 'Nutzung', label: 'Module und Einstellungen', hint: 'Was eingeschaltet ist, welche Kacheln aus sind.', karten: ['modules'] },
+  { id: 'nutzung-plugins', gruppe: 'Nutzung', label: 'Stream Deck und Touch Portal', hint: 'Für wie viele Leute die beiden Plugins gepflegt werden, je Fassung.', karten: ['plugins'] },
   { id: 'nutzung-seiten', gruppe: 'Nutzung', label: 'Seiten und Wege', hint: 'Welche Seiten wie oft und über welchen Weg.', karten: ['pages'] },
   { id: 'nutzung-handlungen', gruppe: 'Nutzung', label: 'Handlungen und Ereignisse', hint: 'Was im Spiel und in VerseKit passiert, Fensterdauer.', karten: ['actions'] },
   { id: 'probleme-huerden', gruppe: 'Probleme', label: 'Größte Hürden', hint: 'Die fünf größten, die größte zuerst.', karten: ['stumbling'] },
@@ -520,16 +521,27 @@ function startCard(parent, c) {
         + (newN === null ? '.' : ', ' + int(newN) + ' Neue' + (since ? ' seit ' + short(since.seit) : '.')),
     'wachstum-nutzer');
 
-  const yesterday = adoption(rows, marks, [dayBefore(today, 1)])[0];
   const typical = typicalDays(c);
   const latest = marks.length ? marks[marks.length - 1] : null;
+  // A release of yesterday came out during that day, so most of yesterday's reports came before it: then today counts.
+  const fresh = latest !== null && latest.am === dayBefore(today, 1);
+  const yesterday = adoption(rows, marks, [fresh ? today : dayBefore(today, 1)])[0];
   kachel('updates', 'Kommen Updates an?', yesterday.anteil === null ? NONE : pct0(yesterday.anteil),
     !latest ? 'Im Zeitraum kam keine fertige Version heraus.'
-      : (yesterday.anteil === null ? 'Gestern kam keine Meldung.'
-        : 'gestern auf ' + yesterday.version + ' oder neuer' + (typical === null ? '.'
+      : (yesterday.anteil === null ? (fresh ? 'Heute kam noch keine Meldung.' : 'Gestern kam keine Meldung.')
+        : (fresh ? 'heute bisher auf ' : 'gestern auf ') + yesterday.version + ' oder neuer' + (typical === null ? '.'
           : '; 80 % ' + (typical === 0 ? 'noch am selben Tag.' : 'nach ' + (typical === 1 ? '1 Tag.' : int(typical) + ' Tagen.'))))
         + (latest.am >= today ? ' ' + latest.tag + ' seit heute.' : ''),
     'updates-annahme');
+
+  const pf = pluginFigures(c);
+  const both = (p) => (p.anteil === null ? NONE : pct0(p.anteil));
+  kachel('plugins', 'Wer nutzt die Plugins?',
+    pf.sd.anteil === null && pf.tp.anteil === null ? NONE : 'SD ' + both(pf.sd) + ' · TP ' + both(pf.tp),
+    pf.sd.anteil === null && pf.tp.anteil === null ? 'Noch keine Meldung mit der Angabe (ab VerseKit 5.12).'
+      : 'Anteil der Meldungen mit verbundenem Stream-Deck- (SD) und Touch-Portal-Plugin (TP)'
+        + (pf.sd.jeTag === null ? '' : ', Stream Deck im Schnitt ' + num1(pf.sd.jeTag) + ' Installationen je Tag') + '.',
+    'nutzung-plugins');
 }
 
 // ------------------------------------------------------------ Wachstum
@@ -971,6 +983,51 @@ function languages(parent, c) {
   notLinked(b);
 }
 
+// Plugins: wie viele aktive Installationen am Tag ein verbundenes Stream-Deck- bzw. Touch-Portal-Plugin hatten
+// (Merkmale sd_verbunden, tp_verbunden ab VerseKit 5.12) und welche Fassung das Stream-Deck-Plugin hat (sd_version).
+// Meldungen ohne das Feld zählen als „unbekannt“, nie als „nein“. Wird getrennt von System und Version gezählt.
+function pluginFigures(c) {
+  const sum = (trait) => {
+    const m = { ja: 0, nein: 0, tage: new Set() };
+    for (const r of c.d.merkmale) {
+      if (r.merkmal !== trait || !c.inSpan.has(r.tag) || !(r.wert in m)) continue;
+      m[r.wert] += r.n;
+      m.tage.add(r.tag);
+    }
+    return m;
+  };
+  const base = c.days.reduce((x, t) => x + (c.allDay[t] || 0), 0);
+  const one = (trait) => {
+    const m = sum(trait), known = m.ja + m.nein;
+    return { ja: m.ja, nein: m.nein, unbekannt: Math.max(0, base - known), tage: m.tage.size,
+             anteil: known ? m.ja / known : null, jeTag: m.tage.size ? m.ja / m.tage.size : null };
+  };
+  return { sd: one('sd_verbunden'), tp: one('tp_verbunden'), base };
+}
+
+function plugins(parent, c) {
+  const b = card(parent, 'plugins', 'Stream Deck und Touch Portal', 'Zählt, wie viele Installationen an einem Tag ein verbundenes Plugin hatten: Das Programm meldet nur „Plugin war verbunden: ja oder nein“ und die Fassung des Stream-Deck-Plugins, ohne Kennung und ohne Gerätedaten. Anteil = ja durch (ja + nein) aller Meldungen, die das Feld tragen (ab VerseKit 5.12). Meldungen ohne das Feld zählen als unbekannt, nicht als nein. „Je Tag“ = ja geteilt durch die Tage mit Angabe. Wird getrennt von System und Version gezählt.', true);
+  const f = pluginFigures(c);
+  const share = (p) => (p.anteil === null ? NONE : pct0(p.anteil));
+  const perDay = (p) => (p.jeTag === null ? NONE : num1(p.jeTag));
+  tiles(b, [
+    tile('Stream Deck verbunden', share(f.sd), null,
+      f.sd.anteil === null ? 'Noch keine Meldung mit der Angabe (ab VerseKit 5.12).'
+        : share(f.sd) + ' der Meldungen mit Angabe hatten ein verbundenes Stream-Deck-Plugin, im Schnitt ' + perDay(f.sd) + ' Installationen je Tag.'),
+    tile('Touch Portal verbunden', share(f.tp), null,
+      f.tp.anteil === null ? 'Noch keine Meldung mit der Angabe (ab VerseKit 5.12).'
+        : share(f.tp) + ' der Meldungen mit Angabe hatten ein verbundenes Touch-Portal-Plugin, im Schnitt ' + perDay(f.tp) + ' Installationen je Tag.'),
+    tile('Ohne Angabe', f.base ? pct0(f.sd.unbekannt / f.base) : NONE, null,
+      'Meldungen von Fassungen vor der Angabe zählen als unbekannt, nicht als „nein“. Sie sinken, je mehr Leute aktualisieren.'),
+  ], 'drei');
+  const versions = traitShare(c, 'sd_version');
+  const total = versions.reduce((x, r) => x + r[1], 0);
+  para(b, 'hinweis', 'Fassungen des Stream-Deck-Plugins (Anteil an den Meldungen mit verbundenem Plugin und bekannter Fassung):');
+  if (versions.length) bars(b, 'sd_version', versions, (v) => (total ? Math.round((v / total) * 100) + ' %' : NONE));
+  else para(b, 'hinweis', 'Noch keine Daten (ab VerseKit 5.12).');
+  notLinked(b);
+}
+
 function modules(parent, c) {
   const b = card(parent, 'modules', 'Module und Einstellungen', 'Anteile an allen Meldungen im Zeitraum. Module = eingeschaltete Bereiche. Ausgeblendete Kacheln = was auf der Startseite abgewählt ist. Wird getrennt von System und Version gezählt.', true);
   const which = switcher(b, 'modules', [['module', 'Module an'], ['einstellungen', 'Einstellungen'], ['kacheln', 'Ausgeblendete Kacheln']]);
@@ -1173,7 +1230,7 @@ function raw(parent, c) {
 }
 
 const CARDS = { start: startCard, startActive: (p, c) => active(p, c, true), startDownloads: (p, c) => downloads(p, c, true), running, active, staying, origin, countries, updates, reports, downloads,
-  features, who, languages, modules, pages, actions, stumbling, clicks, misses, search, raw };
+  features, who, languages, modules, plugins, pages, actions, stumbling, clicks, misses, search, raw };
 
 // ------------------------------------------------------------ Seitenleiste
 

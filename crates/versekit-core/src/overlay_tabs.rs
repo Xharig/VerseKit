@@ -55,7 +55,8 @@ pub enum Pane {
 
 impl Pane {
     /// In the order of the tabs, the compass last.
-    pub const ALL: [Pane; 6] = [Pane::Blueprints, Pane::Contracts, Pane::Dashboard, Pane::Logs, Pane::Other, Pane::Compass];
+    pub const ALL: [Pane; 6] =
+        [Pane::Blueprints, Pane::Contracts, Pane::Dashboard, Pane::Logs, Pane::Other, Pane::Compass];
 
     /// The name the settings use.
     pub fn saved(self) -> &'static str {
@@ -157,7 +158,13 @@ pub struct Panes {
 
 impl Default for Panes {
     fn default() -> Panes {
-        Panes { tabs: TABS_FROM_THE_START, dashboard: false, compass: false, chosen: Pane::Blueprints, windows: Vec::new() }
+        Panes {
+            tabs: TABS_FROM_THE_START,
+            dashboard: false,
+            compass: false,
+            chosen: Pane::Blueprints,
+            windows: Vec::new(),
+        }
     }
 }
 
@@ -171,10 +178,8 @@ impl Panes {
             .and_then(Pane::of)
             .filter(|p| p.is_tab())
             .unwrap_or(Pane::Blueprints);
-        let windows = Pane::ALL
-            .into_iter()
-            .filter_map(|pane| Some((pane, Window::of(get(pane.window_key())?)?)))
-            .collect();
+        let windows =
+            Pane::ALL.into_iter().filter_map(|pane| Some((pane, Window::of(get(pane.window_key())?)?))).collect();
         // A stored choice stays whatever it is; without one the tabs are on ([`TABS_FROM_THE_START`]).
         let tabs = match get(keys::TABS) {
             Some(Value::Bool(stored)) => *stored,
@@ -213,11 +218,7 @@ impl Panes {
 
     /// The parts standing in windows of their own.
     pub fn outside(&self) -> Vec<(Pane, Rect)> {
-        Pane::ALL
-            .into_iter()
-            .filter(|p| self.is_out(*p))
-            .filter_map(|p| Some((p, self.window(p)?.rect)))
-            .collect()
+        Pane::ALL.into_iter().filter(|p| self.is_out(*p)).filter_map(|p| Some((p, self.window(p)?.rect))).collect()
     }
 
     /// The tab shown: the chosen one while it is inside, else the first one inside.

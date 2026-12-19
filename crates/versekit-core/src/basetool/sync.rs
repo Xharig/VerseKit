@@ -40,7 +40,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::basetool::connection::{Clock, Connection, DeviceLogin, Poll, get, get_str};
-use crate::basetool::error::{Action, ApiError, jitter};
+use crate::basetool::error::{Action, ApiError, RELOCATION_PENDING, jitter};
 use crate::basetool::feed::Locations;
 use crate::basetool::hold::{self, Confirmations};
 use crate::basetool::schedule::{MIN_WAIT, Schedule};
@@ -371,9 +371,7 @@ impl Engine {
             _ => 0.0,
         };
         let known = get_str(&accounts, &lowered)
-            .filter(|known| {
-                matches!(*known, "match" | "confirmed") || (!asked_for && self.now() - at < ACCOUNT_AGAIN)
-            })
+            .filter(|known| matches!(*known, "match" | "confirmed") || (!asked_for && self.now() - at < ACCOUNT_AGAIN))
             .map(str::to_string);
         let result = match known {
             Some(known) => known,
@@ -461,6 +459,7 @@ impl Engine {
         }
 
         let mut counts = Map::new();
+        let mut relocation_pending = false;
         let mut locations = lock(&self.locations).clone();
         {
             let mut areas = lock(&self.areas);
@@ -476,6 +475,8 @@ impl Engine {
                     map_set(&mut counts, area.name(), Value::Object(waiting));
                     continue;
                 }
+                // An area that stops with a refusal the member settles in the Basetool leaves the state as it was.
+                let before = (!area.isolated()).then(|| state.clone());
                 let mut pass = Pass {
                     conn: &self.conn,
                     paths: &self.paths,
@@ -492,6 +493,17 @@ impl Engine {
                     Ok(result) => {
                         lock(&self.area_waits).remove(area.name());
                         map_set(&mut counts, area.name(), Value::Object(result))
+                    }
+                    // A patch asks the member for a new home location and the change set writes what is from before
+                    // it: nothing was written. This area pauses with its local changes kept and its state as it was,
+                    // the other areas go on, and the next pass asks again (until the member has chosen over there).
+                    Err(error) if error.code == RELOCATION_PENDING => {
+                        if let Some(before) = before {
+                            state = before;
+                        }
+                        relocation_pending = true;
+                        let failed = vec![("error".into(), Value::str(&error.code))];
+                        map_set(&mut counts, area.name(), Value::Object(failed));
                     }
                     Err(error) if area.isolated() => {
                         if area.forget_after(error.action()) {
@@ -526,7 +538,13 @@ impl Engine {
         let now = self.now();
         self.set_status(|s| {
             s.phase = Phase::Ok;
-            s.code = if askable { "SCOPE_MISSING".into() } else { String::new() };
+            s.code = if relocation_pending {
+                RELOCATION_PENDING.into()
+            } else if askable {
+                "SCOPE_MISSING".into()
+            } else {
+                String::new()
+            };
             s.counts = counts;
             s.missing = missing.iter().map(|m| (*m).to_string()).collect();
             s.last_sync = Some(now);
@@ -1133,11 +1151,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("folder");
         let data = dir.to_string_lossy().replace('\\', "/");
-        let host = crate::paths::Host::new(
-            crate::pypath::Flavor::native(),
-            &[(crate::envvars::ENV_HOME, &data)],
-            &data,
-        );
+        let host =
+            crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &data)], &data);
         let paths = Arc::new(Paths::new(host));
         let clock = crate::basetool::connection::system_clock();
         let double = Arc::new(crate::basetool::exchange_double::ExchangeDouble::new());

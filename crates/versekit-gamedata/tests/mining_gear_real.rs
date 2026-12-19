@@ -27,8 +27,13 @@ use versekit_gamedata::GameData;
 
 /// Parts a MOLE flies with (heads Helix II and Hofstede-S2, modules Focus III, Rieger-C3 and FLTR-XL), by a piece of
 /// their name.
-const MOLE_PARTS: [(&str, &str); 5] =
-    [("koepfe", "Helix II"), ("koepfe", "Hofstede-S2"), ("module", "Focus III"), ("module", "Rieger-C3"), ("module", "FLTR-XL")];
+const MOLE_PARTS: [(&str, &str); 5] = [
+    ("koepfe", "Helix II"),
+    ("koepfe", "Hofstede-S2"),
+    ("module", "Focus III"),
+    ("module", "Rieger-C3"),
+    ("module", "FLTR-XL"),
+];
 
 fn list<'a>(file: &'a Value, key: &str) -> &'a [Value] {
     match file.get(key) {
@@ -77,9 +82,8 @@ fn heads_modules_and_gadgets_come_with_their_values() {
     assert!(heads.iter().all(|h| power(h) > 0.0), "a head without power");
     let mut missing = Vec::new();
     for (key, piece) in MOLE_PARTS {
-        let found = list(&mining, key)
-            .iter()
-            .any(|e| e.get("name").and_then(Value::as_str).is_some_and(|n| n.contains(piece)));
+        let found =
+            list(&mining, key).iter().any(|e| e.get("name").and_then(Value::as_str).is_some_and(|n| n.contains(piece)));
         if !found {
             missing.push(format!("{key}: {piece}"));
         }

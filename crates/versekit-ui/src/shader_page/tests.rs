@@ -399,8 +399,7 @@ fn only_old_lists_the_versions_offers_a_switch_only_at_the_old_one_and_keeps_the
         "the installed version says that it stays: {texts:?}"
     );
     assert!(shows(&texts, &tf("s_sc_gewaehlt", &[("0", Arg::from(size_of(5).as_str()))])), "{texts:?}");
-    let switches: Vec<&str> =
-        bench.nodes.iter().filter(|n| n.0 == Role::CheckBox).map(|n| n.1.as_str()).collect();
+    let switches: Vec<&str> = bench.nodes.iter().filter(|n| n.0 == Role::CheckBox).map(|n| n.1.as_str()).collect();
     assert_eq!(switches, [name_old().as_str()], "a switch only where the version is old");
     bench.click(&w.paths, &t("s_mlg_bestaetigen"));
     let done = tf("s_sc_fertig", &[("0", Arg::from(size_of(5).as_str()))]);
@@ -672,10 +671,7 @@ fn harness_for<'a>(paths: &'a Paths, state: ShaderState) -> Harness<'a, ShaderSt
         .with_context_setup(crate::install)
         .with_accessibility_check(false)
         .allow_missing_glyphs()
-        .build_ui_state(
-            |ui, state: &mut ShaderState| show_page(ui, theme::current(), state, paths),
-            state,
-        );
+        .build_ui_state(|ui, state: &mut ShaderState| show_page(ui, theme::current(), state, paths), state);
     harness.run_steps(3);
     harness
 }
@@ -711,7 +707,10 @@ fn while_a_run_is_under_way_the_card_says_what_it_does_and_the_two_ways_wait() {
         harness.run_steps(2);
         let line = format!("{} 1.234 von 5.678 Dateien (2,1 GB)", t(head));
         assert!(harness.query_by_label(&line).is_some(), "{line}");
-        assert!(harness.get_by_role_and_label(Role::ProgressIndicator, &t(head)).accesskit_node().numeric_value() == Some(22.0));
+        assert!(
+            harness.get_by_role_and_label(Role::ProgressIndicator, &t(head)).accesskit_node().numeric_value()
+                == Some(22.0)
+        );
         assert!(greyed(&harness, "s_sc_knopf_alt") && greyed(&harness, "s_sc_knopf"));
         assert!(harness.query_by_label_contains(&t("s_sc_nie_geleert")).is_none(), "no size as if it stood");
         drop((harness, done_sender));

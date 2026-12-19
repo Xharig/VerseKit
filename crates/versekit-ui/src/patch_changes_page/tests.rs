@@ -448,7 +448,10 @@ fn an_own_comparison_shows_its_figures_gaps_scales_and_the_count_of_a_shared_cha
         tf("s_pv_skala", &[("stufen", Arg::from(89)), ("decke", Arg::from("250000"))]),
         t("s_pv_warn_kopf"),
         t("s_pv_klasse_anders"),
-        tf("s_pv_warn_zeile", &[("name", Arg::from(t("s_pv_zaehler_platzhalter"))), ("alt", Arg::from(2)), ("neu", Arg::from(7))]),
+        tf(
+            "s_pv_warn_zeile",
+            &[("name", Arg::from(t("s_pv_zaehler_platzhalter"))), ("alt", Arg::from(2)), ("neu", Arg::from(7))],
+        ),
         tf("s_pv_anzahl", &[("n", Arg::from(1892))]),
         tf("s_pv_beispiele", &[("liste", Arg::from("DRAK_Cutter, DRAK_Cutter_Rn, DRAK_Cutter_Scout"))]),
         t("s_pv_art_kopf"),
@@ -511,13 +514,23 @@ fn the_comparison_of_a_test_channel_shows_every_class_of_gap_and_the_note_of_a_r
     assert!(state.choose_test_comparison());
     frame(&ctx, &mut state, Vec::new());
     let nodes = frame(&ctx, &mut state, Vec::new());
-    for key in ["s_pv_klasse_bricht", "s_pv_klasse_anders", "s_pv_klasse_neu", "s_pv_leser_geaendert", "s_pv_warn_kopf"] {
+    for key in ["s_pv_klasse_bricht", "s_pv_klasse_anders", "s_pv_klasse_neu", "s_pv_leser_geaendert", "s_pv_warn_kopf"]
+    {
         assert!(has(&nodes, &t(key)), "missing: {key}");
     }
-    assert!(has(&nodes, &tf("s_pv_skala_zeile", &[
-        ("alt", Arg::from(tf("s_pv_skala_ohne", &[("stufen", Arg::from(89))]))),
-        ("neu", Arg::from(tf("s_pv_skala_ohne", &[("stufen", Arg::from(89))]))),
-    ])), "a scale that stayed, without an upper limit");
+    assert!(
+        has(
+            &nodes,
+            &tf(
+                "s_pv_skala_zeile",
+                &[
+                    ("alt", Arg::from(tf("s_pv_skala_ohne", &[("stufen", Arg::from(89))]))),
+                    ("neu", Arg::from(tf("s_pv_skala_ohne", &[("stufen", Arg::from(89))]))),
+                ]
+            )
+        ),
+        "a scale that stayed, without an upper limit"
+    );
     versekit_core::streamer::set_thread_active(Some(true));
     frame(&ctx, &mut state, Vec::new());
     let nodes = frame(&ctx, &mut state, Vec::new());
@@ -580,7 +593,8 @@ fn the_kind_of_change_narrows_the_items() {
     let nodes = frame(&ctx, &mut state, Vec::new());
     let shared = tf("s_pv_anzahl", &[("n", Arg::from(1892))]);
     assert!(has(&nodes, &shared) && has(&nodes, "MISC Starlancer TAC"));
-    let only_new = nodes.iter().find(|(role, text, _)| *role == Role::Button && *text == format!("{} 1", t("s_pv_art_neu")));
+    let only_new =
+        nodes.iter().find(|(role, text, _)| *role == Role::Button && *text == format!("{} 1", t("s_pv_art_neu")));
     frame(&ctx, &mut state, click(only_new.expect("toggle").2));
     let nodes = frame(&ctx, &mut state, Vec::new());
     assert!(!has(&nodes, &shared), "the changed ship is gone from the list");

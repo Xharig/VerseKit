@@ -429,7 +429,13 @@ fn history(ui: &mut Ui, scheme: &Scheme, state: &RouteState, act: &mut Option<Ac
         group_title(ui, scheme, &t("s_vk_ro_erledigt"));
         for (index, done) in state.done.iter().enumerate() {
             ui.horizontal_wrapped(|row| {
-                crate::links::name_link_text(row, &[crate::links::Kind::Station], &done.name, RichText::new(&done.name), Some(color(scheme.sub)));
+                crate::links::name_link_text(
+                    row,
+                    &[crate::links::Kind::Station],
+                    &done.name,
+                    RichText::new(&done.name),
+                    Some(color(scheme.sub)),
+                );
                 let meaning = tf("s_vk_ro_zurueck", &[("name", Arg::from(done.name.as_str()))]);
                 if widgets::icon_button(row, scheme, "undo-2", &meaning).clicked() {
                     *act = Some(Act::Undo(index));
@@ -441,7 +447,13 @@ fn history(ui: &mut Ui, scheme: &Scheme, state: &RouteState, act: &mut Option<Ac
         group_title(ui, scheme, &t("s_vk_ro_gesperrt"));
         for (index, (_, name)) in state.blocked.iter().enumerate() {
             ui.horizontal_wrapped(|row| {
-                crate::links::name_link_text(row, &[crate::links::Kind::Station], name, RichText::new(name), Some(color(scheme.sub)));
+                crate::links::name_link_text(
+                    row,
+                    &[crate::links::Kind::Station],
+                    name,
+                    RichText::new(name),
+                    Some(color(scheme.sub)),
+                );
                 let meaning = tf("s_vk_ro_wieder", &[("name", Arg::from(name.as_str()))]);
                 if widgets::icon_button(row, scheme, "x", &meaning).clicked() {
                     *act = Some(Act::Unblock(index));
@@ -515,7 +527,13 @@ fn stop_card(
         ui.set_width(ui.available_width() - layout::SAFETY);
         ui.horizontal_wrapped(|row| {
             row.label(RichText::new(format!("{}.", index + 1)).strong().color(color(scheme.accent)));
-            crate::links::name_link_text(row, &[crate::links::Kind::Station], &stop.name, RichText::new(&stop.name).strong(), None);
+            crate::links::name_link_text(
+                row,
+                &[crate::links::Kind::Station],
+                &stop.name,
+                RichText::new(&stop.name).strong(),
+                None,
+            );
             let location: Vec<&str> =
                 [stop.place.as_str(), stop.system.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
             if !location.is_empty() {
@@ -568,15 +586,11 @@ fn stop_card(
             let (full_word, sold_word) = (t("s_vk_ro_voll"), t("s_vk_ro_verkauft"));
             let spoken_full = format!("{full_word}: {}", stop.name);
             let spoken_sold = format!("{sold_word}: {}", stop.name);
-            let full = widgets::Button::new(&full_word, ButtonKind::Normal, scheme)
-                .icon("ban")
-                .spoken(&spoken_full);
+            let full = widgets::Button::new(&full_word, ButtonKind::Normal, scheme).icon("ban").spoken(&spoken_full);
             if row.add(full).on_hover_text(t("s_vk_ro_voll_tip")).clicked() {
                 *act = Some(Act::Full(index));
             }
-            let sold = widgets::Button::new(&sold_word, ButtonKind::Normal, scheme)
-                .icon("check")
-                .spoken(&spoken_sold);
+            let sold = widgets::Button::new(&sold_word, ButtonKind::Normal, scheme).icon("check").spoken(&spoken_sold);
             if row.add(sold).on_hover_text(t("s_vk_ro_verkauft_tip")).clicked() {
                 *act = Some(Act::Sold(index));
             }

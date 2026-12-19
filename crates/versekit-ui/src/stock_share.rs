@@ -27,15 +27,15 @@
 //! The form stands above the list, not in it: the list holds fixed row
 //! heights and draws only what is in view.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, Ui};
 use versekit_core::basetool::connection::new_idempotency_key;
 use versekit_core::basetool::error::{Action, error_text};
-use versekit_core::basetool::pacing;
 use versekit_core::basetool::orgunits::{OrgUnit, label as unit_label};
+use versekit_core::basetool::pacing;
 use versekit_core::basetool::scopes::SETTING_STOCK;
 use versekit_core::basetool::stock_split::{
     self, Failure, Gap, Kind, PIECE, RowRef, Scope, Share, Snapshot, check_amount, reason_key, share_op, split_of,
@@ -840,10 +840,7 @@ impl Split {
                     self.for_unit = only.id.clone();
                 }
             } else {
-                let shown = units
-                    .iter()
-                    .find(|u| u.id == self.for_unit)
-                    .map_or_else(|| t("s_ml_nur_ich"), unit_label);
+                let shown = units.iter().find(|u| u.id == self.for_unit).map_or_else(|| t("s_ml_nur_ich"), unit_label);
                 let combo = egui::ComboBox::from_id_salt("lager-fuer")
                     .selected_text(shown.as_str())
                     .width((row.available_width() / 2.0).clamp(120.0, 300.0))
@@ -959,7 +956,8 @@ impl Split {
                 widgets::card_title(ui, scheme, &title);
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|row| {
-                    let shown = names.iter().find(|(id, _)| *id == form.unit).map(|(_, l)| l.clone()).unwrap_or_default();
+                    let shown =
+                        names.iter().find(|(id, _)| *id == form.unit).map(|(_, l)| l.clone()).unwrap_or_default();
                     let combo = egui::ComboBox::from_id_salt("lager-teilen-einheit")
                         .selected_text(shown.as_str())
                         .width((row.available_width() / 2.0).clamp(80.0, 260.0))
@@ -1421,8 +1419,14 @@ mod tests {
             let mut split = Split::default();
             let (send, answer) = mpsc::channel();
             drop(send);
-            split.sending =
-                Some(Sending { kind: Kind::Share, answer, booked: false, op: Value::Null, key: "k".into(), again: false });
+            split.sending = Some(Sending {
+                kind: Kind::Share,
+                answer,
+                booked: false,
+                op: Value::Null,
+                key: "k".into(),
+                again: false,
+            });
             let said = split.poll().expect("an answer");
             assert_eq!(said, t("s_sl_r_abgebrochen"));
             assert!(!said.contains("Disconnected") && !said.contains("{0}"), "{said}");
@@ -1891,10 +1895,7 @@ mod tests {
         b.settle();
         let row = b.row_of("Iron", "Area18");
         assert_eq!(b.state.split.gap(&row), Some(Gap::Refused));
-        assert_eq!(
-            b.state.split.refusal_text(&row),
-            Some("Das Basetool kennt den Ort „Area18“ nicht.".to_string())
-        );
+        assert_eq!(b.state.split.refusal_text(&row), Some("Das Basetool kennt den Ort „Area18“ nicht.".to_string()));
     }
 
     /// An item of the trade stock with a place, as "Mirage" (shield S1): after the pass the button is there.

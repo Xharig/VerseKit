@@ -119,9 +119,13 @@ impl eframe::App for Shots {
         }
         if let Ok(image) = self.receive.try_recv() {
             let path = self.folder.join(format!("{}.png", plan.name));
-            if let Err(error) =
-                image::save_buffer(&path, image.as_raw(), image.resolution()[0] as u32, image.resolution()[1] as u32, image::ColorType::Rgba8)
-            {
+            if let Err(error) = image::save_buffer(
+                &path,
+                image.as_raw(),
+                image.resolution()[0] as u32,
+                image.resolution()[1] as u32,
+                image::ColorType::Rgba8,
+            ) {
                 eprintln!("{}: {error}", path.display());
             }
             self.index += 1;
@@ -161,20 +165,34 @@ fn main() -> eframe::Result {
         ("atemluft", "wind", "Nein"),
     ]
     .into_iter()
-    .map(|(key, icon, value)| DashTile { icon, name: t(&format!("tm_w_{key}")), value: value.into(), gauge: None, lamps: None })
-    .chain([
-        // The board of lamps: quiet, and with a small one on and every kind of warning.
-        ("warn_tafel", [1u8; 10], t("tm_warn_tafel_ruhig")),
-        ("warn_tafel", [1, 4, 1, 1, 2, 2, 3, 5, 6, 1], versekit_core::language::tf("tm_warn_tafel_an", &[("0", 4i64.into())])),
-    ]
-    .into_iter()
-    .map(|(key, lamps, value)| DashTile {
-        icon: "triangle-alert",
+    .map(|(key, icon, value)| DashTile {
+        icon,
         name: t(&format!("tm_w_{key}")),
-        value,
+        value: value.into(),
         gauge: None,
-        lamps: Some(lamps),
-    }))
+        lamps: None,
+        whole: None,
+    })
+    .chain(
+        [
+            // The board of lamps: quiet, and with a small one on and every kind of warning.
+            ("warn_tafel", [1u8; 10], t("tm_warn_tafel_ruhig")),
+            (
+                "warn_tafel",
+                [1, 4, 1, 1, 2, 2, 3, 5, 6, 1],
+                versekit_core::language::tf("tm_warn_tafel_an", &[("0", 4i64.into())]),
+            ),
+        ]
+        .into_iter()
+        .map(|(key, lamps, value)| DashTile {
+            icon: "triangle-alert",
+            name: t(&format!("tm_w_{key}")),
+            value,
+            gauge: None,
+            lamps: Some(lamps),
+            whole: None,
+        }),
+    )
     .collect();
     let board = Dashboard {
         presets: vec![(0, t("tm_preset_generell")), (1, t("tm_preset_flug")), (2, "FPS".into())],

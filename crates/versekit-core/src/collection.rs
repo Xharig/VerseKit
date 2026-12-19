@@ -1347,9 +1347,8 @@ mod tests {
         let names = Names(Vec::new());
         let exports = Counting::default();
         let c = Collection { paths: &paths, catalog: &NoCatalog, names: &names, exports: &exports, clock: fixed };
-        let write_old = || {
-            fs::write(c.path(), jsonio::dumps(&Value::Object(old_state_with_nozzles()), Some(1), false)).unwrap()
-        };
+        let write_old =
+            || fs::write(c.path(), jsonio::dumps(&Value::Object(old_state_with_nozzles()), Some(1), false)).unwrap();
         write_old();
         // Without the original texts of the game nothing is guessed and nothing is written.
         let data = c.load();
@@ -1412,10 +1411,8 @@ mod tests {
         let path = c.path();
         fs::write(&path, old(vec![("xl-1 (mil/2/a)", entry("XL-1 (Mil/2/A)", "log", "t"))])).unwrap();
         let (held_tx, held_rx) = std::sync::mpsc::channel();
-        let second = old(vec![
-            ("xl-1 (mil/2/a)", entry("XL-1 (Mil/2/A)", "log", "t")),
-            ("zz-9", entry("ZZ-9", "hand", "t")),
-        ]);
+        let second =
+            old(vec![("xl-1 (mil/2/a)", entry("XL-1 (Mil/2/A)", "log", "t")), ("zz-9", entry("ZZ-9", "hand", "t"))]);
         let writer = {
             let path = path.clone();
             std::thread::spawn(move || {

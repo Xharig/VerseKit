@@ -16,11 +16,11 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! The overlay asks no stick through winmm: `joyGetPosEx` runs DirectInput in the process, which searches the
-//! devices again and can overrun its own heap block there (`0xc0000374`). The sticks of anti-AFK come by Raw Input.
+//! devices again and can overrun its own heap block there (`0xc0000374`). The keys of its hotkeys come by Raw Input.
 //!
 //! The source check turns red as soon as a winmm joystick call stands anywhere in the code of the workspace
 //! outside `input_device.rs` (the wait for a press of the binding window, in the main window), or as soon as
-//! the overlay reaches that wait. The run check follows the sticks as the overlay does and finds DirectInput
+//! the overlay reaches that wait. The run check listens to the keys as the overlay does and finds DirectInput
 //! not loaded.
 
 use std::path::{Path, PathBuf};
@@ -109,7 +109,7 @@ fn no_winmm_joystick_call_stands_outside_the_wait_of_the_binding_window() {
     let all = sources(&workspace().join("crates"));
     let names: Vec<&str> = all.iter().map(|(path, _)| path.as_str()).collect();
     for needed in
-        [WINMM_FILE, WAIT_CALLER, "crates/versekit-core/src/anti_afk.rs", "crates/versekit-overlay/src/app.rs"]
+        [WINMM_FILE, WAIT_CALLER, "crates/versekit-core/src/key_send.rs", "crates/versekit-overlay/src/app.rs"]
     {
         assert!(names.contains(&needed), "{needed} was not read: the check would look at nothing");
     }
@@ -158,10 +158,10 @@ fn only_the_binding_window_of_the_main_window_reaches_the_winmm_wait() {
     assert!(!found_in(&bind, &reach).is_empty(), "the check must see the one caller where it is");
 }
 
-/// Following the sticks as the overlay does loads no DirectInput into the process.
+/// Listening to the keys as the overlay does loads no DirectInput into the process.
 #[cfg(windows)]
 #[test]
-fn following_the_sticks_loads_no_directinput() {
+fn listening_to_the_keys_loads_no_directinput() {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     let loaded = |name: &str| {
         let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
@@ -170,11 +170,9 @@ fn following_the_sticks_loads_no_directinput() {
     };
     // The check first sees a module that is there.
     assert!(loaded("kernel32.dll"));
-    // Passive: the registration of this test process for the game devices; nothing is sent, nothing is shown.
-    let listener = versekit_core::stick_input::Listener::start().expect("Raw Input for the game devices");
+    // Passive: the registration of this test process for the keyboard; nothing is sent, nothing is shown.
+    assert!(versekit_core::key_listener::on_keys(|_| {}), "Raw Input for the keyboard");
     std::thread::sleep(std::time::Duration::from_millis(500));
-    assert!(listener.running());
-    let _ = listener.states();
     for name in ["dinput.dll", "dinput8.dll"] {
         assert!(!loaded(name), "{name} is loaded");
     }

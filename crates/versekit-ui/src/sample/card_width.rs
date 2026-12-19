@@ -109,11 +109,8 @@ fn uneven_among(cards: &[Rect]) -> Vec<(Rect, f32)> {
 fn look(case: &str, page: &mut SamplePage, key: &str, n: usize, findings: &mut Vec<String>) {
     page.go_to(key);
     let name = if key.is_empty() { "overview" } else { key };
-    let sizes: Vec<(f32, f32)> = if crate::full_run() {
-        SIZES.to_vec()
-    } else {
-        vec![SIZES[n % SIZES.len()], SIZES[(n + 1) % SIZES.len()]]
-    };
+    let sizes: Vec<(f32, f32)> =
+        if crate::full_run() { SIZES.to_vec() } else { vec![SIZES[n % SIZES.len()], SIZES[(n + 1) % SIZES.len()]] };
     for (width, height) in sizes {
         let cards = draw_cards(page, width, height);
         let odd = uneven_rects(&cards);
@@ -192,7 +189,7 @@ fn all_findings() -> Vec<String> {
         set_thread_language(choice);
         let mut sample = SamplePage::preview();
         // One language for each page (the other for the next one) unless the whole run is asked for.
-        let mine = |n: usize| crate::full_run() || n.is_multiple_of(2) ==(choice == Choice::De);
+        let mine = |n: usize| crate::full_run() || n.is_multiple_of(2) == (choice == Choice::De);
         for (n, key) in pages().into_iter().enumerate().filter(|(n, _)| mine(*n)) {
             look(&format!("{case} sample"), &mut sample, key, n, &mut findings);
         }
@@ -319,7 +316,11 @@ fn a_page_of_cards_stands_at_most_as_wide_as_its_columns_in_a_very_wide_window()
         let wide = draw_cards(page, 2560.0, 1000.0);
         assert!(!wide.is_empty(), "{key}: cards in the very wide window");
         for card in &wide {
-            assert!(card.width() <= most, "{key}: a card {:.0} wide in the very wide window, at most {most:.0}", card.width());
+            assert!(
+                card.width() <= most,
+                "{key}: a card {:.0} wide in the very wide window, at most {most:.0}",
+                card.width()
+            );
         }
         let widest = |cards: &[Rect]| cards.iter().map(Rect::width).fold(0.0, f32::max);
         assert!(widest(&narrow) <= widest(&wide) + 1.0, "{key}: the narrow window is not changed by the cap");

@@ -242,10 +242,7 @@ pub fn snapped_cells(min: egui::Pos2, pointer: egui::Pos2, step: (f32, f32), col
     let count = |distance: f32, unit: f32, most: usize| {
         (((distance + GAP) / (unit + GAP)).round() as usize).clamp(1, most.max(1))
     };
-    (
-        count(pointer.x - min.x, step.0, MOST_CELLS.min(columns)),
-        count(pointer.y - min.y, step.1, MOST_CELLS),
-    )
+    (count(pointer.x - min.x, step.0, MOST_CELLS.min(columns)), count(pointer.y - min.y, step.1, MOST_CELLS))
 }
 
 /// Side of the corner that resizes a tile.
@@ -1376,7 +1373,9 @@ mod tests {
                 output.textures_delta.clear();
                 fn collect(shape: &egui::Shape, into: &mut Vec<(String, f32)>) {
                     match shape {
-                        egui::Shape::Text(text) => into.push((text.galley.text().to_string(), shape.visual_bounding_rect().min.y)),
+                        egui::Shape::Text(text) => {
+                            into.push((text.galley.text().to_string(), shape.visual_bounding_rect().min.y))
+                        }
                         egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, into)),
                         _ => {}
                     }

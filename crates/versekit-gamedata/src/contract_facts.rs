@@ -375,7 +375,10 @@ mod tests {
         let contract = facts.get(guid(0x01), None).unwrap();
         assert_eq!(contract.rewards, [(guid(0x31), Some(0.3))], "a lent blueprint is no reward");
         assert_eq!(contract.giver, Some(guid(0x21)));
-        assert_eq!((contract.localities.as_slice(), contract.locations.as_slice()), (&[guid(0x11)][..], &[guid(0x12)][..]));
+        assert_eq!(
+            (contract.localities.as_slice(), contract.locations.as_slice()),
+            (&[guid(0x11)][..], &[guid(0x12)][..])
+        );
         assert_eq!(contract.shareable, Some(false));
         let sub = facts.get(guid(0x01), Some(guid(0x02))).unwrap();
         assert!(sub.rewards.is_empty() && sub.giver.is_none() && sub.shareable.is_none());

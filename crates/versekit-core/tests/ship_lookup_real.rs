@@ -44,9 +44,7 @@ fn found(ships: &ErkulShips, id: ShipId) -> Option<(String, Option<f64>, Option<
     let values = entry.iter().find(|(k, _)| k == "werte").and_then(|(_, v)| v.as_object());
     let cargo = values.and_then(|v| number(v.iter().find(|(k, _)| k == "fracht").map(|(_, v)| v)));
     let size = values.and_then(|v| match v.iter().find(|(k, _)| k == "masse").map(|(_, v)| v) {
-        Some(Value::Array(a)) if a.len() == 3 => {
-            Some([number(a.first())?, number(a.get(1))?, number(a.get(2))?])
-        }
+        Some(Value::Array(a)) if a.len() == 3 => Some([number(a.first())?, number(a.get(1))?, number(a.get(2))?]),
         _ => None,
     });
     Some((key, cargo, size))
@@ -67,7 +65,8 @@ fn names_find_the_ship_they_mean() {
     for (_, ship) in uex["schiffe"].as_object().expect("ships") {
         let (full, maker) = (ship["name"].as_str().unwrap_or_default(), ship["werft"].as_str().unwrap_or_default());
         let scu = ship["scu"].as_f64();
-        let name = full.strip_prefix(maker).map(str::trim).unwrap_or_else(|| full.split_once(' ').map_or(full, |p| p.1));
+        let name =
+            full.strip_prefix(maker).map(str::trim).unwrap_or_else(|| full.split_once(' ').map_or(full, |p| p.1));
         total += 1;
         let result = found(&ships, ShipId { name, maker, short: "", maker_short: "" });
         let verdict = match (&result, scu) {
@@ -88,7 +87,12 @@ fn names_find_the_ship_they_mean() {
         let field = |k: &str| entry[k].as_str().unwrap_or_default();
         let result = found(
             &ships,
-            ShipId { name: field("name"), maker: field("hersteller"), short: field("kurz"), maker_short: field("hkurz") },
+            ShipId {
+                name: field("name"),
+                maker: field("hersteller"),
+                short: field("kurz"),
+                maker_short: field("hkurz"),
+            },
         );
         total += 1;
         lines.push(format!("HANGAR\t{}\t{}\t{}\t{result:?}", field("name"), field("hersteller"), field("kurz")));

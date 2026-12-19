@@ -26,12 +26,12 @@
 //! are written once), on the button, and at the latest when the page state
 //! goes (`pages._ship_names`, `spaeter_einspielen`).
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, Role, Ui, WidgetInfo};
 use versekit_core::asop::{self, Stored, Table};
@@ -481,7 +481,8 @@ impl ShipNames {
                 }
                 self.field_line(b, scheme, &found.key, salt, label.id);
                 // The name as typed stays in the program; the game gets it in English characters.
-                let typed = self.edits.get(&found.key).cloned().unwrap_or_else(|| asop::entry(&self.data, &found.key).0);
+                let typed =
+                    self.edits.get(&found.key).cloned().unwrap_or_else(|| asop::entry(&self.data, &found.key).0);
                 if !typed.is_ascii() {
                     let shown = asop::game_chars(&typed);
                     small(b, &tf("s_hgn_nur_englisch", &[("name", Arg::from(shown.trim()))]), scheme.gold);

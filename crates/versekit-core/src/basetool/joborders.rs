@@ -42,6 +42,23 @@ pub struct Line {
     pub wanted: f64,
 }
 
+/// A member who works on an order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Assignee {
+    pub name: String,
+    /// The entry of the acting member.
+    pub own: bool,
+}
+
+/// What an aUEC order still owes and whether it is settled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settlement {
+    pub remaining: i64,
+    pub overpaid: i64,
+    /// A closed order still holds funds or an overpayment, settled in the Basetool.
+    pub open: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobOrder {
     pub number: i64,
@@ -56,6 +73,15 @@ pub struct JobOrder {
     /// Empty unless it leads to the Basetool.
     pub link: String,
     pub lines: Vec<Line>,
+    /// The place in the queue; `None` once the order is closed.
+    pub priority: Option<i64>,
+    /// The handle of the author, as the Basetool carries it; empty when none.
+    pub contact: String,
+    pub assignees: Vec<Assignee>,
+    /// The last change, in seconds since 1970; `None` when it is not a time.
+    pub updated: Option<f64>,
+    /// Only on an aUEC order.
+    pub settlement: Option<Settlement>,
 }
 
 /// The three lists of the page.
@@ -134,9 +160,30 @@ pub fn parse(entry: &Value) -> Option<JobOrder> {
         }],
         _ => return None,
     };
+    let settlement = (kind == "AUEC").then(|| Settlement {
+        remaining: number(entry, "remaining") as i64,
+        overpaid: number(entry, "overpaid") as i64,
+        open: matches!(entry.get("settlementOpen"), Some(Value::Bool(true))),
+    });
+    let assignees = rows(entry, "assignees")
+        .iter()
+        .map(|row| Assignee { name: text(row, "name"), own: matches!(row.get("own"), Some(Value::Bool(true))) })
+        .filter(|assignee| !assignee.name.is_empty())
+        .collect();
+    let priority = match entry.get("priority") {
+        Some(Value::Int(n)) => n.parse().ok().filter(|p| *p > 0),
+        _ => None,
+    };
+    let updated = crate::basetool::refinery_sync::rfc3339(&text(entry, "updatedAt"));
+    let contact = text(entry, "contact");
     let number = number(entry, "number") as i64;
     let link = text(entry, "link");
     (number > 0).then(|| JobOrder {
+        priority,
+        contact,
+        assignees,
+        updated,
+        settlement,
         number,
         status: text(entry, "status"),
         requesting: unit(entry, "requestingUnit"),
@@ -178,6 +225,38 @@ mod tests {
             let order = orders.iter().find(|o| o.kind == kind).expect(kind);
             assert!(!order.lines.is_empty() && order.lines.iter().all(|l| l.wanted > 0.0), "{order:?}");
         }
+    }
+
+    /// The fields of v1.30.0 that help to work an order are read: queue place, contact, assignees, the last change
+    /// and the settlement of an aUEC order; a closed order has no place and no contact.
+    #[test]
+    fn the_fields_of_the_current_contract_are_read() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tools/basetool-vertrag/v1/beispiele/page--jobOrderPage/valid/snapshot.json");
+        let page = crate::jsonio::loads(&std::fs::read_to_string(path).expect("example")).expect("json");
+        let orders: Vec<JobOrder> = rows(&page, "items").iter().filter_map(parse).collect();
+        let material = orders.iter().find(|o| o.kind == "MATERIAL").expect("material");
+        assert_eq!((material.priority, material.contact.as_str()), (Some(3), "Requester#1234"));
+        assert_eq!(
+            material.assignees,
+            [Assignee { name: "Miner Mira".into(), own: true }, Assignee { name: "Hauler Hank".into(), own: false }]
+        );
+        assert_eq!(material.updated, Some(1_795_162_530.0));
+        assert_eq!(material.settlement, None);
+        let money = orders.iter().find(|o| o.kind == "AUEC").expect("aUEC");
+        assert_eq!(money.priority, None);
+        assert_eq!(money.contact, "");
+        assert_eq!(money.settlement, Some(Settlement { remaining: 0, overpaid: 10_000, open: true }));
+    }
+
+    /// An answer without the new fields, or with odd ones, still parses.
+    #[test]
+    fn an_order_without_the_new_fields_still_reads() {
+        let entry = r#"{"number": 7, "kind": "AUEC", "target": 10, "priority": 0, "updatedAt": "gestern",
+            "assignees": [{"name": ""}, {"own": true}]}"#;
+        let order = parse(&crate::jsonio::loads(entry).expect("json")).expect("order");
+        assert_eq!((order.priority, order.updated, order.assignees.len()), (None, None, 0));
+        assert_eq!(order.settlement, Some(Settlement { remaining: 0, overpaid: 0, open: false }));
     }
 
     #[test]

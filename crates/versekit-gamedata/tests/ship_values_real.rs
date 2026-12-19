@@ -144,11 +144,8 @@ fn most_ships_get_size_scm_speed_and_cargo_from_the_game_data() {
     // with a hold the check must keep: Liberator 400, Galaxy 64 (without module, as the fleet manager of the game
     // shows), Hull C 4,608, C2 696.
     for (key, scu) in [("argomole", 128.0), ("miscprospector", 32.0), ("drakgolem", 32.0)] {
-        let read = list
-            .iter()
-            .find(|(k, _)| k == key)
-            .and_then(|(_, v)| v.get("werte"))
-            .and_then(|v| number(v.get("fracht")));
+        let read =
+            list.iter().find(|(k, _)| k == key).and_then(|(_, v)| v.get("werte")).and_then(|v| number(v.get("fracht")));
         if read != Some(scu) {
             differ.push(format!("{key}: cargo {read:?}, wanted {scu} (grids and mining pods)"));
         }
@@ -159,12 +156,11 @@ fn most_ships_get_size_scm_speed_and_cargo_from_the_game_data() {
             differ.push(format!("{key}: shows a cargo value though its cargo space holds no capacity in the data"));
         }
     }
-    for (key, scu) in [("anvlliberator", 400.0), ("rsigalaxy", 64.0), ("mischullc", 4608.0), ("crusstarlifterc2", 696.0)] {
-        let read = list
-            .iter()
-            .find(|(k, _)| k == key)
-            .and_then(|(_, v)| v.get("werte"))
-            .and_then(|v| number(v.get("fracht")));
+    for (key, scu) in
+        [("anvlliberator", 400.0), ("rsigalaxy", 64.0), ("mischullc", 4608.0), ("crusstarlifterc2", 696.0)]
+    {
+        let read =
+            list.iter().find(|(k, _)| k == key).and_then(|(_, v)| v.get("werte")).and_then(|v| number(v.get("fracht")));
         if read != Some(scu) {
             differ.push(format!("{key}: cargo {read:?}, wanted {scu}"));
         }

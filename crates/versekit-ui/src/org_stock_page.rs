@@ -32,11 +32,11 @@
 //! lots, filters, search and scroll position stay; only what no longer
 //! exists goes.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::accesskit::Role;
 use egui::{Align, Key, Layout, Rect, RichText, Sense, Ui, UiBuilder, WidgetInfo, vec2};
@@ -2479,7 +2479,13 @@ fn lot_row(
         if lot.stolen {
             shown = shown.color(color(tone));
         }
-        crate::links::name_link_text(c, &[crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good], &lot.name, shown, Some(color(tone)));
+        crate::links::name_link_text(
+            c,
+            &[crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good],
+            &lot.name,
+            shown,
+            Some(color(tone)),
+        );
     });
     component_chip(&mut cell, scheme, lot);
     let refs: Vec<(&str, Color)> = marks.iter().map(|(m, c)| (m.as_str(), *c)).collect();

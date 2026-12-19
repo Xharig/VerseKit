@@ -128,7 +128,7 @@ const QUIET_LOOK: f64 = 2.0;
 fn start_blocked(paths: &Paths) -> Option<String> {
     match game_start::run_state(paths) {
         RunState::Idle => None,
-        RunState::Running => Some(t("s_gf_spiel")),
+        RunState::Running => Some(versekit_core::game_files::running_reason(paths)),
         RunState::Unknown => Some(t("s_sc_unklar")),
     }
 }
@@ -294,6 +294,7 @@ impl ShaderState {
 fn blocked(paths: &Paths) -> Option<String> {
     match game_start::run_state(paths) {
         RunState::Idle => None,
+        RunState::Running if versekit_core::game_files::just_ended(paths) => Some(t("s_gf_beendet")),
         RunState::Running => Some(t("s_sc_spiel")),
         RunState::Unknown => Some(t("s_sc_unklar")),
     }
@@ -457,9 +458,8 @@ fn question(ui: &mut Ui, scheme: &Scheme, asked: &mut Asked) -> (bool, bool) {
             let button = widgets::Button::new(&cancel_text, ButtonKind::Normal, scheme).wide();
             cancelled = ui.add(button).clicked();
         } else {
-            let button = widgets::Button::new(&confirm_text, ButtonKind::Danger, scheme)
-                .wide()
-                .blocked(nothing.as_deref());
+            let button =
+                widgets::Button::new(&confirm_text, ButtonKind::Danger, scheme).wide().blocked(nothing.as_deref());
             confirmed = ui.add(button).clicked();
         }
     });

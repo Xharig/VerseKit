@@ -176,10 +176,12 @@ mod tests {
 
     #[test]
     fn a_text_the_game_marks_as_untranslated_gives_way_to_the_english_one() {
-        let english = "item_Namegun=Volt LMG\r\nitem_Nameboth=Both\r\nitem_Namenone=! TRANSLATION NOT FOUND FOR LOCID: x !\r\n";
+        let english =
+            "item_Namegun=Volt LMG\r\nitem_Nameboth=Both\r\nitem_Namenone=! TRANSLATION NOT FOUND FOR LOCID: x !\r\n";
         let german = "item_Namegun=! GERMAN_(GERMANY) TRANSLATION NOT FOUND FOR LOCID: item_Namegun !\r\nitem_Nameboth=Beide\r\n\
                       item_Namenone=! GERMAN_(GERMANY) TRANSLATION NOT FOUND FOR LOCID: x !\r\n";
-        let texts = Localization::from_files(Language::German, english.as_bytes(), Some(german.as_bytes())).expect("texts");
+        let texts =
+            Localization::from_files(Language::German, english.as_bytes(), Some(german.as_bytes())).expect("texts");
         assert_eq!(texts.get("@item_Namegun").as_deref(), Some("Volt LMG"));
         assert_eq!(texts.get("item_Nameboth").as_deref(), Some("Beide"));
         assert_eq!(texts.get("item_Namenone"), None);

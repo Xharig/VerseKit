@@ -203,7 +203,8 @@ fn name_by_words<'t>(stem: &str, texts: &'t HashMap<String, String>, commodity_k
     }
     // A slight typo in the key (`amoishi` / `amioshi`): only when exactly one key lies that close.
     let wanted = format!("{COMMODITY_PREFIX}{}", stem.to_lowercase());
-    let mut close = commodity_keys.iter().filter(|key| crate::list::similarity(key.as_bytes(), wanted.as_bytes()) >= 0.9);
+    let mut close =
+        commodity_keys.iter().filter(|key| crate::list::similarity(key.as_bytes(), wanted.as_bytes()) >= 0.9);
     match (close.next(), close.next()) {
         (Some(only), None) => texts.get(*only).map(String::as_str),
         _ => None,
@@ -355,7 +356,10 @@ pub fn extract(forge: &DataForge<'_>, raw_ini: &[u8]) -> Vec<Good> {
             .find_map(|rt| texts.get(&rt.key).filter(|text| !text.is_empty() && !text.starts_with('@')))
             .map(String::as_str)
             .or_else(|| {
-                texts.get(&format!("{COMMODITY_PREFIX}{}", stem.to_lowercase())).map(String::as_str).filter(|t| !t.is_empty())
+                texts
+                    .get(&format!("{COMMODITY_PREFIX}{}", stem.to_lowercase()))
+                    .map(String::as_str)
+                    .filter(|t| !t.is_empty())
             })
             .or_else(|| name_by_words(stem, &texts, &commodity_keys));
         let Some(name) = name.filter(|name| !name.is_empty()) else { continue };
@@ -439,6 +443,8 @@ pub enum Keep {
     NoArchive,
     /// So few goods were found that the database was not understood; the file stays as it was.
     TooFew(usize),
+    /// Far fewer goods than the file holds: the file stays as it was (see [`versekit_core::list_guard`]).
+    Fewer { found: usize, before: usize },
     /// The write lock of a copy of the data refused the file.
     Refused,
     /// Reading or writing failed; the file stays as it was.
@@ -463,6 +469,20 @@ pub fn keep_current_with(archive: &Path, file: &str, read: impl FnOnce() -> Resu
     };
     if goods.len() < MINIMUM {
         return Keep::TooFew(goods.len());
+    }
+    // Far fewer goods than the file holds: the reading did not understand the texts (a `global.ini` that is not the
+    // English one names the goods otherwise, and most of them stay unnamed), so the list kept so far stays.
+    let before = jsonio::read_json(file)
+        .ok()
+        .and_then(|read| match read.get("waren") {
+            Some(Json::Array(items)) => Some(items.len()),
+            _ => None,
+        })
+        .unwrap_or(0);
+    if before > 0
+        && versekit_core::list_guard::refuses("quality_goods.fewer", "goods with quality", goods.len(), before)
+    {
+        return Keep::Fewer { found: goods.len(), before };
     }
     match jsonio::write_text_atomic(file, &file_text(&stamp, &goods), Newline::Keep) {
         Ok(()) => Keep::Written,
@@ -489,6 +509,9 @@ pub fn keep(paths: &versekit_core::paths::Paths) -> Option<Keep> {
         Keep::Failed(reason) => versekit_core::errors::record("quality_goods.refresh", reason),
         Keep::TooFew(count) => {
             versekit_core::trail::step(&format!("Waren mit Güte: nur {count} erkannt, nicht abgelegt"));
+        }
+        Keep::Fewer { found, before } => {
+            versekit_core::trail::step(&format!("Waren mit Güte: nur {found} statt {before} erkannt, Liste bleibt"));
         }
         _ => {}
     }

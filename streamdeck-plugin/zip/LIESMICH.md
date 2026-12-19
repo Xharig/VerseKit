@@ -7,9 +7,9 @@ Profile für VerseKit 5.8.0 (Profil-Ausgabe 4).
 
 - **Spieltasten gehen sofort.** Jede Taste schickt die Tastenkombination, die Star Citizen ab Werk vorsieht. Du musst dafür nichts einstellen.
 - **Einige Kombinationen musst du im Spiel selbst eintragen**, weil das Spiel ab Werk keine Taste dafür hat (Liste unten). Ohne Eintrag passiert beim Druck nichts.
-- **VerseKit-Tasten F13 bis F24** (Overlay, Raffinerie lesen, Handle-Suche, Spielbild, Hauptfenster, Bauplan erfassen, Mein Lager scannen, Staffellager scannen, Anti-AFK, Mining Scanner, Overlay leeren, Signatur anlernen) gehen, sobald du die Kürzel in VerseKit einstellst (Tabelle unten). Overlay leeren (F23) und Signatur anlernen (F24) sind ab Werk ohne Belegung: in VerseKit unter Einstellungen › Tasten & Stream Deck eintragen. Signatur anlernen gibt es nur unter Windows (VerseKit muss dafür den Bildschirm lesen).
+- **VerseKit-Tasten F13 bis F24** (Overlay, Raffinerie lesen, Handle-Suche, Spielbild, Hauptfenster, Bauplan erfassen, Mein Lager scannen, Staffellager scannen, Mining Scanner, Overlay leeren, Signatur anlernen) gehen, sobald du die Kürzel in VerseKit einstellst (Tabelle unten). Overlay leeren (F23) und Signatur anlernen (F24) sind ab Werk ohne Belegung: in VerseKit unter Einstellungen › Tasten & Stream Deck eintragen. Signatur anlernen gibt es nur unter Windows (VerseKit muss dafür den Bildschirm lesen).
 - **Seitentasten in der Mitte der Startseite** (Mein Hangar, Mein Lager, Bergbau, Bauplan-Katalog, Contested Zones und weitere) öffnen die Seiten in VerseKit. Sie brauchen das **VerseKit-Plugin**, das VerseKit selbst installiert (Knopf „Stream Deck einrichten“ auf „Tasten & Stream Deck“). Contested Zones zeigt dazu den Zyklus des Executive Hangars. „aUEC“ zeigt den Kontostand, wenn „Spieltelemetrie lesen“ in VerseKit an ist.
-- **Overlay an/aus, Hauptfenster an/aus, Anti-AFK an/aus und Mining Scanner** (Startseite, Mining Scanner auch auf Bergbau) sind ebenfalls Plugin-Tasten und zeigen den Zustand (AN/AUS, OFFEN/ZU). Ohne Plugin oder wenn VerseKit nicht läuft, zeigen sie ein Stecker-Symbol und tun nichts.
+- **Overlay an/aus, Hauptfenster an/aus und Mining Scanner** (Startseite, Mining Scanner auch auf Bergbau) sind ebenfalls Plugin-Tasten und zeigen den Zustand (AN/AUS, OFFEN/ZU). Ohne Plugin oder wenn VerseKit nicht läuft, zeigen sie ein Stecker-Symbol und tun nichts.
 - **Profil über VerseKit oder von Hand.** Installiert VerseKit das Plugin (Knopf „Stream Deck einrichten“), bietet das Plugin jedem Stream Deck einmal sein eigenes Profil an: Die Stream-Deck-Software fragt „Profil installieren?“, bei mehreren Geräten nacheinander. In diesem Profil wechselt das Plugin die Seiten selbst. Dadurch nehmen alle Tasten die Farben an, die du in den Einstellungen einer Taste wählst (bunt, eine Farbe für alle oder je Art). Die Profile in diesem ZIP wechseln die Seiten mit den Tasten der Stream-Deck-Software; sie gehen auch ohne Plugin, behalten aber bei den Seitentasten ihre Farben. Hast du dein bisheriges VerseKit-Profil geändert: Deine Änderungen wandern nicht ins neue Profil. Das alte bleibt in der Liste der Profile, bis du es löschst.
 - **Seite „Telemetrie“** (über Info) zeigt Werte aus der Spieltelemetrie. Sie braucht „Spieltelemetrie lesen“ in VerseKit (Einstellungen › Spiel & Daten, ab Werk an). Das Deck folgt deinem Sitz: Die Seite wechselt zwischen Schiff und zu Fuß selbst.
 - Auf der Seite Info öffnen „VerseKit Webseite“ und „GitHub“ die Webseite und das GitHub-Projekt im Browser, „Anleitung öffnen“ die Stream-Deck-Seite der VerseKit-Webseite mit dieser Anleitung und „FAQ“ deren Abschnitt mit den häufigen Fragen.
@@ -34,8 +34,8 @@ Das Stream Deck + XL ist ein anderes Gerät als das Stream Deck XL. Sein Profil 
 
 ### Einrichten
 1. **Profil importieren:** Doppelklick auf die Datei öffnet die Stream-Deck-Software und legt das Profil an. Zeigt sich nichts, in der Stream-Deck-Software auf das Zahnrad › Reiter „Profile“ gehen und dort importieren.
-2. **Plugin installieren:** VerseKit installiert es selbst (Knopf „Stream Deck einrichten“ auf „Tasten & Stream Deck“). Danach gehen die Seitentasten, Contested Zones und die Zustandsanzeige von Overlay, Hauptfenster und Anti-AFK.
-3. **Kürzel in VerseKit einstellen:** VerseKit › Einstellungen › Tasten & Stream Deck › Tastenkürzel, ohne Strg, Alt oder Umschalt. Overlay (F13), Hauptfenster (F17), Anti-AFK (F21) und Mining Scanner (F22) liegen im Profil als Plugin-Tasten; ihre Kürzel brauchst du nur für die Drehregler des Stream Deck + XL oder für eigene Tasten:
+2. **Plugin installieren:** VerseKit installiert es selbst (Knopf „Stream Deck einrichten“ auf „Tasten & Stream Deck“). Danach gehen die Seitentasten, Contested Zones und die Zustandsanzeige von Overlay und Hauptfenster.
+3. **Kürzel in VerseKit einstellen:** VerseKit › Einstellungen › Tasten & Stream Deck › Tastenkürzel, ohne Strg, Alt oder Umschalt. Overlay (F13), Hauptfenster (F17) und Mining Scanner (F22) liegen im Profil als Plugin-Tasten; ihre Kürzel brauchst du nur für die Drehregler des Stream Deck + XL oder für eigene Tasten:
 
 | Funktion | Kürzel |
 |---|---|
@@ -47,7 +47,6 @@ Das Stream Deck + XL ist ein anderes Gerät als das Stream Deck XL. Sein Profil 
 | Bauplan erfassen | F18 |
 | Mein Lager scannen | F19 |
 | Staffellager scannen | F20 |
-| Anti-AFK ein- und ausschalten | F21 |
 | Mining-Scanner an/aus | F22 |
 | Overlay leeren | F23 |
 | Signatur anlernen | F24 |
@@ -137,6 +136,11 @@ Die Profile und das Plugin sind für Windows gebaut und dort erprobt.
 
 ### Update-Verlauf
 
+#### 5.12.0 (Profil-Ausgabe 5)
+- Vier Regler mit Reitern (Pilot, Auftragskarte, Navigation, Instrumente): das Stream Deck + XL bekommt die Seite „Regler“, das Stream Deck + ein eigenes Profil mit den Seiten des Neo und den vier Reglern auf jeder Seite. Beide Profile werden dir einmal neu angeboten.
+- Licht, Türen, Landeanfrage und Fahrwerk gehen auf Wunsch über die Telemetrie des Spiels, nur wenn du die Taste selbst drückst. Dafür muss im Spiel „Spieltelemetrie-Aktionen“ auf Ja stehen.
+- Neue Taste „CrimeStat“ und Spielsymbole bei der Telemetrie.
+
 #### 5.8.0 (Profil-Ausgabe 4)
 - Farben frei wählbar (bunt, eine Farbe, je Art oder je Taste); die Stream-Deck-Software fragt einmal je Gerät „Profil installieren?“.
 - Größere Schrift, Regler zeigen Werte, neue Seite „Telemetrie“, Tasten färben sich nach Stand, die Seite folgt deinem Sitz.
@@ -145,7 +149,7 @@ Die Profile und das Plugin sind für Windows gebaut und dort erprobt.
 
 #### 5.7.0
 - Erste Fassung: Profile für Stream Deck Mini, Neo, MK.2, XL, + XL und Mobile, je auf Deutsch und Englisch.
-- Das VerseKit-Plugin öffnet Seiten in VerseKit, zeigt Contested Zones und den Zustand von Overlay, Hauptfenster, Anti-AFK und Mining Scanner.
+- Das VerseKit-Plugin öffnet Seiten in VerseKit, zeigt Contested Zones und den Zustand von Overlay, Hauptfenster und Mining Scanner.
 
 ### Rückmeldung
 Fehler, fehlende Tasten oder Wünsche bitte im VerseKit-Discord melden, am besten mit Gerät, Sprache des Profils und einem Bild.

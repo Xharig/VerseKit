@@ -70,7 +70,8 @@ impl Ink {
             let v = brightness(bitmap, x, y);
             if dark { 255 - v } else { v }
         };
-        let mut values: Vec<i32> = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| value(x, y)).collect();
+        let mut values: Vec<i32> =
+            (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| value(x, y)).collect();
         let raw = values.clone();
         values.sort_unstable();
         // Writing is light after the turn: the ground lies at the middle (darker ground around a field below it), the
@@ -194,8 +195,9 @@ pub fn marks(ink: &Ink, advance: f64) -> Option<(Vec<Mark>, f64)> {
             _ => true,
         }
     };
-    let speck =
-        |(from, to): (usize, usize)| columns[from..to].iter().sum::<f64>() < RUN_INK * height * height || flat((from, to));
+    let speck = |(from, to): (usize, usize)| {
+        columns[from..to].iter().sum::<f64>() < RUN_INK * height * height || flat((from, to))
+    };
     let on: Vec<bool> = columns.iter().map(|c| *c >= COLUMN_INK).collect();
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut x = 0;
@@ -294,7 +296,9 @@ fn read_number_leading(font: &Font, ink: &Ink, lead: f64) -> Option<String> {
             text.push(character_leading(font, &cell.grid, lead)?);
         }
     }
-    text.strip_suffix(UNIT).filter(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).map(str::to_string)
+    text.strip_suffix(UNIT)
+        .filter(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
+        .map(str::to_string)
 }
 
 /// How wide two runs of columns may stand together at most, in characters, to be one character: two narrow `1`
@@ -318,7 +322,9 @@ fn rejoined(parts: Vec<(usize, usize)>, step: f64, speck: impl Fn((usize, usize)
     let mut out: Vec<(usize, usize)> = Vec::new();
     for part in parts {
         match out.last_mut() {
-            Some(last) if narrow(*last) && narrow(part) && ((part.1 - last.0) as f64) <= JOINED * step => last.1 = part.1,
+            Some(last) if narrow(*last) && narrow(part) && ((part.1 - last.0) as f64) <= JOINED * step => {
+                last.1 = part.1
+            }
             _ => out.push(part),
         }
     }

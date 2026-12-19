@@ -73,10 +73,12 @@ pub fn of(
     let ask = Ask { period: Period::Today, now, sessions: &[], custom: None };
     let (window, _, _) = finance::windows(&ask, offset)?;
     let changes = &ledger.book.changes;
-    let mut inside: Vec<usize> = (0..changes.len()).filter(|i| !changes[*i].gap && window.contains(changes[*i].at)).collect();
+    let mut inside: Vec<usize> =
+        (0..changes.len()).filter(|i| !changes[*i].gap && window.contains(changes[*i].at)).collect();
     let net = profit::profit(&ledger.book, window.from, window.to).net();
     inside.sort_by_key(|i| std::cmp::Reverse(changes[*i].delta().abs()));
-    let posts = inside.into_iter().take(POSTS).map(|i| (reason_text(ledger, i, booking_text), changes[i].delta())).collect();
+    let posts =
+        inside.into_iter().take(POSTS).map(|i| (reason_text(ledger, i, booking_text), changes[i].delta())).collect();
     Some(Earned { net, posts })
 }
 
@@ -102,11 +104,8 @@ pub fn load(paths: &Paths, now: i64) -> Money {
 /// The line "balance according to the log": the balance of the account of the finance page, the number covered in
 /// the streamer mode.
 pub fn account_line(balance: f64, lang: versekit_core::language::Lang, covered: bool) -> String {
-    let shown = if covered {
-        versekit_core::streamer::placeholder()
-    } else {
-        versekit_core::formats::money(lang, balance)
-    };
+    let shown =
+        if covered { versekit_core::streamer::placeholder() } else { versekit_core::formats::money(lang, balance) };
     versekit_core::language::tf_in(lang, "ov_kontostand_log", &[("0", Arg::from(shown))])
 }
 
@@ -126,7 +125,13 @@ mod tests {
     /// A day in UTC: three changes of today, one of yesterday, one made while nothing was read.
     fn ledger(today: i64) -> Ledger {
         let mut book = Book::default();
-        book.sessions.push(Session { start: today, end: today + 7200, balance_start: Some(1_000), balance_end: None, active: vec![(today, today + 7200)] });
+        book.sessions.push(Session {
+            start: today,
+            end: today + 7200,
+            balance_start: Some(1_000),
+            balance_end: None,
+            active: vec![(today, today + 7200)],
+        });
         book.changes = vec![
             change(today - 600, 0, 1_000, false),
             change(today + 60, 1_000, 301_000, false),
@@ -154,8 +159,14 @@ mod tests {
             vec![300_000, -43_352, -10_000],
             "the biggest first, the small one and the gap left out"
         );
-        assert!(earned.posts.iter().all(|(reason, _)| reason == &t("tb_g_unbekannt")), "the reason of the account history");
-        assert!(earned.line().contains("+247.313") && earned.line().starts_with(&t("ov_heute_verdient").replace(" {0}", "")));
+        assert!(
+            earned.posts.iter().all(|(reason, _)| reason == &t("tb_g_unbekannt")),
+            "the reason of the account history"
+        );
+        assert!(
+            earned.line().contains("+247.313")
+                && earned.line().starts_with(&t("ov_heute_verdient").replace(" {0}", ""))
+        );
         assert_eq!(earned.hint().lines().count(), 1 + POSTS);
         // The next day has no booking yet: the line stands with nought, its hint says why.
         let empty = of(&ledger, today + DAY + 60, &utc, &booking).expect("the line stands without a booking");

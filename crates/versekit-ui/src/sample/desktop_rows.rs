@@ -329,7 +329,8 @@ mod tests {
         // The page waits a moment only for the answer; on a busy machine the watcher of the test may come too
         // late now and then: asked again, it is there.
         let taken = format!("{}: {}", t("s_scmdb"), t("s_scmdb_belegt"));
-        let answers: Vec<String> = (0..10).map(|_| said(&mut rows, true, Some(&host))).take_while(|s| *s != taken).collect();
+        let answers: Vec<String> =
+            (0..10).map(|_| said(&mut rows, true, Some(&host))).take_while(|s| *s != taken).collect();
         assert!(answers.len() < 10, "another watcher on the port is never told: {answers:?}");
         done.store(true, std::sync::atomic::Ordering::SeqCst);
         // One more call ends the wait of the watcher for the next request.

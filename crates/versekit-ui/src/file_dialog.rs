@@ -26,9 +26,9 @@
 
 mod helpers;
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 

@@ -179,8 +179,11 @@ pub fn run(job: &Job<'_>, release: &Release, report: &mut dyn FnMut(Event)) -> D
         Ok(downloaded) => downloaded,
         Err(error) => {
             // The report tells a click from the automatic update by the label and the line in the update log.
-            let (label, who) =
-                if job.automatic { ("updates.download.auto", "automatic") } else { ("updates.download.hand", "by hand") };
+            let (label, who) = if job.automatic {
+                ("updates.download.auto", "automatic")
+            } else {
+                ("updates.download.hand", "by hand")
+            };
             errors::record(label, &error.message());
             // ⚠ Every process and every new start keeps this pause: the automatic update does not fetch this
             // version again before it is over. The moment is the end of the download, not the start of the round.
@@ -350,7 +353,8 @@ fn check_provenance(job: &Job<'_>, release: &Release, downloaded: &updater::Down
         Verdict::Later => {
             discard(&downloaded.path);
             // A beta is not on the release page as a file to install by hand.
-            let key = if crate::beta::is_beta_tag(&release.version) { "up_herkunft_offen_beta" } else { "up_herkunft_offen" };
+            let key =
+                if crate::beta::is_beta_tag(&release.version) { "up_herkunft_offen_beta" } else { "up_herkunft_offen" };
             Some(Done::Stopped(Some(tf(key, &[("0", shown())]))))
         }
     }
@@ -602,7 +606,9 @@ pub fn fetch_newest(
         // The beta only when it is asked for, the stage is on and the stored code opened its key ring.
         let unlocked = if beta { crate::beta::unlocked(paths) } else { None };
         match (newest, unlocked) {
-            (Some(newest), Some(beta)) => Some(if crate::version::is_newer(&beta.version, &newest.version) { beta } else { newest }),
+            (Some(newest), Some(beta)) => {
+                Some(if crate::version::is_newer(&beta.version, &newest.version) { beta } else { newest })
+            }
             (Some(one), None) | (None, Some(one)) => Some(one),
             (None, None) => None,
         }

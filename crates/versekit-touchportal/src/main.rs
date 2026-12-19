@@ -27,7 +27,6 @@ mod icons;
 mod live;
 mod pack;
 mod pages;
-mod vk;
 /// The symbols of the Stream Deck keys: those of the Stream Deck plugin, not a copy of them.
 #[path = "../../versekit-streamdeck/src/render.rs"]
 #[allow(dead_code)]
@@ -36,6 +35,7 @@ mod render;
 #[path = "../../versekit-streamdeck/src/verse.rs"]
 #[allow(dead_code)]
 mod verse;
+mod vk;
 
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};

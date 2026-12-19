@@ -101,7 +101,8 @@ fn faults(s: &Scheme) -> Vec<String> {
     }
     // The red for text: readable everywhere, still a red.
     let text = s.red_text();
-    let grounds = [("Grund", s.bg), ("Kasten", s.surface), ("Feld", s.field), ("Leiste", s.bar), ("Gefahrknopf", s.danger_fill)];
+    let grounds =
+        [("Grund", s.bg), ("Kasten", s.surface), ("Feld", s.field), ("Leiste", s.bar), ("Gefahrknopf", s.danger_fill)];
     for (name, ground) in grounds {
         let ratio = text.contrast(ground);
         if ratio < TEXT_CONTRAST {
@@ -112,7 +113,11 @@ fn faults(s: &Scheme) -> Vec<String> {
         found.push(format!("{}: Schrift-Rot zu blass (Sättigung {:.0} statt {MIN_TEXT_CHROMA})", s.id, chroma(text)));
     }
     if hue_turn(text, s.red) > MAX_HUE_TURN {
-        found.push(format!("{}: Schrift-Rot dreht den Farbton um {:.0}° (höchstens {MAX_HUE_TURN})", s.id, hue_turn(text, s.red)));
+        found.push(format!(
+            "{}: Schrift-Rot dreht den Farbton um {:.0}° (höchstens {MAX_HUE_TURN})",
+            s.id,
+            hue_turn(text, s.red)
+        ));
     }
     let apart = [
         ("Gold", s.gold, MIN_FROM_WARNINGS),

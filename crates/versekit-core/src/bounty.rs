@@ -185,8 +185,8 @@ impl Counter {
     pub fn line(&mut self, line: &str) -> Option<Award> {
         if line.contains(LOG_START) {
             let start = stamp(line);
-            let carried = !self.left_regularly
-                && start.zip(self.last).is_some_and(|(now, then)| now - then <= CARRY_SECONDS);
+            let carried =
+                !self.left_regularly && start.zip(self.last).is_some_and(|(now, then)| now - then <= CARRY_SECONDS);
             if !carried {
                 self.tally.clear();
             }

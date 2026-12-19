@@ -44,7 +44,11 @@ fn a_real_archive_read_twice_gives_no_difference() {
     if let Some(forms) = first.areas.get(stands::AREA_FORMS) {
         let missing: Vec<&str> =
             stand_read::WATCHED_STRUCTS.iter().copied().filter(|name| !forms.entries.contains_key(*name)).collect();
-        println!("watched structs {}, found {}, not in the archive: {missing:?}", stand_read::WATCHED_STRUCTS.len(), forms.entries.len());
+        println!(
+            "watched structs {}, found {}, not in the archive: {missing:?}",
+            stand_read::WATCHED_STRUCTS.len(),
+            forms.entries.len()
+        );
     }
     let cmp = stand_diff::compare(&first, &second);
     assert!(cmp.is_empty(), "the same archive read twice differs: {} rows, {:?}", cmp.rows.len(), cmp.warnings);

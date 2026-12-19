@@ -32,10 +32,11 @@ use std::sync::Arc;
 
 use egui::{RichText, Ui};
 use versekit_core::browser;
-use versekit_core::fleet_analysis::{self, Analysis, Archetype, Listed, SlotResult};
+use versekit_core::fleet_analysis::{self, Analysis, Archetype, Guess, Listed, SlotResult};
 use versekit_core::hangar;
 use versekit_core::jsonio::Map;
 use versekit_core::language::{self, Arg, Lang, t, tf};
+use versekit_core::ships::ErkulShips;
 use versekit_core::theme::Scheme;
 
 use crate::layout::GAP;
@@ -72,18 +73,35 @@ impl FleetView {
         FleetView { open, ..FleetView::default() }
     }
 
-    /// The analysis of these entries; made again only when they changed.
+    /// The analysis of these entries without game data; made again only when they changed.
+    #[cfg(test)]
     fn analysis(&mut self, entries: &[&Map]) -> Arc<Analysis> {
-        let print = fingerprint(entries);
+        self.analysis_with(entries, &ErkulShips::default())
+    }
+
+    /// The analysis of these entries, a ship the data lack placed by what `game` says of it; made again only
+    /// when the entries or the game data changed.
+    fn analysis_with(&mut self, entries: &[&Map], game: &ErkulShips) -> Arc<Analysis> {
+        let print = fingerprint(entries) ^ u64::from(game.has_game_data());
         match &self.cache {
             Some((seen, analysis)) if *seen == print => Arc::clone(analysis),
             _ => {
-                let analysis = Arc::new(fleet_analysis::analyse(entries));
+                let guess = |entry: &Map| game_guess(game, entry);
+                let analysis = Arc::new(fleet_analysis::analyse_guessing(fleet_analysis::data(), entries, &guess));
                 self.cache = Some((print, Arc::clone(&analysis)));
                 analysis
             }
         }
     }
+}
+
+/// What the game data say about the ship of a hangar entry: its career and role, where it is in them.
+fn game_guess(game: &ErkulShips, entry: &Map) -> Option<Guess> {
+    let stored = game.entry(versekit_core::erkul_slots::ship_id(entry))?;
+    let values = stored.iter().find(|(k, _)| k == "werte")?.1.as_object()?;
+    let field = |key: &str| values.iter().find(|(k, _)| k == key).and_then(|(_, v)| v.as_str()).unwrap_or("");
+    let guess = Guess { career: field("karriere").to_string(), role: field("rolle").to_string() };
+    (!guess.role.is_empty()).then_some(guess)
 }
 
 fn small(ui: &mut Ui, text: &str, tone: egui::Color32) {
@@ -108,11 +126,12 @@ fn shown_date(iso: &str, lang: Lang) -> String {
 /// How a listed ship reads: its name, and "incl." where it only comes along
 /// with another ship.
 fn listed_text(list: &[Listed]) -> String {
-    let (included, concept) = (t("s_fav_inkl_marke"), t("s_fav_konzept_marke"));
+    let (included, concept, provisional) =
+        (t("s_fav_inkl_marke"), t("s_fav_konzept_marke"), t("s_fav_vorlaeufig_marke"));
     list.iter()
         .map(|l| {
             let mut text = l.name.clone();
-            for (on, mark) in [(l.included, &included), (l.concept, &concept)] {
+            for (on, mark) in [(l.included, &included), (l.concept, &concept), (l.provisional, &provisional)] {
                 if on {
                     text.push_str(&format!(" ({mark})"));
                 }
@@ -268,9 +287,7 @@ fn archetype_section(
     let (width, columns) = grid(ui);
     for row in filled.chunks(columns) {
         let key = format!("{}/{columns}", row[0].slot.key(data));
-        card_row(ui, heights, key, row.len(), |ui, at, height| {
-            slot_card(ui, scheme, data, row[at], (width, height))
-        });
+        card_row(ui, heights, key, row.len(), |ui, at, height| slot_card(ui, scheme, data, row[at], (width, height)));
         ui.add_space(4.0);
     }
 }
@@ -301,9 +318,15 @@ fn summary_cards(ui: &mut Ui, scheme: &Scheme, analysis: &Analysis, heights: &mu
     };
     ui.add_space(GAP);
     if columns == 2 {
-        card_row(ui, heights, "summary".to_string(), 2, |ui, at, height| {
-            if at == 0 { snubs(ui, height) } else { numbers(ui, height) }
-        });
+        card_row(
+            ui,
+            heights,
+            "summary".to_string(),
+            2,
+            |ui, at, height| {
+                if at == 0 { snubs(ui, height) } else { numbers(ui, height) }
+            },
+        );
     } else {
         snubs(ui, 0.0);
         ui.add_space(4.0);
@@ -312,13 +335,7 @@ fn summary_cards(ui: &mut Ui, scheme: &Scheme, analysis: &Analysis, heights: &mu
 }
 
 /// The body of the tab.
-fn body(
-    ui: &mut Ui,
-    scheme: &Scheme,
-    analysis: &Analysis,
-    entries: &[&Map],
-    heights: &mut HashMap<String, f32>,
-) {
+fn body(ui: &mut Ui, scheme: &Scheme, analysis: &Analysis, entries: &[&Map], heights: &mut HashMap<String, f32>) {
     let sub = color(scheme.sub);
     small(ui, &t("s_fav_text"), sub);
     if entries.is_empty() {
@@ -348,6 +365,10 @@ fn body(
         ui.add_space(GAP);
         small(ui, &tf("s_fav_unbekannt", &[("namen", Arg::from(analysis.unknown.join(", ")))]), sub);
     }
+    if analysis.slots.iter().any(|s| s.primary.iter().any(|l| l.provisional)) {
+        ui.add_space(GAP);
+        small(ui, &t("s_fav_vorlaeufig_hinweis"), sub);
+    }
     ui.add_space(GAP);
     small(ui, &t("s_fav_quelle"), sub);
     let source = &fleet_analysis::data().source;
@@ -359,11 +380,11 @@ fn body(
 }
 
 /// The fleet analysis, the second tab of the hangar page; built only while open.
-pub fn show(ui: &mut Ui, scheme: &Scheme, view: &mut FleetView, entries: &[&Map]) {
+pub fn show(ui: &mut Ui, scheme: &Scheme, view: &mut FleetView, entries: &[&Map], game: &ErkulShips) {
     if !view.open {
         return;
     }
-    let analysis = view.analysis(entries);
+    let analysis = view.analysis_with(entries, game);
     body(ui, scheme, &analysis, entries, &mut view.heights);
 }
 
@@ -398,7 +419,7 @@ mod tests {
         };
         let mut over = 0.0;
         let mut output = ctx.run_ui(input, |ui| {
-            show(ui, scheme, view, &refs);
+            show(ui, scheme, view, &refs, &ErkulShips::default());
             over = (ui.min_rect().right() - ui.ctx().content_rect().right()).max(0.0);
         });
         output.textures_delta.clear();
@@ -437,7 +458,13 @@ mod tests {
     }
 
     /// The bounds of the nodes that read `wanted`.
-    fn bounds_of(ctx: &egui::Context, view: &mut FleetView, list: &[Map], width: f32, wanted: &str) -> Vec<egui::accesskit::Rect> {
+    fn bounds_of(
+        ctx: &egui::Context,
+        view: &mut FleetView,
+        list: &[Map],
+        width: f32,
+        wanted: &str,
+    ) -> Vec<egui::accesskit::Rect> {
         let mut found = Vec::new();
         for _ in 0..4 {
             let refs: Vec<&Map> = list.iter().collect();
@@ -446,7 +473,7 @@ mod tests {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 6000.0))),
                 ..Default::default()
             };
-            let mut output = ctx.run_ui(input, |ui| show(ui, scheme, view, &refs));
+            let mut output = ctx.run_ui(input, |ui| show(ui, scheme, view, &refs, &ErkulShips::default()));
             output.textures_delta.clear();
             if let Some(update) = output.platform_output.accesskit_update {
                 found = update
@@ -466,7 +493,8 @@ mod tests {
     fn the_places_are_cards_in_two_columns_and_a_gap_says_so() {
         // The Cutlass Black is only a secondary fighter and a secondary transporter and a primary cargo ship.
         let _language = crate::language_lock();
-        let list = entries(r#"[{"name": "Cutlass Black", "herkunft": "pledge"}, {"name": "Carrack", "herkunft": "pledge"}]"#);
+        let list =
+            entries(r#"[{"name": "Cutlass Black", "herkunft": "pledge"}, {"name": "Carrack", "herkunft": "pledge"}]"#);
         let data = fleet_analysis::data();
         let lang = language::current();
         let name = |id: &str| data.loops.iter().find(|l| l.id == id).expect(id).name(lang).to_string();
@@ -630,7 +658,7 @@ mod tests {
                                     ..Default::default()
                                 };
                                 let mut output = ctx.run_ui(input, |ui| {
-                                    show(ui, scheme, &mut view, &refs);
+                                    show(ui, scheme, &mut view, &refs, &ErkulShips::default());
                                     over = (ui.min_rect().right() - ui.ctx().content_rect().right()).max(0.0);
                                 });
                                 output.textures_delta.clear();

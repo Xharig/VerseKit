@@ -371,19 +371,21 @@ pub fn built_in() -> Vec<Correction> {
         },
     ]
     .into_iter()
-    .chain(FOXWELL_HAULING.iter().map(|contract| Correction {
-        section: Section::Contract,
-        record: (*contract).into(),
-        field: Field::Faction,
-        raw: None,
-        expected: Some(FOXWELL_RECORD.into()),
-        missing_target: false,
-        reason: "The Foxwell hauling contract names no faction: its handler states none, it grants no \
+    .chain(FOXWELL_HAULING.iter().map(|contract| {
+        Correction {
+            section: Section::Contract,
+            record: (*contract).into(),
+            field: Field::Faction,
+            raw: None,
+            expected: Some(FOXWELL_RECORD.into()),
+            missing_target: false,
+            reason: "The Foxwell hauling contract names no faction: its handler states none, it grants no \
                  reputation, and Foxwell Enforcement stands only in an excluding reputation prerequisite, \
                  which p4kx does not count as the giver."
-            .into(),
-        build: None,
-        source: "versekit",
+                .into(),
+            build: None,
+            source: "versekit",
+        }
     }))
     .collect()
 }

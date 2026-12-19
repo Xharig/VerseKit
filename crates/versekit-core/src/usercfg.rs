@@ -229,6 +229,47 @@ pub fn set_values(paths: &Paths, folder: &str, changes: &[(String, Option<String
     write_text(paths, folder, &path, old.as_deref(), &text)
 }
 
+/// The command that turns the game telemetry service on (docs of the official SDK, telemetry service).
+pub const TELEMETRY_ENABLED: &str = "server.game.telemetry.enabled";
+/// The command that turns on the game actions for the Stream Deck.
+pub const TELEMETRY_ACTIONS: &str = "server.game.telemetry.trigger.actions.enabled";
+/// The command that turns on the display values (FPS, ping).
+pub const TELEMETRY_DEBUG: &str = "server.game.telemetry.debug.displayinfo";
+
+/// Does the `user.cfg` of the folder turn the game telemetry on (`1`)?
+pub fn telemetry_is_on(folder: &str) -> bool {
+    value(folder, TELEMETRY_ENABLED).is_some_and(|value| value == "1")
+}
+
+/// Turns the game telemetry on in the `user.cfg` of the folder: the service, and as asked the game actions and the
+/// display values. A line already there is replaced, none is written twice; what is not asked for stays as it is.
+/// The copy and the quiet game are the business of [`set_values`].
+///
+/// # Errors
+///
+/// [`SetError`], see [`set_values`].
+pub fn telemetry_on(paths: &Paths, folder: &str, actions: bool, debug: bool) -> Result<bool, SetError> {
+    let mut changes = vec![(TELEMETRY_ENABLED.to_string(), Some("1".to_string()))];
+    if actions {
+        changes.push((TELEMETRY_ACTIONS.to_string(), Some("1".to_string())));
+    }
+    if debug {
+        changes.push((TELEMETRY_DEBUG.to_string(), Some("1".to_string())));
+    }
+    set_values(paths, folder, &changes)
+}
+
+/// Takes exactly the three telemetry lines out of the `user.cfg` of the folder; every other line stays.
+///
+/// # Errors
+///
+/// [`SetError`], see [`set_values`].
+pub fn telemetry_off(paths: &Paths, folder: &str) -> Result<bool, SetError> {
+    let changes: Vec<(String, Option<String>)> =
+        [TELEMETRY_ENABLED, TELEMETRY_ACTIONS, TELEMETRY_DEBUG].iter().map(|key| ((*key).to_string(), None)).collect();
+    set_values(paths, folder, &changes)
+}
+
 /// Writes the own `lines` of the player as they stand (the page of the game settings): the managed lines stay
 /// behind them, empty lines go. Where the file is not there it is made. Same safety as [`set_values`]: one invalid
 /// line and **nothing** is written; the old file is kept once (`user.cfg.versekit-vorher`), and **without that
@@ -261,7 +302,8 @@ pub fn remove_lines(paths: &Paths, folder: &str, gone: &dyn Fn(&[u8]) -> bool) -
     let _one_writer = crate::injection::game_file_lock();
     let path = Path::new(folder).join(FILE).to_string_lossy().into_owned();
     let old = std::fs::read(&path)?;
-    let new: Vec<u8> = old.split_inclusive(|byte| *byte == b'\n').filter(|line| !gone(line)).flatten().copied().collect();
+    let new: Vec<u8> =
+        old.split_inclusive(|byte| *byte == b'\n').filter(|line| !gone(line)).flatten().copied().collect();
     if new == old {
         return Ok(false);
     }
@@ -293,7 +335,7 @@ fn write_text(paths: &Paths, folder: &str, path: &str, old: Option<&str>, text: 
 
 /// The once-only copy: made beside the target and renamed, so that a copy that breaks off never stands there as
 /// the copy of the state before (it would never be made again).
-fn keep_once(source: &str, backup: &str) -> std::io::Result<()> {
+pub(crate) fn keep_once(source: &str, backup: &str) -> std::io::Result<()> {
     let part = format!("{backup}.tmp");
     let result = jsonio::copy2(source, &part).and_then(|()| std::fs::rename(&part, backup));
     if result.is_err() {
@@ -410,7 +452,8 @@ mod tests {
         if let Some(content) = content {
             std::fs::write(format!("{game}/user.cfg"), content).expect("file");
         }
-        let mut vars = vec![("VERSEKIT_HOME", home.as_str()), ("HOME", home.as_str()), (game_start::ENV_NO_PROCESS, "1")];
+        let mut vars =
+            vec![("VERSEKIT_HOME", home.as_str()), ("HOME", home.as_str()), (game_start::ENV_NO_PROCESS, "1")];
         if let Some(age) = age {
             std::fs::write(format!("{game}/Game.log"), "x").expect("log");
             let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
@@ -495,6 +538,39 @@ mod tests {
         assert!(write_own(&paths, &game, &[]).expect("written"));
         let now = std::fs::read_to_string(format!("{game}/user.cfg")).unwrap().replace("\r\n", "\n");
         assert_eq!(now, "g_language = german_(germany)\ng_languageAudio = english\n");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_telemetry_is_turned_on_with_a_copy_without_doubling_a_line_and_off_again_takes_only_its_lines() {
+        let old = "g_language = german_(germany)\nsys_MaxFPS = 30\nSERVER.game.telemetry.enabled = 0\nserver.game.telemetry.enabled = 0\n";
+        let (home, paths, game) = world("telemetrie-an", Some(7200), Some(old));
+        assert!(!telemetry_is_on(&game));
+        assert!(telemetry_on(&paths, &game, false, false).expect("on"));
+        let now = std::fs::read_to_string(format!("{game}/user.cfg")).unwrap().replace("\r\n", "\n");
+        assert_eq!(now.matches("telemetry.enabled").count(), 1, "replaced in every spelling, not doubled: {now}");
+        assert!(now.contains("server.game.telemetry.enabled = 1") && now.contains("sys_MaxFPS = 30"), "{now}");
+        assert!(!now.contains("trigger.actions") && !now.contains("displayinfo"), "only what was asked: {now}");
+        assert!(telemetry_is_on(&game));
+        assert_eq!(std::fs::read_to_string(format!("{game}/{BACKUP}")).unwrap(), old, "the state before is kept");
+        assert!(!telemetry_on(&paths, &game, false, false).expect("same"), "the same again writes nothing");
+        // With the two extras.
+        assert!(telemetry_on(&paths, &game, true, true).expect("on"));
+        let now = std::fs::read_to_string(format!("{game}/user.cfg")).unwrap();
+        assert!(now.contains("server.game.telemetry.trigger.actions.enabled = 1"), "{now}");
+        assert!(now.contains("server.game.telemetry.debug.displayinfo = 1"), "{now}");
+        // Off: exactly these lines go.
+        assert!(telemetry_off(&paths, &game).expect("off"));
+        let now = std::fs::read_to_string(format!("{game}/user.cfg")).unwrap().replace("\r\n", "\n");
+        assert_eq!(now, "sys_MaxFPS = 30\ng_language = german_(germany)\n", "{now}");
+        assert!(!telemetry_is_on(&game));
+        let _ = std::fs::remove_dir_all(home);
+        // While the game runs nothing is written and nothing is copied.
+        let (home, paths, game) = world("telemetrie-laeuft", Some(5), Some(old));
+        let result = telemetry_on(&paths, &game, true, true);
+        assert!(matches!(result, Err(SetError::Write(WriteError::GameRuns))), "{result:?}");
+        assert_eq!(std::fs::read_to_string(format!("{game}/user.cfg")).unwrap(), old);
+        assert!(!Path::new(&format!("{game}/{BACKUP}")).exists());
         let _ = std::fs::remove_dir_all(home);
     }
 

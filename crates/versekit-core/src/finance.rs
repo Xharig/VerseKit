@@ -312,6 +312,11 @@ impl Totals {
         self.contracts_approx_reward
     }
 
+    /// Of the spending, what the log shows only as a buy request (goods bought at a terminal): written as "ca.".
+    pub fn spent_requested(&self) -> f64 {
+        self.trade_purchases.requested
+    }
+
     /// What was spent: goods and items bought, paid to take contracts.
     pub fn spent(&self) -> f64 {
         self.shop_purchases.sum + self.trade_purchases.sum + self.contracts_cost + self.telemetry_out.sum
@@ -785,7 +790,8 @@ pub fn bookings(sessions: &[Session], contracts: Contracts<'_>, namer: &Namer<'_
             });
         }
         for transfer in session.transfers.iter().filter(|t| t.time > first.time) {
-            let (kind, sign) = if transfer.incoming { (Booking::TransferIn, 1.0) } else { (Booking::TransferOut, -1.0) };
+            let (kind, sign) =
+                if transfer.incoming { (Booking::TransferIn, 1.0) } else { (Booking::TransferOut, -1.0) };
             lines.push(line(transfer.time, kind, sign * transfer.amount as f64));
         }
         for award in session.awards.iter().filter(|a| a.time > first.time) {

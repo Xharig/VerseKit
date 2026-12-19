@@ -233,7 +233,8 @@ impl Reader<'_> {
             .and_then(|component| component.get("AttachDef"))
             .and_then(|attach| attach.get("Localization"))
             .and_then(|localization| string(localization, "Name"));
-        let name = key.and_then(|key| self.names.text(key)).unwrap_or_else(|| Text { en: class.clone(), de: class.clone() });
+        let name =
+            key.and_then(|key| self.names.text(key)).unwrap_or_else(|| Text { en: class.clone(), de: class.clone() });
         let path = string(&record, "$path").unwrap_or_default();
         let path = path.strip_prefix("libs/foundry/records/entities/").unwrap_or(path).to_string();
         Some(Thing { class, name, path })
@@ -304,12 +305,9 @@ impl Reader<'_> {
         if wants_property {
             let own = contract.get("paramOverrides");
             let shared = handler.get("contractParams");
-            let defaults: Vec<Json> = template
-                .map(|t| items(t, "contractProperties").to_vec())
-                .unwrap_or_default();
-            let default_layer = Json::Object(
-                [("propertyOverrides".to_string(), Json::Array(defaults))].into_iter().collect(),
-            );
+            let defaults: Vec<Json> = template.map(|t| items(t, "contractProperties").to_vec()).unwrap_or_default();
+            let default_layer =
+                Json::Object([("propertyOverrides".to_string(), Json::Array(defaults))].into_iter().collect());
             let layers: Vec<&Json> = own.into_iter().chain(shared).chain(std::iter::once(&default_layer)).collect();
             for order in Self::override_content(&layers).unwrap_or_default() {
                 self.order(order, &mut found);
@@ -354,9 +352,15 @@ impl Reader<'_> {
         for reward in items(&record, "blueprintRewards") {
             let Some(target) = reward.get("blueprintRecord") else { continue };
             let class = string(target, "path").and_then(|path| path.rsplit('/').next()).unwrap_or_default();
-            let made = class.get(..9).filter(|head| head.eq_ignore_ascii_case("bp_craft_")).map_or(class, |_| &class[9..]);
+            let made =
+                class.get(..9).filter(|head| head.eq_ignore_ascii_case("bp_craft_")).map_or(class, |_| &class[9..]);
             let name = self.names.text(&format!("item_Name_{made}"));
-            into.push(Blueprint { class: class.to_string(), guid: guid_of(target).unwrap_or_default(), pool: pool.clone(), name });
+            into.push(Blueprint {
+                class: class.to_string(),
+                guid: guid_of(target).unwrap_or_default(),
+                pool: pool.clone(),
+                name,
+            });
         }
     }
 }
@@ -413,7 +417,8 @@ fn left_out(handler: &Json, contract: &Json) -> Option<&'static str> {
 
 /// The offers of Wikelo in `records`, named in English and German.
 pub fn read(records: &dyn Records, build: &str, english: &Localization, german: &Localization) -> Wikelo {
-    let mut reader = Reader { records, names: Names { en: english, de: german }, cache: HashMap::new(), unknown: BTreeMap::new() };
+    let mut reader =
+        Reader { records, names: Names { en: english, de: german }, cache: HashMap::new(), unknown: BTreeMap::new() };
     let mut out = Wikelo { build: build.to_string(), ..Wikelo::default() };
     let Some(generator) = records.generator() else { return out };
     let mut seen = std::collections::HashSet::new();
@@ -585,7 +590,10 @@ pub fn offers_value(offers: &[Offer]) -> Value {
                                     ("guid".into(), Value::str(&bp.guid)),
                                     ("pool".into(), Value::str(&bp.pool)),
                                     ("name".into(), Value::str(bp.name.as_ref().map_or("", |name| name.en.as_str()))),
-                                    ("name_de".into(), Value::str(bp.name.as_ref().map_or("", |name| name.de.as_str()))),
+                                    (
+                                        "name_de".into(),
+                                        Value::str(bp.name.as_ref().map_or("", |name| name.de.as_str())),
+                                    ),
                                 ])
                             })
                             .collect(),
@@ -793,7 +801,12 @@ impl Records for ForgeRecords<'_, '_> {
 }
 
 /// The offers of Wikelo in the game data `forge`.
-pub fn read_forge(forge: &p4kx_dataforge::DataForge<'_>, build: &str, english: &Localization, german: &Localization) -> Wikelo {
+pub fn read_forge(
+    forge: &p4kx_dataforge::DataForge<'_>,
+    build: &str,
+    english: &Localization,
+    german: &Localization,
+) -> Wikelo {
     let records = ForgeRecords {
         forge,
         builder: std::cell::RefCell::new(p4kx_dataforge::TreeBuilder::new()),

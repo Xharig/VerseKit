@@ -466,8 +466,9 @@ fn tests_switch_the_language_of_their_thread_only() {
     let mut found = Vec::new();
     for (file, text) in &sources {
         let unix = file.replace('\\', "/");
-        let whole_file =
-            unix.contains("/tests/") || unix.ends_with("/tests.rs") || declared.iter().any(|d| unix.ends_with(d.as_str()));
+        let whole_file = unix.contains("/tests/")
+            || unix.ends_with("/tests.rs")
+            || declared.iter().any(|d| unix.ends_with(d.as_str()));
         found.extend(global_switch_in_tests(&unix, text, whole_file));
     }
     assert!(
@@ -499,7 +500,9 @@ fn without_licence_head(sources: &[(String, String)]) -> Vec<String> {
         .iter()
         .filter(|(_, text)| {
             let head: Vec<&str> = text.lines().take(16).collect();
-            head.first().copied() != Some(HEADER) || !head.contains(&SPDX) || !head.iter().any(|l| l.contains("GNU General Public License"))
+            head.first().copied() != Some(HEADER)
+                || !head.contains(&SPDX)
+                || !head.iter().any(|l| l.contains("GNU General Public License"))
         })
         .map(|(file, _)| file.clone())
         .collect()
@@ -692,11 +695,8 @@ fn reads_a_name(code: &str) -> bool {
 /// The labels of `text` that draw a name without a link, as `file\targuments`. A name goes through
 /// `links::name_link` or `links::name_link_text`; a text put together before the label is not seen.
 fn names_without_link(file: &str, text: &str) -> Vec<String> {
-    let code: String = text
-        .lines()
-        .map(|line| comment_start(line).map_or(line, |at| &line[..at]))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let code: String =
+        text.lines().map(|line| comment_start(line).map_or(line, |at| &line[..at])).collect::<Vec<_>>().join("\n");
     let mut found = Vec::new();
     for call in [".label(", "Label::new("] {
         for (at, _) in code.match_indices(call) {
@@ -1172,7 +1172,8 @@ fn the_search_line_scan_finds_a_plain_search() {
     for (name, text) in [("Zustand", plain), ("Text", by_name), ("Vorschlag", suggest)] {
         assert_eq!(plain_searches("x.rs", text).len(), 1, "{name} nicht gefunden");
     }
-    let in_a_variable = "let hint = t(\"s_ek_vorlage_suche\");\nwidgets::clearable_field(inner, typed, &hint, scheme, width);";
+    let in_a_variable =
+        "let hint = t(\"s_ek_vorlage_suche\");\nwidgets::clearable_field(inner, typed, &hint, scheme, width);";
     assert_eq!(plain_searches("x.rs", in_a_variable).len(), 1, "Text in einer Variablen nicht gefunden");
     for fine in [
         "widgets::search_field(ui, &mut state.search, &t(\"s_x\"), scheme, width);",

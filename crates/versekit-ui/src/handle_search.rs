@@ -28,9 +28,9 @@
 //! A click on the name of an organization on the card opens its members, page by page; a click on a member
 //! searches it. The empty field with the cursor shows the handles searched lately; a click searches one.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{Align, Layout, Response, RichText, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use versekit_core::browser;
@@ -635,7 +635,9 @@ impl HandleSearch {
             // Read here, not in the frame: a long list takes its time.
             let answer = match net.get(&address) {
                 Ok(body) if body.len() > relations::LIST_LIMIT => ListAnswer::TooLarge,
-                Ok(body) => Relations::parse(&String::from_utf8_lossy(&body)).map_or(ListAnswer::NoList, ListAnswer::Got),
+                Ok(body) => {
+                    Relations::parse(&String::from_utf8_lossy(&body)).map_or(ListAnswer::NoList, ListAnswer::Got)
+                }
                 Err(error) => ListAnswer::Fetch(error),
             };
             let _ = send.send(answer);
@@ -1470,7 +1472,9 @@ impl HandleSearch {
         });
         // The switches as switch rows: in the same column, and named for screen readers.
         let mut hide = self.settings.hide_hidden;
-        if widgets::switch_row_help(ui, scheme, &t("s_hq_einst_verborgen"), &t("s_hq_einst_verborgen_h"), &mut hide).changed() {
+        if widgets::switch_row_help(ui, scheme, &t("s_hq_einst_verborgen"), &t("s_hq_einst_verborgen_h"), &mut hide)
+            .changed()
+        {
             written.push((KEY_HIDE_HIDDEN, Value::Bool(hide)));
         }
         let mut clear_after = self.settings.clear_after;
@@ -1532,7 +1536,8 @@ impl HandleSearch {
             let enter = response.lost_focus() && row.input(|i| i.key_pressed(egui::Key::Enter));
             let word = t("s_hq_url_laden");
             let busy = self.list_loading().then(|| t("s_hq_url_laedt"));
-            let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("download").blocked(busy.as_deref());
+            let button =
+                widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("download").blocked(busy.as_deref());
             if row.add(button).clicked() || enter {
                 self.load_list(row.ctx());
             }

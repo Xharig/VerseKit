@@ -96,19 +96,23 @@ impl Scale {
 
 /// The outside temperature in °C: the suit keeps a player from about -40 °C to 60 °C without help, the planets of
 /// the game reach about -100 °C and 100 °C. Blue for cold, green at room temperature, red for heat.
-pub const OUTSIDE_TEMPERATURE: Scale =
-    Scale { stops: &[(-100.0, Tone::Blue), (-40.0, Tone::Blue), (20.0, Tone::Green), (60.0, Tone::Red), (100.0, Tone::Red)] };
+pub const OUTSIDE_TEMPERATURE: Scale = Scale {
+    stops: &[(-100.0, Tone::Blue), (-40.0, Tone::Blue), (20.0, Tone::Green), (60.0, Tone::Red), (100.0, Tone::Red)],
+};
 /// The body temperature in °C: 37 °C is healthy, below 35 °C the body cools down too far, above 39 °C it overheats.
 /// The ring covers 32 °C to 42 °C, where the game shows its warnings.
-pub const BODY_TEMPERATURE: Scale =
-    Scale { stops: &[(32.0, Tone::Blue), (35.0, Tone::Blue), (37.0, Tone::Green), (39.0, Tone::Red), (42.0, Tone::Red)] };
+pub const BODY_TEMPERATURE: Scale = Scale {
+    stops: &[(32.0, Tone::Blue), (35.0, Tone::Blue), (37.0, Tone::Green), (39.0, Tone::Red), (42.0, Tone::Red)],
+};
 /// The pressure in atm: green around the 1 atm of a station or of breathable air, red without pressure (vacuum) and
 /// at twice of it.
-pub const PRESSURE: Scale =
-    Scale { stops: &[(0.0, Tone::Red), (0.5, Tone::Yellow), (1.0, Tone::Green), (1.5, Tone::Yellow), (2.0, Tone::Red)] };
+pub const PRESSURE: Scale = Scale {
+    stops: &[(0.0, Tone::Red), (0.5, Tone::Yellow), (1.0, Tone::Green), (1.5, Tone::Yellow), (2.0, Tone::Red)],
+};
 /// The gravity in g: green around the 1 g of a station or a planet, red without gravity and at twice of it.
-pub const GRAVITY: Scale =
-    Scale { stops: &[(0.0, Tone::Red), (0.5, Tone::Yellow), (1.0, Tone::Green), (1.5, Tone::Yellow), (2.0, Tone::Red)] };
+pub const GRAVITY: Scale = Scale {
+    stops: &[(0.0, Tone::Red), (0.5, Tone::Yellow), (1.0, Tone::Green), (1.5, Tone::Yellow), (2.0, Tone::Red)],
+};
 /// The radiation, in the unit the game sends (not compared with the game yet): none is green, from 10 on red.
 pub const RADIATION: Scale = Scale { stops: &[(0.0, Tone::Green), (5.0, Tone::Yellow), (10.0, Tone::Red)] };
 
@@ -233,7 +237,11 @@ mod tests {
         assert!((at - 0.5).abs() < 1e-6, "1 atm in the middle");
         assert_eq!(gauge(entry, &Reading::Number(1.0), &Limits::default()).unwrap().tone(), Tone::Green);
         assert_eq!(gauge(entry, &Reading::Number(0.0), &Limits::default()).unwrap().tone(), Tone::Red, "vacuum");
-        assert_eq!(gauge(entry, &Reading::Number(9.0), &Limits::default()).unwrap().tone(), Tone::Red, "beyond the end");
+        assert_eq!(
+            gauge(entry, &Reading::Number(9.0), &Limits::default()).unwrap().tone(),
+            Tone::Red,
+            "beyond the end"
+        );
         let body = catalog::entry("koerpertemperatur").unwrap();
         assert_eq!(gauge(body, &Reading::Number(36.5), &Limits::default()).unwrap().tone(), Tone::Green);
         assert_eq!(gauge(body, &Reading::Number(33.0), &Limits::default()).unwrap().tone(), Tone::Blue);

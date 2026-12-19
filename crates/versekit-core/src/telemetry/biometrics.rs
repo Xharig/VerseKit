@@ -142,8 +142,16 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Part; 8] =
-        [Part::Head, Part::Neck, Part::Chest, Part::Belly, Part::LeftArm, Part::RightArm, Part::LeftLeg, Part::RightLeg];
+    pub const ALL: [Part; 8] = [
+        Part::Head,
+        Part::Neck,
+        Part::Chest,
+        Part::Belly,
+        Part::LeftArm,
+        Part::RightArm,
+        Part::LeftLeg,
+        Part::RightLeg,
+    ];
 
     /// The text key of its name.
     pub fn text_key(self) -> &'static str {
@@ -366,9 +374,15 @@ mod tests {
     fn a_death_or_a_spawn_in_the_log_clears_the_injuries() {
         let phrases = Phrases::table();
         let body_line = |n: u64| {
-            format!("<AttachmentReceived> Player[Spieler] Attachment[b_{n}, body_01_noMagicPocket, {n}] Status[x] Port[Body_ItemPort]")
+            format!(
+                "<AttachmentReceived> Player[Spieler] Attachment[b_{n}, body_01_noMagicPocket, {n}] Status[x] Port[Body_ItemPort]"
+            )
         };
-        let corpse = |n: u64| format!("<Adding non kept item [CSCActorCorpseUtils::P]> Item 'body_01_noMagicPocket_{n} - Class(b)', Port Name 'Body_ItemPort'");
+        let corpse = |n: u64| {
+            format!(
+                "<Adding non kept item [CSCActorCorpseUtils::P]> Item 'body_01_noMagicPocket_{n} - Class(b)', Port Name 'Body_ItemPort'"
+            )
+        };
         let injury = line("Leichte Verletzung erkannt - Linker Arm - Behandlung der Stufe 3 erforderlich");
         // A spawn: a new body after the first.
         let mut body = Body::default();
@@ -393,26 +407,52 @@ mod tests {
     fn the_notification_names_the_part_and_the_tier_of_the_bed() {
         let phrases = Phrases::table();
         let mut body = Body::default();
-        assert!(body.take_line(&phrases, &line("Leichte Verletzung erkannt - Linker Arm - Behandlung der Stufe 3 erforderlich"), Some(0.9)));
+        assert!(body.take_line(
+            &phrases,
+            &line("Leichte Verletzung erkannt - Linker Arm - Behandlung der Stufe 3 erforderlich"),
+            Some(0.9)
+        ));
         assert_eq!(body.tier(Part::LeftArm), Some(3));
-        assert!(body.take_line(&phrases, &line("Schwere Verletzung erkannt - Oberkörper - Behandlung der Stufe 1 erforderlich"), Some(0.5)));
-        assert_eq!((body.tier(Part::Chest), body.tier(Part::Belly)), (Some(1), Some(1)), "the torso is chest and belly");
-        assert!(body.take_line(&phrases, &line("Moderate Injury Detected - Right Leg - Tier 2 Treatment Required"), None));
+        assert!(body.take_line(
+            &phrases,
+            &line("Schwere Verletzung erkannt - Oberkörper - Behandlung der Stufe 1 erforderlich"),
+            Some(0.5)
+        ));
+        assert_eq!(
+            (body.tier(Part::Chest), body.tier(Part::Belly)),
+            (Some(1), Some(1)),
+            "the torso is chest and belly"
+        );
+        assert!(body.take_line(
+            &phrases,
+            &line("Moderate Injury Detected - Right Leg - Tier 2 Treatment Required"),
+            None
+        ));
         assert_eq!(body.tier(Part::RightLeg), Some(2));
         assert_eq!(body.worst(), Some(1));
         assert_eq!(body.tier(Part::Head), None);
         // A lighter injury of a part keeps the worse one; another notification marks nothing.
-        body.take_line(&phrases, &line("Leichte Verletzung erkannt - Oberkörper - Behandlung der Stufe 3 erforderlich"), None);
+        body.take_line(
+            &phrases,
+            &line("Leichte Verletzung erkannt - Oberkörper - Behandlung der Stufe 3 erforderlich"),
+            None,
+        );
         assert_eq!(body.tier(Part::Chest), Some(1));
         assert!(!body.take_line(&phrases, &line("Bauplan erhalten: Helm"), None));
-        assert!(!body.take_line(&phrases, &line("Leichte Verletzung erkannt - Flügel - Stufe 3"), None), "unknown part");
+        assert!(
+            !body.take_line(&phrases, &line("Leichte Verletzung erkannt - Flügel - Stufe 3"), None),
+            "unknown part"
+        );
     }
 
     #[test]
     fn without_a_number_the_severity_gives_the_tier() {
         assert_eq!(tier_of("Severe Injury Detected - Head", Severity::Severe), 1);
         assert_eq!(tier_of("Minor Injury Detected - Head", Severity::Minor), 3);
-        assert_eq!(tier_of("Leichte Verletzung erkannt - Kopf - Behandlung der Stufe 2 erforderlich", Severity::Minor), 2);
+        assert_eq!(
+            tier_of("Leichte Verletzung erkannt - Kopf - Behandlung der Stufe 2 erforderlich", Severity::Minor),
+            2
+        );
     }
 
     #[test]
@@ -444,8 +484,13 @@ mod tests {
         assert!(card.left.is_empty() && card.right.is_empty(), "no large tiles from the start");
         assert_eq!(Card::of_value(Some(&card.to_value())), card);
         assert_eq!((card.width_halves, card.height_halves), (4, 6), "two cells wide, three rows high");
-        let chosen =
-            Card { on: true, left: vec!["puls".into()], right: vec!["durst".into()], width_halves: 1, height_halves: 1 };
+        let chosen = Card {
+            on: true,
+            left: vec!["puls".into()],
+            right: vec!["durst".into()],
+            width_halves: 1,
+            height_halves: 1,
+        };
         assert_eq!(Card::of_value(Some(&chosen.to_value())), chosen);
         assert_eq!(Card::of_value(None), card);
         // A size beyond the steps is the size as shipped.

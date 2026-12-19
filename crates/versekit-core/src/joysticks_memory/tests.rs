@@ -74,7 +74,8 @@ fn changed_factory_keys_are_listed_with_the_conflicts_and_own_keys_hide_them() {
     let new = profile(NEW);
     let then = factory_of(&profile(OLD));
     let changes = factory_changes(&then, &[], &new);
-    let said: Vec<(&str, &str, &str)> = changes.iter().map(|c| (c.action.as_str(), c.old.as_str(), c.new.as_str())).collect();
+    let said: Vec<(&str, &str, &str)> =
+        changes.iter().map(|c| (c.action.as_str(), c.old.as_str(), c.new.as_str())).collect();
     assert_eq!(said, [("v_gear", "kb1_n", "kb1_g"), ("v_horn", "kb1_h", ""), ("v_lights", "kb1_l", "kb1_n")]);
     // The old key of the gear is the new factory key of the lights: named, and still keepable.
     assert_eq!(changes[0].old_taken.as_deref(), Some("v_lights"));
@@ -102,7 +103,9 @@ fn the_old_key_is_written_as_an_own_binding_and_taken_back_again() {
     assert_eq!(written, 1);
     let after = std::fs::read_to_string(&path).expect("file");
     assert!(after.contains("v_gear") && after.contains("kb1_n"), "{after}");
-    assert!(factory_changes(&factory_of(&profile(OLD)), &own_of_text(&after), &new).iter().all(|c| c.action != "v_gear"));
+    assert!(
+        factory_changes(&factory_of(&profile(OLD)), &own_of_text(&after), &new).iter().all(|c| c.action != "v_gear")
+    );
     let undo = Undo::after(&paths, &done, None, None).expect("a way back");
     // A file written since is left alone.
     std::fs::write(&path, format!("{after} ")).expect("write");

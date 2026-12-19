@@ -224,6 +224,9 @@ fn main() -> eframe::Result {
     if let Some(at) = args.iter().position(|a| a == versekit_core::data_removal::PLACES_SWITCH) {
         std::process::exit(name_own_data(data_folder(&args), args.get(at + 1).map(String::as_str)));
     }
+    if let Some(at) = args.iter().position(|a| a == versekit_core::data_removal::BACKUP_SWITCH) {
+        std::process::exit(back_up_own_data(data_folder(&args), args.get(at + 1).map(String::as_str)));
+    }
     if args.iter().any(|a| a == versekit_core::data_removal::SWITCH) {
         std::process::exit(remove_own_data(data_folder(&args)));
     }
@@ -391,6 +394,8 @@ fn main() -> eframe::Result {
         overlay.main_args = main_window_args(overlay.data.as_deref());
     }
     let ended = versekit_overlay::run(overlay);
+    // The steps of counting still pending are done before the process ends, for a limited time.
+    versekit_core::usage::finish(versekit_core::usage::FINISH_WAIT);
     // The player ended the program: an update on offer comes now, while the game is closed (the installer of
     // Windows, without a window). Whoever runs the program only with the game would otherwise never get one. Not
     // when the program ended itself (an update handed over, a restart asked for by the main window).
@@ -414,6 +419,22 @@ fn name_own_data(data: Option<&str>, target: Option<&str>) -> i32 {
             Err(_) => EXIT_REFUSED,
         },
         Err(_) => EXIT_REFUSED,
+    }
+}
+
+/// Makes the backup before the removal (`data_removal::backup_before_removal`) and writes the full path of the file
+/// into `result`, a file of the uninstaller's own temporary folder. Returns the exit code of the switch.
+fn back_up_own_data(data: Option<&str>, result: Option<&str>) -> i32 {
+    use versekit_core::data_removal::{self, EXIT_REFUSED};
+    let (Some(paths), Some(result)) = (run_paths(data), result.filter(|t| !t.starts_with("--"))) else {
+        return EXIT_REFUSED;
+    };
+    match data_removal::backup_before_removal(&paths, versekit_core::edition::VERSION) {
+        Ok(file) => match std::fs::write(result, file) {
+            Ok(()) => 0,
+            Err(_) => EXIT_REFUSED,
+        },
+        Err(failure) => failure.exit_code(),
     }
 }
 
@@ -753,7 +774,8 @@ mod edition_tests {
     fn a_build_without_a_lock_file_that_runs_keeps_the_test_build_from_starting() {
         let dir = folder("process");
         let mut told = None;
-        let result = hold_edition(&args(&[]), || claim_in(&dir, Edition::Test), || true, |running| told = Some(running));
+        let result =
+            hold_edition(&args(&[]), || claim_in(&dir, Edition::Test), || true, |running| told = Some(running));
         assert_eq!(result.err(), Some(Edition::Live));
         assert_eq!(told, Some(Edition::Live), "the message of the live build");
         // The refused start holds nothing: the live build can start later.
@@ -798,7 +820,8 @@ mod edition_tests {
         assert!(skipped && !made, "the player build writes none");
         let copy = back_up_before_test_start(&args(&["--daten", "C:/kopie"]), true, || panic!("no backup"), |_| {});
         assert!(copy, "a copy of the data has none");
-        let empty = back_up_before_test_start(&args(&[]), true, || Err(WriteError::Empty), |_| panic!("no data is fine"));
+        let empty =
+            back_up_before_test_start(&args(&[]), true, || Err(WriteError::Empty), |_| panic!("no data is fine"));
         assert!(empty, "no data of one's own: nothing to keep");
         let mut reason = String::new();
         let failed = back_up_before_test_start(

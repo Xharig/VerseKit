@@ -81,7 +81,10 @@ pub fn version() -> String {
 /// language.
 fn profile_of(name: &str, edition: u32) -> Option<(u64, Lang)> {
     PROFILE_DEVICES.iter().find_map(|(kind, base, _)| {
-        [Lang::De, Lang::En].into_iter().find(|lang| name == shipped_profile(base, *lang, edition)).map(|lang| (*kind, lang))
+        [Lang::De, Lang::En]
+            .into_iter()
+            .find(|lang| name == shipped_profile(base, *lang, edition))
+            .map(|lang| (*kind, lang))
     })
 }
 
@@ -107,13 +110,19 @@ pub fn profile_model(file: &[u8]) -> Option<String> {
 /// Is `text` a UUID (`8-4-4-4-12` hex digits)?
 fn is_uuid(text: &[u8]) -> bool {
     text.len() == 36
-        && text.iter().enumerate().all(|(i, b)| if [8, 13, 18, 23].contains(&i) { *b == b'-' } else { b.is_ascii_hexdigit() })
+        && text
+            .iter()
+            .enumerate()
+            .all(|(i, b)| if [8, 13, 18, 23].contains(&i) { *b == b'-' } else { b.is_ascii_hexdigit() })
 }
 
 /// The UUID a shipped profile carries for `old`: derived from it (SHA-256 with a fixed word), so every build gives
 /// the same and never the one of the source. Upper or lower case as `old`.
 pub fn shipped_uuid(old: &str) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, format!("versekit-plugin-profil:{}", old.to_ascii_lowercase()).as_bytes());
+    let digest = ring::digest::digest(
+        &ring::digest::SHA256,
+        format!("versekit-plugin-profil:{}", old.to_ascii_lowercase()).as_bytes(),
+    );
     let mut b = [0u8; 16];
     b.copy_from_slice(&digest.as_ref()[..16]);
     b[6] = (b[6] & 0x0f) | 0x40;
@@ -201,7 +210,13 @@ fn manifest_of(profiles: &[String], edition: u32) -> Value {
                     | Action::Telemetry => {
                         json!(["Keypad", "Encoder"])
                     }
-                    Action::Objective | Action::Status | Action::Ship => json!(["Encoder"]),
+                    Action::Objective
+                    | Action::Status
+                    | Action::Ship
+                    | Action::Pilot
+                    | Action::ContractCard
+                    | Action::Navigation
+                    | Action::Instruments => json!(["Encoder"]),
                     _ => json!(["Keypad"]),
                 },
                 "SupportedInMultiActions": !follows_the_key(*action),
@@ -270,7 +285,10 @@ pub fn localization(lang: Lang) -> Value {
     // Every English text of the manifest with its word in the language, for the texts the plugin translates itself;
     // the Stream Deck program takes the entries of the actions above.
     let mut words = serde_json::Map::new();
-    let keys = Action::ALL.iter().flat_map(|a| [a.label_key(), a.tooltip_key()]).chain(trigger_text_keys().into_iter().map(String::from));
+    let keys = Action::ALL
+        .iter()
+        .flat_map(|a| [a.label_key(), a.tooltip_key()])
+        .chain(trigger_text_keys().into_iter().map(String::from));
     for key in keys.chain(std::iter::once("sd_m_beschreibung".to_string())) {
         words.insert(language::t_in(Lang::En, &key), json!(language::t_in(lang, &key)));
     }
@@ -290,6 +308,9 @@ fn trigger_keys(action: Action) -> Option<(Option<&'static str>, &'static str)> 
         Action::Health => (None, "sd_m_nur_anzeige"),
         Action::Telemetry => (Some("sd_m_werte_drehen"), "sd_m_nur_anzeige"),
         Action::Status => (None, "sd_m_status_druecken"),
+        Action::Pilot | Action::ContractCard | Action::Navigation | Action::Instruments => {
+            (Some("sd_m_panel_drehen"), "sd_m_panel_druecken")
+        }
         _ => return None,
     })
 }
@@ -319,7 +340,14 @@ fn trigger_text_keys() -> Vec<&'static str> {
 /// The picture a key shows before the plugin draws it, or when the plugin does not run: the house style with the
 /// name in English, as the manifest is English.
 fn key_picture(action: Action) -> Vec<u8> {
-    let look = Look { icon: action.icon(), icon_tone: Tone::Accent, label: language::t_in(Lang::En, &action.label_key()), badge: None, colour: None, hold: None };
+    let look = Look {
+        icon: action.icon(),
+        icon_tone: Tone::Accent,
+        label: language::t_in(Lang::En, &action.label_key()),
+        badge: None,
+        colour: None,
+        hold: None,
+    };
     paint::png(&look, action)
 }
 
@@ -343,7 +371,10 @@ pub fn files(profiles: &[String]) -> Vec<(String, Vec<u8>)> {
         if trigger_keys(action).is_some() {
             let c = crate::paint::style().colour_of(action);
             let colour = format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b);
-            out.push((format!("images/dials/{}.svg", action.id()), crate::render::dial_symbol(action.icon(), &colour).into_bytes()));
+            out.push((
+                format!("images/dials/{}.svg", action.id()),
+                crate::render::dial_symbol(action.icon(), &colour).into_bytes(),
+            ));
         }
     }
     out
@@ -375,7 +406,8 @@ pub fn write(target: &Path) -> std::io::Result<PathBuf> {
                     return Err(std::io::Error::other(problem));
                 }
                 // The edition goes into the name the manifest and the switches use (see PROFILE_EDITION).
-                let packed = packed_profile(stem, PROFILE_EDITION).ok_or_else(|| std::io::Error::other(format!("{stem}: no name")))?;
+                let packed = packed_profile(stem, PROFILE_EDITION)
+                    .ok_or_else(|| std::io::Error::other(format!("{stem}: no name")))?;
                 profiles.push((packed, with_own_uuids(&bytes)?));
             }
         }
@@ -432,11 +464,21 @@ mod tests {
                 assert!(files.contains(&page.to_string()), "{page}");
             }
             if entry["Controllers"].as_array().expect("controllers").iter().any(|c| c == "Encoder") {
-                assert_eq!(entry["Encoder"]["layout"], DIAL_LAYOUT_FILE, "{}: a dial is drawn by the plugin", action.id());
-                assert!(entry["Encoder"]["TriggerDescription"]["Push"].is_string(), "{}: what a press does", action.id());
+                assert_eq!(
+                    entry["Encoder"]["layout"],
+                    DIAL_LAYOUT_FILE,
+                    "{}: a dial is drawn by the plugin",
+                    action.id()
+                );
+                assert!(
+                    entry["Encoder"]["TriggerDescription"]["Push"].is_string(),
+                    "{}: what a press does",
+                    action.id()
+                );
             }
         }
-        let dials: Vec<&str> = actions.iter().filter(|a| a["Encoder"].is_object()).map(|a| a["UUID"].as_str().expect("uuid")).collect();
+        let dials: Vec<&str> =
+            actions.iter().filter(|a| a["Encoder"].is_object()).map(|a| a["UUID"].as_str().expect("uuid")).collect();
         for action in [
             Action::GameAction,
             Action::Emote,
@@ -447,6 +489,10 @@ mod tests {
             Action::Ship,
             Action::Health,
             Action::Telemetry,
+            Action::Pilot,
+            Action::ContractCard,
+            Action::Navigation,
+            Action::Instruments,
         ] {
             assert!(dials.contains(&action.uuid().as_str()), "{} can sit on a dial", action.id());
         }
@@ -487,7 +533,11 @@ mod tests {
         let start = version_start();
         let step = start["minuten_je_schritt"].as_i64().expect("step") * 60;
         if std::env::var("VERSEKIT_PLUGIN_BUILD").is_err() {
-            assert_eq!(build, (time - start["start_unix"].as_i64().expect("start")) / step, "the time of the commit HEAD");
+            assert_eq!(
+                build,
+                (time - start["start_unix"].as_i64().expect("start")) / step,
+                "the time of the commit HEAD"
+            );
         }
         assert!(build > 0, "a build after the start of the version counts above 0: {version}");
         // Many readers of versions take at most 65535 for one part.
@@ -585,10 +635,18 @@ mod tests {
         let status = &de["com.xharig.versekit.status"]["Encoder"]["TriggerDescription"];
         assert_eq!(status["Push"], "Tasten & Stream Deck öffnen");
         let game = &de["com.xharig.versekit.spielaktion"]["Encoder"]["TriggerDescription"];
-        assert_eq!((game["Rotate"].clone(), game["Push"].clone()), (json!("Aktion links oder rechts"), json!("Aktion beim Drücken")));
+        assert_eq!(
+            (game["Rotate"].clone(), game["Push"].clone()),
+            (json!("Aktion links oder rechts"), json!("Aktion beim Drücken"))
+        );
         assert_eq!(
             localization(Lang::En)["com.xharig.versekit.status"]["Encoder"]["TriggerDescription"],
-            manifest["Actions"].as_array().expect("actions").iter().find(|a| a["UUID"] == "com.xharig.versekit.status").expect("status")["Encoder"]["TriggerDescription"],
+            manifest["Actions"]
+                .as_array()
+                .expect("actions")
+                .iter()
+                .find(|a| a["UUID"] == "com.xharig.versekit.status")
+                .expect("status")["Encoder"]["TriggerDescription"],
             "English is the manifest"
         );
     }
@@ -617,22 +675,31 @@ mod tests {
         for edition in [1, 2, 3] {
             let packed: Vec<String> = sources.iter().map(|s| packed_profile(s, edition).expect("known")).collect();
             let manifest = manifest_of(&packed, edition);
-            let names: Vec<&str> = manifest["Profiles"].as_array().expect("profiles").iter().filter_map(|p| p["Name"].as_str()).collect();
+            let names: Vec<&str> =
+                manifest["Profiles"].as_array().expect("profiles").iter().filter_map(|p| p["Name"].as_str()).collect();
             assert_eq!(names.len(), sources.len(), "edition {edition}: every profile in the manifest");
             for (source, name) in sources.iter().zip(&names) {
-                let wanted = if edition == 1 { format!("profiles/{source}") } else { format!("profiles/{source}-{edition}") };
+                let wanted =
+                    if edition == 1 { format!("profiles/{source}") } else { format!("profiles/{source}-{edition}") };
                 assert_eq!(*name, wanted);
             }
             // The plugin switches to the same names as the manifest gives.
             for (kind, base, _) in PROFILE_DEVICES {
                 for lang in [Lang::De, Lang::En] {
                     let name = profile_name(&shipped_profile(base, lang, edition));
-                    assert!(names.contains(&name.as_str()) || !sources.iter().any(|s| packed_profile(s, 1) == Some(shipped_profile(base, lang, 1))), "{kind} {name}");
+                    assert!(
+                        names.contains(&name.as_str())
+                            || !sources.iter().any(|s| packed_profile(s, 1) == Some(shipped_profile(base, lang, 1))),
+                        "{kind} {name}"
+                    );
                 }
             }
         }
-        // Edition 3 is shipped (a page of telemetry values was added): the package names carry it.
-        assert_eq!(packed_profile("VerseKit-StreamDeck-MK2-DE", PROFILE_EDITION).as_deref(), Some("VerseKit-StreamDeck-MK2-DE-4"));
+        // Edition 5 is shipped (the four dials with tabs were added): the package names carry it.
+        assert_eq!(
+            packed_profile("VerseKit-StreamDeck-MK2-DE", PROFILE_EDITION).as_deref(),
+            Some("VerseKit-StreamDeck-MK2-DE-5")
+        );
         assert_eq!(packed_profile("VerseKit-StreamDeck-MK2-DE-3", 3), None, "sources are named as the first edition");
     }
 
@@ -743,22 +810,27 @@ mod tests {
             let (other, _) = sizes(&card(52, colour));
             assert!(other.abs_diff(green) <= 1, "same size, colour {colour:?}: {other} against {green}");
             let (small, _) = sizes(&card(36, colour));
-            assert!(small + 10 < green, "a smaller symbol measures smaller, colour {colour:?}: {small} against {green}");
+            assert!(
+                small + 10 < green,
+                "a smaller symbol measures smaller, colour {colour:?}: {small} against {green}"
+            );
         }
     }
 
     /// The page keys (`seite`, `contested`) and the reserved aUEC key of one profile file whose picture is clearly
-    /// smaller than the one the plugin draws for it (whose measures follow the Anti-AFK key of the profile, see
+    /// smaller than the one the plugin draws for it (whose measures follow the key with a state of the profile, see
     /// `paint`): symbol more than 6 pixels lower, first line of writing more than 3. The number of keys measured
     /// comes along. A key of the plugin without a picture of its own is drawn by the plugin and not measured here.
     fn small_page_keys(file: &[u8]) -> (usize, Vec<String>) {
         let entries = versekit_core::zip::entries(file).expect("zip");
-        let read = |name: &str| entries.iter().find(|e| e.name == name).and_then(|e| versekit_core::zip::read(file, e).ok());
+        let read =
+            |name: &str| entries.iter().find(|e| e.name == name).and_then(|e| versekit_core::zip::read(file, e).ok());
         let page_keys = [Action::Page.uuid(), Action::Contested.uuid()];
         let (mut measured, mut problems) = (0, Vec::new());
         for entry in entries.iter().filter(|e| e.name.split('/').count() == 4 && e.name.ends_with("/manifest.json")) {
             let folder = entry.name.trim_end_matches("manifest.json");
-            let page: Value = serde_json::from_slice(&versekit_core::zip::read(file, entry).expect("page")).expect("json");
+            let page: Value =
+                serde_json::from_slice(&versekit_core::zip::read(file, entry).expect("page")).expect("json");
             for controller in page["Controllers"].as_array().into_iter().flatten() {
                 for (place, key) in controller["Actions"].as_object().into_iter().flatten() {
                     let uuid = key["UUID"].as_str().unwrap_or("");
@@ -771,8 +843,19 @@ mod tests {
                     let Some(own) = key["States"][0]["Image"].as_str().filter(|p| !p.is_empty()) else { continue };
                     let Some(picture) = read(&format!("{folder}{own}")) else { continue };
                     let (look, action) = if reserved {
-                        let badge = crate::render::Badge { word: "ohne Daten".into(), filled: false, tone: Tone::Muted };
-                        (Look { icon: Action::Wallet.icon(), icon_tone: Tone::Muted, label: "aUEC".into(), badge: Some(badge), colour: None, hold: None }, Action::Wallet)
+                        let badge =
+                            crate::render::Badge { word: "ohne Daten".into(), filled: false, tone: Tone::Muted };
+                        (
+                            Look {
+                                icon: Action::Wallet.icon(),
+                                icon_tone: Tone::Muted,
+                                label: "aUEC".into(),
+                                badge: Some(badge),
+                                colour: None,
+                                hold: None,
+                            },
+                            Action::Wallet,
+                        )
                     } else {
                         let action = Action::from_uuid(uuid).expect("page key");
                         let seite = key["Settings"]["seite"].as_str().unwrap_or("");
@@ -840,17 +923,25 @@ mod tests {
             // The same device, the same keys of the plugin, the same pages, and every build the same file.
             assert_eq!(profile_model(&shipped), profile_model(&source), "{name}");
             assert_eq!(plugin_keys(&shipped).len(), plugin_keys(&source).len(), "{name}");
-            assert_eq!(versekit_core::zip::entries(&shipped).expect("zip").len(), versekit_core::zip::entries(&source).expect("zip").len());
+            assert_eq!(
+                versekit_core::zip::entries(&shipped).expect("zip").len(),
+                versekit_core::zip::entries(&source).expect("zip").len()
+            );
             assert_eq!(with_own_uuids(&source).expect("again"), shipped, "{name}: the same every build");
         }
         // The default page of the profile is still one of its pages.
         let (_, mobile) = shipped().into_iter().find(|(n, _)| n == "VerseKit-StreamDeck-Mobile-DE").expect("mobile");
         let file = with_own_uuids(&mobile).expect("own");
         let entries = versekit_core::zip::entries(&file).expect("zip");
-        let top = entries.iter().find(|e| e.name.split('/').count() == 2 && e.name.ends_with("manifest.json")).expect("top");
-        let manifest: Value = serde_json::from_slice(&versekit_core::zip::read(&file, top).expect("top")).expect("json");
+        let top =
+            entries.iter().find(|e| e.name.split('/').count() == 2 && e.name.ends_with("manifest.json")).expect("top");
+        let manifest: Value =
+            serde_json::from_slice(&versekit_core::zip::read(&file, top).expect("top")).expect("json");
         let default = manifest["Pages"]["Default"].as_str().expect("default").to_ascii_uppercase();
-        assert!(entries.iter().any(|e| e.name.contains(&format!("/Profiles/{default}/"))), "default page {default} has its folder");
+        assert!(
+            entries.iter().any(|e| e.name.contains(&format!("/Profiles/{default}/"))),
+            "default page {default} has its folder"
+        );
     }
 
     #[test]

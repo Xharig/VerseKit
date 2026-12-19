@@ -24,9 +24,9 @@
 //! runs in a thread of its own. The hotkey of the overlay reads at once and hands its reading over
 //! ([`take_handed_over`]).
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, Ui};
 use versekit_core::jsonio::Value;
@@ -198,7 +198,8 @@ fn result(
     }
     // The same job read again (after scrolling, or once more): its lines are matched with those waiting in the
     // field, a `?` takes the value read, and only a material the field has not got is added.
-    let joined = (!text.is_empty()).then(|| versekit_core::refinery_scan::join_scrolled(&state.refinery_text, text)).flatten();
+    let joined =
+        (!text.is_empty()).then(|| versekit_core::refinery_scan::join_scrolled(&state.refinery_text, text)).flatten();
     if let Some(versekit_core::refinery_scan::Joined { text: all, added, replaced }) = joined {
         let total = all.lines().count() as i64;
         state.refinery_text = all;
@@ -261,9 +262,8 @@ pub(super) fn blocked_reason(state: &StockState) -> Option<String> {
 /// and where the screen cannot be read.
 pub(super) fn read_button(ui: &mut Ui, scheme: &Scheme, state: &mut StockState) {
     let (reason, label) = (blocked_reason(state), t("s_rf_lesen"));
-    let button = widgets::Button::new(&label, ButtonKind::Normal, scheme)
-        .icon("scan-search")
-        .blocked(reason.as_deref());
+    let button =
+        widgets::Button::new(&label, ButtonKind::Normal, scheme).icon("scan-search").blocked(reason.as_deref());
     if ui.add(button).clicked() && reason.is_none() {
         start(state, ui.ctx());
     }
@@ -346,7 +346,8 @@ mod tests {
         language_de();
         let folder = versekit_core::testdir::fresh(name);
         let home = folder.to_string_lossy().into_owned();
-        let paths = Paths::new(Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, home.as_str())], &home));
+        let paths =
+            Paths::new(Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, home.as_str())], &home));
         let mut state = StockState::sample_on(&paths);
         state.scan = Scan::new(&paths);
         (state, paths, folder)

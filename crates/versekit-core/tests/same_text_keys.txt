@@ -56,7 +56,6 @@ sd_k_version
 
 # The short names on Stream Deck keys with a state: product and game words, the same in both languages.
 sd_k_overlay
-sd_k_anti_afk
 sd_k_contested
 sd_k_mining_scanner
 
@@ -174,8 +173,6 @@ s_ov_modus_sagen
 s_lg_abbau_fps
 s_pl_spielordner
 s_al_ic
-aafk_titel
-aafk_sagen
 s_al_autostart
 s_dk_fankit_kopf
 hf_discord
@@ -222,10 +219,11 @@ s_rf_material
 s_he_menge_n
 s_bg_art_fps
 s_bg_tab_klasse_asteroid
-b_aafk
 k_basetool_titel
 k_bereich_versekit
 hf_gruppe_info
+# The group of the first-person-shooter pages: "FPS" is the game's own word, the same in both languages.
+hf_gruppe_fps
 hf_update
 hf_update_da
 hf_overlay
@@ -266,6 +264,7 @@ erhalten_q_start
 # The words of the game for its servers and frame rates (Shard, Region, Server, FPS), the same in both languages.
 ov_shard
 ov_fps_allein
+ov_ping
 s_sb_shard_region
 s_sb_shard_nr
 
@@ -281,10 +280,6 @@ s_ei_taste_num_plus
 
 # The short name of the overlay shortcut in the messages about a taken key: the word "Overlay" in both languages.
 s_hk_kurz_overlay
-
-# The short name of the Anti-AFK shortcut in the messages about a taken key: the name of the feature, "Anti-AFK" in
-# both languages.
-s_hk_kurz_antiafk
 
 # The choice of the installation (LIVE, PTU) on the pages Grafik and Blickwinkel: "Installation" in both languages.
 s_inst_titel
@@ -317,3 +312,27 @@ tm_w_straftat
 
 # The statistics: a mining "Cluster {0}" is called a cluster in English as well, as the game names it.
 s_sq_o_cluster
+
+# The input devices of the report: "Joystick" and "Simulation" are kinds of HID devices in both languages,
+# and "Log joystick{0}" names the line of the game log.
+b_gr_joystick
+b_gr_log
+b_gr_simulation
+
+# The Stream Deck key of the CrimeStat: "CrimeStat" is the name the game gives the value in every language.
+sd_a_crimestat
+
+# The dials of the Stream Deck +: Pilot, Navigation, CrimeStat, Radar and Max read the same in both languages, and
+# the tabs on the touch strip are the short marks of the cockpit (ALL, ALT, ATM, HDG, LOC, PILOT, SPD).
+sd_a_navigation
+sd_a_pilot
+sd_rg_crimestat
+sd_rg_hoechst
+sd_rg_radar
+sd_rg_t_all
+sd_rg_t_alt
+sd_rg_t_atm
+sd_rg_t_hdg
+sd_rg_t_loc
+sd_rg_t_pilot
+sd_rg_t_spd

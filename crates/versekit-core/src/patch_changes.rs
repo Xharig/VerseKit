@@ -80,7 +80,9 @@ pub fn same_version(a: &str, b: &str) -> bool {
     if a.eq_ignore_ascii_case(b) {
         return true;
     }
-    let build = |v: &str| v.rsplit('.').next().filter(|n| n.len() >= 5 && n.chars().all(|c| c.is_ascii_digit())).map(str::to_string);
+    let build = |v: &str| {
+        v.rsplit('.').next().filter(|n| n.len() >= 5 && n.chars().all(|c| c.is_ascii_digit())).map(str::to_string)
+    };
     let short = |v: &str| v.split('-').next().unwrap_or_default().to_string();
     short(a) == short(b) && build(a).is_some() && build(a) == build(b)
 }
@@ -545,7 +547,8 @@ pub struct OwnExtras {
 /// An own comparison is confidential when it is marked so and its channel is one under an agreement. The channel
 /// decides, not the file alone: a comparison of PTU kept while PTU was still marked is no longer.
 fn marked_confidential(data: &Map) -> bool {
-    matches!(field(data, "vertraulich"), Some(Value::Bool(true))) && crate::stands::is_confidential(&text(data, "kanal"))
+    matches!(field(data, "vertraulich"), Some(Value::Bool(true)))
+        && crate::stands::is_confidential(&text(data, "kanal"))
 }
 
 fn whole(value: Option<&Value>) -> i64 {

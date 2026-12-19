@@ -74,7 +74,11 @@ fn every_operation_of_the_description_is_answered() {
         let target = path.replace("{orderId}", "a1");
         let answer = server.handle(&Request::new(method, &target, &[], b""));
         assert!(![404, 405].contains(&answer.status), "{method} {path}: {}", answer.status);
-        if path.starts_with("/versekit/v1/") && !path.contains("/device/") && !path.ends_with("/token") && !path.ends_with("/revoke") {
+        if path.starts_with("/versekit/v1/")
+            && !path.contains("/device/")
+            && !path.ends_with("/token")
+            && !path.ends_with("/revoke")
+        {
             assert_eq!(answer.status, 401, "{method} {path} without a token");
         }
     }
@@ -91,7 +95,9 @@ fn the_rights_and_the_discovery_document_match_the_description() {
     }
     let document = server().handle(&Request::new("GET", "/.well-known/versekit-org.json", &[], b"")).json_body();
     let entry = &document["versions"]["1"];
-    for key in ["api_base", "device_authorization_endpoint", "token_endpoint", "revocation_endpoint", "scopes_supported"] {
+    for key in
+        ["api_base", "device_authorization_endpoint", "token_endpoint", "revocation_endpoint", "scopes_supported"]
+    {
         assert!(!entry[key].is_null(), "{key}");
         assert!(text.contains(&format!("        {key}:")), "{key} is not in the description");
     }

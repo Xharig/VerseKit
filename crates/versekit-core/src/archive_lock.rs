@@ -343,7 +343,8 @@ mod tests {
         std::fs::create_dir_all(&game).unwrap();
         std::fs::write(game.join("Game.log"), "").unwrap();
         let folder = game.to_string_lossy().into_owned();
-        let running = machine(&[(crate::game_start::ENV_NO_PROCESS, "1"), (crate::paths::ENV_INSTALL_DIR, folder.as_str())]);
+        let running =
+            machine(&[(crate::game_start::ENV_NO_PROCESS, "1"), (crate::paths::ENV_INSTALL_DIR, folder.as_str())]);
         assert_eq!(wait_reason(&running, archive), Some(WaitReason::GameRunning));
         assert_eq!(wait_reason(&running, None), Some(WaitReason::GameRunning), "without an archive too");
         let _ = std::fs::remove_dir_all(&game);

@@ -63,7 +63,11 @@ pub struct Link {
 
 impl Link {
     pub fn from_wire(wire: &crate::basetool_page::Wire) -> Link {
-        Link { store: wire.bank.clone(), sync: wire.sync.clone(), clock: versekit_core::basetool::connection::system_clock() }
+        Link {
+            store: wire.bank.clone(),
+            sync: wire.sync.clone(),
+            clock: versekit_core::basetool::connection::system_clock(),
+        }
     }
 }
 
@@ -293,7 +297,9 @@ impl BankState {
 
     /// Whether the member may raise, correct and withdraw requests (the right is granted).
     fn may_request(&self) -> bool {
-        self.link.as_ref().is_none_or(|l| versekit_core::basetool::scopes::all_in(SCOPES_BANK_REQUEST, &l.sync.granted()))
+        self.link
+            .as_ref()
+            .is_none_or(|l| versekit_core::basetool::scopes::all_in(SCOPES_BANK_REQUEST, &l.sync.granted()))
     }
 
     /// The write held for its answer, if one is.
@@ -438,13 +444,18 @@ impl BankState {
         let held = match link.store.held() {
             Some(held) if held.write == write => held,
             Some(held) if held.unclear && !self.confirm_change => {
-                let key = if matches!(held.write, Write::Raise(_)) { "s_bank_unklar_geaendert" } else { "s_bank_erst_klaeren" };
+                let key = if matches!(held.write, Write::Raise(_)) {
+                    "s_bank_unklar_geaendert"
+                } else {
+                    "s_bank_erst_klaeren"
+                };
                 self.message = Some((t(key), false));
                 self.confirm_change = doing == Doing::Form && matches!(held.write, Write::Raise(_));
                 return;
             }
             _ => {
-                let known = self.data.as_ref().map(|d| d.requests.iter().map(|r| r.id.clone()).collect()).unwrap_or_default();
+                let known =
+                    self.data.as_ref().map(|d| d.requests.iter().map(|r| r.id.clone()).collect()).unwrap_or_default();
                 Held::new(write, known)
             }
         };
@@ -553,7 +564,9 @@ fn curve(ui: &mut Ui, scheme: &Scheme, points: &[i64], width: f32, height: f32) 
     let line: Vec<egui::Pos2> = points
         .iter()
         .enumerate()
-        .map(|(i, p)| egui::pos2(rect.left() + step * i as f32, rect.bottom() - (*p - low) as f32 / span * rect.height()))
+        .map(|(i, p)| {
+            egui::pos2(rect.left() + step * i as f32, rect.bottom() - (*p - low) as f32 / span * rect.height())
+        })
         .collect();
     ui.painter().add(egui::Shape::line(line, egui::Stroke::new(1.5, color(scheme.accent))));
 }
@@ -568,11 +581,8 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut BankState) {
     }
     if let Some(link) = &state.link
         && let Some(status) = link.sync.status().get().1
-        && let Some(code) = versekit_core::basetool::overview::refusal(
-            &status,
-            "bank",
-            versekit_core::basetool::scopes::SETTING_BANK,
-        )
+        && let Some(code) =
+            versekit_core::basetool::overview::refusal(&status, "bank", versekit_core::basetool::scopes::SETTING_BANK)
     {
         crate::basetool_page::refusal_note(ui, scheme, &link.sync, &code, false);
     }
@@ -692,11 +702,16 @@ fn requests(ui: &mut Ui, scheme: &Scheme, state: &mut BankState, data: &Bank) {
         widgets::reading(ui, RichText::new(t("s_bank_unklar")).color(color(scheme.gold)));
         let resend = matches!(held.write, Write::Cancel { .. }) && state.form.is_none();
         ui.horizontal(|row| {
-            if resend && row.add(widgets::Button::new(&t("s_bank_erneut"), ButtonKind::Normal, scheme).icon("send")).clicked() {
+            if resend
+                && row.add(widgets::Button::new(&t("s_bank_erneut"), ButtonKind::Normal, scheme).icon("send")).clicked()
+            {
                 let write = held.write.clone();
                 state.start(write, Doing::Withdraw);
             }
-            if row.add(widgets::Button::new(&t("s_bank_verwerfen"), ButtonKind::Danger, scheme).icon("trash-2")).clicked() {
+            if row
+                .add(widgets::Button::new(&t("s_bank_verwerfen"), ButtonKind::Danger, scheme).icon("trash-2"))
+                .clicked()
+            {
                 state.discard();
             }
         });
@@ -747,7 +762,9 @@ fn requests(ui: &mut Ui, scheme: &Scheme, state: &mut BankState, data: &Bank) {
                 if may
                     && request.pending()
                     && row
-                        .add(widgets::Button::new(&t("s_bank_zurueckziehen"), ButtonKind::Normal, scheme).icon("undo-2"))
+                        .add(
+                            widgets::Button::new(&t("s_bank_zurueckziehen"), ButtonKind::Normal, scheme).icon("undo-2"),
+                        )
                         .clicked()
                 {
                     withdraw = Some(request.clone());

@@ -42,8 +42,8 @@ use versekit_core::basetool::ship_area::ShipArea;
 use versekit_core::basetool::stock_area::StockArea;
 use versekit_core::basetool::sync::{Phase, Setup, SyncHandle};
 use versekit_core::collection::NoCatalog;
-use versekit_core::jsonio::Value;
 use versekit_core::envvars::ENV_BASETOOL_KEYNAME;
+use versekit_core::jsonio::Value;
 use versekit_core::paths::{COPY_DATA_FOLDER, ENV_INSTALL_DIR, Host, Paths};
 use versekit_core::pypath::Flavor;
 use versekit_core::testmode::{

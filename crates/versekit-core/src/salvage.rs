@@ -424,12 +424,19 @@ mod tests {
               {"pfad": "c3", "art": "Cooler", "groesse": 2, "werk": {"ref": "cool-right", "name": "CoolCore"}},
               {"pfad": "e1", "art": "Shield", "groesse": 2}]}}}"#,
         );
-        let parts = file("spiel-teile.json", r#"{"format": 3, "teile": {"cool": {"name": "CoolCore", "typ": "Cooler", "groesse": 2, "guete": "A"}}}"#);
+        let parts = file(
+            "spiel-teile.json",
+            r#"{"format": 3, "teile": {"cool": {"name": "CoolCore", "typ": "Cooler", "groesse": 2, "guete": "A"}}}"#,
+        );
         let ships = crate::ships::ErkulShips::load(&ships);
         let parts = crate::erkul_slots::ErkulParts::load(&parts);
         let found = game_loadout(&ships, &parts, "Gatac Hyun", "");
         let seen: Vec<(&str, i64, &str)> = found.iter().map(|p| (p.name.as_str(), p.count, p.kind.as_str())).collect();
-        assert_eq!(seen, [("CoolCore", 3, "Cooler"), ("Baler Salvage Head", 1, "SalvageHead")], "no pod, no empty slot, one line for one name");
+        assert_eq!(
+            seen,
+            [("CoolCore", 3, "Cooler"), ("Baler Salvage Head", 1, "SalvageHead")],
+            "no pod, no empty slot, one line for one name"
+        );
         assert_eq!((found[0].size, found[0].grade_text().as_str()), (Some(2), "A"));
         assert_eq!(found[1].size, Some(2), "the size of the slot where the part has none stored");
         assert!(game_loadout(&ships, &parts, "Gibt es nicht", "").is_empty(), "unknown: erkul stands in");

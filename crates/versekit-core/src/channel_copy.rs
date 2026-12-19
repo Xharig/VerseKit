@@ -31,10 +31,10 @@ use std::path::Path;
 use crate::backup;
 use crate::controls;
 use crate::errors;
-use crate::joysticks_write;
 use crate::game_files::{self, WriteError};
 use crate::graphics;
 use crate::joysticks;
+use crate::joysticks_write;
 use crate::paths::Paths;
 use crate::usercfg::{self, SetError};
 

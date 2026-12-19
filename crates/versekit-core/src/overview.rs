@@ -115,7 +115,7 @@ pub const PAGES: [(&str, &str); 50] = [
     ("finanzen", "hf_finanzen"),
     ("bank", "hf_bank"),
     ("auftraege_bt", "hf_auftraege_bt"),
-    ("statistik","hf_st_uebersicht"),
+    ("statistik", "hf_st_uebersicht"),
     ("statistik_schiffe", "hf_st_schiffe"),
     ("statistik_auftraege", "hf_st_auftraege"),
     ("statistik_quantum", "hf_st_quantum"),

@@ -100,7 +100,9 @@ pub enum Worn {
     Unknown,
     On,
     /// Taken off at this moment (seconds, UTC).
-    Off { since: i64 },
+    Off {
+        since: i64,
+    },
 }
 
 impl Worn {

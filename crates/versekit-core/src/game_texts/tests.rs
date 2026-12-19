@@ -42,9 +42,17 @@ impl Setup {
         fs::create_dir_all(format!("{live}/data/Localization/german_(germany)")).unwrap();
         fs::create_dir_all(&data).unwrap();
         fs::write(format!("{live}/Game.log"), "").unwrap();
+        // A log two hours old and no process list: the game does not run, whatever runs on this machine.
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        fs::File::options().write(true).open(format!("{live}/Game.log")).unwrap().set_modified(old).unwrap();
         let host = Host::new(
             Flavor::Posix,
-            &[("HOME", root.as_str()), ("VERSEKIT_HOME", &data), ("SC_INSTALL_DIR", &live)],
+            &[
+                ("HOME", root.as_str()),
+                ("VERSEKIT_HOME", &data),
+                ("SC_INSTALL_DIR", &live),
+                (crate::game_start::ENV_NO_PROCESS, "1"),
+            ],
             &root,
         );
         Setup { root, paths: Paths::new(host), live }
@@ -387,7 +395,13 @@ fn on_a_copy_of_the_data_the_background_only_looks_and_no_inner_name_reaches_the
     let before = fs::read_to_string(s.ini()).unwrap();
     crate::writeguard::deny(true);
     crate::writeguard::allow_under(Some(&format!("{}/data", s.root)));
-    let job = Job { channels: Vec::new(), source: Some(source.into()), own_original: false, stock_only: false, rewrite: false };
+    let job = Job {
+        channels: Vec::new(),
+        source: Some(source.into()),
+        own_original: false,
+        stock_only: false,
+        rewrite: false,
+    };
     run(&job, &s.paths, &net, &FakeArchive::default(), "");
     let applied = apply(&s.paths, &FakeArchive::default(), "");
     let denied = crate::writeguard::take_denied();
@@ -590,7 +604,13 @@ fn a_run_writes_the_notes_repairs_the_language_and_remembers_the_mark() {
     s.set_up_german();
     let archive = FakeArchive { gaps: 0, ..FakeArchive::default() };
     let net = Fake::default();
-    let job = Job { channels: Vec::new(), source: Some("dymerz_de".into()), own_original: false, stock_only: false, rewrite: false };
+    let job = Job {
+        channels: Vec::new(),
+        source: Some("dymerz_de".into()),
+        own_original: false,
+        stock_only: false,
+        rewrite: false,
+    };
     let ran = run(&job, &s.paths, &net, &archive, "");
     assert!(ran.notices.contains(&Notice::LanguageRepaired("german_(germany)".into())), "{:?}", ran.notices);
     assert!(ran.notices.iter().any(|n| matches!(n, Notice::Applied(_))), "{:?}", ran.notices);
@@ -624,7 +644,13 @@ fn on_a_copy_of_the_data_the_translation_is_only_looked_at_by_the_page_and_the_r
     assert_eq!(done.fetched, "Neue Fassung vom 28.10.2026 gibt es, im Testbetrieb nicht eingespielt.");
     assert!(done.cleaned.is_none() && done.applied.is_none());
     // The run in the background: the same look, no download either.
-    let job = Job { channels: Vec::new(), source: Some("dymerz_de".into()), own_original: false, stock_only: false, rewrite: false };
+    let job = Job {
+        channels: Vec::new(),
+        source: Some("dymerz_de".into()),
+        own_original: false,
+        stock_only: false,
+        rewrite: false,
+    };
     let ran = run(&job, &s.paths, &net, &FakeArchive::default(), "");
     assert!(!ran.renewed && !ran.notices.iter().any(|n| matches!(n, Notice::TranslationUpdated(_))));
     assert!(!net.asked().contains(&raw), "the file is never fetched: {:?}", net.asked());
@@ -670,8 +696,11 @@ impl Setup {
         let key = translation::note_key("luftwerft_de", Some("PTU"));
         translation::note_set(&self.paths, &key, Some("etag:a"), Some("german_(germany)"), None);
         translation::set_channel_source(&self.paths, "PTU", "luftwerft_de");
-        fs::write(format!("{ptu}/data/Localization/english/global.ini"), format!("{SCDL_BOX}\nBounty_title_001=Bounty\n"))
-            .unwrap();
+        fs::write(
+            format!("{ptu}/data/Localization/english/global.ini"),
+            format!("{SCDL_BOX}\nBounty_title_001=Bounty\n"),
+        )
+        .unwrap();
         fs::write(format!("{ptu}/user.cfg"), "g_language = english\n").unwrap();
         ptu
     }
@@ -811,7 +840,13 @@ fn a_file_another_program_wrote_over_the_chosen_one_is_placed_again() {
     let scdl = format!("{}\nBounty_title_001=Kopfgeld von SCDL\n", SCDL_BOX.replace("4.10.3 PTU", "4.3 LIVE"));
     fs::write(s.ini(), &scdl).unwrap();
     fs::write(format!("{}/user.cfg", s.live), "g_language = english\n").unwrap();
-    let job = Job { channels: Vec::new(), source: Some("luftwerft_de".into()), own_original: false, stock_only: false, rewrite: false };
+    let job = Job {
+        channels: Vec::new(),
+        source: Some("luftwerft_de".into()),
+        own_original: false,
+        stock_only: false,
+        rewrite: false,
+    };
     let ran = run(&job, &s.paths, &net, &FakeArchive::default(), "");
     // Placing the file enters its language as well: no second notice for it.
     assert!(ran.notices.contains(&Notice::FileRestored("german_(germany)".into())), "{:?}", ran.notices);
@@ -819,7 +854,10 @@ fn a_file_another_program_wrote_over_the_chosen_one_is_placed_again() {
     assert!(text.starts_with("Frontend_PU_Version=Luftwerft 4.3\\nVerseKit v") && !text.contains("SCDL"), "{text}");
     assert!(text.contains("Kopfgeld <EM4>[BP]</EM4>"), "{text}");
     let copies = translation::backups_of(&s.ini());
-    assert!(copies.iter().any(|copy| fs::read_to_string(copy).unwrap() == scdl), "the file of SCDL is kept: {copies:?}");
+    assert!(
+        copies.iter().any(|copy| fs::read_to_string(copy).unwrap() == scdl),
+        "the file of SCDL is kept: {copies:?}"
+    );
     assert!(fs::read_to_string(format!("{}/user.cfg", s.live)).unwrap().contains("g_language = german_(germany)"));
     let again = run(&job, &s.paths, &net, &FakeArchive::default(), "");
     assert!(!again.notices.iter().any(|n| matches!(n, Notice::FileRestored(_))), "{:?}", again.notices);
@@ -888,7 +926,13 @@ fn a_run_notes_the_stand_of_a_file_placed_by_an_older_version() {
     fs::write(s.ini(), format!("Frontend_PU_Version={LUFTWERFT_BOX}\nBounty_title_001=Kopfgeld\n")).unwrap();
     translation::note_set(&s.paths, "luftwerft_de", Some("etag:v1"), Some("german_(germany)"), None);
     s.paths.set_setting(game_ini::SETTING_SOURCE, Value::str("luftwerft_de"));
-    let job = Job { channels: Vec::new(), source: Some("luftwerft_de".into()), own_original: false, stock_only: false, rewrite: false };
+    let job = Job {
+        channels: Vec::new(),
+        source: Some("luftwerft_de".into()),
+        own_original: false,
+        stock_only: false,
+        rewrite: false,
+    };
     run(&job, &s.paths, &Fake::default(), &FakeArchive::default(), "");
     let de = translation::status_text(&s.paths, "luftwerft_de", None, crate::language::Lang::De, &translation::today());
     assert!(de.starts_with("Stand 04.11.2026 13:09 für 4.10.2-live.12913470 · "), "{de}");
@@ -1132,4 +1176,36 @@ fn without_a_side_channel_nothing_is_built_for_one() {
     apply(&s.paths, &archive, "");
     assert_eq!(*archive.channels_prepared.lock().unwrap(), 0);
     assert!(!std::path::Path::new(&format!("{}/Kanaele", s.paths.app_folder())).exists());
+}
+
+/// While the game runs, a renewed translation says that it counts only after a restart; with the game off the text is
+/// the old one.
+#[test]
+fn a_translation_renewed_while_the_game_runs_says_to_restart() {
+    crate::language::set_thread_language(crate::language::Choice::De);
+    let off = updated_notice(false, "5.0".to_string()).text();
+    let on = updated_notice(true, "5.0".to_string()).text();
+    assert_eq!(off, "Übersetzung aktualisiert (5.0)");
+    assert_eq!(on, "Übersetzung aktualisiert (5.0). Gilt erst, wenn du Star Citizen neu startest.");
+    let gaps_off = gaps_notice(false, 3).text();
+    let gaps_on = gaps_notice(true, 3).text();
+    assert!(!gaps_off.contains("neu startest"), "{gaps_off}");
+    assert!(gaps_on.starts_with(&gaps_off) && gaps_on.contains("Star Citizen neu startest"), "{gaps_on}");
+    crate::language::set_thread_language(crate::language::Choice::En);
+    assert!(updated_notice(true, "5.0".to_string()).text().contains("restart Star Citizen"));
+    assert!(gaps_notice(true, 3).text().contains("restart Star Citizen"));
+}
+
+/// The sentence of the page's button gets the hint only while the game runs (its log is written just now).
+#[test]
+fn the_hint_of_the_button_follows_the_state_of_the_game() {
+    let s = Setup::new("neustart-hinweis");
+    crate::language::set_thread_language(crate::language::Choice::De);
+    assert_eq!(with_restart_hint(&s.paths, "x".to_string()), "x", "a log two hours old: no hint");
+    fs::write(format!("{}/Game.log", s.live), "fresh").unwrap();
+    assert_eq!(
+        with_restart_hint(&s.paths, "x".to_string()),
+        "x · Gilt erst, wenn du Star Citizen neu startest.",
+        "a log written just now: the game runs"
+    );
 }

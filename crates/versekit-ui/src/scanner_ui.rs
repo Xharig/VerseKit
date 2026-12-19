@@ -454,7 +454,11 @@ impl ScannerState {
     fn ground_line(&self, now: f64) -> Option<String> {
         if let Some(fetching) = &self.fetch {
             let left = (fetching.delay - (now - fetching.started)).ceil().max(0.0) as i64;
-            return Some(if left > 0 { tf("s_sg_bild_warte", &[("0", Arg::from(left))]) } else { t("s_sg_bild_laeuft") });
+            return Some(if left > 0 {
+                tf("s_sg_bild_warte", &[("0", Arg::from(left))])
+            } else {
+                t("s_sg_bild_laeuft")
+            });
         }
         if let Some(key) = self.fetch_said {
             return Some(t(key));

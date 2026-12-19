@@ -171,8 +171,13 @@ mod tests {
     use super::*;
 
     fn place(guid: u128, name: &str, key: &str) -> TestRecord {
-        TestRecord::new(guid, MAP_TYPE, format!("{MAP_TYPE}.{name}"), format!("libs/foundry/records/starmap/{name}.xml"))
-            .value("name", TestValue::text(key))
+        TestRecord::new(
+            guid,
+            MAP_TYPE,
+            format!("{MAP_TYPE}.{name}"),
+            format!("libs/foundry/records/starmap/{name}.xml"),
+        )
+        .value("name", TestValue::text(key))
     }
 
     #[test]
@@ -210,14 +215,12 @@ mod tests {
             .structure(TestStruct::new("InventoryLocation").field("location", TestType::ReferenceTo(MAP_TYPE.into())))
             .structure(TestStruct::new(LIST_TYPE).array("locations", TestType::Class("InventoryLocation".into())))
             .record(place(1, "ArcCorp_045", "@area"))
-            .record(
-                TestRecord::new(9, LIST_TYPE, "LandingZoneInventory.a", "libs/foundry/records/a.xml").value(
-                    "locations",
-                    TestValue::Array(vec![TestValue::Struct(
-                        TestInstance::new("InventoryLocation").value("location", TestValue::Reference(1)),
-                    )]),
-                ),
-            )
+            .record(TestRecord::new(9, LIST_TYPE, "LandingZoneInventory.a", "libs/foundry/records/a.xml").value(
+                "locations",
+                TestValue::Array(vec![TestValue::Struct(
+                    TestInstance::new("InventoryLocation").value("location", TestValue::Reference(1)),
+                )]),
+            ))
             .build();
         let dir = versekit_core::testdir::Dir::new("lagerorte-englisch");
         let archive = dir.path().join("Data.p4k");
@@ -231,7 +234,7 @@ mod tests {
             ))
             .write_to(&archive)
             .unwrap();
-        let game = crate::GameData::open_file_after(&archive, &|| true,std::time::Duration::ZERO).expect("game");
+        let game = crate::GameData::open_file_after(&archive, &|| true, std::time::Duration::ZERO).expect("game");
         assert_eq!(read(&game).expect("places"), ["ArcCorp Mining Area 045"]);
     }
 

@@ -122,7 +122,13 @@ fn struck_line(ui: &mut Ui, scheme: &Scheme, name: &str, amount: f64, piece: boo
     let lang = language::current();
     let place = if place.is_empty() { t("s_mlu_ohne_ort") } else { place.to_string() };
     ui.horizontal_wrapped(|row| {
-        crate::links::name_link_text(row, &[crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good], name, RichText::new(name).strong(), None);
+        crate::links::name_link_text(
+            row,
+            &[crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good],
+            name,
+            RichText::new(name).strong(),
+            None,
+        );
         let rest = format!("{} · {place}", amount_with_unit(lang, amount, piece));
         row.add(egui::Label::new(RichText::new(rest).small().color(color(scheme.sub))).wrap());
     });
@@ -528,7 +534,8 @@ mod tests {
             .replace('\\', "/");
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).expect("folder");
-        let paths = Paths::new(Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, home.as_str())], &home));
+        let paths =
+            Paths::new(Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, home.as_str())], &home));
         let write = |name: &str, text: &str| std::fs::write(paths.app_file(name), text).expect("file");
         write("namen-original.json", NAMES);
         write(stock::RAW_FILE, RAW);

@@ -145,6 +145,27 @@ fn fetched_text(source: &str, what: &str, bytes: usize) -> String {
     )
 }
 
+/// Does the game run (it reads its texts at start, so a new file counts only after a restart)? A game that ended a
+/// moment ago does not.
+fn game_runs(paths: &Paths) -> bool {
+    crate::game_start::run_state(paths) == crate::game_start::RunState::Running && !crate::game_files::just_ended(paths)
+}
+
+/// The notice for a renewed translation, with the hint to restart while the game runs.
+fn updated_notice(running: bool, what: String) -> Notice {
+    if running { Notice::TranslationUpdatedRunning(what) } else { Notice::TranslationUpdated(what) }
+}
+
+/// The notice for filled gaps, with the hint to restart while the game runs.
+fn gaps_notice(running: bool, lines: usize) -> Notice {
+    if running { Notice::GapsFilledRunning(lines) } else { Notice::GapsFilled(lines) }
+}
+
+/// What a fetch said, with the hint to restart while the game runs.
+fn with_restart_hint(paths: &Paths, said: String) -> String {
+    if game_runs(paths) { format!("{said} · {}", crate::language::t("s_tq_neustart")) } else { said }
+}
+
 /// What the background tells the player.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
@@ -152,6 +173,10 @@ pub enum Notice {
     TranslationUpdated(String),
     /// `texte_ergaenzt`: lines of an old translation filled in English.
     GapsFilled(usize),
+    /// `texte_erneuert_neustart`: as [`Notice::TranslationUpdated`] while the game runs (it reads the file at start).
+    TranslationUpdatedRunning(String),
+    /// `texte_ergaenzt_neustart`: as [`Notice::GapsFilled`] while the game runs.
+    GapsFilledRunning(usize),
     /// `spielsprache_repariert`: the language line is back in the user.cfg.
     LanguageRepaired(String),
     /// `texte_wieder_eingesetzt`: another program had replaced the text file of a channel (or it was gone); the
@@ -171,6 +196,10 @@ impl Notice {
         match self {
             Notice::TranslationUpdated(what) => tf("texte_erneuert", &[("0", Arg::from(what.as_str()))]),
             Notice::GapsFilled(n) => tf("texte_ergaenzt", &[("0", Arg::from(*n as i64))]),
+            Notice::TranslationUpdatedRunning(what) => {
+                tf("texte_erneuert_neustart", &[("0", Arg::from(what.as_str()))])
+            }
+            Notice::GapsFilledRunning(n) => tf("texte_ergaenzt_neustart", &[("0", Arg::from(*n as i64))]),
             Notice::LanguageRepaired(folder) => tf("spielsprache_repariert", &[("0", Arg::from(folder.as_str()))]),
             Notice::FileRestored(channel) => tf("texte_wieder_eingesetzt", &[("0", Arg::from(channel.as_str()))]),
             Notice::Applied(n) => tf("inj_aktiv", &[("0", Arg::from(*n as i64))]),
@@ -354,7 +383,9 @@ fn game_roots(paths: &Paths) -> Vec<String> {
     let flavor = paths.host.flavor;
     let key = |p: &str| flavor.normcase(&flavor.normpath(p));
     let mut roots: Vec<String> = Vec::new();
-    for root in paths.game_folder().into_iter().chain(paths.installed_channels().into_iter().map(|(_, folder, _)| folder)) {
+    for root in
+        paths.game_folder().into_iter().chain(paths.installed_channels().into_iter().map(|(_, folder, _)| folder))
+    {
         if !roots.iter().any(|seen| key(seen) == key(&root)) {
             roots.push(root);
         }
@@ -486,8 +517,11 @@ pub fn side_channels(paths: &Paths, main: Option<&str>) -> Vec<Kept> {
         })
         .filter_map(|(name, folder, _)| {
             let source = sources.iter().find(|(k, _)| *k == name).and_then(|(_, v)| v.as_str())?.to_string();
-            (!source.is_empty() && translation::installed(paths, &source, Some(&name)).is_some())
-                .then_some(Kept { channel: Some(name), root: folder, source })
+            (!source.is_empty() && translation::installed(paths, &source, Some(&name)).is_some()).then_some(Kept {
+                channel: Some(name),
+                root: folder,
+                source,
+            })
         })
         .collect()
 }
@@ -665,7 +699,7 @@ pub fn switch_source(
         placed.said
     } else {
         let placed = translation::fetch(net, paths, source, &root, None, progress).map_err(|p| p.text())?;
-        fetched_text(source, &placed.ident, placed.bytes)
+        with_restart_hint(paths, fetched_text(source, &placed.ident, placed.bytes))
     };
     let target = choice(paths).path;
     // The notes of the old file reset it; the new file is a fresh base then.
@@ -714,7 +748,7 @@ pub fn switch_side(
         return Ok(looked.text_in(crate::language::current()));
     } else {
         let placed = translation::fetch(net, paths, source, root, Some(channel), progress).map_err(|p| p.text())?;
-        fetched_text(source, channel, placed.bytes)
+        with_restart_hint(paths, fetched_text(source, channel, placed.bytes))
     };
     let kept = Kept { channel: Some(channel.to_string()), root: root.to_string(), source: source.to_string() };
     let Some(applied) = side_notes(paths, archive, &kept) else {
@@ -1048,10 +1082,15 @@ fn renew_side(paths: &Paths, net: &dyn Net, kept: &Kept, ran: &mut Ran) -> bool 
     }
     match translation::fetch(net, paths, source, &kept.root, Some(channel), &|_| {}) {
         Ok(_) => {
-            let said =
-                translation::status_text(paths, source, Some(channel), crate::language::current(), &translation::today());
+            let said = translation::status_text(
+                paths,
+                source,
+                Some(channel),
+                crate::language::current(),
+                &translation::today(),
+            );
             let said = if said.is_empty() { ident.unwrap_or_default() } else { said };
-            ran.notices.push(Notice::TranslationUpdated(format!("{channel} · {said}")));
+            ran.notices.push(updated_notice(game_runs(paths), format!("{channel} · {said}")));
             true
         }
         Err(problem) => {
@@ -1069,9 +1108,10 @@ fn reconcile(job: &Job, paths: &Paths, net: &dyn Net, archive: &dyn Archive, gam
     let mut needed = false;
     let mut renewed = false;
     // The file another program put in place of the chosen one goes first; the language follows it.
-    let kept = paths.game_folder().zip(source.map(str::to_string).or_else(|| main_source(paths))).map(
-        |(root, source)| Kept { channel: None, root, source },
-    );
+    let kept = paths
+        .game_folder()
+        .zip(source.map(str::to_string).or_else(|| main_source(paths)))
+        .map(|(root, source)| Kept { channel: None, root, source });
     if !job.stock_only
         && let Some(kept) = &kept
     {
@@ -1100,11 +1140,10 @@ fn reconcile(job: &Job, paths: &Paths, net: &dyn Net, archive: &dyn Archive, gam
                         crate::language::current(),
                         &translation::today(),
                     );
-                    ran.notices.push(Notice::TranslationUpdated(if said.is_empty() {
-                        ident.unwrap_or_default()
-                    } else {
-                        said
-                    }));
+                    ran.notices.push(updated_notice(
+                        game_runs(paths),
+                        if said.is_empty() { ident.unwrap_or_default() } else { said },
+                    ));
                     needed = true;
                     renewed = true;
                     ran.renewed = true;
@@ -1114,7 +1153,7 @@ fn reconcile(job: &Job, paths: &Paths, net: &dyn Net, archive: &dyn Archive, gam
         }
     }
     if !job.stock_only && job.own_original && archive.refresh_original(paths) {
-        ran.notices.push(Notice::TranslationUpdated(translation::display_name(ORIGINAL)));
+        ran.notices.push(updated_notice(game_runs(paths), translation::display_name(ORIGINAL)));
         // The version box of the game changed with the patch: the new file is the one placed.
         if let Some(english) = game_ini::target_ini(paths, "english") {
             translation::note_head_of_file(paths, ORIGINAL, &english);
@@ -1124,7 +1163,7 @@ fn reconcile(job: &Job, paths: &Paths, net: &dyn Net, archive: &dyn Archive, gam
     if !job.stock_only && source.is_some() && !renewed {
         let filled = archive.fill_gaps(paths, &target);
         if filled > 0 {
-            ran.notices.push(Notice::GapsFilled(filled));
+            ran.notices.push(gaps_notice(game_runs(paths), filled));
             needed = true;
         }
     }

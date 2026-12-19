@@ -192,7 +192,10 @@ mod tests {
                     [[orgs]]\r\n\"sid\" = \"ZWEI\"\r\n\"color\" = \"cyan\"\r\n";
         assert_eq!(
             read(list).expect("a list"),
-            [(Kind::Handle, "Einfach_1".to_string(), Stance::Hostile), (Kind::Org, "ZWEI".to_string(), Stance::Friendly)]
+            [
+                (Kind::Handle, "Einfach_1".to_string(), Stance::Hostile),
+                (Kind::Org, "ZWEI".to_string(), Stance::Friendly)
+            ]
         );
     }
 

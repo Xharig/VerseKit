@@ -163,7 +163,8 @@ fn table_size(
     let width = value_width.max((beside / columns.max(1) as f32).floor());
     let below = 10.0 + 2.0 * ui.text_style_height(&egui::TextStyle::Small) + crate::layout::SAFETY;
     let left = ui.clip_rect().bottom() - ui.cursor().min.y - line * 3.0 - widgets::SCROLL_WIDTH - below;
-    let height = (left / rows.max(1) as f32).clamp(line, line * ROW_GROW).floor();    (width, height.max(line))
+    let height = (left / rows.max(1) as f32).clamp(line, line * ROW_GROW).floor();
+    (width, height.max(line))
 }
 
 /// The values of the table in their area that scrolls sideways: the systems above their columns, the

@@ -51,7 +51,9 @@ fn bounded<T: Send + 'static>(what: &str, seconds: u64, work: impl FnOnce() -> T
 #[cfg(windows)]
 #[test]
 fn the_start_of_a_program_runs_with_the_message_boxes_of_the_system_off() {
-    use windows_sys::Win32::System::Diagnostics::Debug::{GetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX};
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        GetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX,
+    };
     // SAFETY: reads the error mode of this thread.
     let read = || unsafe { GetThreadErrorMode() };
     let before = read();
@@ -349,7 +351,11 @@ fn every_setup_carries_the_symbol_file_of_its_build_beside_the_program() {
     let line = |flags: &str| {
         format!("Source: \"{{#SourcePdb}}\"; DestDir: \"{{app}}\"; DestName: \"versekit.pdb\"; Flags: {flags}\n")
     };
-    let check = format!("#ifdef TestRun\n{}#else\n{}#endif\n", line("ignoreversion skipifsourcedoesntexist"), line("ignoreversion"));
+    let check = format!(
+        "#ifdef TestRun\n{}#else\n{}#endif\n",
+        line("ignoreversion skipifsourcedoesntexist"),
+        line("ignoreversion")
+    );
     assert!(files.contains(&check), "the real setup needs it, a check setup may lack it:\n{files}");
     // The program file asks for this name; the hang guard looks for it in the folder of the program.
     assert!(files.contains("Source: \"{#SourceExe}\"; DestDir: \"{app}\";"), "beside the program file");
@@ -604,7 +610,11 @@ fn an_installer_without_a_sign_is_ended_and_the_program_stays() {
     assert!(error.to_string().contains("gave no sign within 1 s"), "{error}");
     assert!(took >= Duration::from_secs(1) && took < Duration::from_secs(20), "waited its time: {took:?}");
     assert!(read_run(&paths).is_none(), "no run mark");
-    assert!(log_of(&job).contains("Installer gave no sign within 1 s - stopped, nothing installed"), "{}", log_of(&job));
+    assert!(
+        log_of(&job).contains("Installer gave no sign within 1 s - stopped, nothing installed"),
+        "{}",
+        log_of(&job)
+    );
     // A program file that still runs cannot be deleted: the loader was ended.
     assert!(!job.setup.exists(), "the loader is ended and its file goes");
 }
@@ -651,11 +661,8 @@ fn the_wait_for_the_sign_watches_the_loader_and_the_log_for_its_whole_time() {
     let _ = child.kill();
     let _ = child.wait();
     // A loader that has ended counts as ended, even with its sign in the log.
-    let mut ended = std::process::Command::new("cmd")
-        .args(["/c", "exit", "3"])
-        .creation_flags(DETACHED_FLAGS)
-        .spawn()
-        .unwrap();
+    let mut ended =
+        std::process::Command::new("cmd").args(["/c", "exit", "3"]).creation_flags(DETACHED_FLAGS).spawn().unwrap();
     let _ = ended.wait();
     assert_eq!(await_life_sign(&mut ended, &log, offset, Duration::from_secs(5)), Sign::Ended(3));
 }

@@ -100,7 +100,10 @@ impl CopyBlock {
         }
         let have = self.have.as_ref().map(|(_, have)| *have).unwrap_or_default();
         chosen.into_iter().find(|p| !have.has(*p)).map(|missing| {
-            tf("s_kk_leer_quelle", &[("0", Arg::from(part_name(missing))), ("1", Arg::from(channel_of(channels, &self.source)))])
+            tf(
+                "s_kk_leer_quelle",
+                &[("0", Arg::from(part_name(missing))), ("1", Arg::from(channel_of(channels, &self.source)))],
+            )
         })
     }
 
@@ -114,9 +117,9 @@ impl CopyBlock {
         // With the controls, the factory setting of the target says where each action stands there: a patch may have
         // moved actions to another group, and the target's game takes a line only from the new one.
         let chosen = self.chosen();
-        let profile = chosen.contains(&Part::Controls).then(|| {
-            versekit_gamedata::control_profile::profile_of_channel(paths, std::path::Path::new(&self.target))
-        });
+        let profile = chosen
+            .contains(&Part::Controls)
+            .then(|| versekit_gamedata::control_profile::profile_of_channel(paths, std::path::Path::new(&self.target)));
         let result = channel_copy::copy_into(paths, &self.source, &self.target, &chosen, profile.as_ref());
         self.have = None;
         match result {
@@ -178,7 +181,13 @@ fn error_text(error: &CopyError, target: &str, source: &str) -> String {
 }
 
 /// One row of channel buttons; gives the folder chosen.
-fn channel_row(ui: &mut Ui, scheme: &Scheme, label: &str, channels: &[(String, String)], current: &str) -> Option<String> {
+fn channel_row(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    label: &str,
+    channels: &[(String, String)],
+    current: &str,
+) -> Option<String> {
     let mut picked = None;
     ui.horizontal_wrapped(|row| {
         row.label(label);

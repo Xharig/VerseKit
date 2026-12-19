@@ -33,7 +33,9 @@ fn the_switch_is_off_from_the_factory_and_is_stored() {
     assert!(!streamer::load(&Paths::new(host_in(&dir, &[]))));
     let values = page.setting_values();
     assert!(
-        values.iter().any(|(key, value)| *key == streamer::SETTING && *value == versekit_core::jsonio::Value::Bool(false)),
+        values
+            .iter()
+            .any(|(key, value)| *key == streamer::SETTING && *value == versekit_core::jsonio::Value::Bool(false)),
         "the setting is written with the others"
     );
     page.streamer = true;

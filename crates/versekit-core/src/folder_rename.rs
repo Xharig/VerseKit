@@ -455,9 +455,8 @@ impl Paths {
             return;
         }
         let f = self.host.flavor;
-        let place = self
-            .read_pointer(&f.join_all(new, &["Einstellungen", SETTINGS_FILE]))
-            .unwrap_or_else(|| new.to_string());
+        let place =
+            self.read_pointer(&f.join_all(new, &["Einstellungen", SETTINGS_FILE])).unwrap_or_else(|| new.to_string());
         if let Err(error) = jsonio::make_dirs(&f.dirname(&old)) {
             errors::record("folder_rename.second_pointer_old", &error);
             return;

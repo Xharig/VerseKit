@@ -89,7 +89,8 @@ fn the_health_shields_and_mode_of_live_are_not_there_and_the_health_is_no_zero()
         .finish();
     assert_eq!(state_of(&[wreck], now).read_key("zustand", now), Some(Reading::Number(0.0)));
     // A value above 0 counts also without them.
-    let whole = Writer::new().message(3, Writer::new().message(2, Writer::new().text(2, "SHIP").float(11, 0.5))).finish();
+    let whole =
+        Writer::new().message(3, Writer::new().message(2, Writer::new().text(2, "SHIP").float(11, 0.5))).finish();
     assert_eq!(state_of(&[whole], now).read_key("zustand", now), Some(Reading::Number(0.5)));
 }
 
@@ -312,10 +313,16 @@ fn the_client_reads_every_message_through_cut_and_padded_frames_and_answers_sett
     let messages = [sample::on_foot(), sample::flying(), sample::crash()].concat();
     let mut link = Script { answer: io::Cursor::new(server_answer(&messages)), written: Vec::new() };
     let mut got = Vec::new();
-    let end = http2::call(&mut link, "127.0.0.1:2942", None, &mut |m| {
-        got.push(m.to_vec());
-        true
-    }, &|| true)
+    let end = http2::call(
+        &mut link,
+        "127.0.0.1:2942",
+        None,
+        &mut |m| {
+            got.push(m.to_vec());
+            true
+        },
+        &|| true,
+    )
     .unwrap();
     assert_eq!(end, End::Closed);
     assert_eq!(got, messages);
@@ -333,10 +340,16 @@ fn the_client_stops_when_asked_and_refuses_compressed_or_huge_messages() {
     let messages = [sample::flying(), sample::flying()].concat();
     let mut link = Script { answer: io::Cursor::new(server_answer(&messages)), written: Vec::new() };
     let mut count = 0;
-    let end = http2::call(&mut link, "127.0.0.1:2942", None, &mut |_| {
-        count += 1;
-        false
-    }, &|| true)
+    let end = http2::call(
+        &mut link,
+        "127.0.0.1:2942",
+        None,
+        &mut |_| {
+            count += 1;
+            false
+        },
+        &|| true,
+    )
     .unwrap();
     assert_eq!((end, count), (End::Stopped, 1));
     let mut messages = http2::Messages::default();
@@ -363,10 +376,16 @@ fn the_client_reads_the_stream_over_a_real_connection_on_this_computer() {
     let mut link = TcpStream::connect(address).unwrap();
     link.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut got = 0;
-    let end = http2::call(&mut link, "127.0.0.1:2942", None, &mut |_| {
-        got += 1;
-        true
-    }, &|| true)
+    let end = http2::call(
+        &mut link,
+        "127.0.0.1:2942",
+        None,
+        &mut |_| {
+            got += 1;
+            true
+        },
+        &|| true,
+    )
     .unwrap();
     assert_eq!((end, got), (End::Closed, 2));
     drop(link);
@@ -429,12 +448,112 @@ fn the_shipped_presets_are_lean_and_name_only_values_of_the_catalogue() {
     let board = Board::shipped();
     assert_eq!(board.presets.len(), 3);
     for preset in &board.presets {
-        assert!((5..=8).contains(&preset.tiles.len()), "{:?}", preset.kind);
+        assert!((5..=14).contains(&preset.tiles.len()), "{:?}", preset.kind);
         for tile in &preset.tiles {
             assert!(tile.entry().is_some(), "{} not in the catalogue", tile.key);
         }
         assert!(preset.overlay);
         assert!(preset.is_shipped());
+    }
+    let keys = |kind: Kind| kind.shipped_values().to_vec();
+    for key in ["straftat", "hoheitsgebiet", "schutzzone"] {
+        assert!(keys(Kind::General).contains(&key), "general: {key}");
+    }
+    for key in ["warn_tafel", "taeuschkoerper", "stoerer", "quantum_status", "quantum_ankunft", "quantum_ziel"] {
+        assert!(keys(Kind::Flight).contains(&key), "flight: {key}");
+    }
+    for key in ["strahlung", "atemluft"] {
+        assert!(keys(Kind::OnFoot).contains(&key), "on foot: {key}");
+    }
+}
+
+/// The presets as an earlier version saved them, unchanged by the player.
+fn earlier_board() -> Value {
+    crate::jsonio::loads(
+        r#"[{"art": "generell", "name": "", "werte": ["konto", "gesundheit", "sauerstoff", "hunger", "durst", "aussentemperatur"], "overlay": true},
+            {"art": "flug", "name": "", "werte": ["tempo", "radarhoehe", "zustand", "schilde", "wasserstoff", "quantum", "g_kraft", "modus"], "overlay": true},
+            {"art": "zu_fuss", "name": "", "werte": ["gesundheit", "sauerstoff", "puls", "koerpertemperatur", "aussentemperatur", "druck", "atemluft"], "overlay": true}]"#,
+    )
+    .expect("json")
+}
+
+#[test]
+fn a_shipped_preset_saved_unchanged_gets_the_new_values_and_loses_none() {
+    let board = Board::of_value(Some(&earlier_board()));
+    assert_eq!(board, Board::shipped(), "every untouched preset is as shipped now");
+    let Value::Array(saved) = earlier_board() else { panic!("a list") };
+    for (at, kind) in [Kind::General, Kind::Flight, Kind::OnFoot].into_iter().enumerate() {
+        let now = board.presets.iter().find(|p| p.kind == kind).expect("preset");
+        let Some(Value::Array(values)) = saved[at].get("werte").cloned() else { panic!("values") };
+        for key in values.iter().filter_map(Value::as_str) {
+            assert!(now.contains(key), "{kind:?}: {key} stays");
+        }
+    }
+}
+
+#[test]
+fn a_preset_the_player_changed_keeps_exactly_what_he_set() {
+    let changed = [
+        // One value more.
+        r#"{"art": "generell", "name": "", "werte": ["konto", "gesundheit", "sauerstoff", "hunger", "durst", "aussentemperatur", "puls"], "overlay": true}"#,
+        // One value less.
+        r#"{"art": "generell", "name": "", "werte": ["konto", "gesundheit", "sauerstoff", "hunger", "durst"], "overlay": true}"#,
+        // Another order.
+        r#"{"art": "generell", "name": "", "werte": ["gesundheit", "konto", "sauerstoff", "hunger", "durst", "aussentemperatur"], "overlay": true}"#,
+        // A tile made wider.
+        r#"{"art": "generell", "name": "", "werte": ["konto:breit", "gesundheit", "sauerstoff", "hunger", "durst", "aussentemperatur"], "overlay": true}"#,
+        // A name of its own.
+        r#"{"art": "generell", "name": "Mein", "werte": ["konto", "gesundheit", "sauerstoff", "hunger", "durst", "aussentemperatur"], "overlay": true}"#,
+        // Out of the overlay.
+        r#"{"art": "generell", "name": "", "werte": ["konto", "gesundheit", "sauerstoff", "hunger", "durst", "aussentemperatur"], "overlay": false}"#,
+        // An own preset with the same values.
+        r#"{"art": "eigen", "name": "", "werte": ["konto", "gesundheit", "sauerstoff", "hunger", "durst", "aussentemperatur"], "overlay": true}"#,
+    ];
+    for text in changed {
+        let saved = crate::jsonio::loads(&format!("[{text}]")).expect("json");
+        let board = Board::of_value(Some(&saved));
+        assert_eq!(board.to_value(), saved, "{text}");
+        assert!(!board.presets[0].contains("straftat"), "{text}");
+    }
+}
+
+#[test]
+fn the_symbol_follows_the_crimestat_and_the_jurisdiction() {
+    use super::catalog::{entry, icon, icon_of};
+    let crime = entry("straftat").expect("crimestat");
+    assert_eq!(icon(crime), "cig-crimestat-0");
+    assert_eq!(icon_of(crime, None), "cig-crimestat-0");
+    for level in 0..=5 {
+        assert_eq!(icon_of(crime, Some(&Reading::Whole(level))), format!("cig-crimestat-{level}"));
+    }
+    assert_eq!(icon_of(crime, Some(&Reading::Whole(7))), "cig-crimestat-5");
+    let law = entry("hoheitsgebiet").expect("jurisdiction");
+    assert_eq!(icon_of(law, Some(&Reading::Text("UEE".into()))), "cig-uee");
+    assert_eq!(icon_of(law, Some(&Reading::Text("UEE Advocacy".into()))), "cig-advocacy");
+    assert_eq!(icon_of(law, Some(&Reading::Text("Pyro".into()))), "landmark", "an unknown one keeps its symbol");
+    // The values that take a symbol of the game, every one in the set.
+    for (key, symbol) in [
+        ("schutzzone", "cig-armistice"),
+        ("gesundheit", "cig-health"),
+        ("sauerstoff", "cig-oxygen"),
+        ("hunger", "cig-hunger"),
+        ("durst", "cig-thirst"),
+        ("koerpertemperatur", "cig-temperature"),
+        ("quantum", "cig-quantum"),
+        ("quantum_status", "cig-quantum"),
+        ("taeuschkoerper", "cig-countermeasures"),
+        ("stoerer", "cig-countermeasures"),
+        ("ort", "cig-location"),
+        ("strahlung", "cig-radiation"),
+        ("atemluft", "cig-suffocation"),
+    ] {
+        assert_eq!(icon(entry(key).expect("value")), symbol, "{key}");
+    }
+    for entry in CATALOG {
+        let name = icon(entry);
+        if name.starts_with("cig-") {
+            assert!(crate::cig_icons::is_cig(name), "{}: {name}", entry.key);
+        }
     }
 }
 
@@ -464,7 +583,14 @@ fn presets_are_saved_and_read_back_and_bad_entries_are_dropped() {
     let keys: Vec<(&str, (u8, u8))> = read.presets[0].tiles.iter().map(|t| (t.key.as_str(), t.cells)).collect();
     assert_eq!(
         keys,
-        vec![("tempo", (1, 1)), ("konto", (1, 1)), ("puls", (1, 2)), ("durst", (3, 1)), ("druck", (1, 1)), ("hunger", (1, 1))],
+        vec![
+            ("tempo", (1, 1)),
+            ("konto", (1, 1)),
+            ("puls", (1, 2)),
+            ("durst", (3, 1)),
+            ("druck", (1, 1)),
+            ("hunger", (1, 1))
+        ],
         "named sizes, sizes in cells, and anything else as one cell"
     );
     assert_eq!(Board::of_value(Some(&Value::str("kaputt"))), Board::shipped());
@@ -624,7 +750,19 @@ fn a_refusal_for_the_credentials_is_told_apart_from_a_closed_stream() {
     padded.extend(plain("16"));
     padded.extend([0, 0]);
     assert_eq!(end(0xD, padded), End::Unauthenticated);
-    assert_eq!(end(0x5, plain("14")), End::Closed);
+    // The two other answers of the game that mean "wait": the lockout (8) and no passphrase yet (14).
+    assert_eq!(end(0x5, plain("8")), End::Locked);
+    assert_eq!(end(0x5, plain("14")), End::NotReady);
+    let coded_status = |value: &[u8]| {
+        let mut block =
+            vec![0x88, 0x40, 0x88, 0x9a, 0xca, 0xc8, 0xb2, 0x12, 0x34, 0xda, 0x8f, 0x80 | value.len() as u8];
+        block.extend_from_slice(value);
+        block
+    };
+    assert_eq!(end(0x5, coded_status(&[0x7b])), End::Locked);
+    assert_eq!(end(0x5, coded_status(&[0x0b, 0x5f])), End::NotReady);
+    assert_eq!(end(0x5, plain("13")), End::Closed);
+    assert_eq!(end(0x5, plain("0")), End::Closed);
     assert_eq!(end(0x5, vec![0x88]), End::Closed);
     assert_eq!(end(0x5, vec![0x00, 0x7f]), End::Closed, "a cut block");
     // The HTTP status itself, as a literal with the name of the fixed table, plain or coded, open or ended.
@@ -632,6 +770,88 @@ fn a_refusal_for_the_credentials_is_told_apart_from_a_closed_stream() {
     assert_eq!(end(0x5, vec![0x48, 0x83, 0x68, 0x0C, 0xFF]), End::Unauthenticated);
     assert_eq!(end(0x5, vec![0x48, 0x82, 0x68, 0x01]), End::Unauthenticated);
     assert_eq!(end(0x5, vec![0x08, 3, b'5', b'0', b'3']), End::Closed);
+}
+
+#[test]
+fn a_retry_after_a_refusal_by_the_game_doubles_up_to_thirty_seconds_with_a_fifth_of_chance() {
+    let mut backoff = Backoff::new();
+    let bases = [1u64, 2, 4, 8, 16, 30, 30];
+    for base in bases {
+        // The least is the base itself, the most a fifth above it, never over thirty seconds.
+        let mut least = backoff;
+        let mut most = backoff;
+        assert_eq!(least.next(0.0), Duration::from_secs(base));
+        assert_eq!(most.next(1.0), Duration::from_secs_f64((base as f64 * 1.2).min(30.0)));
+        backoff.next(0.5);
+    }
+    let mut again = Backoff::new();
+    again.next(0.0);
+    assert_eq!(Backoff::new(), Backoff { base: Backoff::FIRST }, "a fresh one starts at a second");
+    assert_ne!(again, Backoff::new());
+    // The lockout of the game lasts up to a second: no try comes sooner.
+    for _ in 0..50 {
+        assert!(Backoff::new().next(unit_random()) >= Duration::from_secs(1));
+        assert!((0.0..1.0).contains(&unit_random()));
+    }
+}
+
+#[test]
+fn the_other_statuses_of_the_game_have_their_own_words() {
+    assert_eq!(Link::Locked.text_key(), "tm_status_gesperrt");
+    assert_eq!(Link::NoPassphraseYet.text_key(), "tm_status_kennwort_noch_keins");
+    for link in [Link::Locked, Link::NoPassphraseYet] {
+        assert!(link.looks_again(), "{link:?}: the reader goes on trying");
+        let (de, en) =
+            (crate::language::text_in(Lang::De, link.text_key()), crate::language::text_in(Lang::En, link.text_key()));
+        assert!(
+            de.is_some_and(|text| !text.is_empty()) && en.is_some_and(|text| !text.is_empty()) && de != en,
+            "{link:?}"
+        );
+    }
+}
+
+#[test]
+fn a_passphrase_the_game_refused_is_not_sent_again_until_the_offer_changes() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let server = std::thread::spawn(move || {
+        // Every connection is counted; one that sends a call is refused.
+        for stream in listener.incoming() {
+            let Ok(mut peer) = stream else { break };
+            peer.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+            let mut preface = [0u8; 24];
+            if peer.read_exact(&mut preface).is_ok() {
+                counted.fetch_add(1, Ordering::Relaxed);
+                let mut block = vec![0x88, 0x00, 11];
+                block.extend_from_slice(b"grpc-status\x0216");
+                let _ = peer.write_all(&http2::frame(1, 0x5, 1, &block));
+                let _ = io::copy(&mut peer, &mut io::sink());
+            }
+        }
+    });
+    let offered = Arc::new(Mutex::new("pass-one"));
+    let current = Arc::clone(&offered);
+    let key = move || Offer { passphrase: Passphrase::new(&current.lock().unwrap()), ..Offer::default() };
+    let reader = Reader::spawn(address, Box::new(key), || true, || {}, None);
+    let wait_for = |wanted: usize| {
+        let until = Instant::now() + Duration::from_secs(5);
+        while calls.load(Ordering::Relaxed) < wanted && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait_for(1);
+    assert_eq!(reader.link(), Link::WrongPassphrase);
+    // More than two rounds of waiting later the same passphrase has still been sent once.
+    std::thread::sleep(RETRY * 2 + Duration::from_millis(500));
+    assert_eq!(calls.load(Ordering::Relaxed), 1, "the same refused passphrase is not tried again");
+    *offered.lock().unwrap() = "pass-two";
+    wait_for(2);
+    assert_eq!(calls.load(Ordering::Relaxed), 2, "a new one is tried at once");
+    drop(reader);
+    drop(std::net::TcpStream::connect(address));
+    let _ = server;
 }
 
 #[test]
@@ -652,7 +872,7 @@ fn the_reader_says_that_the_game_refuses_and_asks_for_the_passphrase_each_time()
         let flag = Arc::clone(&asked);
         let key = move || {
             flag.store(true, Ordering::Relaxed);
-            Offer { passphrase: has.then(secret) }
+            Offer { passphrase: has.then(secret), ..Offer::default() }
         };
         let reader = Reader::spawn(address, Box::new(key), || true, || {}, None);
         let until = Instant::now() + Duration::from_secs(5);
@@ -696,7 +916,7 @@ fn after_a_refusal_the_passphrase_is_read_anew_and_sent() {
     let times = std::sync::atomic::AtomicUsize::new(0);
     let key = move || {
         let value = if times.fetch_add(1, Ordering::Relaxed) == 0 { "pass-one" } else { "pass-two" };
-        Offer { passphrase: Passphrase::new(value) }
+        Offer { passphrase: Passphrase::new(value), ..Offer::default() }
     };
     let reader = Reader::spawn(address, Box::new(key), || true, || {}, None);
     let seen = server.join().unwrap();
@@ -740,7 +960,7 @@ fn the_new_fields_of_5_0_come_out_of_the_message() {
     assert_eq!(state.read_key("netz_empfang", now), Some(Reading::Whole(480_000)));
     assert!((number(&state, "server_fps", now) - 28.0).abs() < 0.001);
     assert_eq!(state.read_key("server_ruckler", now), Some(Reading::Whole(2)));
-    assert_eq!(text("shard"), "eu_sample_1");
+    assert_eq!(text("shard"), "ptu_use1b_13459838_010");
     // The old values stay what they were beside the new ones.
     assert_eq!(state.read_key("fortbewegung", now), Some(Reading::Choice("tm_c_sitzend")));
     assert_eq!(state.read_key("konto", now), Some(Reading::Whole(sample::BALANCE)));
@@ -752,9 +972,24 @@ fn the_new_fields_of_5_0_come_out_of_the_message() {
 fn the_new_fields_are_missing_and_not_zero_where_the_game_sends_none() {
     let now = Instant::now();
     let new = [
-        "arbeitsmodus", "ort", "hoheitsgebiet", "schutzzone", "straftat", "spielername", "quantum_status",
-        "quantum_aufladen", "quantum_ankunft", "quantum_strecke", "auftrag", "auftrag_fortschritt", "auftrag_restzeit",
-        "spielzustand", "menue_offen", "fps", "vram", "ping",
+        "arbeitsmodus",
+        "ort",
+        "hoheitsgebiet",
+        "schutzzone",
+        "straftat",
+        "spielername",
+        "quantum_status",
+        "quantum_aufladen",
+        "quantum_ankunft",
+        "quantum_strecke",
+        "auftrag",
+        "auftrag_fortschritt",
+        "auftrag_restzeit",
+        "spielzustand",
+        "menue_offen",
+        "fps",
+        "vram",
+        "ping",
     ];
     for messages in [sample::flying_live(), sample::on_foot()] {
         let state = state_of(&messages, now);
@@ -795,4 +1030,134 @@ fn times_distances_and_rates_of_5_0_are_written_for_people() {
     assert_eq!(shown("fps"), "61 FPS");
     assert_eq!(shown("vram"), "7.800 MB");
     assert_eq!(shown("netz_empfang"), "480 kbit/s");
+}
+
+/// An actor frame as the game sends it: the revision of the tracked contract, with details only when they changed.
+fn contract_frame(revision: i64, title: Option<&str>) -> Vec<u8> {
+    let mut contract = Writer::new().int(1, revision);
+    if let Some(title) = title {
+        contract = contract.message(2, Writer::new().text(2, title).text(3, "Covalex"));
+    }
+    Writer::new().message(6, Writer::new().message(2, Writer::new().message(7, contract))).finish()
+}
+
+fn title_of(state: &State, now: Instant) -> Option<Reading> {
+    state.read_key("auftrag", now)
+}
+
+#[test]
+fn the_tracked_contract_stays_while_the_game_sends_only_its_revision() {
+    let now = Instant::now();
+    let mut state = State::default();
+    assert!(state.take(&contract_frame(1, Some("Cargo run")), now));
+    assert!(state.take(&contract_frame(1, None), now));
+    assert_eq!(title_of(&state, now), Some(Reading::Text("Cargo run".into())));
+    assert_eq!(state.read_key("auftrag_geber", now), Some(Reading::Text("Covalex".into())));
+    // New details replace the old ones.
+    assert!(state.take(&contract_frame(2, Some("Bounty")), now));
+    assert!(state.take(&contract_frame(2, None), now));
+    assert_eq!(title_of(&state, now), Some(Reading::Text("Bounty".into())));
+    // Another revision without details: the game dropped or changed it, the old text must not stay.
+    assert!(state.take(&contract_frame(3, None), now));
+    assert_eq!(title_of(&state, now), None);
+    // Details again, then no contract at all.
+    assert!(state.take(&contract_frame(4, Some("Haul")), now));
+    let no_contract = Writer::new().message(6, Writer::new().message(2, Writer::new().int(1, 0))).finish();
+    assert!(state.take(&no_contract, now));
+    assert_eq!(title_of(&state, now), None);
+    // The memory follows the freshness of the group: a stale frame shows no contract.
+    assert!(state.take(&contract_frame(5, Some("Haul")), now));
+    assert_eq!(title_of(&state, now + FRESH + Duration::from_millis(1)), None);
+}
+
+#[test]
+fn the_shard_is_the_name_where_the_game_sends_one_else_the_id() {
+    let now = Instant::now();
+    let frame = |debug: Writer| Writer::new().message(9, Writer::new().message(5, debug)).finish();
+    let mut state = State::default();
+    state.take(&frame(Writer::new().text(10, "ptu_use1b_13459838_010")), now);
+    assert_eq!(state.read_key("shard", now), Some(Reading::Text("ptu_use1b_13459838_010".into())));
+    state.take(&frame(Writer::new().text(10, "ptu_use1b_13459838_010").text(11, "Name")), now);
+    assert_eq!(state.read_key("shard", now), Some(Reading::Text("Name".into())));
+    assert!(state.has_debug(now));
+    assert!(!State::default().has_debug(now));
+}
+
+/// The universe time comes from field 9.5.9 (milliseconds since 1970) and stands as date and time of the game, the
+/// same in both languages; it is a value to pick, in no preset.
+#[test]
+fn the_universe_time_is_the_date_and_time_of_the_game() {
+    let now = Instant::now();
+    let frame = |millis: i64| Writer::new().message(9, Writer::new().message(5, Writer::new().int(9, millis))).finish();
+    let mut state = State::default();
+    state.take(&frame(32_244_566_100_000), now);
+    assert_eq!(state.read_key("universumszeit", now), Some(Reading::Whole(32_244_566_100_000)));
+    let entry = catalog::entry("universumszeit").unwrap();
+    let shown = |millis: i64| shown_in(Lang::En, entry, &Reading::Whole(millis));
+    for lang in [Lang::De, Lang::En] {
+        assert_eq!(shown_in(lang, entry, &Reading::Whole(32_244_566_100_000)), "2991-10-15 23:55");
+    }
+    assert_eq!(shown(0), "1970-01-01 00:00");
+    assert_eq!(shown(951_825_600_000), "2000-02-29 12:00", "a leap day");
+    assert_eq!(shown(-60_000), "1969-12-31 23:59", "a moment before 1970");
+    assert_eq!(catalog::icon_of(entry, None), "calendar-clock");
+    assert_eq!(catalog::short_in(Lang::De, entry, &catalog::usual(entry)), "2991-10-15 23:55");
+    for preset in Board::default().presets {
+        assert!(preset.tiles.iter().all(|tile| tile.entry().is_none_or(|e| e.key != "universumszeit")), "{preset:?}");
+    }
+}
+
+/// The shard stands as the first line of the overlay writes it, on every tile and key; the reading itself keeps the
+/// whole name, which the hint shows.
+#[test]
+fn the_shard_is_shown_short_and_kept_whole() {
+    let entry = catalog::entry("shard").unwrap();
+    let whole = Reading::Text("ptu_use1b_13459838_010".into());
+    for lang in [Lang::De, Lang::En] {
+        assert_eq!(shown_in(lang, entry, &whole), "PTU use1b · 010");
+        assert_eq!(catalog::short_in(lang, entry, &whole), "PTU use1b · 010");
+    }
+    assert_eq!(shown_in(Lang::De, entry, &Reading::Text("pub_euw1b_12881860_420".into())), "euw1b · 420");
+    assert_eq!(catalog::whole_text(entry, &whole).as_deref(), Some("ptu_use1b_13459838_010"));
+    // A name of the game without parts stays as it is and needs no hint.
+    let name = Reading::Text("Name".into());
+    assert_eq!(shown_in(Lang::De, entry, &name), "Name");
+    assert_eq!(catalog::whole_text(entry, &name), None);
+    // Another value of text is not cut.
+    let place = catalog::entry("ort").unwrap();
+    let text = Reading::Text("pub_euw1b_1_2".into());
+    assert_eq!(shown_in(Lang::De, place, &text), "pub_euw1b_1_2");
+    assert_eq!(catalog::whole_text(place, &text), None);
+}
+
+#[test]
+fn the_port_is_a_number_the_game_accepts() {
+    for (value, wanted) in [("2942", Some(2942)), (" 4000 ", Some(4000)), ("1024", Some(1024)), ("65535", Some(65535))]
+    {
+        assert_eq!(port_in(Some(value)), wanted, "{value}");
+    }
+    for value in ["1023", "0", "65536", "-1", "abc", ""] {
+        assert_eq!(port_in(Some(value)), None, "{value}");
+    }
+    assert_eq!(port_in(None), None);
+}
+
+#[test]
+fn the_reader_connects_to_the_port_of_the_offer_and_waits_at_least_a_second_between_tries() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // The address of the reader is another port; the offer moves it, on this computer only.
+    let key = move || Offer { port: Some(port), ..Offer::default() };
+    let reader = Reader::spawn(ADDRESS, Box::new(key), || true, || {}, None);
+    let until = Instant::now() + Duration::from_secs(2);
+    let mut came = false;
+    while Instant::now() < until && !came {
+        came = listener.accept().is_ok();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(reader);
+    assert!(came, "the offer's port was used");
+    // The game locks out a wrong passphrase for one second.
+    assert!(RETRY >= Duration::from_secs(1));
 }

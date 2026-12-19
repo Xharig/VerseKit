@@ -123,7 +123,10 @@ fn the_paint_slot_of_every_ship_offers_only_the_paints_of_that_ship() {
     }
     println!("without a rule (no list): {} ships, e.g. {:?}", none.len(), &none[..none.len().min(8)]);
     // Two ships of each way, and the Gladius and the F8C without either: no list.
-    assert!(by_port.len() >= 2 && by_port.iter().any(|(_, count, _)| *count > 1), "the ports of the Records give paints");
+    assert!(
+        by_port.len() >= 2 && by_port.iter().any(|(_, count, _)| *count > 1),
+        "the ports of the Records give paints"
+    );
     assert!(by_stock.len() >= 2, "the factory paints give paints");
     assert!(none.iter().any(|c| c == "AEGS_Gladius") && none.iter().any(|c| c == "ANVL_Lightning_F8C"));
     if own_dir {

@@ -262,7 +262,8 @@ fn pick(names: &[String], at: usize) -> Option<String> {
 /// The made-up contracts of the preview.
 fn sample_finder() -> Finder {
     let rank = |name: &str, reputation: i64| Some(Rank { name: name.into(), reputation });
-    let gain = |who: &str, low: i64, high: i64| Gain { who: who.into(), kind: "Standing".into(), low, high, unknown: false };
+    let gain =
+        |who: &str, low: i64, high: i64| Gain { who: who.into(), kind: "Standing".into(), low, high, unknown: false };
     let contracts = vec![
         Contract {
             key: "sample_escort_title".into(),
@@ -466,9 +467,8 @@ fn columns_line(ui: &mut Ui, least: &[f32], mut add: impl FnMut(&mut Ui, usize))
     // around it) wider than the page.
     for (at, width) in widths.iter().copied().enumerate() {
         let place = egui::Rect::from_min_size(egui::pos2(left, origin.y), egui::vec2(width, 10_000.0));
-        let mut cell = ui.new_child(
-            egui::UiBuilder::new().max_rect(place).layout(egui::Layout::top_down(egui::Align::Min)),
-        );
+        let mut cell =
+            ui.new_child(egui::UiBuilder::new().max_rect(place).layout(egui::Layout::top_down(egui::Align::Min)));
         cell.set_clip_rect(clip.intersect(place));
         add(&mut cell, at);
         height = height.max(cell.min_rect().height());
@@ -500,7 +500,13 @@ fn row(ui: &mut Ui, scheme: &Scheme, contract: &Contract, least: &[f32]) {
             0 => {
                 match &contract.title {
                     Some(title) => {
-                        crate::links::name_link_text(cell, &[crate::links::Kind::Contract], title, RichText::new(title).strong(), None);
+                        crate::links::name_link_text(
+                            cell,
+                            &[crate::links::Kind::Contract],
+                            title,
+                            RichText::new(title).strong(),
+                            None,
+                        );
                     }
                     None => {
                         // An identifier, not words: it may break anywhere.

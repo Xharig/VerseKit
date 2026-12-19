@@ -563,7 +563,8 @@ mod tests {
         std::fs::write(&first, LOG).unwrap();
         std::fs::write(&second, "<RequestLocationInventory> Player[Xy] requested inventory for Location[Stanton1_Lorville]\n<RequestOrCreatePersonalInventoryData> Player[Xy] create/queried inventory request[Success] inventoryID[1:Location:900]\n").unwrap();
         let files: Vec<String> = [&first, &second].iter().map(|p| p.to_string_lossy().into_owned()).collect();
-        let host = Host::new(Flavor::native(), &[(crate::envvars::ENV_HOME, home.to_str().unwrap())], root.to_str().unwrap());
+        let host =
+            Host::new(Flavor::native(), &[(crate::envvars::ENV_HOME, home.to_str().unwrap())], root.to_str().unwrap());
         let paths = Paths::new(host);
         // The Python version marked these logs as read by its own, narrower rule: that does not count.
         let marked = files

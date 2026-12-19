@@ -53,6 +53,28 @@ fn texts(blueprint: &Blueprint) -> Vec<(&'static str, &Text)> {
     all
 }
 
+/// How many blueprints show no contract way: with a pool left (a special source) and without (no source known).
+#[test]
+#[ignore = "reads the installed game"]
+fn blueprints_without_a_released_source() {
+    let game = open();
+    let catalog = game.blueprints(&game.localization(Language::English).unwrap()).unwrap();
+    let bare: Vec<_> = catalog
+        .blueprints
+        .iter()
+        .filter(|b| !b.default && !b.sources.iter().any(|s| s.kind == SourceKind::Contract))
+        .collect();
+    let with_pool = bare.iter().filter(|b| !b.pools.is_empty()).count();
+    println!(
+        "without contract source: {} | special source (pool kept): {with_pool} | no source known: {}",
+        bare.len(),
+        bare.len() - with_pool
+    );
+    for b in bare.iter().filter(|b| !b.pools.is_empty()) {
+        println!("  pool kept: {} -> {:?}", b.name.shown(), b.pools);
+    }
+}
+
 #[test]
 #[ignore = "reads the installed game"]
 fn installed_archive_counts() {

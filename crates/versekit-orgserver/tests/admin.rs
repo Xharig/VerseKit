@@ -57,7 +57,13 @@ fn location(answer: &Response) -> &str {
 fn urlencode(pairs: &[(&str, &str)]) -> String {
     let enc = |s: &str| {
         s.bytes()
-            .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
             .collect::<String>()
     };
     pairs.iter().map(|(n, v)| format!("{}={}", enc(n), enc(v))).collect::<Vec<_>>().join("&")
@@ -73,7 +79,9 @@ fn hidden(page: &str, name: &str) -> String {
 /// Nothing from another server: no script, no stylesheet, font or picture from elsewhere.
 fn loads_nothing_from_elsewhere(page: &str) -> bool {
     let own = page.replacen("<link rel=\"stylesheet\" href=\"/assets/look.css?v=", "", 1);
-    !["<script", "src=\"http", "src='http", "url(http", "url(//", "@import", "<link ", "<style", " style="].iter().any(|p| own.contains(p))
+    !["<script", "src=\"http", "src='http", "url(http", "url(//", "@import", "<link ", "<style", " style="]
+        .iter()
+        .any(|p| own.contains(p))
 }
 
 /// A browser with its cookies, its language and the clock of the server.
@@ -143,7 +151,8 @@ struct Member {
 
 fn member(server: &Server, id: &str, scopes: &str, now: u64) -> Member {
     let body = urlencode(&[("scope", scopes)]);
-    let code = server.handle_at(&Request::new("POST", "/versekit/v1/device/code", &[], body.as_bytes()), now).json_body();
+    let code =
+        server.handle_at(&Request::new("POST", "/versekit/v1/device/code", &[], body.as_bytes()), now).json_body();
     assert!(server.approve(code["user_code"].as_str().unwrap(), id, None));
     let form = urlencode(&[
         ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
@@ -190,16 +199,17 @@ fn without_a_password_the_administration_is_off_and_says_so() {
         let answer = browser.get(path);
         assert_eq!(answer.status, 404, "{path}");
         let page = text(&answer);
-        assert!(page.contains("Die Verwaltung ist aus.") && page.contains("VERSEKIT_ORG_ADMIN_PASSWORD"), "{path}: {page}");
+        assert!(
+            page.contains("Die Verwaltung ist aus.") && page.contains("VERSEKIT_ORG_ADMIN_PASSWORD"),
+            "{path}: {page}"
+        );
     }
     let answer = browser.post("/admin/login", &[("csrf", "x"), ("password", PASSWORD)]);
     assert_eq!(answer.status, 404);
     assert!(browser.session().is_none(), "no session without a password");
 
     assert!(config().with_admin_password("zu-kurz").unwrap_err().contains("shorter"));
-    let set = config()
-        .with_env(|name| (name == "VERSEKIT_ORG_ADMIN_PASSWORD").then(|| PASSWORD.to_string()))
-        .unwrap();
+    let set = config().with_env(|name| (name == "VERSEKIT_ORG_ADMIN_PASSWORD").then(|| PASSWORD.to_string())).unwrap();
     assert!(!format!("{set:?}").contains(PASSWORD), "the debug output holds the password");
     let on = Server::new(set);
     assert_eq!(Browser::new(&on).get("/admin").status, 303, "the environment turns the administration on");
@@ -243,9 +253,8 @@ fn without_the_password_nobody_gets_in() {
     browser.cookies.push(("vk_admin".into(), old));
     assert_eq!(browser.get("/admin").status, 303, "the session ends with the log-out");
 
-    let plain = Server::new(
-        Config::new("http://127.0.0.1:8110", "Testorga", "TST").with_admin_password(PASSWORD).unwrap(),
-    );
+    let plain =
+        Server::new(Config::new("http://127.0.0.1:8110", "Testorga", "TST").with_admin_password(PASSWORD).unwrap());
     let answer = Browser::new(&plain).log_in(PASSWORD);
     let cookie = headers(&answer, "Set-Cookie").into_iter().find(|c| c.starts_with("vk_admin=")).unwrap();
     assert!(!cookie.contains("Secure"), "no Secure on plain http of the own computer");
@@ -295,7 +304,8 @@ fn a_form_without_the_right_csrf_token_or_from_elsewhere_is_refused() {
     };
     let before = count(&browser.cookies);
 
-    let wrong = browser.post("/admin/orders/new", &[&[("csrf", "0123456789abcdef0123456789abcdef")][..], &order[..]].concat());
+    let wrong =
+        browser.post("/admin/orders/new", &[&[("csrf", "0123456789abcdef0123456789abcdef")][..], &order[..]].concat());
     assert_eq!(wrong.status, 403);
     assert!(text(&wrong).contains("Das Formular ist abgelaufen"));
     assert_eq!(browser.post("/admin/orders/new", &order).status, 403, "no token at all");
@@ -351,8 +361,15 @@ fn an_expired_login_form_gives_a_fresh_one_and_password_managers_find_their_fiel
     assert!(browser.session().is_none(), "the expired form lets nobody in, even with the right password");
     let new = hidden(&fresh, "csrf");
     assert_ne!(new, old, "the fresh form carries a new token");
-    assert!(browser.cookies.iter().any(|(n, v)| n == "vk_admin_login" && *v == new), "and ties it to this browser again");
-    assert_eq!(browser.post("/admin/login", &[("csrf", new.as_str()), ("password", PASSWORD)]).status, 303, "the fresh form logs in");
+    assert!(
+        browser.cookies.iter().any(|(n, v)| n == "vk_admin_login" && *v == new),
+        "and ties it to this browser again"
+    );
+    assert_eq!(
+        browser.post("/admin/login", &[("csrf", new.as_str()), ("password", PASSWORD)]).status,
+        303,
+        "the fresh form logs in"
+    );
     assert!(browser.session().is_some());
 
     let mut other = Browser::new(&server);
@@ -373,11 +390,19 @@ fn a_browser_that_holds_the_form_cookie_back_logs_in_from_the_own_page_only() {
     };
     let mut fetch = Browser::new(&server);
     let body = form(&mut fetch);
-    assert_eq!(fetch.send("POST", "/admin/login", &body, &[("Sec-Fetch-Site", "same-origin")]).status, 303, "Sec-Fetch-Site vouches");
+    assert_eq!(
+        fetch.send("POST", "/admin/login", &body, &[("Sec-Fetch-Site", "same-origin")]).status,
+        303,
+        "Sec-Fetch-Site vouches"
+    );
     assert!(fetch.session().is_some());
     let mut origin = Browser::new(&server);
     let body = form(&mut origin);
-    assert_eq!(origin.send("POST", "/admin/login", &body, &[("Origin", "https://orga.example.org")]).status, 303, "Origin vouches");
+    assert_eq!(
+        origin.send("POST", "/admin/login", &body, &[("Origin", "https://orga.example.org")]).status,
+        303,
+        "Origin vouches"
+    );
 
     let mut silent = Browser::new(&server);
     let body = form(&mut silent);
@@ -393,13 +418,21 @@ fn a_browser_that_holds_the_form_cookie_back_logs_in_from_the_own_page_only() {
     let body = urlencode(&[("csrf", token.as_str()), ("password", PASSWORD)]);
     assert_eq!(tied.send("POST", "/admin/login", &body, &[]).status, 303, "the cookie ties as before");
     let mut copy = Browser::new(&server);
-    assert_eq!(copy.send("POST", "/admin/login", &body, &[("Sec-Fetch-Site", "same-origin")]).status, 200, "a used token does not count again");
+    assert_eq!(
+        copy.send("POST", "/admin/login", &body, &[("Sec-Fetch-Site", "same-origin")]).status,
+        200,
+        "a used token does not count again"
+    );
     assert!(copy.session().is_none());
 
     let mut late = Browser::new(&server);
     let body = form(&mut late);
     late.now += 601;
-    assert_eq!(late.send("POST", "/admin/login", &body, &[("Sec-Fetch-Site", "same-origin")]).status, 200, "older than 10 minutes");
+    assert_eq!(
+        late.send("POST", "/admin/login", &body, &[("Sec-Fetch-Site", "same-origin")]).status,
+        200,
+        "older than 10 minutes"
+    );
     assert!(late.session().is_none());
 
     let mut foreign = Browser::new(&server);
@@ -419,7 +452,11 @@ fn a_browser_that_holds_the_form_cookie_back_logs_in_from_the_own_page_only() {
 
     let mut wrong = Browser::new(&server);
     let body = form(&mut wrong).replace(PASSWORD, "falsches-passwort-123");
-    assert_eq!(wrong.send("POST", "/admin/login", &body, &[("Sec-Fetch-Site", "same-origin")]).status, 401, "the password is checked as ever");
+    assert_eq!(
+        wrong.send("POST", "/admin/login", &body, &[("Sec-Fetch-Site", "same-origin")]).status,
+        401,
+        "the password is checked as ever"
+    );
 }
 
 /// A browser that sends `Origin: null` with a form (Chromium does so with `Referrer-Policy: no-referrer`).
@@ -484,18 +521,25 @@ fn the_forms_of_the_administration_with_origin_null_work_with_the_csrf_token() {
         "a wrong token and null"
     );
     let from_site = [("Origin", "null"), ("Sec-Fetch-Site", "cross-site")];
-    assert_eq!(browser.send("POST", "/admin/orders/new", &with(&csrf), &from_site).status, 403, "null from another site");
+    assert_eq!(
+        browser.send("POST", "/admin/orders/new", &with(&csrf), &from_site).status,
+        403,
+        "null from another site"
+    );
     let foreign = [("Origin", "https://boese.example")];
-    assert_eq!(browser.send("POST", "/admin/orders/new", &with(&csrf), &foreign).status, 403, "another origin stays refused");
+    assert_eq!(
+        browser.send("POST", "/admin/orders/new", &with(&csrf), &foreign).status,
+        403,
+        "another origin stays refused"
+    );
 }
 
 /// Firefox on an http address in the home network: no `Sec-Fetch-*` (only sent to https and localhost), no `Referer`,
 /// `Origin: null` after the policy `no-referrer`.
 #[test]
 fn firefox_on_an_http_address_of_the_home_network_logs_in() {
-    let server = Server::new(
-        Config::new("http://192.0.2.76:8110", "Nebelorga", "NBL").with_admin_password(PASSWORD).unwrap(),
-    );
+    let server =
+        Server::new(Config::new("http://192.0.2.76:8110", "Nebelorga", "NBL").with_admin_password(PASSWORD).unwrap());
     let firefox = |method: &str, target: &str, extra: &[(&str, &str)], body: &str| {
         let mut list = vec![
             ("Host", "192.0.2.76:8110"),
@@ -620,19 +664,39 @@ fn orders_are_created_edited_closed_and_show_their_deliveries() {
     assert_eq!(order["note"], "Bitte vor dem\nStaffelabend");
     assert_eq!(order["items"][0], json!({"item": "Laranite", "quantity": 2.5, "unit": "scu", "delivered": 0.0}));
 
-    let delivered = api(&server, &vega, "POST", &format!("/orders/{id}/deliveries"), r#"{"items":[{"item":"Kühlmodul Bracer","quantity":3}]}"#, T0 + 60);
+    let delivered = api(
+        &server,
+        &vega,
+        "POST",
+        &format!("/orders/{id}/deliveries"),
+        r#"{"items":[{"item":"Kühlmodul Bracer","quantity":3}]}"#,
+        T0 + 60,
+    );
     assert_eq!(delivered.status, 201);
     let page = text(&browser.get(&format!("/admin/orders/view?id={id}")));
     assert!(page.contains("3 / 4 Stk.") && page.contains("3 Kühlmodul Bracer") && page.contains("Vega"), "{page}");
-    assert!(page.contains("class=\"w75\"") && page.contains("38 %"), "3 of 4 is 75 %, the order (0 + 0,75) / 2: {page}");
+    assert!(
+        page.contains("class=\"w75\"") && page.contains("38 %"),
+        "3 of 4 is 75 %, the order (0 + 0,75) / 2: {page}"
+    );
     let list = text(&browser.get("/admin/orders"));
     assert!(list.contains("class=\"w40\""), "the list shows the bar of the whole order, to five percent: {list}");
     let all = text(&browser.get("/admin/deliveries"));
-    assert!(all.contains("3 Kühlmodul Bracer") && all.contains("Vega") && all.contains("2027-01-15 08:01 UTC"), "{all}");
+    assert!(
+        all.contains("3 Kühlmodul Bracer") && all.contains("Vega") && all.contains("2027-01-15 08:01 UTC"),
+        "{all}"
+    );
 
     let removed = browser.post(
         "/admin/orders/edit",
-        &[("csrf", csrf.as_str()), ("id", id.as_str()), ("title", "Werft"), ("item", "Laranite"), ("quantity", "2,5"), ("unit", "scu")],
+        &[
+            ("csrf", csrf.as_str()),
+            ("id", id.as_str()),
+            ("title", "Werft"),
+            ("item", "Laranite"),
+            ("quantity", "2,5"),
+            ("unit", "scu"),
+        ],
     );
     assert_eq!(removed.status, 422);
     assert!(text(&removed).contains("Kühlmodul Bracer hat schon Lieferungen"));
@@ -665,7 +729,14 @@ fn orders_are_created_edited_closed_and_show_their_deliveries() {
     assert!(text(&browser.get(location(&closed))).contains("Geschlossen. Mitglieder können nichts mehr dazu liefern."));
     let order = api_orders(&server, &vega, T0 + 180).into_iter().find(|o| o["id"] == id.as_str()).unwrap();
     assert_eq!(order["status"], "cancelled");
-    let late = api(&server, &vega, "POST", &format!("/orders/{id}/deliveries"), r#"{"items":[{"item":"Laranite","quantity":1}]}"#, T0 + 180);
+    let late = api(
+        &server,
+        &vega,
+        "POST",
+        &format!("/orders/{id}/deliveries"),
+        r#"{"items":[{"item":"Laranite","quantity":1}]}"#,
+        T0 + 180,
+    );
     assert_eq!(late.status, 201, "the first key still answers as the first time");
     let bearer = format!("Bearer {}", vega.access);
     let late = server.handle_at(
@@ -680,14 +751,24 @@ fn orders_are_created_edited_closed_and_show_their_deliveries() {
     assert_eq!(late.status, 409, "no delivery to a closed order");
     let edit_closed = browser.post(
         "/admin/orders/edit",
-        &[("csrf", csrf.as_str()), ("id", id.as_str()), ("item", "Laranite"), ("quantity", "1"), ("item", "Kühlmodul Bracer"), ("quantity", "3")],
+        &[
+            ("csrf", csrf.as_str()),
+            ("id", id.as_str()),
+            ("item", "Laranite"),
+            ("quantity", "1"),
+            ("item", "Kühlmodul Bracer"),
+            ("quantity", "3"),
+        ],
     );
     assert_eq!(edit_closed.status, 409);
     assert_eq!(browser.post("/admin/orders/reopen", &[("csrf", csrf.as_str()), ("id", id.as_str())]).status, 303);
     let order = api_orders(&server, &vega, T0 + 240).into_iter().find(|o| o["id"] == id.as_str()).unwrap();
     assert_eq!(order["status"], "open");
     let list = text(&browser.get("/admin/orders?q=werft"));
-    assert!(list.contains(">Werft</a>") && list.contains(">Erz für die Werft</a>") && list.contains("2 von 2"), "{list}");
+    assert!(
+        list.contains(">Werft</a>") && list.contains(">Erz für die Werft</a>") && list.contains("2 von 2"),
+        "{list}"
+    );
     let list = text(&browser.get("/admin/orders?q=laranite"));
     assert!(list.contains(">Werft</a>") && !list.contains("Erz für die Werft") && list.contains("1 von 2"), "{list}");
 }
@@ -708,7 +789,10 @@ fn wrong_input_is_refused_and_changes_nothing() {
         (&[("item", ""), ("quantity", "")], "mindestens eine Ware"),
         (&[("item", "Gold"), ("quantity", "1"), ("due", "2027-02-30")], "Die Frist muss ein Datum sein"),
         (&[("item", "Gold"), ("quantity", "1"), ("title", "a\u{1b}[31m")], "Titel enthält Steuerzeichen."),
-        (&[("item", "Gold"), ("quantity", "1"), ("note", long.as_str())], "Notiz ist zu lang (höchstens 1000 Zeichen)."),
+        (
+            &[("item", "Gold"), ("quantity", "1"), ("note", long.as_str())],
+            "Notiz ist zu lang (höchstens 1000 Zeichen).",
+        ),
     ];
     let before = server_orders(&server);
     for (fields, message) in cases {
@@ -725,13 +809,23 @@ fn wrong_input_is_refused_and_changes_nothing() {
     let csrf2 = browser.csrf();
     browser.post(
         "/admin/orders/new",
-        &[("csrf", csrf2.as_str()), ("title", "Geheimer Auftrag"), ("item", "Gold"), ("quantity", "1"), ("note", "Nur für die Leitung")],
+        &[
+            ("csrf", csrf2.as_str()),
+            ("title", "Geheimer Auftrag"),
+            ("item", "Gold"),
+            ("quantity", "1"),
+            ("note", "Nur für die Leitung"),
+        ],
     );
     let after = text(&server.handle_at(&Request::new("GET", "/", &[("Accept-Language", "de")], b""), T0));
     for secret in ["Geheimer Auftrag", "Nur für die Leitung", "/admin", PASSWORD, browser.session().unwrap()] {
         assert!(!after.contains(secret), "the status page shows {secret:?}");
     }
-    assert_eq!(status.replace(char::is_numeric, ""), after.replace(char::is_numeric, ""), "the status page is unchanged");
+    assert_eq!(
+        status.replace(char::is_numeric, ""),
+        after.replace(char::is_numeric, ""),
+        "the status page is unchanged"
+    );
 }
 
 /// The orders as the API gives them to a member who may read them.
@@ -757,7 +851,9 @@ fn members_show_their_rights_and_last_contact_and_can_be_disconnected() {
     assert!(vega_part.contains("2027-01-15 08:02 UTC"), "the last contact: {vega_part}");
     assert!(vega_part.contains("aria-label=\"Verbindung von Vega trennen\""));
     let nova_part = &page[nova_at..];
-    assert!(nova_part.contains("Nicht verbunden") && nova_part.contains("noch nie") && !nova_part.contains("trennen\""));
+    assert!(
+        nova_part.contains("Nicht verbunden") && nova_part.contains("noch nie") && !nova_part.contains("trennen\"")
+    );
     assert!(!page.contains(VEGA_KEY) && !page.contains(&vega.access) && !page.contains(&vega.refresh));
 
     let found = text(&browser.get("/admin/members?q=NOVA"));
@@ -769,11 +865,15 @@ fn members_show_their_rights_and_last_contact_and_can_be_disconnected() {
     assert!(text(&browser.get(location(&gone))).contains("Verbindung von Vega getrennt."));
     assert_eq!(api(&server, &vega, "GET", "/me", "", T0 + 360).status, 401, "the access token is void");
     let form = urlencode(&[("grant_type", "refresh_token"), ("refresh_token", vega.refresh.as_str())]);
-    let renewed = server.handle_at(&Request::new("POST", "/versekit/v1/token", &[], form.as_bytes()), T0 + 360).json_body();
+    let renewed =
+        server.handle_at(&Request::new("POST", "/versekit/v1/token", &[], form.as_bytes()), T0 + 360).json_body();
     assert_eq!(renewed["error"], "invalid_grant", "the refresh token is void");
     let page = text(&browser.get("/admin/members"));
     assert!(page[page.find(">Vega<").unwrap()..].contains("Nicht verbunden"));
-    assert_eq!(browser.post("/admin/members/disconnect", &[("csrf", csrf.as_str()), ("member", "niemand")]).status, 404);
+    assert_eq!(
+        browser.post("/admin/members/disconnect", &[("csrf", csrf.as_str()), ("member", "niemand")]).status,
+        404
+    );
 }
 
 #[test]
@@ -783,10 +883,22 @@ fn stock_blueprints_and_deliveries_are_listed_and_searched() {
     let nova = member(&server, "nova", "stock:write blueprints:write", T0);
     let put = |who: &Member, path: &str, body: &str| {
         let bearer = format!("Bearer {}", who.access);
-        let answer = server.handle_at(&Request::new("PUT", &format!("/versekit/v1{path}"), &[("Authorization", bearer.as_str())], body.as_bytes()), T0);
+        let answer = server.handle_at(
+            &Request::new(
+                "PUT",
+                &format!("/versekit/v1{path}"),
+                &[("Authorization", bearer.as_str())],
+                body.as_bytes(),
+            ),
+            T0,
+        );
         assert_eq!(answer.status, 200, "{}", String::from_utf8_lossy(&answer.body));
     };
-    put(&vega, "/stock/mine", r#"{"items":[{"item":"Quantanium","quantity":12.5,"unit":"scu","quality":870,"location":"Area18"}]}"#);
+    put(
+        &vega,
+        "/stock/mine",
+        r#"{"items":[{"item":"Quantanium","quantity":12.5,"unit":"scu","quality":870,"location":"Area18"}]}"#,
+    );
     put(&nova, "/stock/mine", r#"{"items":[{"item":"Laranite","quantity":3,"unit":"scu","location":"Lorville"}]}"#);
     put(&vega, "/blueprints/mine", r#"{"blueprints":["Arrowhead Sniper Rifle","Karna Rifle"]}"#);
     put(&nova, "/blueprints/mine", r#"{"blueprints":["Karna Rifle"]}"#);
@@ -794,7 +906,12 @@ fn stock_blueprints_and_deliveries_are_listed_and_searched() {
     let mut browser = Browser::new(&server);
     browser.log_in(PASSWORD);
     let stock = text(&browser.get("/admin/stock"));
-    assert!(stock.contains("Quantanium") && stock.contains("12,5 SCU") && stock.contains("Qualität 870") && stock.contains("Vega"));
+    assert!(
+        stock.contains("Quantanium")
+            && stock.contains("12,5 SCU")
+            && stock.contains("Qualität 870")
+            && stock.contains("Vega")
+    );
     assert!(stock.contains("Laranite") && stock.contains("Nova") && stock.contains("2 von 2"));
     let found = text(&browser.get("/admin/stock?q=area18"));
     assert!(found.contains("Quantanium") && !found.contains("Laranite") && found.contains("1 von 2"), "{found}");
@@ -804,7 +921,10 @@ fn stock_blueprints_and_deliveries_are_listed_and_searched() {
     browser.language = "de";
 
     let blueprints = text(&browser.get("/admin/blueprints"));
-    assert!(blueprints.contains("Karna Rifle") && blueprints.contains("Vega, Nova") || blueprints.contains("Nova, Vega"), "{blueprints}");
+    assert!(
+        blueprints.contains("Karna Rifle") && blueprints.contains("Vega, Nova") || blueprints.contains("Nova, Vega"),
+        "{blueprints}"
+    );
     let found = text(&browser.get("/admin/blueprints?q=nova"));
     assert!(found.contains("Karna Rifle") && !found.contains("Arrowhead"), "{found}");
 

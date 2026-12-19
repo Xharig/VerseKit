@@ -42,10 +42,14 @@ fn draw(state: &mut RockBox, ships: &[HangarShip], width: f32, scanner_on: bool)
     let (mut shown, mut over) = (Vec::new(), 0.0);
     for _ in 0..3 {
         let mut output = ctx.run_ui(
-            egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 3000.0))), ..Default::default() },
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 3000.0))),
+                ..Default::default()
+            },
             |ui| {
-                let page =
-                    crate::layout::page(ui, scheme, "stein-test", |ui| show_box(ui, scheme, state, ships, scanner_on, 0.0));
+                let page = crate::layout::page(ui, scheme, "stein-test", |ui| {
+                    show_box(ui, scheme, state, ships, scanner_on, 0.0)
+                });
                 over = page.overflow;
             },
         );
@@ -144,7 +148,8 @@ fn the_fitting_comes_from_the_hangar_ship_and_the_trial_answers_with_it() {
 fn the_trial_names_the_lasers_that_fire_and_a_laser_switched_off_is_left_out() {
     let _language = crate::language_lock();
     set_thread_language(LanguageChoice::De);
-    let mut state = RockBox { gear: gear(), choice: Choice { ship: mole().key, ..Choice::default() }, ..RockBox::default() };
+    let mut state =
+        RockBox { gear: gear(), choice: Choice { ship: mole().key, ..Choice::default() }, ..RockBox::default() };
     state.follow_ships(&[mole()]);
     state.mass = "9000".into();
     state.resistance = "20".into();
@@ -153,7 +158,8 @@ fn the_trial_names_the_lasers_that_fire_and_a_laser_switched_off_is_left_out() {
     assert!(both.contains(&all), "{both}");
     state.choice.set_fires(1, false);
     let alone = state.trial().unwrap();
-    let short = |reference: &str| versekit_core::mining_gear::short_head_name(&state.gear.head(reference).unwrap().name);
+    let short =
+        |reference: &str| versekit_core::mining_gear::short_head_name(&state.gear.head(reference).unwrap().name);
     assert!(alone.contains(&short("helix2")), "{alone}");
     assert!(!alone.contains(&short("hofstede")), "{alone}");
     let (shown, over) = draw(&mut state, &[mole()], 420.0, true);
@@ -167,7 +173,8 @@ fn the_ship_the_player_sits_in_becomes_the_ship_of_the_answer_once_per_sitting()
     set_thread_language(LanguageChoice::De);
     let ships = [prospector(), mole()];
     let seat = |class: &str, seen: i64| Some(telemetry_book::Current { class: class.into(), seen });
-    let mut state = RockBox { gear: gear(), choice: Choice { ship: prospector().key, ..Choice::default() }, ..RockBox::default() };
+    let mut state =
+        RockBox { gear: gear(), choice: Choice { ship: prospector().key, ..Choice::default() }, ..RockBox::default() };
     // Nobody sits anywhere: nothing changes.
     assert!(!state.follow_seat(&ships, 1000));
     state.seated = seat("ARGO_MOLE", 990);

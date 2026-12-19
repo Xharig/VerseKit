@@ -501,8 +501,11 @@ mod tests {
         let ctx = context();
         let mut state = ThanksState::new("5.0.0").with_opener(record);
         let with_text: Vec<&Credit> = BUNDLED.iter().filter(|c| c.licence_text.is_some()).collect();
-        assert_eq!(with_text.len(), 5, "Lucide, flag-icons, DPoP, Fleetmanifest, Handle Query");
-        let first_line = |credit: &Credit| credit.licence_text.and_then(|t| t.lines().nth(2)).unwrap_or_default();
+        assert_eq!(with_text.len(), 6, "Lucide, symbols of CIG, flag-icons, DPoP, Fleetmanifest, Handle Query");
+        // The copyright line: the third of an open licence, the first of the notice of CIG.
+        let first_line = |credit: &Credit| {
+            credit.licence_text.and_then(|t| t.lines().find(|l| l.starts_with("Copyright"))).unwrap_or_default()
+        };
         let head = |credit: &Credit| tf(LICENCE_TEXT_NAME, &[("0", Arg::from(credit.name))]);
         let find = |nodes: &[(Role, String, egui::Pos2)], name: &str| {
             nodes.iter().find(|(role, text, _)| *role == Role::Button && text == name).map(|(_, _, at)| *at)
@@ -518,7 +521,7 @@ mod tests {
             let nodes = frame(&ctx, &mut state, Vec::new());
             assert_eq!(state.unfolded_licences(), vec![credit.name], "only this one unfolds");
             assert!(
-                nodes.iter().any(|(_, text, _)| text.contains(copyright) && text.contains("permission notice")),
+                nodes.iter().any(|(_, text, _)| text.contains(copyright) && text.contains("notice")),
                 "{}: its own text is shown",
                 credit.name
             );

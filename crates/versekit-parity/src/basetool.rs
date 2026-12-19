@@ -402,7 +402,10 @@ fn mode(path: &str) -> Value {
 }
 
 fn file_secrets(folder: &str) -> Arc<SystemSecrets> {
-    Arc::new(SystemSecrets::from_host(&host(&[(versekit_core::envvars::ENV_SECRETS, folder), (versekit_core::envvars::ENV_SECRETS_FILE, "1")])))
+    Arc::new(SystemSecrets::from_host(&host(&[
+        (versekit_core::envvars::ENV_SECRETS, folder),
+        (versekit_core::envvars::ENV_SECRETS_FILE, "1"),
+    ])))
 }
 
 /// Deletes the key of the Python side when it goes out of scope, also when
@@ -548,7 +551,8 @@ fn part_c(input: &Value) -> Result<Value, String> {
     // end, also when the run breaks off.
     #[cfg(windows)]
     let _gone = Foreign(key_name.clone());
-    let vault: Arc<dyn KeyVault> = key::system_keys(store.clone(), &host(&[(versekit_core::envvars::ENV_BASETOOL_KEYNAME, &key_name)]));
+    let vault: Arc<dyn KeyVault> =
+        key::system_keys(store.clone(), &host(&[(versekit_core::envvars::ENV_BASETOOL_KEYNAME, &key_name)]));
     let transport = HttpTransport::new("", &net).map_err(|e| e.to_string())?;
     let conn = Arc::new(Connection::new(
         Config::from_host(&net),

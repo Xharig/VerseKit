@@ -36,7 +36,12 @@ fn main() {
     let journal = timed("stock_journal::load", || stock_journal::load(&paths));
     let sessions = timed("stock_journal::sessions", || stock_journal::sessions(&journal));
     let missions = timed("mission_log::load", || mission_log::load(&paths));
-    println!("sessions {}, missions {}, ini files {}", sessions.len(), missions.len(), mission_log::ini_files(&paths).len());
+    println!(
+        "sessions {}, missions {}, ini files {}",
+        sessions.len(),
+        missions.len(),
+        mission_log::ini_files(&paths).len()
+    );
     let rewards = timed("contract_rewards::load (first)", || contract_rewards::Rewards::load_kept(&paths));
     println!("rewards empty: {}", rewards.is_empty());
     timed("contract_rewards::load (kept)", || contract_rewards::Rewards::load_kept(&paths));

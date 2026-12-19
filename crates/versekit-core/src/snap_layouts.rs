@@ -203,9 +203,7 @@ mod imp {
         use windows_sys::Win32::Foundation::{HWND, POINT};
         use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, SendMessageW, WS_POPUP,
-        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, SendMessageW, WS_POPUP};
 
         use super::*;
 

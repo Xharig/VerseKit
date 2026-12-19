@@ -334,7 +334,13 @@ fn the_loaded_page_begins_the_sessions_of_the_account_history_at_the_start_of_th
     )];
     assert!(versekit_core::playtime::save(&paths, &mut played));
     let book = Book {
-        sessions: vec![Session { start: late, end, balance_start: Some(1_000), balance_end: Some(2_000), active: vec![(late, end)] }],
+        sessions: vec![Session {
+            start: late,
+            end,
+            balance_start: Some(1_000),
+            balance_end: Some(2_000),
+            active: vec![(late, end)],
+        }],
         changes: vec![Change { at: late + 60, from: 1_000, to: 2_000, session: late, gap: false }],
         ..Book::default()
     };
@@ -560,6 +566,13 @@ fn a_requested_purchase_of_goods_is_named_a_buy_request_and_a_sale_a_sell_reques
     let (shown, _) = draw(&mut state, 1000.0);
     let marked = |part: &str| shown.iter().filter(|t| t.contains(part)).count();
     assert_eq!((marked("nur als Kaufanfrage im Log"), marked("nur als Verkaufsanfrage im Log")), (1, 1), "{shown:?}");
+    // The purchase stands as "ca.": in the spending, the result, its source and its line of the statement.
+    assert!(after(&shown, "Ausgaben").starts_with("ca. "), "{shown:?}");
+    assert!(after(&shown, "Ergebnis").starts_with("ca. "), "{shown:?}");
+    assert!(has(&shown, "nur als Kaufanfrage zeigt"), "{shown:?}");
+    assert!(marked("ca. ") >= 4, "tiles, source and statement: {shown:?}");
+    // The sale from the ship is exact: income stays without "ca.".
+    assert!(!after(&shown, "Einnahmen").starts_with("ca. "), "{shown:?}");
     assert!(has(&shown, "gekauft (4 SCU)"), "{shown:?}");
 }
 
@@ -571,7 +584,8 @@ fn a_long_statement_shows_a_page_and_more_on_a_click() {
     data.account.entries.extend((0..40).map(|n| Entry { time: entry.time + n, ..entry.clone() }));
     let mut state = FinanceState::sample();
     state.data = Some(Arc::new(data));
-    let lines = |shown: &[String]| shown.iter().filter(|t| t.contains(" verkauft (") || t.contains("Verkauf im")).count();
+    let lines =
+        |shown: &[String]| shown.iter().filter(|t| t.contains(" verkauft (") || t.contains("Verkauf im")).count();
     let (before, _) = draw(&mut state, 1000.0);
     assert!(has(&before, "weitere zeigen"), "{before:?}");
     assert!(lines(&before) <= STATEMENT_PAGE, "{}", lines(&before));

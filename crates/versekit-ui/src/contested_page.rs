@@ -20,9 +20,9 @@
 //! comes from the page contestedzonetimers.com (fetched in the background, at most every six hours) or
 //! from a value typed by hand. The self timers run on the clock, so they go on while another page is open.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{Align, Layout, RichText, Sense, Ui, vec2};
 use versekit_core::contested::{self, GROUPS, Hangar, Kept, LAMPS, Lamp, Outcome, Phase, SelfTimer, TimerState};
@@ -927,8 +927,10 @@ fn start_card(ui: &mut Ui, scheme: &Scheme, state: &mut ContestedState) {
             }
             if state.hand_unsaved {
                 let said = ui.add(
-                    egui::Label::new(RichText::new(t("s_cz_hand_nicht_gespeichert")).small().color(color(scheme.red_text())))
-                        .wrap(),
+                    egui::Label::new(
+                        RichText::new(t("s_cz_hand_nicht_gespeichert")).small().color(color(scheme.red_text())),
+                    )
+                    .wrap(),
                 );
                 widgets::copy_menu(&said, &t("s_cz_hand_nicht_gespeichert"));
             }
@@ -1327,7 +1329,11 @@ mod tests {
         let smaller = decode_map(small.bytes, 500).expect("decodes");
         assert!(smaller.resolution()[0].max(smaller.resolution()[1]) <= 500, "{:?}", smaller.resolution());
         let proportion = |size: [usize; 2]| size[0] as f32 / size[1] as f32;
-        assert!((proportion(smaller.resolution()) - proportion(whole.resolution())).abs() < 0.01, "{:?}", smaller.resolution());
+        assert!(
+            (proportion(smaller.resolution()) - proportion(whole.resolution())).abs() < 0.01,
+            "{:?}",
+            smaller.resolution()
+        );
         assert!(decode_map(b"no picture", 4096).is_err(), "a file that is none is told, not a crash");
         // The big map of the page of the Contested Zones lies over what a card may hold in one texture.
         let (big, _) = image::ImageReader::with_format(std::io::Cursor::new(MAPS[0].bytes), image::ImageFormat::WebP)

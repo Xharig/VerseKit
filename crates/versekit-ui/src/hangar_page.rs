@@ -26,10 +26,10 @@
 //! an import, a ship by hand, a wish and entering the page ask
 //! [`crate::slot_sync`] for the missing ones.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, Role, Ui, WidgetInfo};
 use versekit_core::basetool::orgunits::label as unit_label;
@@ -303,7 +303,7 @@ impl Default for HangarState {
             link: None,
             unit_menu: None,
             loaners: LoanerPart::default(),
-            sync:crate::slot_sync::global().clone(),
+            sync: crate::slot_sync::global().clone(),
             last_frame: None,
             craft_jump: None,
             share_dialog: None,
@@ -365,6 +365,7 @@ impl HangarState {
     /// stored slots of the same folder.
     pub fn with_file(paths: &Paths) -> HangarState {
         let file = paths.app_file(hangar::FILE);
+        versekit_core::fleet_analysis::remote::use_stored_once(paths);
         let (uex, erkul) = ship_lists(paths);
         let all_names = uex.choice_names();
         let names = ShipNames::with_paths(paths);
@@ -1877,8 +1878,7 @@ impl HangarState {
         let (ship, maker) = (hangar::field_text(entry, "name"), hangar::field_text(entry, "hersteller"));
         let stock = self.stores.erkul.stock_ports(entry);
         let all = equipment::read_all(entry, &stock);
-        let code_of =
-            |e: &equipment::Equipment| share::encode(&share::share(ship, maker, e, &self.extra.ids));
+        let code_of = |e: &equipment::Equipment| share::encode(&share::share(ship, maker, e, &self.extra.ids));
         match action {
             Action::Share { key } => {
                 let fallback = equipment::Equipment { name: equipment::DEFAULT_NAME.into(), ..Default::default() };
@@ -1895,7 +1895,10 @@ impl HangarState {
             Action::SaveFile { key } => {
                 if self.share_dialog.is_none() {
                     let codes: Vec<String> = if all.0.is_empty() {
-                        vec![code_of(&equipment::Equipment { name: equipment::DEFAULT_NAME.into(), ..Default::default() })]
+                        vec![code_of(&equipment::Equipment {
+                            name: equipment::DEFAULT_NAME.into(),
+                            ..Default::default()
+                        })]
                     } else {
                         all.0.iter().map(code_of).collect()
                     };
@@ -1903,7 +1906,8 @@ impl HangarState {
                     let name = file_name(&tf("s_wk_datei_name", &[("schiff", Arg::from(ship))]));
                     let filters: file_dialog::Filters = &[("Text", &[share::FILE_ENDING])];
                     let pending = file_dialog::save_file(ui.ctx(), &title, filters, None, &name);
-                    self.share_dialog = Some(ShareDialog::Save { key: key.clone(), text: share::file_text(&codes), pending });
+                    self.share_dialog =
+                        Some(ShareDialog::Save { key: key.clone(), text: share::file_text(&codes), pending });
                 }
             }
             Action::OpenFile { key } => {
@@ -1956,7 +1960,9 @@ impl HangarState {
 fn same_type_loadouts(data: &Map, stores: &Stores, entry: &Map) -> Vec<(String, equipment::Equipment)> {
     let (ship, maker) = (hangar::field_text(entry, "name"), hangar::field_text(entry, "hersteller"));
     let mut found = Vec::new();
-    for (list, entries) in [(t("s_wk_aus_meine"), hangar::ships(data)), (t("s_hg_geplant_titel"), hangar::wishlist(data))] {
+    for (list, entries) in
+        [(t("s_wk_aus_meine"), hangar::ships(data)), (t("s_hg_geplant_titel"), hangar::wishlist(data))]
+    {
         for other in entries {
             if other == entry || !equipment_box::same_type(other, ship, maker, stores) {
                 continue;
@@ -1980,7 +1986,8 @@ fn same_type_loadouts(data: &Map, stores: &Stores, entry: &Map) -> Vec<(String, 
 
 /// A file name from a ship name: the characters a file system does not take become spaces.
 fn file_name(stem: &str) -> String {
-    let clean: String = stem.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { ' ' } else { c }).collect();
+    let clean: String =
+        stem.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { ' ' } else { c }).collect();
     format!("{}.{}", clean.trim(), versekit_core::equipment_share::FILE_ENDING)
 }
 
@@ -2188,7 +2195,8 @@ fn show_planned(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState, sources: 
 /// made from the active equipment, so that the change is made on what is stored and does not replace it.
 fn restore_plan(entry: &mut Map, stores: &Stores, extra: &Extra) {
     let exact = stores.erkul.slot_paths(entry);
-    if equipment::restore_loadout(entry, &|reference| equipment_box::part_name(stores, &extra.craft, reference), &exact) {
+    if equipment::restore_loadout(entry, &|reference| equipment_box::part_name(stores, &extra.craft, reference), &exact)
+    {
         respell_plan(entry, stores);
     }
 }
@@ -2259,7 +2267,9 @@ fn change_plan(
             applied
         }
     };
-    if changed && matches!(action, Action::Switch { .. } | Action::Delete { .. } | Action::Undo | Action::AddShared { .. }) {
+    if changed
+        && matches!(action, Action::Switch { .. } | Action::Delete { .. } | Action::Undo | Action::AddShared { .. })
+    {
         respell_plan(entry, stores);
     }
     // A change closes the way back to what was deleted before.
@@ -2356,7 +2366,8 @@ pub fn show_page_with(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState, sou
     widgets::scroll_area(ui, scheme, area, |ui| {
         ui.set_max_width(ui.available_width() - crate::layout::SAFETY);
         if state.tab == Tab::Fleet {
-            crate::fleet_analysis_view::show(ui, scheme, &mut state.fleet, &hangar::ships(&state.held.data));
+            let entries = hangar::ships(&state.held.data);
+            crate::fleet_analysis_view::show(ui, scheme, &mut state.fleet, &entries, &state.erkul);
             return;
         }
         way_cards(ui, scheme, &mut state.way);
@@ -2567,7 +2578,13 @@ fn names_foot(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState) {
 }
 
 /// One card per ship of `shown` (places among the ships of the hangar), and what a card asked applied.
-fn ship_cards(ui: &mut Ui, scheme: &Scheme, state: &mut HangarState, sources: Option<&dyn CartSources>, shown: &[usize]) {
+fn ship_cards(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &mut HangarState,
+    sources: Option<&dyn CartSources>,
+    shown: &[usize],
+) {
     let ships = hangar::ships(&state.held.data);
     let mut chosen: Option<(usize, RowAction)> = None;
     let mut names = std::mem::take(&mut state.names);
@@ -2900,11 +2917,9 @@ mod tests {
         let marks = ["s_hgl_hand_text", "s_hgl_direkt_text", "s_hgl_datei_text"];
         let open = |texts: &[(String, egui::Pos2)]| marks.map(|key| has(texts, key));
         assert_eq!(open(&texts), [true, false, false], "{texts:?}");
-        for (way, wanted) in [
-            (Way::Browser, [false, true, false]),
-            (Way::File, [false, false, true]),
-            (Way::Hand, [true, false, false]),
-        ] {
+        for (way, wanted) in
+            [(Way::Browser, [false, true, false]), (Way::File, [false, false, true]), (Way::Hand, [true, false, false])]
+        {
             let texts = click_on(&ctx, &mut state, &card_title(way));
             assert_eq!(open(&texts), wanted, "{way:?}: {texts:?}");
             // The open way stays open when its card is clicked again.
@@ -3039,7 +3054,11 @@ mod tests {
         crate::install(&ctx);
         let scheme = versekit_core::theme::current();
         let place = |texts: &[(String, egui::Pos2)], wanted: &str| {
-            texts.iter().find(|(text, _)| text == wanted).map(|(_, at)| *at).unwrap_or_else(|| panic!("{wanted}: {texts:?}"))
+            texts
+                .iter()
+                .find(|(text, _)| text == wanted)
+                .map(|(_, at)| *at)
+                .unwrap_or_else(|| panic!("{wanted}: {texts:?}"))
         };
         for way in Way::ALL {
             state.way = way;
@@ -3184,8 +3203,12 @@ mod tests {
         output.textures_delta.clear();
         let update = output.platform_output.accesskit_update.expect("accesskit is on");
         // egui gives a text label its words as the value of the node.
-        let said: Vec<String> =
-            update.nodes.iter().filter(|(_, n)| n.role() == Role::Label).filter_map(|(_, n)| n.value().map(str::to_owned)).collect();
+        let said: Vec<String> = update
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::Label)
+            .filter_map(|(_, n)| n.value().map(str::to_owned))
+            .collect();
         assert!(said.contains(&spoken), "{spoken} not among {said:?}");
         assert!(!said.contains(&tf("s_hg_stueck_anzahl", &[("n", Arg::from(2usize))])), "not the bare mark");
         let _ = std::fs::remove_dir_all(dir);
@@ -3225,7 +3248,8 @@ mod tests {
                 let hits = texts.iter().filter(|(text, _, _)| text.contains(&wanted)).count();
                 assert_eq!(hits, 1, "{choice:?} {width}: only the Cutlass Black has a last flight: {texts:?}");
                 for (text, rect, clip) in texts.iter().filter(|(text, _, _)| text.contains(&wanted)) {
-                    let inside = rect.min.x >= clip.min.x - 0.5 && rect.max.x <= clip.max.x + 0.5 && rect.max.x <= width;
+                    let inside =
+                        rect.min.x >= clip.min.x - 0.5 && rect.max.x <= clip.max.x + 0.5 && rect.max.x <= width;
                     assert!(inside, "{choice:?} {width}: {text:?} at {rect:?} outside {clip:?}");
                 }
             }
@@ -3242,7 +3266,8 @@ mod tests {
             let (mut state, dir) = page_on("stuecke-ganz", TWO_SKYLARKS);
             let ctx = egui::Context::default();
             crate::install(&ctx);
-            let line = |n: usize, text: String| tf("s_hg_stueck_zeile", &[("n", Arg::from(n)), ("text", Arg::from(text))]);
+            let line =
+                |n: usize, text: String| tf("s_hg_stueck_zeile", &[("n", Arg::from(n)), ("text", Arg::from(text))]);
             let carrier = tf("s_hg_beilage", &[("schiff", Arg::from("Constellation Mk V Centaurus"))]);
             let wanted = [
                 tf("s_hg_stueck_anzahl", &[("n", Arg::from(2usize))]),
@@ -3270,7 +3295,8 @@ mod tests {
                     }
                 }
                 for (text, rect, clip) in texts.iter().filter(|(text, _, _)| wanted.contains(text)) {
-                    let inside = rect.min.x >= clip.min.x - 0.5 && rect.max.x <= clip.max.x + 0.5 && rect.max.x <= width;
+                    let inside =
+                        rect.min.x >= clip.min.x - 0.5 && rect.max.x <= clip.max.x + 0.5 && rect.max.x <= width;
                     if !inside {
                         findings.push(format!("{choice:?} {width}: {text:?} at {rect:?} outside {clip:?}"));
                     }
@@ -4078,7 +4104,8 @@ mod tests {
         ctx.enable_accesskit();
         let mut state = HangarState::with_file(&paths);
         state.connect(Some(crate::stock_share::Link::from_wire(&wire)));
-        let named = |labels: &[(Role, String)]| labels.iter().any(|(r, l)| *r == Role::ComboBox && l == &t("s_ml_einheit"));
+        let named =
+            |labels: &[(Role, String)]| labels.iter().any(|(r, l)| *r == Role::ComboBox && l == &t("s_ml_einheit"));
         // The area is off.
         assert!(!named(&labels_of(&ctx, &mut state)));
         assert!(wire.sync.set_setting(SETTING_SHIPS, Value::Bool(true)));
@@ -4347,9 +4374,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Reading is on from the start, writing is not offered: the loaners are listed, but no button changes one.
+    /// Reading is on from the start and writing is offered (Basetool v1.30.0): the loaners are listed and a button
+    /// changes one, but nothing is written until the member clicks.
     #[test]
-    fn the_loaners_are_listed_from_the_start_and_no_button_changes_one() {
+    fn the_loaners_are_listed_from_the_start_and_a_button_changes_one_only_on_a_click() {
         use versekit_core::basetool::exchange_double::ExchangeDouble;
         use versekit_core::basetool::loaners::ROUTE_LOANER_CHANGES;
         let _language = crate::language_lock();
@@ -4375,10 +4403,11 @@ mod tests {
         labels_of(&ctx, &mut state);
         let all = labels_of(&ctx, &mut state);
         assert!(all.iter().any(|(_, l)| *l == t("s_hg_leih_filter_leih")), "the loaners are listed: {all:?}");
-        for key in ["s_hg_leih_ausblenden", "s_hg_leih_zeigen", "s_hg_leih_ort_aendern"] {
-            assert!(!all.iter().any(|(_, l)| *l == t(key)), "{key} is not offered");
+        for key in ["s_hg_leih_ausblenden", "s_hg_leih_ort_aendern"] {
+            assert!(all.iter().any(|(_, l)| *l == t(key)), "{key} is offered for a shown loaner: {all:?}");
         }
-        assert!(double.ops_sent(ROUTE_LOANER_CHANGES).is_empty(), "nothing is written");
+        assert!(!all.iter().any(|(_, l)| *l == t("s_hg_leih_zeigen")), "a shown loaner is not shown again");
+        assert!(double.ops_sent(ROUTE_LOANER_CHANGES).is_empty(), "nothing is written without a click");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -5118,10 +5147,18 @@ mod tests {
         }
         let from_planned = tf(
             "s_wk_uebernehmen_eintrag",
-            &[("liste", Arg::from(t("s_hg_geplant_titel"))), ("schiff", Arg::from("Gladius")), ("name", Arg::from("PvP"))],
+            &[
+                ("liste", Arg::from(t("s_hg_geplant_titel"))),
+                ("schiff", Arg::from("Gladius")),
+                ("name", Arg::from("PvP")),
+            ],
         );
         let offered = same_type_loadouts(&data, &stores, &own);
-        assert!(offered.iter().any(|(line, _)| *line == from_planned), "{:?}", offered.iter().map(|(l, _)| l).collect::<Vec<_>>());
+        assert!(
+            offered.iter().any(|(line, _)| *line == from_planned),
+            "{:?}",
+            offered.iter().map(|(l, _)| l).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -5183,7 +5220,8 @@ mod tests {
         // The receiver's planned Gladius, without a loadout yet.
         let shared = share::decode(&code).expect("own code");
         let came = share::equipment_of(&shared, &state.extra.ids, &|guid: &str| guid == COOLER);
-        let mut receiver = match jsonio::loads(r#"{"name": "Gladius", "hersteller": "Aegis Dynamics", "belegung": {}}"#) {
+        let mut receiver = match jsonio::loads(r#"{"name": "Gladius", "hersteller": "Aegis Dynamics", "belegung": {}}"#)
+        {
             Ok(Value::Object(map)) => map,
             other => panic!("{other:?}"),
         };
@@ -5194,14 +5232,23 @@ mod tests {
         let got = equipment::read_all(&receiver, &[]).active().cloned().expect("an active one");
         let want = equipment::read_all(&sender, &[]).active().cloned().expect("the sent one");
         let parts = |e: &equipment::Equipment| {
-            let mut all: Vec<(String, String)> = e.slots.iter().map(|s| (s.port_path.clone(), s.item_guid.clone())).collect();
+            let mut all: Vec<(String, String)> =
+                e.slots.iter().map(|s| (s.port_path.clone(), s.item_guid.clone())).collect();
             all.sort();
             all
         };
         assert_eq!(got.name, "PvP");
         assert_eq!(parts(&got), parts(&want), "the same parts in the same slots");
-        assert_eq!(plan_part(&receiver, "hp_a").map(|(r, _)| r).as_deref(), Some(LASER), "the plan of the pages follows");
-        assert!(box_state.said.as_ref().is_some_and(|(_, text, bad)| text.contains("PvP") && !bad), "{:?}", box_state.said);
+        assert_eq!(
+            plan_part(&receiver, "hp_a").map(|(r, _)| r).as_deref(),
+            Some(LASER),
+            "the plan of the pages follows"
+        );
+        assert!(
+            box_state.said.as_ref().is_some_and(|(_, text, bad)| text.contains("PvP") && !bad),
+            "{:?}",
+            box_state.said
+        );
     }
 
     // ------------------------------------------------------------ the switch "ready" and the list of the ship
@@ -5505,7 +5552,8 @@ mod tests {
     fn a_ship_the_game_data_lack_says_that_its_slots_come_from_erkul() {
         use egui_kittest::TestRenderer as _;
         let _language = crate::language_lock();
-        for (choice, word) in [(versekit_core::language::Choice::De, "de"), (versekit_core::language::Choice::En, "en")] {
+        for (choice, word) in [(versekit_core::language::Choice::De, "de"), (versekit_core::language::Choice::En, "en")]
+        {
             versekit_core::language::set_thread_language(choice);
             let (mut state, dir) = values_page(&format!("rueckfall-{word}"));
             let file = |name: &str, text: String| {
@@ -5541,8 +5589,7 @@ mod tests {
                     screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                     ..Default::default()
                 };
-                let mut drawn =
-                    ctx.run_ui(input, |ui| show_page(ui, versekit_core::theme::current(), &mut state));
+                let mut drawn = ctx.run_ui(input, |ui| show_page(ui, versekit_core::theme::current(), &mut state));
                 atlas.handle_delta(&mut drawn.textures_delta);
                 output = Some(drawn);
             }
@@ -5552,7 +5599,10 @@ mod tests {
             let marked = tf("s_hg_plaetze_rueckfall", &[("n", Arg::from(4_usize))]);
             let plain = tf("s_hg_plaetze", &[("n", Arg::from(2_usize))]);
             assert!(has(&marked), "{word}: {texts:?}");
-            assert!(has(&plain) && !has(&tf("s_hg_plaetze_rueckfall", &[("n", Arg::from(2_usize))])), "{word}: {texts:?}");
+            assert!(
+                has(&plain) && !has(&tf("s_hg_plaetze_rueckfall", &[("n", Arg::from(2_usize))])),
+                "{word}: {texts:?}"
+            );
             assert!(has(&tf("s_hg_quelle_spiel", &[("version", Arg::from("4.10"))])), "{word}: {texts:?}");
             let ground = crate::color(versekit_core::theme::current().bg);
             let image = crate::test_picture::picture(&ctx, &output, &atlas, size, 1.0, ground);
@@ -5676,7 +5726,9 @@ mod tests {
                     }
                     // The MOLE: 32 SCU cargo and the 96 SCU ore of its pods on a line of their own, not 128 SCU cargo.
                     let mole = hovered_on(&ctx, &mut state, screen, "MOLE");
-                    for wanted in [t("s_hg_werte_fracht"), "32 SCU".to_string(), t("s_hg_werte_erz"), "96 SCU".to_string()] {
+                    for wanted in
+                        [t("s_hg_werte_fracht"), "32 SCU".to_string(), t("s_hg_werte_erz"), "96 SCU".to_string()]
+                    {
                         match mole.iter().find(|(text, _, _)| *text == wanted) {
                             None => findings.push(format!("{place}: MOLE „{wanted}“ fehlt")),
                             Some((_, rect, clip)) if !clip.expand(0.5).contains_rect(*rect) => {
@@ -5697,9 +5749,8 @@ mod tests {
                     for wanted in [t("s_hg_werte_fracht"), "0 SCU".to_string(), t("s_hg_werte_fracht_module"), up_to] {
                         match retaliator.iter().find(|(text, _, _)| *text == wanted) {
                             None => findings.push(format!("{place}: Retaliator „{wanted}“ fehlt")),
-                            Some((_, rect, clip)) if !clip.expand(0.5).contains_rect(*rect) => {
-                                findings.push(format!("{place}: Retaliator „{wanted}“ abgeschnitten {rect:?} in {clip:?}"))
-                            }
+                            Some((_, rect, clip)) if !clip.expand(0.5).contains_rect(*rect) => findings
+                                .push(format!("{place}: Retaliator „{wanted}“ abgeschnitten {rect:?} in {clip:?}")),
                             Some(_) => {}
                         }
                     }
@@ -5730,7 +5781,9 @@ mod tests {
             crate::install(&ctx);
             ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
             let screen = egui::vec2(1100.0, 1400.0);
-            let has = |texts: &[(String, egui::Rect, egui::Rect)], wanted: &str| texts.iter().any(|(text, _, _)| text == wanted);
+            let has = |texts: &[(String, egui::Rect, egui::Rect)], wanted: &str| {
+                texts.iter().any(|(text, _, _)| text == wanted)
+            };
             let gladius = hovered_on(&ctx, &mut state, screen, "Gladius");
             let fee = crate::shopping_page::auec(18000.0);
             for wanted in [

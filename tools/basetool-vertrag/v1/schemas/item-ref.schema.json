@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ingest.profit-base.online/exchange/v1/schemas/item-ref.schema.json",
   "title": "Item reference",
-  "description": "Identifies a catalogue entry — a blueprint product, an item, a material or a ship type. The server resolves the first field it can, in the order guid, bt, scRecord, scGuid, uexId, locKey, name.",
+  "description": "Identifies a catalogue entry — a blueprint product, an item, a material or a ship type. The server resolves the first field it can, in the order guid, bt, scRecord, scGuid, uexId, locKey, rsiName, name.",
   "type": "object",
   "properties": {
     "guid": {
@@ -38,6 +38,12 @@
       "maxLength": 200,
       "pattern": "^[^@\\s]+$",
       "description": "The name key from the game's global.ini, without the leading @. Language-independent."
+    },
+    "rsiName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "RSI's store name of a ship, as the pledge store and the RSI hangar show it, compared case-insensitively with the store names of the ship types' RSI identities. A name several ship types share resolves `ambiguous`. Ship type references only; other catalogues ignore it."
     },
     "name": {
       "type": "string",
@@ -109,6 +115,11 @@
     {
       "required": [
         "guid"
+      ]
+    },
+    {
+      "required": [
+        "rsiName"
       ]
     }
   ],

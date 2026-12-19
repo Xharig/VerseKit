@@ -68,12 +68,7 @@ enum On {
 /// One frame of the page `on` and, below it, the settings of the search (they stand with the info bar) with
 /// `events`: the accesskit nodes with role, label and the middle of their place, and the tab shown after it.
 /// The frame starts on the tab `on`.
-fn frame_on(
-    ctx: &egui::Context,
-    state: &mut HandlePageState,
-    events: Vec<egui::Event>,
-    on: On,
-) -> (Nodes, Tab) {
+fn frame_on(ctx: &egui::Context, state: &mut HandlePageState, events: Vec<egui::Event>, on: On) -> (Nodes, Tab) {
     let scheme = versekit_core::theme::current();
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 3000.0))),

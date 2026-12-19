@@ -65,7 +65,8 @@ pub enum Piece {
 }
 
 impl Piece {
-    pub const ALL: [Piece; 6] = [Piece::Head, Piece::Torso, Piece::LeftArm, Piece::RightArm, Piece::LeftLeg, Piece::RightLeg];
+    pub const ALL: [Piece; 6] =
+        [Piece::Head, Piece::Torso, Piece::LeftArm, Piece::RightArm, Piece::LeftLeg, Piece::RightLeg];
 
     /// The parts of the body the piece shows.
     pub fn parts(self) -> &'static [Part] {
@@ -196,7 +197,13 @@ pub fn figure(ui: &Ui, scheme: &Scheme, rect: Rect, tint: Color32, body: &Body) 
             let size = number_size(scale);
             // On the torso the number stands on the fill, beside the other pieces on the card.
             let ink = if piece == Piece::Torso { ground } else { color(tone_colour(scheme, tier_tone(tier))) };
-            painter.text(at(piece.number_at()), egui::Align2::CENTER_CENTER, tier.to_string(), egui::FontId::proportional(size), ink);
+            painter.text(
+                at(piece.number_at()),
+                egui::Align2::CENTER_CENTER,
+                tier.to_string(),
+                egui::FontId::proportional(size),
+                ink,
+            );
         }
     }
     Piece::ALL.into_iter().map(|piece| (piece, at(piece.middle()))).collect()
@@ -217,7 +224,13 @@ const CARD_PAD: f32 = 8.0;
 /// values under it where there is room, the values beside the figure in a low card, the figure alone in a small one.
 pub fn tile(ui: &mut Ui, scheme: &Scheme, rect: Rect, body: &Body, state: &State, now: Instant, limits: &Limits) {
     let radius = crate::box_radius(scheme);
-    ui.painter().rect(rect, radius, color(scheme.surface), Stroke::new(1.0, color(scheme.line)), egui::StrokeKind::Inside);
+    ui.painter().rect(
+        rect,
+        radius,
+        color(scheme.surface),
+        Stroke::new(1.0, color(scheme.line)),
+        egui::StrokeKind::Inside,
+    );
     widgets::paint_corner_marks(ui, scheme, rect, radius);
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     inner.style_mut().interaction.selectable_labels = false;
@@ -433,11 +446,21 @@ fn strip_field(row: &mut Ui, scheme: &Scheme, field: (&Entry, &str, &str, Color3
     let (entry, name, value, tint) = field;
     let (rect, response) = row.allocate_exact_size(size, Sense::hover());
     let radius = crate::control_radius(scheme);
-    row.painter().rect(rect, radius, color(scheme.surface), Stroke::new(1.0, color(scheme.line)), egui::StrokeKind::Inside);
+    row.painter().rect(
+        rect,
+        radius,
+        color(scheme.surface),
+        Stroke::new(1.0, color(scheme.line)),
+        egui::StrokeKind::Inside,
+    );
     let text = row.text_style_height(&egui::TextStyle::Body);
     let pad = if named { 3.0 } else { ((size.y - text.max(STRIP_ICON)) / 2.0).clamp(0.0, 3.0) };
     let inner = rect.shrink2(vec2(STRIP_PAD, pad));
-    let layout = if named { egui::Layout::top_down(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+    let layout = if named {
+        egui::Layout::top_down(egui::Align::Center)
+    } else {
+        egui::Layout::left_to_right(egui::Align::Center)
+    };
     let mut place = row.new_child(egui::UiBuilder::new().max_rect(inner).layout(layout));
     place.spacing_mut().item_spacing = vec2(STRIP_GAP, 0.0);
     // The symbol and a text beside it, together in the middle of the line.
@@ -456,7 +479,9 @@ fn strip_field(row: &mut Ui, scheme: &Scheme, field: (&Entry, &str, &str, Color3
         line.add(egui::Label::new(text).truncate());
     };
     if named {
-        place.horizontal(|head| with_symbol(head, RichText::new(name).small().color(color(scheme.sub)), egui::TextStyle::Small));
+        place.horizontal(|head| {
+            with_symbol(head, RichText::new(name).small().color(color(scheme.sub)), egui::TextStyle::Small)
+        });
         place.add(egui::Label::new(RichText::new(value).strong().color(tint)).truncate());
     } else {
         with_symbol(&mut place, RichText::new(value).strong().color(tint), egui::TextStyle::Body);
@@ -502,8 +527,17 @@ pub enum Fill {
 /// The figure, the bed under it and the strip, fitted into `rect`: the strip and the bed take what they need, the
 /// figure the rest of the height, so it grows with the place it is given. A place too small for the strip shows the
 /// figure alone, which tells the rest on hover. Gives how it filled the place.
-pub fn fit(ui: &mut Ui, scheme: &Scheme, rect: Rect, body: &Body, state: &State, now: Instant, limits: &Limits) -> Fill {
-    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+pub fn fit(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    rect: Rect,
+    body: &Body,
+    state: &State,
+    now: Instant,
+    limits: &Limits,
+) -> Fill {
+    let mut inner =
+        ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
     inner.set_clip_rect(rect.intersect(ui.clip_rect()));
     let health = state.read_key("gesundheit", now).and_then(|r| r.number()).filter(|v| v.is_finite());
     let width = rect.width();
@@ -578,7 +612,8 @@ fn figure_beside(
     let used = list + bed.map_or(0.0, |(_, high)| SIDE_GAP + high);
     let top = rect.top() + ((rect.height() - used) / 2.0).max(0.0);
     let column = Rect::from_min_max(egui::pos2(rect.right() - rest, top), rect.max);
-    let mut place = ui.new_child(egui::UiBuilder::new().max_rect(column).layout(egui::Layout::top_down(egui::Align::Min)));
+    let mut place =
+        ui.new_child(egui::UiBuilder::new().max_rect(column).layout(egui::Layout::top_down(egui::Align::Min)));
     place.spacing_mut().item_spacing.y = SIDE_GAP;
     for (entry, name, value, tint) in &plan.fields {
         strip_field(&mut place, scheme, (entry, name, value, *tint), vec2(rest, row), false);
@@ -591,7 +626,15 @@ fn figure_beside(
 }
 
 /// The figure filling `rect`, without its line and strip: `hint` on hover.
-fn figure_alone(ui: &mut Ui, scheme: &Scheme, rect: Rect, body: &Body, health: Option<f64>, limits: &Limits, hint: &str) {
+fn figure_alone(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    rect: Rect,
+    body: &Body,
+    health: Option<f64>,
+    limits: &Limits,
+    hint: &str,
+) {
     let response = ui.allocate_rect(rect, Sense::hover());
     figure(ui, scheme, rect, health_tint(scheme, health, limits), body);
     let name = figure_name(health);
@@ -736,7 +779,9 @@ mod tests {
         for language in [Choice::De, Choice::En] {
             set_thread_language(language);
             let names: Vec<String> =
-                ["tm_w_gesundheit", "tm_w_koerpertemperatur", "tm_w_puls", "tm_w_sauerstoff", "tm_w_rausch"].map(t).to_vec();
+                ["tm_w_gesundheit", "tm_w_koerpertemperatur", "tm_w_puls", "tm_w_sauerstoff", "tm_w_rausch"]
+                    .map(t)
+                    .to_vec();
             let mut rows_seen = Vec::new();
             for width in [340.0, 300.0, 240.0, 180.0, 120.0] {
                 let ctx = egui::Context::default();
@@ -777,12 +822,18 @@ mod tests {
                 fields.sort_by(|a, b| (a.1.y0, a.1.x0).partial_cmp(&(b.1.y0, b.1.x0)).expect("numbers"));
                 let order: Vec<usize> = fields.iter().map(|f| f.0).collect();
                 assert_eq!(order, [0, 1, 2, 3, 4], "{language:?} at {width}: the order of the game");
-                assert!(fields.iter().all(|f| f.1.x0 >= -0.5 && f.1.x1 <= f64::from(width) + 0.5), "{language:?} at {width}: inside");
+                assert!(
+                    fields.iter().all(|f| f.1.x0 >= -0.5 && f.1.x1 <= f64::from(width) + 0.5),
+                    "{language:?} at {width}: inside"
+                );
                 let mut tops: Vec<i64> = fields.iter().map(|f| f.1.y0.round() as i64).collect();
                 tops.dedup();
                 rows_seen.push(tops.len());
             }
-            assert!(rows_seen.iter().any(|&r| r >= 2), "{language:?}: a narrow column takes a second row ({rows_seen:?})");
+            assert!(
+                rows_seen.iter().any(|&r| r >= 2),
+                "{language:?}: a narrow column takes a second row ({rows_seen:?})"
+            );
         }
     }
 
@@ -805,7 +856,9 @@ mod tests {
         for language in [Choice::De, Choice::En] {
             set_thread_language(language);
             let names: Vec<String> =
-                ["tm_w_gesundheit", "tm_w_koerpertemperatur", "tm_w_puls", "tm_w_sauerstoff", "tm_w_rausch"].map(t).to_vec();
+                ["tm_w_gesundheit", "tm_w_koerpertemperatur", "tm_w_puls", "tm_w_sauerstoff", "tm_w_rausch"]
+                    .map(t)
+                    .to_vec();
             let mut heights = Vec::new();
             let sizes = [
                 (SMALLEST, Some(Fill::Alone)),
@@ -832,7 +885,8 @@ mod tests {
                         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 800.0))),
                         ..Default::default()
                     };
-                    let mut output = ctx.run_ui(input, |ui| fill = super::fit(ui, scheme, place, &body, &state, now, &limits));
+                    let mut output =
+                        ctx.run_ui(input, |ui| fill = super::fit(ui, scheme, place, &body, &state, now, &limits));
                     output.textures_delta.clear();
                     let inside = place.expand(1.0);
                     outside = output
@@ -861,7 +915,9 @@ mod tests {
                         .nodes
                         .iter()
                         .filter(|(_, n)| {
-                            n.label().or(n.value()).is_some_and(|l| names.iter().any(|name| l.starts_with(&format!("{name}: "))))
+                            n.label()
+                                .or(n.value())
+                                .is_some_and(|l| names.iter().any(|name| l.starts_with(&format!("{name}: "))))
                         })
                         .count();
                 }
@@ -869,13 +925,20 @@ mod tests {
                 assert!(cut.is_empty(), "{language:?} {size:?}: cut {cut:?}");
                 match expected {
                     Some(expected) => assert_eq!(fill, expected, "{language:?} {size:?}"),
-                    None => assert_ne!(fill, Fill::Alone, "{language:?} {size:?}: one tile wide and two high has its values"),
+                    None => assert_ne!(
+                        fill,
+                        Fill::Alone,
+                        "{language:?} {size:?}: one tile wide and two high has its values"
+                    ),
                 }
                 let shown = if fill == Fill::Alone { 0 } else { 5 };
                 assert_eq!(values, shown, "{language:?} {size:?}: the five values below the figure");
                 let figure = figure.expect("the figure");
                 if matches!(fill, Fill::Alone | Fill::Side) {
-                    assert!((figure - f64::from(size.y)).abs() < 1.0, "{language:?} {size:?}: the figure as high as its place, {figure}");
+                    assert!(
+                        (figure - f64::from(size.y)).abs() < 1.0,
+                        "{language:?} {size:?}: the figure as high as its place, {figure}"
+                    );
                 } else {
                     heights.push(figure);
                 }

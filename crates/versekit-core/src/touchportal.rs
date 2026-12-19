@@ -122,7 +122,8 @@ fn unpack(file: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, Failure> {
             continue;
         }
         let path = PathBuf::from(&entry.name);
-        if entry.name.contains(['\\', ':']) || !path.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+        if entry.name.contains(['\\', ':']) || !path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
             return Err(broken());
         }
         out.push((path, crate::zip::read(&data, &entry).map_err(|_| broken())?));
@@ -290,7 +291,10 @@ mod tests {
         let page = data.join("pages").join("VerseKit Schiff.tml");
         std::fs::write(&page, "eigene Seite").expect("page");
         let done = install(&source, &data, true).expect("installed");
-        assert_eq!((done.kept, done.pages), (vec!["VerseKit Schiff".to_string()], vec!["VerseKit Energie".to_string()]));
+        assert_eq!(
+            (done.kept, done.pages),
+            (vec!["VerseKit Schiff".to_string()], vec!["VerseKit Energie".to_string()])
+        );
         assert_eq!(std::fs::read_to_string(&page).expect("page"), "eigene Seite");
         let (_dir, source, data) = setting("touchportal-fremdordner");
         let other = data.join("plugins").join("VerseKit");

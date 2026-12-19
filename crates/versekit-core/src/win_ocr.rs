@@ -463,7 +463,13 @@ mod tests {
         for y in 0..height {
             for x in 0..width {
                 let stroke = (x % 7 < 2) || (y % 5 == 0 && x % 7 < 5);
-                let v: u8 = if stroke { 210 } else if x % 7 == 2 { 90 } else { 18 };
+                let v: u8 = if stroke {
+                    210
+                } else if x % 7 == 2 {
+                    90
+                } else {
+                    18
+                };
                 raw.extend_from_slice(&[v, v.saturating_add(10), v, 255]);
             }
         }

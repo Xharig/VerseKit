@@ -23,10 +23,10 @@
 //! Fetching and writing take seconds, so they run on a thread of their own,
 //! one at a time; the page shows what happens and what came of it.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, Ui};
 use versekit_core::game_texts::{self, Archive};
@@ -38,12 +38,12 @@ use versekit_core::paths::Paths;
 use versekit_core::telemetry::variable;
 use versekit_core::theme::{Color, Scheme};
 use versekit_core::translation::{self, CUSTOM, ORIGINAL};
+use versekit_core::usercfg;
 
 use crate::color;
 use crate::layout::GAP;
 use crate::widgets::{self, ButtonKind};
 
-mod anti_afk;
 mod channel_copy;
 mod user_cfg;
 
@@ -96,7 +96,7 @@ struct Custom {
 }
 
 /// The tabs of the page „Spiel“: the texts VerseKit writes into the game (source, switches, by hand), and the tools
-/// for the game (Anti-AFK, telemetry, user.cfg, copying a channel).
+/// for the game (telemetry, user.cfg, copying a channel).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
@@ -120,21 +120,8 @@ impl Tab {
     }
 }
 
-/// The texts of the tab of the tools the menu filter finds: the cards Anti-AFK, telemetry, user.cfg and copying a
-/// channel.
-pub const TOOL_TEXTS: [&str; 26] = [
-    "aafk_titel",
-    "aafk_h",
-    "aafk_warten",
-    "aafk_warten_h",
-    "aafk_nur_windows",
-    "aafk_hinweis",
-    "aafk_hinweis_h",
-    "aafk_taste",
-    "aafk_kuerzel",
-    "aafk_kuerzel_h",
-    "aafk_makro",
-    "aafk_makro_h",
+/// The texts of the tab of the tools the menu filter finds: the cards telemetry, user.cfg and copying a channel.
+pub const TOOL_TEXTS: [&str; 14] = [
     "tm_titel",
     "s_sp_telemetrie",
     "s_sp_telemetrie_h",
@@ -185,8 +172,6 @@ pub struct GameTextsState {
     followed: Vec<(String, String)>,
     /// The step that runs was started by "Back to the original": its answer says to restart the game.
     original_said: bool,
-    /// The block "Anti-AFK" on the page Spiel.
-    anti_afk: anti_afk::AfkBlock,
     /// The block "user.cfg" at the foot of the page Spiel.
     user_cfg: user_cfg::UserCfgBlock,
     /// The block "Copy settings to another channel" on the page Spiel.
@@ -197,6 +182,13 @@ pub struct GameTextsState {
     telemetry_look: Arc<Mutex<TelemetryLook>>,
     /// The switch "Game Telemetry" of the game (5.0) as read last, and when.
     telemetry_game: Option<(std::time::Instant, versekit_core::telemetry::game_switch::GameSwitch)>,
+    /// What the game lets trigger through its telemetry, asked in the background once the line is shown. Only looks:
+    /// nothing is triggered from this page.
+    telemetry_actions: Option<versekit_core::telemetry::action::Probe>,
+    /// Whether the `user.cfg` of the channel turns the telemetry on, as read last, and when.
+    telemetry_cfg_on: Option<(std::time::Instant, bool)>,
+    /// The two extras of the button "Turn game telemetry on in the game" (both off until the player picks them).
+    telemetry_extras: (bool, bool),
 }
 
 /// The last look at the system for the switch of the game telemetry.
@@ -232,12 +224,14 @@ impl Default for GameTextsState {
             rename: (String::new(), String::new()),
             followed: Vec::new(),
             original_said: false,
-            anti_afk: anti_afk::AfkBlock::default(),
             user_cfg: user_cfg::UserCfgBlock::default(),
             channel_copy: channel_copy::CopyBlock::default(),
             telemetry_env: Arc::new(variable::Absent),
             telemetry_look: Arc::default(),
             telemetry_game: None,
+            telemetry_actions: None,
+            telemetry_cfg_on: None,
+            telemetry_extras: (false, false),
         }
     }
 }
@@ -821,18 +815,23 @@ pub fn show_game(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) -> Op
     let paths = state.paths.clone()?;
     if state.tab == Tab::Tools {
         let mut jump = None;
-        widgets::card(ui, scheme, |ui| anti_afk::show(ui, scheme, state));
-        ui.add_space(GAP);
         // The switch of the game telemetry stands with what it is read for: a row leads there.
         widgets::card(ui, scheme, |ui| {
             crate::settings::setting_group(ui, scheme, &t("tm_titel"));
-            crate::settings::setting_line(ui, scheme, &t("s_sp_telemetrie_wo"), &t("s_sp_telemetrie_wo_h"), false, |row| {
-                let word = t("hf_spielwerte");
-                let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("gauge");
-                if row.add(button).clicked() {
-                    jump = Some(Jump::GameValues);
-                }
-            });
+            crate::settings::setting_line(
+                ui,
+                scheme,
+                &t("s_sp_telemetrie_wo"),
+                &t("s_sp_telemetrie_wo_h"),
+                false,
+                |row| {
+                    let word = t("hf_spielwerte");
+                    let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("gauge");
+                    if row.add(button).clicked() {
+                        jump = Some(Jump::GameValues);
+                    }
+                },
+            );
         });
         ui.add_space(GAP);
         widgets::card(ui, scheme, |ui| user_cfg::show(ui, scheme, state));
@@ -910,7 +909,13 @@ pub fn show_game(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState) -> Op
             (injection::SETTING_DETAILS, "s_sp_angaben", "s_sp_angaben_h", "s_sp_angaben_sagen", true),
             (ranks::SETTING, "s_sp_rang", "s_sp_rang_h", "s_sp_rang_sagen", true),
             (injection::SETTING_TITLE_REP, "s_sp_titelruf", "s_sp_titelruf_h", "s_sp_titelruf_sagen", true),
-            (injection::SETTING_TITLE_REWARD, "s_sp_titelbelohnung", "s_sp_titelbelohnung_h", "s_sp_titelbelohnung_sagen", true),
+            (
+                injection::SETTING_TITLE_REWARD,
+                "s_sp_titelbelohnung",
+                "s_sp_titelbelohnung_h",
+                "s_sp_titelbelohnung_sagen",
+                true,
+            ),
             (item_info::SETTING, "s_sp_itinfo", "s_sp_itinfo_h", "s_sp_itinfo_sagen", true),
             (item_stats::SETTING, "s_sp_werte", "s_sp_werte_h", "s_sp_werte_sagen", true),
         ];
@@ -1253,11 +1258,7 @@ fn card_body(
             let own = if current.is_empty() { t("s_tq_nichts") } else { translation::display_name(&current) };
             tf(
                 "s_tq_folgt_fehlt",
-                &[
-                    ("0", Arg::from(translation::display_name(source))),
-                    ("1", Arg::from(title)),
-                    ("2", Arg::from(own)),
-                ],
+                &[("0", Arg::from(translation::display_name(source))), ("1", Arg::from(title)), ("2", Arg::from(own))],
             )
         } else {
             tf("s_tq_folgt", &[("0", Arg::from(main_title))])
@@ -1585,7 +1586,9 @@ fn telemetry_switch(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState, pa
         if switch.changed() && paths.set_setting(versekit_core::telemetry::SETTING, Value::Bool(on)) {
             let said = tf("s_sp_telemetrie_sagen", &[("0", Arg::from(t(if on { "e_an" } else { "e_aus" })))]);
             let (text, bad) = match variable::switch(paths, state.telemetry_env.as_ref(), on) {
-                variable::Outcome::Set { running: true } => (format!("{said} {}", t("s_sp_telemetrie_neustart")), false),
+                variable::Outcome::Set { running: true } => {
+                    (format!("{said} {}", t("s_sp_telemetrie_neustart")), false)
+                }
                 variable::Outcome::Foreign(value) => {
                     (format!("{said} {}", tf("s_sp_telemetrie_fremd", &[("0", Arg::from(value))])), false)
                 }
@@ -1612,6 +1615,91 @@ fn telemetry_switch(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState, pa
     if on && let Some(text) = game_switch_text(game_switch(state, paths)) {
         hint(ui, scheme, &text);
     }
+    // The actions the game lets VerseKit trigger for the keys of the player, and how to turn them on.
+    if on {
+        let text = actions_text(&actions_listing(ui.ctx(), state, paths));
+        hint(ui, scheme, &text);
+    }
+    if on {
+        telemetry_cfg_block(ui, scheme, state, paths);
+    }
+}
+
+/// What the game lets trigger, as the probe of this page last heard (it asks in the background and only looks).
+fn actions_listing(
+    ctx: &egui::Context,
+    state: &mut GameTextsState,
+    paths: &Paths,
+) -> versekit_core::telemetry::action::Listing {
+    let probe = state.telemetry_actions.get_or_insert_with(|| {
+        let own = Paths::new(paths.host.clone());
+        let key = versekit_core::telemetry::passphrase_of(Paths::new(paths.host.clone()));
+        // The checks of this crate never reach a game that may run on this computer.
+        versekit_core::telemetry::action::Probe::new(key, move || {
+            !cfg!(test) && versekit_core::telemetry::enabled(&own)
+        })
+    });
+    ctx.request_repaint_after(versekit_core::telemetry::action::LOOK_EVERY);
+    probe.listing()
+}
+
+/// What the page says of the game actions: how many the game takes, or why it takes none, with the way through the
+/// menu of the game where the player must turn them on.
+pub fn actions_text(listing: &versekit_core::telemetry::action::Listing) -> String {
+    use versekit_core::telemetry::action::Listing;
+    match listing {
+        Listing::On(_) => tf("s_sp_aktionen_an", &[("0", Arg::from(listing.taken().len() as i64))]),
+        other => t(other.text_key()),
+    }
+}
+
+/// The buttons that write the telemetry commands into the `user.cfg` of the channel (and take them out again): only
+/// on a click, only while the game is quiet, always after a copy ([`usercfg`] sees to both). Not before 5.0.
+fn telemetry_cfg_block(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState, paths: &Paths) {
+    use versekit_core::telemetry::game_switch::GameSwitch;
+    if game_switch(state, paths) == GameSwitch::NoSwitch {
+        return;
+    }
+    let Some(folder) = paths.game_folder() else { return };
+    let on_in_cfg = match state.telemetry_cfg_on {
+        Some((at, value)) if at.elapsed() < TELEMETRY_LOOK_EVERY => value,
+        _ => {
+            let value = versekit_core::usercfg::telemetry_is_on(&folder);
+            state.telemetry_cfg_on = Some((std::time::Instant::now(), value));
+            value
+        }
+    };
+    ui.add_space(4.0);
+    let clicked = if on_in_cfg {
+        hint(ui, scheme, &t("s_sp_tcfg_ist_an"));
+        ui.add(widgets::Button::new(&t("s_sp_tcfg_aus"), ButtonKind::Normal, scheme)).clicked().then_some(false)
+    } else {
+        hint(ui, scheme, &t("s_sp_tcfg_h"));
+        let (mut actions, mut debug) = state.telemetry_extras;
+        widgets::switch_row_help(ui, scheme, &t("s_sp_tcfg_aktionen"), &t("s_sp_tcfg_aktionen_h"), &mut actions);
+        widgets::switch_row_help(ui, scheme, &t("s_sp_tcfg_debug"), &t("s_sp_tcfg_debug_h"), &mut debug);
+        state.telemetry_extras = (actions, debug);
+        ui.add(widgets::Button::new(&t("s_sp_tcfg_an"), ButtonKind::Strong, scheme)).clicked().then_some(true)
+    };
+    let Some(turn_on) = clicked else { return };
+    let (actions, debug) = state.telemetry_extras;
+    let result = if turn_on {
+        versekit_core::usercfg::telemetry_on(paths, &folder, actions, debug)
+    } else {
+        versekit_core::usercfg::telemetry_off(paths, &folder)
+    };
+    let (text, bad) = match result {
+        Ok(true) => (t(if turn_on { "s_sp_tcfg_ok_an" } else { "s_sp_tcfg_ok_aus" }), false),
+        Ok(false) => (t("s_sp_tcfg_gleich"), false),
+        Err(usercfg::SetError::Bad(bad)) => {
+            let numbers: Vec<String> = bad.iter().take(5).map(|(number, _)| number.to_string()).collect();
+            (tf("s_uc_fehler", &[("0", Arg::from(numbers.join(", ")))]), true)
+        }
+        Err(usercfg::SetError::Write(versekit_core::game_files::WriteError::Failed(_))) => (t("s_uc_nicht"), true),
+        Err(usercfg::SetError::Write(other)) => (other.reason(), true),
+    };
+    state.say(text, bad);
+    state.telemetry_cfg_on = None;
 }
 
 /// The switch of the game as read at most every [`TELEMETRY_LOOK_EVERY`].
@@ -1712,7 +1800,14 @@ mod tests {
             fs::write(format!("{data}/katalog-cache.json"), catalog).unwrap();
             let host = Host::new(
                 Flavor::Posix,
-                &[("HOME", root.as_str()), ("VERSEKIT_HOME", &data), ("SC_INSTALL_DIR", &live)],
+                &[
+                    ("HOME", root.as_str()),
+                    ("VERSEKIT_HOME", &data),
+                    ("SC_INSTALL_DIR", &live),
+                    // The processes of the machine are not asked: a Star Citizen that runs while the tests do
+                    // must not decide them (the log does).
+                    (versekit_core::game_start::ENV_NO_PROCESS, "1"),
+                ],
                 &root,
             );
             Game { root, paths: Paths::new(host), live, _language: language }
@@ -1935,7 +2030,8 @@ mod tests {
     #[test]
     fn the_card_of_a_running_fetch_says_what_it_does() {
         let game = Game::new("laeuft");
-        let mut state = GameTextsState::with_parts(&game.paths, Arc::new(Fake::default()), Arc::new(game_texts::NoArchive));
+        let mut state =
+            GameTextsState::with_parts(&game.paths, Arc::new(Fake::default()), Arc::new(game_texts::NoArchive));
         let scheme = versekit_core::theme::current();
         let root = game.paths.game_folder().unwrap();
         let loading = "Deutsch (Dymerz) wird geladen (1.5 MB) …".to_string();
@@ -1967,12 +2063,9 @@ mod tests {
 
     #[test]
     fn a_folder_is_named_by_the_channel_it_ends_with() {
-        for (folder, title) in [
-            ("Kopie LIVE", "LIVE"),
-            ("spieldaten-ptu", "PTU"),
-            ("Spieldaten", "Spieldaten"),
-            ("MEINLIVE", "MEINLIVE"),
-        ] {
+        for (folder, title) in
+            [("Kopie LIVE", "LIVE"), ("spieldaten-ptu", "PTU"), ("Spieldaten", "Spieldaten"), ("MEINLIVE", "MEINLIVE")]
+        {
             assert_eq!(channel_title(folder), title, "{folder}");
         }
         // The channels under the terms of confidentiality are known to the test build only.
@@ -2431,12 +2524,7 @@ mod tests {
         fn fill_gaps(&self, paths: &Paths, target: &str) -> usize {
             game_texts::NoArchive.fill_gaps(paths, target)
         }
-        fn fetch_original(
-            &self,
-            paths: &Paths,
-            root: &str,
-            set_language: bool,
-        ) -> Result<game_texts::Placed, String> {
+        fn fetch_original(&self, paths: &Paths, root: &str, set_language: bool) -> Result<game_texts::Placed, String> {
             game_texts::NoArchive.fetch_original(paths, root, set_language)
         }
         fn refresh_names(&self, paths: &Paths) {
@@ -2537,12 +2625,7 @@ mod tests {
         fn fill_gaps(&self, paths: &Paths, target: &str) -> usize {
             game_texts::NoArchive.fill_gaps(paths, target)
         }
-        fn fetch_original(
-            &self,
-            paths: &Paths,
-            root: &str,
-            set_language: bool,
-        ) -> Result<game_texts::Placed, String> {
+        fn fetch_original(&self, paths: &Paths, root: &str, set_language: bool) -> Result<game_texts::Placed, String> {
             let folder = format!("{root}/data/Localization/english");
             fs::create_dir_all(&folder).unwrap();
             fs::write(format!("{folder}/global.ini"), "Bounty_title_001=Bounty\n").unwrap();
@@ -2566,11 +2649,13 @@ mod tests {
         let game = Game::new("original");
         game.german();
         fs::write(format!("{}/user.cfg", game.live), "g_language = german_(germany)\n").unwrap();
-        let mut state =
-            GameTextsState::with_parts(&game.paths, Arc::new(Fake::default()), Arc::new(EnglishArchive));
+        let mut state = GameTextsState::with_parts(&game.paths, Arc::new(Fake::default()), Arc::new(EnglishArchive));
         let page = Page::new();
         let word = t("s_tq_original");
-        assert!(page.click(&Which::Translation, &mut state, Role::Button, &word), "the button stands while German is on");
+        assert!(
+            page.click(&Which::Translation, &mut state, Role::Button, &word),
+            "the button stands while German is on"
+        );
         settle(&mut state);
         assert_eq!(game.paths.setting(translation::SETTING_SOURCE).as_deref(), Some(ORIGINAL));
         let cfg = fs::read_to_string(format!("{}/user.cfg", game.live)).unwrap();
@@ -2628,7 +2713,10 @@ mod tests {
         let page = Page::new();
         let take = t("s_tq_uebernehmen");
         let shows = |state: &mut GameTextsState| {
-            page.frame(&Which::Translation, state, Vec::new()).0.iter().any(|(r, l, _)| *r == Role::Button && *l == take)
+            page.frame(&Which::Translation, state, Vec::new())
+                .0
+                .iter()
+                .any(|(r, l, _)| *r == Role::Button && *l == take)
         };
         assert!(!shows(&mut state), "closed at first");
         assert!(page.own_address(&Which::Translation, &mut state, 0));
@@ -2646,26 +2734,6 @@ mod tests {
         assert!(page.own_address(&Which::Translation, &mut state, 0));
         assert!(page.click(&Which::Translation, &mut state, Role::Button, &t("s_tq_uebernehmen")));
         assert_eq!(state.said().cloned(), Some((t("s_tq_url_falsch"), true)));
-    }
-
-    // The block Anti-AFK on the page Spiel.
-
-    /// The block with an overlay that answers (or not) and records what it was asked.
-    fn afk_state(
-        game: &Game,
-        answer: anti_afk::Asked,
-        runs: bool,
-        supported: bool,
-    ) -> (GameTextsState, Arc<Mutex<Vec<bool>>>) {
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let record = asked.clone();
-        let ask: anti_afk::Ask = Arc::new(move |on| {
-            record.lock().unwrap().push(on);
-            answer
-        });
-        let mut state = cfg_state(&game.paths);
-        state.anti_afk = anti_afk::AfkBlock::with_parts(ask, Arc::new(move || runs), supported);
-        (state, asked)
     }
 
     fn texts_of(nodes: &[(Role, String, egui::Pos2)]) -> Vec<&str> {
@@ -2735,7 +2803,66 @@ mod tests {
         hold_look(&state);
         let (nodes, _) = page.frame(&Which::Telemetry, &mut state, Vec::new());
         let texts = texts_of(&nodes);
-        assert!(texts.iter().any(|text| crate::widgets::shown_as_hint(text, &t("s_sp_telemetrie_neustart"))), "{texts:?}");
+        assert!(
+            texts.iter().any(|text| crate::widgets::shown_as_hint(text, &t("s_sp_telemetrie_neustart"))),
+            "{texts:?}"
+        );
+    }
+
+    /// A 5.0 game in a quiet state (its log is two hours old) with a `user.cfg`, for the buttons of the telemetry.
+    fn quiet_five(game: &Game, age_seconds: u64) -> String {
+        fs::write(format!("{}/build_manifest.id", game.live), r#"{"Data": {"Branch": "sc-alpha-5.0.0"}}"#).unwrap();
+        let log = fs::File::options().write(true).open(format!("{}/Game.log", game.live)).unwrap();
+        log.set_modified(std::time::SystemTime::now() - Duration::from_secs(age_seconds)).unwrap();
+        let cfg = format!("{}/user.cfg", game.live);
+        fs::write(&cfg, "g_language = german_(germany)\nsys_MaxFPS = 30\n").unwrap();
+        cfg
+    }
+
+    #[test]
+    fn the_button_turns_the_telemetry_on_in_the_user_cfg_only_on_a_click_and_the_other_takes_the_lines_out_again() {
+        let game = Game::new("telemetrie-cfg");
+        let cfg = quiet_five(&game, 7200);
+        let old = fs::read_to_string(&cfg).unwrap();
+        let (mut state, _) = telemetry_state(&game, Some("true"));
+        hold_look(&state);
+        let page = Page::new();
+        let (nodes, _) = page.frame(&Which::Telemetry, &mut state, Vec::new());
+        assert!(nodes.iter().any(|(_, label, _)| *label == t("s_sp_tcfg_an")), "the button is there: {nodes:?}");
+        assert_eq!(fs::read_to_string(&cfg).unwrap(), old, "nothing is written before a click");
+        // The extras stay off unless picked.
+        assert!(page.click(&Which::Telemetry, &mut state, Role::Button, &t("s_sp_tcfg_an")));
+        let now = fs::read_to_string(&cfg).unwrap();
+        assert!(now.contains("server.game.telemetry.enabled = 1") && now.contains("sys_MaxFPS = 30"), "{now}");
+        assert!(!now.contains("trigger.actions") && !now.contains("displayinfo"), "{now}");
+        assert_eq!(
+            fs::read_to_string(format!("{}/{}", game.live, versekit_core::usercfg::BACKUP)).unwrap(),
+            old,
+            "a copy first"
+        );
+        let (said, bad) = state.said().cloned().expect("a message");
+        assert!(!bad && said == t("s_sp_tcfg_ok_an"), "{said}");
+        // On the page now: the other button, and a click on it takes exactly these lines out.
+        let (nodes, _) = page.frame(&Which::Telemetry, &mut state, Vec::new());
+        assert!(nodes.iter().any(|(_, label, _)| *label == t("s_sp_tcfg_aus")), "{nodes:?}");
+        assert!(page.click(&Which::Telemetry, &mut state, Role::Button, &t("s_sp_tcfg_aus")));
+        let now = fs::read_to_string(&cfg).unwrap().replace("\r\n", "\n");
+        assert!(!now.contains("telemetry") && now.contains("sys_MaxFPS = 30"), "{now}");
+    }
+
+    #[test]
+    fn the_telemetry_button_writes_nothing_while_the_game_runs_and_says_so() {
+        let game = Game::new("telemetrie-cfg-laeuft");
+        let cfg = quiet_five(&game, 5);
+        let old = fs::read_to_string(&cfg).unwrap();
+        let (mut state, _) = telemetry_state(&game, Some("true"));
+        hold_look(&state);
+        let page = Page::new();
+        assert!(page.click(&Which::Telemetry, &mut state, Role::Button, &t("s_sp_tcfg_an")));
+        assert_eq!(fs::read_to_string(&cfg).unwrap(), old, "a running game: the file is untouched");
+        let (said, bad) = state.said().cloned().expect("a message");
+        assert!(bad && !said.is_empty(), "{said}");
+        assert!(!std::path::Path::new(&format!("{}/{}", game.live, versekit_core::usercfg::BACKUP)).exists());
     }
 
     /// The page Spiel has no switch of the game telemetry any more, only the row that leads to the page that has it.
@@ -2769,8 +2896,8 @@ mod tests {
         assert!(said.ends_with(&foreign), "{said}");
     }
 
-    /// The page has two tabs: the texts (source, switches, by hand) and the tools (Anti-AFK, telemetry, user.cfg,
-    /// copying a channel). Each tab shows its cards and none of the other, and a hit of the menu filter names the tab
+    /// The page has two tabs: the texts (source, switches, by hand) and the tools (telemetry, user.cfg, copying a
+    /// channel). Each tab shows its cards and none of the other, and a hit of the menu filter names the tab
     /// that shows it.
     #[test]
     fn the_texts_and_the_tools_of_the_game_stand_on_two_tabs() {
@@ -2786,335 +2913,13 @@ mod tests {
         for key in ["s_sp_quelle", "s_sp_schalter", "s_sp_hand"] {
             assert!(texts.contains(&t(key)) && !tools.contains(&t(key)), "{key}: {texts:?} {tools:?}");
         }
-        for key in ["aafk_titel", "tm_titel", "s_uc_titel", "s_kk_titel"] {
+        for key in ["tm_titel", "s_uc_titel", "s_kk_titel"] {
             assert!(tools.contains(&t(key)) && !texts.contains(&t(key)), "{key}: {texts:?} {tools:?}");
         }
-        assert_eq!(Tab::showing(&t("aafk_titel")), Some(Tab::Tools));
+        assert_eq!(Tab::showing(&t("tm_titel")), Some(Tab::Tools));
         assert_eq!(Tab::showing(&t("s_uc_lead")), Some(Tab::Tools));
         assert_eq!(Tab::showing(&t("s_sp_reiter_texte")), Some(Tab::Texts));
         assert_eq!(Tab::showing("Quantum"), None);
-    }
-
-    #[test]
-    fn the_anti_afk_block_has_its_switch_off_at_first_the_explanation_and_the_note_of_risk() {
-        let game = Game::new("afk-zeigt");
-        let (mut state, asked) = afk_state(&game, anti_afk::Asked::Sent, true, true);
-        let page = Page::new();
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
-        let texts = texts_of(&nodes);
-        // The help of the switch stands on hover behind the symbol `info`, not as a line; the note of risk stays.
-        assert!(!texts.iter().any(|text| crate::widgets::shown_as_hint(text, &t("aafk_h"))), "aafk_h: {texts:?}");
-        for key in ["aafk_hinweis", "aafk_hinweis_h"] {
-            assert!(texts.iter().any(|text| crate::widgets::shown_as_hint(text, &t(key))), "{key}: {texts:?}");
-        }
-        assert!(has(&nodes, Role::CheckBox, &t("aafk_titel")), "the switch: {nodes:?}");
-        assert!(!texts.contains(&t("aafk_nur_windows").as_str()), "where it can be done there is no such sentence");
-        assert!(!state.anti_afk.shown_on(0.0), "off after every start");
-        assert!(asked.lock().unwrap().is_empty(), "nobody was asked");
-    }
-
-    /// The wait stands under the switch with what the setting holds; without the setting five minutes.
-    #[test]
-    fn the_anti_afk_wait_shows_what_the_player_set() {
-        let game = Game::new("afk-wartezeit");
-        let (mut state, _) = afk_state(&game, anti_afk::Asked::Sent, true, true);
-        let page = Page::new();
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
-        let texts = texts_of(&nodes);
-        // The name in its row, the hint on hover.
-        assert!(
-            texts.contains(&t("aafk_warten").as_str()) && !texts.contains(&t("aafk_warten_h").as_str()),
-            "{texts:?}"
-        );
-        assert_eq!(state.anti_afk.seconds, 300);
-        assert!(game.paths.set_setting(versekit_core::anti_afk::SETTING_INTERVAL, Value::int(20)));
-        state.anti_afk.looked_at = None;
-        page.frame(&Which::Game, &mut state, Vec::new());
-        assert_eq!(state.anti_afk.seconds, 20, "the page shows the setting");
-    }
-
-    /// The page shows the key a press sends: the binding of "wipe visor" in the game, the factory setting
-    /// without one, Alt + X with the reason where it cannot be read.
-    #[test]
-    fn the_anti_afk_block_shows_the_key_from_the_binding_of_the_game() {
-        let game = Game::new("afk-taste");
-        let (mut state, _) = afk_state(&game, anti_afk::Asked::Sent, true, true);
-        let page = Page::new();
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
-        let texts = texts_of(&nodes);
-        assert!(texts.contains(&t("aafk_taste").as_str()), "{texts:?}");
-        // Where the key comes from stands on hover over its row.
-        use versekit_core::anti_afk_key::Origin;
-        assert_eq!(state.anti_afk.chord.origin, Origin::Default, "no file: the factory setting {texts:?}");
-        assert!(texts.contains(&"Alt links + X"), "{texts:?}");
-        let profile = format!("{}/USER/Client/0/Profiles/default", game.live);
-        fs::create_dir_all(&profile).unwrap();
-        let maps = r#"<ActionMaps><ActionProfiles><actionmap name="vehicle_general"><action name="visor_wipe"><rebind input="kb1_lalt+k"/></action></actionmap></ActionProfiles></ActionMaps>"#;
-        fs::write(format!("{profile}/actionmaps.xml"), maps).unwrap();
-        state.anti_afk.looked_at = None;
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
-        let texts = texts_of(&nodes);
-        assert!(texts.contains(&"Alt links + K") && state.anti_afk.chord.origin == Origin::Own, "{texts:?}");
-        fs::write(format!("{profile}/actionmaps.xml"), "<ActionMaps><kaputt").unwrap();
-        state.anti_afk.looked_at = None;
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
-        let texts = texts_of(&nodes);
-        assert!(texts.contains(&"Alt links + X") && state.anti_afk.chord.origin == Origin::Fallback, "{texts:?}");
-    }
-
-    /// The page says that there is a shortcut: the key the overlay registers (in the words of the language shown), or
-    /// that none is set. A key another shortcut holds, one switched off or one the overlay would not take is none.
-    #[test]
-    fn the_anti_afk_block_names_its_shortcut_or_says_that_none_is_set() {
-        use versekit_core::overlay::keys;
-        let game = Game::new("afk-kuerzel");
-        let (mut state, _) = afk_state(&game, anti_afk::Asked::Sent, true, true);
-        let page = Page::new();
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
-        let texts = texts_of(&nodes);
-        assert!(texts.contains(&t("aafk_kuerzel").as_str()), "the row: {texts:?}");
-        assert!(texts.contains(&t("aafk_kuerzel_kein").as_str()), "no key set at first: {texts:?}");
-        assert!(game.paths.set_setting(keys::HOTKEY_ANTI_AFK, Value::str("Strg+Umschalt+F9")));
-        state.anti_afk.looked_at = None;
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
-        let texts = texts_of(&nodes);
-        let key = crate::sample::glance_tiles::hotkey_in(versekit_core::language::current(), "Strg+Umschalt+F9");
-        assert!(texts.contains(&key.as_str()), "the key: {key} in {texts:?}");
-        assert!(!texts.contains(&t("aafk_kuerzel_kein").as_str()), "{texts:?}");
-        // Switched off: none.
-        assert!(game.paths.set_setting(keys::HOTKEY_ANTI_AFK_ON, Value::Bool(false)));
-        state.anti_afk.looked_at = None;
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
-        let texts = texts_of(&nodes);
-        assert!(texts.contains(&t("aafk_kuerzel_kein").as_str()) && !texts.contains(&key.as_str()), "{texts:?}");
-    }
-
-    /// The switch for keys of macro software stands on without the setting, and a click stores the other way.
-    #[test]
-    fn the_switch_for_keys_of_macro_software_is_on_at_first_and_a_click_stores_it() {
-        let game = Game::new("afk-makro");
-        let (mut state, asked) = afk_state(&game, anti_afk::Asked::Sent, true, true);
-        let page = Page::new();
-        page.frame(&Which::Game, &mut state, Vec::new());
-        assert!(state.anti_afk.count_injected, "they count without the setting");
-        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("aafk_makro")));
-        assert!(!versekit_core::anti_afk::injected_count(&game.paths), "stored");
-        assert!(!state.anti_afk.count_injected);
-        assert!(asked.lock().unwrap().is_empty(), "the overlay reads the setting itself");
-        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("aafk_makro")));
-        assert!(versekit_core::anti_afk::injected_count(&game.paths));
-    }
-
-    #[test]
-    fn a_click_asks_the_overlay_says_so_and_shows_the_wish_until_the_file_confirms() {
-        let game = Game::new("afk-klick");
-        let (mut state, asked) = afk_state(&game, anti_afk::Asked::Sent, true, true);
-        let page = Page::new();
-        page.frame(&Which::Game, &mut state, Vec::new());
-        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("aafk_titel")));
-        assert_eq!(*asked.lock().unwrap(), [true]);
-        assert_eq!(state.anti_afk.said, Some((tf("aafk_sagen", &[("0", Arg::from(t("e_an")))]), false)));
-        assert!(state.anti_afk.shown_on(0.5), "the wish stands at once, before the overlay wrote anything");
-        // The overlay switched and wrote it: the switch stands on because of the file.
-        versekit_core::anti_afk::Snapshot { on: true, ..Default::default() }.write(&game.paths).unwrap();
-        state.anti_afk.clicked = None;
-        state.anti_afk.looked_at = None;
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
-        assert!(has(&nodes, Role::CheckBox, &t("aafk_titel")));
-        assert!(state.anti_afk.shown_on(100.0), "{:?}", state.anti_afk.snapshot);
-        // A second click is the other wish.
-        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("aafk_titel")));
-        assert_eq!(*asked.lock().unwrap(), [true, false]);
-        assert_eq!(state.anti_afk.said, Some((tf("aafk_sagen", &[("0", Arg::from(t("e_aus")))]), false)));
-    }
-
-    #[test]
-    fn without_a_reachable_overlay_the_switch_stays_and_the_page_says_where_it_is_switched() {
-        let game = Game::new("afk-ohne-overlay");
-        let (mut state, asked) = afk_state(&game, anti_afk::Asked::NoOverlay, false, true);
-        let page = Page::new();
-        page.frame(&Which::Game, &mut state, Vec::new());
-        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("aafk_titel")));
-        assert_eq!(*asked.lock().unwrap(), [true], "it was tried");
-        assert_eq!(state.anti_afk.said, Some((t("aafk_kein_overlay"), true)));
-        assert!(!state.anti_afk.shown_on(0.5), "nothing was switched");
-    }
-
-    #[test]
-    fn an_overlay_with_higher_rights_that_does_not_take_the_signal_is_told_apart_from_no_overlay() {
-        let game = Game::new("afk-abgelehnt");
-        let (mut state, asked) = afk_state(&game, anti_afk::Asked::Refused, true, true);
-        let page = Page::new();
-        page.frame(&Which::Game, &mut state, Vec::new());
-        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("aafk_titel")));
-        assert_eq!(*asked.lock().unwrap(), [true]);
-        assert_eq!(state.anti_afk.said, Some((t("aafk_abgelehnt"), true)));
-        assert!(!state.anti_afk.shown_on(0.5), "nothing was switched");
-    }
-
-    #[test]
-    fn a_file_of_an_overlay_that_is_gone_does_not_make_the_switch_look_on() {
-        let game = Game::new("afk-alte-datei");
-        versekit_core::anti_afk::Snapshot { on: true, sent: 3, ..Default::default() }.write(&game.paths).unwrap();
-        let (mut state, _) = afk_state(&game, anti_afk::Asked::Sent, false, true);
-        let page = Page::new();
-        page.frame(&Which::Game, &mut state, Vec::new());
-        assert!(!state.anti_afk.shown_on(0.0), "the overlay does not run: off, whatever the file says");
-        let (mut state, _) = afk_state(&game, anti_afk::Asked::Sent, true, true);
-        page.frame(&Which::Game, &mut state, Vec::new());
-        assert!(state.anti_afk.shown_on(0.0), "the overlay runs and the file says on");
-    }
-
-    /// The line under the switch says why it does not press, from what the overlay wrote, and stands on the
-    /// page.
-    #[test]
-    fn the_line_under_the_switch_says_why_it_does_not_press_right_now() {
-        versekit_core::language::with_language(versekit_core::language::Lang::De, the_line_says_why);
-    }
-
-    fn the_line_says_why() {
-        use versekit_core::anti_afk::{Reason, Snapshot};
-        use versekit_core::language::{Lang, with_language};
-        use versekit_core::stick_input::Source;
-        let game = Game::new("afk-grund");
-        let (mut state, _) = afk_state(&game, anti_afk::Asked::Sent, true, true);
-        let page = Page::new();
-        let wall = 1_793_000_000;
-        let mut line = |snapshot: Snapshot| {
-            snapshot.write(&game.paths).unwrap();
-            state.anti_afk.looked_at = None;
-            page.frame(&Which::Game, &mut state, Vec::new());
-            state.anti_afk.status(100.0, wall)
-        };
-        let on = Snapshot { on: true, joystick: true, ..Snapshot::default() };
-        assert_eq!(line(on.clone()), ("Anti-AFK: an".to_string(), false), "before the first beat");
-        let not_in_front = Snapshot { reason: Some(Reason::NotInFront), ..on.clone() };
-        assert_eq!(line(not_in_front.clone()).0, "Anti-AFK an · Star Citizen ist nicht im Vordergrund");
-        let typed = Snapshot {
-            reason: Some(Reason::Waiting),
-            input_at: Some(wall - 4),
-            input_source: Some(Source::Keyboard),
-            ..on.clone()
-        };
-        assert_eq!(line(typed.clone()).0, "Anti-AFK an · wartet: letzte Eingabe vor 4 s (Tastatur)");
-        let flown = Snapshot { input_at: Some(wall - 9), input_source: Some(Source::Stick), ..typed.clone() };
-        assert_eq!(line(flown).0, "Anti-AFK an · wartet: letzte Eingabe vor 9 s (Joystick)");
-        let still = Snapshot { input_at: Some(wall - 30), input_source: None, ..typed };
-        assert_eq!(line(still).0, "Anti-AFK an · wartet: seit 30 s keine Eingabe");
-        let pressed = Snapshot { reason: Some(Reason::Pressed), pressed_at: Some(wall - 12), sent: 1, ..on.clone() };
-        assert_eq!(line(pressed).0, "Anti-AFK an · gedrückt vor 12 s");
-        let blind = line(Snapshot { reason: Some(Reason::Blind), ..on.clone() });
-        assert_eq!(blind, ("Anti-AFK an · drückt nicht: Eingaben lassen sich nicht lesen".to_string(), true));
-        // The page shows the line.
-        not_in_front.write(&game.paths).unwrap();
-        state.anti_afk.looked_at = None;
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
-        let texts = texts_of(&nodes);
-        assert!(texts.contains(&"Anti-AFK an · Star Citizen ist nicht im Vordergrund"), "{texts:?}");
-        // In English.
-        let english = with_language(Lang::En, || state.anti_afk.status(100.0, wall).0);
-        assert_eq!(english, "Anti-AFK on · Star Citizen is not in the foreground");
-    }
-
-    /// The switch takes the state of what the overlay wrote: off, waiting, a press for a moment, a stop; a click
-    /// is believed for a moment, and without an overlay it is off.
-    #[test]
-    fn the_switch_of_the_page_shows_the_state_of_anti_afk() {
-        use versekit_core::anti_afk::{Look, Reason, Snapshot};
-        let game = Game::new("afk-zustand");
-        let (mut state, _) = afk_state(&game, anti_afk::Asked::Sent, true, true);
-        let page = Page::new();
-        let wall = 1_793_000_000;
-        let mut look = |snapshot: Snapshot, wall: i64| {
-            snapshot.write(&game.paths).unwrap();
-            state.anti_afk.looked_at = None;
-            page.frame(&Which::Game, &mut state, Vec::new());
-            state.anti_afk.state(100.0, wall)
-        };
-        assert_eq!(look(Snapshot::default(), wall), Look::Off);
-        let on = Snapshot { on: true, reason: Some(Reason::Waiting), ..Snapshot::default() };
-        assert_eq!(look(on.clone(), wall), Look::Waiting);
-        let pressed = Snapshot { reason: Some(Reason::Pressed), pressed_at: Some(wall), ..on.clone() };
-        assert_eq!(look(pressed.clone(), wall), Look::Pressed, "the second of the press");
-        assert_eq!(look(pressed.clone(), wall + 1), Look::Pressed);
-        assert_eq!(look(pressed, wall + 2), Look::Waiting, "the yellow is over");
-        assert_eq!(look(Snapshot { stop: Some("aafk_err_admin".into()), ..Snapshot::default() }, wall), Look::Stopped);
-        assert_eq!(look(Snapshot { reason: Some(Reason::Blind), ..on.clone() }, wall), Look::Blind);
-        // The colours: the scheme's, one per state.
-        for scheme in versekit_core::theme::schemes() {
-            let tint = |look| crate::overlay::Tone::of_anti_afk(look).tint(scheme, scheme.sub);
-            assert_eq!(
-                [Look::Off, Look::Waiting, Look::Pressed, Look::Stopped, Look::Blind].map(tint),
-                [scheme.sub, scheme.accent, scheme.yellow, scheme.red, scheme.red],
-                "{}",
-                scheme.id
-            );
-        }
-        // A click is believed for a moment; without an overlay the switch is off whatever the file says.
-        let (mut gone, _) = afk_state(&game, anti_afk::Asked::NoOverlay, false, true);
-        on.write(&game.paths).unwrap();
-        page.frame(&Which::Game, &mut gone, Vec::new());
-        assert_eq!(gone.anti_afk.state(100.0, wall), Look::Off);
-        let (mut clicked, _) = afk_state(&game, anti_afk::Asked::Sent, true, true);
-        Snapshot::default().write(&game.paths).unwrap();
-        page.frame(&Which::Game, &mut clicked, Vec::new());
-        assert!(page.click(&Which::Game, &mut clicked, Role::CheckBox, &t("aafk_titel")));
-        assert_eq!(clicked.anti_afk.state(0.5, wall), Look::Waiting);
-        assert_eq!(clicked.anti_afk.state(10.0, wall), Look::Off, "the file says off");
-    }
-
-    /// The switch and the line under it never contradict each other: what a click said stands for a moment,
-    /// then the file speaks, also when the overlay switched off by itself.
-    #[test]
-    fn a_click_that_said_on_does_not_stay_next_to_a_switch_that_is_off() {
-        use versekit_core::anti_afk::Snapshot;
-        let game = Game::new("afk-widerspruch");
-        let (mut state, _) = afk_state(&game, anti_afk::Asked::Sent, true, true);
-        let page = Page::new();
-        page.frame(&Which::Game, &mut state, Vec::new());
-        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("aafk_titel")));
-        let said_on = tf("aafk_sagen", &[("0", Arg::from(t("e_an")))]);
-        assert_eq!(state.anti_afk.status(0.5, 0), (said_on.clone(), false), "the click is believed for a moment");
-        // The overlay never wrote "on" (or switched off since): the switch is off, and so is the line.
-        assert!(!state.anti_afk.shown_on(10.0));
-        let said_off = tf("aafk_sagen", &[("0", Arg::from(t("e_aus")))]);
-        assert_eq!(state.anti_afk.status(10.0, 0), (said_off, false));
-        // A stop of the overlay: the line says why, in red.
-        Snapshot {
-            failure: Some(("aafk_err_admin".into(), "2026-10-24 00:19".into())),
-            stop: Some("aafk_err_admin".into()),
-            ..Snapshot::default()
-        }
-        .write(&game.paths)
-        .unwrap();
-        state.anti_afk.looked_at = None;
-        page.frame(&Which::Game, &mut state, Vec::new());
-        assert_eq!(state.anti_afk.status(10.0, 0), (t("aafk_err_admin"), true));
-        // A stop of an earlier run that the switching on forgot: off, not red.
-        Snapshot { failure: Some(("aafk_err_admin".into(), "2026-10-24 00:19".into())), ..Snapshot::default() }
-            .write(&game.paths)
-            .unwrap();
-        state.anti_afk.looked_at = None;
-        page.frame(&Which::Game, &mut state, Vec::new());
-        assert!(!state.anti_afk.status(10.0, 0).1);
-        // No overlay: the line says so, whatever the file says.
-        let (mut gone, _) = afk_state(&game, anti_afk::Asked::NoOverlay, false, true);
-        Snapshot { on: true, ..Snapshot::default() }.write(&game.paths).unwrap();
-        page.frame(&Which::Game, &mut gone, Vec::new());
-        assert_eq!(gone.anti_afk.status(10.0, 0), (t("aafk_kein_overlay"), false));
-    }
-
-    #[test]
-    fn where_the_system_cannot_do_it_there_is_no_switch_but_the_sentence_and_the_note_of_risk() {
-        let game = Game::new("afk-linux");
-        let (mut state, asked) = afk_state(&game, anti_afk::Asked::Sent, true, false);
-        let page = Page::new();
-        let (nodes, _) = page.frame(&Which::Game, &mut state, Vec::new());
-        let texts = texts_of(&nodes);
-        assert!(texts.contains(&t("aafk_nur_windows").as_str()) && texts.contains(&t("aafk_h").as_str()), "{texts:?}");
-        assert!(texts.contains(&t("aafk_hinweis").as_str()), "the note of risk stays: {texts:?}");
-        assert!(!has(&nodes, Role::CheckBox, &t("aafk_titel")));
-        assert!(asked.lock().unwrap().is_empty());
     }
 
     // The block user.cfg at the foot of the page Spiel.
@@ -3401,8 +3206,10 @@ mod tests {
         assert!(page.click(&Which::Game, &mut state, Role::Button, &t("s_kk_kopieren")));
         assert!(!state.channel_copy.asking, "blocked while a ticked part is missing in the source");
         // Controls off: graphics and user.cfg go.
-        assert!(page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_kk_steuerung"))
-            || page.click(&Which::Game, &mut state, Role::Switch, &t("s_kk_steuerung")));
+        assert!(
+            page.click(&Which::Game, &mut state, Role::CheckBox, &t("s_kk_steuerung"))
+                || page.click(&Which::Game, &mut state, Role::Switch, &t("s_kk_steuerung"))
+        );
         assert_eq!(state.channel_copy.parts, [true, false, true]);
         assert!(page.click(&Which::Game, &mut state, Role::Button, &t("s_kk_kopieren")));
         assert!(state.channel_copy.asking, "it asks before it writes");

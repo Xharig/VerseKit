@@ -149,10 +149,12 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JobOrdersState) {
 }
 
 fn order_part(ui: &mut Ui, scheme: &Scheme, order: &JobOrder) {
-    let head = tf(
-        "s_au_kopf",
-        &[("nummer", Arg::from(order.number)), ("status", Arg::from(status_text(&order.status)))],
-    );
+    let mut head =
+        tf("s_au_kopf", &[("nummer", Arg::from(order.number)), ("status", Arg::from(status_text(&order.status)))]);
+    if let Some(place) = order.priority {
+        head.push_str(" · ");
+        head.push_str(&tf("s_au_prio", &[("n", Arg::from(place))]));
+    }
     ui.label(RichText::new(head).strong());
     let units = tf(
         "s_au_einheiten",
@@ -160,12 +162,58 @@ fn order_part(ui: &mut Ui, scheme: &Scheme, order: &JobOrder) {
     );
     ui.label(RichText::new(units).small().color(color(scheme.sub)));
     for line in &order.lines {
-        let progress = format!("{} / {} {}", amount(line.done), amount(line.wanted), line.unit.replace("PIECE", &t("s_au_stueck")));
+        let progress = format!(
+            "{} / {} {}",
+            amount(line.done),
+            amount(line.wanted),
+            line.unit.replace("PIECE", &t("s_au_stueck"))
+        );
         let shown = match line.name.as_str() {
             "" => progress,
             name => format!("{name}: {progress}"),
         };
-        crate::links::name_link_text(ui, &[crate::links::Kind::Ore, crate::links::Kind::Item], &line.name, RichText::new(shown), None);
+        crate::links::name_link_text(
+            ui,
+            &[crate::links::Kind::Ore, crate::links::Kind::Item],
+            &line.name,
+            RichText::new(shown),
+            None,
+        );
+    }
+    if let Some(settlement) = &order.settlement {
+        let money = |key: &str, value: i64| tf(key, &[("n", Arg::from(formats::count(current(), value)))]);
+        let mut parts = Vec::new();
+        if settlement.remaining > 0 {
+            parts.push(money("s_au_rest", settlement.remaining));
+        }
+        if settlement.overpaid > 0 {
+            parts.push(money("s_au_ueberzahlt", settlement.overpaid));
+        }
+        if settlement.open {
+            parts.push(t("s_au_abrechnung"));
+        }
+        if !parts.is_empty() {
+            ui.label(RichText::new(parts.join(" · ")).small().color(color(scheme.sub)));
+        }
+    }
+    let mut facts = Vec::new();
+    if !order.contact.is_empty() {
+        facts.push(tf("s_au_kontakt", &[("name", Arg::from(order.contact.as_str()))]));
+    }
+    if !order.assignees.is_empty() {
+        let names: Vec<String> = order
+            .assignees
+            .iter()
+            .map(|a| if a.own { format!("{} ({})", a.name, t("s_au_du")) } else { a.name.clone() })
+            .collect();
+        facts.push(tf("s_au_bearbeiter", &[("namen", Arg::from(names.join(", ")))]));
+    }
+    if let Some(when) = order.updated {
+        facts.push(tf("s_au_geaendert", &[("zeit", Arg::from(formats::date_time(current(), when)))]));
+    }
+    if !facts.is_empty() {
+        // The words of other members: shown as text only.
+        ui.label(RichText::new(facts.join(" · ")).small().color(color(scheme.sub)));
     }
     if !order.comment.is_empty() {
         // The author's words: shown as text only.
@@ -225,8 +273,14 @@ mod tests {
         let order = r#"{"id": "o1", "number": 412, "kind": "MATERIAL", "status": "OPEN",
             "requestingUnit": {"name": "Alpha"}, "responsibleUnit": {"name": "Beta"}, "relations": ["requesting"],
             "materials": [{"material": {"name": "Agricium"}, "unit": "SCU", "requested": 32, "handedOver": 12.5}],
+            "priority": 3, "contact": "Kontakt#9", "updatedAt": "2026-11-20T08:15:30Z",
+            "assignees": [{"name": "Miner Mira", "own": true, "note": null}, {"name": "Hauler Hank", "own": false}],
             "comment": "Geheimwort"}"#;
         double.add_job_order("o1", jsonio::loads(order).expect("order"));
+        let money = r#"{"id": "o2", "number": 414, "kind": "AUEC", "status": "COMPLETED", "priority": null,
+            "requestingUnit": {"name": "Alpha"}, "responsibleUnit": {"name": "Beta"}, "relations": ["requesting"],
+            "target": 250000, "netHandedOver": 260000, "remaining": 0, "overpaid": 10000, "settlementOpen": true}"#;
+        double.add_job_order("o2", jsonio::loads(money).expect("order"));
         let wire = crate::basetool_page::Wire::over_double(&double, &dir);
         let ctx = egui::Context::default();
         crate::install(&ctx);
@@ -251,14 +305,28 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(page.contains("412") && page.contains("Agricium: 12,50 / 32 SCU"), "{page} {:?}", state.error);
+        for wanted in [
+            "#412 · offen · Priorität 3",
+            "Ansprechpartner: Kontakt#9 · Bearbeiter: Miner Mira (du), Hauler Hank · Zuletzt geändert: ",
+        ] {
+            assert!(page.contains(wanted), "{wanted}: {page}");
+        }
+        state.view = 0;
+        let closed = painted(&ctx, &mut state);
+        assert!(closed.contains("Überzahlt: 10.000 aUEC · Abrechnung im Basetool offen"), "{closed}");
+        assert!(!closed.contains("Noch offen: 0"), "an amount of nothing is not said: {closed}");
+        assert!(!closed.contains("#414 · abgeschlossen · Priorität"), "a closed order has no place: {closed}");
         let mut folders = vec![std::path::PathBuf::from(&dir)];
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder).expect("folder").flatten() {
                 if entry.path().is_dir() {
                     folders.push(entry.path());
                 } else {
-                    let content = String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap_or_default()).into_owned();
-                    assert!(!content.contains("Geheimwort"), "{}", entry.path().display());
+                    let content =
+                        String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap_or_default()).into_owned();
+                    for secret in ["Geheimwort", "Kontakt#9", "Miner Mira"] {
+                        assert!(!content.contains(secret), "{secret}: {}", entry.path().display());
+                    }
                 }
             }
         }

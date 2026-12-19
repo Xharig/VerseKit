@@ -173,7 +173,7 @@ impl Failure {
 
     /// Is the reason that the game runs (or nobody can tell)?
     pub fn game_not_quiet(&self) -> bool {
-        matches!(self, Failure::Write(WriteError::GameRuns | WriteError::GameUnknown))
+        matches!(self, Failure::Write(WriteError::GameRuns | WriteError::GameEnded | WriteError::GameUnknown))
     }
 }
 
@@ -873,9 +873,7 @@ pub fn bind_action_text(
                 let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
                 // On a line of its own: a line before it with its indent; else right before it on the same line.
                 let edit = match line_indent(text, at) {
-                    Some(indent) => {
-                        Edit { range: line..line, with: format!("{indent}{}{nl}", rebind(&full)) }
-                    }
+                    Some(indent) => Edit { range: line..line, with: format!("{indent}{}{nl}", rebind(&full)) },
                     _ => Edit { range: at..at, with: rebind(&full) },
                 };
                 edits.push(edit);
@@ -1000,7 +998,20 @@ pub fn move_home_text(text: &str, profile: &crate::controls::Profile) -> Result<
             let device = format!("{}{}", &hit[1], &hit[2]);
             let kind = hit[1].to_string();
             let input = line[hit.get(0).map_or(0, |m| m.end())..].to_string();
-            if holds_kind(&out, &item.action, &item.to, &kind) && !carried.iter().any(|c: &String| c.starts_with(&kind)) {
+            // ⚠ A line of a stick, a pad or a mouse is never dropped: the keyboard line of the new place wins over the
+            // one carried (they exclude each other), but a stick line the new place does not hold exactly stands there
+            // as one more rebind of the action, also where it holds another line of the same kind.
+            if matches!(kind.as_str(), "js" | "gp" | "mo") {
+                if holds_line(&out, &item.action, &item.to, &line) {
+                    item.kept_there.push(line);
+                } else {
+                    out = add_rebind_text(&out, &item.action, &item.to, &line)?;
+                    carried.push(line);
+                }
+                continue;
+            }
+            if holds_kind(&out, &item.action, &item.to, &kind) && !carried.iter().any(|c: &String| c.starts_with(&kind))
+            {
                 item.kept_there.push(line);
                 continue;
             }
@@ -1009,7 +1020,73 @@ pub fn move_home_text(text: &str, profile: &crate::controls::Profile) -> Result<
         }
         item.lines = carried;
     }
+    // The last word: no line of a stick, a pad or a mouse may be missing in the result.
+    other_inputs_kept(text, &out)?;
     Ok((out, moved))
+}
+
+/// The `(action, input)` pairs of every stick, pad and mouse line of a binding file, wherever they stand (the
+/// `actionmap` does not count: a moved line keeps its input).
+fn other_inputs(text: &str) -> Option<std::collections::BTreeSet<(String, String)>> {
+    let document = parse(text)?;
+    Some(
+        document
+            .descendants()
+            .filter(|n| is_element(*n, "action"))
+            .flat_map(|action| {
+                let name = action.attribute("name").unwrap_or("").to_string();
+                action
+                    .children()
+                    .filter(|n| is_element(*n, "rebind"))
+                    .filter_map(|n| n.attribute("input"))
+                    .map(|input| input.trim().to_ascii_lowercase())
+                    .filter(|input| ["js", "gp", "mo"].iter().any(|kind| input.starts_with(kind)))
+                    .map(move |input| (name.clone(), input))
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+    )
+}
+
+/// Does `new` still hold every stick, pad and mouse line of `old`? A change that only moves lines may not lose one.
+pub fn other_inputs_kept(old: &str, new: &str) -> Result<(), Failure> {
+    let (Some(before), Some(after)) = (other_inputs(old), other_inputs(new)) else { return Err(Failure::Unreadable) };
+    if before.is_subset(&after) { Ok(()) } else { Err(Failure::OthersTouched) }
+}
+
+/// Does the `actionmap` `section` hold exactly this line (`js1_button10`) for `action`?
+fn holds_line(text: &str, action: &str, section: &str, line: &str) -> bool {
+    let Some(document) = parse(text) else { return false };
+    let wanted = line.trim().to_ascii_lowercase();
+    profiles_of(&document)
+        .descendants()
+        .filter(|n| is_element(*n, "actionmap") && n.attribute("name").unwrap_or("") == section)
+        .flat_map(|group| {
+            group.children().filter(|n| is_element(*n, "action") && n.attribute("name").unwrap_or("") == action)
+        })
+        .flat_map(|node| node.children().filter(|n| is_element(*n, "rebind")))
+        .filter_map(|rebind| rebind.attribute("input"))
+        .any(|input| input.trim().to_ascii_lowercase() == wanted)
+}
+
+/// The text with one more line `full` (`js1_button10`) at the end of the action in the `actionmap`, next to what the
+/// action holds already; the group and the action are made where they are missing.
+fn add_rebind_text(text: &str, action: &str, section: &str, full: &str) -> Result<String, Failure> {
+    let document = parse(text).ok_or(Failure::Unreadable)?;
+    let parent = profiles_of(&document);
+    let group =
+        parent.descendants().find(|n| is_element(*n, "actionmap") && n.attribute("name").unwrap_or("") == section);
+    let target = group
+        .and_then(|g| g.children().find(|n| is_element(*n, "action") && n.attribute("name").unwrap_or("") == action));
+    let Some(target) = target else {
+        // No action there yet: the plain way makes group and action.
+        let hit = prefix_pattern().captures(full).ok_or(Failure::Nothing)?;
+        let id = format!("{}{}", &hit[1], &hit[2]);
+        let input = full[hit.get(0).map_or(0, |m| m.end())..].to_string();
+        return bind_action_text(text, action, section, &id, &input);
+    };
+    let child = format!("<rebind input=\"{}\"/>", escape(full));
+    Ok(apply(text, vec![append_child(text, target, &child)]))
 }
 
 /// Does the `actionmap` `section` of `text` hold a line of `action` on a device of the kind `kind` (`kb`, `js`)?
@@ -1019,7 +1096,9 @@ pub(crate) fn holds_kind(text: &str, action: &str, section: &str, kind: &str) ->
     parent
         .descendants()
         .filter(|n| is_element(*n, "actionmap") && n.attribute("name").unwrap_or("") == section)
-        .flat_map(|group| group.children().filter(|n| is_element(*n, "action") && n.attribute("name").unwrap_or("") == action))
+        .flat_map(|group| {
+            group.children().filter(|n| is_element(*n, "action") && n.attribute("name").unwrap_or("") == action)
+        })
         .flat_map(|node| node.children().filter(|n| is_element(*n, "rebind")))
         .filter_map(|rebind| rebind.attribute("input"))
         .any(|input| prefix_pattern().captures(input.trim()).is_some_and(|hit| &hit[1] == kind))
@@ -1127,7 +1206,8 @@ pub(crate) fn keyboard_and_these_mice(old: &str, new: &str, mice: &[String]) -> 
         }
         None => true,
     });
-    let allowed = |line: &String| mice.iter().any(|m| line.eq_ignore_ascii_case(&format!("<rebind input=\"mo1_{m}\"/>")));
+    let allowed =
+        |line: &String| mice.iter().any(|m| line.eq_ignore_ascii_case(&format!("<rebind input=\"mo1_{m}\"/>")));
     if before.iter().chain(after.iter()).all(allowed) { Ok(()) } else { Err(Failure::OthersTouched) }
 }
 
@@ -1204,7 +1284,9 @@ fn holds_key(text: &str, action: &str, key: &str) -> Result<bool, Failure> {
     Ok(document.descendants().any(|n| {
         is_element(n, "action")
             && n.attribute("name") == Some(action)
-            && n.children().any(|r| is_element(r, "rebind") && r.attribute("input").is_some_and(|v| v.trim().eq_ignore_ascii_case(&ours)))
+            && n.children().any(|r| {
+                is_element(r, "rebind") && r.attribute("input").is_some_and(|v| v.trim().eq_ignore_ascii_case(&ours))
+            })
     }))
 }
 
@@ -1339,13 +1421,23 @@ mod tests {
     fn a_keyboard_line_goes_first_in_its_action_also_where_the_action_stands_on_one_line() {
         let text = r#"<ActionMaps><ActionProfiles profileName="default"><actionmap name="seat_general"><action name="v_x"><rebind input="js2_button19"/></action></actionmap></ActionProfiles></ActionMaps>"#;
         let out = bind_action_text(text, "v_x", "seat_general", "kb1", "rctrl+a").expect("bound");
-        assert!(out.contains(r#"<action name="v_x"><rebind input="kb1_rctrl+a"/><rebind input="js2_button19"/></action>"#), "{out}");
+        assert!(
+            out.contains(r#"<action name="v_x"><rebind input="kb1_rctrl+a"/><rebind input="js2_button19"/></action>"#),
+            "{out}"
+        );
         // A pad line still goes to the end, a keyboard line behind the stick moves to the front.
         let pad = bind_action_text(&out, "v_x", "seat_general", "gp1", "a").expect("bound");
         assert!(pad.contains(r#"<rebind input="js2_button19"/><rebind input="gp1_a"/></action>"#), "{pad}");
-        let behind = text.replace(r#"<rebind input="js2_button19"/>"#, r#"<rebind input="js2_button19"/><rebind input="kb1_lalt+b"/>"#);
+        let behind = text.replace(
+            r#"<rebind input="js2_button19"/>"#,
+            r#"<rebind input="js2_button19"/><rebind input="kb1_lalt+b"/>"#,
+        );
         let moved = bind_action_text(&behind, "v_x", "seat_general", "kb1", "rctrl+c").expect("bound");
-        assert!(moved.contains(r#"<action name="v_x"><rebind input="kb1_rctrl+c"/><rebind input="js2_button19"/></action>"#), "{moved}");
+        assert!(
+            moved
+                .contains(r#"<action name="v_x"><rebind input="kb1_rctrl+c"/><rebind input="js2_button19"/></action>"#),
+            "{moved}"
+        );
     }
 
     #[test]
@@ -1819,7 +1911,8 @@ mod tests {
         assert!(!undone.contains("v_empty\">"), "the action left without a line goes with it");
         // Taking out what was put in gives the text of before, byte for byte; only the action that was empty before
         // goes with its line (an empty action binds nothing).
-        let (whole, _) = unbind_added_text(&bind_many_text(&text, &items[..1]).expect("added"), &back[..1]).expect("undone");
+        let (whole, _) =
+            unbind_added_text(&bind_many_text(&text, &items[..1]).expect("added"), &back[..1]).expect("undone");
         assert_eq!(whole, text.replace("   <action name=\"v_empty\"/>\n", ""));
     }
 

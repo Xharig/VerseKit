@@ -30,10 +30,10 @@
 //! The fetch itself is [`crate::trade::fetch_slots`] on its own thread; the pages read the store again when the
 //! file changed.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
+use versekit_core::language::SpawnWithLanguage as _;
 
 use versekit_core::erkul_fetch::{self, Feed, ShipRow};
 use versekit_core::paths::Paths;
@@ -174,7 +174,9 @@ impl SlotSync {
         run.running = true;
         drop(run);
         let inner = Arc::clone(&self.inner);
-        let started = std::thread::Builder::new().name("erkul-steckplaetze".to_string()).spawn_with_language(move || work(&inner));
+        let started = std::thread::Builder::new()
+            .name("erkul-steckplaetze".to_string())
+            .spawn_with_language(move || work(&inner));
         if started.is_err() {
             if let Ok(mut run) = self.inner.run.lock() {
                 run.running = false;
@@ -426,8 +428,11 @@ pub(crate) mod tests {
             {"name": "Kraken", "hersteller": "Drake", "hkurz": "DRAK"}]}"#;
         let (paths, dir) = folder("concept", hangar);
         let build = |live: &str| {
-            std::fs::write(dir.join("spielstand.json"), format!(r#"{{"live":"{live}","ptu":"","format":1,"geholt":1.0}}"#))
-                .unwrap();
+            std::fs::write(
+                dir.join("spielstand.json"),
+                format!(r#"{{"live":"{live}","ptu":"","format":1,"geholt":1.0}}"#),
+            )
+            .unwrap();
         };
         build("4.3.0");
         let counter = Counter::new("4.3");
@@ -441,7 +446,8 @@ pub(crate) mod tests {
         }
         assert_eq!((sync.runs(), counter.catalogs()), (1, 1));
         // A wish changes the list of ships: the next entering fetches once.
-        let wished = hangar.replace(r#""format": 1,"#, r#""format": 1, "wunsch": [{"name": "Gladius", "hersteller": "Aegis"}],"#);
+        let wished = hangar
+            .replace(r#""format": 1,"#, r#""format": 1, "wunsch": [{"name": "Gladius", "hersteller": "Aegis"}],"#);
         std::fs::write(dir.join(versekit_core::hangar::FILE), wished).unwrap();
         assert_eq!(sync.request(&paths, Trigger::PageOpen), Answer::Started);
         assert!(sync.wait_idle(WAIT));

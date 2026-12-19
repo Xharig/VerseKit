@@ -59,10 +59,10 @@
 //! names a key: on a German layout the key that makes `Z` is `y`. Where the toolkit tells no place, the sign
 //! it made is taken. A modifier held down changes nothing (`Shift+7` is `7`, not `/`).
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{Context, Key, PointerButton, RichText, Ui};
 use versekit_core::controls::{self, Devices};

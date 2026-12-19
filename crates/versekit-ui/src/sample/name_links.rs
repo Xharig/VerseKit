@@ -135,7 +135,10 @@ fn the_hover_of_a_name_stands_on_the_page_in_both_languages() {
         let said = versekit_core::language::t("ui_name_oeffnet");
         let said = said.split("{0}").next().unwrap_or_default().to_string();
         assert!(
-            output.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text().starts_with(said.as_str()))),
+            output
+                .shapes
+                .iter()
+                .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text().starts_with(said.as_str()))),
             "{word}: no hover"
         );
         let ground = crate::color(versekit_core::theme::by_id(versekit_core::theme::DEFAULT).expect("scheme").bg);

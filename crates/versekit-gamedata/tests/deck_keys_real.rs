@@ -48,8 +48,13 @@ fn others_on(all: &controls::Devices, action: &str, group: &str, input: &str, pr
 #[test]
 #[ignore = "reads the real game and bindings"]
 fn every_key_of_the_deck_is_safe_and_its_own_after_the_plan() {
-    let names: Vec<String> =
-        std::fs::read_to_string(var("VERSEKIT_DECK_ACTIONS")).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    let names: Vec<String> = std::fs::read_to_string(var("VERSEKIT_DECK_ACTIONS"))
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
     let maps = std::fs::read_to_string(var("VERSEKIT_DECK_MAPS")).unwrap();
     let game = GameData::open_file(var("VERSEKIT_DECK_P4K")).unwrap();
     let profile = Profile::from_xml(&profile_xml(&game).unwrap()).unwrap();
@@ -97,10 +102,17 @@ fn every_key_of_the_deck_is_safe_and_its_own_after_the_plan() {
             (true, false) => "eigen",
             (false, _) => "werk",
         };
-        out.push_str(&format!("{name}|{plan}|{key}|{source}|{}|{}\n", if safe { "ja" } else { "NEIN" }, others.join(", ")));
+        out.push_str(&format!(
+            "{name}|{plan}|{key}|{source}|{}|{}\n",
+            if safe { "ja" } else { "NEIN" },
+            others.join(", ")
+        ));
     }
     out.push_str(&format!("\nnicht sicher oder nicht sendbar: {problems}\n"));
-    out.push_str(&format!("andere Geraetezeilen unberuehrt: {:?}\n", joysticks_write_check(&maps, &after_text, &moved)));
+    out.push_str(&format!(
+        "andere Geraetezeilen unberuehrt: {:?}\n",
+        joysticks_write_check(&maps, &after_text, &moved)
+    ));
     let untouched = joysticks_write_check(&maps, &after_text, &moved);
     std::fs::write(var("VERSEKIT_DECK_REPORT"), out).unwrap();
     assert_eq!(problems, 0, "every key of the deck is safe and can be sent after the plan");
@@ -117,8 +129,13 @@ fn every_key_of_the_deck_is_safe_and_its_own_after_the_plan() {
 #[test]
 #[ignore = "reads the real game"]
 fn the_factory_keys_of_the_deck_are_written_for_the_plugin() {
-    let names: Vec<String> =
-        std::fs::read_to_string(var("VERSEKIT_DECK_ACTIONS")).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    let names: Vec<String> = std::fs::read_to_string(var("VERSEKIT_DECK_ACTIONS"))
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
     let game = GameData::open_file(var("VERSEKIT_DECK_P4K")).unwrap();
     let profile = Profile::from_xml(&profile_xml(&game).unwrap()).unwrap();
     let also = std::env::var("VERSEKIT_DECK_P4K_ALSO")
@@ -157,5 +174,8 @@ fn joysticks_write_check(old: &str, new: &str, mice: &[String]) -> bool {
         }
         None => true,
     });
-    before.iter().chain(after.iter()).all(|line| mice.iter().any(|m| line.eq_ignore_ascii_case(&format!("<rebind input=\"mo1_{m}\"/>"))))
+    before
+        .iter()
+        .chain(after.iter())
+        .all(|line| mice.iter().any(|m| line.eq_ignore_ascii_case(&format!("<rebind input=\"mo1_{m}\"/>"))))
 }

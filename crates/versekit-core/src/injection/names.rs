@@ -192,10 +192,8 @@ fn most_frequent(values: Vec<String>) -> Option<String> {
 /// as `(key, text)`, the text without a tag of ours or a foreign one; `present` holds the keys of every line of the
 /// file in lower case (a key with a line is never filled, whatever it says).
 pub fn fill(names: &HashMap<String, (String, String)>, present: &HashSet<String>, needs: &[NameNeed]) -> Vec<Filled> {
-    let open: Vec<&NameNeed> = needs
-        .iter()
-        .filter(|need| !need.key.is_empty() && !present.contains(&need.key.to_lowercase()))
-        .collect();
+    let open: Vec<&NameNeed> =
+        needs.iter().filter(|need| !need.key.is_empty() && !present.contains(&need.key.to_lowercase())).collect();
     let mut formed: HashMap<String, Filled> = HashMap::new();
 
     // Base names, from the variants with a quoted edition name.
@@ -216,10 +214,7 @@ pub fn fill(names: &HashMap<String, (String, String)>, present: &HashSet<String>
         if let Some((base, from)) = results.first().cloned()
             && results.iter().all(|(other, _)| *other == base)
         {
-            formed.insert(
-                lower,
-                Filled { key: need.key.clone(), text: base, how: How::Base, from: from.to_string() },
-            );
+            formed.insert(lower, Filled { key: need.key.clone(), text: base, how: How::Base, from: from.to_string() });
         }
     }
 
@@ -337,7 +332,10 @@ mod tests {
         let needs = [need("item_Nameksar_lmg_energy_01"), mag("item_Nameksar_lmg_energy_01_mag", Some(60))];
         let formed = fill(&names(&FILE), &present(&FILE), &needs);
         let magazine = formed.iter().find(|f| f.how == How::Magazine).expect("magazine");
-        assert_eq!(magazine.text, "Verdict LMG Battery (60 Cap)", "the word of the energy weapons, their commonest unit");
+        assert_eq!(
+            magazine.text, "Verdict LMG Battery (60 Cap)",
+            "the word of the energy weapons, their commonest unit"
+        );
         assert_eq!(magazine.from, "item_Nameksar_lmg_energy_01");
         // Ballistic magazines are no batteries.
         let formed = fill(&names(&FILE), &present(&FILE), &[mag("item_Nameglsn_shotgun_ballistic_01_mag", Some(12))]);
@@ -352,19 +350,29 @@ mod tests {
         // The weapon has no name.
         assert!(fill(&names(&FILE), &present(&FILE), &[mag("item_Nameasad_rifle_energy_01_mag", Some(30))]).is_empty());
         // One magazine of the kind is no witness of how the language words it.
-        let file = [("item_Nameabc_rifle_multi_01", "Rifle X"), ("item_Namexyz_rifle_multi_01_mag", "Rifle Y Magazine (5 cap)")];
+        let file = [
+            ("item_Nameabc_rifle_multi_01", "Rifle X"),
+            ("item_Namexyz_rifle_multi_01_mag", "Rifle Y Magazine (5 cap)"),
+        ];
         assert!(fill(&names(&file), &present(&file), &[mag("item_Nameabc_rifle_multi_01_mag", Some(30))]).is_empty());
     }
 
     #[test]
     fn a_short_name_is_the_full_name_of_the_same_item() {
         let file = [("item_Namebehr_smg_ballistic_01", "P8-SC SMG")];
-        let formed = fill(&names(&file), &present(&file), &[short("item_Namebehr_smg_ballistic_01_short", "item_Namebehr_smg_ballistic_01")]);
+        let formed = fill(
+            &names(&file),
+            &present(&file),
+            &[short("item_Namebehr_smg_ballistic_01_short", "item_Namebehr_smg_ballistic_01")],
+        );
         assert_eq!(formed.len(), 1);
         assert_eq!(formed[0].text, "P8-SC SMG");
         assert_eq!(formed[0].how, How::Short);
         // The short name of a base name that was formed itself.
-        let needs = [need("item_Nameksar_lmg_energy_01"), short("item_Nameksar_lmg_energy_01_short", "item_Nameksar_lmg_energy_01")];
+        let needs = [
+            need("item_Nameksar_lmg_energy_01"),
+            short("item_Nameksar_lmg_energy_01_short", "item_Nameksar_lmg_energy_01"),
+        ];
         let formed = fill(&names(&FILE), &present(&FILE), &needs);
         assert_eq!(formed.iter().find(|f| f.how == How::Short).map(|f| f.text.as_str()), Some("Verdict LMG"));
     }

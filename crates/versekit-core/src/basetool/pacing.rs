@@ -111,7 +111,13 @@ fn ops(change_set: &Value) -> &[Value] {
 
 /// The change sets without the operations that stay back, and the refusals remembered for these. `release`: a
 /// sync button, everything goes.
-pub fn leave_out(state: &Map, route: &str, sets: &[ChangeSet], now: f64, release: bool) -> (Vec<ChangeSet>, Vec<Failure>) {
+pub fn leave_out(
+    state: &Map,
+    route: &str,
+    sets: &[ChangeSet],
+    now: f64,
+    release: bool,
+) -> (Vec<ChangeSet>, Vec<Failure>) {
     let known = if release { Map::new() } else { remembered(state, route) };
     let mut failed = Vec::new();
     let mut out = Vec::new();
@@ -207,7 +213,13 @@ mod tests {
     fn a_refused_operation_stays_back_with_its_reason_until_it_changes_a_day_passes_or_a_button_releases_it() {
         let mut state = Map::new();
         let planned = [set(vec![("a", 1.0), ("b", 2.0)])];
-        remember(&mut state, "/r", &planned, &[refused(&op("a", 1.0), "a", "AMBIGUOUS"), (op_hash(&op("b", 2.0)), "b".into(), None)], 100.0);
+        remember(
+            &mut state,
+            "/r",
+            &planned,
+            &[refused(&op("a", 1.0), "a", "AMBIGUOUS"), (op_hash(&op("b", 2.0)), "b".into(), None)],
+            100.0,
+        );
         let (sent, failed) = leave_out(&state, "/r", &planned, 200.0, false);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].1, ["b"], "the applied one is not remembered");

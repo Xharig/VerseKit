@@ -201,6 +201,75 @@ impl RoutesState {
         state
     }
 
+    /// The page on made-up trading posts and trips, for the sample page: a start and a destination chosen, the
+    /// direct trips and a way over a stop calculated. Nothing of it is a real price; it reads no file.
+    pub fn sample() -> RoutesState {
+        use versekit_core::routes::{Start, Trip};
+        use versekit_core::selling::Terminal;
+        let mut state = RoutesState::default();
+        let posts = [
+            ("8", "Teasa Spaceport", "Lorville", false),
+            ("7", "TDD", "Area18", false),
+            ("9", "Seraphim Station", "Crusader", true),
+        ];
+        for (ident, name, place, station) in posts {
+            let terminal = Terminal {
+                name: name.into(),
+                place: place.into(),
+                system: "Stanton".into(),
+                station: Some(station),
+                ..Terminal::default()
+            };
+            state.selling.terminals.set(ident, terminal);
+        }
+        let trip = |good: &str, dest: &str, buy: f64, sell: f64, stock: i64, distance: f64| {
+            let (name, place, _) =
+                posts.iter().find(|(ident, ..)| *ident == dest).map_or(("", "", false), |p| (p.1, p.2, p.3));
+            Trip {
+                good: good.into(),
+                dest: dest.into(),
+                dest_name: name.into(),
+                dest_place: place.into(),
+                dest_system: "Stanton".into(),
+                buy,
+                sell,
+                profit_scu: sell - buy,
+                stock,
+                demand: 400,
+                distance,
+            }
+        };
+        let fetched = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+            - 3.0 * 3_600.0;
+        let mut book = Routes::default();
+        let from_lorville = vec![
+            trip("Laranite", "7", 27.2, 33.6, 640, 31.0),
+            trip("Agricium", "7", 24.5, 28.9, 410, 31.0),
+            trip("Medical Supplies", "9", 17.4, 21.8, 280, 24.0),
+        ];
+        book.starts.set("8", Start { fetched, trips: from_lorville });
+        book.starts.set("9", Start { fetched, trips: vec![trip("Gold", "7", 6.1, 7.4, 520, 19.0)] });
+        state.book = book;
+        let ctx = egui::Context::default();
+        state.choose_start(&ctx, "8", "Teasa Spaceport");
+        state.set_dest("7", "TDD");
+        if let Some(key) = state.key() {
+            let found = routes::chain_to(
+                &mut state.book,
+                "8",
+                "7",
+                key.scu,
+                key.money as f64,
+                ChainOptions { short: false, most: CHAINS_SHOWN, stops: key.stops, round_trip: false },
+                &mut |_, _| false,
+            );
+            state.chains = Some((key, found));
+        }
+        state
+    }
+
     fn files(&self) -> Option<[String; 3]> {
         let paths = self.paths.as_ref()?;
         Some([paths.app_file(selling::CACHE), paths.app_file(routes::CACHE), paths.app_file(ship_market::CACHE)])
@@ -240,6 +309,12 @@ impl RoutesState {
                        "8": {"o": "Lorville", "s": "Stanton", "n": "Teasa Spaceport"}}}"#;
         let data = versekit_core::jsonio::loads(text).expect("the price list");
         RoutesState { selling: Selling::from_value(&data), ..RoutesState::default() }
+    }
+
+    /// Whether a destination is chosen.
+    #[cfg(test)]
+    pub(crate) fn has_destination(&self) -> bool {
+        self.dest.is_some()
     }
 
     /// The names [`RoutesState::open_station`] opens: those of the trading posts on offer.
@@ -362,7 +437,8 @@ impl RoutesState {
             self.seen,
         );
         let stations_only = self.stations_only;
-        *self = RoutesState { paths, selling, book, market, seen, ships_asked, stations_only, ..RoutesState::default() };
+        *self =
+            RoutesState { paths, selling, book, market, seen, ships_asked, stations_only, ..RoutesState::default() };
         // A running search of all posts goes on; its result is read when it is done.
         self.all_job = jobs.2;
     }
@@ -979,11 +1055,18 @@ fn from_start(ui: &mut Ui, scheme: &Scheme, state: &mut RoutesState, lang: Lang)
         ui,
         |left| {
             let Some((_, dest_name)) = &dest else {
-                crate::links::name_link_text(left, &[crate::links::Kind::Station], &name, RichText::new(&name).strong(), None);
+                crate::links::name_link_text(
+                    left,
+                    &[crate::links::Kind::Station],
+                    &name,
+                    RichText::new(&name).strong(),
+                    None,
+                );
                 return;
             };
             let station = crate::links::Kind::Station;
-            if !crate::links::leads(left.ctx(), station, &name) && !crate::links::leads(left.ctx(), station, dest_name) {
+            if !crate::links::leads(left.ctx(), station, &name) && !crate::links::leads(left.ctx(), station, dest_name)
+            {
                 left.label(RichText::new(format!("{name} → {dest_name}")).strong());
                 return;
             }
@@ -1263,9 +1346,17 @@ fn route_card(
                     for (column, text) in cell.iter().enumerate() {
                         let shown = RichText::new(text);
                         let response = match column {
-                            1 => crate::links::name_link_text(grid, &[crate::links::Kind::Ore, crate::links::Kind::Good], text, shown, None),
+                            1 => crate::links::name_link_text(
+                                grid,
+                                &[crate::links::Kind::Ore, crate::links::Kind::Good],
+                                text,
+                                shown,
+                                None,
+                            ),
                             4 => grid.label(shown.strong()),
-                            0 | 3 => crate::links::name_link_text(grid, &[crate::links::Kind::Station], text, shown, None),
+                            0 | 3 => {
+                                crate::links::name_link_text(grid, &[crate::links::Kind::Station], text, shown, None)
+                            }
                             _ => grid.label(shown),
                         };
                         match column {
@@ -1291,7 +1382,10 @@ fn route_card(
                 }
                 for (column, (head, tip)) in heads.iter().enumerate() {
                     let tone = scheme.fg;
-                    let mut response = if column == 1 || ((column == 0 || column == 3) && crate::links::leads(ui.ctx(), crate::links::Kind::Station, &cell[column])) {
+                    let mut response = if column == 1
+                        || ((column == 0 || column == 3)
+                            && crate::links::leads(ui.ctx(), crate::links::Kind::Station, &cell[column]))
+                    {
                         let kinds: &[crate::links::Kind] = if column == 1 {
                             &[crate::links::Kind::Ore, crate::links::Kind::Good]
                         } else {
@@ -1491,6 +1585,25 @@ mod tests {
         let ctx = rig.ctx.clone();
         rig.state.choose_start(&ctx, "A", names[0]);
         rig
+    }
+
+    /// The sample state of the preview holds a start, a destination, the direct trips and a way over a stop, and the
+    /// page draws them from nothing but that state.
+    #[test]
+    fn the_sample_state_shows_a_destination_with_its_direct_trips_and_a_way_over_a_stop() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let state = RoutesState::sample();
+        assert_eq!(state.start.as_ref().map(|s| s.1.as_str()), Some("Teasa Spaceport"));
+        assert_eq!(state.dest.as_ref().map(|d| d.1.as_str()), Some("TDD"));
+        let (_, chains) = state.chains.as_ref().expect("the ways are calculated");
+        assert!(chains.iter().any(|(_, legs)| legs.len() == 2), "a way over a stop: {chains:?}");
+        let mut rig = Rig::new();
+        rig.state = state;
+        let frame = rig.settle();
+        for shown in ["Laranite", "Gold"] {
+            assert!(frame.shows(shown), "{shown}: {:?}", frame.texts);
+        }
     }
 
     /// The page with a destination, a direct trip and a way over a stop, ready to draw.

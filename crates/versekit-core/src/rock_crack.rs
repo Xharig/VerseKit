@@ -74,7 +74,11 @@ impl Factors {
 
     /// From changes in percent as the game texts write them: `-25` resistance is the factor `0.75`.
     pub fn from_percent(power: f64, resistance: f64, instability: f64) -> Factors {
-        Factors { power: 1.0 + power / 100.0, resistance: 1.0 + resistance / 100.0, instability: 1.0 + instability / 100.0 }
+        Factors {
+            power: 1.0 + power / 100.0,
+            resistance: 1.0 + resistance / 100.0,
+            instability: 1.0 + instability / 100.0,
+        }
     }
 }
 
@@ -407,18 +411,17 @@ pub fn verdict_line_in(lang: crate::language::Lang, verdict: &Verdict, loadout: 
         Verdict::Unknown(Missing::Reading) => t_in(lang, "s_stein_unsicher"),
         Verdict::Unknown(Missing::Lasers) => t_in(lang, "s_stein_kein_laser"),
         Verdict::Known(found) => match found.throttle {
-            Some(_) if found.band.cracks() && found.too_strong => tf_in(lang, "s_stein_zu_stark", &[("0", band(found))]),
+            Some(_) if found.band.cracks() && found.too_strong => {
+                tf_in(lang, "s_stein_zu_stark", &[("0", band(found))])
+            }
             Some(throttle) if found.band.cracks() => tf_in(
                 lang,
                 if several { "s_stein_ja_je" } else { "s_stein_ja" },
                 &[("0", band(found)), ("1", firing()), ("2", Arg::Int(i64::from(throttle)))],
             ),
             _ if loadout.idle > 0 => {
-                let who = if several {
-                    firing_in(lang, loadout)
-                } else {
-                    tf_in(lang, "s_stein_allein", &[("0", firing())])
-                };
+                let who =
+                    if several { firing_in(lang, loadout) } else { tf_in(lang, "s_stein_allein", &[("0", firing())]) };
                 tf_in(lang, "s_stein_nein_mit", &[("0", band(found)), ("1", Arg::Text(who))])
             }
             _ => tf_in(lang, "s_stein_nein", &[("0", band(found))]),
@@ -429,7 +432,11 @@ pub fn verdict_line_in(lang: crate::language::Lang, verdict: &Verdict, loadout: 
 /// The rough worth in a line, to the hundred: `ca. 12.300 aUEC`.
 pub fn worth_line_in(lang: crate::language::Lang, worth: f64) -> String {
     let rounded = (worth / 100.0).round() * 100.0;
-    crate::language::tf_in(lang, "s_stein_wert", &[("0", crate::language::Arg::Text(crate::formats::money(lang, rounded)))])
+    crate::language::tf_in(
+        lang,
+        "s_stein_wert",
+        &[("0", crate::language::Arg::Text(crate::formats::money(lang, rounded)))],
+    )
 }
 
 #[cfg(test)]

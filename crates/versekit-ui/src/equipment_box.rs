@@ -36,11 +36,11 @@ use versekit_core::equipment::{self, Acquisition, Equipment, Equipments, Removed
 use versekit_core::equipment_share::{self, Landing, PartIds, Refused, Shared};
 use versekit_core::erkul_slots::{SlotInfo, hardpoints, ship_id};
 use versekit_core::hangar::{self, field_text, field_true};
-use versekit_core::ships::ShipId;
 use versekit_core::jsonio::{Map, Value};
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::part_choices::{self, Choice, CraftEntry, Origin as PartOrigin, Traits};
 use versekit_core::paths::Paths;
+use versekit_core::ships::ShipId;
 use versekit_core::theme::Scheme;
 
 use crate::color;
@@ -330,7 +330,8 @@ fn fill_at(chosen: &Map, path: &str) -> Fill {
     if let Some((reference, name)) = own_at(chosen, path) {
         return Fill::Own(reference, name);
     }
-    let emptied = chosen.iter().find(|(at, _)| at == path).and_then(|(_, part)| part.as_object()).is_some_and(cart::is_emptied);
+    let emptied =
+        chosen.iter().find(|(at, _)| at == path).and_then(|(_, part)| part.as_object()).is_some_and(cart::is_emptied);
     if emptied { Fill::Empty } else { Fill::Stock }
 }
 
@@ -486,14 +487,22 @@ fn groups(slots: Vec<SlotInfo>, chosen: &Map) -> Vec<Group> {
         let fill = fill_at(chosen, &slot.path);
         // A fixed slot never stands in one line with one the player fits. A slot that holds slots stands with those
         // that hold the same part and have nothing chosen below them; one with a choice below it stands alone.
-        let alike = format!("{}|{:?}|{}|{}", slot.kind, slot.size, mount.as_ref().map_or("", |(path, _)| path.as_str()), slot.fixed);
+        let alike = format!(
+            "{}|{:?}|{}|{}",
+            slot.kind,
+            slot.size,
+            mount.as_ref().map_or("", |(path, _)| path.as_str()),
+            slot.fixed
+        );
         let key = match (holder, chosen_below(chosen, &slot.path)) {
             (false, _) => alike,
             (true, true) => format!("holder|{}", slot.path),
             (true, false) => {
                 let holds = match &fill {
                     Fill::Own(reference, _) => format!("own:{reference}"),
-                    Fill::Stock => format!("stock:{}", slot.factory.as_ref().map_or("", |(reference, _)| reference.as_str())),
+                    Fill::Stock => {
+                        format!("stock:{}", slot.factory.as_ref().map_or("", |(reference, _)| reference.as_str()))
+                    }
                     Fill::Empty => "empty".to_string(),
                 };
                 format!("holder|{alike}|{holds}")
@@ -541,7 +550,13 @@ fn groups(slots: Vec<SlotInfo>, chosen: &Map) -> Vec<Group> {
 /// below them: the missiles of all four racks of one line stand below that line, not below the next one.
 fn below_their_mounts(lines: Vec<Group>) -> Vec<Group> {
     let holds = |mount: &Group, line: &Group| line.mount.as_ref().is_some_and(|(path, _)| mount.paths.contains(path));
-    fn place(at: usize, lines: &[Group], holds: &dyn Fn(&Group, &Group) -> bool, placed: &mut [bool], order: &mut Vec<usize>) {
+    fn place(
+        at: usize,
+        lines: &[Group],
+        holds: &dyn Fn(&Group, &Group) -> bool,
+        placed: &mut [bool],
+        order: &mut Vec<usize>,
+    ) {
         placed[at] = true;
         order.push(at);
         for next in 0..lines.len() {
@@ -638,7 +653,8 @@ fn entry_text(choice: &Choice, catalog: &HashMap<&str, (&str, &str)>) -> String 
 fn group_title(group: &Group) -> String {
     let size = group.size.map_or(String::new(), |s| format!(" S{s}"));
     let kind = if group.kind.is_empty() { t("s_wk_platz") } else { kind_word(&group.kind) };
-    let what = if group.paths.len() > 1 { format!("{} × {kind}{size}", group.paths.len()) } else { format!("{kind}{size}") };
+    let what =
+        if group.paths.len() > 1 { format!("{} × {kind}{size}", group.paths.len()) } else { format!("{kind}{size}") };
     match &group.mount {
         Some((_, name)) => format!("{name}: {what}"),
         None => what,
@@ -1202,7 +1218,9 @@ fn arrival_lines(shared: &Shared, ctx: &Ctx) -> Vec<(String, bool)> {
         .collect();
     if let Some(paint) = &shared.paint {
         lines.push(match equipment_share::land(paint, &ctx.extra.ids, &known) {
-            Landing::Part(guid) => (tf("s_wk_code_lack", &[("teil", Arg::from(part_name(ctx.stores, &ctx.extra.craft, &guid)))]), false),
+            Landing::Part(guid) => {
+                (tf("s_wk_code_lack", &[("teil", Arg::from(part_name(ctx.stores, &ctx.extra.craft, &guid)))]), false)
+            }
             _ => (tf("s_wk_code_lack_unbekannt", &[("kennung", Arg::from(paint.as_str()))]), true),
         });
     }
@@ -1214,18 +1232,31 @@ fn arrival_lines(shared: &Shared, ctx: &Ctx) -> Vec<(String, bool)> {
 
 /// The field for codes and what they bring, before anything is put in: per code the ship and the name, the parts,
 /// an unknown part said as such; a code of another ship or one that cannot be read is said and left out.
-fn paste_panel(ui: &mut Ui, scheme: &Scheme, ctx: &Ctx, state: &mut EquipmentState, entry: &Map, key: &str, actions: &mut Vec<Action>) {
+fn paste_panel(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    ctx: &Ctx,
+    state: &mut EquipmentState,
+    entry: &Map,
+    key: &str,
+    actions: &mut Vec<Action>,
+) {
     let Some(pasting) = state.pasting.as_mut().filter(|p| p.key == key) else { return };
     let width = ui.available_width();
     let label = ui.label(RichText::new(t("s_wk_einfuegen_titel")).small().color(color(scheme.sub)));
-    let field = ui.add(widgets::text_area(&mut pasting.text, &t("s_wk_einfuegen_ph"), scheme).desired_width(width).desired_rows(2));
+    let field = ui.add(
+        widgets::text_area(&mut pasting.text, &t("s_wk_einfuegen_ph"), scheme).desired_width(width).desired_rows(2),
+    );
     field.labelled_by(label.id);
     let text = pasting.text.clone();
     let mut ready: Vec<Equipment> = Vec::new();
     if !text.trim().is_empty() {
         let found = equipment_share::read_all(&text);
         if found.is_empty() {
-            ui.add(egui::Label::new(RichText::new(refusal(Refused::NoCode)).small().color(color(scheme.red_text()))).wrap());
+            ui.add(
+                egui::Label::new(RichText::new(refusal(Refused::NoCode)).small().color(color(scheme.red_text())))
+                    .wrap(),
+            );
         }
         let known = |guid: &str| ctx.stores.erkul.parts.get(guid).is_some();
         for result in found {
@@ -1233,12 +1264,16 @@ fn paste_panel(ui: &mut Ui, scheme: &Scheme, ctx: &Ctx, state: &mut EquipmentSta
             let shared = match result {
                 Ok(shared) => shared,
                 Err(refused) => {
-                    ui.add(egui::Label::new(RichText::new(refusal(refused)).small().color(color(scheme.red_text()))).wrap());
+                    ui.add(
+                        egui::Label::new(RichText::new(refusal(refused)).small().color(color(scheme.red_text())))
+                            .wrap(),
+                    );
                     continue;
                 }
             };
             let name = if shared.name.is_empty() { equipment::DEFAULT_NAME.to_string() } else { shared.name.clone() };
-            let head = tf("s_wk_code_schiff", &[("name", Arg::from(name)), ("schiff", Arg::from(shared.ship.as_str()))]);
+            let head =
+                tf("s_wk_code_schiff", &[("name", Arg::from(name)), ("schiff", Arg::from(shared.ship.as_str()))]);
             ui.add(egui::Label::new(widgets::bold(ui, head, egui::TextStyle::Body)).wrap());
             if !fits_ship(entry, &shared, ctx) {
                 let other = tf("s_wk_code_anderes", &[("schiff", Arg::from(shared.ship.as_str()))]);
@@ -1256,7 +1291,11 @@ fn paste_panel(ui: &mut Ui, scheme: &Scheme, ctx: &Ctx, state: &mut EquipmentSta
         }
     }
     ui.horizontal_wrapped(|row| {
-        let word = if ready.len() > 1 { tf("s_wk_code_anlegen_n", &[("n", Arg::from(ready.len()))]) } else { t("s_wk_code_anlegen") };
+        let word = if ready.len() > 1 {
+            tf("s_wk_code_anlegen_n", &[("n", Arg::from(ready.len()))])
+        } else {
+            t("s_wk_code_anlegen")
+        };
         let reason = t("s_wk_code_erst");
         let add = widgets::Button::new(&word, ButtonKind::Strong, scheme).icon("plus");
         if row.add(add.blocked(ready.is_empty().then_some(reason.as_str()))).clicked() && !ready.is_empty() {
@@ -1272,7 +1311,15 @@ fn paste_panel(ui: &mut Ui, scheme: &Scheme, ctx: &Ctx, state: &mut EquipmentSta
 
 /// The equipments of the other entries of the same ship, each with a button that takes it over as a new equipment
 /// of this one (and makes it the active one); a sentence where there is none.
-fn borrow_panel(ui: &mut Ui, scheme: &Scheme, ctx: &Ctx, state: &mut EquipmentState, entry: &Map, key: &str, actions: &mut Vec<Action>) {
+fn borrow_panel(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    ctx: &Ctx,
+    state: &mut EquipmentState,
+    entry: &Map,
+    key: &str,
+    actions: &mut Vec<Action>,
+) {
     let (Some(others), true) = (ctx.others, state.borrowing.as_deref() == Some(key)) else { return };
     let found = others(entry);
     if found.is_empty() {
@@ -1306,7 +1353,9 @@ fn share_bar(
     let ship = field_text(entry, "name");
     let button = |row: &mut Ui, word: &str, icon: &str, spoken: &str, tip: &str| {
         let spoken = tf(spoken, &[("schiff", Arg::from(ship))]);
-        row.add(widgets::Button::new(word, ButtonKind::Normal, scheme).icon(icon).spoken(&spoken)).on_hover_text(t(tip)).clicked()
+        row.add(widgets::Button::new(word, ButtonKind::Normal, scheme).icon(icon).spoken(&spoken))
+            .on_hover_text(t(tip))
+            .clicked()
     };
     ui.horizontal_wrapped(|row| {
         let name = widgets::bold(row, ship.to_string(), egui::TextStyle::Body);
@@ -1336,8 +1385,10 @@ fn share_bar(
         egui::Popup::menu(&more).id(row.make_persistent_id(("equipment-menu", key))).frame(menu_frame).show(|menu| {
             let mut entry_button = |word: &str, icon: &str, spoken: &str, tip: &str| {
                 let spoken = tf(spoken, &[("schiff", Arg::from(ship))]);
-                let clicked =
-                    menu.add(widgets::Button::new(word, ButtonKind::Normal, scheme).icon(icon).spoken(&spoken).wide()).on_hover_text(t(tip)).clicked();
+                let clicked = menu
+                    .add(widgets::Button::new(word, ButtonKind::Normal, scheme).icon(icon).spoken(&spoken).wide())
+                    .on_hover_text(t(tip))
+                    .clicked();
                 if clicked {
                     menu.close();
                 }
@@ -1347,10 +1398,16 @@ fn share_bar(
                 let open = state.pasting.as_ref().is_some_and(|p| p.key == key);
                 state.pasting = (!open).then(|| Pasting { key: key.to_string(), text: String::new() });
             }
-            if entry_button(&t("s_wk_datei_speichern"), "save", "s_wk_datei_speichern_fuer", "s_wk_datei_speichern_tip") {
+            if entry_button(&t("s_wk_datei_speichern"), "save", "s_wk_datei_speichern_fuer", "s_wk_datei_speichern_tip")
+            {
                 actions.push(Action::SaveFile { key: key.to_string() });
             }
-            if entry_button(&t("s_wk_datei_oeffnen"), "folder-open", "s_wk_datei_oeffnen_fuer", "s_wk_datei_oeffnen_tip") {
+            if entry_button(
+                &t("s_wk_datei_oeffnen"),
+                "folder-open",
+                "s_wk_datei_oeffnen_fuer",
+                "s_wk_datei_oeffnen_tip",
+            ) {
                 actions.push(Action::OpenFile { key: key.to_string() });
             }
         });
@@ -1437,7 +1494,8 @@ pub(crate) fn show(
             std::borrow::Cow::Borrowed(_) => std::borrow::Cow::Borrowed(entry),
         };
         let (situation, lines) = lines_of(&named, wishlist, ctx.sources);
-        let to_get: usize = lines.iter().filter(|l| !l.done).map(|l| usize::try_from(l.count.max(1)).unwrap_or(1)).sum();
+        let to_get: usize =
+            lines.iter().filter(|l| !l.done).map(|l| usize::try_from(l.count.max(1)).unwrap_or(1)).sum();
         share_bar(inner, scheme, ctx, state, entry, key, to_get, &mut actions);
         loadout_bar(inner, scheme, state, &all, key, &mut actions);
         inner.add_space(4.0);
@@ -1521,7 +1579,9 @@ mod tests {
         assert_eq!(group_title(&groups(vec![slot("e", "", 3, "")], &Map::new())[0]), "Platz S3");
         assert_eq!(plain[0].common(), Some(&Fill::Stock));
         // The same part in all three: still one line, with that part.
-        let same = entry(r#"{"a": {"ref": "o", "name": "Other"}, "b": {"ref": "o", "name": "Other"}, "c": {"ref": "o", "name": "Other"}}"#);
+        let same = entry(
+            r#"{"a": {"ref": "o", "name": "Other"}, "b": {"ref": "o", "name": "Other"}, "c": {"ref": "o", "name": "Other"}}"#,
+        );
         assert_eq!(groups(slots.clone(), &same)[0].own, Some(("o".to_string(), "Other".to_string())));
         // Another part in one and one left empty: the line stays whole and says what is in it.
         let chosen = entry(r#"{"b": {"ref": "other", "name": "Other"}, "c": {"ref": "", "name": "", "leer": true}}"#);
@@ -1534,7 +1594,10 @@ mod tests {
         assert_eq!(mixed_text(&mixed[0]), tf("s_wk_gemischt", &[("liste", Arg::from(liste))]));
         // Opened, each slot is a line of its own with what it holds.
         let second = mixed[0].single(1);
-        assert_eq!((second.paths.clone(), second.own.clone()), (vec!["b".to_string()], Some(("other".into(), "Other".into()))));
+        assert_eq!(
+            (second.paths.clone(), second.own.clone()),
+            (vec!["b".to_string()], Some(("other".into(), "Other".into())))
+        );
         assert_eq!(mixed[0].single(2).common(), Some(&Fill::Empty));
     }
 
@@ -1562,9 +1625,19 @@ mod tests {
             named("hardpoint_weapon_right_wing/hardpoint_class_2", "WeaponGun", 4, "Revenant Gatling"),
             named("hardpoint_weapon_center", "Turret", 5, "Anvil F7C-M Mk II Ball Turret"),
             named("hardpoint_weapon_center/hardpoint_weapon_left", "WeaponGun", 3, "VariPuck S3 Gimbal Mount"),
-            named("hardpoint_weapon_center/hardpoint_weapon_left/hardpoint_class_2", "WeaponGun", 3, "CF-337 Panther Repeater"),
+            named(
+                "hardpoint_weapon_center/hardpoint_weapon_left/hardpoint_class_2",
+                "WeaponGun",
+                3,
+                "CF-337 Panther Repeater",
+            ),
             named("hardpoint_weapon_center/hardpoint_weapon_right", "WeaponGun", 3, "VariPuck S3 Gimbal Mount"),
-            named("hardpoint_weapon_center/hardpoint_weapon_right/hardpoint_class_2", "WeaponGun", 3, "CF-337 Panther Repeater"),
+            named(
+                "hardpoint_weapon_center/hardpoint_weapon_right/hardpoint_class_2",
+                "WeaponGun",
+                3,
+                "CF-337 Panther Repeater",
+            ),
         ];
         let lines = |chosen: &Map| titles(&groups(slots.clone(), chosen));
         // Mounts alike are one line, the gun of each mount a line of its own below it, named after its mount; the
@@ -1606,7 +1679,11 @@ mod tests {
         let _language = crate::language_lock();
         versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
         let mut slots = Vec::new();
-        for (rack, part, size) in [("left_01", "MSD-423 Missile Rack", 3), ("left_03", "MSD-442 Missile Rack", 2), ("right_01", "MSD-423 Missile Rack", 3)] {
+        for (rack, part, size) in [
+            ("left_01", "MSD-423 Missile Rack", 3),
+            ("left_03", "MSD-442 Missile Rack", 2),
+            ("right_01", "MSD-423 Missile Rack", 3),
+        ] {
             slots.push(named(&format!("hardpoint_{rack}"), "MissileLauncher", 4, part));
             for n in 1..=2 {
                 slots.push(named(&format!("hardpoint_{rack}/missile_0{n}_attach"), "Missile", size, "Missile"));
@@ -1656,7 +1733,9 @@ mod tests {
         assert_eq!(grouped[2].factory.as_ref().map(|(_, n)| n.as_str()), Some("Tormenter S3 Repeater"));
         assert!(!lines.iter().any(|l| l.contains("8 ×") || l.contains("WeaponGun")), "{lines:?}");
         // The gun of the second mount chosen: that mount stands alone, the three others stay one line.
-        let one = entry(r#"{"hardpoint_turret/hardpoint_weapon_left/hardpoint_class_2": {"ref": "m5a", "name": "M5A Cannon"}}"#);
+        let one = entry(
+            r#"{"hardpoint_turret/hardpoint_weapon_left/hardpoint_class_2": {"ref": "m5a", "name": "M5A Cannon"}}"#,
+        );
         let split = groups(slots, &one);
         let mounts: Vec<usize> =
             split.iter().filter(|g| g.paths[0].matches('/').count() == 1).map(|g| g.paths.len()).collect();
@@ -1709,17 +1788,26 @@ mod tests {
         assert_eq!(part_name(&stores, &[], "id:5566"), "SNS-R7X");
         assert_eq!(part_name(&stores, &[], "id:1"), "id:1", "unknown everywhere: the identifier");
         // The order: the parts, then the wares of the shops, then the blueprints.
-        stores.erkul.parts = versekit_core::erkul_slots::ErkulParts::from_parts(vec![versekit_core::erkul_slots::Part {
-            reference: "a".into(),
-            name: "Part A".into(),
-            ..Default::default()
-        }]);
+        stores.erkul.parts =
+            versekit_core::erkul_slots::ErkulParts::from_parts(vec![versekit_core::erkul_slots::Part {
+                reference: "a".into(),
+                name: "Part A".into(),
+                ..Default::default()
+            }]);
         for (code, name) in [("a", "Ware A"), ("b", "Ware B")] {
-            stores.catalog.push(versekit_core::part_choices::ShopPart { code: code.into(), name: name.into(), ..Default::default() });
+            stores.catalog.push(versekit_core::part_choices::ShopPart {
+                code: code.into(),
+                name: name.into(),
+                ..Default::default()
+            });
         }
         let craft: Vec<CraftEntry> = ["a", "b", "c"]
             .iter()
-            .map(|code| CraftEntry { entity: (*code).into(), basis: format!("Craft {}", code.to_uppercase()), ..Default::default() })
+            .map(|code| CraftEntry {
+                entity: (*code).into(),
+                basis: format!("Craft {}", code.to_uppercase()),
+                ..Default::default()
+            })
             .collect();
         assert_eq!(part_name(&stores, &craft, "a"), "Part A");
         assert_eq!(part_name(&stores, &craft, "b"), "Ware B");
@@ -1737,7 +1825,12 @@ mod tests {
         // heads of two modules each, the Reclaimer with remote turrets that are no slots themselves.
         let mut slots = Vec::new();
         for cab in ["front", "left", "right"] {
-            slots.push(named(&format!("hardpoint_mining_cab_{cab}/hardpoint_weapon_mining"), "WeaponMining", 2, "Arbor MH2"));
+            slots.push(named(
+                &format!("hardpoint_mining_cab_{cab}/hardpoint_weapon_mining"),
+                "WeaponMining",
+                2,
+                "Arbor MH2",
+            ));
         }
         for pod in 1..=8 {
             slots.push(named(&format!("hardpoint_mining_pod_{pod}"), "Container", 1, "Argo Ore Pod"));
@@ -1745,12 +1838,22 @@ mod tests {
         for (arm, second) in [("left", "ReadyGrip Tractor Module"), ("right", "Abrade Scraper Module")] {
             let head = format!("hardpoint_salvage_arm_{arm}/hardpoint_salvage_laser");
             slots.push(named(&head, "SalvageHead", 2, "Baler Salvage Head"));
-            slots.push(named(&format!("{head}/hardpoint_salvage_subItem01"), "SalvageModifier", 1, "Cinch Scraper Module"));
+            slots.push(named(
+                &format!("{head}/hardpoint_salvage_subItem01"),
+                "SalvageModifier",
+                1,
+                "Cinch Scraper Module",
+            ));
             slots.push(named(&format!("{head}/hardpoint_salvage_subItem02"), "SalvageModifier", 1, second));
         }
         for turret in ["top", "bottom"] {
             for side in ["left", "right"] {
-                slots.push(named(&format!("hardpoint_remote_turret_{turret}/turret_{side}/hardpoint_class_2"), "WeaponGun", 3, "CF-337"));
+                slots.push(named(
+                    &format!("hardpoint_remote_turret_{turret}/turret_{side}/hardpoint_class_2"),
+                    "WeaponGun",
+                    3,
+                    "CF-337",
+                ));
             }
         }
         let grouped = groups(slots, &Map::new());
@@ -1778,7 +1881,10 @@ mod tests {
         // The line of the two salvage heads holds the heads only: their modules have lines of their own below it.
         assert_eq!(
             grouped[2].paths,
-            ["hardpoint_salvage_arm_left/hardpoint_salvage_laser", "hardpoint_salvage_arm_right/hardpoint_salvage_laser"]
+            [
+                "hardpoint_salvage_arm_left/hardpoint_salvage_laser",
+                "hardpoint_salvage_arm_right/hardpoint_salvage_laser"
+            ]
         );
     }
 
@@ -2005,7 +2111,10 @@ mod tests {
         }
         let stock = tf("s_wk_ab_werk", &[("name", Arg::from("Factory Cooler"))]);
         assert!(shown.contains(&stock) && shown.contains(&"New Cooler".to_string()), "{shown:?}");
-        assert!(shown.contains(&"Schildgenerator S2".to_string()) && shown.contains(&"New Shield".to_string()), "{shown:?}");
+        assert!(
+            shown.contains(&"Schildgenerator S2".to_string()) && shown.contains(&"New Shield".to_string()),
+            "{shown:?}"
+        );
         assert!(shown.contains(&tf("s_wk_posten", &[("n", Arg::Int(2))])), "{shown:?}");
         // The cooler is bought, the shield built: both ways stand with their numbers.
         let bought = tf(
@@ -2036,7 +2145,8 @@ mod tests {
                     for placed in &text.galley.rows {
                         let line = placed.row.text().to_string();
                         if !line.trim().is_empty() {
-                            let seen = placed.rect_without_leading_space().translate(text.pos.to_vec2()).intersect(clip);
+                            let seen =
+                                placed.rect_without_leading_space().translate(text.pos.to_vec2()).intersect(clip);
                             out.push((line, seen));
                         }
                     }
@@ -2049,7 +2159,10 @@ mod tests {
         let paths = folder_with("rand", TURRET_SLOTS);
         let stores = Stores::load(&paths);
         // Case 3 has the list of the loadouts of another ship open, with a long line.
-        let offered = vec![("Geplant: Test Ship, Ausstattung „A Very Long Loadout Name For The Check“".to_string(), Equipment::default())];
+        let offered = vec![(
+            "Geplant: Test Ship, Ausstattung „A Very Long Loadout Name For The Check“".to_string(),
+            Equipment::default(),
+        )];
         let others: &OthersOf<'_> = &|_: &Map| offered.clone();
         let ship = entry(
             r#"{"name": "Test Ship", "hersteller": "", "kurz": "test_ship", "belegung": {
@@ -2099,7 +2212,8 @@ mod tests {
                                 text: format!("{}\nVK1-kaputt\nnur ein Gruß", sent_code("Test Ship")),
                             });
                             state.borrowing = Some("key".into());
-                            state.said = Some(("key".into(), "Gespeichert: Eine-sehr-lange-Datei-mit-Namen.txt".into(), false));
+                            state.said =
+                                Some(("key".into(), "Gespeichert: Eine-sehr-lange-Datei-mit-Namen.txt".into(), false));
                             ctx.enable_accesskit();
                         }
                         // The right edges of the buttons back to the stock part, line by line.
@@ -2142,7 +2256,8 @@ mod tests {
                                 },
                                 |ui| {
                                     let others = (mode == 3).then_some(others);
-                                    let box_ctx = Ctx { stores: &stores, extra: &extra, sources: &Fake, paths: None, others };
+                                    let box_ctx =
+                                        Ctx { stores: &stores, extra: &extra, sources: &Fake, paths: None, others };
                                     show(ui, scheme, &box_ctx, &mut state, &ship, "key", false);
                                     over = (ui.min_rect().right() - ui.ctx().content_rect().right()).max(0.0);
                                 },
@@ -2151,12 +2266,15 @@ mod tests {
                             if mode == 3
                                 && let Some(update) = &output.platform_output.accesskit_update
                             {
-                                let backs = [t("s_wk_auf_werk"), t("s_wk_nichts_zurueck"), t("s_wk_nichts_zurueck_leer")];
+                                let backs =
+                                    [t("s_wk_auf_werk"), t("s_wk_nichts_zurueck"), t("s_wk_nichts_zurueck_leer")];
                                 edges = update
                                     .nodes
                                     .iter()
                                     .filter(|(_, n)| n.role() == egui::accesskit::Role::Button)
-                                    .filter(|(_, n)| n.label().is_some_and(|l| backs.iter().any(|b| l.ends_with(b.as_str()))))
+                                    .filter(|(_, n)| {
+                                        n.label().is_some_and(|l| backs.iter().any(|b| l.ends_with(b.as_str())))
+                                    })
                                     .filter_map(|(_, n)| n.bounds().map(|b| b.x1))
                                     .collect();
                             }
@@ -2177,7 +2295,10 @@ mod tests {
                                 assert!(field.is_some(), "the field of the coolers is named");
                             }
                             lines.clear();
-                            output.shapes.iter().for_each(|clipped| texts(&clipped.shape, clipped.clip_rect, &mut lines));
+                            output
+                                .shapes
+                                .iter()
+                                .for_each(|clipped| texts(&clipped.shape, clipped.clip_rect, &mut lines));
                             if let Some(update) = &output.platform_output.accesskit_update {
                                 list = update
                                     .nodes
@@ -2214,7 +2335,8 @@ mod tests {
                             }
                             // Every button back to the stock part stands at the same place, with or without an arrow.
                             if edges.len() < 4 || edges.iter().any(|x| (x - edges[0]).abs() > 1.0) {
-                                findings.push(format!("{at}: die Zurück-Knöpfe stehen nicht an einer Kante: {edges:?}"));
+                                findings
+                                    .push(format!("{at}: die Zurück-Knöpfe stehen nicht an einer Kante: {edges:?}"));
                             }
                         }
                         if picking && !lines.iter().any(|(line, _)| line.contains("Very Long Cooler")) {
@@ -2263,7 +2385,8 @@ mod tests {
                     for placed in &text.galley.rows {
                         let line = placed.row.text().to_string();
                         if !line.trim().is_empty() {
-                            let seen = placed.rect_without_leading_space().translate(text.pos.to_vec2()).intersect(clip);
+                            let seen =
+                                placed.rect_without_leading_space().translate(text.pos.to_vec2()).intersect(clip);
                             out.push((line, seen));
                         }
                     }
@@ -2292,11 +2415,15 @@ mod tests {
                     for _ in 0..4 {
                         let mut output = ctx.run_ui(
                             egui::RawInput {
-                                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 4000.0))),
+                                screen_rect: Some(egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(width, 4000.0),
+                                )),
                                 ..Default::default()
                             },
                             |ui| {
-                                let box_ctx = Ctx { stores: &stores, extra: &extra, sources: &Fake, paths: None, others: None };
+                                let box_ctx =
+                                    Ctx { stores: &stores, extra: &extra, sources: &Fake, paths: None, others: None };
                                 show(ui, scheme, &box_ctx, &mut state, &ship, "key", false);
                                 over = (ui.min_rect().right() - ui.ctx().content_rect().right()).max(0.0);
                             },
@@ -2372,7 +2499,8 @@ mod tests {
             let mut action = None;
             let mut output = self.ctx.run_ui(input, |ui| {
                 let scheme = versekit_core::theme::current();
-                let box_ctx = Ctx { stores: &self.stores, extra: &self.extra, sources: &Fake, paths: None, others: None };
+                let box_ctx =
+                    Ctx { stores: &self.stores, extra: &self.extra, sources: &Fake, paths: None, others: None };
                 action = show(ui, scheme, &box_ctx, &mut self.state, &self.ship, "key", false);
             });
             output.textures_delta.clear();
@@ -2443,9 +2571,11 @@ mod tests {
 
     impl Drop for QualityBench {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(
-                std::env::temp_dir().join(format!("versekit-ausstattung-{}-{}", versekit_core::testdir::run_tag(), self.dir)),
-            );
+            let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!(
+                "versekit-ausstattung-{}-{}",
+                versekit_core::testdir::run_tag(),
+                self.dir
+            )));
         }
     }
 
@@ -2521,10 +2651,11 @@ mod tests {
             });
             output.textures_delta.clear();
             if let Some(update) = output.platform_output.accesskit_update {
-                reached |= update
-                    .nodes
-                    .iter()
-                    .any(|(id, n)| *id == update.focus && n.role() == egui::accesskit::Role::TextInput && n.label() == Some(name.as_str()));
+                reached |= update.nodes.iter().any(|(id, n)| {
+                    *id == update.focus
+                        && n.role() == egui::accesskit::Role::TextInput
+                        && n.label() == Some(name.as_str())
+                });
             }
         }
         assert!(reached, "Tab never put the focus into the field {name:?}");
@@ -2642,8 +2773,12 @@ mod tests {
                     .find(|(_, n)| n.role() == role && n.label().is_some_and(|l| l.starts_with(name)))
                     .and_then(|(_, n)| n.bounds())
                     .unwrap_or_else(|| {
-                        let there: Vec<&str> =
-                            update.nodes.iter().filter(|(_, n)| n.role() == role).filter_map(|(_, n)| n.label()).collect();
+                        let there: Vec<&str> = update
+                            .nodes
+                            .iter()
+                            .filter(|(_, n)| n.role() == role)
+                            .filter_map(|(_, n)| n.label())
+                            .collect();
                         panic!("{name} is not there, only {there:?}")
                     });
                 at = Some(egui::pos2((bounds.x0 + 30.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32));
@@ -2666,21 +2801,26 @@ mod tests {
         let Ok(folder) = std::env::var("VERSEKIT_MESSORDNER") else { return };
         let file = |name: &str| format!("{folder}/{name}");
         // As the program reads them: the slots of the game data, erkul's where those have nothing.
-        let ships = ErkulShips::merged(ErkulShips::load(&file(GAME_SHIPS_FILE)), ErkulShips::load(&file("erkul-schiffe.json")));
-        let parts = ErkulParts::merged(ErkulParts::load(&file(GAME_PARTS_FILE)), ErkulParts::load(&file("erkul-teile.json")));
-        let listed = if std::path::Path::new(&file(GAME_SHIPS_FILE)).exists() { GAME_SHIPS_FILE } else { "erkul-schiffe.json" };
+        let ships =
+            ErkulShips::merged(ErkulShips::load(&file(GAME_SHIPS_FILE)), ErkulShips::load(&file("erkul-schiffe.json")));
+        let parts =
+            ErkulParts::merged(ErkulParts::load(&file(GAME_PARTS_FILE)), ErkulParts::load(&file("erkul-teile.json")));
+        let listed =
+            if std::path::Path::new(&file(GAME_SHIPS_FILE)).exists() { GAME_SHIPS_FILE } else { "erkul-schiffe.json" };
         println!("Schiffe aus {listed}");
         let text = std::fs::read_to_string(file(listed)).unwrap_or_default();
-        let Ok(Value::Object(raw)) = versekit_core::jsonio::loads(&text)
-        else {
+        let Ok(Value::Object(raw)) = versekit_core::jsonio::loads(&text) else {
             panic!("no erkul-schiffe.json in {folder}")
         };
-        let Some(Value::Object(all)) = raw.iter().find(|(k, _)| k == "schiffe").map(|(_, v)| v.clone()) else { panic!("no ships") };
+        let Some(Value::Object(all)) = raw.iter().find(|(k, _)| k == "schiffe").map(|(_, v)| v.clone()) else {
+            panic!("no ships")
+        };
         let (mut gaps, mut count, mut slots_seen) = (Vec::new(), 0, 0);
         for (key, ship) in &all {
             let Some(ship) = ship.as_object() else { continue };
             let name = field_text(ship, "name").to_string();
-            let slots = hardpoints(&ships, &parts, ShipId { name: &name, maker: "", short: key, maker_short: "" }, &Map::new());
+            let slots =
+                hardpoints(&ships, &parts, ShipId { name: &name, maker: "", short: key, maker_short: "" }, &Map::new());
             let grouped = groups(slots.clone(), &Map::new());
             let mut paths: Vec<String> = grouped.iter().flat_map(|g| g.paths.clone()).collect();
             let mut want: Vec<String> = slots.iter().map(|s| s.path.clone()).collect();
@@ -2695,7 +2835,13 @@ mod tests {
                 let mounts: Vec<Option<String>> = group
                     .paths
                     .iter()
-                    .map(|p| slots.iter().filter(|s| p.strip_prefix(s.path.as_str()).is_some_and(|r| r.starts_with('/'))).min_by_key(|s| s.path.len()).map(|s| s.path.clone()))
+                    .map(|p| {
+                        slots
+                            .iter()
+                            .filter(|s| p.strip_prefix(s.path.as_str()).is_some_and(|r| r.starts_with('/')))
+                            .min_by_key(|s| s.path.len())
+                            .map(|s| s.path.clone())
+                    })
                     .collect();
                 assert!(mounts.iter().all(|m| *m == mounts[0]), "{name}: {} mixes mounts", group_title(group));
             }
@@ -2711,7 +2857,17 @@ mod tests {
             }
             count += 1;
             slots_seen += slots.len();
-            if ["anvlhornetf7cmmk2", "argomole", "miscprospector", "drakgolem", "drakvulture", "aegsreclaimer", "drakcutlassblack"].contains(&key.as_str()) {
+            if [
+                "anvlhornetf7cmmk2",
+                "argomole",
+                "miscprospector",
+                "drakgolem",
+                "drakvulture",
+                "aegsreclaimer",
+                "drakcutlassblack",
+            ]
+            .contains(&key.as_str())
+            {
                 println!("== {name}");
                 for group in &grouped {
                     println!("   {}", group_title(group));
@@ -2752,7 +2908,11 @@ mod tests {
             println!("Gegen erkul ({} Schiffe mit Unterschied): {}", differ.len(), differ.join(", "));
         }
         println!("{count} Schiffe, {slots_seen} Plätze, jeder einzeln erreichbar");
-        println!("Lücken der Daten ({}): {}", gaps.len(), if gaps.is_empty() { "keine bekannt".to_string() } else { gaps.join("; ") });
+        println!(
+            "Lücken der Daten ({}): {}",
+            gaps.len(),
+            if gaps.is_empty() { "keine bekannt".to_string() } else { gaps.join("; ") }
+        );
         assert!(count > 0, "no ship read");
     }
 
@@ -2774,14 +2934,16 @@ mod tests {
         versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
         let paths = folder_with("echt", "");
         let copy = std::path::PathBuf::from(paths.app_file(GAME_SHIPS_FILE)).parent().expect("folder").to_path_buf();
-        for name in [GAME_SHIPS_FILE, GAME_PARTS_FILE, "erkul-schiffe.json", "erkul-teile.json", "laeden-katalog.json"] {
+        for name in [GAME_SHIPS_FILE, GAME_PARTS_FILE, "erkul-schiffe.json", "erkul-teile.json", "laeden-katalog.json"]
+        {
             let from = std::path::Path::new(&folder).join(name);
             if from.exists() {
                 std::fs::copy(&from, copy.join(name)).expect("copied");
             }
         }
         let stores = Stores::load(&paths);
-        let ship = |name: &str, short: &str| entry(&format!(r#"{{"name": "{name}", "hersteller": "", "kurz": "{short}"}}"#));
+        let ship =
+            |name: &str, short: &str| entry(&format!(r#"{{"name": "{name}", "hersteller": "", "kurz": "{short}"}}"#));
         let lines_of_ship = |entry: &Map, chosen: &Map| {
             let slots = hardpoints(&stores.erkul.ships, &stores.erkul.parts, ship_id(entry), chosen);
             let grouped = groups(slots, &readable_plan(chosen, &stores, &[]));
@@ -2797,12 +2959,16 @@ mod tests {
         let shiv = ship("Shiv", "GLSN_Shiv");
         let (grouped, shown) = lines_of_ship(&shiv, &Map::new());
         let turret = |g: &Group| g.paths[0].starts_with("hardpoint_turret/");
-        let mounts: Vec<&Group> = grouped.iter().filter(|g| turret(g) && g.paths[0].matches('/').count() == 1).collect();
+        let mounts: Vec<&Group> =
+            grouped.iter().filter(|g| turret(g) && g.paths[0].matches('/').count() == 1).collect();
         let guns: Vec<&Group> = grouped.iter().filter(|g| turret(g) && g.paths[0].matches('/').count() == 2).collect();
         assert_eq!((mounts.len(), mounts[0].paths.len(), guns.len()), (1, 4, 4), "{shown:?}");
         assert!(mounts[0].paths.iter().all(|p| p.matches('/').count() == 1), "{shown:?}");
         assert!(guns.iter().all(|g| g.paths.len() == 1), "{shown:?}");
-        assert!(guns.iter().all(|g| g.mount.as_ref().is_some_and(|(_, n)| n.starts_with("VariPuck S3 Gimbal Mount"))), "{shown:?}");
+        assert!(
+            guns.iter().all(|g| g.mount.as_ref().is_some_and(|(_, n)| n.starts_with("VariPuck S3 Gimbal Mount"))),
+            "{shown:?}"
+        );
         assert!(!shown.iter().any(|t| t.contains("WeaponGun") || t.contains("8 ×")), "{shown:?}");
         // A plan of 5.2.4 with one gun of the shops on all eight paths: read against the slots, the mounts keep their
         // gimbal mount and the gun sits below each; the hangar counts four.
@@ -2814,7 +2980,10 @@ mod tests {
         let mut old = shiv.clone();
         let mut planned: Map = Vec::new();
         for side in ["right", "left", "top_right", "top_left"] {
-            for path in [format!("hardpoint_turret/hardpoint_weapon_{side}"), format!("hardpoint_turret/hardpoint_weapon_{side}/hardpoint_class_2")] {
+            for path in [
+                format!("hardpoint_turret/hardpoint_weapon_{side}"),
+                format!("hardpoint_turret/hardpoint_weapon_{side}/hardpoint_class_2"),
+            ] {
                 let part = format!(r#"{{"ref": "{}", "name": "{}", "weg": "kaufen"}}"#, shop_gun.code, shop_gun.name);
                 planned.push((path, versekit_core::jsonio::loads(&part).expect("part")));
             }
@@ -2828,9 +2997,15 @@ mod tests {
             _ => panic!("the plan"),
         };
         let (grouped, shown) = lines_of_ship(&shiv, &plan);
-        let mount = grouped.iter().find(|g| g.paths.contains(&"hardpoint_turret/hardpoint_weapon_left".to_string())).expect("the mount");
+        let mount = grouped
+            .iter()
+            .find(|g| g.paths.contains(&"hardpoint_turret/hardpoint_weapon_left".to_string()))
+            .expect("the mount");
         assert_eq!(mount.common(), Some(&Fill::Stock), "the gimbal mount stays: {shown:?}");
-        let gun_line = grouped.iter().find(|g| g.paths == ["hardpoint_turret/hardpoint_weapon_left/hardpoint_class_2"]).expect("the gun");
+        let gun_line = grouped
+            .iter()
+            .find(|g| g.paths == ["hardpoint_turret/hardpoint_weapon_left/hardpoint_class_2"])
+            .expect("the gun");
         assert_eq!(gun_line.own.as_ref().map(|(r, _)| r.as_str()), Some(shop_gun.code.as_str()), "{shown:?}");
         let sources = part_choices::Sources {
             craft: &[],
@@ -2838,22 +3013,39 @@ mod tests {
             shop: &stores.catalog,
             parts: &stores.erkul.parts,
         };
-        let offered: Vec<String> = part_choices::slot_choices(&sources, &mounts[0].slot).into_iter().map(|c| c.name).collect();
+        let offered: Vec<String> =
+            part_choices::slot_choices(&sources, &mounts[0].slot).into_iter().map(|c| c.name).collect();
         assert!(offered.iter().any(|n| n == "VariPuck S3 Gimbal Mount"), "{offered:?}");
-        assert!(offered.iter().any(|n| !n.contains("Gimbal") && !n.contains("Turret")), "a gun right away: {offered:?}");
+        assert!(
+            offered.iter().any(|n| !n.contains("Gimbal") && !n.contains("Turret")),
+            "a gun right away: {offered:?}"
+        );
         // A gun of the shops chosen right in a gimbal mount: the gun slot below it goes.
-        let gun = entry(&format!(r#"{{"hardpoint_turret/hardpoint_weapon_left": {{"ref": "{}", "name": "Gun"}}}}"#, shop_gun.code));
+        let gun = entry(&format!(
+            r#"{{"hardpoint_turret/hardpoint_weapon_left": {{"ref": "{}", "name": "Gun"}}}}"#,
+            shop_gun.code
+        ));
         let after = hardpoints(&stores.erkul.ships, &stores.erkul.parts, ship_id(&shiv), &gun);
         assert!(!after.iter().any(|s| s.path == "hardpoint_turret/hardpoint_weapon_left/hardpoint_class_2"));
         assert!(after.iter().any(|s| s.path == "hardpoint_turret/hardpoint_weapon_right/hardpoint_class_2"));
         // 2. F7C-M Super Hornet Mk II with the TMSB-5: a gun slot of size 4 in each of its gimbal mounts, to choose.
         let hornet = ship("F7C-M Super Hornet Mk II", "ANVL_Hornet_F7CM_Mk2");
-        let tmsb = stores.erkul.parts.all().iter().find(|p| p.name == "TMSB-5 Ball Turret").expect("the TMSB-5").reference.clone();
-        let chosen = entry(&format!(r#"{{"hardpoint_weapon_center": {{"ref": "{tmsb}", "name": "TMSB-5 Ball Turret"}}}}"#));
+        let tmsb = stores
+            .erkul
+            .parts
+            .all()
+            .iter()
+            .find(|p| p.name == "TMSB-5 Ball Turret")
+            .expect("the TMSB-5")
+            .reference
+            .clone();
+        let chosen =
+            entry(&format!(r#"{{"hardpoint_weapon_center": {{"ref": "{tmsb}", "name": "TMSB-5 Ball Turret"}}}}"#));
         let (grouped, shown) = lines_of_ship(&hornet, &chosen);
         for side in ["left", "right"] {
             let path = format!("hardpoint_weapon_center/hardpoint_weapon_{side}/hardpoint_class_2");
-            let line = grouped.iter().find(|g| g.paths == [path.clone()]).unwrap_or_else(|| panic!("{path}: {shown:?}"));
+            let line =
+                grouped.iter().find(|g| g.paths == [path.clone()]).unwrap_or_else(|| panic!("{path}: {shown:?}"));
             assert_eq!((line.kind.as_str(), line.size), ("WeaponGun", Some(4)), "{path}");
         }
         assert!(shown.contains(&"TMSB-5 Gimbal Mount 1: Schiffswaffe S4".to_string()), "{shown:?}");
@@ -2865,8 +3057,12 @@ mod tests {
         let radars: Vec<usize> = grouped.iter().filter(|g| g.kind == "Radar").map(|g| g.paths.len()).collect();
         assert_eq!(radars, [1, 3], "{shown:?}");
         let below = grouped.iter().filter(|g| g.kind == "Battery" && g.paths[0].ends_with("/BatteryPort"));
-        let mounts: Vec<String> = below.map(|g| g.mount.as_ref().map_or(String::new(), |(path, _)| path.clone())).collect();
-        assert_eq!(mounts, ["hardpoint_radar", "hardpoint_radar_cab_front", "hardpoint_radar_cab_left", "hardpoint_radar_cab_right"]);
+        let mounts: Vec<String> =
+            below.map(|g| g.mount.as_ref().map_or(String::new(), |(path, _)| path.clone())).collect();
+        assert_eq!(
+            mounts,
+            ["hardpoint_radar", "hardpoint_radar_cab_front", "hardpoint_radar_cab_left", "hardpoint_radar_cab_right"]
+        );
         assert!(!shown.iter().any(|t| t.contains("id:5566") || t.contains("Battery")), "{shown:?}");
         if stores.catalog.iter().any(|w| w.code == "id:5566") {
             assert!(shown.iter().any(|t| t.starts_with("SNS-R7X: Batterie")), "{shown:?}");
@@ -2931,8 +3127,10 @@ mod tests {
                         .filter(|(_, n)| n.role() == role)
                         .filter_map(|(_, n)| {
                             let b = n.bounds()?;
-                            let rect =
-                                egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                            let rect = egui::Rect::from_min_max(
+                                egui::pos2(b.x0 as f32, b.y0 as f32),
+                                egui::pos2(b.x1 as f32, b.y1 as f32),
+                            );
                             Some((n.label()?.to_string(), rect))
                         })
                         .collect()
@@ -2944,7 +3142,8 @@ mod tests {
 
     fn mole_bench(dir: &str, plan: &str) -> (Stores, Map, egui::Context) {
         let stores = Stores::load(&folder_with(dir, MOLE_SLOTS));
-        let ship = entry(&format!(r#"{{"name": "Test Ship", "hersteller": "", "kurz": "test_ship", "belegung": {plan}}}"#));
+        let ship =
+            entry(&format!(r#"{{"name": "Test Ship", "hersteller": "", "kurz": "test_ship", "belegung": {plan}}}"#));
         let ctx = egui::Context::default();
         crate::install(&ctx);
         ctx.all_styles_mut(|style| style.animation_time = 0.0);
@@ -2965,7 +3164,9 @@ mod tests {
         let (stores, ship, _) = mole_bench("bereiche", "{}");
         let mut state = EquipmentState::default();
         let shown = drawn(&stores, &ship, &mut state);
-        let at = |text: &str| shown.iter().position(|s| s == text).unwrap_or_else(|| panic!("{text:?} is not drawn: {shown:?}"));
+        let at = |text: &str| {
+            shown.iter().position(|s| s == text).unwrap_or_else(|| panic!("{text:?} is not drawn: {shown:?}"))
+        };
         // The areas in the order of the game, the ones without a slot left out.
         let (systems, mining, cargo) = (at("Systeme"), at("Bergbau"), at("Fracht"));
         assert!(systems < mining && mining < cargo, "{shown:?}");
@@ -2976,7 +3177,8 @@ mod tests {
         assert!(!shown.iter().any(|s| s.contains("3 × Bergbaukopf")), "{shown:?}");
         let heads: Vec<usize> = (1..=3).map(|n| at(&format!("Bergbaukopf {n} S2"))).collect();
         assert!(heads.windows(2).all(|w| w[0] < w[1]));
-        let modules = shown.iter().position(|s| s == "3 × Bergbau-Modul S1").expect("the three modules of the first head");
+        let modules =
+            shown.iter().position(|s| s == "3 × Bergbau-Modul S1").expect("the three modules of the first head");
         assert!(heads[0] < modules && modules < heads[1], "the modules of head 1 stand below it: {shown:?}");
         assert!(shown.iter().any(|s| s == "2 × Bergbau-Modul S1"), "{shown:?}");
         // The box has no line of "origin": a small tag stands in the line of the slot.
@@ -3005,11 +3207,14 @@ mod tests {
         let ship = entry(r#"{"name": "Test Ship", "hersteller": "", "kurz": "test_ship", "belegung": {}}"#);
         let mut state = EquipmentState::default();
         let shown = drawn(&stores, &ship, &mut state);
-        let at = |text: &str| shown.iter().position(|s| s == text).unwrap_or_else(|| panic!("{text:?} is not drawn: {shown:?}"));
+        let at = |text: &str| {
+            shown.iter().position(|s| s == text).unwrap_or_else(|| panic!("{text:?} is not drawn: {shown:?}"))
+        };
         let (mining, salvage, cargo) = (at("Bergbau"), at("Bergung"), at("Fracht"));
         assert!(mining < salvage && salvage < cargo, "mining, salvage, cargo in this order: {shown:?}");
         assert!(!shown.iter().any(|s| s == "Sonstiges"), "the salvage heads are no \"other\": {shown:?}");
-        let (head, modules) = (at("Bergungskopf 1 S1"), shown.iter().position(|s| s.contains("Bergungs-Modul")).expect("modules"));
+        let (head, modules) =
+            (at("Bergungskopf 1 S1"), shown.iter().position(|s| s.contains("Bergungs-Modul")).expect("modules"));
         assert!(salvage < head && head < cargo && modules > salvage, "{shown:?}");
         assert!(!shown.iter().any(|s| s.contains("cargo_shipmining")), "no class name on the screen: {shown:?}");
         remove_bench("hyun");
@@ -3042,12 +3247,18 @@ mod tests {
         assert_eq!(pods.len(), 8, "{fields:?}");
         let same = |a: f32, b: f32| (a - b).abs() < 1.0;
         assert!(pods[..4].iter().all(|r| same(r.min.y, pods[0].min.y)), "four in the first row: {pods:?}");
-        assert!(pods[4..].iter().all(|r| same(r.min.y, pods[4].min.y)) && pods[4].min.y > pods[0].min.y + 10.0, "{pods:?}");
+        assert!(
+            pods[4..].iter().all(|r| same(r.min.y, pods[4].min.y)) && pods[4].min.y > pods[0].min.y + 10.0,
+            "{pods:?}"
+        );
         assert!(pods[..3].iter().zip(&pods[1..4]).all(|(a, b)| a.min.x < b.min.x), "{pods:?}");
         assert!(same(pods[4].min.x, pods[0].min.x), "the second row starts where the first does: {pods:?}");
         // Three modules are a line each, not a grid: they stand below one another.
-        let mut modules: Vec<egui::Rect> =
-            fields.iter().filter(|(name, _)| name.starts_with("Bergbaukopf 1 S2: Bergbau-Modul S1, Platz")).map(|(_, r)| *r).collect();
+        let mut modules: Vec<egui::Rect> = fields
+            .iter()
+            .filter(|(name, _)| name.starts_with("Bergbaukopf 1 S2: Bergbau-Modul S1, Platz"))
+            .map(|(_, r)| *r)
+            .collect();
         assert_eq!(modules.len(), 3, "{:?}", fields.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>());
         modules.sort_by(|a, b| a.min.y.partial_cmp(&b.min.y).expect("numbers"));
         assert!(modules.windows(2).all(|w| w[1].min.y > w[0].max.y - 1.0), "{modules:?}");
@@ -3082,7 +3293,8 @@ mod tests {
         // All alike already: nothing to do, and the button is off.
         assert_eq!(same_for_all(&lines("{}")[0]), None);
         // The button in the box asks for the same thing.
-        let (stores, ship, ctx) = mole_bench("alle-gleich", r#"{"pod_1": {"ref": "x", "name": "Other Pod", "weg": "kaufen"}}"#);
+        let (stores, ship, ctx) =
+            mole_bench("alle-gleich", r#"{"pod_1": {"ref": "x", "name": "Other Pod", "weg": "kaufen"}}"#);
         let mut state = EquipmentState::default();
         let asked = click_node(&ctx, &stores, &ship, &mut state, Role::Button, "Alle gleich: 8 × Behälter S1");
         let others: Vec<String> = (2..=8).map(|n| format!("pod_{n}")).collect();
@@ -3109,10 +3321,21 @@ mod tests {
         // The tag opens the list of the ways; a pick asks for it.
         let tag = format!("Bergbaukopf 3 S2: {}: {}", t("s_wk_herkunft"), t("s_wk_hk_unknown"));
         assert_eq!(click_node(&ctx, &stores, &ship, &mut state, Role::Button, &tag), None);
-        let asked = click_node(&ctx, &stores, &ship, &mut state, Role::Button, &format!("Hofstede-S2: {}", t("s_wk_hk_purchased")));
+        let asked = click_node(
+            &ctx,
+            &stores,
+            &ship,
+            &mut state,
+            Role::Button,
+            &format!("Hofstede-S2: {}", t("s_wk_hk_purchased")),
+        );
         assert_eq!(
             asked,
-            Some(Action::Acquire { paths: vec!["cab_left/head".into()], acquisition: Acquisition::Purchased, blueprint: None })
+            Some(Action::Acquire {
+                paths: vec!["cab_left/head".into()],
+                acquisition: Acquisition::Purchased,
+                blueprint: None
+            })
         );
         remove_bench("schild");
     }
@@ -3124,7 +3347,11 @@ mod tests {
         let slots: Vec<SlotInfo> = ["front", "left", "right"]
             .iter()
             .map(|cab| named(&format!("cab_{cab}/head"), "WeaponMining", 2, "Helix II"))
-            .chain(["front", "left", "right"].iter().map(|cab| named(&format!("cab_{cab}/head/m1"), "MiningModifier", 1, "Focus III")))
+            .chain(
+                ["front", "left", "right"]
+                    .iter()
+                    .map(|cab| named(&format!("cab_{cab}/head/m1"), "MiningModifier", 1, "Focus III")),
+            )
             .collect();
         let holders: std::collections::HashSet<String> =
             slots.iter().filter(|slot| holds_slots(&slots, slot)).map(|slot| slot.path.clone()).collect();
@@ -3165,7 +3392,10 @@ mod tests {
         for number in 1..=3 {
             at(&format!("Kühler {number} S1"));
         }
-        assert!(at("Geschützturm S3") < at("2 × Schiffswaffe S3") && at("2 × Schiffswaffe S3") < at("Fracht"), "{shown:?}");
+        assert!(
+            at("Geschützturm S3") < at("2 × Schiffswaffe S3") && at("2 × Schiffswaffe S3") < at("Fracht"),
+            "{shown:?}"
+        );
         // The areas of a fighter: systems, weapons, cargo, in the order of the game.
         assert!(at("Systeme") < at("Waffen") && at("Waffen") < at("Fracht"), "{shown:?}");
         assert!(at("2 × Behälter S2") > at("Fracht"), "{shown:?}");
@@ -3175,15 +3405,27 @@ mod tests {
                 "s1": {"ref": "x", "name": "Other Shield", "weg": "kaufen"}}}"#,
         );
         let shown = drawn(&stores, &own, &mut state);
-        assert!(shown.iter().any(|s| s == "Other Shield") && shown.iter().any(|s| s.contains("Beta Shield")), "{shown:?}");
+        assert!(
+            shown.iter().any(|s| s == "Other Shield") && shown.iter().any(|s| s.contains("Beta Shield")),
+            "{shown:?}"
+        );
         remove_bench("kampfschiff");
     }
 
     /// How many rectangles with a frame of the given width and colour a frame of the box draws.
-    fn framed(ctx: &egui::Context, stores: &Stores, ship: &Map, state: &mut EquipmentState, width: f32, colour: egui::Color32) -> usize {
+    fn framed(
+        ctx: &egui::Context,
+        stores: &Stores,
+        ship: &Map,
+        state: &mut EquipmentState,
+        width: f32,
+        colour: egui::Color32,
+    ) -> usize {
         fn count(shape: &egui::epaint::Shape, width: f32, colour: egui::Color32) -> usize {
             match shape {
-                egui::epaint::Shape::Rect(rect) => usize::from((rect.stroke.width - width).abs() < 0.01 && rect.stroke.color == colour),
+                egui::epaint::Shape::Rect(rect) => {
+                    usize::from((rect.stroke.width - width).abs() < 0.01 && rect.stroke.color == colour)
+                }
                 egui::epaint::Shape::Vec(shapes) => shapes.iter().map(|s| count(s, width, colour)).sum(),
                 _ => 0,
             }
@@ -3216,7 +3458,10 @@ mod tests {
         let mut state = EquipmentState::default();
         let shown = drawn(&stores, &ship, &mut state);
         for number in 1..=8 {
-            assert!(shown.iter().filter(|s| **s == number.to_string()).count() >= 1, "slot {number} has its number: {shown:?}");
+            assert!(
+                shown.iter().filter(|s| **s == number.to_string()).count() >= 1,
+                "slot {number} has its number: {shown:?}"
+            );
         }
         assert_eq!(framed(&ctx, &stores, &ship, &mut state, 1.5, tint), 0, "all alike: no frame");
         // One slot with another part and one left empty: the two are framed, the six others are not.
@@ -3246,7 +3491,11 @@ mod tests {
         let mut state = EquipmentState::default();
         let shown = drawn(&stores, &ship, &mut state);
         assert!(shown.iter().any(|s| s == "3 × Behälter S1"), "one line for the three fixed pods: {shown:?}");
-        assert_eq!(shown.iter().filter(|s| s.contains("MISC Ore Pod")).count(), 1, "the fixed part is said once: {shown:?}");
+        assert_eq!(
+            shown.iter().filter(|s| s.contains("MISC Ore Pod")).count(),
+            1,
+            "the fixed part is said once: {shown:?}"
+        );
         assert!(!shown.iter().any(|s| s == "Behälter 2 S1"), "no line for each fixed pod: {shown:?}");
         // The pods that can be changed stay in the grid, each with its number.
         assert!(shown.iter().any(|s| s == "8 × Behälter S1"), "{shown:?}");
@@ -3477,7 +3726,10 @@ mod tests {
                         .filter(|(_, n)| n.role() == egui::accesskit::Role::Button)
                         .filter_map(|(_, n)| {
                             let b = n.bounds()?;
-                            Some((n.label()?.to_string(), egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)))
+                            Some((
+                                n.label()?.to_string(),
+                                egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32),
+                            ))
                         })
                         .collect()
                 })
@@ -3487,7 +3739,8 @@ mod tests {
     }
 
     fn click_on(buttons: &[(String, egui::Pos2)], name: &str) -> Vec<egui::Event> {
-        let at = buttons.iter().find(|(n, _)| n == name).map(|(_, p)| *p).unwrap_or_else(|| panic!("{name}: {buttons:?}"));
+        let at =
+            buttons.iter().find(|(n, _)| n == name).map(|(_, p)| *p).unwrap_or_else(|| panic!("{name}: {buttons:?}"));
         let press = |pressed| egui::Event::PointerButton {
             pos: at,
             button: egui::PointerButton::Primary,
@@ -3538,7 +3791,8 @@ mod tests {
             assert!(texts.contains(line), "{line}: {texts:?}");
         }
         assert!(texts.iter().any(|text| text.contains("unbekanntes Teil")), "said in words: {texts:?}");
-        let (_, _, action) = box_frames(&stores, &extra, &ship, &mut state, click_on(&buttons, &t("s_wk_code_anlegen")));
+        let (_, _, action) =
+            box_frames(&stores, &extra, &ship, &mut state, click_on(&buttons, &t("s_wk_code_anlegen")));
         let Some(Action::AddShared { equipments, key }) = action else { panic!("{action:?}") };
         assert_eq!(key, "key");
         let came = &equipments[0];
@@ -3561,9 +3815,7 @@ mod tests {
         let offered = vec![("Geplant: Test Ship, Variante „Mining“".to_string(), theirs.clone())];
         let others: &OthersOf<'_> = &|_: &Map| offered.clone();
         let nothing: &OthersOf<'_> = &|_: &Map| Vec::new();
-        let frames = |others: &OthersOf<'_>,
-                      state: &mut EquipmentState,
-                      events: Vec<egui::Event>| {
+        let frames = |others: &OthersOf<'_>, state: &mut EquipmentState, events: Vec<egui::Event>| {
             let ctx = egui::Context::default();
             crate::install(&ctx);
             ctx.enable_accesskit();
@@ -3579,7 +3831,8 @@ mod tests {
                 };
                 let mut output = ctx.run_ui(input, |ui| {
                     state.open_all = true;
-                    let box_ctx = Ctx { stores: &stores, extra: &extra, sources: &Fake, paths: None, others: Some(others) };
+                    let box_ctx =
+                        Ctx { stores: &stores, extra: &extra, sources: &Fake, paths: None, others: Some(others) };
                     if let Some(asked) = show(ui, scheme, &box_ctx, state, &ship, "key", false) {
                         action = Some(asked);
                     }
@@ -3604,7 +3857,10 @@ mod tests {
                             .filter(|(_, n)| n.role() == egui::accesskit::Role::Button)
                             .filter_map(|(_, n)| {
                                 let b = n.bounds()?;
-                                Some((n.label()?.to_string(), egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)))
+                                Some((
+                                    n.label()?.to_string(),
+                                    egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32),
+                                ))
                             })
                             .collect()
                     })
@@ -3642,10 +3898,12 @@ mod tests {
             ("nur ein Gruß".to_string(), t("s_wk_code_keiner")),
         ];
         for (text, said) in cases {
-            let mut state = EquipmentState { pasting: Some(Pasting { key: "key".into(), text }), ..EquipmentState::default() };
+            let mut state =
+                EquipmentState { pasting: Some(Pasting { key: "key".into(), text }), ..EquipmentState::default() };
             let (texts, buttons, _) = box_frames(&stores, &extra, &ship, &mut state, Vec::new());
             assert!(texts.contains(&said), "{said}: {texts:?}");
-            let (_, _, action) = box_frames(&stores, &extra, &ship, &mut state, click_on(&buttons, &t("s_wk_code_anlegen")));
+            let (_, _, action) =
+                box_frames(&stores, &extra, &ship, &mut state, click_on(&buttons, &t("s_wk_code_anlegen")));
             assert_eq!(action, None, "{said}: nothing is put in");
         }
         // Counter-check: the same ship's code under the same click is put in.
@@ -3654,7 +3912,8 @@ mod tests {
             ..EquipmentState::default()
         };
         let (_, buttons, _) = box_frames(&stores, &extra, &ship, &mut state, Vec::new());
-        let (_, _, action) = box_frames(&stores, &extra, &ship, &mut state, click_on(&buttons, &t("s_wk_code_anlegen")));
+        let (_, _, action) =
+            box_frames(&stores, &extra, &ship, &mut state, click_on(&buttons, &t("s_wk_code_anlegen")));
         assert!(matches!(action, Some(Action::AddShared { .. })), "{action:?}");
     }
 }

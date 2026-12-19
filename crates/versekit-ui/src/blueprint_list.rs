@@ -24,13 +24,13 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use egui::{Align, Layout, RichText, Sense, Ui, UiBuilder, Vec2};
 use versekit_core::account_stock::{self, AccountStock};
 use versekit_core::blueprints::{self as bp, Group};
-use versekit_core::logscan::Identity;
-use versekit_core::logsource;
 use versekit_core::catalog_cache::{self, Blueprint, CatalogCache, Mission, Place, Way};
 use versekit_core::collection::{Collection, NoCatalog};
 use versekit_core::export::{self, FileExports};
 use versekit_core::jsonio::{self, Value};
 use versekit_core::language::{Arg, t, tf};
+use versekit_core::logscan::Identity;
+use versekit_core::logsource;
 use versekit_core::overview::{self, Period};
 use versekit_core::paths::{Paths, name_key};
 use versekit_core::theme::{Color, IconTint, Scheme};
@@ -438,7 +438,8 @@ impl ListData {
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
         let list::Progress::Done(built) = building.poll() else { return false };
         self.building = None;
-        self.ended = Some(crate::catalog_progress::Ended { blueprints: built.as_ref().map(|c| c.blueprints.len()), at: now });
+        self.ended =
+            Some(crate::catalog_progress::Ended { blueprints: built.as_ref().map(|c| c.blueprints.len()), at: now });
         self.build_ended(now, built.is_some());
         built.is_some_and(|catalog| self.replace_catalog(catalog, state))
     }
@@ -950,7 +951,42 @@ impl ListData {
             })
             .collect();
         data.sample = true;
+        data.add_sample_scans(now);
         data
+    }
+
+    /// Made-up scans at the crafting terminal for the sample page: two open questions, each with a drawn strip of
+    /// the screen, and the last scans of every outcome. Nothing of a real scan.
+    fn add_sample_scans(&mut self, now: i64) {
+        use versekit_core::blueprint_scan::{Question, ScanEntry};
+        let name = |at: usize| self.catalog.blueprints.get(at).map(|b| b.name.clone()).unwrap_or_default();
+        let (first, second, third, fourth) = (name(4), name(5), name(40), name(41));
+        // What the reader made of the strip: a letter or two wrong, as an unsure read looks.
+        let garbled = |text: &str| text.replacen('i', "l", 1).replacen('e', "c", 1);
+        self.scan_all = vec![
+            Question {
+                candidates: vec![first.clone(), second.clone()],
+                at: now - 11 * 60,
+                read: garbled(&first),
+                picture: Some(sample_scan_picture(0)),
+            },
+            Question {
+                candidates: vec![third.clone(), fourth],
+                at: now - 4 * 60,
+                read: garbled(&third),
+                picture: Some(sample_scan_picture(1)),
+            },
+        ];
+        self.scans = vec![
+            ScanEntry { at: now - 4 * 60, what: "frage".into(), name: third },
+            ScanEntry { at: now - 11 * 60, what: "frage".into(), name: first },
+            ScanEntry { at: now - 35 * 60, what: "erfasst".into(), name: name(7) },
+            ScanEntry { at: now - 52 * 60, what: "schon".into(), name: name(12) },
+            ScanEntry { at: now - 80 * 60, what: "keiner".into(), name: String::new() },
+        ];
+        self.scan_waiting = 1;
+        self.scan_asked = self.scan_all.first().cloned();
+        self.scan_question = self.scan_all.first().map(|q| q.candidates.clone()).unwrap_or_default();
     }
 
     /// Per kind category: (key, name, have, total), in the order of the kind filter.
@@ -1451,8 +1487,11 @@ fn build_ended_line(ui: &mut Ui, scheme: &Scheme, data: &ListData) {
 /// launcher that has to finish; else the plain "takes a moment".
 fn wait_hint(data: &ListData) -> (String, bool) {
     let reason = data.paths().and_then(|paths| {
-        let archive: Option<std::path::PathBuf> =
-            data.follow.as_ref().and_then(|follow| follow.archive.clone()).or_else(|| paths.archive_file().map(Into::into));
+        let archive: Option<std::path::PathBuf> = data
+            .follow
+            .as_ref()
+            .and_then(|follow| follow.archive.clone())
+            .or_else(|| paths.archive_file().map(Into::into));
         versekit_core::archive_lock::wait_reason(paths, archive.as_deref())
     });
     let game = matches!(reason, Some(versekit_core::archive_lock::WaitReason::GameRunning));
@@ -1480,7 +1519,9 @@ fn owned_without_catalog(ui: &mut Ui, scheme: &Scheme, data: &ListData) {
     }
     ui.add_space(12.0);
     ui.label(
-        RichText::new(tf("s_vk_eigene_kopf", &[("0", Arg::from(data.owned.len()))])).strong().color(color(scheme.accent)),
+        RichText::new(tf("s_vk_eigene_kopf", &[("0", Arg::from(data.owned.len()))]))
+            .strong()
+            .color(color(scheme.accent)),
     );
     let mark = t("s_be_nicht_kat");
     egui::ScrollArea::vertical().id_salt("owned-without-catalog").auto_shrink([false, false]).show(ui, |list| {
@@ -1547,10 +1588,9 @@ pub fn show_scans(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut
                         Some(picture) => {
                             let uri = format!("bytes://bauplan-frage/{}-{i}-{}.png", asked.at, picture.len());
                             let image = egui::Image::from_bytes(uri, picture.clone());
-                            grid.add(image.clone().fit_to_exact_size(QUESTION_PICTURE))
-                                .on_hover_ui(|tip| {
-                                    tip.add(image.fit_to_exact_size(QUESTION_PICTURE_LARGE));
-                                });
+                            grid.add(image.clone().fit_to_exact_size(QUESTION_PICTURE)).on_hover_ui(|tip| {
+                                tip.add(image.fit_to_exact_size(QUESTION_PICTURE_LARGE));
+                            });
                         }
                         None => {
                             grid.label("–");
@@ -1640,7 +1680,8 @@ fn account_switch(ui: &mut Ui, scheme: &Scheme, data: &mut ListData) {
             let kind = if on { ButtonKind::Strong } else { ButtonKind::Normal };
             let key = if on { "s_bp_konto_gewaehlt" } else { "s_bp_konto_name" };
             let spoken = tf(key, &[("0", Arg::from(word.as_str()))]);
-            let clicked = row.add(widgets::Button::new(word, kind, scheme).spoken(&spoken)).on_hover_text(hint).clicked();
+            let clicked =
+                row.add(widgets::Button::new(word, kind, scheme).spoken(&spoken)).on_hover_text(hint).clicked();
             if clicked && !on {
                 chosen = Some(handle.clone());
             }
@@ -2310,9 +2351,7 @@ fn further_ways_limit(window: f32) -> f32 {
 /// The reward of a way as text: the amount, or the kept base value as "ca."; `None` where neither is known.
 fn reward_text(lang: language::Lang, way: &Way) -> Option<String> {
     let money = |uec: i64| formats::money(lang, uec as f64);
-    way.reward
-        .map(money)
-        .or_else(|| way.reward_base.map(|uec| tf("hk_belohnung_ca", &[("0", Arg::from(money(uec)))])))
+    way.reward.map(money).or_else(|| way.reward_base.map(|uec| tf("hk_belohnung_ca", &[("0", Arg::from(money(uec)))])))
 }
 
 /// The reputation points as text, e.g. `(2.200 Ruf)`.
@@ -2379,7 +2418,12 @@ fn observations(ui: &mut Ui, scheme: &Scheme, data: &ListData) -> Option<usize> 
                                 }
                                 right.with_layout(Layout::left_to_right(Align::Center), |text| {
                                     let title = RichText::new(&observation.title);
-                                    crate::links::name_link_cut(text, &[crate::links::Kind::Contract], &observation.title, title);
+                                    crate::links::name_link_cut(
+                                        text,
+                                        &[crate::links::Kind::Contract],
+                                        &observation.title,
+                                        title,
+                                    );
                                 });
                             });
                         });
@@ -2409,6 +2453,30 @@ const SAMPLE_KINDS: [(&str, &[&str], &[&str], bool); 8] = [
 ];
 const SAMPLE_VARIANTS: [&str; 6] = ["", "Black", "Desert", "Arctic", "Crimson", "Forest"];
 const SAMPLE_CLASSES: [&str; 5] = ["Military", "Civilian", "Industrial", "Stealth", "Competition"];
+
+/// A drawn strip of a dark screen with two light lines of lettering, as the part around the pointer looks: the
+/// sample page has no real screen, `seed` moves the lines a little.
+fn sample_scan_picture(seed: u32) -> Vec<u8> {
+    let (width, height) = (240u32, 64u32);
+    let mut strip = image::RgbaImage::from_pixel(width, height, image::Rgba([14, 22, 28, 255]));
+    for (line, top) in [(0u32, 14u32), (1, 38)] {
+        let length = 150 + (seed * 23 + line * 41) % 60;
+        for x in 12..12 + length {
+            // Gaps every few columns make the bar read as letters.
+            if (x + seed * 3 + line) % 9 < 2 {
+                continue;
+            }
+            for y in top..top + 10 {
+                strip.put_pixel(x, y, image::Rgba([156, 228, 48, 255]));
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    match strip.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png) {
+        Ok(()) => bytes,
+        Err(_) => Vec::new(),
+    }
+}
 
 fn sample_catalog() -> CatalogCache {
     let mut blueprints = Vec::new();
@@ -3521,7 +3589,10 @@ mod tests {
         let folder = game.to_string_lossy().into_owned();
         let running = paths_with(
             "wartet-spiel",
-            &[(versekit_core::game_start::ENV_NO_PROCESS, "1"), (versekit_core::paths::ENV_INSTALL_DIR, folder.as_str())],
+            &[
+                (versekit_core::game_start::ENV_NO_PROCESS, "1"),
+                (versekit_core::paths::ENV_INSTALL_DIR, folder.as_str()),
+            ],
         );
         let (mut waiting, _go) = building_list(&running);
         let texts = frame(&ctx, &mut waiting, &mut state);
@@ -3543,7 +3614,9 @@ mod tests {
         assert_eq!(wait_hint_key(None), "kat_baut_hilfe");
         assert!(t_de("s_vk_wartet_launcher").contains("Launcher"));
         set_thread_language(Choice::En);
-        assert!(t("s_vk_wartet_launcher").contains("Launcher") && t("s_vk_wartet_launcher") != t_de("s_vk_wartet_launcher"));
+        assert!(
+            t("s_vk_wartet_launcher").contains("Launcher") && t("s_vk_wartet_launcher") != t_de("s_vk_wartet_launcher")
+        );
         set_thread_language(Choice::De);
     }
 
@@ -3570,7 +3643,10 @@ mod tests {
         let texts = frame(&ctx, &mut data, &mut state);
         assert!(texts.iter().any(|t| *t == format!("Alpha Rifle · {mark}")), "{texts:?}");
         assert!(texts.iter().any(|t| *t == format!("Beta Helmet · {mark}")), "{texts:?}");
-        assert!(texts.iter().any(|t| t.contains("(2)") && t.contains("Baupläne")), "the count stands in the head: {texts:?}");
+        assert!(
+            texts.iter().any(|t| t.contains("(2)") && t.contains("Baupläne")),
+            "the count stands in the head: {texts:?}"
+        );
         // No catalog and none coming: the same names stand under the plain notice.
         let mut none = ListData::load_from(&paths, Some(CatalogCache::default()), None).expect("a list");
         // No build: a build another test of this process runs meanwhile must not turn the notice.
@@ -3759,6 +3835,30 @@ mod tests {
         assert!(data.have.contains(&name_key(&name)), "the find stands in the list");
         assert!(data.received.contains_key(&name_key(&name)), "with its time");
         assert!(!data.follow_collection(2.0), "unchanged: not read again");
+    }
+
+    /// The sample page shows made-up scans: two open questions with a drawn strip and candidates out of the sample
+    /// catalog, and the last scans of every outcome, so that the tab "Scans" of the pictures is not empty.
+    #[test]
+    fn the_sample_list_holds_made_up_scans_for_its_tab() {
+        let data = ListData::sample();
+        assert_eq!(data.scan_all.len(), 2);
+        for question in &data.scan_all {
+            assert!(
+                question.candidates.len() == 2 && question.candidates.iter().all(|c| !c.is_empty()),
+                "{question:?}"
+            );
+            let known = |name: &String| data.catalog.blueprints.iter().any(|b| &b.name == name);
+            assert!(question.candidates.iter().all(known), "the candidates are blueprints of the sample catalog");
+            let picture = question.picture.as_deref().expect("a drawn strip");
+            let decoded = image::load_from_memory(picture).expect("a PNG");
+            assert_eq!((decoded.width(), decoded.height()), (240, 64));
+        }
+        assert_ne!(data.scan_all[0].picture, data.scan_all[1].picture, "the strips differ");
+        for outcome in ["frage", "erfasst", "schon", "keiner"] {
+            assert!(data.scans.iter().any(|s| s.what == outcome), "{outcome}: {:?}", data.scans);
+        }
+        assert!(data.scans.windows(2).all(|pair| pair[0].at > pair[1].at), "newest first");
     }
 
     /// A blueprint the scan at the crafting terminal read unsure comes to the open list as a question; the choice

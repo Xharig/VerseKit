@@ -92,7 +92,7 @@ sudo usermod -aG input $USER
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-**Windows only:** the icon in the tray next to the clock, the blueprint, refinery and inventory scans, reading FPS and player count, Touch Portal, the Stream Deck plugin and Anti-AFK. The signature scanner also runs under X11. The settings say so where it matters.
+**Windows only:** the icon in the tray next to the clock, the blueprint, refinery and inventory scans, reading FPS and player count, Touch Portal and the Stream Deck plugin. The signature scanner also runs under X11. The settings say so where it matters.
 
 ### Waiting for specific items
 
@@ -168,6 +168,20 @@ The search takes a name or the value seen in the game; a value shows the raw mat
 
 The values are those the signature search and the mining scanner use (game data and mining data). For salvage, and for ROC and FPS without game data read, a fixed value built into VerseKit applies.
 
+## Protection of the game files
+
+Before VerseKit changes a game file (bindings, `user.cfg`, `attributes.xml`, `global.ini`), three things are in place:
+
+- the copy beside the file, the last ten are kept,
+- once, the state before the very first write as `<file>.versekit-vorher`, which nothing overwrites,
+- a complete backup in the data folder (`auto-…-schreiben-…zip`, at most one every ten minutes, the last five are kept).
+
+If the copy cannot be made or is not as large as the file, VerseKit writes nothing and tells you to check the write permissions of the folder. When VerseKit sees in the process list that Star Citizen has ended, it writes to the game files again 30 seconds after the last write of the `Game.log`; if the process list cannot be read, it is 5 minutes.
+
+## Game telemetry
+
+VerseKit reads the official telemetry of Star Citizen 5.0. In the game you turn it on under Esc → Options → tab “Comms, FOIP, VR & Head Tracking” → at the very bottom. VerseKit takes the password (the passphrase) from your game profile first; you only have to paste it if the game runs on another computer. VerseKit takes the port from the `user.cfg` (`grpc.client.server.port`). Under *Settings → Game & data* the button “Turn on telemetry in the game” writes the needed line into the `user.cfg`, only on your click and with the game closed, after a copy of the file.
+
 ## Touch Portal
 
 Game actions on buttons of [Touch Portal](https://www.touch-portal.com/) (tablet or phone as a button deck), Windows only for now. Plug-ins need **Touch Portal Pro**.
@@ -183,11 +197,11 @@ Set it up under *Settings › Keys & Stream Deck* on the tab **Touch Portal**. V
 You can put the state **VerseKit connected** (`yes` / `no`) on a button. Without VerseKit running the buttons do nothing. If the game has no key for an action, VerseKit opens its page “Keys & Stream Deck”.
 ### State on the buttons
 
-The buttons of the ready made pages show what is going on in the game through the **On Event** tab of the button: doors, door locks, lights and the power of weapons, shields and engines change title and colour (open/closed, on/off). You build your own buttons the same way: tab *On Event*, block *When VerseKit state is/changes to …*, in it *Change title to* (with `${value:…}` for the value). Every switch has an event (*When VerseKit … is*). The states are in the group **Switches** (words like `open`/`closed`, `on`/`off`, independent of the language) and in the groups of the telemetry. Doors and locks are one value for all doors of the ship; the telemetry knows no single door. The telemetry runs in the game (LIVE 4.10); it is off in the 5.0 PTU, then the buttons show “–”.
+The buttons of the ready made pages show what is going on in the game through the **On Event** tab of the button: doors, door locks, lights and the power of weapons, shields and engines change title and colour (open/closed, on/off). You build your own buttons the same way: tab *On Event*, block *When VerseKit state is/changes to …*, in it *Change title to* (with `${value:…}` for the value). Every switch has an event (*When VerseKit … is*). The states are in the group **Switches** (words like `open`/`closed`, `on`/`off`, independent of the language) and in the groups of the telemetry. Doors and locks are one value for all doors of the ship; the telemetry knows no single door. The telemetry is the official one of the game (from Star Citizen 5.0); when it is off, the buttons show “–”.
 
 ### Operating VerseKit itself
 
-The group **VerseKit** holds the actions of the Stream Deck keys: overlay, main window, reading the refinery, scanning a blueprint, my stock and the unit stock, handle search, game picture, mining scanner, click-through, sounds, anti-AFK, bindings folder, refinery jobs, executive hangar, balance, contract, ship and **Open page** (you pick the page from the list). The ready made page **VerseKit** has the most important ones. What the keys of the Stream Deck show is available as states (group *VerseKit*), such as overlay on/off, refinery jobs or readiness.
+The group **VerseKit** holds the actions of the Stream Deck keys: overlay, main window, reading the refinery, scanning a blueprint, my stock and the unit stock, handle search, game picture, mining scanner, click-through, sounds, bindings folder, refinery jobs, executive hangar, balance, contract, ship and **Open page** (you pick the page from the list). The ready made page **VerseKit** has the most important ones. What the keys of the Stream Deck show is available as states (group *VerseKit*), such as overlay on/off, refinery jobs or readiness.
 
 ### Live values
 

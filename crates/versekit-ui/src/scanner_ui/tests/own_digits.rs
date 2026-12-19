@@ -41,7 +41,12 @@ fn text_at(shapes: &[egui::epaint::ClippedShape], wanted: &str) -> Option<Pos2> 
 }
 
 /// Draws the page of the scanner once with `events`; gives its shapes.
-fn card(ctx: &egui::Context, state: &mut ScannerState, events: Vec<Event>, time: f64) -> Vec<egui::epaint::ClippedShape> {
+fn card(
+    ctx: &egui::Context,
+    state: &mut ScannerState,
+    events: Vec<Event>,
+    time: f64,
+) -> Vec<egui::epaint::ClippedShape> {
     let scheme = versekit_core::theme::current();
     // Tall enough for the whole page: what lies below the screen is not drawn.
     let mut raw = input(events, time);
@@ -134,7 +139,10 @@ fn the_own_digits_stand_open_with_every_digit_folded_on_its_own_and_a_picture_go
     }
     // The patterns hide in their digit until it is opened: the larger one is not drawn yet.
     let head = tf("scan_ziffer_kopf", &[("0", Arg::from(taught[0].digit.to_string().as_str())), ("1", Arg::from(1))]);
-    assert!(text_at(&card(&ctx, &mut state, vec![], 1.5), &head).is_some() || taught.iter().filter(|d| d.digit == taught[0].digit).count() > 1);
+    assert!(
+        text_at(&card(&ctx, &mut state, vec![], 1.5), &head).is_some()
+            || taught.iter().filter(|d| d.digit == taught[0].digit).count() > 1
+    );
 
     // The picture deleted: its digits go, the line says how many.
     let name = signature_scan::samples(&folder)[0].clone();
@@ -374,7 +382,9 @@ fn the_button_that_deletes_a_card_shows_only_while_the_pointer_rests_on_it_and_d
         .with_accessibility_check(false)
         .allow_missing_glyphs()
         .build_ui_state(
-            |ui, state: &mut ScannerState| show_page(ui, versekit_core::theme::current(), state, &MiningData::default()),
+            |ui, state: &mut ScannerState| {
+                show_page(ui, versekit_core::theme::current(), state, &MiningData::default())
+            },
             state,
         );
     harness.run_steps(3);
@@ -387,8 +397,7 @@ fn the_button_that_deletes_a_card_shows_only_while_the_pointer_rests_on_it_and_d
 #[test]
 fn the_button_duplicates_away_keeps_one_picture_of_each_number_the_newest() {
     set_thread_language(Choice::De);
-    let (mut state, folder, names) =
-        with_pictures("scanner-ui-doppelte", &["15600", "15600", "15600", "6740", "6740"]);
+    let (mut state, folder, names) = with_pictures("scanner-ui-doppelte", &["15600", "15600", "15600", "6740", "6740"]);
     let ctx = context();
     let shapes = card(&ctx, &mut state, vec![], 0.0);
     let shown = texts(&shapes);
@@ -437,7 +446,10 @@ impl Source for Made {
         (SCREEN.get() != 0).then_some((0, 0, 1000, 700))
     }
 
-    fn grab(&mut self, area: versekit_core::screen_grab::Area) -> Result<Vec<u8>, versekit_core::screen_grab::GrabError> {
+    fn grab(
+        &mut self,
+        area: versekit_core::screen_grab::Area,
+    ) -> Result<Vec<u8>, versekit_core::screen_grab::GrabError> {
         let (width, height) = (area.2 as usize, area.3 as usize);
         let mut raw = vec![0u8; width * height * 4];
         for p in raw.as_chunks_mut::<4>().0 {

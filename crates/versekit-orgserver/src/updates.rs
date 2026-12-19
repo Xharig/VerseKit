@@ -53,7 +53,8 @@ pub struct UpdateState {
 /// `1.2.3` as numbers; a version with a pre-release mark or another shape is none.
 pub fn version_of(text: &str) -> Option<(u64, u64, u64)> {
     let mut parts = text.split('.');
-    let mut next = || parts.next().filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))?.parse::<u64>().ok();
+    let mut next =
+        || parts.next().filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))?.parse::<u64>().ok();
     let version = (next()?, next()?, next()?);
     parts.next().is_none().then_some(version)
 }

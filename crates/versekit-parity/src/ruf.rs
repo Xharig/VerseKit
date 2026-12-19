@@ -387,7 +387,9 @@ pub fn contracts(folder: &str, merged: &str, stored: &str) -> Result<(), String>
     let ruf: usize = against_scmdb
         .count
         .iter()
-        .filter(|(name, _)| !name.ends_with("nur eigen") && !name.ends_with("Reihenfolge") && !name.ends_with("nur 4.12"))
+        .filter(|(name, _)| {
+            !name.ends_with("nur eigen") && !name.ends_with("Reihenfolge") && !name.ends_with("nur 4.12")
+        })
         .map(|(_, n)| n)
         .sum();
     // A title only scmdb credits reputation for: one the game data know, whose contracts do not all give it (the

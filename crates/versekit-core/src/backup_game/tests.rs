@@ -125,13 +125,9 @@ fn a_backup_holds_the_files_of_the_game_of_every_channel_and_the_old_way_of_the_
     fill(&w);
     let names = names_in(&backup_of(&w));
     for channel in ["LIVE", "PTU"] {
-        for rest in [
-            "actionmaps.xml",
-            "attributes.xml",
-            "mappings/profile_a.xml",
-            "user.cfg",
-            "CustomCharacters/Pilotin.chf",
-        ] {
+        for rest in
+            ["actionmaps.xml", "attributes.xml", "mappings/profile_a.xml", "user.cfg", "CustomCharacters/Pilotin.chf"]
+        {
             let name = format!("{CHANNELS_PREFIX}{channel}/{rest}");
             assert!(names.contains(&name), "{name} missing in {names:?}");
         }
@@ -306,4 +302,27 @@ fn the_look_before_a_restore_tells_new_replaced_and_same_and_writes_nothing() {
     assert!(!Path::new(&template(&w.ptu, "Pilotin.chf")).exists());
     assert_eq!(read(&format!("{}/bestand.json", w.data)), "{\"a\": 2}");
     assert!(backup::preview_data(&w.paths, &format!("{}/bestand.json", w.data)).is_none(), "no backup, no look");
+}
+
+/// The backups before an update, before a start of the test build and before a change of version hold the controls
+/// of every channel, as the backups of the schedule and of the button do.
+#[test]
+fn the_backups_before_an_update_a_test_start_and_a_change_of_version_hold_the_controls_too() {
+    let w = world("vor-allem", 7200);
+    fill(&w);
+    type Writer = fn(&Paths, &str) -> Result<String, backup::WriteError>;
+    let writers: [(&str, Writer); 3] = [
+        ("before an update", backup::write_before_update),
+        ("before the test build", backup::write_before_test_start),
+        ("before a change of version", backup::write_before_version_change),
+    ];
+    for (what, write) in writers {
+        let target = write(&w.paths, "5.12.0").unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        let names = names_in(&target);
+        for needed in ["Steuerung/actionmaps.xml", "Steuerung/mappings/profile_a.xml"] {
+            assert!(names.iter().any(|n| n == needed), "{what}: {needed} is missing in {names:?}");
+        }
+        assert!(names.iter().any(|n| n.ends_with("PTU/actionmaps.xml")), "{what}: the PTU controls: {names:?}");
+        assert!(names.iter().any(|n| n == "bestand.json"), "{what}: the own data: {names:?}");
+    }
 }

@@ -47,7 +47,6 @@
 //! comes from this device's own observation, see
 //! `versekit_core::patch_history`.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -55,6 +54,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use versekit_core::build_progress::{self as progress, Step};
 use versekit_core::catalog_cache::{self, Blueprint as ListBlueprint, CatalogCache, Mission, Place, Way};
@@ -574,7 +574,9 @@ fn start_in(
     // is none), in this layout or an older one the reading still understands: after an update that changed the
     // layout, while the game runs and the archive waits, the list is never empty.
     let readable = |old: &Value| match old.get("format") {
-        Some(Value::Int(text)) => text.parse::<i64>().is_ok_and(|format| (OLDEST_STAND_IN..=CACHE_FORMAT).contains(&format)),
+        Some(Value::Int(text)) => {
+            text.parse::<i64>().is_ok_and(|format| (OLDEST_STAND_IN..=CACHE_FORMAT).contains(&format))
+        }
         _ => false,
     };
     let same_archive = |old: &Value| readable(old) && same_archive_path(old, &stamp);
@@ -1049,7 +1051,8 @@ fn keep_reputation(
 /// the titles of `theirs` the game data do not place ([`crate::contract_reputation::join_regions`]). Without `theirs`
 /// the game data stand alone.
 fn own_regions_first(own: Map, theirs: Map) -> Map {
-    let mut theirs: HashMap<String, Value> = theirs.into_iter().map(|(key, value)| (key.to_lowercase(), value)).collect();
+    let mut theirs: HashMap<String, Value> =
+        theirs.into_iter().map(|(key, value)| (key.to_lowercase(), value)).collect();
     let mut regions: Map = own
         .into_iter()
         .map(|(key, value)| match (value.as_str(), theirs.remove(&key.to_lowercase())) {
@@ -1086,15 +1089,13 @@ pub fn comparable_terms(terms: &Map) -> Map {
         .iter()
         .map(|(key, entry)| {
             let kept = match entry {
-                Value::Object(fields) => {
-                    Value::Object(
-                        fields
-                            .iter()
-                            .filter(|(name, _)| !name.ends_with("_streuung") && name != "belohnung")
-                            .cloned()
-                            .collect(),
-                    )
-                }
+                Value::Object(fields) => Value::Object(
+                    fields
+                        .iter()
+                        .filter(|(name, _)| !name.ends_with("_streuung") && name != "belohnung")
+                        .cloned()
+                        .collect(),
+                ),
                 other => other.clone(),
             };
             (key.clone(), kept)
@@ -1170,17 +1171,19 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
             progress::step(Step::Blueprints);
             let (catalog, stats, names) = game.blueprints_and_stats(&texts, &fixes, &contracts, &locations)?;
             progress::step(Step::Reputation);
-            own_reputation =
-                Some(game.contract_reputation(
-                    &contracts,
-                    &catalog.shown_keys,
-                    &catalog.offered,
-                    &fixes,
-                    &catalog.reward_amounts,
-                ));
+            own_reputation = Some(game.contract_reputation(
+                &contracts,
+                &catalog.shown_keys,
+                &catalog.offered,
+                &fixes,
+                &catalog.reward_amounts,
+            ));
             own_stats = stats;
             own_names = names;
-            own_wikelo = game.wikelo(version.as_deref().unwrap_or_default()).map_err(|error| versekit_core::errors::record("list.wikelo", &error)).ok();
+            own_wikelo = game
+                .wikelo(version.as_deref().unwrap_or_default())
+                .map_err(|error| versekit_core::errors::record("list.wikelo", &error))
+                .ok();
             Ok(catalog)
         });
         if let Err(error) = &catalog {
@@ -1199,8 +1202,11 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
         None => (None, None, None),
     };
     progress::step(Step::Save);
-    let unreachable =
-        own_reputation.as_ref().and_then(|read| read.as_ref().ok()).map(|read| read.unreachable.clone()).unwrap_or_default();
+    let unreachable = own_reputation
+        .as_ref()
+        .and_then(|read| read.as_ref().ok())
+        .map(|read| read.unreachable.clone())
+        .unwrap_or_default();
     keep_reputation(paths, own_reputation, their_reputation, version.as_deref().unwrap_or_default());
     // With an archive but without a reading an empty file is still written (a file that holds offers stays): it says
     // the build was made, so the next start does not build the catalog again for it.
@@ -1603,7 +1609,13 @@ fn missions(game: &Catalog, theirs: Option<&CatalogCache>) -> Vec<Mission> {
                         && v.source.title == source.title
                 };
                 let at = variants.iter().position(same).unwrap_or_else(|| {
-                    variants.push(Variant { source, key, description, blueprints: BTreeMap::new(), chances: Vec::new() });
+                    variants.push(Variant {
+                        source,
+                        key,
+                        description,
+                        blueprints: BTreeMap::new(),
+                        chances: Vec::new(),
+                    });
                     variants.len() - 1
                 });
                 variants[at].blueprints.insert(name_key(name), name.to_string());
@@ -1644,7 +1656,10 @@ fn missions(game: &Catalog, theirs: Option<&CatalogCache>) -> Vec<Mission> {
             {
                 extra.retain(|(name, _)| name != "ab" && name != "rep_eindeutig");
                 let ease = |v: &Variant<'_>| {
-                    (v.source.min_reputation.unwrap_or(1_000_000_000), std::cmp::Reverse(reward_of(v.source).unwrap_or(0)))
+                    (
+                        v.source.min_reputation.unwrap_or(1_000_000_000),
+                        std::cmp::Reverse(reward_of(v.source).unwrap_or(0)),
+                    )
                 };
                 let rank_of = |v: &Variant<'_>| {
                     v.source.rank.as_ref().map(|rank| rank.shown().trim().to_string()).filter(|rank| !rank.is_empty())
@@ -1678,13 +1693,17 @@ fn missions(game: &Catalog, theirs: Option<&CatalogCache>) -> Vec<Mission> {
                     let mut from: Vec<(String, Value)> = Vec::new();
                     let mut pairs: BTreeSet<(String, i64)> = BTreeSet::new();
                     for (key, name) in variants.iter().flat_map(|v| &v.blueprints).collect::<BTreeMap<_, _>>() {
-                        let Some(first) = variants.iter().filter(|v| v.blueprints.contains_key(key)).min_by_key(|v| ease(v))
+                        let Some(first) =
+                            variants.iter().filter(|v| v.blueprints.contains_key(key)).min_by_key(|v| ease(v))
                         else {
                             continue;
                         };
-                        if let (Some(rank), Some(rep)) = (rank_of(first), first.source.min_reputation.filter(|r| *r != 0)) {
+                        if let (Some(rank), Some(rep)) =
+                            (rank_of(first), first.source.min_reputation.filter(|r| *r != 0))
+                        {
                             pairs.insert((rank.clone(), rep));
-                            let cond = vec![("rang".to_string(), Value::str(rank)), ("rep".to_string(), Value::int(rep))];
+                            let cond =
+                                vec![("rang".to_string(), Value::str(rank)), ("rep".to_string(), Value::int(rep))];
                             from.push((name.clone(), Value::Object(cond)));
                         }
                     }
@@ -2331,7 +2350,11 @@ mod tests {
         mark_ranks_gone(&mut list, &game, &unreachable);
         let read = catalog_cache::parse(&catalog_cache::to_value(&list));
         let gone: Vec<_> = read.blueprints.iter().map(|b| (b.key.as_str(), b.rank_gone.as_deref())).collect();
-        assert_eq!(gone, [("nothing", None), ("rifle", None), ("scope", Some("Head Contractor"))], "kept through the file");
+        assert_eq!(
+            gone,
+            [("nothing", None), ("rifle", None), ("scope", Some("Head Contractor"))],
+            "kept through the file"
+        );
     }
 
     fn blueprint(name: &str, sources: Vec<Source>, pools: &[&str]) -> crate::Blueprint {
@@ -2758,7 +2781,9 @@ mod tests {
             ..ListBlueprint::default()
         };
         let mut offered = Offered::default();
-        for (system, planets) in [("Nyx", &["Nyx I"][..]), ("Stanton", &["Hurston", "ArcCorp", "Crusader", "microTech"])] {
+        for (system, planets) in
+            [("Nyx", &["Nyx I"][..]), ("Stanton", &["Hurston", "ArcCorp", "Crusader", "microTech"])]
+        {
             offered.systems.insert(system.into());
             offered.planets.insert(system.into(), planets.iter().map(|p| (*p).to_string()).collect());
         }
@@ -2918,7 +2943,8 @@ mod tests {
 
     #[test]
     fn a_catalog_of_an_older_layout_or_another_archive_lags_behind_the_game_data() {
-        let dir = std::env::temp_dir().join(format!("versekit-katalog-rueckstand-{}", versekit_core::testdir::run_tag()));
+        let dir =
+            std::env::temp_dir().join(format!("versekit-katalog-rueckstand-{}", versekit_core::testdir::run_tag()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let cache = dir.join(CACHE_FILE).to_string_lossy().into_owned();
@@ -2926,8 +2952,13 @@ mod tests {
         assert!(!catalog_behind_file(Some(&archive), &cache), "without an archive there is nothing to read anew");
         fs::write(&archive, b"p4k").unwrap();
         assert!(catalog_behind_file(Some(&archive), &cache), "no catalog yet");
-        write_cache(&cache, &stamp_in(Some(&archive), CACHE_FORMAT - 1), &keyed(&["Alpha"], "4.10.2-live.1"), &Map::new())
-            .unwrap();
+        write_cache(
+            &cache,
+            &stamp_in(Some(&archive), CACHE_FORMAT - 1),
+            &keyed(&["Alpha"], "4.10.2-live.1"),
+            &Map::new(),
+        )
+        .unwrap();
         assert!(catalog_behind_file(Some(&archive), &cache), "the layout before the update");
         write_cache(&cache, &stamp_in(Some(&archive), CACHE_FORMAT), &keyed(&["Alpha"], "4.10.2-live.1"), &Map::new())
             .unwrap();
@@ -3031,7 +3062,10 @@ mod tests {
             write_cache(&cache, &stamp_in(Some(built_from), CACHE_FORMAT), &named, &Map::new()).unwrap();
             offers_beside(&cache);
             let start = start_catalog_archive(&paths, Some(asked_with), &cache, Arc::new(Offline));
-            assert!(start.catalog.is_some() && start.rebuild.is_none(), "current: {built_from:?} asked with {asked_with:?}");
+            assert!(
+                start.catalog.is_some() && start.rebuild.is_none(),
+                "current: {built_from:?} asked with {asked_with:?}"
+            );
         }
         // A patch of the file is seen through the link all the same.
         write_cache(&cache, &stamp_in(Some(&real), CACHE_FORMAT), &named, &Map::new()).unwrap();
@@ -3048,8 +3082,13 @@ mod tests {
         let cache = paths.app_file(CACHE_FILE);
         let archive = dir.join(ARCHIVE_NAME);
         fs::write(&archive, b"p4k").unwrap();
-        write_cache(&cache, &stamp_in(Some(&archive), CACHE_FORMAT - 2), &keyed(&["Alpha"], "4.10.2-live.1"), &Map::new())
-            .unwrap();
+        write_cache(
+            &cache,
+            &stamp_in(Some(&archive), CACHE_FORMAT - 2),
+            &keyed(&["Alpha"], "4.10.2-live.1"),
+            &Map::new(),
+        )
+        .unwrap();
         let start = start_catalog_archive(&paths, Some(&archive), &cache, Arc::new(Offline));
         assert_eq!(start.catalog.map(|c| c.blueprints.len()), Some(1));
         assert!(start.rebuild.is_some());
@@ -3067,8 +3106,13 @@ mod tests {
         let cache = paths.app_file(CACHE_FILE);
         let archive = dir.join(ARCHIVE_NAME);
         fs::write(&archive, b"p4k").unwrap();
-        write_cache(&cache, &stamp_in(Some(&archive), CACHE_FORMAT - 1), &keyed(&["Alpha"], "4.10.2-live.1"), &Map::new())
-            .unwrap();
+        write_cache(
+            &cache,
+            &stamp_in(Some(&archive), CACHE_FORMAT - 1),
+            &keyed(&["Alpha"], "4.10.2-live.1"),
+            &Map::new(),
+        )
+        .unwrap();
         let start = start_catalog_archive(&paths, Some(&archive), &cache, Arc::new(Offline));
         let rebuild = start.rebuild.expect("the layout before the update is built anew");
         // The other build (the background, or the other process) holds the lock and writes the catalog meanwhile.
@@ -3139,8 +3183,13 @@ mod tests {
         let cache = paths.app_file(CACHE_FILE);
         let archive = dir.join(ARCHIVE_NAME);
         fs::write(&archive, b"p4k").unwrap();
-        write_cache(&cache, &stamp_in(Some(&archive), CACHE_FORMAT - 1), &keyed(&["Alpha"], "4.10.2-live.1"), &Map::new())
-            .unwrap();
+        write_cache(
+            &cache,
+            &stamp_in(Some(&archive), CACHE_FORMAT - 1),
+            &keyed(&["Alpha"], "4.10.2-live.1"),
+            &Map::new(),
+        )
+        .unwrap();
         // Another build holds the lock for as long as it likes (the background, waiting for the game to end).
         let other = build_lock(&cache).expect("the lock");
         let started = std::time::Instant::now();
@@ -3186,7 +3235,11 @@ mod tests {
     fn a_catalog_that_cannot_be_written_is_built_once_per_run_and_not_at_every_ask() {
         let dir = versekit_core::testdir::fresh("katalog-nicht-schreibbar");
         let root = dir.to_string_lossy().into_owned();
-        let host = Host::new(versekit_core::pypath::Flavor::native(), &[(versekit_core::envvars::ENV_HOME, root.as_str())], &root);
+        let host = Host::new(
+            versekit_core::pypath::Flavor::native(),
+            &[(versekit_core::envvars::ENV_HOME, root.as_str())],
+            &root,
+        );
         let paths = Paths::new(host);
         // A file where the folder of the cache should be: nothing can be written below it.
         let blocker = dir.join("gesperrt");
@@ -3535,8 +3588,7 @@ mod tests {
             ("text_key".into(), Value::str("deadsaints_recoveritem_Generic_Desc_001")),
         ]);
         assert_eq!(
-            saints.extra,
-            wanted,
+            saints.extra, wanted,
             "the description it shows, not the one it names (that one has the notes of the named title)"
         );
         // The named title says which titles the game shows in its place; a shown title says none.
@@ -3575,7 +3627,11 @@ mod tests {
         };
         let game = Catalog {
             blueprints: vec![
-                blueprint("Easy Gun", vec![tier("Easy", "Jr. Contractor", 800), tier("Hard", "Sr. Contractor", 5000)], &["P"]),
+                blueprint(
+                    "Easy Gun",
+                    vec![tier("Easy", "Jr. Contractor", 800), tier("Hard", "Sr. Contractor", 5000)],
+                    &["P"],
+                ),
                 blueprint("Hard Gun", vec![tier("Hard", "Sr. Contractor", 5000)], &["P"]),
             ],
             ..Catalog::default()
@@ -3641,14 +3697,10 @@ mod tests {
     /// place; without scmdb the game data stand alone.
     #[test]
     fn the_regions_of_the_game_data_come_first() {
-        let own: Map = vec![
-            ("a_title".into(), Value::str("Stanton (Hurston)")),
-            ("c_title".into(), Value::str("Pyro (Bloom)")),
-        ];
-        let theirs: Map = vec![
-            ("A_Title".into(), Value::str("Nyx, Stanton (microTech)")),
-            ("d_title".into(), Value::str("Pyro")),
-        ];
+        let own: Map =
+            vec![("a_title".into(), Value::str("Stanton (Hurston)")), ("c_title".into(), Value::str("Pyro (Bloom)"))];
+        let theirs: Map =
+            vec![("A_Title".into(), Value::str("Nyx, Stanton (microTech)")), ("d_title".into(), Value::str("Pyro"))];
         assert_eq!(
             own_regions_first(own.clone(), theirs),
             vec![
@@ -3827,11 +3879,12 @@ mod tests {
         };
         let sources = vec![keyed("Computed", None), keyed("Fixed", Some(9000)), keyed("Unknown", None)];
         let game = Catalog { blueprints: vec![blueprint("Alpha", sources, &[])], ..Catalog::default() };
-        let terms = jsonio::loads(r#"{"computed_title": {"belohnung_ca": 34000}, "fixed_title": {"belohnung_ca": 100}}"#)
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .clone();
+        let terms =
+            jsonio::loads(r#"{"computed_title": {"belohnung_ca": 34000}, "fixed_title": {"belohnung_ca": 100}}"#)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .clone();
         let mut list = from_game(&game, "1-live.2", None);
         keep_base_rewards(&mut list, &game, &terms);
         let read = catalog_cache::parse(&catalog_cache::to_value(&list));
@@ -3839,10 +3892,7 @@ mod tests {
             let mut ways: Vec<_> =
                 list.blueprints[0].ways.iter().map(|w| (w.contract.as_str(), w.reward, w.reward_base)).collect();
             ways.sort();
-            assert_eq!(
-                ways,
-                [("Computed", None, Some(34_000)), ("Fixed", Some(9000), None), ("Unknown", None, None)]
-            );
+            assert_eq!(ways, [("Computed", None, Some(34_000)), ("Fixed", Some(9000), None), ("Unknown", None, None)]);
         }
     }
 

@@ -23,8 +23,8 @@ use egui::Rect;
 use versekit_core::language::{self, Choice};
 use versekit_core::theme;
 
-use super::docking::tests::draw;
 use super::SamplePage;
+use super::docking::tests::draw;
 use crate::settings::{self, CONTROL_WIDTH, column_log};
 
 /// Two edges are the same when they differ by less than this (points).
@@ -198,7 +198,8 @@ fn the_slider_leaves_a_place_for_its_number_that_does_not_move() {
 fn the_check_finds_a_column_that_is_not_one() {
     let rect = |x0: f32, x1: f32| Rect::from_min_max(egui::pos2(x0, 0.0), egui::pos2(x1, 30.0));
     let hint = Rect::from_min_max(egui::pos2(0.0, 30.0), egui::pos2(300.0, 44.0));
-    let row = |column: Rect, used: Rect, text: Rect| column_log::Row { row: rect(0.0, 700.0), column, used, text, hint };
+    let row =
+        |column: Rect, used: Rect, text: Rect| column_log::Row { row: rect(0.0, 700.0), column, used, text, hint };
     // A row 700 wide: names 360, the gap, the column of 232 right after them.
     let good = row(rect(368.0, 600.0), rect(368.0, 400.0), rect(0.0, 300.0));
     assert!(faults(&[good], &[]).is_empty(), "{:?}", faults(&[good], &[]));

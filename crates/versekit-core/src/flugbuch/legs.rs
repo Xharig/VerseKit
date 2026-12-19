@@ -72,6 +72,8 @@ impl Leg {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lens {
     All,
+    /// Only the stays at places: no way between them, no line under them. The head of a session keeps the places,
+    /// the jumps and the ships.
     Travel,
     Contracts,
     Danger,
@@ -90,14 +92,19 @@ impl Lens {
         }
     }
 
+    /// The view of a stored name; "stationen" is the name of the view of the versions before, which is the travels
+    /// now.
     pub fn from_stored(name: &str) -> Option<Lens> {
+        if name == "stationen" {
+            return Some(Lens::Travel);
+        }
         Lens::ALL.into_iter().find(|lens| lens.stored() == name)
     }
 
     /// Whether a line of `topic` stands under its leg. The changes of place make the legs and are no line; the
     /// technical lines stand in every view once `technical` is on.
     pub fn shows(self, topic: Topic, technical: bool) -> bool {
-        if topic == Topic::Place {
+        if topic == Topic::Place || self == Lens::Travel {
             return false;
         }
         if topic.technical() {
@@ -105,16 +112,21 @@ impl Lens {
         }
         match self {
             Lens::All => true,
-            Lens::Travel => matches!(topic, Topic::Session | Topic::Target | Topic::Jump),
+            Lens::Travel => false,
             Lens::Contracts => matches!(topic, Topic::Contract | Topic::Find),
             Lens::Danger => matches!(topic, Topic::Death | Topic::Injury),
         }
     }
 
     /// Whether a leg without a line of this view still stands: the whole way is the point of everything and of the
-    /// travels, the others show only the legs where something of theirs happened.
+    /// places, the others show only the legs where something of theirs happened.
     pub fn keeps_quiet_legs(self) -> bool {
         matches!(self, Lens::All | Lens::Travel)
+    }
+
+    /// Whether a leg of this kind can stand in the view at all: the travels show only the stays at places.
+    pub fn shows_leg(self, stretch: &Stretch) -> bool {
+        self != Lens::Travel || matches!(stretch, Stretch::Stay { .. })
     }
 }
 
@@ -136,7 +148,10 @@ fn close(out: &mut Vec<Leg>, mut leg: Leg, at: i64) {
 
 impl Book {
     fn stop(&self, number: &str) -> Stop {
-        Stop { key: self.learned.get(number).cloned().unwrap_or_else(|| number.to_string()), name: self.place_name(number) }
+        Stop {
+            key: self.learned.get(number).cloned().unwrap_or_else(|| number.to_string()),
+            name: self.place_name(number),
+        }
     }
 
     /// The legs of a session in time order. The same place again without a change in between, every "on the way"

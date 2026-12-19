@@ -26,13 +26,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use versekit_core::account_stock::AccountStock;
 use versekit_core::basetool::blueprint_area::{BlueprintArea, FileBlueprintHost};
-use versekit_core::logscan::Identity;
 use versekit_core::basetool::connection::system_clock;
 use versekit_core::basetool::decisions;
 use versekit_core::basetool::exchange_double::{CONFIRM_URL, ExchangeDouble};
 use versekit_core::basetool::feed::Sent;
 use versekit_core::basetool::loaners::{
-    LoanerChange, ROUTE_LOANER_CHANGES, loaner_op, read_matrix, send_loaner_changes,
+    LoanerChange, ROUTE_LOANER_CHANGES, change as change_loaner, loaner_op, read_matrix, send_loaner_changes,
 };
 use versekit_core::basetool::orgunits::OrgUnitsArea;
 use versekit_core::basetool::scopes::{
@@ -44,6 +43,7 @@ use versekit_core::basetool::sync::{Phase, Setup, SyncHandle};
 use versekit_core::collection::{self, Collection, NoCatalog, NoExports};
 use versekit_core::jsonio::{Map, Value, map_set};
 use versekit_core::language::{Choice, set_thread_language};
+use versekit_core::logscan::Identity;
 use versekit_core::paths::{Host, Paths};
 use versekit_core::phrases::{BackRoute, NoArchive};
 use versekit_core::pypath::Flavor;
@@ -1071,12 +1071,18 @@ fn a_confirmed_stock_hold_ends_at_once_and_a_newer_amount_goes_out_without_a_con
 #[test]
 fn every_item_goes_with_the_class_of_its_shop_version() {
     let b = bench("stock-shopklasse", &[SETTING_STOCK]);
-    game_values(&b, &[("SHLD_GODI_S01_AllStop_SCItem_ResistGasclouds", "AllStop"), ("SHLD_GODI_S01_AllStop_SCItem", "AllStop")]);
+    game_values(
+        &b,
+        &[("SHLD_GODI_S01_AllStop_SCItem_ResistGasclouds", "AllStop"), ("SHLD_GODI_S01_AllStop_SCItem", "AllStop")],
+    );
     let parts = Value::Object(vec![(
         "teile".into(),
         Value::Object(vec![(
             "g".into(),
-            Value::Object(vec![("klasse".into(), Value::str("RADR_IASI_S03_Name")), ("name".into(), Value::str("Delphi RS-30"))]),
+            Value::Object(vec![
+                ("klasse".into(), Value::str("RADR_IASI_S03_Name")),
+                ("name".into(), Value::str("Delphi RS-30")),
+            ]),
         )]),
     )]);
     let path = b.paths.app_file(versekit_core::erkul_slots::GAME_PARTS_FILE);
@@ -1221,7 +1227,10 @@ fn game_values(b: &Bench, items: &[(&str, &str)]) {
         .iter()
         .enumerate()
         .map(|(n, (class, name))| {
-            (format!("guid-{n}"), Value::Object(vec![("class_name".into(), Value::str(*class)), ("name".into(), Value::str(*name))]))
+            (
+                format!("guid-{n}"),
+                Value::Object(vec![("class_name".into(), Value::str(*class)), ("name".into(), Value::str(*name))]),
+            )
         })
         .collect();
     let values = Value::Object(vec![("values".into(), Value::Object(vec![("items".into(), Value::Object(entries))]))]);
@@ -1232,7 +1241,10 @@ fn game_values(b: &Bench, items: &[(&str, &str)]) {
 #[test]
 fn an_item_goes_out_by_its_class_without_its_name_and_one_the_basetool_names_otherwise_is_found_by_it() {
     let b = bench("stock-klasse", &[SETTING_STOCK]);
-    game_values(&b, &[("SHLD_GODI_S02_CoverAll_SCItem", "CoverAll"), ("BEHR_BallisticGatling_S6", "AD6B Ballistic Gatling")]);
+    game_values(
+        &b,
+        &[("SHLD_GODI_S02_CoverAll_SCItem", "CoverAll"), ("BEHR_BallisticGatling_S6", "AD6B Ballistic Gatling")],
+    );
     b.double.add_item("bt-coverall", "CoverAll", "SHLD_GODI_S02_CoverAll_SCItem");
     b.double.add_item("bt-ad6b", "Breakneck S4 Gatling", "BEHR_BallisticGatling_S6");
     // While a name stands in the change, the Basetool takes it for a near material.
@@ -1294,7 +1306,11 @@ fn a_folded_material_moves_its_row_to_the_new_one_and_leaves_no_second_row() {
     b.double.add_material("Party Favors", false);
     b.double.add_material("Fireworks", false);
     b.save_stock(
-        &[raw_row("Party Favors", 10.0, 0, "Orbituary"), raw_row("Fireworks", 5.0, 0, "Orbituary"), raw_row("Iron", 1.0, 0, "Lorville")],
+        &[
+            raw_row("Party Favors", 10.0, 0, "Orbituary"),
+            raw_row("Fireworks", 5.0, 0, "Orbituary"),
+            raw_row("Iron", 1.0, 0, "Lorville"),
+        ],
         &[],
     );
     b.pass();
@@ -1303,7 +1319,11 @@ fn a_folded_material_moves_its_row_to_the_new_one_and_leaves_no_second_row() {
     assert_eq!(b.double.lot_amount("Fireworks", "Orbituary", 0, false), 15.0);
     // Meanwhile the player books two more Party Favors here.
     b.save_stock(
-        &[raw_row("Party Favors", 12.0, 0, "Orbituary"), raw_row("Fireworks", 5.0, 0, "Orbituary"), raw_row("Iron", 1.0, 0, "Lorville")],
+        &[
+            raw_row("Party Favors", 12.0, 0, "Orbituary"),
+            raw_row("Fireworks", 5.0, 0, "Orbituary"),
+            raw_row("Iron", 1.0, 0, "Lorville"),
+        ],
         &[],
     );
     let posts = b.posts(ROUTE_STOCK);
@@ -1324,7 +1344,8 @@ fn a_folded_material_moves_its_row_to_the_new_one_and_leaves_no_second_row() {
     assert_eq!(b.double.lot_amount("Fireworks", "Orbituary", 0, false), 17.0, "the change here went out once");
     let sent: Vec<Value> = b.double.ops_sent(ROUTE_STOCK).last().cloned().unwrap_or_default();
     assert!(
-        sent.iter().all(|op| op.get("material").and_then(|m| m.get("bt")).and_then(Value::as_str) == Some(new_bt.as_str())),
+        sent.iter()
+            .all(|op| op.get("material").and_then(|m| m.get("bt")).and_then(Value::as_str) == Some(new_bt.as_str())),
         "nothing goes out under the old id {old_bt}: {sent:?}"
     );
     // The name that led to the old id leads to the new one now.
@@ -2120,10 +2141,7 @@ fn a_type_nobody_may_hold_is_not_sent_and_is_asked_for_again_a_day_later() {
     assert!(b.double.ops_sent(ROUTE_SHIPS).is_empty(), "no create for it");
     assert_eq!(count(&b.counts("ships"), "rejected"), 1);
     let ext = external_of(&ship_entry("Galaxy", "RSI"));
-    assert_eq!(
-        ships_state(&b, "rejected").get(&ext).and_then(Value::as_str),
-        Some("SHIP_TYPE_NOT_HOLDABLE")
-    );
+    assert_eq!(ships_state(&b, "rejected").get(&ext).and_then(Value::as_str), Some("SHIP_TYPE_NOT_HOLDABLE"));
     let asked = |b: &Bench| b.double.seen().iter().filter(|r| r.contains("/catalog/resolve")).count();
     let before = asked(&b);
     b.later(86401);
@@ -2214,6 +2232,48 @@ fn new_terms_stop_the_pass_at_the_service_document_and_ask_to_accept_them() {
     b.pass();
 }
 
+/// 19.12.2026: after a patch the Basetool refused the stock and ship change sets with `RELOCATION_PENDING` (409) until
+/// the member chose a new home location over there. The text said "try again later"; waiting never helped. Now the two
+/// areas pause with their local data kept, the other areas go on, the text names the way, and the next pass sends
+/// what was held back once the Basetool takes it.
+#[test]
+fn a_pending_home_location_pauses_stock_and_ships_keeps_their_data_and_the_rest_goes_on() {
+    set_thread_language(Choice::De);
+    let b = bench("relocation", &[SETTING_STOCK, SETTING_SHIPS, SETTING_BLUEPRINTS]);
+    b.save_stock(&[raw_row("Gold", 3.0, 500, "Lorville")], &[]);
+    b.save_hangar(vec![ship("Avenger Titan", "Aegis Dynamics", "pledge")]);
+    b.add_local("Aether Rifle", "hand");
+    b.double.fail(ROUTE_STOCK, 409, "RELOCATION_PENDING", None, 1);
+    b.double.fail(ROUTE_SHIPS, 409, "RELOCATION_PENDING", None, 1);
+    b.pass();
+    let status = b.sync.status().get().1.expect("status");
+    assert_eq!(status.phase, Phase::Ok, "no error of the pass: the other areas went on");
+    assert_eq!(status.code, "RELOCATION_PENDING", "the connection page says why");
+    for area in ["stock", "ships"] {
+        assert_eq!(
+            b.counts(area).iter().find(|(k, _)| k == "error").and_then(|(_, v)| v.as_str()),
+            Some("RELOCATION_PENDING")
+        );
+    }
+    assert_eq!(b.posts(ROUTE_BLUEPRINTS), 1, "the blueprints are not held up");
+    assert_eq!(b.double.lot_amount("Gold", "Lorville", 500, false), 0.0, "nothing written");
+    assert!(b.double.ships().is_empty(), "nothing written");
+    assert_eq!(b.hangar_ships().len(), 1, "the local ship stays");
+    // The text names the way, not "later".
+    let said = versekit_core::basetool::error::error_text("RELOCATION_PENDING");
+    assert!(said.contains("Home Location") && !said.contains("später"), "{said}");
+    // The page of the hangar says it too, as a failure of its area.
+    let state = b.state();
+    let (line, verdict) = versekit_core::basetool::overview::sync_result(&status, &state, Some(SETTING_SHIPS), 0.0);
+    assert_eq!((line.as_str(), verdict), (said.as_str(), versekit_core::basetool::overview::Verdict::Failed));
+    // The member chose over there: the next pass sends what was held back, and the code is gone.
+    b.pass();
+    let status = b.sync.status().get().1.expect("status");
+    assert_eq!(status.code, "");
+    assert_eq!(b.double.lot_amount("Gold", "Lorville", 500, false), 3.0);
+    assert_eq!(b.double.ships().len(), 1);
+}
+
 fn json(text: &str) -> Value {
     versekit_core::jsonio::loads(text).expect("json")
 }
@@ -2234,13 +2294,98 @@ fn the_loaner_feed_is_followed_and_a_loaner_is_never_sent_as_a_ship() {
     assert_eq!(server.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["L2"]);
 }
 
+/// The loaner over there with `id`, as the feed holds it.
+fn held_loaner(double: &ExchangeDouble, id: &str) -> Value {
+    double.loaners().into_iter().find(|(k, _)| k == id).map(|(_, v)| v).expect("held")
+}
+
+#[test]
+fn the_loaner_scenarios_of_the_basetool_run_against_the_double_as_the_resource_tells_them() {
+    let double = Arc::new(ExchangeDouble::new());
+    let conn = double.connection(system_clock());
+    double.add_ship_type_name("bt-hauler", "Hauler");
+    let ship = double.add_ship("Hauler", Some("ext-1"), Value::Null, "Own");
+    double.add_loaner(
+        "L1",
+        json(r#"{"loanerId": "L1", "version": 3, "hidden": false, "fitted": false, "location": {"name": "Area18"}}"#),
+    );
+    double.add_loaner("L2", json(r#"{"loanerId": "L2", "version": 0, "hidden": true}"#));
+    double.add_loaner("L3", json(r#"{"loanerId": "L3", "version": 1, "hidden": false}"#));
+    let mut keys = (1..).map(|n| format!("00000000-0000-4000-8000-{n:012}"));
+    let mut send = |id: &str, what: &LoanerChange| -> Option<String> {
+        let loaner = held_loaner_or(&double, id);
+        change_loaner(&conn, &loaner, what, &keys.next().expect("key")).expect("sent")
+    };
+
+    // Hide and show set the mark; the same again is `unchanged` and says no reason.
+    assert_eq!(send("L1", &LoanerChange::Hide), None);
+    assert_eq!(held_loaner(&double, "L1").get("hidden"), Some(&Value::Bool(true)));
+    assert_eq!(send("L1", &LoanerChange::Hide), None, "unchanged is no refusal");
+    assert_eq!(send("L2", &LoanerChange::Show), None);
+    assert_eq!(held_loaner(&double, "L2").get("hidden"), Some(&Value::Bool(false)));
+
+    // A place and the fitted mark go with the version; the version grows by one.
+    let moved = LoanerChange::Update { location: Some(json(r#"{"name": "Levski"}"#)), fitted: Some(true), unit: None };
+    assert_eq!(send("L3", &moved), None);
+    let after = held_loaner(&double, "L3");
+    assert_eq!(after.get("location"), Some(&json(r#"{"name": "Levski"}"#)));
+    assert_eq!(after.get("fitted"), Some(&Value::Bool(true)));
+    assert_eq!(after.get("version"), Some(&Value::int(2)));
+    assert_eq!(send("L3", &moved), None, "the same place and mark again is unchanged and keeps the version");
+    assert_eq!(held_loaner(&double, "L3").get("version"), Some(&Value::int(2)));
+
+    // A change on an old version is refused with its reason, nothing is written.
+    let stale = json(r#"{"loanerId": "L3", "version": 1}"#);
+    let refused = change_loaner(&conn, &stale, &moved, "00000000-0000-4000-8000-0000000000aa").expect("sent");
+    assert_eq!(refused.as_deref(), Some("VERSION_CONFLICT"));
+    assert_eq!(held_loaner(&double, "L3").get("version"), Some(&Value::int(2)));
+
+    // A loaner the member never held, one that ended, and the id of an own ship.
+    let unknown = json(r#"{"loanerId": "L9", "version": 0}"#);
+    assert_eq!(
+        change_loaner(&conn, &unknown, &LoanerChange::Hide, "00000000-0000-4000-8000-0000000000b1").unwrap().as_deref(),
+        Some("UNMATCHED")
+    );
+    double.end_loaner("L2");
+    let ended = json(r#"{"loanerId": "L2", "version": 0}"#);
+    assert_eq!(
+        change_loaner(&conn, &ended, &LoanerChange::Show, "00000000-0000-4000-8000-0000000000b2").unwrap().as_deref(),
+        Some("REMOVED_ELSEWHERE")
+    );
+    let own_ship = json(&format!(r#"{{"loanerId": "{ship}", "version": 0}}"#));
+    assert_eq!(
+        change_loaner(&conn, &own_ship, &LoanerChange::Hide, "00000000-0000-4000-8000-0000000000b3")
+            .unwrap()
+            .as_deref(),
+        Some("IS_SHIP")
+    );
+
+    // Busy: nothing written, the same key goes again and then works.
+    double.fail(ROUTE_LOANER_CHANGES, 409, "HANGAR_LOANERS_BUSY", None, 1);
+    let l3 = held_loaner(&double, "L3");
+    let key = "00000000-0000-4000-8000-0000000000c1";
+    let busy = change_loaner(&conn, &l3, &LoanerChange::Hide, key).expect_err("busy");
+    assert_eq!(busy.code, "HANGAR_LOANERS_BUSY");
+    assert_eq!(held_loaner(&double, "L3").get("hidden"), Some(&Value::Bool(false)), "nothing written while busy");
+    assert_eq!(change_loaner(&conn, &l3, &LoanerChange::Hide, key).unwrap(), None);
+    assert_eq!(held_loaner(&double, "L3").get("hidden"), Some(&Value::Bool(true)));
+}
+
+/// A loaner as the page holds it: the held one, or the bare entry of an id nobody holds.
+fn held_loaner_or(double: &ExchangeDouble, id: &str) -> Value {
+    double
+        .loaners()
+        .into_iter()
+        .find(|(k, _)| k == id)
+        .map_or_else(|| json(&format!(r#"{{"loanerId": "{id}", "version": 0}}"#)), |(_, v)| v)
+}
+
 #[test]
 fn a_loaner_change_carries_the_place_and_goes_again_under_its_key_when_busy() {
     let double = Arc::new(ExchangeDouble::new());
     let conn = double.connection(system_clock());
-    let loaner = json(
-        r#"{"loanerId": "L1", "version": 3, "orgUnitVersion": 2, "location": {"name": "Area18", "other": 1}}"#,
-    );
+    let loaner =
+        json(r#"{"loanerId": "L1", "version": 3, "orgUnitVersion": 2, "location": {"name": "Area18", "other": 1}}"#);
     let update = LoanerChange::Update { location: None, fitted: Some(true), unit: Some(String::new()) };
     let op = loaner_op(&loaner, &update).expect("op");
     assert_eq!(

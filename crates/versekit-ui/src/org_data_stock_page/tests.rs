@@ -169,7 +169,9 @@ fn the_page_asks_for_data_when_it_opens_and_never_on_a_clock() {
     let mut state = OrgLotsState::default();
     let draw = |state: &mut OrgLotsState| {
         let link = orgs.link();
-        ctx.run_ui(egui::RawInput::default(), |ui| show_page(ui, theme::current(), state, &link)).textures_delta.clear();
+        ctx.run_ui(egui::RawInput::default(), |ui| show_page(ui, theme::current(), state, &link))
+            .textures_delta
+            .clear();
     };
     draw(&mut state);
     let start = std::time::Instant::now();

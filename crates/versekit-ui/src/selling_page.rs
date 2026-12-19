@@ -1060,7 +1060,13 @@ fn place_card(
         ui.horizontal_wrapped(|row| {
             let tone = if place.count >= wanted { scheme.accent } else { scheme.sub };
             row.label(RichText::new(format!("{}/{}", place.count, wanted)).strong().color(color(tone)));
-            crate::links::name_link_text(row, &[crate::links::Kind::Station], &place.terminal, RichText::new(&place.terminal).strong(), None);
+            crate::links::name_link_text(
+                row,
+                &[crate::links::Kind::Station],
+                &place.terminal,
+                RichText::new(&place.terminal).strong(),
+                None,
+            );
             let location: Vec<&str> =
                 [place.place.as_str(), place.system.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
             if !location.is_empty() {
@@ -1247,7 +1253,13 @@ fn buy_places(ui: &mut Ui, scheme: &Scheme, state: &mut SellingState, name: &str
             ui.set_min_width(ui.available_width() - layout::SAFETY);
             ui.horizontal_wrapped(|row| {
                 row.label(RichText::new(price).color(color(scheme.accent)));
-                crate::links::name_link_text(row, &[crate::links::Kind::Station], &place.terminal, RichText::new(&place.terminal), None);
+                crate::links::name_link_text(
+                    row,
+                    &[crate::links::Kind::Station],
+                    &place.terminal,
+                    RichText::new(&place.terminal),
+                    None,
+                );
                 let location: Vec<&str> =
                     [place.place.as_str(), place.system.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
                 if !location.is_empty() {
@@ -1516,7 +1528,9 @@ mod tests {
     #[test]
     fn the_amount_field_calculates_like_mein_lager() {
         // A number is the new amount, a sum is worked out, a sign books onto what Mein Lager holds.
-        for (text, expected) in [("30+2", 32.0), ("30+2,5", 32.5), ("+8", 40.0), ("-2", 30.0), ("−2", 30.0), ("4,5", 4.5)] {
+        for (text, expected) in
+            [("30+2", 32.0), ("30+2,5", 32.5), ("+8", 40.0), ("-2", 30.0), ("−2", 30.0), ("4,5", 4.5)]
+        {
             let state = in_stock("Iron", 32.0, text, None, false);
             let got = scu_of(&state, "Iron");
             assert!(got.is_some_and(|got| (got - expected).abs() < 1e-9), "{text}: {got:?} instead of {expected}");
@@ -1557,7 +1571,11 @@ mod tests {
         assert_eq!(state.amounts.get("Iron").map(String::as_str), Some("7"), "a plain number stays as it is");
         state.amounts.insert("Iron".to_string(), "-99".to_string());
         state.settle("Iron");
-        assert_eq!(state.amounts.get("Iron").map(String::as_str), Some("-99"), "a result below nothing stays to be seen");
+        assert_eq!(
+            state.amounts.get("Iron").map(String::as_str),
+            Some("-99"),
+            "a result below nothing stays to be seen"
+        );
     }
 
     #[test]
@@ -1612,7 +1630,10 @@ mod tests {
                     .with_context_setup(crate::install)
                     .with_accessibility_check(false)
                     .allow_missing_glyphs()
-                    .build_ui_state(|ui, state: &mut SellingState| show_page(ui, versekit_core::theme::current(), state), state);
+                    .build_ui_state(
+                        |ui, state: &mut SellingState| show_page(ui, versekit_core::theme::current(), state),
+                        state,
+                    );
                 harness.ctx.options_mut(|options| options.zoom_factor = versekit_core::font_size::zoom_factor(points));
                 harness.run_steps(8);
                 let overflow = harness.state().list_overflow();
@@ -1638,14 +1659,13 @@ mod tests {
             .with_context_setup(crate::install)
             .with_accessibility_check(false)
             .allow_missing_glyphs()
-            .build_ui_state(
-                |ui, state: &mut (crate::sample::SamplePage, f32)| state.1 = state.0.show(ui),
-                (page, 0.0),
-            );
+            .build_ui_state(|ui, state: &mut (crate::sample::SamplePage, f32)| state.1 = state.0.show(ui), (page, 0.0));
         let mut found = Vec::new();
         for points in font_size::POINTS_RANGE.0..=font_size::POINTS_RANGE.1 {
             let (smallest_width, smallest_height) = font_size::min_window(points);
-            for window in [egui::vec2(smallest_width, smallest_height), egui::vec2(1280.0, 820.0), egui::vec2(1280.0, 1600.0)] {
+            for window in
+                [egui::vec2(smallest_width, smallest_height), egui::vec2(1280.0, 820.0), egui::vec2(1280.0, 1600.0)]
+            {
                 harness.state_mut().0.size = points;
                 harness.ctx.options_mut(|options| options.zoom_factor = font_size::zoom_factor(points));
                 for _ in 0..6 {

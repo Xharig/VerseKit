@@ -147,7 +147,8 @@ mod tests {
             phase: egui::TouchPhase::Move,
             source: egui::MouseWheelSource::Wheel,
         };
-        let mut input = RawInput { events: vec![wheel(MouseWheelUnit::Point), wheel(MouseWheelUnit::Line)], ..Default::default() };
+        let mut input =
+            RawInput { events: vec![wheel(MouseWheelUnit::Point), wheel(MouseWheelUnit::Line)], ..Default::default() };
         scale_input(&mut input, 1.5);
         let deltas: Vec<f32> = input
             .events

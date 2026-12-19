@@ -389,7 +389,11 @@ fn data_folder(args: &[String]) -> Option<String> {
 
 /// The window title in `lang`: the product name; a copy of the data says so in brackets behind it.
 fn title(lang: Lang, copy: bool) -> String {
-    if copy { format!("VerseKit ({})", versekit_core::language::t_in(lang, "hf_titel_kopie")) } else { "VerseKit".into() }
+    if copy {
+        format!("VerseKit ({})", versekit_core::language::t_in(lang, "hf_titel_kopie"))
+    } else {
+        "VerseKit".into()
+    }
 }
 
 /// The title with the version of the program after the product name; a copy keeps its word behind it.
@@ -460,10 +464,9 @@ pub fn run(args: &[String]) -> eframe::Result {
         page.use_updates(crate::updates::window_env(versekit_core::edition::VERSION));
         // What this window recognises counts for the daily report (off with the switch, as the report).
         page.count_usage_here();
-    } else if !page.use_copy_autostart(
-        &std::env::current_exe().unwrap_or_default(),
-        std::env::var("APPIMAGE").ok().as_deref(),
-    ) {
+    } else if !page
+        .use_copy_autostart(&std::env::current_exe().unwrap_or_default(), std::env::var("APPIMAGE").ok().as_deref())
+    {
         page.use_autostart(Box::new(autostart::Memory::impossible()), String::new());
     }
     if !wiring.own {
@@ -497,6 +500,8 @@ pub fn run(args: &[String]) -> eframe::Result {
     page.open_first_backup_hint();
     // A crash of the last run is told once, after the notes above; sending its report is up to the player.
     page.open_crash_hint();
+    // What a removed feature left is taken away; a player who used it gets one note why it is gone.
+    page.open_retired_notice();
     // The one note about a star on GitHub, when it is due; it waits behind the notes above.
     page.open_star_hint();
     // The one question whether the daily usage report may go out: only for the player's own data, once.
@@ -531,7 +536,7 @@ pub fn run(args: &[String]) -> eframe::Result {
     keep_place(&mut options, placing.is_some());
     let language = page.start_language();
     trail::step("Hauptfenster wird gebaut");
-    versekit_ui::renderer::run_native(
+    let ended = versekit_ui::renderer::run_native(
         "versekit",
         options,
         versekit_ui::renderer::Look::Opaque,
@@ -561,7 +566,10 @@ pub fn run(args: &[String]) -> eframe::Result {
                 title_bar: versekit_ui::window_look::TitleBar::default(),
             }))
         }),
-    )
+    );
+    // The steps of counting still pending are done before the process ends, for a limited time.
+    versekit_core::usage::finish(versekit_core::usage::FINISH_WAIT);
+    ended
 }
 
 /// Where the report page sends to: the built-in target on the player's own data only; a copy of the data (`copy`)
@@ -723,7 +731,11 @@ mod tests {
             let path = entry.expect("an entry").path();
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             assert!(!text.contains(concat!("Renderer::", "Glow")), "{} asks for OpenGL", path.display());
-            assert!(!text.contains(concat!("eframe::", "run_native(")), "{} skips the choice of the stage", path.display());
+            assert!(
+                !text.contains(concat!("eframe::", "run_native(")),
+                "{} skips the choice of the stage",
+                path.display()
+            );
             if text.contains("renderer::run_native(") {
                 windows += 1;
                 assert!(text.contains("native_options("), "{} opens a window with options of its own", path.display());

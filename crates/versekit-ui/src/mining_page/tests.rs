@@ -102,11 +102,7 @@ mod tests {
         set_thread_language(Choice::De);
         let data = places_of_the_systems();
         let cases: [(&str, &[&str]); 5] = [
-            ("nyx", &[
-                "Glaciem Ring",
-                "Keeger Belt · QV Breaker Station",
-                "QV Extraction Station",
-            ]),
+            ("nyx", &["Glaciem Ring", "Keeger Belt · QV Breaker Station", "QV Extraction Station"]),
             ("pyro", &["Pyro I", "PYR5 L1 · PYR5 L2"]),
             ("stanton", &["Daymar", "Aaron Halo · Mining Base"]),
             ("glaciem", &["Glaciem Ring"]),
@@ -938,7 +934,8 @@ mod tests {
                 use versekit_core::signature_scan::{self as scan, Gray, Variant};
                 let dir = versekit_core::testdir::Dir::new("bergbau-groesse-signatur");
                 let text = dir.path().to_string_lossy().into_owned();
-                let paths = Paths::new(Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, &text)], &text));
+                let paths =
+                    Paths::new(Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, &text)], &text));
                 let files = scan::OwnFiles::in_folder(|name| paths.app_file(name));
                 let parent = std::path::Path::new(&files.shared).parent().map(|p| p.to_string_lossy().into_owned());
                 let folder = format!("{}/{}", parent.unwrap_or_default(), scan::SAMPLE_FOLDER);
@@ -1006,7 +1003,10 @@ mod tests {
             assert!(harness.query_by_label(name).is_some(), "{name}");
         }
         let at = |harness: &Harness<'_, MiningState>, name: &str| harness.get_by_label(name).rect().left();
-        assert!(at(&harness, "Bergbau") < at(&harness, "Ausrüstung") && at(&harness, "Ausrüstung") < at(&harness, "Signatur"));
+        assert!(
+            at(&harness, "Bergbau") < at(&harness, "Ausrüstung")
+                && at(&harness, "Ausrüstung") < at(&harness, "Signatur")
+        );
         assert!(harness.query_by_label(&t("s_bg_scan_kopf")).is_none(), "no scanner in the mining tab");
         harness.get_by_label("Signatur").click();
         harness.run_steps(4);
@@ -1031,9 +1031,8 @@ mod tests {
         let order: Vec<usize> =
             rows.iter().map(|r| SignatureGroup::ALL.iter().position(|g| *g == r.group).unwrap_or(9)).collect();
         assert!(order.windows(2).all(|pair| pair[0] <= pair[1]), "the groups stand together");
-        let found = |query: &str| {
-            data.seen_signature(query).into_iter().map(|hit| (hit.name, hit.chunks)).collect::<Vec<_>>()
-        };
+        let found =
+            |query: &str| data.seen_signature(query).into_iter().map(|hit| (hit.name, hit.chunks)).collect::<Vec<_>>();
         let titanium = ("Titanium (Ore)".to_string(), 2);
         assert!(found("8540").contains(&titanium), "the exact value");
         assert!(found("8,540").contains(&titanium), "with the separator of the HUD");
@@ -1129,7 +1128,8 @@ mod tests {
                     let ground = *image.get_pixel(0, 0);
                     let drawn = image.pixels().filter(|p| **p != ground).count();
                     assert!(drawn > 5_000, "{language:?} {name}: the tab is drawn ({drawn})");
-                    if let Some(path) = keep(&image, &format!("signatur-tabelle-{}-{name}-{language:?}.png", scheme.id)) {
+                    if let Some(path) = keep(&image, &format!("signatur-tabelle-{}-{name}-{language:?}.png", scheme.id))
+                    {
                         eprintln!("picture: {}", path.display());
                     }
                 }
@@ -1177,7 +1177,10 @@ mod tests {
                 state,
             );
         harness.run_steps(3);
-        assert!(harness.query_by_label(&t("s_stein_scanner_aus")).is_some(), "the hint stands while the scanner is off");
+        assert!(
+            harness.query_by_label(&t("s_stein_scanner_aus")).is_some(),
+            "the hint stands while the scanner is off"
+        );
         harness.get_by_label(&t("s_stein_zum_reiter")).click();
         harness.run_steps(4);
         assert_eq!(harness.state().tab, 2, "the link opens the tab Signatur");

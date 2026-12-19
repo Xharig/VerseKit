@@ -23,9 +23,9 @@
 //! What the page shows is built again only when the patch files changed, another patch or area was chosen or
 //! erkul offers something else: a visit that finds the same files keeps what it built.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::collections::BTreeSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, ScrollArea, Ui};
 use versekit_core::catalog_cache::CatalogCache;
@@ -37,8 +37,8 @@ use versekit_core::patch_changes::{
     Unreachable, Verdict,
 };
 use versekit_core::paths::Paths;
-use versekit_core::{stand_diff, stands, streamer};
 use versekit_core::theme::{Color, Scheme};
+use versekit_core::{stand_diff, stands, streamer};
 
 use crate::color;
 use crate::layout::GAP;
@@ -442,19 +442,17 @@ impl PatchChangesState {
     fn load_stands(&self) -> Vec<stands::Info> {
         match &self.source {
             Source::Files(paths) => stands::list(paths),
-            Source::Sample(_) => [
-                ("LIVE", "4.10.0-LIVE.12519617"),
-                ("LIVE", "4.9.0-LIVE.12232306"),
-                ("PTU", SAMPLE_TEST_BUILD),
-            ]
-            .iter()
-            .map(|(channel, build)| stands::Info {
-                channel: (*channel).into(),
-                build: (*build).into(),
-                name: String::new(),
-                bytes: 0,
-            })
-            .collect(),
+            Source::Sample(_) => {
+                [("LIVE", "4.10.0-LIVE.12519617"), ("LIVE", "4.9.0-LIVE.12232306"), ("PTU", SAMPLE_TEST_BUILD)]
+                    .iter()
+                    .map(|(channel, build)| stands::Info {
+                        channel: (*channel).into(),
+                        build: (*build).into(),
+                        name: String::new(),
+                        bytes: 0,
+                    })
+                    .collect()
+            }
         }
     }
 
@@ -495,7 +493,8 @@ impl PatchChangesState {
         }
         let Source::Files(paths) = &self.source else {
             // The preview compares nothing: each ask shows the next state of the line beside the button.
-            let newer = if versekit_core::patch_history::rank(&a.build) <= versekit_core::patch_history::rank(&b.build) {
+            let newer = if versekit_core::patch_history::rank(&a.build) <= versekit_core::patch_history::rank(&b.build)
+            {
                 b.build
             } else {
                 a.build
@@ -521,17 +520,18 @@ impl PatchChangesState {
         let wake = ctx.clone();
         let started = std::thread::Builder::new().name("patch-vergleich".into()).spawn_with_language(move || {
             versekit_core::writeguard::adopt(&lock);
-            let outcome = match (stands::load(&own, &old.channel, &old.build), stands::load(&own, &new.channel, &new.build)) {
-                (Some(before), Some(after)) => {
-                    let comparison = stand_diff::compare(&before, &after);
-                    match stand_diff::write_patch(&own, &comparison) {
-                        Ok(Some(_)) => Compared::Done(comparison.to.build.clone()),
-                        Ok(None) => Compared::Same,
-                        Err(_) => Compared::Failed,
+            let outcome =
+                match (stands::load(&own, &old.channel, &old.build), stands::load(&own, &new.channel, &new.build)) {
+                    (Some(before), Some(after)) => {
+                        let comparison = stand_diff::compare(&before, &after);
+                        match stand_diff::write_patch(&own, &comparison) {
+                            Ok(Some(_)) => Compared::Done(comparison.to.build.clone()),
+                            Ok(None) => Compared::Same,
+                            Err(_) => Compared::Failed,
+                        }
                     }
-                }
-                _ => Compared::Failed,
-            };
+                    _ => Compared::Failed,
+                };
             let _ = sender.send(outcome);
             wake.request_repaint();
         });
@@ -949,11 +949,12 @@ fn compare_card(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
             ui.horizontal(|pair| {
                 pair.label(t(key));
                 let shown = labels.get(*at).cloned().unwrap_or_default();
-                let combo = egui::ComboBox::from_id_salt(salt).width(width).selected_text(&shown).show_ui(pair, |list| {
-                    for (i, label) in labels.iter().enumerate() {
-                        list.selectable_value(at, i, label);
-                    }
-                });
+                let combo =
+                    egui::ComboBox::from_id_salt(salt).width(width).selected_text(&shown).show_ui(pair, |list| {
+                        for (i, label) in labels.iter().enumerate() {
+                            list.selectable_value(at, i, label);
+                        }
+                    });
                 widgets::name_combo(&combo.response, &t(key), &shown);
             });
         }
@@ -974,7 +975,9 @@ fn compare_card(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
                 (None, true) => Some(t("s_pv_vergl_laeuft")),
                 (None, false) => None,
             };
-            let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("arrow-left-right").blocked(reason.as_deref());
+            let button = widgets::Button::new(&word, ButtonKind::Normal, scheme)
+                .icon("arrow-left-right")
+                .blocked(reason.as_deref());
             ask = row.add(button).clicked() && ready;
             let said = match (&state.compared, problem) {
                 (_, Some(key)) => Some(t(key)),
@@ -1202,7 +1205,9 @@ fn patch_list(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
                             row.add(egui::Label::new(RichText::new(&patch.date).small().color(color(scheme.sub))));
                         }
                         if !covered {
-                            row.add(egui::Label::new(RichText::new(patch_changes::counter_text(&patch.summary)).small()));
+                            row.add(egui::Label::new(
+                                RichText::new(patch_changes::counter_text(&patch.summary)).small(),
+                            ));
                         }
                     });
                     // The badges stand in a line of their own: in the wrapping line above a badge would get only the
@@ -1219,8 +1224,7 @@ fn patch_list(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
                         }
                         // At most two badges are written out, the rest stands in a "+n" with all on hover: a row of
                         // four badges does not fit the narrowest window and would break a word in the middle.
-                        let (source, only_here, unread_mark) =
-                            (t(source), t("s_pa_nur_hier"), t("s_pag_ungelesen"));
+                        let (source, only_here, unread_mark) = (t(source), t("s_pa_nur_hier"), t("s_pag_ungelesen"));
                         let mut marks: Vec<(&str, Color)> = Vec::new();
                         if unread.contains(&patch.version) {
                             marks.push((&unread_mark, scheme.gold));
@@ -1446,7 +1450,13 @@ fn item(ui: &mut Ui, scheme: &Scheme, change: &Change, extra: Option<&RowExtra>,
             };
             widgets::badge(row, scheme, tone, &word);
             let shown = widgets::bold(row, change.name.clone(), egui::TextStyle::Body);
-            crate::links::name_link_text(row, &[crate::links::Kind::Ore, crate::links::Kind::Item], &change.name, shown, None);
+            crate::links::name_link_text(
+                row,
+                &[crate::links::Kind::Ore, crate::links::Kind::Item],
+                &change.name,
+                shown,
+                None,
+            );
             if let Some(size) = &change.size {
                 let size = patch_changes::number_text(Some(size), 4);
                 row.add(egui::Label::new(

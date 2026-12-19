@@ -394,9 +394,8 @@ impl MiningData {
     /// ([`ROCK_SIGNATURES_FILE`] beside the file) win over the file where they are there.
     pub fn load(file: &str) -> MiningData {
         let folder = std::path::Path::new(file).parent();
-        let read_beside = |name: &str| {
-            folder.and_then(|folder| jsonio::read_json(&folder.join(name).to_string_lossy()).ok())
-        };
+        let read_beside =
+            |name: &str| folder.and_then(|folder| jsonio::read_json(&folder.join(name).to_string_lossy()).ok());
         let scmdb = jsonio::read_json(file).ok().filter(|data| crate::stock_data::format_is(data, 1));
         let places = read_beside(PLACES_FILE).and_then(|places| game_places(&places));
         let rocks = read_beside(ROCK_SIGNATURES_FILE);
@@ -494,9 +493,7 @@ impl MiningData {
                 (name.to_string(), stated.unwrap_or(signature), most)
             })
             .chain(
-                self.asteroids
-                    .iter()
-                    .map(|(name, signature)| (name.clone(), *signature, max_chunks(ASTEROID_RARITY))),
+                self.asteroids.iter().map(|(name, signature)| (name.clone(), *signature, max_chunks(ASTEROID_RARITY))),
             )
             .chain(self.further.iter().map(|(name, signature, rarity)| (name.clone(), *signature, max_chunks(rarity))))
             .collect()
@@ -658,7 +655,8 @@ impl MiningData {
 
     /// Every word a raw material with places goes by, as [`norm_material`] writes it.
     pub fn ore_words(&self) -> std::collections::HashSet<String> {
-        let ores: std::collections::HashSet<String> = self.ores.iter().map(|ore| self.material_key(&ore.name)).collect();
+        let ores: std::collections::HashSet<String> =
+            self.ores.iter().map(|ore| self.material_key(&ore.name)).collect();
         let other = self.aliases.iter().filter(|(_, of)| ores.contains(*of)).map(|(word, _)| word.clone());
         self.ores.iter().map(|ore| norm_material(&ore.name)).chain(other).collect()
     }
@@ -1234,8 +1232,7 @@ mod tests {
         }
         // A class of a rarity that is none is no rock new in 5.0: with a name no raw material has, it adds nothing.
         assert!(!values.contains(&2200) && !values.contains(&4_755), "{values:?}");
-        let hits: Vec<(String, u32)> =
-            mining.find_signature("2,100").into_iter().map(|h| (h.name, h.chunks)).collect();
+        let hits: Vec<(String, u32)> = mining.find_signature("2,100").into_iter().map(|h| (h.name, h.chunks)).collect();
         assert_eq!(hits, [(format!("Iron{SMALL_MARK}"), 1)]);
     }
 

@@ -133,7 +133,13 @@ fn order_body(ui: &mut Ui, scheme: &Scheme, state: &mut OrgOrdersState, ask: &As
     for line in &order.lines {
         ui.horizontal_wrapped(|row| {
             let shown = crate::widgets::bold(row, line.item.clone(), egui::TextStyle::Body);
-            crate::links::name_link_text(row, &[crate::links::Kind::Ore, crate::links::Kind::Item], &line.item, shown, None);
+            crate::links::name_link_text(
+                row,
+                &[crate::links::Kind::Ore, crate::links::Kind::Item],
+                &line.item,
+                shown,
+                None,
+            );
             let text = tf(
                 "s_oa_zeile",
                 &[
@@ -190,7 +196,13 @@ fn form(ui: &mut Ui, scheme: &Scheme, state: &mut OrgOrdersState, ask: &Ask<'_>,
         for (line, text) in order.lines.iter().zip(form.amounts.iter_mut()) {
             ui.horizontal_wrapped(|row| {
                 let shown = crate::widgets::bold(row, line.item.clone(), egui::TextStyle::Body);
-            crate::links::name_link_text(row, &[crate::links::Kind::Ore, crate::links::Kind::Item], &line.item, shown, None);
+                crate::links::name_link_text(
+                    row,
+                    &[crate::links::Kind::Ore, crate::links::Kind::Item],
+                    &line.item,
+                    shown,
+                    None,
+                );
                 let open = tf("s_oa_offen_menge", &[("menge", Arg::from(amount_text(line.open(), line.unit)))]);
                 row.label(RichText::new(open).color(crate::color(scheme.sub)));
                 let name = tf("s_oa_menge_name", &[("ware", Arg::from(line.item.as_str()))]);
@@ -402,7 +414,10 @@ fn pick_org(ui: &mut Ui, state: &mut OrgOrdersState, orgs: &[ConnectionView]) ->
     let org = orgs.get(at)?.clone();
     state.org = org.id.clone();
     if orgs.len() > 1 {
-        let names: Vec<String> = orgs.iter().map(|o| if o.tag.is_empty() { o.name.clone() } else { format!("{} [{}]", o.name, o.tag) }).collect();
+        let names: Vec<String> = orgs
+            .iter()
+            .map(|o| if o.tag.is_empty() { o.name.clone() } else { format!("{} [{}]", o.name, o.tag) })
+            .collect();
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let mut chosen = [at];
         if widgets::filter_bar(ui, "org-auftraege-orga", &[&refs], &mut chosen) {

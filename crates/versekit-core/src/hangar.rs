@@ -875,7 +875,9 @@ pub fn tick_all(entry: &mut Map) -> usize {
 fn plan_signature(entry: &Map) -> String {
     let mut parts: Vec<String> = loadout(entry)
         .iter()
-        .filter_map(|(slot, part)| part.as_object().filter(|p| is_part_to_get(p)).map(|p| format!("{slot}={}", text(p, "ref"))))
+        .filter_map(|(slot, part)| {
+            part.as_object().filter(|p| is_part_to_get(p)).map(|p| format!("{slot}={}", text(p, "ref")))
+        })
         .collect();
     parts.sort();
     parts.join(";")
@@ -1146,7 +1148,17 @@ pub fn merge_duplicates(data: &mut Map) -> bool {
         if !truthy(get(target, "belegung")) && truthy(get(&s, "belegung")) {
             map_set(target, "belegung", get(&s, "belegung").cloned().unwrap_or(Value::Null));
         }
-        for key in ["einsatzbereit", "einheit", "schmelzbar", "schmelz_wahl", CCU, KEEP, PIECES, FROM_PLEDGES, crate::basetool::ship_sync::ID_FIELD] {
+        for key in [
+            "einsatzbereit",
+            "einheit",
+            "schmelzbar",
+            "schmelz_wahl",
+            CCU,
+            KEEP,
+            PIECES,
+            FROM_PLEDGES,
+            crate::basetool::ship_sync::ID_FIELD,
+        ] {
             if is_none(get(target, key)) && !is_none(get(&s, key)) {
                 map_set(target, key, get(&s, key).cloned().unwrap_or(Value::Null));
             }
@@ -1179,7 +1191,10 @@ pub fn piece_count(entry: &Map) -> usize {
 
 /// One ship of an export as a piece: the fields of [`PIECE_KEYS`] that say something.
 fn piece_of(entry: &Map) -> Map {
-    PIECE_KEYS.iter().filter_map(|k| get(entry, k).filter(|v| truthy(Some(v))).map(|v| (k.to_string(), v.clone()))).collect()
+    PIECE_KEYS
+        .iter()
+        .filter_map(|k| get(entry, k).filter(|v| truthy(Some(v))).map(|v| (k.to_string(), v.clone())))
+        .collect()
 }
 
 /// Sets the pieces of an entry; a single one needs no list, so the list goes.
@@ -2103,7 +2118,8 @@ pub fn import_entries(data: &mut Map, entries: &[Map]) -> Imported {
         for key in IMPORT_KEYS.iter().chain(&["quelle"]) {
             map_set(&mut rest, key, get(e, key).cloned().unwrap_or(Value::Null));
         }
-        if let Some((index, is_new)) = add_at(&mut ships, text(e, "name"), text(e, "hersteller"), &origin, &rest, catalog)
+        if let Some((index, is_new)) =
+            add_at(&mut ships, text(e, "name"), text(e, "hersteller"), &origin, &rest, catalog)
         {
             if origin == PLEDGE {
                 map_set(&mut ships[index], FROM_PLEDGES, Value::Bool(true));
@@ -2563,7 +2579,10 @@ mod tests {
              "acquisition": "purchased"}]}]}]}"#;
 
     fn kept(entry: &Map) -> Vec<String> {
-        ["belegung", crate::equipment::KEY, "notiz"].iter().map(|k| crate::jsonio::dumps(get(entry, k).unwrap_or(&Value::Null), None, false)).collect()
+        ["belegung", crate::equipment::KEY, "notiz"]
+            .iter()
+            .map(|k| crate::jsonio::dumps(get(entry, k).unwrap_or(&Value::Null), None, false))
+            .collect()
     }
 
     #[test]
@@ -2623,14 +2642,20 @@ mod tests {
         assert_eq!(pvp.slot("hardpoint_weapon_left").map(|s| s.quality_at("Frame")), Some(800), "quality comes along");
         // An own entry without any plan takes the plan as it was planned.
         let mut data = parse(PLANNED);
-        edit_ships(&mut data, |ships| ships.push(parse(r#"{"name": "Gladius", "hersteller": "Aegis", "belegung": {}}"#)));
+        edit_ships(&mut data, |ships| {
+            ships.push(parse(r#"{"name": "Gladius", "hersteller": "Aegis", "belegung": {}}"#))
+        });
         let before = kept(wishlist(&data)[0]);
         assert_eq!(wish_to_hangar(&mut data, "Gladius", &stock), Ok(Moved::Joined));
         assert_eq!(kept(ships(&data)[0]), before);
         // The other way: onto a wish of the same ship.
         let mut data = parse(PLANNED);
-        edit_ships(&mut data, |ships| ships.push(parse(r#"{"name": "Gladius", "hersteller": "Aegis", "herkunft": "ingame",
-            "belegung": {"hardpoint_weapon_right": {"ref": "laser-9", "name": "Laser 9", "weg": "kaufen"}}}"#)));
+        edit_ships(&mut data, |ships| {
+            ships.push(parse(
+                r#"{"name": "Gladius", "hersteller": "Aegis", "herkunft": "ingame",
+            "belegung": {"hardpoint_weapon_right": {"ref": "laser-9", "name": "Laser 9", "weg": "kaufen"}}}"#,
+            ))
+        });
         assert_eq!(hangar_to_wish(&mut data, 0, &stock), Ok(Moved::Joined));
         assert_eq!(wishlist(&data).len(), 1);
         assert_eq!(crate::equipment::names(wishlist(&data)[0], &stock).0, ["PvP", "Rennen", "Standard"]);
@@ -2639,7 +2664,8 @@ mod tests {
     #[test]
     fn a_move_that_cannot_be_done_changes_nothing() {
         let mut data = parse(TWO);
-        let catalog_ship = parse(r#"{"name": "C8 Pisces", "hersteller": "Anvil", "herkunft": "katalog", "paket": "Carrack"}"#);
+        let catalog_ship =
+            parse(r#"{"name": "C8 Pisces", "hersteller": "Anvil", "herkunft": "katalog", "paket": "Carrack"}"#);
         edit_ships(&mut data, |ships| ships.push(catalog_ship));
         let before = data.clone();
         assert_eq!(hangar_to_wish(&mut data, 2, &[]), Err(MoveRefused::Included), "a vehicle of a package");
@@ -2702,9 +2728,8 @@ mod tests {
 
     #[test]
     fn a_ship_switched_off_stays_off_for_the_same_plan_also_after_a_tick_taken_back_and_set_again() {
-        let mut ship = ship_of(
-            r#"{"name": "Gladius", "belegung": {"a": {"ref": "x", "erledigt": true}, "b": {"ref": "y"}}}"#,
-        );
+        let mut ship =
+            ship_of(r#"{"name": "Gladius", "belegung": {"a": {"ref": "x", "erledigt": true}, "b": {"ref": "y"}}}"#);
         // The last tick puts it on ready by itself...
         map_set(plan_part_mut(&mut ship, "b"), "erledigt", Value::Bool(true));
         assert!(ready_when_fitted(&mut ship, false));
@@ -2778,7 +2803,8 @@ mod tests {
     /// The same hangar as the CSV of the Hangar Extension: the Skylark of the Centaurus as an included ship, or with
     /// `pack` as the second ship of a pack.
     fn skylark_csv(pack: bool) -> String {
-        let (name, kind) = if pack { ("Centaurus Pack", "Ship") } else { ("Constellation Mk V Centaurus", "Included Ship") };
+        let (name, kind) =
+            if pack { ("Centaurus Pack", "Ship") } else { ("Constellation Mk V Centaurus", "Included Ship") };
         format!(
             "Pledge ID,Pledge Name,Pledge Date,Pledge Cost,Meltable,Content Type,Pledge Content\n\
              11,Standalone Ship - Skylark,2025-01-02,$45.00 USD,Yes,Ship,RSI Skylark\n\

@@ -146,15 +146,24 @@ pub(crate) fn page(server: &Server, state: &mut State, request: &Request, now: u
             match server.member_by_key(value(&form, "key").unwrap_or_default()) {
                 Some(member) => member,
                 None => {
-                    state.panel_fails = if state.panel_fails.0 == minute { (minute, state.panel_fails.1 + 1) } else { (minute, 1) };
+                    state.panel_fails =
+                        if state.panel_fails.0 == minute { (minute, state.panel_fails.1 + 1) } else { (minute, 1) };
                     state.pending[index].tries += 1;
                     if state.pending[index].tries >= PANEL_TRIES {
                         state.pending.remove(index);
-                        let void =
-                            pick(de, "Zu viele falsche Schlüssel, der Code gilt nicht mehr.", "Too many wrong keys, the code is void.");
+                        let void = pick(
+                            de,
+                            "Zu viele falsche Schlüssel, der Code gilt nicht mehr.",
+                            "Too many wrong keys, the code is void.",
+                        );
                         return message(server, de, Tone::Warn, void);
                     }
-                    return code_form(server, de, &code, Some(pick(de, "Der Schlüssel stimmt nicht.", "The key is wrong.")));
+                    return code_form(
+                        server,
+                        de,
+                        &code,
+                        Some(pick(de, "Der Schlüssel stimmt nicht.", "The key is wrong.")),
+                    );
                 }
             }
         }
@@ -167,16 +176,26 @@ pub(crate) fn page(server: &Server, state: &mut State, request: &Request, now: u
             let scopes: Vec<String> = login.scopes.iter().filter(|s| ticked.contains(&s.as_str())).cloned().collect();
             if scopes.is_empty() {
                 login.decision = Decision::Denied;
-                let none = pick(de, "Keine Rechte gewählt, die Anmeldung ist abgelehnt.", "No rights chosen, the login is refused.");
+                let none = pick(
+                    de,
+                    "Keine Rechte gewählt, die Anmeldung ist abgelehnt.",
+                    "No rights chosen, the login is refused.",
+                );
                 return message(server, de, Tone::Warn, none);
             }
             login.decision = Decision::Approved { member: member.id.clone(), scopes };
-            let done = pick(de, "Freigegeben. VerseKit verbindet sich gleich.", "Confirmed. VerseKit connects in a moment.");
+            let done =
+                pick(de, "Freigegeben. VerseKit verbindet sich gleich.", "Confirmed. VerseKit connects in a moment.");
             message(server, de, Tone::Good, done)
         }
         Some("deny") => {
             login.decision = Decision::Denied;
-            message(server, de, Tone::Warn, pick(de, "Abgelehnt. VerseKit bekommt keinen Zugang.", "Refused. VerseKit gets no access."))
+            message(
+                server,
+                de,
+                Tone::Warn,
+                pick(de, "Abgelehnt. VerseKit bekommt keinen Zugang.", "Refused. VerseKit gets no access."),
+            )
         }
         _ => {
             login.ticket = Some((hash(&fresh_ticket), member.id.clone()));
@@ -202,8 +221,12 @@ pub(crate) fn page(server: &Server, state: &mut State, request: &Request, now: u
                  <button class=\"knopf\" type=\"submit\" name=\"action\" value=\"deny\">{deny}</button></div>\
                  </form><p class=\"hinweis\">{untick}</p></section>",
                 title = pick(de, "Gerät verbinden", "Connect a device"),
-                hello = pick(de, "Hallo {name}. VerseKit möchte diese Rechte:", "Hello {name}. VerseKit asks for these rights:")
-                    .replace("{name}", &escape_html(&member.name)),
+                hello = pick(
+                    de,
+                    "Hallo {name}. VerseKit möchte diese Rechte:",
+                    "Hello {name}. VerseKit asks for these rights:"
+                )
+                .replace("{name}", &escape_html(&member.name)),
                 shield = icon("shield-check"),
                 head = pick(de, "Angefragte Rechte", "Rights asked for"),
                 code = escape_html(&code),

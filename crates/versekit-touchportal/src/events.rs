@@ -128,7 +128,8 @@ pub fn switch(state: &str, name: &str, german: bool) -> Vec<Value> {
         .into_iter()
         .flat_map(|look| {
             let word = if german { look.word.0 } else { look.word.1 };
-            let mut blocks = vec![when(state, look.value, false), change(&format!("{name}\n{word}"), Some(look.colours))];
+            let mut blocks =
+                vec![when(state, look.value, false), change(&format!("{name}\n{word}"), Some(look.colours))];
             blocks.extend(picture.as_deref().map(set_icon));
             blocks
         })

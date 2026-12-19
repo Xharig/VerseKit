@@ -64,7 +64,10 @@ fn the_stock_is_found_by_the_english_and_the_german_name() {
 
 #[test]
 fn a_demand_is_covered_short_or_not_recorded() {
-    let stock = Stock::from_entries(&[entry("material", "Quantainium (Quantanium)", 30.0)], &[entry("ware", "Wikelo Favor", 12.0)]);
+    let stock = Stock::from_entries(
+        &[entry("material", "Quantainium (Quantanium)", 30.0)],
+        &[entry("ware", "Wikelo Favor", 12.0)],
+    );
     assert_eq!(have(&stock, &items(favor(), 10), 1), Have::Enough(12.0));
     assert_eq!(have(&stock, &items(favor(), 10), 2), Have::Short { have: 12.0, missing: 8.0 }, "twice over");
     assert_eq!(have(&stock, &goods(quantanium(), 24), 1), Have::Enough(30.0), "SCU against the least quantity");
@@ -77,7 +80,11 @@ fn an_offer_is_doable_close_not_or_unknown() {
     let stock = Stock::from_entries(&[], &[entry("ware", "Wikelo Favor", 12.0), entry("ware", "Serverblade", 1.0)]);
     let blade = thing("blade", "Serverblade", "Serverblade");
     assert_eq!(doable(&stock, &offer("a", vec![items(favor(), 10), items(blade.clone(), 1)])), Doable::Yes);
-    assert_eq!(doable(&stock, &offer("b", vec![items(favor(), 20), items(blade.clone(), 1)])), Doable::Close, "12 of 20");
+    assert_eq!(
+        doable(&stock, &offer("b", vec![items(favor(), 20), items(blade.clone(), 1)])),
+        Doable::Close,
+        "12 of 20"
+    );
     assert_eq!(doable(&stock, &offer("c", vec![items(favor(), 50), items(blade, 1)])), Doable::No, "12 of 50");
     let unknown = offer("d", vec![items(favor(), 1), items(thing("m", "Medal", "Medaille"), 1)]);
     assert_eq!(doable(&stock, &unknown), Doable::Unknown, "what is not recorded is not counted as missing");
@@ -100,7 +107,10 @@ fn the_wanted_offers_are_summed_by_thing() {
     assert_eq!(favor_total.required, 25.0, "2 x 10 + 1 x 5");
     assert_eq!(favor_total.have, Have::Short { have: 12.0, missing: 13.0 });
     let quantanium_total = totals.iter().find(|t| t.thing.class == "quantanium").expect("quantanium");
-    assert_eq!((quantanium_total.required, quantanium_total.scu, quantanium_total.have), (48.0, true, Have::Unrecorded));
+    assert_eq!(
+        (quantanium_total.required, quantanium_total.scu, quantanium_total.have),
+        (48.0, true, Have::Unrecorded)
+    );
     assert_eq!(totals.len(), 2, "an offer not wanted adds nothing");
 }
 
@@ -140,7 +150,10 @@ fn stand(build: &str, entries: &[(&str, &[(&str, Leaf)])]) -> Stand {
     let mut stand = Stand::new("LIVE", build, "2026-12-01", "archiv-7");
     let mut area = Area::default();
     for (key, leaves) in entries {
-        area.entries.insert((*key).to_string(), leaves.iter().map(|(path, leaf)| ((*path).to_string(), leaf.clone())).collect());
+        area.entries.insert(
+            (*key).to_string(),
+            leaves.iter().map(|(path, leaf)| ((*path).to_string(), leaf.clone())).collect(),
+        );
     }
     stand.areas.insert(AREA.to_string(), area);
     stand

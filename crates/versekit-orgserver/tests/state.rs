@@ -33,7 +33,11 @@ fn folder(name: &str) -> PathBuf {
 }
 
 fn config(dir: &Path) -> Config {
-    let mut config = Config::new("https://orga.example.org", "Prüforga", "PRF").with_member("vega", "Vega", "schluessel-von-vega-0123");
+    let mut config = Config::new("https://orga.example.org", "Prüforga", "PRF").with_member(
+        "vega",
+        "Vega",
+        "schluessel-von-vega-0123",
+    );
     config.state_file = Some(dir.join("state.json"));
     config
 }
@@ -74,14 +78,21 @@ fn older_data_move_after_a_backup_and_the_logins_stay() {
     std::fs::write(dir.join("state.json"), &old).unwrap();
     let server = Server::open(config(&dir)).expect("the older format is moved");
     let notes = server.notes().join("\n");
-    assert!(notes.contains("format 1") && notes.contains(&format!("format {STATE_FORMAT}")) && notes.contains("backup-"), "{notes}");
+    assert!(
+        notes.contains("format 1") && notes.contains(&format!("format {STATE_FORMAT}")) && notes.contains("backup-"),
+        "{notes}"
+    );
 
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("state.json")).unwrap()).unwrap();
     assert_eq!(saved["format"], STATE_FORMAT, "the file is written in the new format at once");
     assert_eq!(saved["orders"][0]["title"], "Erz");
     let kept = backups(&dir);
     assert_eq!(kept.len(), 1, "one backup");
-    assert_eq!(std::fs::read_to_string(kept[0].join("state.json")).unwrap(), old, "the backup holds the old file as it was");
+    assert_eq!(
+        std::fs::read_to_string(kept[0].join("state.json")).unwrap(),
+        old,
+        "the backup holds the old file as it was"
+    );
 
     let form = "grant_type=refresh_token&refresh_token=vkr_alter_token_von_vega";
     let answer = server.handle(&Request::new("POST", "/versekit/v1/token", &[], form.as_bytes()));
@@ -101,7 +112,10 @@ fn newer_data_stop_an_older_server_with_the_reason() {
     let newer = json!({ "format": STATE_FORMAT + 1, "orders": [] }).to_string();
     std::fs::write(dir.join("state.json"), &newer).unwrap();
     let Err(why) = Server::open(config(&dir)) else { panic!("an older server must not start on newer data") };
-    assert!(why.contains(&format!("format {}", STATE_FORMAT + 1)) && why.contains(&format!("up to {STATE_FORMAT}")), "{why}");
+    assert!(
+        why.contains(&format!("format {}", STATE_FORMAT + 1)) && why.contains(&format!("up to {STATE_FORMAT}")),
+        "{why}"
+    );
     assert!(why.contains("newer image") && why.contains("backup"), "the reason says what to do: {why}");
     assert_eq!(std::fs::read_to_string(dir.join("state.json")).unwrap(), newer, "the newer data stay untouched");
     assert!(backups(&dir).is_empty());

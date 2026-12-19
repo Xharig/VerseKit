@@ -312,7 +312,10 @@ fn a_point_is_split_into_name_first_sentence_and_rest() {
     assert_eq!(point.first, "Er heißt „Los. Jetzt“ (siehe oben. Unten) und gilt bis 5.0.");
     assert_eq!(point.rest, "Danach nicht.");
     // A sentence may begin with a version number, a day number ends none.
-    assert_eq!(split_point("Kommt am 3. Dezember dazwischen. 5.9.0 bringt mehr.").first, "Kommt am 3. Dezember dazwischen.");
+    assert_eq!(
+        split_point("Kommt am 3. Dezember dazwischen. 5.9.0 bringt mehr.").first,
+        "Kommt am 3. Dezember dazwischen."
+    );
     // Without a name, and with one sentence only.
     let point = split_point("Ein einziger Satz ohne Namen.");
     assert_eq!((point.name.as_str(), point.rest.as_str()), ("", ""));

@@ -41,9 +41,23 @@ struct Device {
     dials: u32,
 }
 
-const DEVICES: [Device; 6] = [
-    Device { file: "VerseKit-StreamDeck-Mini", short: "mini", name: ["Stream Deck Mini", "Stream Deck Mini"], columns: 3, rows: 2, dials: 0 },
-    Device { file: "VerseKit-StreamDeck-Neo", short: "neo", name: ["Stream Deck Neo", "Stream Deck Neo"], columns: 4, rows: 2, dials: 0 },
+const DEVICES: [Device; 7] = [
+    Device {
+        file: "VerseKit-StreamDeck-Mini",
+        short: "mini",
+        name: ["Stream Deck Mini", "Stream Deck Mini"],
+        columns: 3,
+        rows: 2,
+        dials: 0,
+    },
+    Device {
+        file: "VerseKit-StreamDeck-Neo",
+        short: "neo",
+        name: ["Stream Deck Neo", "Stream Deck Neo"],
+        columns: 4,
+        rows: 2,
+        dials: 0,
+    },
     Device {
         file: "VerseKit-StreamDeck-MK2",
         short: "mk2",
@@ -52,7 +66,14 @@ const DEVICES: [Device; 6] = [
         rows: 3,
         dials: 0,
     },
-    Device { file: "VerseKit-StreamDeck-XL", short: "xl", name: ["Stream Deck XL", "Stream Deck XL"], columns: 8, rows: 4, dials: 0 },
+    Device {
+        file: "VerseKit-StreamDeck-XL",
+        short: "xl",
+        name: ["Stream Deck XL", "Stream Deck XL"],
+        columns: 8,
+        rows: 4,
+        dials: 0,
+    },
     Device {
         file: "VerseKit-StreamDeck-Mobile",
         short: "mobile",
@@ -61,11 +82,27 @@ const DEVICES: [Device; 6] = [
         rows: 4,
         dials: 0,
     },
-    Device { file: "VerseKit-StreamDeck-PlusXL", short: "plusxl", name: ["Stream Deck + XL", "Stream Deck + XL"], columns: 9, rows: 4, dials: 6 },
+    Device {
+        file: "VerseKit-StreamDeck-PlusXL",
+        short: "plusxl",
+        name: ["Stream Deck + XL", "Stream Deck + XL"],
+        columns: 9,
+        rows: 4,
+        dials: 6,
+    },
+    Device {
+        file: "VerseKit-StreamDeck-Plus",
+        short: "plus",
+        name: ["Stream Deck +", "Stream Deck +"],
+        columns: 4,
+        rows: 2,
+        dials: 4,
+    },
 ];
 
 /// The pages shown: the beginning of their name in the profile (German, English), the word for the file.
-const PAGES: [([&str; 2], &str); 3] = [(["Flug", "Flight"], "flug"), (["Geschütz", "Turret"], "geschuetz"), (["Telemetrie", "Telemetry"], "telemetrie")];
+const PAGES: [([&str; 2], &str); 3] =
+    [(["Flug", "Flight"], "flug"), (["Geschütz", "Turret"], "geschuetz"), (["Telemetrie", "Telemetry"], "telemetrie")];
 
 fn size_words(device: &Device, lang: Lang) -> String {
     let keys = device.columns * device.rows;
@@ -91,10 +128,15 @@ fn pages_of(bytes: &[u8]) -> Vec<PageOf> {
         let entry = entries.iter().find(|e| e.name == name).expect(name);
         serde_json::from_slice(&versekit_core::zip::read(bytes, entry).expect("read")).expect("json")
     };
-    let top = entries.iter().find(|e| e.name.split('/').count() == 2 && e.name.ends_with("/manifest.json")).expect("top");
+    let top =
+        entries.iter().find(|e| e.name.split('/').count() == 2 && e.name.ends_with("/manifest.json")).expect("top");
     let root = top.name.trim_end_matches("manifest.json").to_string();
-    let pages: Vec<String> =
-        read(&top.name)["Pages"]["Pages"].as_array().expect("pages").iter().filter_map(|p| p.as_str().map(str::to_uppercase)).collect();
+    let pages: Vec<String> = read(&top.name)["Pages"]["Pages"]
+        .as_array()
+        .expect("pages")
+        .iter()
+        .filter_map(|p| p.as_str().map(str::to_uppercase))
+        .collect();
     pages
         .iter()
         .map(|page| {
@@ -137,8 +179,14 @@ fn plugin_for(lang: Lang, bytes: &[u8]) -> Plugin {
     plugin.missing = None;
     plugin.state = State::parse(&state.to_string());
     for action in profile_game_actions(bytes) {
-        let binding =
-            Binding { kind: "tastatur".into(), key: "F1".into(), unsafe_key: false, name: action.clone(), group: String::new(), map: String::new() };
+        let binding = Binding {
+            kind: "tastatur".into(),
+            key: "F1".into(),
+            unsafe_key: false,
+            name: action.clone(),
+            group: String::new(),
+            map: String::new(),
+        };
         plugin.bindings.insert(action, binding);
     }
     plugin
@@ -149,7 +197,13 @@ fn plugin_picture(plugin: &mut Plugin, action: &Value, controller: Controller, p
     use base64::Engine;
     let kind = Action::from_uuid(action["UUID"].as_str()?)?;
     let context = "DECK-KEY".to_string();
-    let key = Key { action: kind, settings: action["Settings"].clone(), device: "D".into(), controller, page: Some(page.to_string()) };
+    let key = Key {
+        action: kind,
+        settings: action["Settings"].clone(),
+        device: "D".into(),
+        controller,
+        page: Some(page.to_string()),
+    };
     plugin.keys.insert(context.clone(), key);
     plugin.shown.clear();
     plugin.dial_sent.clear();
@@ -208,7 +262,12 @@ fn put(pixmap: &mut Pixmap, png: &[u8], x: u32, y: u32, w: u32, h: u32) {
         let under = pixmap.pixels()[(sy * full + sx) as usize];
         let a = f32::from(p[3]) / 255.0;
         let mix = |top: u8, bottom: u8| (f32::from(top) * a + f32::from(bottom) * (1.0 - a)).round() as u8;
-        if let Some(c) = tiny_skia::PremultipliedColorU8::from_rgba(mix(p[0], under.red()), mix(p[1], under.green()), mix(p[2], under.blue()), 255) {
+        if let Some(c) = tiny_skia::PremultipliedColorU8::from_rgba(
+            mix(p[0], under.red()),
+            mix(p[1], under.green()),
+            mix(p[2], under.blue()),
+            255,
+        ) {
             pixmap.pixels_mut()[(sy * full + sx) as usize] = c;
         }
     }
@@ -225,11 +284,27 @@ fn measures(device: &Device, side: u32) -> (u32, u32, u32, u32, u32) {
 }
 
 /// The body of a deck with the pictures of `page` at `at` (left, top), keys of `side` pixels.
-fn draw_deck(sheet: &mut Pixmap, plugin: &mut Plugin, bytes: &[u8], device: &Device, page: &PageOf, at: (u32, u32), side: u32) {
+fn draw_deck(
+    sheet: &mut Pixmap,
+    plugin: &mut Plugin,
+    bytes: &[u8],
+    device: &Device,
+    page: &PageOf,
+    at: (u32, u32),
+    side: u32,
+) {
     let (x, y) = at;
     let (gap, edge, width, height, _) = measures(device, side);
     fill_rounded(sheet, x as f32, y as f32, width as f32, height as f32, edge as f32 * 0.8, colour("#1c1f24"));
-    fill_rounded(sheet, x as f32 + 3.0, y as f32 + 3.0, width as f32 - 6.0, height as f32 - 6.0, edge as f32 * 0.7, colour("#24282e"));
+    fill_rounded(
+        sheet,
+        x as f32 + 3.0,
+        y as f32 + 3.0,
+        width as f32 - 6.0,
+        height as f32 - 6.0,
+        edge as f32 * 0.7,
+        colour("#24282e"),
+    );
     for row in 0..device.rows {
         for column in 0..device.columns {
             let kx = x + edge + column * (side + gap);
@@ -252,7 +327,15 @@ fn draw_deck(sheet: &mut Pixmap, plugin: &mut Plugin, bytes: &[u8], device: &Dev
     let field_w = (width - 2 * edge) / device.dials;
     let field_h = field_w / 2;
     let top = y + edge + device.rows * (side + gap);
-    fill_rounded(sheet, (x + edge) as f32, top as f32, (field_w * device.dials) as f32, field_h as f32, 6.0, colour("#050607"));
+    fill_rounded(
+        sheet,
+        (x + edge) as f32,
+        top as f32,
+        (field_w * device.dials) as f32,
+        field_h as f32,
+        6.0,
+        colour("#050607"),
+    );
     for dial in 0..device.dials {
         let fx = x + edge + dial * field_w;
         if let Some((_, action)) = page.dials.iter().find(|(c, _)| *c == dial)
@@ -284,7 +367,11 @@ fn deck_picture(device: &Device, lang: Lang, page_words: [&str; 2], bytes: &[u8]
     sheet.fill(tiny_skia::Color::from_rgba8(0x12, 0x14, 0x17, 255));
     let title = format!("{} · {}", device.name[en], size_words(device, lang));
     paint::line_at(&mut sheet, &title, 40.0, WIDTH as f32 / 2.0, 46.0, colour("#f2f4f6"));
-    let page_line = if en == 1 { format!("Page {} · example values", page.name) } else { format!("Seite {} · Beispielwerte", page.name) };
+    let page_line = if en == 1 {
+        format!("Page {} · example values", page.name)
+    } else {
+        format!("Seite {} · Beispielwerte", page.name)
+    };
     paint::line_at(&mut sheet, &page_line, 26.0, WIDTH as f32 / 2.0, 92.0, colour("#9ce430"));
     draw_deck(&mut sheet, &mut plugin, bytes, device, page, ((WIDTH - width) / 2, head), side);
     Some(sheet)
@@ -293,17 +380,25 @@ fn deck_picture(device: &Device, lang: Lang, page_words: [&str; 2], bytes: &[u8]
 /// All devices side by side with keys of one size, each named with its size, on two rows.
 fn overview(lang: Lang, folder: &std::path::Path) -> Pixmap {
     let side = 72;
-    let rows: [&[usize]; 2] = [&[0, 1, 2, 3], &[4, 5]];
+    let rows: [&[usize]; 2] = [&[0, 1, 2, 3], &[4, 5, 6]];
     let label = 90;
     let space = 60;
-    let row_heights: Vec<u32> = rows.iter().map(|r| r.iter().map(|i| measures(&DEVICES[*i], side).3).max().unwrap_or(0) + label).collect();
-    let row_widths: Vec<u32> = rows.iter().map(|r| r.iter().map(|i| measures(&DEVICES[*i], side).2).sum::<u32>() + space * (r.len() as u32 - 1)).collect();
+    let row_heights: Vec<u32> =
+        rows.iter().map(|r| r.iter().map(|i| measures(&DEVICES[*i], side).3).max().unwrap_or(0) + label).collect();
+    let row_widths: Vec<u32> = rows
+        .iter()
+        .map(|r| r.iter().map(|i| measures(&DEVICES[*i], side).2).sum::<u32>() + space * (r.len() as u32 - 1))
+        .collect();
     let width = row_widths.iter().copied().max().unwrap_or(0) + 2 * space;
     let height = row_heights.iter().sum::<u32>() + 3 * space + 70;
     let mut sheet = Pixmap::new(width, height).expect("overview");
     sheet.fill(tiny_skia::Color::from_rgba8(0x12, 0x14, 0x17, 255));
     let en = usize::from(lang == Lang::En);
-    let title = if en == 1 { "Every Stream Deck VerseKit ships a profile for, keys at one size" } else { "Alle Stream Decks mit VerseKit-Profil, Tasten in gleicher Größe" };
+    let title = if en == 1 {
+        "Every Stream Deck VerseKit ships a profile for, keys at one size"
+    } else {
+        "Alle Stream Decks mit VerseKit-Profil, Tasten in gleicher Größe"
+    };
     paint::line_at(&mut sheet, title, 30.0, width as f32 / 2.0, 40.0, colour("#f2f4f6"));
     let mut top = 70 + space;
     for (r, row) in rows.iter().enumerate() {
@@ -311,7 +406,8 @@ fn overview(lang: Lang, folder: &std::path::Path) -> Pixmap {
         for i in *row {
             let device = &DEVICES[*i];
             let lang_word = if en == 1 { "EN" } else { "DE" };
-            let bytes = std::fs::read(folder.join(format!("{}-{lang_word}.streamDeckProfile", device.file))).expect("profile");
+            let bytes =
+                std::fs::read(folder.join(format!("{}-{lang_word}.streamDeckProfile", device.file))).expect("profile");
             let pages = pages_of(&bytes);
             let page = pages.iter().find(|p| p.name.starts_with(PAGES[0].0[en])).expect("Flug");
             let mut plugin = plugin_for(lang, &bytes);
@@ -319,8 +415,22 @@ fn overview(lang: Lang, folder: &std::path::Path) -> Pixmap {
             let y = top + (row_heights[r] - label - h);
             draw_deck(&mut sheet, &mut plugin, &bytes, device, page, (left, y), side);
             let centre = (left + w / 2) as f32;
-            paint::line_at(&mut sheet, device.name[en], 20.0, centre, (top + row_heights[r] - label + 30) as f32, colour("#f2f4f6"));
-            paint::line_at(&mut sheet, &size_words(device, lang), 18.0, centre, (top + row_heights[r] - label + 58) as f32, colour("#9ce430"));
+            paint::line_at(
+                &mut sheet,
+                device.name[en],
+                20.0,
+                centre,
+                (top + row_heights[r] - label + 30) as f32,
+                colour("#f2f4f6"),
+            );
+            paint::line_at(
+                &mut sheet,
+                &size_words(device, lang),
+                18.0,
+                centre,
+                (top + row_heights[r] - label + 58) as f32,
+                colour("#9ce430"),
+            );
             left += w + space;
         }
         top += row_heights[r] + space;
@@ -349,10 +459,13 @@ fn deck_pictures() {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
     for (lang, word) in [(Lang::De, "de"), (Lang::En, "en")] {
         for device in &DEVICES {
-            let bytes = std::fs::read(folder.join(format!("{}-{}.streamDeckProfile", device.file, word.to_uppercase()))).expect("profile");
+            let bytes =
+                std::fs::read(folder.join(format!("{}-{}.streamDeckProfile", device.file, word.to_uppercase())))
+                    .expect("profile");
             for (names, page) in PAGES {
                 let words = if lang == Lang::En { [names[1], names[1]] } else { [names[0], names[0]] };
-                let picture = deck_picture(device, lang, words, &bytes).unwrap_or_else(|| panic!("{} {page}", device.file));
+                let picture =
+                    deck_picture(device, lang, words, &bytes).unwrap_or_else(|| panic!("{} {page}", device.file));
                 save_wide(&picture, &target.join(format!("deck-{}-{page}-{word}.png", device.short)));
             }
         }
@@ -371,12 +484,98 @@ fn every_device_of_the_profiles_has_its_deck_picture_with_the_pages_shown() {
             let pages = pages_of(&bytes);
             let en = usize::from(word == "EN");
             for (names, _) in PAGES {
-                let page = pages.iter().find(|p| p.name.starts_with(names[en])).unwrap_or_else(|| panic!("{base}-{word}: {}", names[en]));
+                let page = pages
+                    .iter()
+                    .find(|p| p.name.starts_with(names[en]))
+                    .unwrap_or_else(|| panic!("{base}-{word}: {}", names[en]));
                 for ((c, r), _) in &page.keys {
-                    assert!(*c < device.columns && *r < device.rows, "{base}-{word} {}: key {c},{r} outside the grid", page.name);
+                    assert!(
+                        *c < device.columns && *r < device.rows,
+                        "{base}-{word} {}: key {c},{r} outside the grid",
+                        page.name
+                    );
                 }
                 assert!(page.dials.iter().all(|(c, _)| *c < device.dials.max(1)), "{base}-{word} {}: dials", page.name);
             }
         }
+    }
+}
+
+/// The four dials with tabs in the order of the dials, by the UUIDs of their actions.
+const PANEL_DIALS: [Action; 4] = [Action::Pilot, Action::ContractCard, Action::Navigation, Action::Instruments];
+
+fn panel_dials_at(page: &PageOf) -> bool {
+    PANEL_DIALS.iter().enumerate().all(|(column, action)| {
+        page.dials.iter().any(|(c, dial)| *c as usize == column && dial["UUID"] == action.uuid())
+    })
+}
+
+#[test]
+fn the_four_dials_with_tabs_stand_on_a_page_of_the_plus_xl_reached_from_info_and_on_every_page_of_the_plus() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    for word in ["DE", "EN"] {
+        let en = word == "EN";
+        // Plus XL: one page of its own, with the four dials in front and a way from Info and back.
+        let bytes = std::fs::read(folder.join(format!("VerseKit-StreamDeck-PlusXL-{word}.streamDeckProfile")))
+            .expect("profile");
+        let pages = pages_of(&bytes);
+        let at = pages
+            .iter()
+            .position(|p| p.name == if en { "Dials" } else { "Regler" })
+            .unwrap_or_else(|| panic!("{word}: no page of the dials"));
+        assert!(panel_dials_at(&pages[at]), "{word}: the four dials in front");
+        assert!(pages[at].dials.len() <= 6, "{word}: no more dials than the device has");
+        let switches = |page: &PageOf| -> Vec<u64> {
+            page.keys
+                .iter()
+                .filter(|(_, k)| k["UUID"] == Action::PageSwitch.uuid())
+                .map(|(_, k)| k["Settings"]["seite_nr"].as_u64().unwrap_or(u64::MAX))
+                .collect()
+        };
+        let is_info = |i: usize| pages[i].name.starts_with("Info");
+        assert!(
+            pages.iter().enumerate().any(|(i, p)| is_info(i) && switches(p).contains(&(at as u64))),
+            "{word}: a key on Info leads to the page of the dials"
+        );
+        assert!(switches(&pages[at]).iter().any(|t| is_info(*t as usize)), "{word}: a way back to Info");
+        // The other pages keep their own dials: the four are no replacement.
+        assert!(
+            pages.iter().enumerate().all(|(i, p)| i == at || !panel_dials_at(p)),
+            "{word}: the four dials only on their page"
+        );
+
+        // Plus: the pages of the Neo, the four dials on every one, and a profile of its own.
+        let plus =
+            std::fs::read(folder.join(format!("VerseKit-StreamDeck-Plus-{word}.streamDeckProfile"))).expect("profile");
+        let neo =
+            std::fs::read(folder.join(format!("VerseKit-StreamDeck-Neo-{word}.streamDeckProfile"))).expect("profile");
+        let (plus_pages, neo_pages) = (pages_of(&plus), pages_of(&neo));
+        assert_eq!(plus_pages.len(), neo_pages.len(), "{word}: the pages of the Neo");
+        for (p, n) in plus_pages.iter().zip(&neo_pages) {
+            assert_eq!(p.name, n.name);
+            assert!(panel_dials_at(p), "{word} {}: the four dials", p.name);
+            assert_eq!(p.dials.len(), 4, "{word} {}: four dials and no more", p.name);
+            assert_eq!(p.keys.len(), n.keys.len(), "{word} {}: the keys of the Neo", p.name);
+            assert!(p.keys.iter().all(|((c, r), _)| *c < 4 && *r < 2), "{word} {}: the grid of the + is 4 x 2", p.name);
+        }
+        // Not the folders of the Neo: the Stream Deck program would take one profile for the other.
+        let folders = |bytes: &[u8]| -> std::collections::BTreeSet<String> {
+            versekit_core::zip::entries(bytes)
+                .expect("zip")
+                .iter()
+                .filter_map(|e| e.name.split('/').nth(2).map(|s| s.to_uppercase()))
+                .filter(|s| !s.is_empty())
+                .collect()
+        };
+        assert!(folders(&plus).is_disjoint(&folders(&neo)), "{word}: no page of the Neo in the +");
+        let roots = |bytes: &[u8]| -> String {
+            versekit_core::zip::entries(bytes).expect("zip")[0].name.split('/').next().unwrap_or("").to_string()
+        };
+        assert_ne!(roots(&plus), roots(&neo), "{word}: another profile folder than the Neo");
+        assert_eq!(
+            crate::pack::profile_model(&plus).as_deref(),
+            Some("20GBD9901"),
+            "{word}: the model of the Stream Deck +"
+        );
     }
 }

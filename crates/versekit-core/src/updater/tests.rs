@@ -300,7 +300,11 @@ fn the_releases_of_the_org_server_are_never_an_update_of_the_app() {
     let body = r#"[{"tag_name":"orgserver-v9.9.9","published_at":"2026-11-22T10:00:00Z","prerelease":false,"draft":false,"assets":[]},
                    {"tag_name":"v5.0.1","published_at":"2026-11-20T10:00:00Z","prerelease":false,"draft":false,"assets":[]}]"#;
     let releases = releases_from_api(body.as_bytes()).unwrap();
-    assert_eq!(releases.iter().map(|r| r.version.as_str()).collect::<Vec<_>>(), ["v5.0.1"], "the server's release is left out");
+    assert_eq!(
+        releases.iter().map(|r| r.version.as_str()).collect::<Vec<_>>(),
+        ["v5.0.1"],
+        "the server's release is left out"
+    );
 
     let mixed = vec![release("orgserver-v9.9.9", false), release("v5.0.1", false)];
     assert_eq!(best_newer(&mixed, "5.0.0", true).map(|r| r.version.as_str()), Some("v5.0.1"));
@@ -462,7 +466,10 @@ fn the_file_goes_next_to_the_appimage_the_installer_to_its_own_folder_never_to_t
         installers.join("VerseKit-Setup.exe")
     );
     let gone = dir.path().join("fehlt").join("VerseKit-x86_64.AppImage");
-    assert_eq!(download_target("x.AppImage", Packaging::AppImage, Some(&gone), temp, installers), temp.join("x.AppImage"));
+    assert_eq!(
+        download_target("x.AppImage", Packaging::AppImage, Some(&gone), temp, installers),
+        temp.join("x.AppImage")
+    );
     // The folder of the installer: under %LOCALAPPDATA%, without it in the data folder, never the temporary one.
     let local = dir.path().join("lokal").to_string_lossy().into_owned();
     let (_home, with) = paths_in("updater-ziel-lokal", &[("LOCALAPPDATA", &local)]);

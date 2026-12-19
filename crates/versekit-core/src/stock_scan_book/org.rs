@@ -288,13 +288,7 @@ impl OrgLink {
 }
 
 impl UnitStock for OrgLink {
-    fn set(
-        &self,
-        item: &ScannedItem,
-        place: &str,
-        amount: Option<f64>,
-        force: bool,
-    ) -> Result<Option<f64>, UnitError> {
+    fn set(&self, item: &ScannedItem, place: &str, amount: Option<f64>, force: bool) -> Result<Option<f64>, UnitError> {
         self.may_try()?;
         // The fetch fetches a token where the connection has none yet; the rights come with it.
         let data = self.fetch()?;

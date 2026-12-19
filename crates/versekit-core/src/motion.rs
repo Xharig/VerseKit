@@ -48,8 +48,7 @@ pub fn system_reduces() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
     let mut animations: i32 = 1;
     // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL into the given pointer, which lives for the call.
-    let asked =
-        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut animations).cast(), 0) };
+    let asked = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut animations).cast(), 0) };
     asked != 0 && animations == 0
 }
 

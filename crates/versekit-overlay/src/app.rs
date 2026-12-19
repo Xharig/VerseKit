@@ -28,11 +28,11 @@
 //! the visible part, the rest stays transparent, and the window region cuts
 //! the window down to that part, so clicks beside it reach the game.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use eframe::egui;
 use egui::{ViewportCommand, WindowLevel};
@@ -40,6 +40,7 @@ use versekit_core::armistice::Zone;
 use versekit_core::basetool::demand::{self, Material};
 use versekit_core::contested;
 use versekit_core::contract_cooldowns::Waiting;
+use versekit_core::game_rates::Rates;
 use versekit_core::game_start::{self, Spawner};
 use versekit_core::language::{self, Arg, Lang, Phrase};
 use versekit_core::live_contracts::Line as ContractLine;
@@ -57,21 +58,20 @@ use versekit_ui::handle_search::HandleSearch;
 use versekit_ui::overlay::{self as view, Action, BAR_HEIGHT, Drag, STRIP_HEIGHT};
 
 use crate::Args;
-use crate::afk::{self, Afk};
 use crate::files;
 use crate::scanner::{self, LEARN_SWITCH, MAIN_WINDOW_SWITCH, Scanner};
 use crate::watcher::{self, Ask, News};
 
-#[path = "hotkey_x11.rs"]
-mod hotkey_x11;
 #[path = "hint_window.rs"]
 mod hint_window;
+#[path = "hotkey_x11.rs"]
+mod hotkey_x11;
 #[path = "info_window.rs"]
 mod info_window;
-#[path = "pane_window.rs"]
-mod pane_window;
 #[path = "memo_window.rs"]
 mod memo_window;
+#[path = "pane_window.rs"]
+mod pane_window;
 #[path = "x11.rs"]
 mod x11;
 
@@ -359,6 +359,13 @@ pub struct OverlayApp {
     demand: Arc<Mutex<Vec<Material>>>,
     /// What the main window last handed over of the Kartellbank; in memory only.
     bank: Arc<Mutex<versekit_core::basetool::bank::Handed>>,
+    /// What the Basetool waits for the member to do over there, as the main window last handed it over; in memory
+    /// only, and gone with the main window.
+    notice: Arc<Mutex<Option<&'static str>>>,
+    /// The code whose hint row stands among the hints now.
+    notice_hint: Option<&'static str>,
+    /// The codes whose hint was told as new once already.
+    notice_told: Vec<&'static str>,
     /// The round of queue news last seen; `None` before the first handing over (whose round is taken, not told).
     bank_round: Option<u64>,
     /// Whether a main window runs: without one the bank it handed over is not shown any more.
@@ -420,9 +427,6 @@ pub struct OverlayApp {
     /// The hotkey of the main window, read at every key, and its presses.
     main_hotkey: Arc<Mutex<Option<Hotkey>>>,
     main_presses: Receiver<()>,
-    /// The hotkey that switches Anti-AFK on and off, read at every key, and its presses.
-    anti_afk_hotkey: Arc<Mutex<Option<Hotkey>>>,
-    anti_afk_presses: Receiver<()>,
     /// The hotkey that switches the signature scanner on and off, read at every key, and its presses.
     scanner_hotkey: Arc<Mutex<Option<Hotkey>>>,
     scanner_presses: Receiver<()>,
@@ -502,6 +506,10 @@ pub struct OverlayApp {
     pub earned: EarnedToday,
     /// The switch "Game Telemetry" of the game as read last, and when.
     pub game_switch_read: Option<(Instant, versekit_core::telemetry::game_switch::GameSwitch)>,
+    /// The text key of the hint row about the telemetry switch that stands among the hints now.
+    telemetry_hint: Option<&'static str>,
+    /// The causes of that hint told in this run, for the count of new hints.
+    telemetry_hint_told: Vec<&'static str>,
     /// The refinery jobs kept in the data, read every [`REFINERY_READ_EVERY`], and when.
     pub refinery_jobs: Vec<versekit_core::jsonio::Map>,
     refinery_read: Option<Instant>,
@@ -555,8 +563,6 @@ pub struct OverlayApp {
     pub extras: Vec<view::Extra>,
     /// The extras were set from outside (the self-check's placeholders): the frames leave them as they are.
     pub extras_kept: bool,
-    /// Anti-AFK: the button of the bar and the beat.
-    afk: Afk,
     /// The signature scanner: the watch, the window with the material and the two buttons of the bar.
     scanner: Scanner,
     /// The joins of a shard in the running session, as the watcher tells them.
@@ -578,6 +584,10 @@ pub struct OverlayApp {
     telemetry_pace: Arc<Mutex<crate::telemetry_pace::Pace>>,
     /// How many messages the Stream Deck was given the values of: new ones only after new messages.
     telemetry_told: Option<u64>,
+    /// The values of the info line the telemetry sent in the last frame (empty while it is not read).
+    telemetry_rates: Rates,
+    /// The line of the start trail about where the values of the info line come from, as written last.
+    rates_trail: Option<String>,
     /// The seat of the player from the telemetry, for the page of the Stream Deck.
     seat_watch: versekit_core::streamdeck::SeatWatch,
     /// The dashboard took the preset of the first seat the telemetry told (the watch tells changes only).
@@ -1084,7 +1094,6 @@ impl OverlayApp {
             *self.picture.hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.picture_hotkey;
             *self.search_hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.search_hotkey;
             *self.main_hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.main_hotkey;
-            *self.anti_afk_hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.anti_afk_hotkey;
             *self.scanner_hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.scanner_hotkey;
             *self.clear_hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.clear_hotkey;
             *self.learn_hotkey.lock().unwrap_or_else(|e| e.into_inner()) = fresh.learn_hotkey;
@@ -1255,7 +1264,8 @@ impl OverlayApp {
     /// The log asked for a page of the Stream Deck: handed to the plugin while the interface runs and the player did
     /// not switch it off.
     pub(crate) fn device_page_told(&mut self, page: versekit_core::streamdeck::DevicePage) {
-        let wanted = self.paths.as_ref().is_some_and(|p| p.setting_bool(versekit_core::streamdeck::SETTING_AUTO_PAGE, true));
+        let wanted =
+            self.paths.as_ref().is_some_and(|p| p.setting_bool(versekit_core::streamdeck::SETTING_AUTO_PAGE, true));
         if let Some(deck) = &self.deck
             && wanted
             && deck.server.enabled()
@@ -1341,7 +1351,9 @@ impl OverlayApp {
                 // While the telemetry tells the seat, the line of the log is not asked again.
                 News::DevicePage(page) if !self.telemetry_tells_seats() => self.device_page_told(page),
                 News::DevicePage(_) => {}
-                News::LogFound(found) => self.deck_snapshot.lock().unwrap_or_else(|e| e.into_inner()).log_found = Some(found),
+                News::LogFound(found) => {
+                    self.deck_snapshot.lock().unwrap_or_else(|e| e.into_inner()).log_found = Some(found)
+                }
                 News::Ship(name) => self.ship = name,
                 News::Helmet(worn) => self.helmet_told(worn),
             }
@@ -1401,7 +1413,12 @@ impl OverlayApp {
         // The reading of the whole screen takes seconds: the player sees that it runs, but only once the picture is
         // taken; shown before, the notice stood in the picture over the terminal (Levski, 22.11.2026).
         let taken = self.refinery_grabbed.swap(false, Ordering::SeqCst);
-        if taken && read.is_none() && self.refinery.running() && self.args.probe.is_none() && (self.game_area)().is_some() {
+        if taken
+            && read.is_none()
+            && self.refinery.running()
+            && self.args.probe.is_none()
+            && (self.game_area)().is_some()
+        {
             self.show_scan_notice(&crate::refinery::Outcome::working());
         }
         if let Some(outcome) = read {
@@ -1517,15 +1534,6 @@ impl OverlayApp {
         if main_asked {
             self.toggle_main_by_key();
         }
-        // The hotkey of Anti-AFK: the same as a click on its button (the other state, said in the status line, with the
-        // click of the sounds). Several presses in one frame are one.
-        let mut anti_afk_asked = false;
-        while self.anti_afk_presses.try_recv().is_ok() {
-            anti_afk_asked = true;
-        }
-        if anti_afk_asked {
-            self.toggle_anti_afk_by_key();
-        }
         // The hotkey of the signature scanner: the same as a click on the eye of the bar. Several presses in one frame
         // are one.
         let mut scanner_asked = false;
@@ -1586,16 +1594,6 @@ impl OverlayApp {
     fn key_pressed(&mut self, pressed: bool) {
         if pressed && self.settings.sound {
             self.sound(Cue::Press);
-        }
-    }
-
-    /// The hotkey of Anti-AFK: the same as a click on its button (the other state, the line "Anti-AFK: an/aus" in the
-    /// status), and the click of the sounds when they are on. Without a runner (a system that cannot do it) nothing
-    /// happens, and nothing is said.
-    fn toggle_anti_afk_by_key(&mut self) {
-        if let Some(on) = self.afk.toggle() {
-            self.tell(Afk::said(on));
-            self.key_pressed(true);
         }
     }
 
@@ -1715,6 +1713,33 @@ impl OverlayApp {
         lines
     }
 
+    /// Keeps one hint row in step with what the Basetool waits for the member to do over there: it stands while
+    /// the main window says so (a pending home location, new terms) and goes by itself with the answer. Counted as
+    /// new once per code.
+    fn sync_basetool_hint(&mut self) {
+        let want = *self.notice.lock().unwrap_or_else(|e| e.into_inner());
+        if want == self.notice_hint {
+            return;
+        }
+        if let Some(old) = self.notice_hint {
+            let key = versekit_core::basetool::waiting::hint_key(old);
+            self.rows.remove_hints(|text| matches!(text, Message::Phrase(p) if p.key == key));
+        }
+        if let Some(code) = want {
+            let row = Row::Hint {
+                text: Phrase::new(versekit_core::basetool::waiting::hint_key(code)).into(),
+                contract: None,
+            };
+            if self.notice_told.contains(&code) {
+                self.rows.push_quiet(row, self.settings.rows);
+            } else {
+                self.notice_told.push(code);
+                self.rows.push(row, self.settings.rows);
+            }
+        }
+        self.notice_hint = want;
+    }
+
     /// The lines of the Kartellbank under the jobs: the balance of each account, then the pending own requests or
     /// the queue. The streamer mode covers the balances. Nothing while the main window handed no bank over. The
     /// balances stand only with the switch "Kartellbank"; the line of the open requests or of the queue stands
@@ -1732,9 +1757,15 @@ impl OverlayApp {
         if self.main_looked.is_none_or(|at| at.elapsed() >= Duration::from_secs(5)) {
             self.main_looked = Some(Instant::now());
             if !(self.main_alive)() {
+                // Without a main window no pass runs: what it said the Basetool waits for is old.
+                *self.notice.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 let mut handed = self.bank.lock().unwrap_or_else(|e| e.into_inner());
                 if !handed.is_empty() {
-                    *handed = versekit_core::basetool::bank::Handed { news: handed.news, at: handed.at, ..Default::default() };
+                    *handed = versekit_core::basetool::bank::Handed {
+                        news: handed.news,
+                        at: handed.at,
+                        ..Default::default()
+                    };
                 }
             }
         }
@@ -1801,8 +1832,12 @@ impl OverlayApp {
                     Arc::new(crate::tray::System)
                 };
                 let counter = self.counter.as_deref();
-                self.tray =
-                    Some(crate::tray::Tray::start(shell, &language::t("hf_titel"), versekit_core::edition::VERSION, counter));
+                self.tray = Some(crate::tray::Tray::start(
+                    shell,
+                    &language::t("hf_titel"),
+                    versekit_core::edition::VERSION,
+                    counter,
+                ));
                 // Counter check: the icon takes the guard of the focus away.
                 if counter == Some("symbol_fokus") {
                     crate::win::install(self.hwnd, false, true, true);
@@ -1872,6 +1907,14 @@ impl OverlayApp {
         }
     }
 
+    /// Opens the page that settles the hint `key` ("the Basetool waits for you") in the browser.
+    fn open_notice_page(&mut self, key: &str) {
+        use versekit_core::basetool::{config::Config, waiting};
+        if let Some(code) = waiting::code_of_hint(key) {
+            self.open_link(&waiting::address(code, &Config::current()));
+        }
+    }
+
     /// Opens an address in the browser; the self-check only notes it.
     #[cfg_attr(not(windows), allow(dead_code))]
     fn open_link(&mut self, url: &str) {
@@ -1886,6 +1929,7 @@ impl OverlayApp {
     /// Switched off by the setting `systemmeldung`; without an icon Windows has no way to show one.
     fn deliver_notices(&mut self) {
         self.bank_news();
+        self.sync_basetool_hint();
         // The message about the update of the start waits until the icon stands.
         #[cfg(windows)]
         let ready = self.tray.as_ref().is_some_and(|tray| tray.placed());
@@ -2058,7 +2102,12 @@ impl OverlayApp {
             if let (Some(area), Some(work)) = (screen::monitor_area(cx, cy, false), screen::monitor_area(cx, cy, true))
             {
                 let others: Vec<Rect> = self.pane_windows.iter().map(|w| w.shown_rect()).collect();
-                self.move_visible(overlay::snapped_to(self.current, Rect::from_area(area), Rect::from_area(work), &others));
+                self.move_visible(overlay::snapped_to(
+                    self.current,
+                    Rect::from_area(area),
+                    Rect::from_area(work),
+                    &others,
+                ));
             }
         }
         match (shown, kind) {
@@ -2133,11 +2182,6 @@ impl OverlayApp {
             Action::Lock => self.toggle_click_through(),
             Action::Overview => self.open_main(Signal::Overview),
             Action::Launch => self.launch_game(),
-            Action::Extra(afk::ID) => {
-                if let Some(on) = self.afk.toggle() {
-                    self.tell(Afk::said(on));
-                }
-            }
             Action::Extra(BELL) => self.open_main(Signal::OpenAbout),
             Action::Extra(scanner::EYE) => self.toggle_scanner(),
             Action::Extra(scanner::LEARN) => self.learn_scanner(),
@@ -2159,8 +2203,6 @@ impl OverlayApp {
             return;
         }
         self.closed = true;
-        // The switch goes off for good; the file the main window reads says so.
-        self.afk.shutdown();
         // Keys held for the Stream Deck come up, and its key file goes.
         if let Some(deck) = &self.deck {
             deck.stop();
@@ -2228,7 +2270,9 @@ impl OverlayApp {
                     window_signal::close_window(hwnd);
                 }
             }
-            versekit_core::streamdeck::MainPress::Open | versekit_core::streamdeck::MainPress::ToFront => self.show_main_by_key(),
+            versekit_core::streamdeck::MainPress::Open | versekit_core::streamdeck::MainPress::ToFront => {
+                self.show_main_by_key()
+            }
         }
     }
 
@@ -2250,8 +2294,11 @@ impl OverlayApp {
     /// The interface of the Stream Deck as its setting says: started the first time it is on (only on the own data,
     /// never in the self-check), on or off afterwards; the state it shows, and what its keys asked of the overlay.
     fn follow_deck(&mut self, now: f64) {
-        let wanted =
-            deck_wanted(self.settings.streamdeck, self.args.probe.is_some(), self.args.real || self.args.data.is_some());
+        let wanted = deck_wanted(
+            self.settings.streamdeck,
+            self.args.probe.is_some(),
+            self.args.real || self.args.data.is_some(),
+        );
         if wanted
             && self.deck.is_none()
             && let (Some(paths), Some(parts)) = (&self.paths, self.deck_parts.take())
@@ -2277,7 +2324,6 @@ impl OverlayApp {
         // What the watch of the log said last stays; the rest is what the overlay shows now.
         *shared = crate::streamdeck_host::Snapshot {
             overlay_open: self.vis.shown(now) == Shown::Open,
-            anti_afk: self.afk.enabled(),
             mining_scanner: self.settings.scanner,
             click_through: self.settings.click_through,
             sounds: self.settings.sound,
@@ -2335,7 +2381,11 @@ impl OverlayApp {
         if shown {
             return None;
         }
-        let text = if notice.detail.is_empty() { notice.title.clone() } else { format!("{}: {}", notice.title, notice.detail) };
+        let text = if notice.detail.is_empty() {
+            notice.title.clone()
+        } else {
+            format!("{}: {}", notice.title, notice.detail)
+        };
         // Said that the game is not in front: the row goes once it is.
         if notice.away && !self.away_hints.contains(&text) {
             self.away_hints.push(text.clone());
@@ -2430,7 +2480,6 @@ impl OverlayApp {
             }
         }
     }
-
 }
 
 /// Whether a thread asks a main window whether it answers right now ([`tell_if_main_hangs`]).
@@ -2757,36 +2806,21 @@ impl OverlayApp {
         }
     }
 
-    /// Anti-AFK: takes the switching the main window asked for, keeps the beat, shows what came of it (the status
-    /// line for a switching, a hint line for a stop) and keeps the button of the bar in the state of the switch.
-    fn step_anti_afk(&mut self, ctx: &egui::Context) {
-        let waking = ctx.clone();
-        for news in self.afk.step(move || waking.request_repaint()) {
-            match news {
-                afk::News::Switched(on) => self.status = Afk::said(on).into(),
-                afk::News::Stopped(key) => {
-                    let hint = Row::Hint { text: Phrase::new(key).into(), contract: None };
-                    self.rows.push(hint, self.settings.rows);
-                }
-            }
-        }
-        let mut extras: Vec<_> = self.afk.extra().into_iter().collect();
-        extras.extend(self.scanner.extras());
+    /// The buttons of the bar beside the fixed ones: the scanner, the memos and the bell, in the state of their switch.
+    fn step_extras(&mut self) {
+        let mut extras: Vec<_> = self.scanner.extras();
         extras.push(sticky_extra(self.settings.sticky_shown));
         extras.push(bell(self.update.as_deref()));
         if !self.extras_kept {
             self.extras = extras;
-        }
-        // The yellow of a press ends by itself: a frame comes when it is over.
-        if let Some(left) = self.afk.flash_left() {
-            ctx.request_repaint_after(Duration::from_secs_f64(left));
         }
     }
 
     /// While the start waits for the catalogue (no cache to take; the watcher builds it first), the line "Starting …"
     /// tells how far the build stands; once the watcher says something else, that stays.
     fn show_catalog_build(&mut self) {
-        let starting = matches!(&self.status, Message::Phrase(p) if p.key == "ov_starte" || p.key == "ov_starte_katalog");
+        let starting =
+            matches!(&self.status, Message::Phrase(p) if p.key == "ov_starte" || p.key == "ov_starte_katalog");
         if !starting {
             return;
         }
@@ -2815,8 +2849,9 @@ impl OverlayApp {
         }
         self.take_tray(&ctx);
         self.step_scanner(&ctx);
-        self.fps.apply(self.settings.reads_picture(), &ctx);
-        self.step_anti_afk(&ctx);
+        self.fps.apply(self.scan_wanted(), &ctx);
+        self.note_rates();
+        self.step_extras();
         self.deliver_pending_page();
         // A second start asked for the main window (counter check: it is passed over).
         if self.overview_asked.swap(false, Ordering::Relaxed) && self.counter.as_deref() != Some("zweiter_start") {
@@ -2874,6 +2909,7 @@ impl OverlayApp {
         let inside = panes.inside();
         let tab = panes.shown_tab().unwrap_or(versekit_core::overlay_tabs::Pane::Blueprints);
         let parts = if panes.tabs { view::Parts::only(tab) } else { view::Parts::of(&inside) };
+        self.see_hints(panes.tabs, &inside, tab, shown == Shown::Open);
         let refinery = if shown == Shown::Open || windows_shown {
             let mut lines = self.refinery_lines(&ctx);
             lines.extend(self.workbench_lines(&ctx));
@@ -2884,8 +2920,11 @@ impl OverlayApp {
         let bank = if shown == Shown::Open || windows_shown { self.bank_lines() } else { Vec::new() };
         let contracts_shown =
             self.settings.sections.contains(Section::Contracts) && self.counter.as_deref() != Some("ohne_leiste");
-        let cooldowns =
-            if contracts_shown && (shown == Shown::Open || windows_shown) { self.cooldown_lines(&ctx) } else { Vec::new() };
+        let cooldowns = if contracts_shown && (shown == Shown::Open || windows_shown) {
+            self.cooldown_lines(&ctx)
+        } else {
+            Vec::new()
+        };
         let channel_prompt = self.channel_prompt(&ctx, now);
         // Counter check: the content is lost after coming back from the strip.
         let lost = self.counter.as_deref() == Some("leer") && self.was_waiting;
@@ -2896,9 +2935,10 @@ impl OverlayApp {
         let wanted = signature.as_ref().and_then(|_| self.demand_line());
         let lang = language::current();
         // The frame rates stand in the info bar while it shows, not twice.
-        let fps = self.fps.reading().filter(|_| !self.info_bar_on());
-        let (shard_part, shard_hint) =
-            (shard::status_part(&self.shard, fps.as_ref(), self.shown_parts(), lang), shard::hint(&self.shard, lang));
+        let rates = self.rates();
+        let line_rates = (!self.info_bar_on()).then_some(&rates);
+        let shard_part = shard::status_part(&self.shard, line_rates, self.shown_parts(), lang);
+        let shard_hint = join_hints(shard::hint(&self.shard, lang), rates.hint(self.shown_parts(), lang));
         // The parts the player switched off are not drawn at all.
         let sections = self.settings.sections;
         let shown_view = view::View {
@@ -2961,7 +3001,8 @@ impl OverlayApp {
         if windows_shown {
             let (movable, auto, overlay) = (!self.settings.click_through, self.settings.auto_through, self.current);
             let pointer_now = self.pointer_override.or_else(os::pointer);
-            let places: Vec<(versekit_core::overlay_tabs::Pane, Rect)> = self.pane_windows.iter().map(|w| (w.pane(), w.shown_rect())).collect();
+            let places: Vec<(versekit_core::overlay_tabs::Pane, Rect)> =
+                self.pane_windows.iter().map(|w| (w.pane(), w.shown_rect())).collect();
             for window in &mut self.pane_windows {
                 let saved = panes.window(window.pane()).map_or(window.rect(), |w| w.rect);
                 // A window let go beside the overlay or another part lines up with it.
@@ -3032,6 +3073,10 @@ impl OverlayApp {
         if out.open_bank {
             self.open_main(Signal::OpenBank);
         }
+        // Only on a click: the page where the member settles what the Basetool waits for.
+        if let Some(key) = out.open_notice {
+            self.open_notice_page(key);
+        }
         if out.update_now {
             self.update_now();
         }
@@ -3064,7 +3109,10 @@ impl OverlayApp {
         let ppp = ctx.pixels_per_point();
         let symbol = self.hint_rect.map(|r| {
             let (min, max) = (r.min * ppp, r.max * ppp);
-            let (x, y) = (self.canvas.x.saturating_add(min.x.round() as i32), self.canvas.y.saturating_add(min.y.round() as i32));
+            let (x, y) = (
+                self.canvas.x.saturating_add(min.x.round() as i32),
+                self.canvas.y.saturating_add(min.y.round() as i32),
+            );
             Rect::new(x, y, (max.x - min.x).round() as i32, (max.y - min.y).round() as i32)
         });
         self.hint_window.step(&ctx, hint, pointer_now, symbol, scheme);
@@ -3079,6 +3127,32 @@ impl OverlayApp {
     /// the bar has nothing to show and waits hidden). While it shows, the frame rates and the scanner reading
     /// stand in it alone.
     /// The parts of the picture's reading the player switched on.
+    /// Whether a value of the info line is switched on and the game runs: then the telemetry is read for it.
+    fn telemetry_rates_wanted(&self) -> bool {
+        self.settings.telemetry_on && self.vis.game() && self.settings.reads_picture()
+    }
+
+    /// Whether the picture of the game is read: a part switched on that the telemetry does not send right now.
+    fn scan_wanted(&self) -> bool {
+        self.settings.reads_picture() && self.telemetry_rates.needs_scan(self.shown_parts())
+    }
+
+    /// The values of the info line now: the telemetry first, the picture for what it lacks.
+    fn rates(&self) -> Rates {
+        let scanned = self.fps.reading().map(|reading| Rates::of_scan(&reading)).unwrap_or_default();
+        self.telemetry_rates.clone().or(scanned)
+    }
+
+    /// A change of where the values of the info line come from goes into the start trail (and with it into the
+    /// error report).
+    fn note_rates(&mut self) {
+        let trail = self.rates().trail(self.shown_parts());
+        if let Some(line) = trail.as_deref().filter(|_| trail != self.rates_trail) {
+            versekit_core::trail::step(line);
+            self.rates_trail = trail;
+        }
+    }
+
     fn shown_parts(&self) -> shard::Show {
         shard::Show { own: self.settings.fps_line, server: self.settings.server_fps, players: self.settings.players }
     }
@@ -3227,8 +3301,9 @@ impl OverlayApp {
             lines.earned = earned;
         }
         if want_balance && lines.balance.is_none() {
-            lines.balance_log = account
-                .map(|balance| versekit_ui::earned_today::account_line(balance, language::current(), versekit_core::streamer::active()));
+            lines.balance_log = account.map(|balance| {
+                versekit_ui::earned_today::account_line(balance, language::current(), versekit_core::streamer::active())
+            });
         }
         (lines != view::TelemetryLines::default()).then_some(lines)
     }
@@ -3308,8 +3383,10 @@ impl OverlayApp {
         let deck = self.deck.as_ref().map(|deck| Arc::clone(&deck.host));
         let lines_wanted = self.telemetry_lines_wanted();
         let compass = self.settings.panes.compass;
-        if !self.settings.panes.dashboard && !compass && deck.is_none() && !lines_wanted {
+        let rates_wanted = self.telemetry_rates_wanted();
+        if !self.settings.panes.dashboard && !compass && deck.is_none() && !lines_wanted && !rates_wanted {
             self.telemetry = None;
+            self.telemetry_rates = Rates::default();
             return (None, None, None);
         }
         self.telemetry_allowed.store(self.settings.telemetry_on, Ordering::Relaxed);
@@ -3323,6 +3400,7 @@ impl OverlayApp {
             compass,
             balance: lines_wanted && self.settings.sections.contains(Section::Balance),
             every: deck.is_some(),
+            rates: rates_wanted.then(|| self.shown_parts()),
         };
         {
             let mut pace = self.telemetry_pace.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -3354,6 +3432,13 @@ impl OverlayApp {
         });
         let (state, link) = reader.snapshot();
         let now = Instant::now();
+        let switch = self.game_switch(now);
+        self.sync_telemetry_hint(link, switch, self.vis.game());
+        self.telemetry_rates = if link == versekit_core::telemetry::Link::Reading {
+            Rates::of_telemetry(&state, now)
+        } else {
+            Rates::default()
+        };
         let seat = versekit_core::streamdeck::Seat::of(&state, now);
         // The first seat the telemetry tells sets the preset once (on foot: the one on foot); the deck keeps its page.
         if let Some(first) = seat.filter(|_| !self.seat_preset_taken) {
@@ -3393,17 +3478,58 @@ impl OverlayApp {
             self.settings.tile_names,
         );
         dashboard.rows = self.settings.dash_rows;
-        // From 5.0: while the switch of the game is off, the waiting board says where to turn it on.
-        if link == versekit_core::telemetry::Link::Waiting {
-            let switch = self.game_switch(Instant::now());
-            if switch.blocks() {
-                dashboard.waiting = Some(language::t("tm_status_spiel_aus"));
-            } else if switch.no_service() {
-                // The Game.log says the game started no service: not "no connection", the game does not serve.
-                dashboard.waiting = Some(language::t("tm_status_dienst_aus"));
-            }
+        // While nothing comes the tiles stand dimmed with "–" and no line over them: what the player can do about it
+        // stands in the tab of the hints ([`OverlayApp::sync_telemetry_hint`]).
+        // Only "off in VerseKit" keeps its line: it is the player's own choice and no hint stands for it.
+        if !matches!(link, versekit_core::telemetry::Link::Reading | versekit_core::telemetry::Link::Off) {
+            dashboard.waiting = Some(String::new());
         }
         (Some(dashboard), lines, heading)
+    }
+
+    /// The hints count as seen where no dot can say they are new: the tab of the hints is the one shown (in the open
+    /// overlay), or it is not one of the tabs in the overlay (no tabs, a window of its own).
+    fn see_hints(
+        &mut self,
+        tabs: bool,
+        inside: &[versekit_core::overlay_tabs::Pane],
+        tab: versekit_core::overlay_tabs::Pane,
+        open: bool,
+    ) {
+        use versekit_core::overlay_tabs::Pane;
+        let marked = tabs && inside.contains(&Pane::Logs);
+        if !marked || (tab == Pane::Logs && open) {
+            self.rows.mark_seen();
+        }
+    }
+
+    /// Keeps the hint row about the telemetry switch of the game in step with the state: while the game runs and its
+    /// telemetry does not come for the reason of `game_hint_key`, one hint row stands among the hints; it goes by
+    /// itself as soon as the cause is gone (values come, the game ends, the switch is on).
+    fn sync_telemetry_hint(
+        &mut self,
+        link: versekit_core::telemetry::Link,
+        switch: versekit_core::telemetry::game_switch::GameSwitch,
+        game_runs: bool,
+    ) {
+        let want = link_hint_key(link, switch, game_runs);
+        if want == self.telemetry_hint {
+            return;
+        }
+        if let Some(old) = self.telemetry_hint {
+            self.rows.remove_hints(|text| matches!(text, Message::Phrase(p) if p.key == old));
+        }
+        if let Some(key) = want {
+            let row = Row::Hint { text: Phrase::new(key).into(), contract: None };
+            // Counted as new once per run and cause: a row that stands again after the values came and went is not.
+            if self.telemetry_hint_told.contains(&key) {
+                self.rows.push_quiet(row, self.settings.rows);
+            } else {
+                self.telemetry_hint_told.push(key);
+                self.rows.push(row, self.settings.rows);
+            }
+        }
+        self.telemetry_hint = want;
     }
 
     /// The switch "Game Telemetry" of the game (5.0), read at most every [`GAME_SWITCH_EVERY`]; no switch without a
@@ -3444,7 +3570,8 @@ impl OverlayApp {
             self.file_settings.info_bar_places = places;
         }
         self.info.set_places(self.settings.info_bar_places.clone());
-        let shard = self.shard.current().filter(|_| self.vis.game()).map(|join| join.shard.short());
+        let rates = self.rates();
+        let shard = shard::current_short(&self.shard, Some(&rates)).filter(|_| self.vis.game());
         // The reading stands in the bar unless the player chose the window above the signature for it.
         let in_bar = self.settings.scanner_window.place == versekit_core::signature_window::Place::InfoBar;
         let text = self.scanner.shown().filter(|_| self.settings.scanner && in_bar);
@@ -3454,15 +3581,16 @@ impl OverlayApp {
             number: text.number.as_str(),
         });
         let (show, lang) = (self.shown_parts(), language::current());
-        let reading = self.fps.reading();
-        let fps = reading.as_ref().and_then(|reading| shard::fps_part(reading, show, lang));
-        let players = reading.as_ref().and_then(|reading| shard::players_part(reading, show, lang));
+        let fps = versekit_core::game_rates::fps_part(&rates, show, lang);
+        let players = versekit_core::game_rates::players_part(&rates, show, lang);
+        let hint = rates.hint(show, lang);
         let transparent = versekit_ui::renderer::draws_transparent();
         let content = versekit_ui::info_bar::View {
             scheme: theme::current(),
             fps: fps.as_deref(),
             players: players.as_deref(),
             shard: shard.as_deref(),
+            hint: hint.as_deref(),
             mining,
             opacity: if transparent { self.settings.opacity as f32 / 100.0 } else { 1.0 },
             // The lock of the overlay is the lock of the bar: closed, clicks pass through both.
@@ -3494,6 +3622,14 @@ impl OverlayApp {
     fn visible_points(&self, ppp: f32) -> Option<egui::Rect> {
         let part = self.current.relative_to(self.canvas.x, self.canvas.y);
         (part.w > 0 && part.h > 0 && self.canvas.w > 0).then(|| to_points(part, ppp))
+    }
+}
+
+/// Two hints one below the other, either alone where the other is missing.
+fn join_hints(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first}\n{second}")),
+        (first, second) => first.or(second),
     }
 }
 
@@ -3711,8 +3847,6 @@ struct Parts {
     search_presses: Receiver<()>,
     main_hotkey: Arc<Mutex<Option<Hotkey>>>,
     main_presses: Receiver<()>,
-    anti_afk_hotkey: Arc<Mutex<Option<Hotkey>>>,
-    anti_afk_presses: Receiver<()>,
     scanner_hotkey: Arc<Mutex<Option<Hotkey>>>,
     scanner_presses: Receiver<()>,
     clear_hotkey: Arc<Mutex<Option<Hotkey>>>,
@@ -3734,12 +3868,12 @@ struct Parts {
     settings_told: Arc<AtomicBool>,
     overview_asked: Arc<AtomicBool>,
     frame_asked: Arc<AtomicBool>,
-    /// What the main window asked of anti-AFK (see [`afk::ASKED_ON`]).
-    afk_asked: Arc<AtomicU8>,
     /// Where the demand the main window hands over lands.
     demand: Arc<Mutex<Vec<Material>>>,
     /// Where the bank the main window hands over lands.
     bank: Arc<Mutex<versekit_core::basetool::bank::Handed>>,
+    /// Where what the Basetool waits for lands.
+    notice: Arc<Mutex<Option<&'static str>>>,
     /// The channels for the interface of the Stream Deck; none in a test.
     deck: Option<crate::streamdeck_host::DeckParts>,
 }
@@ -3803,15 +3937,6 @@ impl OverlayApp {
 
     fn new(p: Parts) -> OverlayApp {
         let sample = p.paths.is_none();
-        // Anti-AFK is there on a system that can do it, on real data, and not in the self-check (which has a
-        // bar of its own to measure).
-        let afk = match &p.paths {
-            Some(paths) if p.args.probe.is_none() && versekit_core::anti_afk::supported() => Afk::with_runner(
-                versekit_core::anti_afk::Runner::system(Some(Paths::new(paths.host.clone()))),
-                p.afk_asked.clone(),
-            ),
-            _ => Afk::none(p.afk_asked.clone()),
-        };
         // The scanner and the frame rates read the screen only on real data and never in the self-check.
         let reads_screen = p.args.probe.is_none() && (p.args.real || p.args.data.is_some());
         let scanner = Scanner::new(p.paths.as_ref(), reads_screen);
@@ -3857,6 +3982,9 @@ impl OverlayApp {
             scanner_line_until: 0.0,
             demand: p.demand,
             bank: p.bank,
+            notice: p.notice,
+            notice_hint: None,
+            notice_told: Vec::new(),
             bank_round: None,
             main_alive: || window_signal::find(Role::Main).is_some(),
             main_looked: None,
@@ -3903,8 +4031,6 @@ impl OverlayApp {
             search_presses: p.search_presses,
             main_hotkey: p.main_hotkey,
             main_presses: p.main_presses,
-            anti_afk_hotkey: p.anti_afk_hotkey,
-            anti_afk_presses: p.anti_afk_presses,
             scanner_hotkey: p.scanner_hotkey,
             scanner_presses: p.scanner_presses,
             clear_hotkey: p.clear_hotkey,
@@ -3951,6 +4077,8 @@ impl OverlayApp {
             hidden_note: None,
             earned: EarnedToday::default(),
             game_switch_read: None,
+            telemetry_hint: None,
+            telemetry_hint_told: Vec::new(),
             refinery_jobs: Vec::new(),
             refinery_read: None,
             workbench_jobs: Vec::new(),
@@ -3981,7 +4109,6 @@ impl OverlayApp {
             hint_rect: None,
             extras: Vec::new(),
             extras_kept: false,
-            afk,
             scanner,
             shard: Joins::default(),
             ship: None,
@@ -3993,6 +4120,8 @@ impl OverlayApp {
             telemetry_allowed: Arc::new(AtomicBool::new(false)),
             telemetry_pace: Arc::default(),
             telemetry_told: None,
+            telemetry_rates: Rates::default(),
+            rates_trail: None,
             seat_watch: Default::default(),
             seat_preset_taken: false,
             health_fall: Default::default(),
@@ -4138,26 +4267,15 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
             // settings; a second start asks it for the main window.
             let settings_told = Arc::new(AtomicBool::new(false));
             let overview_asked = Arc::new(AtomicBool::new(false));
-            let afk_asked = Arc::new(AtomicU8::new(0));
             let frame_asked = Arc::new(AtomicBool::new(false));
-            let (told, asked, afk_told, framed, ctx) = (
-                settings_told.clone(),
-                overview_asked.clone(),
-                afk_asked.clone(),
-                frame_asked.clone(),
-                cc.egui_ctx.clone(),
-            );
+            let (told, asked, framed, ctx) =
+                (settings_told.clone(), overview_asked.clone(), frame_asked.clone(), cc.egui_ctx.clone());
             window_signal::serve(hwnd, Role::Overlay, move |signal| {
-                // The main window asks the overlay, which presses the keys, to switch anti-AFK.
-                if afk::take_wish(signal, &afk_told) {
-                    ctx.request_repaint();
-                    return;
-                }
                 let flag = match signal {
                     Signal::Settings => &told,
                     Signal::Overview => &asked,
                     Signal::ShowFrame => &framed,
-                    // The pages are for the main window; the overlay has none. Anti-AFK is handled above.
+                    // The pages are for the main window; the overlay has none.
                     Signal::Close
                     | Signal::Show
                     | Signal::OpenGeneral
@@ -4167,8 +4285,6 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
                     | Signal::OpenStockScan
                     | Signal::OpenBank
                     | Signal::OpenSignature
-                    | Signal::AntiAfkOn
-                    | Signal::AntiAfkOff
                     | Signal::DemandWanted => return,
                 };
                 flag.store(true, Ordering::Relaxed);
@@ -4178,7 +4294,9 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
             // asked for it, one that starts later hands it over by itself.
             let demand: Arc<Mutex<Vec<Material>>> = Arc::new(Mutex::new(Vec::new()));
             let bank: Arc<Mutex<versekit_core::basetool::bank::Handed>> = Arc::default();
+            let notice: Arc<Mutex<Option<&'static str>>> = Arc::default();
             let (handed, bank_handed, ctx) = (demand.clone(), bank.clone(), cc.egui_ctx.clone());
+            let notice_handed = notice.clone();
             window_signal::on_data(move |kind, bytes| {
                 match kind {
                     window_signal::DataKind::Demand => {
@@ -4187,6 +4305,10 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
                     window_signal::DataKind::Bank => {
                         *bank_handed.lock().unwrap_or_else(|e| e.into_inner()) =
                             versekit_core::basetool::bank::taken_over(&bytes);
+                    }
+                    window_signal::DataKind::Notice => {
+                        *notice_handed.lock().unwrap_or_else(|e| e.into_inner()) =
+                            versekit_core::basetool::waiting::taken_over(&bytes);
                     }
                     // Pages are for the main window.
                     window_signal::DataKind::Page => return,
@@ -4345,9 +4467,10 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
             #[cfg(all(unix, not(target_os = "macos")))]
             if args.probe.is_none() && versekit_core::screen_grab::supported() {
                 let ctx = cc.egui_ctx.clone();
-                picture_registered = hotkey_x11::start(picture.hotkey.clone(), picture_tx, move || ctx.request_repaint())
-                    .then_some(())
-                    .ok_or_else(|| "kein X-Server".to_string());
+                picture_registered =
+                    hotkey_x11::start(picture.hotkey.clone(), picture_tx, move || ctx.request_repaint())
+                        .then_some(())
+                        .ok_or_else(|| "kein X-Server".to_string());
             }
             #[cfg(target_os = "macos")]
             drop(picture_tx);
@@ -4373,23 +4496,6 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
             }
             #[cfg(target_os = "macos")]
             drop(main_tx);
-            // The hotkey of Anti-AFK: only where the system can press keys (Windows); elsewhere it is not registered
-            // and the start trail says so.
-            let anti_afk_hotkey = Arc::new(Mutex::new(settings.anti_afk_hotkey));
-            let (anti_afk_tx, anti_afk_rx) = mpsc::channel();
-            let deck_anti_afk = anti_afk_tx.clone();
-            #[cfg_attr(not(windows), allow(unused_mut))]
-            let mut anti_afk_registered: Result<(), String> = Err("kein System, das es kann".into());
-            #[cfg(windows)]
-            if args.probe.is_none() && versekit_core::anti_afk::supported() {
-                let ctx = cc.egui_ctx.clone();
-                anti_afk_registered =
-                    crate::win::start_hotkeys(anti_afk_hotkey.clone(), anti_afk_tx, move || ctx.request_repaint())
-                        .then_some(())
-                        .ok_or_else(|| "Windows nimmt die Tastatur nicht an".to_string());
-            }
-            #[cfg(not(windows))]
-            drop(anti_afk_tx);
             // The hotkey of the signature scanner: only where the screen can be read (Windows, X11).
             let scanner_hotkey = Arc::new(Mutex::new(settings.scanner_hotkey));
             let (scanner_tx, scanner_rx) = mpsc::channel();
@@ -4408,9 +4514,10 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
             #[cfg(all(unix, not(target_os = "macos")))]
             if args.probe.is_none() && versekit_core::screen_grab::supported() {
                 let ctx = cc.egui_ctx.clone();
-                scanner_registered = hotkey_x11::start(scanner_hotkey.clone(), scanner_tx, move || ctx.request_repaint())
-                    .then_some(())
-                    .ok_or_else(|| "kein X-Server".to_string());
+                scanner_registered =
+                    hotkey_x11::start(scanner_hotkey.clone(), scanner_tx, move || ctx.request_repaint())
+                        .then_some(())
+                        .ok_or_else(|| "kein X-Server".to_string());
             }
             #[cfg(target_os = "macos")]
             drop(scanner_tx);
@@ -4506,7 +4613,6 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
                     refinery: deck_refinery,
                     picture: deck_picture,
                     search: deck_search,
-                    anti_afk: deck_anti_afk,
                     blueprint: deck_blueprint,
                     stock: stock_own_tx.clone(),
                     unit_stock: stock_unit_tx.clone(),
@@ -4554,8 +4660,6 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
                     }
                     let main = overlay::HotkeyChoice::read_main(paths);
                     versekit_core::trail::step(&overlay::main_hotkey_trail(&main, main_registered));
-                    let anti_afk = overlay::HotkeyChoice::read_anti_afk(paths);
-                    versekit_core::trail::step(&overlay::anti_afk_hotkey_trail(&anti_afk, anti_afk_registered));
                     let scanner = overlay::HotkeyChoice::read_scanner(paths);
                     versekit_core::trail::step(&overlay::scanner_hotkey_trail(&scanner, scanner_registered));
                     let clear = overlay::HotkeyChoice::read_clear(paths);
@@ -4593,8 +4697,6 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
                 search_presses: search_rx,
                 main_hotkey,
                 main_presses: main_rx,
-                anti_afk_hotkey,
-                anti_afk_presses: anti_afk_rx,
                 scanner_hotkey,
                 scanner_presses: scanner_rx,
                 clear_hotkey,
@@ -4615,9 +4717,9 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
                 settings_told,
                 overview_asked,
                 frame_asked,
-                afk_asked,
                 demand,
                 bank,
+                notice,
                 deck: Some(deck_parts),
             });
             #[cfg(windows)]
@@ -4657,9 +4759,221 @@ pub fn run(args: Args, paths: Option<Paths>, points: i64) -> eframe::Result {
     )
 }
 
+/// The text key of the hint about the telemetry switch of the game, only while the game runs: with the switch off, or
+/// with the Game.log saying the game started no service (not "no connection"). `None` says nothing.
+fn game_hint_key(game_runs: bool, switch: versekit_core::telemetry::game_switch::GameSwitch) -> Option<&'static str> {
+    if !game_runs {
+        None
+    } else if switch.blocks() {
+        Some("tm_status_spiel_aus_hinweis")
+    } else if switch.no_service() {
+        Some("tm_status_dienst_aus_hinweis")
+    } else {
+        None
+    }
+}
+
+/// The text key of the hint for the reason no telemetry comes, only while the game runs. Switched off in VerseKit
+/// itself (`Off`) and reading say nothing.
+fn link_hint_key(
+    link: versekit_core::telemetry::Link,
+    switch: versekit_core::telemetry::game_switch::GameSwitch,
+    game_runs: bool,
+) -> Option<&'static str> {
+    use versekit_core::telemetry::Link;
+    match link {
+        Link::Waiting => game_hint_key(game_runs, switch),
+        Link::NoPassphrase => game_runs.then_some("tm_status_kennwort_fehlt_hinweis"),
+        Link::WrongPassphrase => game_runs.then_some("tm_status_kennwort_falsch_hinweis"),
+        Link::Locked => game_runs.then_some("tm_status_gesperrt_hinweis"),
+        Link::NoPassphraseYet => game_runs.then_some("tm_status_kennwort_noch_keins_hinweis"),
+        Link::Off | Link::Reading => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the Basetool waits for the member to do stands as one hint row, counts once per code, and goes with
+    /// the answer and with the main window.
+    #[test]
+    fn the_basetool_waiting_for_the_member_stands_among_the_hints_counts_once_and_goes_with_the_answer() {
+        use versekit_core::basetool::waiting;
+        let mut bench = bench(Args::default(), false, None);
+        bench.app.rows.clear();
+        let reloc = Some("RELOCATION_PENDING");
+        let set = |app: &OverlayApp, code| *app.notice.lock().unwrap() = waiting::taken_over(&waiting::handover(code));
+        set(&bench.app, reloc);
+        bench.app.sync_basetool_hint();
+        bench.app.sync_basetool_hint();
+        assert_eq!((bench.app.rows.len(), bench.app.rows.unseen()), (1, 1), "one row, new once");
+        bench.app.rows.mark_seen();
+        // The sync went through: gone. The same wait again is not new again.
+        set(&bench.app, None);
+        bench.app.sync_basetool_hint();
+        assert_eq!(bench.app.rows.len(), 0);
+        set(&bench.app, reloc);
+        bench.app.sync_basetool_hint();
+        assert_eq!((bench.app.rows.len(), bench.app.rows.unseen()), (1, 0), "stands again, not new again");
+        // Another cause is new, and replaces the first.
+        set(&bench.app, Some("TERMS_NOT_ACCEPTED"));
+        bench.app.sync_basetool_hint();
+        assert_eq!((bench.app.rows.len(), bench.app.rows.unseen()), (1, 1));
+        // The main window is gone: no pass runs, the old word goes.
+        bench.app.main_alive = || false;
+        bench.app.main_looked = None;
+        bench.app.bank_news();
+        bench.app.sync_basetool_hint();
+        assert_eq!(bench.app.rows.len(), 0, "{:?}", bench.app.rows);
+    }
+
+    /// A click on the hint opens the page that settles it: the home location page for a pending home location, the
+    /// start page of the website for new terms; the self-check only notes the address, no browser opens.
+    #[test]
+    fn a_click_on_the_basetool_hint_opens_the_page_that_settles_it() {
+        use versekit_core::basetool::{config::Config, waiting};
+        let args = Args { probe: Some("probe.txt".into()), ..Args::default() };
+        let mut bench = bench(args, false, None);
+        let config = Config::current();
+        bench.app.open_notice_page("ov_hinweis_heimatort");
+        bench.app.open_notice_page("ov_hinweis_bedingungen");
+        bench.app.open_notice_page("unbekannt");
+        assert_eq!(bench.app.opened, vec![config.home_location_url(), config.website()]);
+        assert!(bench.app.opened[0].ends_with("/home-location"));
+        for code in ["RELOCATION_PENDING", "TERMS_NOT_ACCEPTED"] {
+            assert_eq!(waiting::code_of_hint(waiting::hint_key(code)), Some(code));
+        }
+    }
+
+    /// Every reason that keeps the telemetry from coming has a hint of its own while the game runs; "off in
+    /// VerseKit" and "reading" have none.
+    #[test]
+    fn every_reason_without_telemetry_has_its_own_hint_while_the_game_runs() {
+        use versekit_core::telemetry::Link;
+        use versekit_core::telemetry::game_switch::GameSwitch;
+        let reasons = [
+            (Link::NoPassphrase, "tm_status_kennwort_fehlt_hinweis"),
+            (Link::WrongPassphrase, "tm_status_kennwort_falsch_hinweis"),
+            (Link::Locked, "tm_status_gesperrt_hinweis"),
+            (Link::NoPassphraseYet, "tm_status_kennwort_noch_keins_hinweis"),
+        ];
+        for (link, key) in reasons {
+            assert_eq!(link_hint_key(link, GameSwitch::On, true), Some(key), "{link:?}");
+            assert_eq!(link_hint_key(link, GameSwitch::On, false), None, "{link:?}: no game, no hint");
+            for lang in Lang::ALL {
+                let text = language::with_language(lang, || language::t(key));
+                assert!(text != key && text.chars().count() < 140, "{key}: {text}");
+            }
+        }
+        assert_eq!(link_hint_key(Link::Off, GameSwitch::Off, true), None, "the player's own choice");
+        assert_eq!(link_hint_key(Link::Reading, GameSwitch::Off, true), None);
+        // The hint of the switch still stands where only the wait is the reason.
+        assert_eq!(link_hint_key(Link::Waiting, GameSwitch::Off, true), Some("tm_status_spiel_aus_hinweis"));
+    }
+
+    /// The row of such a hint stands among the hints and goes when the reason goes.
+    #[test]
+    fn a_passphrase_hint_stands_among_the_hints_and_goes_with_its_reason() {
+        use versekit_core::telemetry::Link;
+        use versekit_core::telemetry::game_switch::GameSwitch;
+        let mut bench = bench(Args::default(), false, None);
+        bench.app.rows.clear();
+        bench.app.sync_telemetry_hint(Link::WrongPassphrase, GameSwitch::On, false);
+        assert_eq!(bench.app.rows.len(), 0, "no game, no hint");
+        bench.app.sync_telemetry_hint(Link::WrongPassphrase, GameSwitch::On, true);
+        assert_eq!(bench.app.rows.len(), 1);
+        bench.app.sync_telemetry_hint(Link::Locked, GameSwitch::On, true);
+        assert_eq!(bench.app.rows.len(), 1, "the other reason takes its place");
+        bench.app.sync_telemetry_hint(Link::Off, GameSwitch::On, true);
+        assert_eq!(bench.app.rows.len(), 0, "off in VerseKit: no hint");
+    }
+
+    #[test]
+    fn the_game_hint_key_is_there_only_while_the_game_runs() {
+        use versekit_core::telemetry::game_switch::GameSwitch;
+        for switch in [GameSwitch::Off, GameSwitch::NotSet, GameSwitch::NoService] {
+            assert_eq!(game_hint_key(false, switch), None, "{switch:?}: no game, no game hint");
+        }
+        assert_eq!(game_hint_key(true, GameSwitch::Off), Some("tm_status_spiel_aus_hinweis"));
+        assert_eq!(game_hint_key(true, GameSwitch::NotSet), Some("tm_status_spiel_aus_hinweis"));
+        assert_eq!(game_hint_key(true, GameSwitch::NoService), Some("tm_status_dienst_aus_hinweis"));
+        assert_eq!(game_hint_key(true, GameSwitch::On), None);
+        assert_eq!(game_hint_key(true, GameSwitch::Unknown), None);
+        assert_eq!(game_hint_key(true, GameSwitch::NoSwitch), None);
+    }
+
+    /// The hint about the telemetry switch stands among the hints (not on the dashboard) while the game runs and
+    /// nothing comes; without the game it stands nowhere, and it goes by itself when values come.
+    #[test]
+    fn the_telemetry_hint_stands_among_the_hints_while_the_game_runs_and_goes_when_values_come() {
+        use versekit_core::telemetry::Link;
+        use versekit_core::telemetry::game_switch::GameSwitch;
+        let mut bench = bench(Args::default(), false, None);
+        bench.app.rows.clear();
+        let told = |app: &OverlayApp, key: &str| {
+            app.rows
+                .iter()
+                .filter(|row| matches!(row, Row::Hint { text: Message::Phrase(p), .. } if p.key == key))
+                .count()
+        };
+        let (off, service) = ("tm_status_spiel_aus_hinweis", "tm_status_dienst_aus_hinweis");
+        // No game: nowhere.
+        bench.app.sync_telemetry_hint(Link::Waiting, GameSwitch::Off, false);
+        assert_eq!(bench.app.rows.len(), 0, "no game, no hint");
+        // The game runs, the switch is off: one row, not one more at each look.
+        bench.app.sync_telemetry_hint(Link::Waiting, GameSwitch::Off, true);
+        bench.app.sync_telemetry_hint(Link::Waiting, GameSwitch::NotSet, true);
+        assert_eq!(told(&bench.app, off), 1, "{:?}", bench.app.rows);
+        // The cause changes: the other text takes its place.
+        bench.app.sync_telemetry_hint(Link::Waiting, GameSwitch::NoService, true);
+        assert_eq!((told(&bench.app, off), told(&bench.app, service)), (0, 1));
+        // Values come: gone.
+        bench.app.sync_telemetry_hint(Link::Reading, GameSwitch::NoService, true);
+        assert_eq!(bench.app.rows.len(), 0, "{:?}", bench.app.rows);
+        // Another hint stays where this one goes.
+        let other = Row::Hint { text: Message::Plain("Anderer Hinweis".into()), contract: None };
+        bench.app.rows.push(other.clone(), 9);
+        bench.app.sync_telemetry_hint(Link::Waiting, GameSwitch::Off, true);
+        bench.app.sync_telemetry_hint(Link::Waiting, GameSwitch::On, true);
+        assert_eq!(bench.app.rows.iter().cloned().collect::<Vec<_>>(), vec![other]);
+    }
+
+    /// The count of new hints: the telemetry hint counts once per run and cause, and the hints count as seen where the
+    /// tab of the hints is the one shown, or where no dot can stand at it (no tabs, a window of its own).
+    #[test]
+    fn new_hints_count_until_the_tab_of_the_hints_is_in_sight() {
+        use versekit_core::overlay_tabs::Pane;
+        use versekit_core::telemetry::Link;
+        use versekit_core::telemetry::game_switch::GameSwitch;
+        let mut bench = bench(Args::default(), false, None);
+        bench.app.rows.clear();
+        bench.app.sync_telemetry_hint(Link::Waiting, GameSwitch::Off, true);
+        assert_eq!(bench.app.rows.unseen(), 1, "the hint is new");
+        bench.app.sync_telemetry_hint(Link::Waiting, GameSwitch::Off, true);
+        assert_eq!(bench.app.rows.unseen(), 1, "not again at each look");
+        bench.app.rows.mark_seen();
+        bench.app.sync_telemetry_hint(Link::Reading, GameSwitch::Off, true);
+        bench.app.sync_telemetry_hint(Link::Waiting, GameSwitch::Off, true);
+        assert_eq!(bench.app.rows.len(), 1, "it stands again");
+        assert_eq!(bench.app.rows.unseen(), 0, "but it is not new again for the same cause");
+        bench.app.sync_telemetry_hint(Link::Waiting, GameSwitch::NoService, true);
+        assert_eq!(bench.app.rows.unseen(), 1, "another cause is new");
+        // Seen or not.
+        let inside = [Pane::Blueprints, Pane::Logs, Pane::Other];
+        bench.app.see_hints(true, &inside, Pane::Blueprints, true);
+        assert_eq!(bench.app.rows.unseen(), 1, "another tab: still new");
+        bench.app.see_hints(true, &inside, Pane::Logs, false);
+        assert_eq!(bench.app.rows.unseen(), 1, "folded: not in sight");
+        bench.app.see_hints(true, &inside, Pane::Logs, true);
+        assert_eq!(bench.app.rows.unseen(), 0, "the tab of the hints is open");
+        for (tabs, inside) in [(false, &inside[..]), (true, &[Pane::Blueprints, Pane::Other][..])] {
+            bench.app.rows.push(Row::Hint { text: Message::Plain(format!("{tabs}")), contract: None }, 9);
+            assert_eq!(bench.app.rows.unseen(), 1);
+            bench.app.see_hints(tabs, inside, Pane::Blueprints, true);
+            assert_eq!(bench.app.rows.unseen(), 0, "no dot can stand: seen (tabs {tabs})");
+        }
+    }
 
     static HANG_TOLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     static HANG_ASKING: AtomicBool = AtomicBool::new(false);
@@ -4805,8 +5119,6 @@ mod tests {
         picture_key: Sender<()>,
         /// A press of the hotkey of the main window.
         main_key: Sender<()>,
-        /// A press of the hotkey of Anti-AFK.
-        anti_afk_key: Sender<()>,
         /// A press of the hotkey of the signature scanner.
         scanner_key: Sender<()>,
         /// A press of the hotkey that clears the overlay.
@@ -4916,46 +5228,6 @@ mod tests {
         bench.app.launched = None;
         bench.app.take_news();
         assert!(bench.app.launched.is_none(), "the presses were taken");
-    }
-
-    /// The hotkey of Anti-AFK does what a click on its button does: a press switches it on, the next one off, each
-    /// said in the status line, with the click of the sounds while they are on; presses that come together are one.
-    /// Without a runner (a system that cannot do it) a press does nothing.
-    #[test]
-    fn the_hotkey_of_anti_afk_switches_it_like_its_button_and_says_so() {
-        let mut bench = bench(Args::default(), false, None);
-        bench.app.afk = crate::afk::tests::quiet_afk();
-        bench.app.settings.sound = true;
-        bench.app.take_news();
-        assert!(!bench.app.afk.enabled() && bench.app.played.is_empty(), "no press, nothing");
-        bench.anti_afk_key.send(()).unwrap();
-        bench.app.take_news();
-        assert!(bench.app.afk.enabled(), "switched on");
-        assert_eq!(bench.app.status, Message::from(Afk::said(true)));
-        assert_eq!(bench.app.played, [Cue::Press], "the click of the sounds");
-        bench.anti_afk_key.send(()).unwrap();
-        bench.app.take_news();
-        assert!(!bench.app.afk.enabled(), "the next press switches it off");
-        assert_eq!(bench.app.status, Message::from(Afk::said(false)));
-        // Two presses in one frame are one.
-        bench.anti_afk_key.send(()).unwrap();
-        bench.anti_afk_key.send(()).unwrap();
-        bench.app.take_news();
-        assert!(bench.app.afk.enabled(), "one switching for two presses");
-        // Sounds off: the same, without the click.
-        bench.app.played.clear();
-        bench.app.settings.sound = false;
-        bench.anti_afk_key.send(()).unwrap();
-        bench.app.take_news();
-        assert!(!bench.app.afk.enabled());
-        assert!(bench.app.played.is_empty(), "no sound");
-        // No runner: nothing happens and nothing is said.
-        bench.app.afk = Afk::none(Arc::new(AtomicU8::new(0)));
-        bench.app.status = Message::Plain("vorher".into());
-        bench.anti_afk_key.send(()).unwrap();
-        bench.app.take_news();
-        assert_eq!(bench.app.status, Message::Plain("vorher".into()));
-        bench.app.afk.shutdown();
     }
 
     /// The hotkey of the signature scanner does what a click on the eye of the bar does: a press switches the scanner
@@ -5096,7 +5368,10 @@ mod tests {
         let mut bench = bench(Args::default(), false, None);
         let away = |app: &OverlayApp| {
             let texts = [language::t("s_bpscan_kein_spiel"), language::t("rf_hk_kein_spiel")];
-            app.rows.iter().filter(|row| matches!(row, Row::Hint { text, .. } if texts.contains(&text.render()))).count()
+            app.rows
+                .iter()
+                .filter(|row| matches!(row, Row::Hint { text, .. } if texts.contains(&text.render())))
+                .count()
         };
         let other = Row::Hint { text: Message::Plain("Anderer Hinweis".into()), contract: None };
         bench.app.rows.clear();
@@ -5275,7 +5550,10 @@ mod tests {
         let ctx = egui::Context::default();
         let now = contested::now() as i64;
         let waiting = |title: &str, left: i64| Waiting { title: title.into(), at: now + left, approx: false };
-        bench.news.send(News::Waiting(vec![waiting("Eins", 125), waiting("Zwei", 3725), waiting("Drei", -5)])).expect("sent");
+        bench
+            .news
+            .send(News::Waiting(vec![waiting("Eins", 125), waiting("Zwei", 3725), waiting("Drei", -5)]))
+            .expect("sent");
         bench.app.take_news();
         let lines = bench.app.cooldown_lines(&ctx);
         assert_eq!(lines.len(), 2, "{lines:?}: the one that is over is not drawn");
@@ -5321,7 +5599,10 @@ mod tests {
 
         app.settings.sections = app.settings.sections.with(Section::Balance, true);
         let lines = app.telemetry_lines(&healthy, Link::Reading, at).expect("read");
-        assert!(lines.balance.as_deref().is_some_and(|b| b.contains("1.250.000") || b.contains("1,250,000")), "{lines:?}");
+        assert!(
+            lines.balance.as_deref().is_some_and(|b| b.contains("1.250.000") || b.contains("1,250,000")),
+            "{lines:?}"
+        );
 
         let low = state_of(25.0, 10.0, 64.0);
         let lines = app.telemetry_lines(&low, Link::Reading, at).expect("read");
@@ -5369,7 +5650,6 @@ mod tests {
         let (search_key, search_rx) = mpsc::channel();
         let (picture_key, picture_rx) = mpsc::channel();
         let (main_key, main_rx) = mpsc::channel();
-        let (anti_afk_key, anti_afk_rx) = mpsc::channel();
         let (scanner_key, scanner_rx) = mpsc::channel();
         let (clear_key, clear_rx) = mpsc::channel();
         let (learn_key, learn_rx) = mpsc::channel();
@@ -5398,8 +5678,6 @@ mod tests {
             search_presses: search_rx,
             main_hotkey: Arc::new(Mutex::new(None)),
             main_presses: main_rx,
-            anti_afk_hotkey: Arc::new(Mutex::new(None)),
-            anti_afk_presses: anti_afk_rx,
             scanner_hotkey: Arc::new(Mutex::new(None)),
             scanner_presses: scanner_rx,
             clear_hotkey: Arc::new(Mutex::new(None)),
@@ -5420,9 +5698,9 @@ mod tests {
             settings_told: Arc::new(AtomicBool::new(false)),
             overview_asked: Arc::new(AtomicBool::new(false)),
             frame_asked: Arc::new(AtomicBool::new(false)),
-            afk_asked: Arc::new(AtomicU8::new(0)),
             demand: Arc::new(Mutex::new(Vec::new())),
             bank: Arc::default(),
+            notice: Arc::default(),
             deck: None,
         });
         // The game of whoever runs the test does not decide: not in front.
@@ -5437,7 +5715,6 @@ mod tests {
             search_key,
             picture_key,
             main_key,
-            anti_afk_key,
             scanner_key,
             clear_key,
             learn_key,
@@ -5890,7 +6167,8 @@ mod tests {
     /// is as it was.
     #[test]
     fn the_overlay_grows_with_its_contracts_and_stays_on_a_small_screen() {
-        let small = || Setup { scale: 2.0, primary: 0, monitors: vec![monitor((0, 0, 2732, 1536), (0, 0, 2732, 1456))] };
+        let small =
+            || Setup { scale: 2.0, primary: 0, monitors: vec![monitor((0, 0, 2732, 1536), (0, 0, 2732, 1456))] };
         let _screens = screen::fixed(small());
         let work = Rect::new(0, 0, 2732, 1456);
         let goals: Vec<String> = (1..=4).map(|n| format!("Ziel {n} mit einem etwas längeren Wortlaut")).collect();
@@ -5906,7 +6184,10 @@ mod tests {
         };
         let layouts = [
             (Layout { corner: Corner::TopLeft, bar: BarSide::Top }, Rect::new(16, 16, 900, 500)),
-            (Layout { corner: Corner::BottomRight, bar: BarSide::Bottom }, Rect::new(2732 - 900 - 16, 1456 - 500 - 16, 900, 500)),
+            (
+                Layout { corner: Corner::BottomRight, bar: BarSide::Bottom },
+                Rect::new(2732 - 900 - 16, 1456 - 500 - 16, 900, 500),
+            ),
         ];
         for (layout, chosen) in layouts {
             let ctx = egui::Context::default();
@@ -6032,7 +6313,11 @@ mod tests {
             out.textures_delta.clear();
         };
         frame(app, 0.0, None);
-        app.apply_control(Control { corner: Some("oben-links".into()), bar: Some("unten".into()), ..Control::default() });
+        app.apply_control(Control {
+            corner: Some("oben-links".into()),
+            bar: Some("unten".into()),
+            ..Control::default()
+        });
         for n in 0..3 {
             frame(app, f64::from(n) * 0.1, None);
         }
@@ -6094,11 +6379,8 @@ mod tests {
         ];
         for ((native, area, work_area), zoom) in screens.into_iter().flat_map(|s| [(s, 1.0f32), (s, 1.45)]) {
             for (corner, bar) in layouts {
-                let setup = Setup {
-                    scale: native,
-                    primary: 0,
-                    monitors: vec![monitor((0, 0, area.0, area.1), work_area)],
-                };
+                let setup =
+                    Setup { scale: native, primary: 0, monitors: vec![monitor((0, 0, area.0, area.1), work_area)] };
                 let _screens = screen::fixed(setup);
                 let ctx = egui::Context::default();
                 versekit_ui::install(&ctx);
@@ -6115,11 +6397,7 @@ mod tests {
                     out.textures_delta.clear();
                 };
                 frame(app);
-                app.apply_control(Control {
-                    corner: Some(corner.into()),
-                    bar: Some(bar.into()),
-                    ..Control::default()
-                });
+                app.apply_control(Control { corner: Some(corner.into()), bar: Some(bar.into()), ..Control::default() });
                 for _ in 0..3 {
                     frame(app);
                 }
@@ -6388,7 +6666,13 @@ mod tests {
         let now = versekit_core::export::now_unix() as f64;
         assert!(app.bank_lines().is_empty(), "nothing handed over");
         let mut read = Bank {
-            accounts: vec![Account { id: "a".into(), no: "KB-1".into(), name: "KRT".into(), balance: 1_250_000, ..Account::default() }],
+            accounts: vec![Account {
+                id: "a".into(),
+                no: "KB-1".into(),
+                name: "KRT".into(),
+                balance: 1_250_000,
+                ..Account::default()
+            }],
             requests: vec![Request { id: "r".into(), status: "PENDING".into(), ..Request::default() }],
             open_cap: 20,
             ..Bank::default()
@@ -6404,7 +6688,8 @@ mod tests {
         assert!(!app.bank_lines()[0].0.contains("1.250.000"), "streamer mode covers the balance");
         versekit_core::streamer::set_thread_active(None);
 
-        read.queue = Some(Queue { open: vec![QueueEntry { id: "q".into(), ..QueueEntry::default() }], ..Queue::default() });
+        read.queue =
+            Some(Queue { open: vec![QueueEntry { id: "q".into(), ..QueueEntry::default() }], ..Queue::default() });
         *app.bank.lock().unwrap() = bank::taken_over(&bank::handover(Some(&read), News { round: 5, count: 1 }, now));
         assert_eq!(app.bank_lines().last().map(|(l, _)| l.as_str()), Some("Bank: Warteschlange 1"));
         app.bank_news();
@@ -6413,7 +6698,8 @@ mod tests {
         assert_eq!(app.notices.len(), 1, "the same round: no second notice");
 
         // Handed over more than seven days ago: nothing shows.
-        *app.bank.lock().unwrap() = bank::taken_over(&bank::handover(Some(&read), News { round: 5, count: 1 }, now - bank::KEEP - 60.0));
+        *app.bank.lock().unwrap() =
+            bank::taken_over(&bank::handover(Some(&read), News { round: 5, count: 1 }, now - bank::KEEP - 60.0));
         assert!(app.bank_lines().is_empty());
         // The main window is gone: what it handed over goes.
         *app.bank.lock().unwrap() = bank::taken_over(&bank::handover(Some(&read), News { round: 5, count: 1 }, now));
@@ -6435,7 +6721,13 @@ mod tests {
         assert!(!app.settings.sections.contains(Section::Bank), "off without a setting");
         let now = versekit_core::export::now_unix() as f64;
         let mut read = Bank {
-            accounts: vec![Account { id: "a".into(), no: "KB-1".into(), name: "KRT".into(), balance: 1_250_000, ..Account::default() }],
+            accounts: vec![Account {
+                id: "a".into(),
+                no: "KB-1".into(),
+                name: "KRT".into(),
+                balance: 1_250_000,
+                ..Account::default()
+            }],
             requests: vec![Request { id: "r".into(), status: "PENDING".into(), ..Request::default() }],
             open_cap: 20,
             ..Bank::default()
@@ -6450,7 +6742,8 @@ mod tests {
         assert_eq!(lines(app), ["KB-1 KRT: 1.250.000 aUEC", "Bank: offene Anträge 1"]);
         // Off again, with a queue and a new round: the queue line and the notice stay.
         app.settings.sections = app.settings.sections.with(Section::Bank, false);
-        read.queue = Some(Queue { open: vec![QueueEntry { id: "q".into(), ..QueueEntry::default() }], ..Queue::default() });
+        read.queue =
+            Some(Queue { open: vec![QueueEntry { id: "q".into(), ..QueueEntry::default() }], ..Queue::default() });
         *app.bank.lock().unwrap() = bank::taken_over(&bank::handover(Some(&read), News { round: 5, count: 1 }, now));
         assert_eq!(lines(app), ["Bank: Warteschlange 1"]);
         app.bank_news();
@@ -6601,7 +6894,10 @@ mod tests {
             let end = Instant::now() + Duration::from_secs(20);
             loop {
                 let found = app.money_lines(None, Instant::now()).and_then(|lines| lines.earned);
-                if found.is_some() || (app.earned.pending.is_none() && app.earned.asked.is_some()) || Instant::now() > end {
+                if found.is_some()
+                    || (app.earned.pending.is_none() && app.earned.asked.is_some())
+                    || Instant::now() > end
+                {
                     return found;
                 }
                 std::thread::yield_now();
@@ -6747,7 +7043,8 @@ mod tests {
             }
             state
         };
-        let (healthy, hurt, hungry) = (state_of(100.0, 82.0, 64.0), state_of(20.0, 82.0, 64.0), state_of(100.0, 10.0, 64.0));
+        let (healthy, hurt, hungry) =
+            (state_of(100.0, 82.0, 64.0), state_of(20.0, 82.0, 64.0), state_of(100.0, 10.0, 64.0));
         let shown = |bench: &mut Bench| {
             let now = bench.app.now();
             bench.app.vis.shown(now)
@@ -7051,15 +7348,18 @@ mod tests {
         let mut bench = bench(args, false, None);
         let ctx = egui::Context::default();
         bench.app.settings.sound = true;
-        bench.app.step_anti_afk(&ctx);
+        bench.app.step_extras();
         let off = bench.app.extras.iter().find(|e| e.id == STICKY).expect("the button");
         assert_eq!(off.icon, "sticky-note");
-        assert_eq!((off.tone, off.meaning.as_str()), (view::Tone::Normal, language::t("s_nz_draussen_einblenden").as_str()));
+        assert_eq!(
+            (off.tone, off.meaning.as_str()),
+            (view::Tone::Normal, language::t("s_nz_draussen_einblenden").as_str())
+        );
         assert!(!bench.app.settings.sticky_shown, "off until the player turns it on");
         bench.app.act(&ctx, Action::Extra(STICKY));
         assert!(bench.app.settings.sticky_shown);
         assert_eq!(bench.app.status, Message::from(Phrase::new("s_nz_draussen_sagen").with("0", Phrase::new("e_an"))));
-        bench.app.step_anti_afk(&ctx);
+        bench.app.step_extras();
         let on = bench.app.extras.iter().find(|e| e.id == STICKY).expect("the button stays");
         assert_eq!((on.tone, on.meaning.as_str()), (view::Tone::Lit, language::t("s_nz_draussen_ausblenden").as_str()));
         // The hotkey: two presses in one frame are one, and it hides what is shown.
@@ -7183,7 +7483,7 @@ mod tests {
         };
         let mut bench = bench(args, false, None);
         let ctx = egui::Context::default();
-        bench.app.step_anti_afk(&ctx);
+        bench.app.step_extras();
         let plain = bench.app.extras.iter().find(|e| e.id == BELL).expect("the bell without a version too");
         assert_eq!(
             (plain.tone, plain.meaning.as_str()),
@@ -7191,7 +7491,7 @@ mod tests {
             "like the other buttons, the history of versions"
         );
         bench.app.update = Some("5.0.1".into());
-        bench.app.step_anti_afk(&ctx);
+        bench.app.step_extras();
         let bell = bench.app.extras.iter().find(|e| e.id == BELL).expect("the bell");
         assert_eq!(bell.icon, "bell");
         assert_eq!(bell.tone, view::Tone::Lit);
@@ -7199,11 +7499,11 @@ mod tests {
         assert_eq!(bell.action, Action::Extra(BELL));
         // The version is gone (installed, or the list is empty): the bell turns plain again.
         let mut gone = bench.app.update.take();
-        bench.app.step_anti_afk(&ctx);
+        bench.app.step_extras();
         let plain = bench.app.extras.iter().find(|e| e.id == BELL).expect("the bell stays");
         assert_eq!(plain.tone, view::Tone::Normal, "plain without a version");
         bench.app.update = gone.take();
-        bench.app.step_anti_afk(&ctx);
+        bench.app.step_extras();
         bench.app.act(&ctx, Action::Extra(BELL));
         assert!(matches!(bench.app.pending_page, Some((Signal::OpenAbout, _))), "the page about the update opens");
         assert!(bench.app.launched.is_some(), "the main window is started");

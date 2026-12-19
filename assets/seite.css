@@ -74,14 +74,6 @@
 .weiter h3 a:hover{color:var(--neon);text-decoration:none}
 .weiter p{margin:0;color:var(--leise);font-size:16px}
 
-/* ---------- Referral code (same block as on xharig.com) ---------- */
-.empfehlung{max-width:760px;padding:28px 32px;background:var(--flaeche)}
-.empfehlung h2{font-size:26px}
-.empfehlung p{color:var(--leise);margin:0 0 12px}
-.empfehlung code{color:var(--neon);font-size:16px;white-space:nowrap}
-.empfehlung .knopfreihe{margin-top:20px}
-.ref-meldung{margin:12px 0 0;font-size:15px;color:var(--neon);min-height:1.5em;overflow-wrap:anywhere}
-
 /* ---------- Two views ---------- */
 .ansichten{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px}
 
@@ -345,7 +337,6 @@
   .weg-zeilen .zeile{grid-template-columns:minmax(0,1fr)}
   .datenweg{padding:56px 0 48px}
   .datenweg h2{font-size:26px}
-  .empfehlung{padding:22px}
   .los-innen{grid-template-columns:minmax(0,1fr);padding:24px}
 }
 

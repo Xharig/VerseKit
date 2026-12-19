@@ -151,8 +151,13 @@ impl Discovery {
             None | Some(Value::Null) => None,
             Some(_) => Some(address("revocation_endpoint")?),
         };
-        let offered: Vec<&str> =
-            entry.get("scopes_supported").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        let offered: Vec<&str> = entry
+            .get("scopes_supported")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
         let scopes: Vec<String> =
             crate::orgstd::SCOPES.iter().filter(|s| offered.contains(s)).map(|s| s.to_string()).collect();
         if scopes.is_empty() {
@@ -212,7 +217,8 @@ impl Discovery {
             origin,
         };
         let urls = [&discovery.api_base, &discovery.device_endpoint, &discovery.token_endpoint];
-        let all_allowed = urls.into_iter().chain(discovery.revocation_endpoint.as_ref()).all(|u| discovery.origin.allows(u));
+        let all_allowed =
+            urls.into_iter().chain(discovery.revocation_endpoint.as_ref()).all(|u| discovery.origin.allows(u));
         all_allowed.then_some(discovery)
     }
 }
@@ -235,7 +241,16 @@ mod tests {
             assert_eq!(Origin::parse(typed).map(|o| o.url()), Ok(url.to_string()), "{typed}");
         }
         assert_eq!(Origin::parse("http://orga.example.org").unwrap_err().code, E_INSECURE);
-        for bad in ["", "   ", "ftp://orga.example.org", "https://user@orga.example.org", "orga example.org", "a\\b", "https://"] // privacy-ok: reserved example domain
+        for bad in [
+            "",
+            "   ",
+            "ftp://orga.example.org",
+            "https://user@orga.example.org",
+            "orga example.org",
+            "a\\b",
+            "https://",
+        ]
+        // privacy-ok: reserved example domain
         {
             assert_eq!(Origin::parse(bad).unwrap_err().code, E_ADDRESS, "{bad:?}");
         }
@@ -284,7 +299,10 @@ mod tests {
     fn the_discovery_document_is_checked() {
         let origin = Origin::parse("orga.example.org").unwrap();
         let found = Discovery::parse(&origin, &document("https://orga.example.org/v1/")).unwrap();
-        assert_eq!((found.name.as_str(), found.version.as_str(), found.api_base.as_str()), ("Testorga", "1", "https://orga.example.org/v1"));
+        assert_eq!(
+            (found.name.as_str(), found.version.as_str(), found.api_base.as_str()),
+            ("Testorga", "1", "https://orga.example.org/v1")
+        );
         assert_eq!(found.scopes, ["stock:read", "orders:read"]);
         assert_eq!(found.revocation_endpoint, None);
         assert_eq!(Discovery::from_json(&found.to_json()), Some(found.clone()));

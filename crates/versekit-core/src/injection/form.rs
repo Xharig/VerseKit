@@ -55,9 +55,8 @@ pub const HEADINGS: [&str; 14] = [
 pub const CONTRACT_HEADINGS: [&str; 2] = ["AUFTRAGSANGABEN", "CONTRACT DETAILS"];
 
 /// The heading of a contract block as written, which only this tool writes.
-pub static CONTRACT_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
-    compile(&format!("<EM4>(?:{})</EM4>", CONTRACT_HEADINGS.map(regex::escape).join("|")))
-});
+pub static CONTRACT_BLOCK: LazyLock<Regex> =
+    LazyLock::new(|| compile(&format!("<EM4>(?:{})</EM4>", CONTRACT_HEADINGS.map(regex::escape).join("|"))));
 
 /// The heading of a block of stock values as written, which only this tool writes: plain after its own line break,
 /// or inside the emphasis tags earlier versions wrote around it (the item window of the game shows them raw).

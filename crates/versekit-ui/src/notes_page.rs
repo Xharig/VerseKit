@@ -659,7 +659,13 @@ fn follow_drag(ui: &Ui, scheme: &Scheme, state: &mut NotesState, now: f64) {
     let Some(at) = state.dragging else { return };
     let ctx = ui.ctx();
     let (seen_down, pos, inside, ppp, window) = ctx.input(|i| {
-        (i.pointer.primary_down(), i.pointer.latest_pos(), i.viewport_rect(), i.pixels_per_point, i.viewport().inner_rect)
+        (
+            i.pointer.primary_down(),
+            i.pointer.latest_pos(),
+            i.viewport_rect(),
+            i.pixels_per_point,
+            i.viewport().inner_rect,
+        )
     });
     let Some(memo) = state.memos.items.get(at) else {
         (state.dragging, state.drag_at) = (None, None);
@@ -678,7 +684,8 @@ fn follow_drag(ui: &Ui, scheme: &Scheme, state: &mut NotesState, now: f64) {
         let spot = if outside { local.or(pos).or(state.drag_at) } else { pos.or(local) };
         let Some(spot) = spot.map(|p| p.clamp(inside.min, inside.max)) else { return };
         state.drag_at = Some(spot);
-        let (title, hint) = (name_of(memo), if outside { t("s_nz_ziehen_draussen") } else { t("s_nz_ziehen_loslassen") });
+        let (title, hint) =
+            (name_of(memo), if outside { t("s_nz_ziehen_draussen") } else { t("s_nz_ziehen_loslassen") });
         if outside && let Some(screen) = screen {
             // Outside the window the name cannot be drawn in it: a small window of its own follows the pointer.
             show_ghost_window(ctx, scheme, &title, &hint, screen, ppp);
@@ -1342,7 +1349,11 @@ mod tests {
     }
 
     /// The sections of the drawn field: (text, bold, italics, underlined, struck through).
-    fn field_sections(ctx: &egui::Context, state: &mut NotesState, needle: &str) -> Vec<(String, bool, bool, bool, bool)> {
+    fn field_sections(
+        ctx: &egui::Context,
+        state: &mut NotesState,
+        needle: &str,
+    ) -> Vec<(String, bool, bool, bool, bool)> {
         let scheme = versekit_core::theme::current();
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -1473,8 +1484,7 @@ mod tests {
                     let editor = boxes(&ctx).1.unwrap();
                     let right = rects.iter().map(|r| r.right()).fold(0.0, f32::max);
                     let left = rects.iter().map(|r| r.left()).fold(f32::MAX, f32::min);
-                    if over > 0.5 || right > width + 0.5 || left < editor.left() - 0.5 || right > editor.right() + 0.5
-                    {
+                    if over > 0.5 || right > width + 0.5 || left < editor.left() - 0.5 || right > editor.right() + 0.5 {
                         findings.push(format!(
                             "{language:?} size {points} width {physical}: over {over}, bar {left}..{right}, field {}..{}",
                             editor.left(),
@@ -1505,7 +1515,11 @@ mod tests {
         // With nothing marked, Ctrl+B makes the next letters bold, and the button shows it.
         mark(&ctx, &mut state, 25..25, 2.0);
         frame(&ctx, &mut state, 900.0, 2.1, vec![key(egui::Key::B, command)]);
-        assert!(state.caret.is_active(rich::Action::Style(BOLD), &state.memos().items[0].text, &state.memos().items[0].look));
+        assert!(state.caret.is_active(
+            rich::Action::Style(BOLD),
+            &state.memos().items[0].text,
+            &state.memos().items[0].look
+        ));
         frame(&ctx, &mut state, 900.0, 2.2, type_text(" fett"));
         let memo = &state.memos().items[0];
         assert_eq!(memo.text, "Einkauf\nTitanium und Gold fett");
@@ -1521,12 +1535,10 @@ mod tests {
         mark(&ctx, &mut state, 8..20, 1.0);
         click_button(&ctx, &mut state, 4, 1.1);
         let look = state.memos().items[0].look.clone();
-        assert_eq!((0..4).map(|l| look.line_kind(l)).collect::<Vec<_>>(), [
-            LineKind::Plain,
-            LineKind::Bullet,
-            LineKind::Bullet,
-            LineKind::Plain
-        ]);
+        assert_eq!(
+            (0..4).map(|l| look.line_kind(l)).collect::<Vec<_>>(),
+            [LineKind::Plain, LineKind::Bullet, LineKind::Bullet, LineKind::Plain]
+        );
         let scheme = versekit_core::theme::current();
         // The time of the frames only goes forward.
         let shapes = |ctx: &egui::Context, state: &mut NotesState, time: f64| {
@@ -1649,10 +1661,10 @@ mod tests {
     #[test]
     fn every_button_says_what_it_does_in_both_languages() {
         let _language = crate::language_lock();
-        for (choice, words) in [(Choice::De, ["Fett (Strg+B)", "Kursiv (Strg+I)", "Unterstrichen (Strg+U)"]), (
-            Choice::En,
-            ["Bold (Ctrl+B)", "Italic (Ctrl+I)", "Underline (Ctrl+U)"],
-        )] {
+        for (choice, words) in [
+            (Choice::De, ["Fett (Strg+B)", "Kursiv (Strg+I)", "Unterstrichen (Strg+U)"]),
+            (Choice::En, ["Bold (Ctrl+B)", "Italic (Ctrl+I)", "Underline (Ctrl+U)"]),
+        ] {
             set_thread_language(choice);
             let meanings: Vec<String> =
                 rich::BUTTONS.iter().map(|(_, _, key, letter)| rich::meaning(key, *letter)).collect();
@@ -1975,8 +1987,13 @@ mod tests {
         frame(&ctx, &mut state, 900.0, 1.1, vec![Event::PointerMoved(from), press_at(from, true)]);
         frame(&ctx, &mut state, 900.0, 1.2, vec![Event::PointerMoved(from + vec2(30.0, 10.0))]);
         // The pointer leaves the window: the last place egui sees, then it forgets the pointer.
-        let (held, _) =
-            frame(&ctx, &mut state, 900.0, 1.3, vec![Event::PointerMoved(egui::pos2(899.0, 300.0)), Event::PointerGone]);
+        let (held, _) = frame(
+            &ctx,
+            &mut state,
+            900.0,
+            1.3,
+            vec![Event::PointerMoved(egui::pos2(899.0, 300.0)), Event::PointerGone],
+        );
         assert!(state.dragging.is_some(), "still held");
         assert!(held.contains(&t("s_nz_ziehen_draussen")), "outside the name says what letting go does: {held:?}");
         assert!(ctx.has_requested_repaint(), "a frame is asked for while the drag lasts, without any event");
@@ -2008,7 +2025,8 @@ mod tests {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 300.0))),
                 ..Default::default()
             };
-            let output = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
+            let mut output = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
+            output.textures_delta.clear();
             WINDOWS.with(|all| all.borrow_mut().push((viewport.builder.clone(), texts(&output.shapes))));
         });
     }
@@ -2087,7 +2105,12 @@ mod tests {
     }
 
     fn press_at(at: egui::Pos2, pressed: bool) -> Event {
-        Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }
+        Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
     }
 
     /// Drags the first row of the list to `to` and lets go there; the texts drawn while it was held.
@@ -2214,7 +2237,10 @@ mod tests {
         let at = find_text(&ctx, &mut state, &t("s_nz_als_text"));
         click(&ctx, &mut state, at, 5.0);
         let file = memo::load(&paths);
-        assert_eq!((file.items[0].kind, file.items[0].text.as_str(), file.items[0].points.len()), (Kind::Text, "Einkauf", 1));
+        assert_eq!(
+            (file.items[0].kind, file.items[0].text.as_str(), file.items[0].points.len()),
+            (Kind::Text, "Einkauf", 1)
+        );
         drop(state);
         let _ = std::fs::remove_dir_all(&dir);
     }

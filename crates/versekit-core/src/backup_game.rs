@@ -448,7 +448,8 @@ pub fn preview(paths: &Paths, source: &str) -> Vec<ChannelPreview> {
                 out.len() - 1
             }
         };
-        let change = match item.folder.as_deref().and_then(|f| target_of(paths, f, &item.kind, old_way).map(|t| (f, t))) {
+        let change = match item.folder.as_deref().and_then(|f| target_of(paths, f, &item.kind, old_way).map(|t| (f, t)))
+        {
             None => Change::NoPlace,
             Some((folder, _)) if item.kind == Kind::UserCfg => {
                 let old = usercfg::read(folder);

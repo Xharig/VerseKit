@@ -54,7 +54,10 @@ fn main() {
             moved.len()
         );
         for item in &moved {
-            println!("  move {} {} -> {} lines {:?} kept there {:?}", item.action, item.from, item.to, item.lines, item.kept_there);
+            println!(
+                "  move {} {} -> {} lines {:?} kept there {:?}",
+                item.action, item.from, item.to, item.lines, item.kept_there
+            );
         }
         for door in DOORS {
             let resolved = game_binding::resolve(door, &own, &profile);

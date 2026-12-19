@@ -184,7 +184,9 @@ fn copy_base(rel: &str) -> Option<&str> {
     let stamp = rel[at..].split_once('-')?.1;
     let mut parts = stamp.split('-');
     let (day, time, more) = (parts.next()?, parts.next()?, parts.next());
-    (digits(day, 8) && digits(time, 6) && more.is_none_or(|m| !m.is_empty() && m.bytes().all(|b| b.is_ascii_digit()))
+    (digits(day, 8)
+        && digits(time, 6)
+        && more.is_none_or(|m| !m.is_empty() && m.bytes().all(|b| b.is_ascii_digit()))
         && parts.next().is_none())
     .then(|| &rel[..at])
 }
@@ -385,10 +387,8 @@ pub fn run(python_json: &str, out: &str, gegenprobe: bool) -> Result<(), String>
         let paths = Paths::for_copy(host, &work).ok_or("keine Kopie der Daten")?;
         let answer = if case["kind"] == "sammeln" {
             let found = if gegenprobe { Vec::new() } else { backup::bindings(&paths, Some(&game)) };
-            let files: Vec<Json> = found
-                .iter()
-                .map(|b| json!([b.name, sha1_hex(&fs::read(&b.full).unwrap_or_default())]))
-                .collect();
+            let files: Vec<Json> =
+                found.iter().map(|b| json!([b.name, sha1_hex(&fs::read(&b.full).unwrap_or_default())])).collect();
             json!({ "files": files })
         } else {
             let zip_path = item["zip"].as_str().ok_or("zip fehlt")?;

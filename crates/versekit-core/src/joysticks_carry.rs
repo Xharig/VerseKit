@@ -28,10 +28,11 @@
 
 use std::collections::BTreeSet;
 
-use crate::controls::Profile;
-use crate::jsonio::{self, Value};
-use crate::joysticks::bindings_from_text;
+use crate::controls::{self, Profile};
+use crate::joysticks::{self, bindings_from_text};
 use crate::joysticks_write::{self, Done, Failure, bind_action_text};
+use crate::jsonio::{self, Value};
+use crate::language::{Arg, tf};
 use crate::paths::Paths;
 
 /// The file with what was kept of the bindings of the channels, in the data folder.
@@ -106,8 +107,12 @@ pub struct Gap {
     pub wanted: Vec<String>,
     /// What the target holds of the action now (in the group it is read from).
     pub now: Vec<String>,
-    /// Lines of `wanted` the target holds for another action: (line, that action).
+    /// Lines of `wanted` the target holds for another action as it is now: (line, that action). What the same
+    /// writing moves away is not looked at here; [`resolve`] does.
     pub conflicts: Vec<(String, String)>,
+    /// Other lines of the same kind of device the source held for the action (in another group of the source that
+    /// the game folded into the same group): the target holds one line of a kind only, so they are not offered.
+    pub spare: Vec<String>,
 }
 
 impl Gap {
@@ -127,32 +132,69 @@ impl Gap {
     }
 }
 
+/// How far down the list of preferences a group of the source stands: the ship groups first, since a line the game
+/// folded together from several groups is taken from the group of the ship.
+fn group_rank(group: &str) -> u8 {
+    u8::from(!group.starts_with("spaceship"))
+}
+
 /// The gaps of `target` against `source`, in the order of the source.
+///
+/// ⚠ Source lines of one action that the game folds into one group now (5.0: the port locks stood in
+/// `spaceship_general` and in `vehicle_general`, now both belong to `seat_general`) are one wish: the target holds one
+/// line of a kind of device per action, so the action counts as there as soon as the target holds any of them. Else
+/// the line of the ship group is wanted and the others are kept as [`Gap::spare`].
 pub fn diff(source: &[Held], target: &[Held], profile: &Profile) -> Vec<Gap> {
-    let mut out: Vec<Gap> = Vec::new();
-    for held in source {
-        if held.lines.is_empty() {
-            continue;
+    // One entry per action and group it goes into, in the order the source names them.
+    let mut order: Vec<(&str, String)> = Vec::new();
+    for held in source.iter().filter(|held| !held.lines.is_empty()) {
+        let key = (held.action.as_str(), profile.home_for(&held.action, &held.group));
+        if !order.contains(&key) {
+            order.push(key);
         }
-        let known = profile.homes.contains_key(&held.action);
-        let to = profile.home_for(&held.action, &held.group);
+    }
+    let mut out: Vec<Gap> = Vec::new();
+    for (action, to) in order {
+        let mut helds: Vec<&Held> = source
+            .iter()
+            .filter(|held| {
+                held.action == action && !held.lines.is_empty() && profile.home_for(&held.action, &held.group) == to
+            })
+            .collect();
+        helds.sort_by_key(|held| group_rank(&held.group));
+        let mut lines: Vec<&String> = Vec::new();
+        for line in helds.iter().flat_map(|held| &held.lines) {
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        let known = profile.homes.contains_key(action);
         let have: Vec<&String> =
-            target.iter().filter(|t| t.action == held.action && t.group == to).flat_map(|t| &t.lines).collect();
+            target.iter().filter(|t| t.action == action && t.group == to).flat_map(|t| &t.lines).collect();
         let mut wanted = Vec::new();
+        let mut spare: Vec<String> = Vec::new();
         let mut now: Vec<String> = Vec::new();
         let mut kind = Kind::Missing;
         let mut renumbered = true;
-        for line in &held.lines {
-            if have.contains(&line) {
+        let mut kinds: Vec<String> = Vec::new();
+        for line in &lines {
+            if let Some(k) = kind_of(line)
+                && !kinds.contains(&k)
+            {
+                kinds.push(k);
+            }
+        }
+        for k in kinds {
+            let alternatives: Vec<&&String> =
+                lines.iter().filter(|l| kind_of(l).as_deref() == Some(k.as_str())).collect();
+            if alternatives.iter().any(|line| have.contains(*line)) {
                 continue;
             }
-            let (Some(k), input) = (kind_of(line), input_of(line)) else { continue };
             let same_kind: Vec<&&String> = have.iter().filter(|h| kind_of(h).as_deref() == Some(k.as_str())).collect();
-            let moved_number = same_kind.iter().any(|h| input_of(h) == input);
-            if moved_number {
-                // The same key stands there on another device number; the other one stays as it is.
-                renumbered &= true;
-            } else {
+            // The same key on another device number: the other number stays as it is.
+            let moved = alternatives.iter().find(|line| same_kind.iter().any(|h| input_of(h) == input_of(line)));
+            let chosen = moved.copied().unwrap_or(alternatives[0]);
+            if moved.is_none() {
                 renumbered = false;
                 if !same_kind.is_empty() {
                     kind = Kind::Different;
@@ -163,7 +205,8 @@ pub fn diff(source: &[Held], target: &[Held], profile: &Profile) -> Vec<Gap> {
                     }
                 }
             }
-            wanted.push(line.clone());
+            wanted.push((*chosen).clone());
+            spare.extend(alternatives.iter().filter(|line| ****line != **chosen).map(|line| (**line).clone()));
         }
         if wanted.is_empty() {
             continue;
@@ -179,13 +222,101 @@ pub fn diff(source: &[Held], target: &[Held], profile: &Profile) -> Vec<Gap> {
             .filter_map(|line| {
                 target
                     .iter()
-                    .filter(|t| t.action != held.action)
+                    .filter(|t| t.action != action)
                     .find(|t| t.lines.iter().any(|other| other == line))
                     .map(|t| (line.clone(), t.action.clone()))
             })
             .collect();
         let now = if now.is_empty() { have.iter().map(|h| (*h).clone()).collect() } else { now };
-        out.push(Gap { action: held.action.clone(), to, kind, wanted, now, conflicts });
+        out.push(Gap { action: action.to_string(), to, kind, wanted, now, conflicts, spare });
+    }
+    out
+}
+
+/// What writing a choice of gaps would do to a target.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Resolution {
+    /// The lines that get written: (index of the gap, line).
+    pub applied: Vec<(usize, String)>,
+    /// The lines that stay out because another action holds their key after the writing: (index of the gap, line,
+    /// the action that holds it).
+    pub blocked: Vec<(usize, String, String)>,
+}
+
+impl Resolution {
+    /// Whether the line of the gap is written.
+    pub fn writes(&self, gap: usize, line: &str) -> bool {
+        self.applied.iter().any(|(g, l)| *g == gap && l == line)
+    }
+}
+
+/// What writing the lines of `gaps` into `target` does: a line replaces the lines of its kind of device that the
+/// action holds in its group; a key is never given to two actions, so a line whose key another action still holds
+/// **after** the writing stays out (one that the same writing moves away does not count). A line two chosen gaps
+/// both want stays out of both, and so does anything doubtful: it remains a conflict.
+pub fn resolve(target: &[Held], gaps: &[&Gap]) -> Resolution {
+    struct Wish<'a> {
+        gap: usize,
+        action: &'a str,
+        to: &'a str,
+        kind: String,
+        line: &'a str,
+        on: bool,
+        holder: String,
+    }
+    let mut wishes: Vec<Wish<'_>> = Vec::new();
+    for (index, gap) in gaps.iter().enumerate().filter(|(_, gap)| gap.restorable()) {
+        for line in &gap.wanted {
+            if let Some(kind) = kind_of(line) {
+                wishes.push(Wish {
+                    gap: index,
+                    action: &gap.action,
+                    to: &gap.to,
+                    kind,
+                    line,
+                    on: true,
+                    holder: String::new(),
+                });
+            }
+        }
+    }
+    loop {
+        // What is held after the writing: the lines of the target that no wish replaces, and the wishes.
+        let mut after: Vec<(&str, &str)> = Vec::new();
+        for held in target {
+            for line in &held.lines {
+                let replaced = wishes.iter().any(|w| {
+                    w.on && w.action == held.action
+                        && w.to == held.group
+                        && kind_of(line).as_deref() == Some(w.kind.as_str())
+                });
+                if !replaced {
+                    after.push((&held.action, line));
+                }
+            }
+        }
+        after.extend(wishes.iter().filter(|w| w.on).map(|w| (w.action, w.line)));
+        let mut changed = false;
+        for wish in wishes.iter_mut().filter(|wish| wish.on) {
+            let (action, line) = (wish.action, wish.line);
+            let other = after.iter().find(|(held_by, held)| *held_by != action && *held == line).map(|(by, _)| *by);
+            if let Some(by) = other {
+                wish.holder = by.to_string();
+                wish.on = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut out = Resolution::default();
+    for wish in &wishes {
+        if wish.on {
+            out.applied.push((wish.gap, wish.line.to_string()));
+        } else {
+            out.blocked.push((wish.gap, wish.line.to_string(), wish.holder.clone()));
+        }
     }
     out
 }
@@ -196,8 +327,8 @@ pub fn count(gaps: &[Gap]) -> usize {
 }
 
 /// The text with the lines of `gaps` written into the `actionmap` each names: a line of the same kind of device the
-/// action holds there is replaced, a line whose key another action holds is left out. Gives the new text and how many
-/// lines were written.
+/// action holds there is replaced, a line whose key another action holds after the writing is left out ([`resolve`]).
+/// Gives the new text and how many lines were written.
 ///
 /// # Errors
 ///
@@ -205,11 +336,9 @@ pub fn count(gaps: &[Gap]) -> usize {
 pub fn restore_text(text: &str, gaps: &[&Gap]) -> Result<(String, usize), Failure> {
     let mut out = text.to_string();
     let mut written = 0;
-    for gap in gaps.iter().filter(|g| g.restorable()) {
-        for line in &gap.wanted {
-            if gap.conflicts.iter().any(|(held, _)| held == line) {
-                continue;
-            }
+    let resolution = resolve(&own_of_text(text), gaps);
+    for (index, gap) in gaps.iter().enumerate().filter(|(_, g)| g.restorable()) {
+        for line in gap.wanted.iter().filter(|line| resolution.writes(index, line)) {
             let (Some(device), input) = (device_of(line), input_of(line)) else { continue };
             out = bind_action_text(&out, &gap.action, &gap.to, &device, input)?;
             written += 1;
@@ -330,6 +459,17 @@ pub fn kept(paths: &Paths) -> Vec<Kept> {
         .collect()
 }
 
+/// How many lines of sticks and pads (`js…`, `gp…`) the list holds.
+fn stick_lines(list: &[Held]) -> usize {
+    list.iter().flat_map(|h| h.lines.iter()).filter(|line| line.starts_with("js") || line.starts_with("gp")).count()
+}
+
+/// Has the new state far fewer stick lines than the one kept (less than half, of at least four)?
+pub(crate) fn shrank_a_lot(kept: &[Held], new: &[Held]) -> bool {
+    let (before, after) = (stick_lines(kept), stick_lines(new));
+    before >= 4 && after * 2 < before
+}
+
 /// `into` with the lines of `more` added where they are not in it yet.
 fn merged(into: &mut Vec<Held>, more: &[Held]) {
     for item in more {
@@ -362,6 +502,10 @@ pub fn remember(paths: &Paths, channel: &str, mark: &str, stamp: &str, own: Vec<
     if !entry.mark.is_empty() && entry.mark != mark {
         let old = std::mem::take(&mut entry.now);
         merged(&mut entry.before, &old);
+    } else if shrank_a_lot(&entry.now, &own) {
+        // ⚠ A file that lost most of its stick lines is no state to keep over the one that has them: whoever lost
+        // them (a launcher, a reset, a faulty writing) gets them back from what stays kept.
+        return false;
     }
     entry.mark = mark.to_string();
     entry.stamp = stamp.to_string();
@@ -380,10 +524,8 @@ pub fn remember(paths: &Paths, channel: &str, mark: &str, stamp: &str, own: Vec<
             )
         })
         .collect();
-    let value = Value::Object(vec![
-        ("format".into(), Value::int(KEEP_FORMAT)),
-        ("kanaele".into(), Value::Object(channels)),
-    ]);
+    let value =
+        Value::Object(vec![("format".into(), Value::int(KEEP_FORMAT)), ("kanaele".into(), Value::Object(channels))]);
     jsonio::save_json(&paths.app_file(KEEP_FILE), &value, 2, false).is_ok()
 }
 
@@ -397,17 +539,71 @@ pub struct Factory<'a> {
     pub mark: &'a dyn Fn(&str) -> String,
 }
 
+/// What a place is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Origin {
+    /// The binding file of another installed channel.
+    #[default]
+    Channel,
+    /// The copy VerseKit kept of the bindings of a channel (before its last patch, or of one that is not installed).
+    Copy,
+    /// The state the player had VerseKit remember, with the date it was kept.
+    Remembered(String),
+}
+
 /// A place the missing bindings can be taken from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Source {
     /// The channel, or the channel whose copy it is.
     pub channel: String,
-    /// Whether it is the copy VerseKit kept and not the file of the channel.
-    pub copy: bool,
+    pub origin: Origin,
+    /// Whether it belongs to the channel of the file that is written (its remembered state, its copy): only these
+    /// count as missing bindings. What another channel holds is a place to choose, never a loss.
+    pub own: bool,
     pub gaps: Vec<Gap>,
+    /// The own bindings the file holds now: what the gaps are measured against and [`resolve`] works on.
+    pub target: std::sync::Arc<[Held]>,
+}
+
+/// Places with the same lost lines are one place: the first of them stays, the places are in order of
+/// [`Source::rank`].
+pub fn arrange(mut sources: Vec<Source>) -> Vec<Source> {
+    sources.sort_by_key(Source::rank);
+    let mut out: Vec<Source> = Vec::new();
+    for source in sources {
+        if source.lost() > 0 && !out.iter().any(|known| known.covers(&source)) {
+            out.push(source);
+        }
+    }
+    out
+}
+
+/// A line of a binding as the list "Belegung je Aktion" says it: `kb1_rctrl+8` is "Strg rechts + 8", `js2_button10`
+/// "Knopf 10 (Stick 2)".
+pub fn readable(line: &str) -> String {
+    let kind = controls::device_kind(line);
+    let input = controls::input_readable(input_of(line), kind);
+    match (kind, device_of(line)) {
+        (Some(joysticks::Kind::Joystick), Some(device)) => {
+            tf("s_bc_stick", &[("0", Arg::from(input.as_str())), ("1", Arg::from(device.trim_start_matches("js")))])
+        }
+        (Some(joysticks::Kind::Gamepad), Some(device)) => {
+            tf("s_bc_pad", &[("0", Arg::from(input.as_str())), ("1", Arg::from(device.trim_start_matches("gp")))])
+        }
+        _ => input,
+    }
 }
 
 impl Source {
+    /// How far to the front the place stands: the remembered state, then the copy of this channel, then the rest.
+    pub fn rank(&self) -> u8 {
+        match (&self.origin, self.own) {
+            (Origin::Remembered(_), _) => 0,
+            (_, true) => 1,
+            _ => 2,
+        }
+    }
+
     /// Whether every lost line `other` would put back is put back by this one too.
     fn covers(&self, other: &Source) -> bool {
         other.gaps.iter().filter(|g| g.lost()).all(|want| {
@@ -474,27 +670,26 @@ pub fn find(paths: &Paths, factory: &Factory<'_>) -> Vec<Source> {
         paths.installed_channels().into_iter().filter(|(_, _, installed)| *installed).map(|(n, f, _)| (n, f)).collect();
     remember_all(paths, &channels, factory);
     let Ok(read) = joysticks_write::open(paths, None, None) else { return Vec::new() };
-    let target = own_of_text(&read.text);
+    let target: std::sync::Arc<[Held]> = own_of_text(&read.text).into();
+    let own_name = crate::joysticks_memory::channel_name(paths);
     let mut out: Vec<Source> = Vec::new();
-    let mut add = |channel: &str, copy: bool, source: &[Held]| {
+    let mut add = |channel: &str, origin: Origin, source: &[Held]| {
+        let own = origin != Origin::Channel && channel == own_name;
         let gaps = diff(source, &target, profile);
-        let found = Source { channel: channel.to_string(), copy, gaps };
-        if found.lost() > 0 && !out.iter().any(|known| known.covers(&found)) {
-            out.push(found);
-        }
+        out.push(Source { channel: channel.to_string(), origin, own, gaps, target: std::sync::Arc::clone(&target) });
     };
     for (name, folder) in channels.iter().filter(|(_, f)| *f != own_folder) {
         if let Some(text) = crate::joysticks::actionmaps_path(paths, Some(folder)).and_then(|file| read_text(&file)) {
-            add(name, false, &own_of_text(&text));
+            add(name, Origin::Channel, &own_of_text(&text));
         }
     }
     for entry in kept(paths) {
-        add(&entry.channel, true, &entry.before);
+        add(&entry.channel, Origin::Copy, &entry.before);
         if !channels.iter().any(|(n, _)| *n == entry.channel) {
-            add(&entry.channel, true, &entry.now);
+            add(&entry.channel, Origin::Copy, &entry.now);
         }
     }
-    out
+    arrange(out)
 }
 
 /// The names of the actions of the gaps, for a list.

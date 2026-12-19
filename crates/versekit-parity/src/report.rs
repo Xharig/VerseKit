@@ -43,7 +43,7 @@ use versekit_core::trail;
 
 /// Which of the recorded facts is which line: (block, text key).
 /// Index 0 is the overview and no line; 3 is joined with the Python version.
-const LINES: [(usize, &str); 28] = [
+const LINES: [(usize, &str); 27] = [
     (0, ""),
     (1, "b_system"),
     (1, "b_verpackung"),
@@ -66,7 +66,6 @@ const LINES: [(usize, &str); 28] = [
     (3, "b_rezepte"),
     (3, "b_bergbaudaten"),
     (3, "b_scanner"),
-    (3, "b_aafk"),
     (4, "b_ordner"),
     (4, "b_einstellungen"),
     (4, "b_dateischutz"),
@@ -157,6 +156,7 @@ fn assembly(case: &Value, sabotage: bool) -> Result<String, String> {
         now,
         reporter: text(case, "reporter")?.to_string(),
         message: text(case, "message")?.to_string(),
+        wish: false,
         blocks: ["bf_h_system", "bf_h_spiel", "bf_h_bestand", "bf_h_ordner"]
             .iter()
             .zip(blocks)
@@ -502,8 +502,15 @@ fn timing(input: &Value) -> Result<Value, String> {
     let paths = paths_in(text(case, "rust_folder")?);
     let env = facts_of::Environment { version: "5.0.0".into(), ..Default::default() };
     let make = || {
-        let request =
-            facts_of::Request { paths: &paths, lang: Lang::De, env: &env, reporter: None, message: "", error_count: 8 };
+        let request = facts_of::Request {
+            paths: &paths,
+            lang: Lang::De,
+            env: &env,
+            reporter: None,
+            message: "",
+            wish: false,
+            error_count: 8,
+        };
         let started = std::time::Instant::now();
         let facts = facts_of::collect(&request);
         let collected = started.elapsed().as_secs_f64() * 1000.0;

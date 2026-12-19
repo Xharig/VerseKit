@@ -23,10 +23,10 @@ use std::collections::BTreeMap;
 
 use egui::{RichText, Ui};
 use versekit_core::basetool::connection::new_idempotency_key;
-use versekit_core::basetool::ship_sync;
 use versekit_core::basetool::error::ApiError;
 use versekit_core::basetool::loaners::{self, Granting, HeldLoaner, LoanerChange, SETTING_LOANERS};
 use versekit_core::basetool::scopes::SETTING_SHIPS;
+use versekit_core::basetool::ship_sync;
 use versekit_core::basetool::sync::Job;
 use versekit_core::jsonio::{Map, Value};
 use versekit_core::language::{Arg, t, tf};
@@ -40,9 +40,9 @@ use crate::widgets::{self, ButtonKind};
 /// Set once the member answered the offer about former loaners; it is not made again.
 pub(crate) const SETTING_OFFERED: &str = "basetool_leih_angebot";
 
-/// Whether the buttons that change a loaner (hide, show, place) are there. Not yet: the Basetool releases the
-/// writes with a later version, the reads (list, `possibleLoaners`, `typeStatus`) are on.
-const WRITES_OFFERED: bool = false;
+/// Whether the buttons that change a loaner (hide, show, place) are there. They are, since the Basetool releases
+/// the writes (v1.30.0); each change goes out on a click of the member only.
+const WRITES_OFFERED: bool = true;
 
 /// The sentence of `key` with the ships `names` filled in: where the hangar knows one of them, each is a link.
 fn named_sentence(ui: &mut Ui, scheme: &Scheme, key: &str, names: &[&str]) {
@@ -226,8 +226,7 @@ impl LoanerPart {
         self.message = None;
         let wanted = sending.clone();
         self.sending = Some(sending);
-        self.job =
-            Some(link.sync.job(move |conn| loaners::change(conn, &wanted.loaner, &wanted.change, &wanted.key)));
+        self.job = Some(link.sync.job(move |conn| loaners::change(conn, &wanted.loaner, &wanted.change, &wanted.key)));
     }
 
     /// Draws the part below the own ships and gives the places of the hangar entries the member asked to remove.
@@ -295,8 +294,7 @@ impl LoanerPart {
         if places.is_empty() {
             return;
         }
-        let names: Vec<&str> =
-            places.iter().map(|&i| versekit_core::hangar::field_text(ships[i], "name")).collect();
+        let names: Vec<&str> = places.iter().map(|&i| versekit_core::hangar::field_text(ships[i], "name")).collect();
         named_sentence(ui, scheme, title, &names);
         let mut keep = Some(keep);
         ui.horizontal_wrapped(|line| {
@@ -339,7 +337,13 @@ impl LoanerPart {
         let busy = self.job.is_some().then(|| t("s_hg_leih_sendet"));
         for loaner in self.held.iter().filter(|l| self.show_hidden || !l.hidden) {
             ui.push_id(&loaner.id, |ui| {
-                crate::links::name_link_text(ui, &[crate::links::Kind::Ship], &loaner.name, RichText::new(&loaner.name).strong(), None);
+                crate::links::name_link_text(
+                    ui,
+                    &[crate::links::Kind::Ship],
+                    &loaner.name,
+                    RichText::new(&loaner.name).strong(),
+                    None,
+                );
                 let mut line = Vec::new();
                 if !loaner.granted_by.is_empty() {
                     line.push(tf("s_hg_leih_fuer", &[("namen", Arg::from(loaner.granted_by.join(", ")))]));
@@ -353,8 +357,7 @@ impl LoanerPart {
                 if !line.is_empty() {
                     ui.label(RichText::new(line.join(" · ")).small().color(color(scheme.sub)));
                 }
-                // Changing a loaner (hide, show, place) is built but not offered: the Basetool releases the writes
-                // later. The loaners are only read and listed.
+                // Changing a loaner (hide, show, place): only by a click of the member, never by a rule.
                 if writes_offered() {
                     ui.horizontal_wrapped(|row| {
                         let button = |row: &mut Ui, key: &str| {

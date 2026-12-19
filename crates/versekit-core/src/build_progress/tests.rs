@@ -210,8 +210,12 @@ fn the_file_of_another_process_is_seen_while_it_is_kept_up() {
 
     jsonio::write_text_atomic(&file, "{\"pid\": ", jsonio::Newline::Keep).unwrap();
     assert_eq!(snapshot_of_file(&file, 2005), None, "a broken file is none");
-    jsonio::write_text_atomic(&file, &text(other, 2000).replace("\"schritt\": 4", "\"schritt\": 40"), jsonio::Newline::Keep)
-        .unwrap();
+    jsonio::write_text_atomic(
+        &file,
+        &text(other, 2000).replace("\"schritt\": 4", "\"schritt\": 40"),
+        jsonio::Newline::Keep,
+    )
+    .unwrap();
     assert_eq!(snapshot_of_file(&file, 2005), None, "a step that does not exist is none");
     assert_eq!(snapshot_of_file("/no/such/dir/katalogbau.json", 2005), None);
 }

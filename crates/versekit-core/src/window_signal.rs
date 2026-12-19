@@ -152,10 +152,6 @@ pub enum Signal {
     OpenTranslation = 5,
     /// Show the page "Update & Über".
     OpenAbout = 6,
-    /// Switch anti-AFK on (to the overlay: it presses the keys; the main window only asks).
-    AntiAfkOn = 7,
-    /// Switch anti-AFK off.
-    AntiAfkOff = 8,
     /// Show the page "Mining" (the signature scanner and the teaching of its digits).
     OpenMining = 9,
     /// Show the area the signature scanner reads over the game for a few seconds (to the overlay).
@@ -183,8 +179,6 @@ impl Signal {
             4 => Some(Signal::OpenGeneral),
             5 => Some(Signal::OpenTranslation),
             6 => Some(Signal::OpenAbout),
-            7 => Some(Signal::AntiAfkOn),
-            8 => Some(Signal::AntiAfkOff),
             9 => Some(Signal::OpenMining),
             10 => Some(Signal::ShowFrame),
             11 => Some(Signal::OpenStockScan),
@@ -207,6 +201,9 @@ pub enum DataKind {
     /// The key of a page of the menu (`hf_bergbau`), from the overlay to the main window: a key of the Stream Deck
     /// asked for it. Only keys of [`crate::streamdeck::PAGES`] are opened.
     Page = 3,
+    /// What the Basetool waits for the member to do over there (`basetool::waiting::handover`), from the main window
+    /// to the overlay.
+    Notice = 4,
 }
 
 impl DataKind {
@@ -215,6 +212,7 @@ impl DataKind {
             1 => Some(DataKind::Demand),
             2 => Some(DataKind::Bank),
             3 => Some(DataKind::Page),
+            4 => Some(DataKind::Notice),
             _ => None,
         }
     }
@@ -444,7 +442,8 @@ mod imp {
 
     /// The first window marked with `role` in any run but `key`.
     pub fn find_other(role: Role, key: &str) -> Option<isize> {
-        let mut search = Search { mark: mark_value(role, key), first: true, found: Vec::new(), other: Some((role, key)) };
+        let mut search =
+            Search { mark: mark_value(role, key), first: true, found: Vec::new(), other: Some((role, key)) };
         // SAFETY: the callback only touches `search`, which outlives the call.
         unsafe { EnumWindows(Some(each), &mut search as *mut Search as LPARAM) };
         search.found.into_iter().next()
@@ -847,8 +846,6 @@ mod tests {
             Signal::OpenGeneral,
             Signal::OpenTranslation,
             Signal::OpenAbout,
-            Signal::AntiAfkOn,
-            Signal::AntiAfkOff,
             Signal::OpenMining,
             Signal::ShowFrame,
             Signal::OpenStockScan,
@@ -1029,8 +1026,6 @@ mod tests {
             Signal::OpenGeneral,
             Signal::OpenTranslation,
             Signal::OpenAbout,
-            Signal::AntiAfkOn,
-            Signal::AntiAfkOff,
             Signal::OpenMining,
             Signal::ShowFrame,
             Signal::OpenStockScan,

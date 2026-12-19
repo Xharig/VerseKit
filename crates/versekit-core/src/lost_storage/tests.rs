@@ -43,7 +43,12 @@ fn machine_on(root: &str, change: impl FnOnce(Host) -> Host) -> Paths {
     let config = f.join(root, "appdata");
     fs::create_dir_all(f.join(&home, "Dokumente")).unwrap();
     fs::create_dir_all(&config).unwrap();
-    let vars = [("USERPROFILE", home.as_str()), ("HOME", home.as_str()), ("APPDATA", config.as_str()), ("XDG_CONFIG_HOME", config.as_str())];
+    let vars = [
+        ("USERPROFILE", home.as_str()),
+        ("HOME", home.as_str()),
+        ("APPDATA", config.as_str()),
+        ("XDG_CONFIG_HOME", config.as_str()),
+    ];
     Paths::new(change(Host::new(f, &vars, root)))
 }
 
@@ -231,7 +236,14 @@ fn a_drive_that_is_not_ready_is_never_traded_for_another_data_folder() {
     let en = p.lost_message_in(language::Lang::En).unwrap();
     assert!(de.contains(&weg) && en.contains(&weg) && de.contains(&drive), "{de} / {en}");
     assert_ne!(de, en);
-    assert_eq!(de, language::tf_in(language::Lang::De, "ablage_laufwerk_fehlt", &[("0", Arg::from(weg.as_str())), ("1", Arg::from(drive.as_str()))]));
+    assert_eq!(
+        de,
+        language::tf_in(
+            language::Lang::De,
+            "ablage_laufwerk_fehlt",
+            &[("0", Arg::from(weg.as_str())), ("1", Arg::from(drive.as_str()))]
+        )
+    );
 
     // A start after it, the drive still not ready: the same.
     let next = machine_on(&root, |host| host.with_unready_roots(usize::MAX));

@@ -78,7 +78,16 @@ pub fn book(now: i64) -> Book {
                 checked: true,
                 session: second,
             },
-            Death { at: now - 86_400, ship: None, health: None, shields: None, cause: None, killer: None, checked: true, session: first },
+            Death {
+                at: now - 86_400,
+                ship: None,
+                health: None,
+                shields: None,
+                cause: None,
+                killer: None,
+                checked: true,
+                session: first,
+            },
         ],
         current: None,
     }

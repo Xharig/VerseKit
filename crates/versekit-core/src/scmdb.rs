@@ -99,11 +99,7 @@ pub(crate) fn fetch_from(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, Fetc
 
 /// [`fetch_from`] with `Authorization: Bearer <bearer>` when `bearer` is given; a failure carries the HTTP status
 /// (0 where no answer came). The bearer never goes into an error text.
-pub(crate) fn fetch_answer(
-    agent: &ureq::Agent,
-    url: &str,
-    bearer: Option<&str>,
-) -> Result<Vec<u8>, (u16, FetchError)> {
+pub(crate) fn fetch_answer(agent: &ureq::Agent, url: &str, bearer: Option<&str>) -> Result<Vec<u8>, (u16, FetchError)> {
     let mut request = agent.get(url);
     if let Some(bearer) = bearer {
         request = request.header("Authorization", format!("Bearer {bearer}"));

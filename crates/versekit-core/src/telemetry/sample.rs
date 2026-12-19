@@ -55,10 +55,7 @@ fn actor_with(locomotion: i64, seat: &str, vitals: Writer) -> Writer {
         state = state.text(3, seat);
     }
     state = state.int(4, BALANCE);
-    Writer::new()
-        .message(1, vitals)
-        .message(2, state)
-        .message(3, Writer::new().float(1, 21.0).flag(3, true))
+    Writer::new().message(1, vitals).message(2, state).message(3, Writer::new().float(1, 21.0).flag(3, true))
 }
 
 /// On foot in a station.
@@ -191,7 +188,13 @@ fn quantum_travel() -> Writer {
     let mut distance = Vec::new();
     distance.push((6u8 << 3) | 1);
     distance.extend_from_slice(&12_500_000.0_f64.to_bits().to_le_bytes());
-    Writer::new().int(1, 4).float(2, 1.0).float(3, 0.5).message(4, place("crusader", "Crusader")).float(5, 95.0).raw(&distance)
+    Writer::new()
+        .int(1, 4)
+        .float(2, 1.0)
+        .float(3, 0.5)
+        .message(4, place("crusader", "Crusader"))
+        .float(5, 95.0)
+        .raw(&distance)
 }
 
 /// The game group of 5.0 with its numbers of performance and network.
@@ -208,8 +211,7 @@ fn game_frame() -> Writer {
         .message(6, vram)
         .message(7, network)
         .message(8, server)
-        .text(10, "shard-0001")
-        .text(11, "eu_sample_1");
+        .text(10, "ptu_use1b_13459838_010");
     Writer::new().int(1, 3).flag(2, false).text(3, "SC_Default").message(5, debug)
 }
 

@@ -77,13 +77,13 @@ pub use fill::Fill;
 pub use transfers::Transfer;
 
 use crate::bounty::{self, Award, Words};
-use crate::mission_log::ini_files;
 use crate::jsonio::{self, Map, Value, map_set};
 use crate::location;
 use crate::logread;
 use crate::logsource::{LogSource, counts_own};
 use crate::logtime::{Facts, candidate_lines, first_stamp, last_stamp, seconds, time_of};
 use crate::mission_log::get;
+use crate::mission_log::ini_files;
 use crate::ordered::parallel_map;
 use crate::paths::Paths;
 use crate::playtime::{number, write_beside};
@@ -647,7 +647,8 @@ impl Reading {
         let price = price_total.to_bits();
         // The window counts from the first request; a request without boxes is the same only in the same second.
         let repeated = self.asked.iter().find(|a| {
-            (&a.player, &a.shop, &a.guid, a.quantity, a.price, &a.boxed) == (&player, &shop, &guid, quantity, price, &boxed)
+            (&a.player, &a.shop, &a.guid, a.quantity, a.price, &a.boxed)
+                == (&player, &shop, &guid, quantity, price, &boxed)
                 && (!boxed.is_empty() || a.time == time)
                 && matches!(&self.events[a.index].0, Event::Sale(deal) if deal.proof == Proof::Requested)
         });
@@ -1480,7 +1481,15 @@ mod tests {
     }
 
     /// A sell request at a commodity terminal in the form of the game.
-    fn terminal_sell(player: &str, amount: &str, guid: &str, quantity: &str, mode: &str, size: &str, count: u32) -> String {
+    fn terminal_sell(
+        player: &str,
+        amount: &str,
+        guid: &str,
+        quantity: &str,
+        mode: &str,
+        size: &str,
+        count: u32,
+    ) -> String {
         format!(
             "[Notice] <CEntityComponentCommodityUIProvider::SendCommoditySellRequest> Sending SShopCommoditySellRequest - \
              playerId[{player}] shopId[99] shopName[SCShop_AdminOffice_GrimHex] kioskId[77] amount[{amount}] \
@@ -1615,10 +1624,7 @@ mod tests {
             at(59, &stims_sold()),
         ]
         .concat();
-        assert_eq!(
-            proofs(&parse_text(&real, Some(WHO))),
-            [(GOLD, 68, Proof::BoxGone), (STIMS, 154, Proof::Requested)]
-        );
+        assert_eq!(proofs(&parse_text(&real, Some(WHO))), [(GOLD, 68, Proof::BoxGone), (STIMS, 154, Proof::Requested)]);
         // The box still in the list: only requested.
         let kept = [at(1, &player_box("2", 34)), at(40, &gold_sold()), at(44, &player_box("2", 34))].concat();
         assert_eq!(proofs(&parse_text(&kept, Some(WHO))), [(GOLD, 68, Proof::Requested)]);
@@ -1683,7 +1689,8 @@ mod tests {
     #[test]
     fn several_sales_of_one_size_are_proven_only_as_far_as_the_boxes_gone_reach() {
         let other_gold = terminal_sell("4711", "1810000.000000", GOLD, "68", "ResourceContainer", "2", 34);
-        let before = [at(1, &player_box("2", 34)), at(1, &player_box("2", 34)), at(10, &gold_sold()), at(12, &other_gold)];
+        let before =
+            [at(1, &player_box("2", 34)), at(1, &player_box("2", 34)), at(10, &gold_sold()), at(12, &other_gold)];
         // One of the two kinds of 34 boxes gone: the older sale is proven, the younger only requested.
         let one_gone = [before.concat(), at(16, &player_box("2", 34))].concat();
         assert_eq!(

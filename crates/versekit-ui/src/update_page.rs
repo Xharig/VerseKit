@@ -23,8 +23,8 @@
 //! minute; GitHub is asked for by this window itself only while the page is open, at most every five minutes.
 //! The fetching is [`update_flow::Runner`]: a thread of its own, its state read here every frame.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::{Arc, Mutex, PoisonError};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{Frame, Margin, RichText, Sense, Stroke, Ui, UiBuilder};
 use versekit_core::auto_update;
@@ -1057,7 +1057,8 @@ mod tests {
         let _language = crate::language_lock();
         for choice in [Choice::De, Choice::En] {
             set_thread_language(choice);
-            let files = |done: usize, total: usize| tf("up_sichert", &[("0", Arg::from(done)), ("1", Arg::from(total))]);
+            let files =
+                |done: usize, total: usize| tf("up_sichert", &[("0", Arg::from(done)), ("1", Arg::from(total))]);
             assert_eq!(after_download(0, 0, false), (t("up_sichert_beginnt"), None), "at the start");
             assert_eq!(after_download(3, 8, false), (files(3, 8), Some(0.375)), "in the middle");
             assert_eq!(after_download(8, 8, false), (files(8, 8), Some(1.0)), "at the last file");

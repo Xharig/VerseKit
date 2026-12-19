@@ -220,9 +220,9 @@ impl ErkulParts {
     pub fn load(path: &str) -> ErkulParts {
         let root = match crate::jsonio::read_json(path) {
             Ok(Value::Object(root))
-                if [PARTS_FORMAT, GAME_PARTS_FORMAT].iter().any(|format| {
-                    crate::jsonio::py_eq(get(&root, "format"), Some(&Value::int(*format)))
-                }) =>
+                if [PARTS_FORMAT, GAME_PARTS_FORMAT]
+                    .iter()
+                    .any(|format| crate::jsonio::py_eq(get(&root, "format"), Some(&Value::int(*format)))) =>
             {
                 root
             }
@@ -485,7 +485,14 @@ fn fill<'p>(
 /// The slots `part` brings below `path`, each with what sits in it at the factory (or by the plan), and below
 /// those the slots their parts bring: a ball turret chosen brings its gimbal mounts, and each mount its gun. A part
 /// already in `trail` (one that holds itself) brings nothing more, nor does one deeper than [`MAX_DEPTH`].
-fn add_ports(part: &Part, path: &str, chosen: &Map, parts: &ErkulParts, out: &mut Vec<SlotInfo>, trail: &mut Vec<String>) {
+fn add_ports(
+    part: &Part,
+    path: &str,
+    chosen: &Map,
+    parts: &ErkulParts,
+    out: &mut Vec<SlotInfo>,
+    trail: &mut Vec<String>,
+) {
     if trail.len() >= MAX_DEPTH || trail.contains(&part.reference) {
         return;
     }
@@ -556,7 +563,12 @@ pub fn is_gimbal(part: &Part) -> bool {
 /// a gun right away.
 pub fn other_kinds(slot: &SlotInfo, parts: &ErkulParts) -> Vec<(String, Vec<String>)> {
     if let Some(fit) = &slot.fit {
-        return fit.types.iter().filter(|(kind, _)| *kind != slot.kind && SWAPPABLE.contains(&kind.as_str())).cloned().collect();
+        return fit
+            .types
+            .iter()
+            .filter(|(kind, _)| *kind != slot.kind && SWAPPABLE.contains(&kind.as_str()))
+            .cloned()
+            .collect();
     }
     let gimbal = slot.factory.as_ref().and_then(|(reference, _)| parts.get(reference)).is_some_and(is_gimbal);
     if gimbal && slot.kind == "Turret" { vec![("WeaponGun".to_string(), vec!["Gun".to_string()])] } else { Vec::new() }
@@ -619,7 +631,11 @@ impl ErkulData {
 
     /// The paths of all slots of a ship that take a part of the player, as erkul spells them.
     pub fn slot_paths(&self, ship: &Map) -> Vec<String> {
-        hardpoints(&self.ships, &self.parts, ship_id(ship), &Map::new()).into_iter().filter(|s| !s.fixed).map(|s| s.path).collect()
+        hardpoints(&self.ships, &self.parts, ship_id(ship), &Map::new())
+            .into_iter()
+            .filter(|s| !s.fixed)
+            .map(|s| s.path)
+            .collect()
     }
 
     /// What is fitted at the factory, port by port: `(path, identifier of the part)`, for the stored equipment
@@ -653,9 +669,12 @@ impl ErkulData {
             .map(|(path, _)| path.clone())
             .filter(|path| {
                 let reference = reference_at(&plan, path);
-                let gimbal = stock.iter().find(|slot| slot.path == *path).and_then(|slot| slot.factory.as_ref()).is_some_and(
-                    |(stock_ref, name)| self.parts.get(stock_ref).is_some_and(is_gimbal) || name.to_lowercase().contains("gimbal"),
-                );
+                let gimbal =
+                    stock.iter().find(|slot| slot.path == *path).and_then(|slot| slot.factory.as_ref()).is_some_and(
+                        |(stock_ref, name)| {
+                            self.parts.get(stock_ref).is_some_and(is_gimbal) || name.to_lowercase().contains("gimbal")
+                        },
+                    );
                 let below = plan.iter().any(|(other, _)| {
                     other.strip_prefix(path.as_str()).is_some_and(|rest| rest.starts_with('/'))
                         && listed(other)
@@ -955,7 +974,9 @@ mod tests {
     fn a_class_name_is_shown_as_words_and_a_name_of_the_game_as_it_stands() {
         assert_eq!(readable_part_name("cargo_shipmining_pod_hyun"), "Cargo Shipmining Pod Hyun");
         assert_eq!(readable_part_name("  MRCK_S03_Foo_bar "), "MRCK S03 Foo Bar");
-        for named in ["Rieger-C3", "Helix I Mining Laser", "M5A Cannon", "Pod", "", "TMSB-5 (game)", "my_part with blank"] {
+        for named in
+            ["Rieger-C3", "Helix I Mining Laser", "M5A Cannon", "Pod", "", "TMSB-5 (game)", "my_part with blank"]
+        {
             assert_eq!(readable_part_name(named), named, "{named:?}");
         }
         assert_eq!(readable_part_name("__"), "__", "nothing to make words of");
@@ -966,14 +987,22 @@ mod tests {
 
     #[test]
     fn the_parts_of_the_game_data_come_first_and_erkul_adds_the_ones_they_lack() {
-        let part = |reference: &str, name: &str| Part { reference: reference.into(), name: name.into(), ..Part::default() };
+        let part =
+            |reference: &str, name: &str| Part { reference: reference.into(), name: name.into(), ..Part::default() };
         let game = ErkulParts::from_parts(vec![part("tmsb", "TMSB-5 (game)")]);
         let erkul = ErkulParts::from_parts(vec![part("tmsb", "TMSB-5 (erkul)"), part("rack", "Rack")]);
         let merged = ErkulParts::merged(game, erkul);
         assert_eq!(merged.get("tmsb").map(|p| p.name.as_str()), Some("TMSB-5 (game)"));
-        assert_eq!(merged.get("rack").map(|p| p.name.as_str()), Some("Rack"), "what the game data lack comes from erkul");
+        assert_eq!(
+            merged.get("rack").map(|p| p.name.as_str()),
+            Some("Rack"),
+            "what the game data lack comes from erkul"
+        );
         assert_eq!(merged.all().len(), 2);
-        assert_eq!(ErkulParts::merged(ErkulParts::default(), ErkulParts::from_parts(vec![part("a", "A")])).all().len(), 1);
+        assert_eq!(
+            ErkulParts::merged(ErkulParts::default(), ErkulParts::from_parts(vec![part("a", "A")])).all().len(),
+            1
+        );
     }
 
     fn fit(kind: &str, low: i64, high: i64, offers: &[&str], needs: &[&str]) -> Fit {
@@ -1039,7 +1068,8 @@ mod tests {
             port_tags: vec!["miningMount".into(), "DRAK_Golem".into()],
             required: vec!["$miningMount".into(), "DRAK_Golem".into()],
         };
-        let laser = |name: &str, tags: &[&str]| Part { subkind: "Gun".into(), ..part(name, "WeaponMining", 1, tags, &[]) };
+        let laser =
+            |name: &str, tags: &[&str]| Part { subkind: "Gun".into(), ..part(name, "WeaponMining", 1, tags, &[]) };
         let pitman = laser("pitman", &["flightReady", "weaponMountUsable", "miningMount", "DRAK_Golem"]);
         let other = laser("other", &["flightReady", "weaponMountUsable", "miningMount"]);
         let marked = laser("marked", &["$miningMount", "DRAK_Golem"]);
@@ -1071,20 +1101,43 @@ mod tests {
             blade("f8c", "Flight Blade", "Controller_Flight_ANVL_Lightning_F8C", &["ANVL_Lighting_Blade"]),
             blade("f8", "Flight Blade", "Controller_Flight_ANVL_Lightning_F8", &["ANVL_Lighting_Blade"]),
             blade("glad", "Gladius Standard Flight Blade", "Controller_Flight_AEGS_Gladius", &["AEGS_Gladius_Blade"]),
-            blade("glad-hnd", "Gladius PHB Flight Blade", "Controller_Flight_AEGS_Gladius_Blade_HND", &["AEGS_Gladius_Blade"]),
-            blade("glad-spd", "Gladius TSB Flight Blade", "Controller_Flight_AEGS_Gladius_Blade_SPD", &["aegs_gladius_blade"]),
+            blade(
+                "glad-hnd",
+                "Gladius PHB Flight Blade",
+                "Controller_Flight_AEGS_Gladius_Blade_HND",
+                &["AEGS_Gladius_Blade"],
+            ),
+            blade(
+                "glad-spd",
+                "Gladius TSB Flight Blade",
+                "Controller_Flight_AEGS_Gladius_Blade_SPD",
+                &["aegs_gladius_blade"],
+            ),
             blade("arrow", "Arrow Standard Flight Blade", "Controller_Flight_ANVL_Arrow", &["ANVL_Arrow_Blade"]),
-            blade("asgard", "Anvil Asgard Standard Flight Blade", "Controller_Flight_ANVL_Asgard", &["ANVL_Asgard_Blade"]),
+            blade(
+                "asgard",
+                "Anvil Asgard Standard Flight Blade",
+                "Controller_Flight_ANVL_Asgard",
+                &["ANVL_Asgard_Blade"],
+            ),
             blade("andro", "Andromeda Standard", "Controller_Flight_RSI_Constellation_Andromeda", &[]),
             blade("andro-hnd", "Andromeda PHB", "Controller_Flight_RSI_Constellation_Andromeda_Blade_HND", &[]),
             blade("andro-mm", "Andromeda Standard", "Controller_Flight_RSI_Constellation_Andromeda_MM_322", &[]),
-            blade("andro-gs-hnd", "Andromeda GS PHB", "Controller_Flight_RSI_Constellation_Andromeda_GS_Blade_HND", &["$RSI_Constellation_Andromeda_Blade"]),
+            blade(
+                "andro-gs-hnd",
+                "Andromeda GS PHB",
+                "Controller_Flight_RSI_Constellation_Andromeda_GS_Blade_HND",
+                &["$RSI_Constellation_Andromeda_Blade"],
+            ),
             blade("fury", "Flight Blade", "Controller_Flight_MISC_Fury", &[]),
             blade("fury-lx", "Flight Blade", "Controller_Flight_MISC_Fury_LX", &[]),
             blade("fury-lx-hnd", "Fury LX PHB", "Controller_Flight_MISC_Fury_LX_Blade_HND", &[]),
             blade("fury-spd", "Fury TSB", "Controller_Flight_MISC_Fury_Flight_Blade_SPD", &[]),
             // A blade of the size of another family and a part of another kind with the same tag.
-            Part { size: Some(2), ..blade("big", "Big Blade", "Controller_Flight_AEGS_Gladius_Blade_XL", &["AEGS_Gladius_Blade"]) },
+            Part {
+                size: Some(2),
+                ..blade("big", "Big Blade", "Controller_Flight_AEGS_Gladius_Blade_XL", &["AEGS_Gladius_Blade"])
+            },
             Part { kind: "Cooler".into(), ..blade("cool", "Cooler", "COOL_Gladius", &["AEGS_Gladius_Blade"]) },
         ])
     }
@@ -1114,12 +1167,16 @@ mod tests {
         assert_eq!(refs(&parts, &blade_slot(Some("fury"))), ["fury", "fury-spd"]);
         assert_eq!(refs(&parts, &blade_slot(Some("fury-lx"))), ["fury-lx", "fury-lx-hnd"]);
         // Without class names (a file written before 5.2.1) an untagged factory blade keeps to itself.
-        let no_class = ErkulParts::from_parts(blades().parts.into_iter().map(|p| Part { class: String::new(), ..p }).collect());
+        let no_class =
+            ErkulParts::from_parts(blades().parts.into_iter().map(|p| Part { class: String::new(), ..p }).collect());
         assert_eq!(refs(&no_class, &blade_slot(Some("andro"))), ["andro"]);
         // The factory part is always among them, even one the rule would not take.
         assert!(fits_like_stock(parts.get("fury").unwrap(), parts.get("fury").unwrap()));
         // A slot of its own rule (erkul's file with its tags) goes by that rule, not by the factory part.
-        let own = SlotInfo { fit: Some(fit("FlightController", 1, 1, &[], &["ANVL_Arrow_Blade"])), ..blade_slot(Some("f8c")) };
+        let own = SlotInfo {
+            fit: Some(fit("FlightController", 1, 1, &[], &["ANVL_Arrow_Blade"])),
+            ..blade_slot(Some("f8c"))
+        };
         assert_eq!(refs(&parts, &own), ["arrow"]);
         // Without a known factory part there is no rule and no list; other kinds keep theirs.
         assert!(refs(&parts, &blade_slot(None)).is_empty());
@@ -1232,8 +1289,10 @@ mod tests {
 
     #[test]
     fn a_gun_chosen_in_place_of_a_gimbal_mount_has_no_slot_below_it_and_another_mount_brings_its_own() {
-        let mut parts =
-            ErkulParts::from_parts(vec![gimbal("varipuck3", "VariPuck S3 Gimbal Mount", 3), gimbal("other3", "Other S3 Gimbal", 3)]);
+        let mut parts = ErkulParts::from_parts(vec![
+            gimbal("varipuck3", "VariPuck S3 Gimbal Mount", 3),
+            gimbal("other3", "Other S3 Gimbal", 3),
+        ]);
         // The shops list the M5A as a gun; the game data do not keep it among the parts.
         parts.add_kinds([("m5a".to_string(), "WeaponGun".to_string()), ("odd".to_string(), "Turret".to_string())]);
         let paths = |slots: &[SlotInfo]| slots.iter().map(|s| s.path.clone()).collect::<Vec<_>>();
@@ -1247,7 +1306,9 @@ mod tests {
         assert!(after.contains(&"hardpoint_turret/hardpoint_weapon_right/hardpoint_class_2".to_string()), "{after:?}");
         assert_eq!(after.len(), 8);
         // A part the parts know without slots of its own (a gun of erkul's list) takes the gun slot away too.
-        let known = ErkulParts::from_parts(parts.all().iter().cloned().chain([part("cf337", "WeaponGun", 3, &[], &[])]).collect());
+        let known = ErkulParts::from_parts(
+            parts.all().iter().cloned().chain([part("cf337", "WeaponGun", 3, &[], &[])]).collect(),
+        );
         let cf = plan(r#"{"hardpoint_turret/hardpoint_weapon_left": {"ref": "cf337", "name": "CF-337"}}"#);
         assert_eq!(with_choices(shiv_turret(), &cf, &known).len(), 8);
         // Nothing says what an unknown part is, or it is no gun: the slots below stay.
@@ -1258,13 +1319,17 @@ mod tests {
         // A gimbal mount the parts know without its gun port (erkul's list): the gun slot stays.
         let bare = Part { ports: Vec::new(), ..gimbal("bare3", "Bare S3 Gimbal", 3) };
         let with_bare = ErkulParts::from_parts(parts.all().iter().cloned().chain([bare]).collect());
-        let other_gimbal = plan(r#"{"hardpoint_turret/hardpoint_weapon_left": {"ref": "bare3", "name": "Bare S3 Gimbal"}}"#);
+        let other_gimbal =
+            plan(r#"{"hardpoint_turret/hardpoint_weapon_left": {"ref": "bare3", "name": "Bare S3 Gimbal"}}"#);
         let kept = paths(&with_choices(shiv_turret(), &other_gimbal, &with_bare));
         assert!(kept.contains(&"hardpoint_turret/hardpoint_weapon_left/hardpoint_class_2".to_string()), "{kept:?}");
         // Another gimbal mount brings its own gun slot, empty at the factory.
         let other = plan(r#"{"hardpoint_turret/hardpoint_weapon_left": {"ref": "other3", "name": "Other S3 Gimbal"}}"#);
         let slots = with_choices(shiv_turret(), &other, &parts);
-        let inner = slots.iter().find(|s| s.path == "hardpoint_turret/hardpoint_weapon_left/hardpoint_class_2").expect("its gun slot");
+        let inner = slots
+            .iter()
+            .find(|s| s.path == "hardpoint_turret/hardpoint_weapon_left/hardpoint_class_2")
+            .expect("its gun slot");
         assert_eq!((inner.kind.as_str(), inner.size, inner.factory.clone()), ("WeaponGun", Some(3), None));
         // Neither part known (no game data): the slots below stay as listed.
         let unknown = ErkulParts::from_parts(vec![part("cooler", "Cooler", 1, &[], &[])]);
@@ -1352,7 +1417,10 @@ mod tests {
         let mut planned = Vec::new();
         let mut slots = Vec::new();
         for side in ["right", "left", "top_right", "top_left"] {
-            for path in [format!("hardpoint_turret/hardpoint_weapon_{side}"), format!("hardpoint_turret/hardpoint_weapon_{side}/hardpoint_class_2")] {
+            for path in [
+                format!("hardpoint_turret/hardpoint_weapon_{side}"),
+                format!("hardpoint_turret/hardpoint_weapon_{side}/hardpoint_class_2"),
+            ] {
                 planned.push(format!(r#""{path}": {{"ref": "m5a", "name": "M5A Cannon", "weg": "kaufen"}}"#));
                 slots.push(format!(r#"{{"portPath": "{path}", "itemGuid": "m5a", "acquisition": "purchased"}}"#));
             }
@@ -1372,7 +1440,11 @@ mod tests {
         let paths = plan_paths(&entry);
         assert_eq!(paths.len(), 4);
         assert!(paths.iter().all(|p| p.ends_with("/hardpoint_class_2")), "{paths:?}");
-        assert_eq!(crate::equipment::read_all(&entry, &[]).active().map(|e| e.slots.len()), Some(4), "the equipment follows");
+        assert_eq!(
+            crate::equipment::read_all(&entry, &[]).active().map(|e| e.slots.len()),
+            Some(4),
+            "the equipment follows"
+        );
         // Shown: each gimbal mount with its factory part, the gun below it.
         let chosen = match get(&entry, "belegung") {
             Some(Value::Object(plan)) => plan.clone(),
@@ -1383,7 +1455,10 @@ mod tests {
         let mount = shown.iter().find(|s| s.path == "hardpoint_turret/hardpoint_weapon_left").expect("the mount");
         assert_eq!(mount.factory.as_ref().map(|(_, n)| n.as_str()), Some("VariPuck S3 Gimbal Mount"));
         assert!(pick_of(&chosen, &mount.path).is_none(), "the mount keeps its factory part");
-        assert_eq!(pick_of(&chosen, "hardpoint_turret/hardpoint_weapon_left/hardpoint_class_2").as_deref(), Some("m5a"));
+        assert_eq!(
+            pick_of(&chosen, "hardpoint_turret/hardpoint_weapon_left/hardpoint_class_2").as_deref(),
+            Some("m5a")
+        );
         // Counted: four to get, four on the bill; all ticked, the ship is fitted.
         assert_eq!(crate::hangar::open_count(&entry), 4);
         assert!(!crate::hangar::fully_fitted(&entry));
@@ -1428,7 +1503,8 @@ mod tests {
             PartPort { name: "a".into(), fit: fit("Turret", 3, 3, &[], &[]) },
             PartPort { name: "b".into(), fit: fit("Turret", 3, 3, &[], &[]) },
         ];
-        looped.factory = vec![("a".into(), ("loop".into(), "Loop".into())), ("b".into(), ("loop".into(), "Loop".into()))];
+        looped.factory =
+            vec![("a".into(), ("loop".into(), "Loop".into())), ("b".into(), ("loop".into(), "Loop".into()))];
         let parts = ErkulParts::from_parts(vec![looped]);
         let chosen = plan(r#"{"top": {"ref": "loop", "name": "Loop"}}"#);
         let found = with_choices(vec![slot("top", "Turret", None, Some("stock"))], &chosen, &parts);
@@ -1453,7 +1529,10 @@ mod tests {
         parts.add_kinds([("gun4".to_string(), "WeaponGun".to_string())]);
         let ball = vec![
             SlotInfo { size: Some(5), ..slot("hardpoint_weapon_center", "Turret", None, Some("ball")) },
-            SlotInfo { fit: Some(gimbal_port(3)), ..slot("hardpoint_weapon_center/hardpoint_weapon_left", "WeaponGun", None, Some("varipuck3")) },
+            SlotInfo {
+                fit: Some(gimbal_port(3)),
+                ..slot("hardpoint_weapon_center/hardpoint_weapon_left", "WeaponGun", None, Some("varipuck3"))
+            },
             slot("hardpoint_weapon_center/hardpoint_weapon_left/hardpoint_class_2", "WeaponGun", None, Some("cf337")),
         ];
         let chosen = plan(r#"{"hardpoint_weapon_center": {"ref": "tmsb", "name": "TMSB-5 Ball Turret"}}"#);
@@ -1479,8 +1558,14 @@ mod tests {
                 "hardpoint_weapon_center/hardpoint_weapon_left": {"ref": "gun4", "name": "Gun S4"}}"#,
         );
         let paths: Vec<String> = with_choices(ball, &deeper, &parts).into_iter().map(|s| s.path).collect();
-        assert!(!paths.contains(&"hardpoint_weapon_center/hardpoint_weapon_left/hardpoint_class_2".to_string()), "{paths:?}");
-        assert!(paths.contains(&"hardpoint_weapon_center/hardpoint_weapon_right/hardpoint_class_2".to_string()), "{paths:?}");
+        assert!(
+            !paths.contains(&"hardpoint_weapon_center/hardpoint_weapon_left/hardpoint_class_2".to_string()),
+            "{paths:?}"
+        );
+        assert!(
+            paths.contains(&"hardpoint_weapon_center/hardpoint_weapon_right/hardpoint_class_2".to_string()),
+            "{paths:?}"
+        );
     }
 
     /// [`fit_answer`] for a part without a maker.
@@ -1652,7 +1737,13 @@ mod tests {
             counted
         };
         let merged = ErkulShips::merged(load(GAME_SHIPS_FILE), load(crate::ships::ERKUL_FILE));
-        println!("game data {} ships ({}), erkul {} ships ({})", game_keys.len(), game.game_version(), erkul_keys.len(), erkul.game_version());
+        println!(
+            "game data {} ships ({}), erkul {} ships ({})",
+            game_keys.len(),
+            game.game_version(),
+            erkul_keys.len(),
+            erkul.game_version()
+        );
         let (mut same, mut differ) = (0, 0);
         for key in &erkul_keys {
             let key: &'static str = key.clone().leak();

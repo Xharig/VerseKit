@@ -39,7 +39,11 @@ fn main() {
 
     let started = std::time::Instant::now();
     let cooldowns = Cooldowns::of(&table, &inis);
-    println!("built in {:.1} s, longest wait {} min", started.elapsed().as_secs_f64(), cooldowns.longest_seconds() / 60);
+    println!(
+        "built in {:.1} s, longest wait {} min",
+        started.elapsed().as_secs_f64(),
+        cooldowns.longest_seconds() / 60
+    );
 
     let mut by_state: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     let mut titles: BTreeMap<String, (String, i64, i64, bool)> = BTreeMap::new();

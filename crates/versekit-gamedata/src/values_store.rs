@@ -29,13 +29,13 @@
 //! first, scmdb as fallback, cross-check and filler of what the own
 //! reading does not read; the corrections apply to whichever source was used.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use versekit_core::jsonio::{self, Newline};
 use versekit_core::writeguard;
@@ -247,7 +247,10 @@ pub fn kept_for_archive(channel_folder: &Path, cache_file: &str) -> Option<GameV
     let stored = read_cache(cache_file)?;
     let (archive, size, modified) = archive_stamp(Some(channel_folder));
     let stamp = &stored.stamp;
-    (stamp.source == "archive" && !archive.is_empty() && stamp.archive == archive && stamp.size == size
+    (stamp.source == "archive"
+        && !archive.is_empty()
+        && stamp.archive == archive
+        && stamp.size == size
         && stamp.modified == modified)
         .then_some(stored.values)
 }
@@ -291,7 +294,10 @@ pub fn recipe_file(values: &GameValues) -> versekit_core::jsonio::Value {
                                     Value::Object(fields)
                                 })
                                 .collect();
-                            Value::Object(vec![("name".into(), text(&slot.name)), ("options".into(), Value::Array(options))])
+                            Value::Object(vec![
+                                ("name".into(), text(&slot.name)),
+                                ("options".into(), Value::Array(options)),
+                            ])
                         })
                         .collect();
                     let time = tier.craft_time_seconds.map_or(Value::Null, Value::int);
@@ -486,7 +492,8 @@ fn format_of(file: &Path) -> Option<i64> {
     let mut head = [0u8; 64];
     let read = fs::File::open(file).ok()?.read(&mut head).ok()?;
     let text = std::str::from_utf8(&head[..read]).ok()?;
-    let rest = text.trim_start().strip_prefix('{')?.trim_start().strip_prefix("\"format\"")?.trim_start().strip_prefix(':')?;
+    let rest =
+        text.trim_start().strip_prefix('{')?.trim_start().strip_prefix("\"format\"")?.trim_start().strip_prefix(':')?;
     let digits: String = rest.trim_start().chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
 }
@@ -861,8 +868,7 @@ mod tests {
             report_refining_gap(&other);
             report_refining_gap(why);
         });
-        let told: Vec<(&str, &str)> =
-            caught.iter().map(|entry| (entry.label.as_str(), entry.text.as_str())).collect();
+        let told: Vec<(&str, &str)> = caught.iter().map(|entry| (entry.label.as_str(), entry.text.as_str())).collect();
         assert_eq!(
             told,
             [("values.refining_incomplete", why), ("values.refining_incomplete", other.as_str())],
@@ -923,7 +929,8 @@ mod tests {
         fs::write(&parts, br#"{"format": 2, "spielversion": "4.10", "teile": {}}"#).unwrap();
         assert!(start(Some(&dir), &file, Arc::new(Offline)).rebuild.is_some(), "the parts are of an older format");
         assert!(start(Some(&dir), &file, Arc::new(Playing)).rebuild.is_none(), "but not while the game runs");
-        let current = format!(r#"{{"format": {}, "spielversion": "4.10", "teile": {{}}}}"#, crate::ship_slots::PARTS_FORMAT);
+        let current =
+            format!(r#"{{"format": {}, "spielversion": "4.10", "teile": {{}}}}"#, crate::ship_slots::PARTS_FORMAT);
         fs::write(&parts, current).unwrap();
         // The ships without their base values (from before the hover of the hangar page) are read once again; not
         // while the game runs.
@@ -956,7 +963,8 @@ mod tests {
         let dir = folder("format");
         let file = dir.join(crate::ship_slots::PARTS_FILE);
         let written = crate::ship_slots::parts_file(&crate::ship_slots::Catalogs::default());
-        jsonio::write_text_atomic(&file.to_string_lossy(), &jsonio::dumps(&written, None, false), Newline::Native).unwrap();
+        jsonio::write_text_atomic(&file.to_string_lossy(), &jsonio::dumps(&written, None, false), Newline::Native)
+            .unwrap();
         assert_eq!(format_of(&file), Some(crate::ship_slots::PARTS_FORMAT));
         // Counter-check: a file of 5.2.0 and one that is no slot file.
         fs::write(&file, br#"{"format": 2, "teile": {}}"#).unwrap();
@@ -1041,7 +1049,11 @@ mod tests {
         let mut values = GameValues::default();
         values.items.insert(
             "e1".into(),
-            crate::values::ItemValues { guid: "e1".into(), name: Some("Omnisky III Cannon".into()), ..Default::default() },
+            crate::values::ItemValues {
+                guid: "e1".into(),
+                name: Some("Omnisky III Cannon".into()),
+                ..Default::default()
+            },
         );
         values.recipes = vec![
             Recipe {
@@ -1051,8 +1063,16 @@ mod tests {
                 tiers: vec![RecipeTier {
                     craft_time_seconds: Some(540),
                     slots: vec![
-                        Slot { name: "Frame".into(), options: vec![option(MaterialKind::Resource, "Agricium", 0.36)], ..Slot::default() },
-                        Slot { name: "Emitter".into(), options: vec![option(MaterialKind::Item, "Hadanite", 7.0)], ..Slot::default() },
+                        Slot {
+                            name: "Frame".into(),
+                            options: vec![option(MaterialKind::Resource, "Agricium", 0.36)],
+                            ..Slot::default()
+                        },
+                        Slot {
+                            name: "Emitter".into(),
+                            options: vec![option(MaterialKind::Item, "Hadanite", 7.0)],
+                            ..Slot::default()
+                        },
                     ],
                 }],
                 ..Recipe::default()
@@ -1090,7 +1110,15 @@ mod tests {
         let file = dir.join(CACHE_FILE).to_string_lossy().into_owned();
         fs::write(dir.join(ARCHIVE_NAME), b"archive").unwrap();
         let (path, size, modified) = archive_stamp(Some(&dir));
-        let stamp = Stamp { format: CACHE_FORMAT, archive: path, size, modified, filled: true, attempt: 1, source: "archive".into() };
+        let stamp = Stamp {
+            format: CACHE_FORMAT,
+            archive: path,
+            size,
+            modified,
+            filled: true,
+            attempt: 1,
+            source: "archive".into(),
+        };
         write_cache(&file, &Stored { stamp, values: GameValues::default() }).unwrap();
         // The slot file is missing, but the game runs: nothing is read now.
         assert!(start(Some(&dir), &file, Arc::new(Playing)).rebuild.is_none(), "the game runs");

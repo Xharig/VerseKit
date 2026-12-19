@@ -25,8 +25,8 @@ use versekit_core::finance::{Entry, Window};
 use versekit_core::formats;
 use versekit_core::language::{self, Arg, Lang, t, tf};
 use versekit_core::playtime;
-use versekit_core::telemetry_book::profit;
 use versekit_core::telemetry_book::causes::Killer;
+use versekit_core::telemetry_book::profit;
 use versekit_core::telemetry_book::spawns::{self, Spawn};
 use versekit_core::telemetry_book::{Book, Death};
 use versekit_core::theme::Scheme;
@@ -65,7 +65,15 @@ pub struct Ledger {
 impl Ledger {
     pub fn new(book: Book, bookings: Vec<Entry>) -> Ledger {
         let reasons = profit::explain(&book.changes, &bookings);
-        Ledger { book, bookings, reasons, spawned: Vec::new(), probable: Vec::new(), starts: Vec::new(), spans: Vec::new() }
+        Ledger {
+            book,
+            bookings,
+            reasons,
+            spawned: Vec::new(),
+            probable: Vec::new(),
+            starts: Vec::new(),
+            spans: Vec::new(),
+        }
     }
 
     /// The sessions and the time in the game of the page.
@@ -144,7 +152,11 @@ pub fn ledger_section(
     let last = book.sessions.iter().rev().find_map(|s| s.balance_end.map(|b| (b, s.end)));
     let mut cards = Vec::new();
     if let Some((balance, at)) = last {
-        cards.push(tile(t("tb_f_stand"), money(balance as f64), tf("tb_f_stand_h", &[("0", Arg::from(moment(lang, at)))])));
+        cards.push(tile(
+            t("tb_f_stand"),
+            money(balance as f64),
+            tf("tb_f_stand_h", &[("0", Arg::from(moment(lang, at)))]),
+        ));
     }
     cards.push(tile(
         t("tb_f_ergebnis"),
@@ -169,7 +181,12 @@ pub fn ledger_section(
             .iter()
             .map(|session| {
                 let p = &session.profit;
-                let mut begin = format!("{}\n{}: {}", moment(lang, session.start), t("tb_k_spielzeit"), playtime::as_text(p.active));
+                let mut begin = format!(
+                    "{}\n{}: {}",
+                    moment(lang, session.start),
+                    t("tb_k_spielzeit"),
+                    playtime::as_text(p.active)
+                );
                 if let Some(from) = session.late() {
                     begin += &format!("\n{}", tf("tb_k_ab_gelesen", &[("0", Arg::from(clock(from)))]));
                 }
@@ -292,7 +309,12 @@ fn killer_link(death: &Death) -> Option<CellLink> {
     const MARK: &str = "\u{1}";
     let sentence = tf("tb_v_durch", &[("0", Arg::from(MARK.to_string()))]);
     let (before, after) = sentence.split_once(MARK)?;
-    Some(CellLink { before: before.to_string(), name: handle.clone(), after: after.to_string(), tip: t("tb_v_suche_tip") })
+    Some(CellLink {
+        before: before.to_string(),
+        name: handle.clone(),
+        after: after.to_string(),
+        tip: t("tb_v_suche_tip"),
+    })
 }
 
 /// The first cell of a death: the ship, the moment and, below them, who destroyed the ship; a player as a link

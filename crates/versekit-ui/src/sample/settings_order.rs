@@ -197,7 +197,8 @@ fn the_tabs_of_the_pages_hold_their_parts_and_old_keys_open_them() {
     // The tab is stored and comes back with the window.
     bench.page.tab_of = [1, 2, 2, 1];
     bench.settle();
-    let again = super::SamplePage::with_settings(versekit_core::paths::Paths::new(super::real_data::host_in(&dir, &[])));
+    let again =
+        super::SamplePage::with_settings(versekit_core::paths::Paths::new(super::real_data::host_in(&dir, &[])));
     assert_eq!(again.tab_of, [1, 2, 2, 1]);
     let _ = std::fs::remove_dir_all(dir);
     // With the module Basetool off its tab is gone and the page opens at the orgs.
@@ -209,10 +210,19 @@ fn the_tabs_of_the_pages_hold_their_parts_and_old_keys_open_them() {
     assert!(!shows(&texts, &t("k_basetool_verbindung")) && shows(&texts, &t("s_os_neu")), "{texts:?}");
     let _ = std::fs::remove_dir_all(dir);
     // A hit of the menu filter lies in the part that has it.
-    let program = super::part_of_hit("startprog", "hf_gruppe_einst", "hf_spieldaten", &format!("{} › {}", t("hf_spieldaten"), t("hf_startprogramme")), true);
+    let program = super::part_of_hit(
+        "startprog",
+        "hf_gruppe_einst",
+        "hf_spieldaten",
+        &format!("{} › {}", t("hf_spieldaten"), t("hf_startprogramme")),
+        true,
+    );
     assert_eq!(program, Some("hf_startprogramme"));
     let interval = format!("{} › {}", t("hf_spieldaten"), t("s_takt"));
-    assert_eq!(super::part_of_hit(&t("s_takt"), "hf_gruppe_einst", "hf_spieldaten", &interval, true), Some("hf_erkennung"));
+    assert_eq!(
+        super::part_of_hit(&t("s_takt"), "hf_gruppe_einst", "hf_spieldaten", &interval, true),
+        Some("hf_erkennung")
+    );
     // A setting of the overlay found by the filter opens the tab that has it.
     for (row, part) in [
         ("s_ov_infoleiste_ohne_spiel", super::INFO_BAR_PART),
@@ -241,11 +251,20 @@ fn the_telemetry_the_warnings_and_the_helmet_have_cards_of_their_own() {
     let overlay = super::settings_of("hf_overlay");
     assert_eq!(
         card(overlay, "s_sw_im_overlay"),
-        ["s_ov_zeige_dashboard", "s_ov_dashboard_namen", "s_ov_dashboard_zeilen", "s_ov_zeige_kompass", "s_ov_zeige_kontostand", "s_ov_zeige_heute_verdient"]
+        [
+            "s_ov_zeige_dashboard",
+            "s_ov_dashboard_namen",
+            "s_ov_dashboard_zeilen",
+            "s_ov_zeige_kompass",
+            "s_ov_zeige_kontostand",
+            "s_ov_zeige_heute_verdient"
+        ]
     );
     // Every card title stands once on the three tabs of the overlay, and the tabs show every card of the page.
-    let titles: Vec<&str> =
-        super::page_parts("hf_overlay").iter().flat_map(|part| super::settings_of(part).iter().map(|(title, _)| *title)).collect();
+    let titles: Vec<&str> = super::page_parts("hf_overlay")
+        .iter()
+        .flat_map(|part| super::settings_of(part).iter().map(|(title, _)| *title))
+        .collect();
     assert_eq!(
         titles,
         ["s_ov_gruppe_inhalt", "s_sw_im_overlay", "s_ov_gruppe_wann", "s_ov_gruppe_verhalten", "s_ov_infoleiste_titel"]
@@ -262,7 +281,9 @@ fn each_shortcut_stands_in_one_line_with_its_keys() {
     bench.page.go_to("hf_tastenkuerzel");
     let texts = bench.settle();
     let control = t("s_ei_taste_strg");
-    let menu_x = texts.iter().find(|(text, _)| *text == t("hf_gruppe_bp").to_uppercase()).map_or(0.0, |(_, at)| at.x) + 100.0;
+    let menu_x =
+        texts.iter().find(|(text, _)| *text == t("hf_gruppe_industrie").to_uppercase()).map_or(0.0, |(_, at)| at.x)
+            + 100.0;
     // The shortcuts that are on from the factory and can be had on every system show their keys.
     for name in ["s_ei_ov_taste", "s_hk_suche", "s_hk_haupt"] {
         let (_, at) = texts
@@ -316,11 +337,24 @@ fn the_new_pages_of_the_settings_draw_their_rows() {
                 "s_reiter_infoleiste",
             ][..],
         ),
-        (super::SHOWING_PART, &["s_ov_gruppe_wann", "s_ov_ereignisse", "s_ov_gruppe_verhalten", "s_ov_ohne_spiel", "e_deckkraft"][..]),
+        (
+            super::SHOWING_PART,
+            &["s_ov_gruppe_wann", "s_ov_ereignisse", "s_ov_gruppe_verhalten", "s_ov_ohne_spiel", "e_deckkraft"][..],
+        ),
         (super::INFO_BAR_PART, &["s_ov_infoleiste_titel", "s_ov_infoleiste_ohne_spiel", "s_ov_spieler"][..]),
         (
             "hf_allgemein",
-            &["s_fg_startseite", "s_ei_uhr24", "hf_darstellung", "s_da_schema", "s_ei_gpu", "s_zeit", "s_ei_aufbau", "s_nutzung", "s_stern"][..],
+            &[
+                "s_fg_startseite",
+                "s_ei_uhr24",
+                "hf_darstellung",
+                "s_da_schema",
+                "s_ei_gpu",
+                "s_zeit",
+                "s_ei_aufbau",
+                "s_nutzung",
+                "s_stern",
+            ][..],
         ),
         ("hf_streamdeck", &["s_ov_gruppe_kuerzel", "s_hk_bild", "s_sg_bild_wartezeit", "s_reiter_streamdeck"][..]),
         ("hf_spieldaten", &["tm_titel", "s_sp_telemetrie", "hf_erkennung", "s_takt", "hf_ordner"][..]),
@@ -365,7 +399,8 @@ fn the_new_pages_of_the_settings_draw_their_rows() {
 fn the_button_of_the_game_values_leads_to_the_card_of_the_warnings() {
     let (page, _, card) = super::game_page_jump(crate::game_texts_page::Jump::GameValues);
     assert_eq!(card, Some("s_sw_warnungen"));
-    let groups = PAGE_SETTINGS.iter().find(|(key, _)| *key == page).map(|(_, groups)| *groups).expect("a page of settings");
+    let groups =
+        PAGE_SETTINGS.iter().find(|(key, _)| *key == page).map(|(_, groups)| *groups).expect("a page of settings");
     assert!(groups.iter().any(|(title, _)| Some(*title) == card), "{page} holds the card {card:?}");
     // The warnings are no row of the page Spiel & Daten, where the button used to lead.
     let data = PAGE_SETTINGS.iter().find(|(key, _)| *key == "hf_spieldaten").expect("the page of the game data").1;

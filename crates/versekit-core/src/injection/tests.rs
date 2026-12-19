@@ -130,7 +130,10 @@ Bounty_title_001=Kopfgeld\n";
         "Frontend_PU_Version=Luftwerft 4.3\\nEnglish, Source: Data.p4k\\nVerseKit v5.0.0 · versekit.xharig.com"
     );
     assert_eq!(menu_base("Kopf\\nVerseKit · versekit.xharig.com"), "Kopf", "without a version too");
-    assert_eq!(menu_base("Ein Gruß an VerseKit-Freunde\\nVerseKit-Fans"), "Ein Gruß an VerseKit-Freunde\\nVerseKit-Fans");
+    assert_eq!(
+        menu_base("Ein Gruß an VerseKit-Freunde\\nVerseKit-Fans"),
+        "Ein Gruß an VerseKit-Freunde\\nVerseKit-Fans"
+    );
     assert_eq!(menu_text_of(fx.text().as_bytes()).as_deref(), Some("Luftwerft 4.3\\nEnglish, Source: Data.p4k"));
 }
 
@@ -609,10 +612,16 @@ fn with_terms() -> Inputs {
         ),
         (
             "Bounty_title_001".to_string(),
-            terms::Terms { cooldown: Some(30), buy_in: Some(500), description: Some("Bounty_desc_001".into()), ..Default::default() },
+            terms::Terms {
+                cooldown: Some(30),
+                buy_in: Some(500),
+                description: Some("Bounty_desc_001".into()),
+                ..Default::default()
+            },
         ),
     ]);
-    let contracts = missions(r#"{"testgang_raid_e_title_001": [{"wer": "Test Gang", "was": "Standing", "wieviel": 50}]}"#);
+    let contracts =
+        missions(r#"{"testgang_raid_e_title_001": [{"wer": "Test Gang", "was": "Standing", "wieviel": 50}]}"#);
     let mut inputs = inputs(&[]);
     inputs.reputation = reputation::Table {
         contracts,
@@ -703,7 +712,11 @@ fn shared(titles: &[(&str, i64, &str)], rows: &str) -> Inputs {
     let list: Vec<(String, terms::Terms)> = titles
         .iter()
         .map(|(title, cooldown, description)| {
-            let terms = terms::Terms { cooldown: Some(*cooldown), description: Some((*description).into()), ..Default::default() };
+            let terms = terms::Terms {
+                cooldown: Some(*cooldown),
+                description: Some((*description).into()),
+                ..Default::default()
+            };
             ((*title).to_string(), terms)
         })
         .collect();
@@ -930,7 +943,12 @@ fn name_inputs() -> Inputs {
     Inputs {
         name_needs: vec![
             need("item_Nameksar_lmg_energy_01", None, "WeaponPersonal/Medium", None),
-            need("item_Nameksar_lmg_energy_01_short", Some("item_Nameksar_lmg_energy_01"), "WeaponPersonal/Medium", None),
+            need(
+                "item_Nameksar_lmg_energy_01_short",
+                Some("item_Nameksar_lmg_energy_01"),
+                "WeaponPersonal/Medium",
+                None,
+            ),
             need("item_Nameksar_lmg_energy_01_mag", None, "WeaponAttachment/Magazine", Some(75)),
             need("item_Nameglsn_shotgun_ballistic_01_mag", None, "WeaponAttachment/Magazine", Some(12)),
             need("item_Nameasad_rifle_energy_01", None, "WeaponPersonal/Medium", None),
@@ -1001,7 +1019,9 @@ fn a_name_the_game_supplies_later_ends_the_stand_in() {
     let inputs = name_inputs();
     apply_texts(&fx.paths, &fx.ini, "english", &inputs, false);
     // The patch rewrites the lines: the base name now has a text of its own, the battery none of ours any more.
-    let patched = fx.text().replace("item_Nameksar_lmg_energy_01=Verdict LMG\n", "item_Nameksar_lmg_energy_01=Verdict (Original)\n");
+    let patched = fx
+        .text()
+        .replace("item_Nameksar_lmg_energy_01=Verdict LMG\n", "item_Nameksar_lmg_energy_01=Verdict (Original)\n");
     fs::write(&fx.ini, &patched).unwrap();
     // The catalog does not list the base name any more.
     let later = Inputs {
@@ -1062,10 +1082,16 @@ fn the_tiers_stand_behind_the_title_unless_switched_off() {
     apply_texts(&fx.paths, &fx.ini, "german_(germany)", &tier_inputs(), false);
     let once = fx.text();
     assert!(once.contains("\nBounty_title_001=Kopfgeld <EM4>[BP 800 Rep +200/400/800 XP]</EM4>\n"), "{once}");
-    assert!(once.contains("\nPlain_title_001=Fracht <EM4>[+50 XP]</EM4>\n"), "a contract without blueprints too: {once}");
+    assert!(
+        once.contains("\nPlain_title_001=Fracht <EM4>[+50 XP]</EM4>\n"),
+        "a contract without blueprints too: {once}"
+    );
     assert!(once.contains("\nLoss_title_001=Verrat <EM4>[-50 XP]</EM4>\n"), "a loss keeps its sign: {once}");
     assert!(once.contains("\nUnknown_title_001=Rätsel\n"), "a title without amounts stays: {once}");
-    assert!(once.contains("\nMany_title_001=Vielfach <EM4>[+100–2400 XP]</EM4>\n"), "many tiers say least and most: {once}");
+    assert!(
+        once.contains("\nMany_title_001=Vielfach <EM4>[+100–2400 XP]</EM4>\n"),
+        "many tiers say least and most: {once}"
+    );
     apply_texts(&fx.paths, &fx.ini, "german_(germany)", &tier_inputs(), false);
     assert_eq!(fx.text(), once, "a second run changes nothing and nothing stacks");
 
@@ -1162,7 +1188,11 @@ fn the_reward_is_said_in_the_language_of_the_file() {
     fx.paths.set_setting(SETTING_TITLE_REWARD, Value::Bool(true));
     apply_texts(&fx.paths, &fx.ini, "english", &tier_inputs(), false);
     assert!(fx.text().contains("\nPlain_title_001=Fracht <EM4>[+50 XP]</EM4>\n"), "{}", fx.text());
-    assert!(fx.text().contains("\nBounty_title_001=Kopfgeld <EM4>[BP 800 Rep +200/400/800 XP]</EM4>\n"), "{}", fx.text());
+    assert!(
+        fx.text().contains("\nBounty_title_001=Kopfgeld <EM4>[BP 800 Rep +200/400/800 XP]</EM4>\n"),
+        "{}",
+        fx.text()
+    );
     remove_texts(&fx.paths, &fx.ini, "english");
     assert_eq!(fx.text(), TIER_GAME);
 }
@@ -1213,7 +1243,10 @@ fn the_tiers_are_cut_out_by_their_form_when_the_note_is_lost() {
     assert_eq!(strip_form("Verrat <EM4>[-50 XP]</EM4>", Fallback::Full), "Verrat");
     assert_eq!(strip_form("Vielfach <EM4>[+100–2400 XP]</EM4>", Fallback::Full), "Vielfach");
     assert_eq!(strip_form("Fracht <EM4>[+50 XP]</EM4>", Fallback::Off), "Fracht <EM4>[+50 XP]</EM4>");
-    assert_eq!(strip_form("Kopfgeld <EM4>[BP 800 Rep]</EM4> <EM4>(+200/400/800 Ruf)</EM4>", Fallback::Full), "Kopfgeld");
+    assert_eq!(
+        strip_form("Kopfgeld <EM4>[BP 800 Rep]</EM4> <EM4>(+200/400/800 Ruf)</EM4>", Fallback::Full),
+        "Kopfgeld"
+    );
     assert_eq!(strip_form("Fracht <EM4>(+50 Ruf)</EM4>", Fallback::Full), "Fracht");
     assert_eq!(strip_form("Fracht <EM4>(+50 Rep)</EM4>", Fallback::Full), "Fracht");
     assert_eq!(strip_form("Verrat <EM4>(-50 Ruf)</EM4>", Fallback::Full), "Verrat");

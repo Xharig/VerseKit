@@ -22,8 +22,8 @@
 //! The backup runs in a thread of its own under the lock of writing the run has (`writeguard`), so the window
 //! keeps drawing.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::RichText;
 use versekit_core::first_backup::{self, Failure, Outcome};

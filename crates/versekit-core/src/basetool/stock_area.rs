@@ -626,7 +626,8 @@ impl StockArea {
         for bt in &uex_items {
             items.insert(bt.clone(), true);
         }
-        let mut rest: Vec<String> = names.iter().filter(|n| !resolved.contains_key(&n.to_lowercase())).cloned().collect();
+        let mut rest: Vec<String> =
+            names.iter().filter(|n| !resolved.contains_key(&n.to_lowercase())).cloned().collect();
         rest.extend(
             trade
                 .iter()
@@ -741,7 +742,8 @@ impl StockArea {
                 continue;
             }
             if kind == "unmatched" || reason == "UNMATCHED" {
-                let lot = local.get(key).map(|l| (&l.material, l.item)).or(server.get(key).map(|s| (&s.material, s.item)));
+                let lot =
+                    local.get(key).map(|l| (&l.material, l.item)).or(server.get(key).map(|s| (&s.material, s.item)));
                 if let Some((material, item)) = lot
                     && let Some(bt) = material.get("bt").and_then(Value::as_str).filter(|b| !b.is_empty())
                 {
@@ -835,7 +837,11 @@ impl StockArea {
         map_set(sub, "decisions", Value::Object(kept_decisions));
         map_set(sub, "rejected", Value::Object(rejected.iter().map(|(k, v)| (k.clone(), Value::str(v))).collect()));
         map_set(sub, RETIRED_STATE, Value::Object(retired.iter().map(|(k, v)| (k.clone(), Value::str(v))).collect()));
-        map_set(sub, RETIRED_LOTS, Value::Object(retired_lots.iter().map(|(k, v)| (k.clone(), Value::str(v))).collect()));
+        map_set(
+            sub,
+            RETIRED_LOTS,
+            Value::Object(retired_lots.iter().map(|(k, v)| (k.clone(), Value::str(v))).collect()),
+        );
         map_set(
             sub,
             "skipped",

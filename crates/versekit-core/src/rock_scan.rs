@@ -99,7 +99,8 @@ fn is_composition_row(row: &[Word]) -> bool {
     };
     // The cargo of the ship (`CARGO 1.72 / 96.00 SCU`) also ends in SCU: a row with a slash is not the composition.
     row.iter().any(|w| is_label(w, &COMPOSITION) || cut(w))
-        || (row.last().is_some_and(|w| w.t.trim().to_uppercase().ends_with("SCU")) && !row.iter().any(|w| w.t.contains('/')))
+        || (row.last().is_some_and(|w| w.t.trim().to_uppercase().ends_with("SCU"))
+            && !row.iter().any(|w| w.t.contains('/')))
 }
 
 /// What one reading of the panel gave.
@@ -257,7 +258,8 @@ pub fn parse(words: &[Word]) -> Panel {
             let scu_word = &row[scu_at];
             let inline = scu_word.t.to_uppercase().replace("SCU", "");
             panel.scu = if inline.chars().any(|c| c.is_ascii_digit()) {
-                scu_text(&inline.to_lowercase()).map(|digits| Read { digits, frame: (scu_word.x, scu_word.y, scu_word.w, scu_word.h) })
+                scu_text(&inline.to_lowercase())
+                    .map(|digits| Read { digits, frame: (scu_word.x, scu_word.y, scu_word.w, scu_word.h) })
             } else if scu_at >= 1 {
                 let before = &row[scu_at - 1];
                 scu_text(&before.t).map(|digits| Read { digits, frame: (before.x, before.y, before.w, before.h) })
@@ -306,7 +308,9 @@ pub fn merge(passes: &[Panel]) -> Panel {
         qualities,
         verdict: {
             let read: Vec<&String> = passes.iter().filter_map(|p| p.verdict.as_ref()).collect();
-            read.first().filter(|first| read.len() >= MIN_PASSES && read.iter().all(|r| r == *first)).map(|w| (*w).clone())
+            read.first()
+                .filter(|first| read.len() >= MIN_PASSES && read.iter().all(|r| r == *first))
+                .map(|w| (*w).clone())
         },
     }
 }
@@ -403,8 +407,7 @@ impl Sure {
     /// every quality confirmed too.
     pub fn of(panel: &Panel, check: impl Fn(&Read) -> bool) -> Sure {
         let keep = |read: &Option<Read>| read.as_ref().filter(|r| check(r)).and_then(Read::value);
-        let all_sure =
-            panel.shares.iter().all(|(_, r)| check(r)) && panel.qualities.iter().flatten().all(&check);
+        let all_sure = panel.shares.iter().all(|(_, r)| check(r)) && panel.qualities.iter().flatten().all(&check);
         let (shares, qualities) = if all_sure {
             (
                 panel.shares.iter().filter_map(|(name, r)| r.value().map(|v| (name.clone(), v))).collect(),

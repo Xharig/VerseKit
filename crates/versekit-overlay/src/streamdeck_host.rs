@@ -35,6 +35,7 @@ use versekit_core::paths::{Host as SystemHost, Paths};
 use versekit_core::streamdeck::{self, Command, KeyFile, Phase};
 use versekit_core::streamdeck_keys::{GameKeys, KeySink, NotSent, SystemKeys};
 use versekit_core::streamdeck_server::{self, Host, Refused, Server};
+use versekit_core::telemetry::action::{Fired, GameAction, Press, Probe};
 use versekit_core::theme;
 use versekit_core::window_signal::{self, Role};
 
@@ -42,7 +43,6 @@ use versekit_core::window_signal::{self, Role};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub overlay_open: bool,
-    pub anti_afk: bool,
     pub mining_scanner: bool,
     pub click_through: bool,
     pub sounds: bool,
@@ -80,7 +80,6 @@ pub struct Senders {
     pub refinery: Sender<()>,
     pub picture: Sender<()>,
     pub search: Sender<()>,
-    pub anti_afk: Sender<()>,
     pub blueprint: Sender<()>,
     pub stock: Sender<()>,
     pub unit_stock: Sender<()>,
@@ -147,6 +146,10 @@ pub struct DeckHost {
     shields: Mutex<Option<ShieldsRead>>,
     pub keys: GameKeys,
     sink: Box<dyn KeySink>,
+    /// What the game lets trigger through its telemetry; the actions of VerseKit it takes go that way, not as keys.
+    actions: Probe,
+    /// The game actions whose last press went through the telemetry: their release presses no key.
+    via_game: Mutex<std::collections::HashSet<String>>,
 }
 
 /// The kinds of shield by class name, and the time of the ships file they were read from.
@@ -165,7 +168,13 @@ impl DeckHost {
         wake: Arc<dyn Fn() + Send + Sync>,
         sink: Box<dyn KeySink>,
     ) -> DeckHost {
+        let own = Paths::new(paths.host.clone());
+        let key = versekit_core::telemetry::passphrase_of(Paths::new(paths.host.clone()));
+        // The checks of this crate never reach a game that may run on this computer.
+        let actions = Probe::new(key, move || !cfg!(test) && versekit_core::telemetry::enabled(&own));
         DeckHost {
+            actions,
+            via_game: Mutex::default(),
             paths,
             snapshot,
             senders: Mutex::new(senders),
@@ -254,12 +263,11 @@ impl DeckHost {
     fn wanted_mark(&self) -> String {
         format!(
             "{}|{}|{}",
-            versekit_core::anti_afk_key::stamp(&self.paths),
+            versekit_core::game_keys::stamp(&self.paths),
             language::current().code(),
             lock(&self.in_use).join(",")
         )
     }
-
 
     /// Works the bindings out anew in a thread, when the mark changed and no thread is at it.
     fn refresh_bindings(&self) {
@@ -325,14 +333,14 @@ impl DeckHost {
         })
     }
 
-    /// Why game actions cannot be pressed now: on Linux no right to send keys ([`versekit_core::anti_afk::key_block`]),
+    /// Why game actions cannot be pressed now: on Linux no right to send keys ([`versekit_core::key_send::key_block`]),
     /// else VerseKit or only the game with administrator rights ([`streamdeck::rights_block`]); the game counts
     /// whichever window is in front.
     fn blocked(&self) -> Option<&'static str> {
-        versekit_core::anti_afk::key_block().or_else(|| {
+        versekit_core::key_send::key_block().or_else(|| {
             streamdeck::rights_block(
-                versekit_core::anti_afk::self_elevated(),
-                versekit_core::anti_afk::game_process_elevated(),
+                versekit_core::key_send::self_elevated(),
+                versekit_core::key_send::game_process_elevated(),
             )
         })
     }
@@ -380,10 +388,39 @@ impl DeckHost {
         Ok(())
     }
 
+    /// The actions of VerseKit the game takes through its telemetry now, by their names.
+    fn via_game_names(&self) -> Vec<&'static str> {
+        self.actions.listing().taken().into_iter().map(GameAction::name).collect()
+    }
+
+    /// The player pressed a key for a game action the game takes through its telemetry: it is triggered there. `Some`
+    /// with what came of it, `None` where the key is the way (the game does not take it, or not from outside). This
+    /// is the one place that makes a [`Press`]: a press of a key of the player, never a reading or a timer.
+    fn through_game(&self, action: &str) -> Option<Result<(), Refused>> {
+        let game = GameAction::of_name(action).filter(|game| self.actions.takes(*game))?;
+        let fired = self.actions.fire(game, Press::by_player());
+        match fired {
+            Fired::Done => {
+                lock(&self.via_game).insert(action.to_string());
+                Some(Ok(()))
+            }
+            fired if fired.use_key() => None,
+            // Not possible right now (not seated, too quick, a menu open): a key would not help; the refusal says why.
+            fired => Some(Err(Refused { status: 409, code: fired.text_key() })),
+        }
+    }
+
     fn game_action(&self, action: &str, phase: Phase) -> Result<(), Refused> {
         if phase == Phase::Up {
-            self.keys.up(action, self.sink.as_ref(), self.sink.now());
+            // A press that went through the game has no key to let go.
+            if !lock(&self.via_game).remove(action) {
+                self.keys.up(action, self.sink.as_ref(), self.sink.now());
+            }
             return Ok(());
+        }
+        lock(&self.via_game).remove(action);
+        if let Some(done) = self.through_game(action) {
+            return done;
         }
         if let Some(why) = self.blocked() {
             let code = match why {
@@ -399,11 +436,13 @@ impl DeckHost {
         };
         match how {
             None => Err(Refused { status: 400, code: "aktion" }),
-            Some(How::Keyboard { keys, .. }) => match self.keys.down(action, &keys, timing, self.sink.as_ref(), self.sink.now()) {
-                Ok(()) => Ok(()),
-                Err(NotSent::NotInFront) => Err(Refused { status: 409, code: "nicht_vorne" }),
-                Err(NotSent::Failed) => Err(Refused { status: 503, code: "nicht_gesendet" }),
-            },
+            Some(How::Keyboard { keys, .. }) => {
+                match self.keys.down(action, &keys, timing, self.sink.as_ref(), self.sink.now()) {
+                    Ok(()) => Ok(()),
+                    Err(NotSent::NotInFront) => Err(Refused { status: 409, code: "nicht_vorne" }),
+                    Err(NotSent::Failed) => Err(Refused { status: 503, code: "nicht_gesendet" }),
+                }
+            }
             Some(_) => Err(Refused { status: 409, code: "nicht_sendbar" }),
         }
     }
@@ -432,10 +471,9 @@ fn work_out(paths: &Paths, mark: String, in_use: &[String]) -> Bindings {
         .iter()
         .map(|r| {
             let plain = game_binding::qualified(&r.action, &profile).1;
-            let game = labels.get(plain).map_or_else(
-                || versekit_core::controls::technical_readable(plain),
-                |label| label.name.clone(),
-            );
+            let game = labels
+                .get(plain)
+                .map_or_else(|| versekit_core::controls::technical_readable(plain), |label| label.name.clone());
             let own_text = !without_text.contains(plain) && labels.get(plain).is_some_and(|l| l.real);
             (r.action.clone(), streamdeck::game_action_name(plain, &game, own_text, lang))
         })
@@ -443,16 +481,16 @@ fn work_out(paths: &Paths, mark: String, in_use: &[String]) -> Bindings {
     let groups = list
         .iter()
         .map(|r| {
-            let name = groups.get(&r.group).map_or_else(
-                || versekit_core::controls::technical_readable(&r.group),
-                |label| label.name.clone(),
-            );
+            let name = groups
+                .get(&r.group)
+                .map_or_else(|| versekit_core::controls::technical_readable(&r.group), |label| label.name.clone());
             (r.group.clone(), name)
         })
         .collect();
     // Only the actions on the deck: the rules look at the whole binding for each.
     use versekit_core::streamdeck_fill;
-    let mouse_only = in_use.iter().filter(|name| streamdeck_fill::stays_on_mouse(name, &own, &profile)).cloned().collect();
+    let mouse_only =
+        in_use.iter().filter(|name| streamdeck_fill::stays_on_mouse(name, &own, &profile)).cloned().collect();
     let missing = in_use.iter().filter(|name| streamdeck_fill::missing(name, &own, &profile)).cloned().collect();
     let timings = list
         .iter()
@@ -513,7 +551,6 @@ impl Host for DeckHost {
         );
         map.insert("overlay".into(), json!(snapshot.overlay_open));
         map.insert("hauptfenster".into(), json!(main.id()));
-        map.insert("anti_afk".into(), json!({"an": snapshot.anti_afk}));
         map.insert("mining_scanner".into(), json!({"an": snapshot.mining_scanner}));
         map.insert("durchklick".into(), json!({"an": snapshot.click_through}));
         map.insert("toene".into(), json!({"an": snapshot.sounds}));
@@ -525,7 +562,7 @@ impl Host for DeckHost {
         let (telemetry, health) = lock(&self.telemetry).clone();
         map.insert(streamdeck::FIELD_HEALTH.into(), health);
         map.insert("belegung_stand".into(), json!(if mark.is_empty() { String::new() } else { short(&mark) }));
-        map.insert("spielaktion".into(), json!({"gesperrt": self.blocked()}));
+        map.insert("spielaktion".into(), json!({"gesperrt": self.blocked(), "ueber_spiel": self.via_game_names()}));
         map.insert(streamdeck::FIELD_DEVICE_PAGE.into(), streamdeck::device_page_value(*lock(&self.device_page)));
         map.insert(
             streamdeck::FIELD_DIALS.into(),
@@ -557,7 +594,6 @@ impl Host for DeckHost {
             Command::RefineryScan => self.send(|s| &s.refinery),
             Command::Picture => self.send(|s| &s.picture),
             Command::Search => self.send(|s| &s.search),
-            Command::AntiAfk => self.send(|s| &s.anti_afk),
             Command::MiningScanner => self.send(|s| &s.mining_scanner),
             Command::ClickThrough => self.order(Order::ClickThrough),
             Command::Sounds => self.order(Order::Sounds),
@@ -580,6 +616,7 @@ impl Host for DeckHost {
             }
             Command::PluginVersion(version) => {
                 *lock(&self.plugin_version) = Some(version.clone());
+                versekit_core::usage::note_plugin_version(version);
                 (self.wake)();
                 self.offer_newer_plugin(version, Self::shipped_plugin())
             }
@@ -677,7 +714,10 @@ impl Deck {
             let _ = streamdeck::write_key_file_at(apart, &file);
         }
         let (s, h): (Arc<Server>, Arc<dyn Host>) = (server.clone(), host.clone());
-        std::thread::Builder::new().name("streamdeck".into()).spawn(move || streamdeck_server::serve(listener, s, h)).ok()?;
+        std::thread::Builder::new()
+            .name("streamdeck".into())
+            .spawn(move || streamdeck_server::serve(listener, s, h))
+            .ok()?;
         let (s, h) = (server.clone(), host.clone());
         std::thread::Builder::new()
             .name("streamdeck-tasten".into())
@@ -716,7 +756,6 @@ impl Deck {
     pub fn stop(&self) {
         self.set_on(false);
     }
-
 }
 
 /// The host with the system's keys, for the real program.
@@ -734,7 +773,7 @@ pub fn system_host(
 mod tests {
     use super::*;
     use std::sync::mpsc;
-    use versekit_core::anti_afk::{KeyEvent, SendError};
+    use versekit_core::key_send::{KeyEvent, SendError};
 
     struct Fake {
         sent: Mutex<Vec<KeyEvent>>,
@@ -777,7 +816,6 @@ mod tests {
             refinery: tx.clone(),
             picture: tx.clone(),
             search: tx.clone(),
-            anti_afk: tx.clone(),
             blueprint: tx.clone(),
             stock: tx.clone(),
             unit_stock: tx.clone(),
@@ -785,7 +823,8 @@ mod tests {
         };
         let (orders_tx, orders_rx) = mpsc::channel();
         let fake = Arc::new(Fake { sent: Mutex::new(Vec::new()), clock: Mutex::new(None) });
-        let host = DeckHost::new(paths, Arc::default(), senders, orders_tx, Arc::new(|| {}), Box::new(Shared(fake.clone())));
+        let host =
+            DeckHost::new(paths, Arc::default(), senders, orders_tx, Arc::new(|| {}), Box::new(Shared(fake.clone())));
         (host, rx, orders_rx, fake)
     }
 
@@ -802,7 +841,8 @@ mod tests {
     }
 
     #[test]
-    fn a_run_on_a_copy_of_the_data_leaves_a_second_key_file_apart_that_goes_with_it_and_the_real_data_are_not_touched() {
+    fn a_run_on_a_copy_of_the_data_leaves_a_second_key_file_apart_that_goes_with_it_and_the_real_data_are_not_touched()
+    {
         let (paths, root) = copy_paths("deck-kopie");
         let apart = versekit_core::streamdeck::test_key_file_in(&versekit_core::testdir::fresh("deck-apart"));
         let (host, ..) = host_on(Paths::new(paths.host.clone()));
@@ -903,13 +943,19 @@ mod tests {
         assert!(orders.try_recv().is_err());
         // An older one: the file once.
         host.offer_newer_plugin("5.7.0.100", shipped()).expect("older");
-        assert_eq!(orders.try_iter().collect::<Vec<_>>(), vec![Order::PluginFile("C:/VerseKit/VerseKit.streamDeckPlugin".into())]);
+        assert_eq!(
+            orders.try_iter().collect::<Vec<_>>(),
+            vec![Order::PluginFile("C:/VerseKit/VerseKit.streamDeckPlugin".into())]
+        );
         // Declined in the Stream Deck program, the plugin starts again and tells the old version: not again.
         host.offer_newer_plugin("5.7.0.100", shipped()).expect("again");
         assert!(orders.try_recv().is_err(), "once per version VerseKit brings");
         // The next update of VerseKit brings a newer plugin: once more.
-        host.offer_newer_plugin("5.7.0.100", Some(("C:/VerseKit/VerseKit.streamDeckPlugin".into(), "5.7.2.300".into())))
-            .expect("next");
+        host.offer_newer_plugin(
+            "5.7.0.100",
+            Some(("C:/VerseKit/VerseKit.streamDeckPlugin".into(), "5.7.2.300".into())),
+        )
+        .expect("next");
         assert_eq!(orders.try_iter().count(), 1);
         // Without a plugin file beside VerseKit: nothing.
         host.offer_newer_plugin("5.7.0.100", None).expect("none");
@@ -964,12 +1010,18 @@ mod tests {
                     group: "g".into(),
                     how: How::Keyboard {
                         input: "ralt+y".into(),
-                        keys: versekit_core::anti_afk_key::parse("ralt+y").expect("keys"),
+                        keys: versekit_core::game_keys::parse("ralt+y").expect("keys"),
                     },
                     own: false,
                     deleted: false,
                 },
-                Resolved { action: "v_mouse".into(), group: "g".into(), how: How::MouseOnly, own: false, deleted: false },
+                Resolved {
+                    action: "v_mouse".into(),
+                    group: "g".into(),
+                    how: How::MouseOnly,
+                    own: false,
+                    deleted: false,
+                },
             ],
             ..Bindings::default()
         };
@@ -989,10 +1041,196 @@ mod tests {
         assert_eq!(fake.sent.lock().unwrap().len(), 4, "nothing more sent");
     }
 
+    /// A telemetry server of the game on this computer: it lists `listed` and answers each trigger as `reply` says
+    /// (`Ok(status)`: a message with that status of the game; `Err(code)`: an error of gRPC with that number, no
+    /// message). It keeps every request it took.
+    fn game_server(
+        listed: &'static [&'static str],
+        reply: Result<i64, u32>,
+    ) -> (std::net::SocketAddr, Arc<Mutex<Vec<Vec<u8>>>>) {
+        use std::io::{Read, Write};
+        use versekit_core::telemetry::{http2, wire::Writer};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("address");
+        let came = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&came);
+        std::thread::spawn(move || {
+            for peer in listener.incoming() {
+                let Ok(mut peer) = peer else { continue };
+                let _ = peer.set_read_timeout(Some(Duration::from_millis(150)));
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    match peer.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => request.extend_from_slice(&chunk[..n]),
+                        Err(_) if !request.is_empty() => break,
+                        Err(_) => {}
+                    }
+                }
+                let has = |needle: &[u8]| request.windows(needle.len()).any(|w| w == needle);
+                let message = if has(http2::LIST_PATH.as_bytes()) {
+                    Some(
+                        listed.iter().fold(Writer::new(), |w, name| w.message(1, Writer::new().text(1, name))).finish(),
+                    )
+                } else {
+                    reply.ok().map(|status| Writer::new().int(1, status).finish())
+                };
+                let wrong = !has(b"Bearer open-sesame");
+                kept.lock().unwrap().push(request);
+                let mut answer = http2::frame(4, 0, 0, &[]);
+                match (message, reply) {
+                    (_, _) if wrong => {
+                        // No passphrase, no answer: the status of a call without credentials.
+                        let mut block = vec![0x88, 0x00, 11];
+                        block.extend_from_slice(b"grpc-status\x0216");
+                        answer.extend(http2::frame(1, 0x5, 1, &block));
+                    }
+                    (Some(message), _) => {
+                        let mut data = vec![0u8];
+                        data.extend_from_slice(&(message.len() as u32).to_be_bytes());
+                        data.extend_from_slice(&message);
+                        answer.extend(http2::frame(1, 0x4, 1, &[0x88]));
+                        answer.extend(http2::frame(0, 0, 1, &data));
+                        answer.extend(http2::frame(1, 0x5, 1, &[0x88]));
+                    }
+                    (None, code) => {
+                        let digits = code.err().unwrap_or(0).to_string();
+                        let mut block = vec![0x88, 0x00, 11];
+                        block.extend_from_slice(b"grpc-status");
+                        block.push(digits.len() as u8);
+                        block.extend_from_slice(digits.as_bytes());
+                        answer.extend(http2::frame(1, 0x5, 1, &block));
+                    }
+                }
+                let _ = peer.write_all(&answer);
+                let _ = std::io::copy(&mut peer, &mut std::io::sink());
+            }
+        });
+        (address, came)
+    }
+
+    /// The passphrase the test server of the game wants.
+    fn game_key(with_passphrase: bool) -> versekit_core::telemetry::passphrase::Offer {
+        let passphrase =
+            with_passphrase.then(|| versekit_core::telemetry::passphrase::Passphrase::new("open-sesame").expect("ok"));
+        versekit_core::telemetry::passphrase::Offer { passphrase, port: None }
+    }
+
+    /// The host with the actions of a game server at `address`, once its list came (or, for a game that lists
+    /// nothing, once the look was made).
+    fn host_with_game(address: std::net::SocketAddr, with_passphrase: bool) -> (DeckHost, Arc<Fake>) {
+        let (mut host, _, _, fake) = host();
+        host.actions = Probe::at(address, move || game_key(with_passphrase), || true);
+        let until = Instant::now() + Duration::from_secs(10);
+        while host.actions.listing() == versekit_core::telemetry::action::Listing::NoServer && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (host, fake)
+    }
+
+    fn triggers(came: &Arc<Mutex<Vec<Vec<u8>>>>) -> usize {
+        came.lock().unwrap().iter().filter(|r| r.windows(17).any(|w| w == b"TriggerGameAction")).count()
+    }
+
+    #[test]
+    fn an_action_the_game_takes_goes_through_the_telemetry_with_the_passphrase_and_presses_no_key() {
+        let (address, came) = game_server(&["v_lights", "v_eject", "v_self_destruct", "visor_wipe"], Ok(1));
+        let (host, fake) = host_with_game(address, true);
+        // What the plugin learns: only actions of VerseKit, never ejecting, self-destruction or the visor.
+        let state = host.state();
+        let via: Vec<&str> =
+            state["spielaktion"]["ueber_spiel"].as_array().expect("list").iter().filter_map(|v| v.as_str()).collect();
+        assert_eq!(via, ["v_lights"]);
+        host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Down }).expect("down");
+        host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Up }).expect("up");
+        assert!(fake.sent.lock().unwrap().is_empty(), "no key pressed");
+        assert_eq!(triggers(&came), 1);
+        let all = came.lock().unwrap();
+        let mut sent = all.iter().filter(|r| r.windows(17).any(|w| w == b"TriggerGameAction")).peekable();
+        assert!(sent.peek().is_some());
+        assert!(sent.all(|r| r.windows(18).any(|w| w == b"Bearer open-sesame")), "the trigger carries the passphrase");
+        drop(all);
+        // Ejecting stays a key of its own, never a trigger, whatever the game lists.
+        let _ = host.command(&Command::GameAction { action: "v_eject".into(), phase: Phase::Down });
+        let _ = host.command(&Command::GameAction { action: "v_eject".into(), phase: Phase::Up });
+        assert_eq!(triggers(&came), 1, "no trigger for v_eject");
+        assert!(came.lock().unwrap().iter().all(|r| !r.windows(7).any(|w| w == b"v_eject")));
+    }
+
+    #[test]
+    fn nothing_is_triggered_without_a_press_not_by_looking_not_by_the_state_not_by_letting_go() {
+        let (address, came) = game_server(&["v_lights", "v_atc_request"], Ok(1));
+        let (host, _) = host_with_game(address, true);
+        for _ in 0..20 {
+            let _ = host.state();
+            let _ = host.actions.listing();
+            let _ = host.actions.takes(GameAction::Lights);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Letting go of a key that was never pressed, and the other commands, trigger nothing either.
+        let _ = host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Up });
+        assert_eq!(triggers(&came), 0, "no trigger without a press");
+        host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Down }).expect("down");
+        host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Up }).expect("up");
+        assert_eq!(triggers(&came), 1, "one press, one trigger");
+    }
+
+    #[test]
+    fn every_answer_of_the_game_to_a_press_is_told_and_a_game_that_takes_nothing_leaves_the_key() {
+        let binding = || Bindings {
+            mark: "m".into(),
+            list: vec![Resolved {
+                action: "v_lights".into(),
+                group: "g".into(),
+                how: How::Keyboard { input: "l".into(), keys: versekit_core::game_keys::parse("l").expect("keys") },
+                own: false,
+                deleted: false,
+            }],
+            ..Bindings::default()
+        };
+        // The game took the call and said why not: refused with its words, no key.
+        for (status, code) in [
+            (3, "tm_akt_karte"),
+            (4, "tm_akt_zu_schnell"),
+            (5, "tm_akt_fehlgeschlagen"),
+            (6, "tm_akt_halten"),
+            (7, "tm_akt_gefiltert"),
+        ] {
+            let (address, _) = game_server(&["v_lights"], Ok(status));
+            let (host, fake) = host_with_game(address, true);
+            *lock(&host.bindings) = binding();
+            let refused = host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Down });
+            assert_eq!(refused, Err(Refused { status: 409, code }), "{status}");
+            assert!(fake.sent.lock().unwrap().is_empty(), "{status}: no key");
+        }
+        // The game does not take the call from outside (off, or a passphrase it does not know): the key as before.
+        for (reply, with_passphrase) in [(Err(12), true), (Err(7), true), (Err(0), true)] {
+            let (address, _) = game_server(&["v_lights"], reply);
+            let (host, fake) = host_with_game(address, with_passphrase);
+            *lock(&host.bindings) = binding();
+            if host.blocked().is_some() {
+                continue;
+            }
+            host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Down }).expect("down");
+            host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Up }).expect("up");
+            assert_eq!(fake.sent.lock().unwrap().len(), 2, "{reply:?}: the key, down and up");
+        }
+    }
+
+    #[test]
+    fn a_game_asked_without_its_passphrase_takes_nothing_and_the_keys_stay_as_before() {
+        let (address, came) = game_server(&["v_lights"], Ok(1));
+        let (host, _) = host_with_game(address, false);
+        assert!(!host.actions.takes(GameAction::Lights), "refused without the passphrase");
+        let _ = host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Down });
+        assert_eq!(triggers(&came), 0, "nothing is sent where the game does not list the action");
+    }
+
     #[test]
     fn a_tap_on_the_deck_holds_the_key_as_long_as_the_game_wants_it_held() {
         let (host, _, _, fake) = host();
-        let keys = versekit_core::anti_afk_key::parse("lalt+lshift+b").expect("keys");
+        let keys = versekit_core::game_keys::parse("lalt+lshift+b").expect("keys");
         let profile = versekit_core::controls::Profile::from_xml(
             r#"<ActionMaps><ActivationMode name="delayed_press" onPress="1" multiTap="1" pressTriggerThreshold="0.25" releaseTriggerThreshold="-1"/>
                <actionmap name="spaceship_movement"><action name="v_master_mode_cycle_long" activationMode="delayed_press"/></actionmap></ActionMaps>"#,
@@ -1016,7 +1254,8 @@ mod tests {
         let pressed = Instant::now();
         let at = |ms: u64| pressed + Duration::from_millis(ms);
         *fake.clock.lock().unwrap() = Some(pressed);
-        host.command(&Command::GameAction { action: "v_master_mode_cycle_long".into(), phase: Phase::Down }).expect("down");
+        host.command(&Command::GameAction { action: "v_master_mode_cycle_long".into(), phase: Phase::Down })
+            .expect("down");
         *fake.clock.lock().unwrap() = Some(at(60));
         host.command(&Command::GameAction { action: "v_master_mode_cycle_long".into(), phase: Phase::Up }).expect("up");
         let ups = || fake.sent.lock().unwrap().iter().filter(|e| e.up).count();
@@ -1043,7 +1282,10 @@ mod tests {
             </ActionProfiles></ActionMaps>"#,
         );
         let names: Vec<String> =
-            ["vehicle_general.v_view_zoom_in", "gibt_es_nicht.v_view_zoom_in", "vehicle_general.v_nix"].iter().map(|s| s.to_string()).collect();
+            ["vehicle_general.v_view_zoom_in", "gibt_es_nicht.v_view_zoom_in", "vehicle_general.v_nix"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
         let list = with_qualified(game_binding::resolve_all(&own, &profile), &names, &own, &profile);
         let added: Vec<&Resolved> = list.iter().filter(|r| r.action.contains('.')).collect();
         assert_eq!(added.len(), 1, "{added:?}");
@@ -1052,10 +1294,13 @@ mod tests {
         let (host, _, _, _) = host();
         *lock(&host.bindings) = Bindings { mark: "m".into(), list, ..Bindings::default() };
         if host.blocked().is_none() {
-            let unknown = host.command(&Command::GameAction { action: "gibt_es_nicht.v_view_zoom_in".into(), phase: Phase::Down });
+            let unknown = host
+                .command(&Command::GameAction { action: "gibt_es_nicht.v_view_zoom_in".into(), phase: Phase::Down });
             assert_eq!(unknown, Err(Refused { status: 400, code: "aktion" }));
-            host.command(&Command::GameAction { action: "vehicle_general.v_view_zoom_in".into(), phase: Phase::Down }).expect("down");
-            host.command(&Command::GameAction { action: "vehicle_general.v_view_zoom_in".into(), phase: Phase::Up }).expect("up");
+            host.command(&Command::GameAction { action: "vehicle_general.v_view_zoom_in".into(), phase: Phase::Down })
+                .expect("down");
+            host.command(&Command::GameAction { action: "vehicle_general.v_view_zoom_in".into(), phase: Phase::Up })
+                .expect("up");
         }
     }
 
@@ -1073,7 +1318,11 @@ mod tests {
     #[test]
     fn the_readiness_says_the_game_the_log_and_how_many_keys_of_the_deck_have_no_key() {
         let (host, _, _, _) = host();
-        assert_eq!(host.readiness(&Snapshot::default()).keys_missing, 0, "the bindings not worked out yet: none counted");
+        assert_eq!(
+            host.readiness(&Snapshot::default()).keys_missing,
+            0,
+            "the bindings not worked out yet: none counted"
+        );
         // The bindings are known: of three actions on the deck one has a key, one only the mouse (missing, as the rule
         // of the bar says), one is unknown (no missing key: the bar does not count it either).
         // The mark of now: the state does not work the bindings out anew over the ones of the test.
@@ -1084,19 +1333,34 @@ mod tests {
                 Resolved {
                     action: "v_eject".into(),
                     group: "g".into(),
-                    how: How::Keyboard { input: "ralt+y".into(), keys: versekit_core::anti_afk_key::parse("ralt+y").expect("keys") },
+                    how: How::Keyboard {
+                        input: "ralt+y".into(),
+                        keys: versekit_core::game_keys::parse("ralt+y").expect("keys"),
+                    },
                     own: false,
                     deleted: false,
                 },
-                Resolved { action: "v_mouse".into(), group: "g".into(), how: How::MouseOnly, own: false, deleted: false },
+                Resolved {
+                    action: "v_mouse".into(),
+                    group: "g".into(),
+                    how: How::MouseOnly,
+                    own: false,
+                    deleted: false,
+                },
             ],
             missing: ["v_mouse".to_string()].into_iter().collect(),
             ..Bindings::default()
         };
         *lock(&host.snapshot) = Snapshot { game_runs: true, log_found: Some(true), ..Snapshot::default() };
-        assert_eq!(host.state()[streamdeck::FIELD_STATUS], json!({"spiel_laeuft": true, "log_ok": true, "tasten_fehlen": 1}));
+        assert_eq!(
+            host.state()[streamdeck::FIELD_STATUS],
+            json!({"spiel_laeuft": true, "log_ok": true, "tasten_fehlen": 1})
+        );
         *lock(&host.snapshot) = Snapshot { game_runs: false, log_found: None, ..Snapshot::default() };
-        assert_eq!(host.state()[streamdeck::FIELD_STATUS], json!({"spiel_laeuft": false, "log_ok": null, "tasten_fehlen": 1}));
+        assert_eq!(
+            host.state()[streamdeck::FIELD_STATUS],
+            json!({"spiel_laeuft": false, "log_ok": null, "tasten_fehlen": 1})
+        );
         assert_eq!(host.state()[streamdeck::FIELD_SHIP], Value::Null, "no ship before the log named one");
         host.set_ship(Some("Aegis Sabre"));
         assert_eq!(host.state()[streamdeck::FIELD_SHIP], json!({"name": "Aegis Sabre"}));
@@ -1109,7 +1373,13 @@ mod tests {
         let (host, _, _, _) = host();
         *lock(&host.bindings) = Bindings {
             mark: host.wanted_mark(),
-            list: vec![Resolved { action: "v_power_toggle_shields".into(), group: "spaceship_power".into(), how: How::MouseOnly, own: false, deleted: false }],
+            list: vec![Resolved {
+                action: "v_power_toggle_shields".into(),
+                group: "spaceship_power".into(),
+                how: How::MouseOnly,
+                own: false,
+                deleted: false,
+            }],
             ..Bindings::default()
         };
         let list = host.bindings();
@@ -1127,13 +1397,28 @@ mod tests {
         *lock(&host.bindings) = Bindings {
             mark: host.wanted_mark(),
             list: vec![
-                Resolved { action: "v_a".into(), group: "g".into(), how: keyboard("ralt+b"), own: false, deleted: false },
-                Resolved { action: "v_b".into(), group: "g".into(), how: keyboard("lalt+lshift+b"), own: true, deleted: false },
+                Resolved {
+                    action: "v_a".into(),
+                    group: "g".into(),
+                    how: keyboard("ralt+b"),
+                    own: false,
+                    deleted: false,
+                },
+                Resolved {
+                    action: "v_b".into(),
+                    group: "g".into(),
+                    how: keyboard("lalt+lshift+b"),
+                    own: true,
+                    deleted: false,
+                },
             ],
             ..Bindings::default()
         };
         let list = host.bindings();
-        assert_eq!((list["aktionen"][0]["unsicher"].clone(), list["aktionen"][1]["unsicher"].clone()), (json!(true), json!(false)));
+        assert_eq!(
+            (list["aktionen"][0]["unsicher"].clone(), list["aktionen"][1]["unsicher"].clone()),
+            (json!(true), json!(false))
+        );
     }
 
     #[test]
@@ -1144,8 +1429,20 @@ mod tests {
         *lock(&host.bindings) = Bindings {
             mark: host.wanted_mark(),
             list: vec![
-                Resolved { action: "v_master".into(), group: "g".into(), how: not_sendable(), own: true, deleted: false },
-                Resolved { action: "v_moveable".into(), group: "g".into(), how: not_sendable(), own: true, deleted: false },
+                Resolved {
+                    action: "v_master".into(),
+                    group: "g".into(),
+                    how: not_sendable(),
+                    own: true,
+                    deleted: false,
+                },
+                Resolved {
+                    action: "v_moveable".into(),
+                    group: "g".into(),
+                    how: not_sendable(),
+                    own: true,
+                    deleted: false,
+                },
             ],
             mouse_only: ["v_master".to_string()].into_iter().collect(),
             missing: ["v_moveable".to_string()].into_iter().collect(),

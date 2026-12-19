@@ -270,7 +270,9 @@ fn without_accents(text_: &str) -> String {
 /// and the game's own `_GS` classes (the Hammerhead is one) stay.
 pub fn ownable_class(class: &str) -> bool {
     let words: Vec<String> = class.to_ascii_lowercase().split('_').map(str::to_string).collect();
-    !words.iter().any(|w| matches!(w.as_str(), "unmanned" | "tutorial" | "indestructible" | "template" | "test" | "ai" | "npc"))
+    !words
+        .iter()
+        .any(|w| matches!(w.as_str(), "unmanned" | "tutorial" | "indestructible" | "template" | "test" | "ai" | "npc"))
 }
 
 /// One letter in lower case without its mark (`Ü`, `ū` and `ü` become `u`), one for one, so that places in a text
@@ -458,7 +460,8 @@ impl ErkulShips {
     /// from erkul whole; a slot of the game data without what fits (`passt`) or without a size takes them from
     /// erkul's slot of the same path, where erkul knows the ship. The ports right on a ship are such slots:
     /// p4kx gives them no kind and size yet.
-    pub fn merged(game: ErkulShips, erkul: ErkulShips) -> ErkulShips {        if game.is_empty() {
+    pub fn merged(game: ErkulShips, erkul: ErkulShips) -> ErkulShips {
+        if game.is_empty() {
             let mut erkul = erkul;
             erkul.fallback = erkul.keys.keys().cloned().collect();
             return erkul;
@@ -497,7 +500,8 @@ impl ErkulShips {
     }
 
     /// Whether the slots of this ship come from erkul because the game data lack the ship.
-    pub fn from_fallback(&self, id: ShipId) -> bool {        self.ident(id).is_some_and(|at| self.fallback.contains(&self.ships[at].0))
+    pub fn from_fallback(&self, id: ShipId) -> bool {
+        self.ident(id).is_some_and(|at| self.fallback.contains(&self.ships[at].0))
     }
 
     /// Whether any ship of the list comes from the game data.
@@ -625,7 +629,9 @@ impl ErkulShips {
     /// under it (editions share a store name).
     fn ident_by_shop(&self, wanted: &[String; 2]) -> Option<usize> {
         let mut found = self.ships.iter().enumerate().filter(|(_, (_, entry))| {
-            shop_names(entry).iter().any(|name| [erkul_slim(name), erkul_slim(&maker_once(name))].iter().any(|own| wanted.contains(own)))
+            shop_names(entry)
+                .iter()
+                .any(|name| [erkul_slim(name), erkul_slim(&maker_once(name))].iter().any(|own| wanted.contains(own)))
         });
         let first = found.next()?.0;
         found.next().is_none().then_some(first)
@@ -764,7 +770,8 @@ mod tests {
 
     #[test]
     fn a_ship_whose_slots_a_listed_name_finds_is_not_added_under_the_name_of_the_game() {
-        let entry = |name: &str, id: &str| vec![("name".to_string(), Value::str(name)), ("id".to_string(), Value::str(id))];
+        let entry =
+            |name: &str, id: &str| vec![("name".to_string(), Value::str(name)), ("id".to_string(), Value::str(id))];
         let ships = vec![
             ("aegssabreraven".to_string(), entry("Aegis Dynamics Sabre Raven", "aegs_sabre_raven")),
             ("gatahyun".to_string(), entry("Gatac Hyün", "gata_hyun")),
@@ -792,16 +799,28 @@ mod tests {
 
     #[test]
     fn copies_of_ships_for_a_purpose_of_the_game_are_not_offered() {
-        for class in ["MISC_Hull_C_Unmanned", "ANVL_C8_Pisces_Tutorial", "ANVL_Valkyrie_Indestructible", "X_Template", "AEGS_Gladius_AI"] {
+        for class in [
+            "MISC_Hull_C_Unmanned",
+            "ANVL_C8_Pisces_Tutorial",
+            "ANVL_Valkyrie_Indestructible",
+            "X_Template",
+            "AEGS_Gladius_AI",
+        ] {
             assert!(!ownable_class(class), "{class}");
         }
-        for class in ["AEGS_Hammerhead_GS", "AEGS_Reclaimer_Showdown", "GAMA_Hyun", "ARGO_RAFT_Collector_Indust", "AIR_Ship"] {
+        for class in
+            ["AEGS_Hammerhead_GS", "AEGS_Reclaimer_Showdown", "GAMA_Hyun", "ARGO_RAFT_Collector_Indust", "AIR_Ship"]
+        {
             assert!(ownable_class(class), "{class}");
         }
-        let entry = |name: &str, id: &str| vec![("name".to_string(), Value::str(name)), ("id".to_string(), Value::str(id))];
+        let entry =
+            |name: &str, id: &str| vec![("name".to_string(), Value::str(name)), ("id".to_string(), Value::str(id))];
         let game = ErkulShips::from_parts(
             "5".into(),
-            vec![("a".to_string(), entry("MISC Hull C", "MISC_Hull_C_Unmanned")), ("b".to_string(), entry("Gatac Hyūn", "GAMA_Hyun"))],
+            vec![
+                ("a".to_string(), entry("MISC Hull C", "MISC_Hull_C_Unmanned")),
+                ("b".to_string(), entry("Gatac Hyūn", "GAMA_Hyun")),
+            ],
             Vec::new(),
         );
         assert_eq!(uex(&[]).with_ships_of(&game).all_names(), ["Gatac Hyūn"]);
@@ -819,8 +838,18 @@ mod tests {
         let game = ErkulShips::from_parts(
             "5".into(),
             vec![
-                ("drakcutlassblackshipshowdown".to_string(), entry("Drake Interplanetary Drake Cutlass 2949 Best In Show Edition", "DRAK_Cutlass_Black_ShipShowdown", 46)),
-                ("anvlhornetf7mk2collectormod".to_string(), entry("Anvil Aerospace Anvil F7 Hornet Mk Wikelo", "ANVL_Hornet_F7_Mk2_Collector_Mod", 42)),
+                (
+                    "drakcutlassblackshipshowdown".to_string(),
+                    entry(
+                        "Drake Interplanetary Drake Cutlass 2949 Best In Show Edition",
+                        "DRAK_Cutlass_Black_ShipShowdown",
+                        46,
+                    ),
+                ),
+                (
+                    "anvlhornetf7mk2collectormod".to_string(),
+                    entry("Anvil Aerospace Anvil F7 Hornet Mk Wikelo", "ANVL_Hornet_F7_Mk2_Collector_Mod", 42),
+                ),
             ],
             Vec::new(),
         );
@@ -844,7 +873,10 @@ mod tests {
         let game = ErkulShips::from_parts(
             "5".into(),
             vec![
-                ("aegsretaliatorbase".to_string(), entry("Aegis Retaliator Bomber", "AEGS_Retaliator", &["Retaliator Base"])),
+                (
+                    "aegsretaliatorbase".to_string(),
+                    entry("Aegis Retaliator Bomber", "AEGS_Retaliator", &["Retaliator Base"]),
+                ),
                 ("anvlcarrack".to_string(), entry("Anvil Carrack", "ANVL_Carrack", &[])),
                 ("anvlvalkyrie".to_string(), entry("Anvil Valkyrie", "ANVL_Valkyrie", &["Liberator Twin", "Carrack"])),
                 ("rsiedition1".to_string(), entry("RSI Zephyr Alpha", "RSI_Zephyr_A", &["Zephyr Pack"])),
@@ -852,7 +884,9 @@ mod tests {
             ],
             Vec::new(),
         );
-        let found = |name| game.entry(ShipId { name, maker: "", short: "", maker_short: "" }).map(|e| text(e, "id").to_string());
+        let found = |name| {
+            game.entry(ShipId { name, maker: "", short: "", maker_short: "" }).map(|e| text(e, "id").to_string())
+        };
         assert_eq!(found("Retaliator Base").as_deref(), Some("AEGS_Retaliator"), "by the name of the store");
         assert_eq!(found("Aegis Retaliator Base").as_deref(), Some("AEGS_Retaliator"), "with the maker");
         assert_eq!(found("Carrack").as_deref(), Some("ANVL_Carrack"), "the name of the game wins over a store name");
@@ -1072,7 +1106,10 @@ mod tests {
         assert!(!merged.from_fallback(id("Nobody", "")), "an unknown ship has no slots at all");
         assert!(merged.has_game_data());
         // Counter-check: without game data it is erkul alone, every ship of it a fallback.
-        let erkul_only = ErkulShips::merged(ErkulShips::default(), ErkulShips::from_parts("e".into(), ships(r#"{"x": {"slots": []}}"#), vec![]));
+        let erkul_only = ErkulShips::merged(
+            ErkulShips::default(),
+            ErkulShips::from_parts("e".into(), ships(r#"{"x": {"slots": []}}"#), vec![]),
+        );
         assert_eq!(erkul_only.game_version(), "e");
         assert!(erkul_only.from_fallback(id("", "x")));
         assert!(!erkul_only.has_game_data());

@@ -103,7 +103,11 @@ fn the_window_is_layered_topmost_never_activated_and_lets_clicks_through() {
 fn the_window_leaves_itself_out_of_the_screen_grab_where_the_system_can() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
     assert!(can_exclude_from_capture(Some("19041")) && can_exclude_from_capture(Some("26200")));
-    assert!(!can_exclude_from_capture(Some("18363")) && !can_exclude_from_capture(Some("")) && !can_exclude_from_capture(None));
+    assert!(
+        !can_exclude_from_capture(Some("18363"))
+            && !can_exclude_from_capture(Some(""))
+            && !can_exclude_from_capture(None)
+    );
     let affinity = on_hidden_desktop(|| {
         let window = ScanWindow::create().expect("window");
         let mut affinity = u32::MAX;

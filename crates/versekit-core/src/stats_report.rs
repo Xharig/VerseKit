@@ -239,7 +239,12 @@ pub fn counted<'a>(sessions: &'a [Session], own: &OwnHandles) -> Vec<&'a Session
 /// `spielzeit.json` (`spans`) without those whose evaluated session belongs to another account, and the session
 /// running now. A period without an evaluation (the log is gone) counts: its account is unknown. The play time of
 /// the statistics; the head bar counts every account ([`playtime::played_spans`]).
-pub fn own_spans(stats: &[Session], spans: &[(i64, i64)], running: Option<(i64, i64)>, own: &OwnHandles) -> Vec<(i64, i64)> {
+pub fn own_spans(
+    stats: &[Session],
+    spans: &[(i64, i64)],
+    running: Option<(i64, i64)>,
+    own: &OwnHandles,
+) -> Vec<(i64, i64)> {
     let by_start: HashMap<i64, &Session> = stats.iter().map(|s| (s.from, s)).collect();
     let mut all: Vec<(i64, i64)> = spans
         .iter()
@@ -287,7 +292,8 @@ pub fn account_times(
     let mut groups: Vec<Group> = Vec::new();
     let mut unassigned: Vec<(i64, i64)> = Vec::new();
     let mut put = |handle: Option<&str>, span: (i64, i64), unassigned: &mut Vec<(i64, i64)>| {
-        let Some(handle) = handle.map(crate::text::py_strip).filter(|h| !h.is_empty() && *h != crate::logsource::ALL_ACCOUNTS)
+        let Some(handle) =
+            handle.map(crate::text::py_strip).filter(|h| !h.is_empty() && *h != crate::logsource::ALL_ACCOUNTS)
         else {
             unassigned.push(span);
             return;
@@ -1532,10 +1538,13 @@ mod tests {
     /// found there like any other key; a part the file does not hold stays as the game wrote it.
     #[test]
     fn a_generated_place_of_5_0_is_named_by_its_name_part_or_by_the_name_behind_its_key() {
-        let names: Names = [("starchitect_cluster_prefix_0012", "Echo"), ("starchitect_sector_nyx1_0001", "Unified Autonomous Region")]
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
+        let names: Names = [
+            ("starchitect_cluster_prefix_0012", "Echo"),
+            ("starchitect_sector_nyx1_0001", "Unified Autonomous Region"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
         let read = |key: &str| place_parts(key, &names).name;
         assert_eq!(read("Starchitect_Cluster_Prefix_0012"), "Echo");
         assert_eq!(read("Starchitect_Sector_Nyx1_0001"), "Unified Autonomous Region");

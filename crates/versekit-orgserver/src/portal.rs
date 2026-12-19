@@ -30,7 +30,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Value, json};
 
-use crate::admin::{self, Actor, Ctx, badge, count_line, found, list_card, percent_encode, redirect, search_form, shell};
+use crate::admin::{
+    self, Actor, Ctx, badge, count_line, found, list_card, percent_encode, redirect, search_form, shell,
+};
 use crate::http::{Request, Response, escape_html, value};
 use crate::look::{german, icon, page_with_head, pick};
 use crate::panel::{Tone, note_box};
@@ -313,7 +315,9 @@ pub fn base64(bytes: &[u8], url: bool) -> String {
     };
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
-        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
         for i in 0..4 {
             if i <= chunk.len() {
                 out.push(table[((n >> (18 - 6 * i)) & 63) as usize] as char);
@@ -339,7 +343,13 @@ fn invisible(c: char) -> bool {
 /// A name from Discord as shown: without control characters and without characters that turn or hide text,
 /// trimmed, at most 100 characters.
 fn clean_name(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control() && !invisible(*c)).collect::<String>().trim().chars().take(NAME_MAX).collect()
+    text.chars()
+        .filter(|c| !c.is_control() && !invisible(*c))
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(NAME_MAX)
+        .collect()
 }
 
 fn secure(server: &Server) -> bool {
@@ -475,8 +485,13 @@ pub(crate) fn handle(server: &Server, request: &Request, now: u64) -> Response {
     let (session, role, name) = match found {
         Some(Some(found)) => found,
         Some(None) => {
-            let text = pick(de, "Du hast keinen Zugang mehr. Frag die Orga-Leitung.", "You no longer have access. Ask the org's leadership.");
-            return message(server, de, 403, Tone::Warn, text).with_header("Set-Cookie", &clear(server, session_cookie(server), true));
+            let text = pick(
+                de,
+                "Du hast keinen Zugang mehr. Frag die Orga-Leitung.",
+                "You no longer have access. Ask the org's leadership.",
+            );
+            return message(server, de, 403, Tone::Warn, text)
+                .with_header("Set-Cookie", &clear(server, session_cookie(server), true));
         }
         None if method == "GET" && path == ROOT => {
             let out = value(&request.query_pairs(), "out").is_some();
@@ -521,10 +536,19 @@ fn start(server: &Server, discord: &Discord, de: bool, now: u64) -> Response {
         let logins = &mut state.portal.logins;
         logins.retain(|l| l.expires > now);
         if logins.len() >= LOGINS_MAX {
-            let busy = pick(de, "Gerade melden sich zu viele an. Versuch es in einer Minute wieder.", "Too many logins just now. Try again in a minute.");
+            let busy = pick(
+                de,
+                "Gerade melden sich zu viele an. Versuch es in einer Minute wieder.",
+                "Too many logins just now. Try again in a minute.",
+            );
             return message(server, de, 429, Tone::Warn, busy).with_header("Retry-After", "60");
         }
-        logins.push(LoginStart { state: hash(&state_token), binding: hash(&binding), verifier: verifier.clone(), expires: now + LOGIN_SECONDS });
+        logins.push(LoginStart {
+            state: hash(&state_token),
+            binding: hash(&binding),
+            verifier: verifier.clone(),
+            expires: now + LOGIN_SECONDS,
+        });
     }
     let target = format!(
         "{AUTHORIZE_URL}?response_type=code&client_id={client}&scope={scope}&state={state_token}&redirect_uri={redirect}\
@@ -578,7 +602,11 @@ fn ask_discord(server: &Server, discord: &Discord, code: &str, verifier: &str) -
         percent_encode(&redirect_uri(server)),
         percent_encode(verifier),
     );
-    let headers = [("Content-Type", "application/x-www-form-urlencoded"), ("Accept", "application/json"), ("Authorization", auth.as_str())];
+    let headers = [
+        ("Content-Type", "application/x-www-form-urlencoded"),
+        ("Accept", "application/json"),
+        ("Authorization", auth.as_str()),
+    ];
     let answer = outbound.exchange("POST", TOKEN_URL, &headers, form.as_bytes()).map_err(Failure::Broken)?;
     if answer.status == 429 {
         return Err(Failure::Busy);
@@ -587,7 +615,11 @@ fn ask_discord(server: &Server, discord: &Discord, code: &str, verifier: &str) -
         return Err(Failure::Broken(format!("the token endpoint of Discord answered {}", answer.status)));
     }
     let tokens = answer.json_body();
-    let given = tokens.get("access_token").and_then(Value::as_str).filter(|t| !t.is_empty() && t.len() <= 4096).map(str::to_string);
+    let given = tokens
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty() && t.len() <= 4096)
+        .map(str::to_string);
     // Revoking one token of an authorization ends all of them, the refresh token too; a failure is not told apart,
     // the token runs out at Discord by itself.
     let revoke = |token: &str| {
@@ -598,14 +630,16 @@ fn ask_discord(server: &Server, discord: &Discord, code: &str, verifier: &str) -
     let Some(access) = given else {
         return Err(Failure::Broken("Discord sent no access token".into()));
     };
-    let bearer_type = tokens.get("token_type").and_then(Value::as_str).is_some_and(|t| t.eq_ignore_ascii_case("Bearer"));
+    let bearer_type =
+        tokens.get("token_type").and_then(Value::as_str).is_some_and(|t| t.eq_ignore_ascii_case("Bearer"));
     if !bearer_type || access.len() > 512 || !access.bytes().all(|b| b.is_ascii_graphic()) {
         revoke(&access);
         return Err(Failure::Broken("Discord sent no bearer token that fits".into()));
     }
     let bearer = format!("Bearer {access}");
     let url = format!("{API_URL}/users/@me/guilds/{}/member", discord.guild_id);
-    let member = outbound.exchange("GET", &url, &[("Accept", "application/json"), ("Authorization", bearer.as_str())], b"");
+    let member =
+        outbound.exchange("GET", &url, &[("Accept", "application/json"), ("Authorization", bearer.as_str())], b"");
     revoke(&access);
     let member = member.map_err(Failure::Broken)?;
     match member.status {
@@ -619,8 +653,13 @@ fn ask_discord(server: &Server, discord: &Discord, code: &str, verifier: &str) -
         return Err(Failure::NotMember);
     }
     let user = body.get("user").ok_or_else(|| Failure::Broken("the member has no user".into()))?;
-    let id = user.get("id").and_then(Value::as_str).filter(|id| snowflake(id)).ok_or_else(|| Failure::Broken("the user has no id".into()))?;
-    let text = |object: &Value, key: &str| object.get(key).and_then(Value::as_str).map(clean_name).filter(|s| !s.is_empty());
+    let id = user
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| snowflake(id))
+        .ok_or_else(|| Failure::Broken("the user has no id".into()))?;
+    let text =
+        |object: &Value, key: &str| object.get(key).and_then(Value::as_str).map(clean_name).filter(|s| !s.is_empty());
     let username = text(user, "username").unwrap_or_else(|| id.to_string());
     let name = text(&body, "nick").or_else(|| text(user, "global_name")).unwrap_or_else(|| username.clone());
     let roles: Vec<String> = body
@@ -663,8 +702,14 @@ fn callback(server: &Server, discord: &Discord, request: &Request, de: bool, now
         let minute = now / 60;
         portal.callbacks = if portal.callbacks.0 == minute { (minute, portal.callbacks.1 + 1) } else { (minute, 1) };
         if portal.callbacks.1 > CALLBACKS_PER_MINUTE {
-            let busy = pick(de, "Gerade melden sich zu viele an. Versuch es in einer Minute wieder.", "Too many logins just now. Try again in a minute.");
-            return message(server, de, 429, Tone::Warn, busy).with_header("Retry-After", "60").with_header("Set-Cookie", &clear_login);
+            let busy = pick(
+                de,
+                "Gerade melden sich zu viele an. Versuch es in einer Minute wieder.",
+                "Too many logins just now. Try again in a minute.",
+            );
+            return message(server, de, 429, Tone::Warn, busy)
+                .with_header("Retry-After", "60")
+                .with_header("Set-Cookie", &clear_login);
         }
         login.verifier
     };
@@ -676,8 +721,9 @@ fn callback(server: &Server, discord: &Discord, request: &Request, de: bool, now
     if value(&query, "iss").is_some_and(|iss| iss != ISSUER) {
         return message(server, de, 400, Tone::Warn, stale).with_header("Set-Cookie", &clear_login);
     }
-    let Some(code) = value(&query, "code").filter(|c| !c.is_empty() && c.len() <= 256 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b)))
-    else {
+    let Some(code) = value(&query, "code").filter(|c| {
+        !c.is_empty() && c.len() <= 256 && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+    }) else {
         return message(server, de, 400, Tone::Warn, stale).with_header("Set-Cookie", &clear_login);
     };
     let found = match ask_discord(server, discord, code, &verifier) {
@@ -691,8 +737,14 @@ fn callback(server: &Server, discord: &Discord, request: &Request, de: bool, now
             return message(server, de, 403, Tone::Warn, text).with_header("Set-Cookie", &clear_login);
         }
         Err(Failure::Busy) => {
-            let text = pick(de, "Discord ist gerade überlastet. Versuch es in einer Minute wieder.", "Discord is busy just now. Try again in a minute.");
-            return message(server, de, 503, Tone::Warn, text).with_header("Retry-After", "60").with_header("Set-Cookie", &clear_login);
+            let text = pick(
+                de,
+                "Discord ist gerade überlastet. Versuch es in einer Minute wieder.",
+                "Discord is busy just now. Try again in a minute.",
+            );
+            return message(server, de, 503, Tone::Warn, text)
+                .with_header("Retry-After", "60")
+                .with_header("Set-Cookie", &clear_login);
         }
         Err(Failure::Broken(why)) => {
             eprintln!("portal: login through Discord failed: {why}");
@@ -708,10 +760,12 @@ fn callback(server: &Server, discord: &Discord, request: &Request, de: bool, now
     let portal = &mut state.portal;
     if !portal.users.contains_key(&found.id) && portal.users.len() >= USERS_MAX {
         drop(state);
-        let full = pick(de, "Das Portal ist voll. Frag die Orga-Leitung.", "The portal is full. Ask the org's leadership.");
+        let full =
+            pick(de, "Das Portal ist voll. Frag die Orga-Leitung.", "The portal is full. Ask the org's leadership.");
         return message(server, de, 503, Tone::Warn, full).with_header("Set-Cookie", &clear_login);
     }
-    let user = portal.users.entry(found.id.clone()).or_insert_with(|| PortalUser { first: now, ..PortalUser::default() });
+    let user =
+        portal.users.entry(found.id.clone()).or_insert_with(|| PortalUser { first: now, ..PortalUser::default() });
     user.name = found.name.clone();
     user.username = found.username;
     user.roles = found.roles;
@@ -722,8 +776,12 @@ fn callback(server: &Server, discord: &Discord, request: &Request, de: bool, now
         server.save(&state);
         drop(state);
         let text = if manual == Manual::Blocked {
-            pick(de, "Dein Zugang zum Portal ist gesperrt. Frag die Orga-Leitung.", "Your access to the portal is blocked. Ask the org's leadership.")
-                .to_string()
+            pick(
+                de,
+                "Dein Zugang zum Portal ist gesperrt. Frag die Orga-Leitung.",
+                "Your access to the portal is blocked. Ask the org's leadership.",
+            )
+            .to_string()
         } else {
             pick(
                 de,
@@ -757,7 +815,9 @@ fn callback(server: &Server, discord: &Discord, request: &Request, de: bool, now
         title = pick(de, "Mitglieder-Portal", "Members' portal"),
         note = note_box(
             Tone::Good,
-            &pick(de, "Angemeldet als {n} ({r}).", "Logged in as {n} ({r}).").replace("{n}", &found.name).replace("{r}", role_label(role, de)),
+            &pick(de, "Angemeldet als {n} ({r}).", "Logged in as {n} ({r}).")
+                .replace("{n}", &found.name)
+                .replace("{r}", role_label(role, de)),
         ),
         go = icon("arrow-left"),
         next = pick(de, "Weiter zum Portal", "On to the portal"),
@@ -765,9 +825,17 @@ fn callback(server: &Server, discord: &Discord, request: &Request, de: bool, now
     // A page of this server leads on instead of a redirect: a cookie with SameSite=Strict is sent from the next
     // page on, not on a redirect that started at Discord.
     let head = format!("<meta http-equiv=\"refresh\" content=\"0;url={ROOT}\">");
-    let page = page_with_head(de, &config.name, &config.tag, pick(de, "Mitglieder-Portal", "Members' portal"), &body, &head);
+    let page =
+        page_with_head(de, &config.name, &config.tag, pick(de, "Mitglieder-Portal", "Members' portal"), &body, &head);
     admin::language(Response::html(200, page), de)
-        .with_header("Set-Cookie", &format!("{}={token}; Max-Age={SESSION_SECONDS}{}", session_cookie(server), cookie_attributes(server, true)))
+        .with_header(
+            "Set-Cookie",
+            &format!(
+                "{}={token}; Max-Age={SESSION_SECONDS}{}",
+                session_cookie(server),
+                cookie_attributes(server, true)
+            ),
+        )
         .with_header("Set-Cookie", &clear_login)
 }
 
@@ -856,7 +924,13 @@ pub(crate) fn access_page(ctx: &Ctx) -> Response {
     let note = if !ctx.query("gespeichert").is_empty() {
         note_box(Tone::Good, ctx.say("Gespeichert.", "Saved."))
     } else if !ctx.query("vergessen").is_empty() {
-        note_box(Tone::Good, ctx.say("Vergessen. Meldet sich die Person wieder an, steht sie wieder hier.", "Forgotten. If the person logs in again, they show here again."))
+        note_box(
+            Tone::Good,
+            ctx.say(
+                "Vergessen. Meldet sich die Person wieder an, steht sie wieder hier.",
+                "Forgotten. If the person logs in again, they show here again.",
+            ),
+        )
     } else if unmapped {
         note_box(
             Tone::Warn,
@@ -868,11 +942,18 @@ pub(crate) fn access_page(ctx: &Ctx) -> Response {
     } else {
         String::new()
     };
-    let options: String = [("all", ctx.say("Alle", "All")), ("waiting", ctx.say("Wartet", "Waiting")), ("blocked", ctx.say("Gesperrt", "Blocked"))]
-        .iter()
-        .map(|(v, l)| format!("<option value=\"{v}\"{}>{l}</option>", if *v == wanted { " selected" } else { "" }))
-        .collect();
-    let select = format!("<label class=\"unsichtbar\" for=\"s\">{}</label><select id=\"s\" name=\"status\">{options}</select>", ctx.say("Zustand", "State"));
+    let options: String = [
+        ("all", ctx.say("Alle", "All")),
+        ("waiting", ctx.say("Wartet", "Waiting")),
+        ("blocked", ctx.say("Gesperrt", "Blocked")),
+    ]
+    .iter()
+    .map(|(v, l)| format!("<option value=\"{v}\"{}>{l}</option>", if *v == wanted { " selected" } else { "" }))
+    .collect();
+    let select = format!(
+        "<label class=\"unsichtbar\" for=\"s\">{}</label><select id=\"s\" name=\"status\">{options}</select>",
+        ctx.say("Zustand", "State")
+    );
     let body = format!(
         "{note}<p class=\"einleitung\">{intro}</p>{search}{count}{card}<p class=\"hinweis\">{hint}</p>",
         intro = ctx.say(
@@ -895,7 +976,10 @@ fn target(ctx: &Ctx) -> Result<String, Response> {
     let form = ctx.request.form();
     let id = value(&form, "user").unwrap_or_default().to_string();
     if matches!(&ctx.actor, Actor::Member { id: me, .. } if *me == id) {
-        let own = ctx.say("Deine eigene Rolle ändert eine andere Person der Leitung.", "Another person of the lead changes your own role.");
+        let own = ctx.say(
+            "Deine eigene Rolle ändert eine andere Person der Leitung.",
+            "Another person of the lead changes your own role.",
+        );
         return Err(shell(ctx, "/access", ctx.say("Zugang", "Access"), &note_box(Tone::Warn, own), 409));
     }
     if !ctx.server.lock().portal.users.contains_key(&id) {
@@ -944,9 +1028,13 @@ fn ids(text: &str, field: &str, de: bool) -> Result<Vec<String>, String> {
     let mut list: Vec<String> = Vec::new();
     for part in text.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|p| !p.is_empty()) {
         if !snowflake(part) {
-            return Err(pick(de, "{f}: „{v}“ ist keine Rollen-ID (17 bis 20 Ziffern).", "{f}: \"{v}\" is no role id (17 to 20 digits).")
-                .replace("{f}", field)
-                .replace("{v}", &part.chars().take(40).collect::<String>()));
+            return Err(pick(
+                de,
+                "{f}: „{v}“ ist keine Rollen-ID (17 bis 20 Ziffern).",
+                "{f}: \"{v}\" is no role id (17 to 20 digits).",
+            )
+            .replace("{f}", field)
+            .replace("{v}", &part.chars().take(40).collect::<String>()));
         }
         if !list.iter().any(|l| l == part) {
             list.push(part.to_string());
@@ -997,7 +1085,9 @@ pub(crate) fn settings_page(ctx: &Ctx, typed: Option<(&RoleMap, [&str; 3], &str)
     };
     let note = match error {
         Some(error) => note_box(Tone::Warn, error),
-        None if !ctx.query("gespeichert").is_empty() => note_box(Tone::Good, ctx.say("Gespeichert. Die Rollen gelten sofort.", "Saved. The roles count at once.")),
+        None if !ctx.query("gespeichert").is_empty() => {
+            note_box(Tone::Good, ctx.say("Gespeichert. Die Rollen gelten sofort.", "Saved. The roles count at once."))
+        }
         None => String::new(),
     };
     let field = |id: &str, name: &str, label: &str, value: &str| {
@@ -1090,7 +1180,10 @@ mod tests {
         assert_eq!(base64(b"foobar", false), "Zm9vYmFy");
         assert_eq!(base64(&[0xfb, 0xff], true), "-_8");
         // The value Python's hashlib.sha256 and base64.urlsafe_b64encode give for the same verifier.
-        assert_eq!(challenge("dBjftJeZ4CVP-mJ92K1PdHtvoqwjj7O7r3oNnUgnu9M"), "0QxjMJrz8qVBDQ_6nWn6UvSyRSoSYi4CnKbr7MSLaNc");
+        assert_eq!(
+            challenge("dBjftJeZ4CVP-mJ92K1PdHtvoqwjj7O7r3oNnUgnu9M"),
+            "0QxjMJrz8qVBDQ_6nWn6UvSyRSoSYi4CnKbr7MSLaNc"
+        );
     }
 
     #[test]
@@ -1104,8 +1197,13 @@ mod tests {
         assert!(Discord::new("81384788765712384", "kurz", "81384788765712384").is_err());
         let discord = Discord::new("81384788765712384", "0123456789abcdef0123", "81384788765712385").unwrap();
         assert!(!format!("{discord:?}").contains("0123456789abcdef"), "the secret never shows");
-        let map = RoleMap { member: vec!["1".into()], logistics: vec!["2".into()], lead: vec!["3".into()], everyone: false };
-        let user = |roles: &[&str], manual| PortalUser { roles: roles.iter().map(|r| r.to_string()).collect(), manual, ..PortalUser::default() };
+        let map =
+            RoleMap { member: vec!["1".into()], logistics: vec!["2".into()], lead: vec!["3".into()], everyone: false };
+        let user = |roles: &[&str], manual| PortalUser {
+            roles: roles.iter().map(|r| r.to_string()).collect(),
+            manual,
+            ..PortalUser::default()
+        };
         assert_eq!(effective(&user(&["1", "3"], Manual::Auto), &map), Some(Role::Lead), "the highest role counts");
         assert_eq!(effective(&user(&["2"], Manual::Auto), &map), Some(Role::Logistics));
         assert_eq!(effective(&user(&[], Manual::Auto), &map), None, "without a role the login waits");

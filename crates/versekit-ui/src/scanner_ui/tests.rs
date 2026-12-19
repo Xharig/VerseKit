@@ -667,7 +667,13 @@ fn the_arrow_keys_keep_the_focus_on_the_model_with_buttons_beside_it() {
     // The frame the model asks for when it gains the focus.
     assert!(ctx.has_requested_repaint(), "the focus asks for a frame");
     run(vec![], 0.25, &mut frame);
-    let key = |key: Key| Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    let key = |key: Key| Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
     // Four presses in a row: each one moves the frame, none moves the focus to a button.
     for (step, time) in [(1, 0.3), (2, 0.4), (3, 0.5), (4, 0.6)] {
         run(vec![key(Key::ArrowDown)], time, &mut frame);
@@ -686,7 +692,9 @@ fn a_small_frame_can_still_be_taken_by_its_inside_and_a_large_one_by_its_corners
     // A large frame: the full reach of a handle.
     let large = Some([200, 200, 400, 300]);
     let (across, down) = handle_reach(rect, large);
-    assert!((across - HANDLE_REACH / 460.0 * 1000.0).abs() < 0.01 && (down - HANDLE_REACH / 258.75 * 1000.0).abs() < 0.01);
+    assert!(
+        (across - HANDLE_REACH / 460.0 * 1000.0).abs() < 0.01 && (down - HANDLE_REACH / 258.75 * 1000.0).abs() < 0.01
+    );
     assert_eq!(grip_at(large, (200.0 + across * 0.9, 200.0), (across, down)), Grip::Corner(0));
 }
 
@@ -712,7 +720,9 @@ fn the_handle_under_the_pointer_grows_and_the_focus_rings_the_model() {
         rects(shapes).into_iter().filter(|r| (r.rect.width() - HANDLE * 1.5).abs() < 0.5 && r.fill == HUD_TEXT).count()
     };
     let ring = |shapes: &[egui::epaint::ClippedShape], rect: Rect| {
-        rects(shapes).into_iter().any(|r| r.stroke.color == color(scheme.accent) && r.rect.contains_rect(rect.expand(1.0)))
+        rects(shapes)
+            .into_iter()
+            .any(|r| r.stroke.color == color(scheme.accent) && r.rect.contains_rect(rect.expand(1.0)))
     };
     let (rect, plain) = draw(vec![], 0.0, &mut frame);
     assert_eq!(big(&plain), 0, "no handle grown without the pointer");
@@ -748,9 +758,18 @@ fn the_buttons_and_the_line_of_the_game_picture_fit_into_the_cards_in_both_langu
             let (mut over, mut shown) = (0.0f32, Vec::new());
             for _ in 0..2 {
                 let mut out = ctx.run_ui(
-                    RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 1400.0))), ..Default::default() },
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 1400.0))),
+                        ..Default::default()
+                    },
                     |ui| {
-                        model_cards(ui, scheme, &mut state, ["Lage", "", &t("s_sg_lage_mitte")], ["Rahmen", "", &t("s_sg_rahmen_weg")]);
+                        model_cards(
+                            ui,
+                            scheme,
+                            &mut state,
+                            ["Lage", "", &t("s_sg_lage_mitte")],
+                            ["Rahmen", "", &t("s_sg_rahmen_weg")],
+                        );
                         over = (ui.min_rect().width() - width).max(0.0);
                     },
                 );
@@ -761,7 +780,10 @@ fn the_buttons_and_the_line_of_the_game_picture_fit_into_the_cards_in_both_langu
             let grab = versekit_core::screen_grab::supported();
             for key in ["s_sg_rahmen_weg", "s_sg_rahmen_zeigen", "s_sg_bild_abbrechen"] {
                 if key != "s_sg_bild_abbrechen" || grab {
-                    assert!(shown.iter().any(|s| s.eq_ignore_ascii_case(&t(key))), "{choice:?} {width}: {key} missing in {shown:?}");
+                    assert!(
+                        shown.iter().any(|s| s.eq_ignore_ascii_case(&t(key))),
+                        "{choice:?} {width}: {key} missing in {shown:?}"
+                    );
                 }
             }
             if grab {
@@ -1061,17 +1083,16 @@ fn the_button_starts_the_countdown_and_while_it_runs_stops_it() {
     // A made-up screen: the check never grabs the real one.
     state.screen = || Box::new(MadeScreen(None));
     // Draws the cards; gives the texts and where the text `wanted` stands.
-    let frame =|state: &mut ScannerState, events: Vec<Event>, time: f64, wanted: &str| {
+    let frame = |state: &mut ScannerState, events: Vec<Event>, time: f64, wanted: &str| {
         let mut out = ctx.run_ui(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(700.0, 1400.0))),
-                ..input(events, time)
-            },
+            RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(700.0, 1400.0))), ..input(events, time) },
             |ui| model_cards(ui, scheme, state, ["Lage", "", "x"], ["Rahmen", "", "y"]),
         );
         out.textures_delta.clear();
         let at = out.shapes.iter().find_map(|clipped| match &clipped.shape {
-            egui::epaint::Shape::Text(text) if text.galley.text() == wanted => Some(text.visual_bounding_rect().center()),
+            egui::epaint::Shape::Text(text) if text.galley.text() == wanted => {
+                Some(text.visual_bounding_rect().center())
+            }
             _ => None,
         });
         (texts(&out.shapes), at)
@@ -1421,7 +1442,10 @@ fn the_two_models_stand_side_by_side_only_where_each_keeps_its_least_width() {
     let _language = crate::language_lock();
     set_thread_language(Choice::De);
     let (left, right, over) = card_titles(1400.0);
-    assert!((left.y - right.y).abs() < 1.0 && right.x > left.x + crate::widgets::PICTURE_MIN_WIDTH, "side by side: {left:?} {right:?}");
+    assert!(
+        (left.y - right.y).abs() < 1.0 && right.x > left.x + crate::widgets::PICTURE_MIN_WIDTH,
+        "side by side: {left:?} {right:?}"
+    );
     assert!(over <= 0.5, "sticks out by {over} at 1400");
     for width in [900.0, 400.0, 300.0] {
         let (upper, lower, over) = card_titles(width);

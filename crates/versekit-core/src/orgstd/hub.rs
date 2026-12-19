@@ -80,11 +80,20 @@ impl ConnectionView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Login {
     /// The discovery document and the code are being fetched.
-    Looking { address: String },
+    Looking {
+        address: String,
+    },
     /// The member types `user_code` at `verification_uri`.
-    Code { org: String, user_code: String, verification_uri: String },
+    Code {
+        org: String,
+        user_code: String,
+        verification_uri: String,
+    },
     /// Connected as `member` to `org`.
-    Connected { org: String, member: String },
+    Connected {
+        org: String,
+        member: String,
+    },
     Failed(OrgError),
 }
 
@@ -94,7 +103,9 @@ pub enum Outcome {
     Checked,
     Failed(OrgError),
     /// Disconnected; `false` when the server could not be told and only this computer forgot it.
-    Disconnected { told: bool },
+    Disconnected {
+        told: bool,
+    },
 }
 
 /// Everything the page draws.

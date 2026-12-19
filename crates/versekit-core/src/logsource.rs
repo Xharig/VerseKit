@@ -1203,7 +1203,8 @@ impl<'p> LogSource<'p> {
     /// Opens the game folder's `logbackups`, every preserved log and the running `Game.log` once.
     fn all_logs_readable(&self) -> Result<(), ReadAllError> {
         let folder = self.paths.game_folder().ok_or(ReadAllError::NoGameFolder)?;
-        let unreadable = |path: &str, e: io::Error| ReadAllError::Unreadable { path: path.to_string(), reason: e.to_string() };
+        let unreadable =
+            |path: &str, e: io::Error| ReadAllError::Unreadable { path: path.to_string(), reason: e.to_string() };
         let backups = self.paths.host.flavor.join(&folder, "logbackups");
         if Path::new(&backups).is_dir() {
             fs::read_dir(&backups).map_err(|e| unreadable(&backups, e))?;

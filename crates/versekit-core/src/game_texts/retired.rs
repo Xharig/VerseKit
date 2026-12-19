@@ -210,10 +210,7 @@ mod tests {
             .unwrap();
         assert!(translation::set_user_cfg(&s.paths, &root, "german_(germany)", None));
         let inputs = prepare(&s.paths, &NoArchive, "");
-        assert!(matches!(
-            injection::apply_texts(&s.paths, &ini, "german_(germany)", &inputs, false),
-            Outcome::Done(_)
-        ));
+        assert!(matches!(injection::apply_texts(&s.paths, &ini, "german_(germany)", &inputs, false), Outcome::Done(_)));
         assert!(injection::is_applied(&ini), "the notes stand in the file");
         (root, ini)
     }

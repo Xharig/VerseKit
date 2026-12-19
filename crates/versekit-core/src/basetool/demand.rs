@@ -553,7 +553,11 @@ mod tests {
             parse(&answer(r#"{"materials": [{"material": {"name": "Agricium"}, "openQuantity": {"amount": 4}}]}"#)),
             1000.0,
         );
-        assert_eq!(store.overlay_text(&scanned, true, 1000.0), "Your unit wants: 4 SCU Agricium", "no quality: none said");
+        assert_eq!(
+            store.overlay_text(&scanned, true, 1000.0),
+            "Your unit wants: 4 SCU Agricium",
+            "no quality: none said"
+        );
     }
 
     /// What the main window hands the overlay comes back as it was, only while the demand is visible, and the overlay
@@ -574,7 +578,8 @@ mod tests {
         assert!(store.for_overlay(false, 1000.0).is_empty(), "not visible: nothing goes over");
         let sent = store.for_overlay(true, 1000.0);
         let taken = taken_over(&handover(&sent));
-        let without_source: Vec<Material> = sent.iter().map(|m| Material { source: String::new(), ..m.clone() }).collect();
+        let without_source: Vec<Material> =
+            sent.iter().map(|m| Material { source: String::new(), ..m.clone() }).collect();
         assert_eq!(taken, without_source, "everything the line needs, nothing more");
         let scanned = ["Agricium (Ore)".to_string()];
         assert_eq!(overlay_line(&matching_in(&taken, &scanned)), store.overlay_text(&scanned, true, 1000.0));

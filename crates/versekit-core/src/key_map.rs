@@ -85,7 +85,9 @@ impl Scene {
                 "spaceship_scanning",
                 "spaceship_radar",
             ],
-            Scene::Vehicle => &["seat_general", "vehicle_general", "vehicle_driver", "vehicle_gunner", "lights_controller"],
+            Scene::Vehicle => {
+                &["seat_general", "vehicle_general", "vehicle_driver", "vehicle_gunner", "lights_controller"]
+            }
         }
     }
 }
@@ -139,7 +141,8 @@ pub struct Use {
 pub fn split(input: &str) -> Option<(String, Layer)> {
     let parts: Vec<String> =
         input.split('+').map(|part| part.trim().to_ascii_lowercase()).filter(|part| !part.is_empty()).collect();
-    let key_at = parts.iter().rposition(|part| Layer::of_modifier(part).is_none()).unwrap_or(parts.len().checked_sub(1)?);
+    let key_at =
+        parts.iter().rposition(|part| Layer::of_modifier(part).is_none()).unwrap_or(parts.len().checked_sub(1)?);
     let layer = parts
         .iter()
         .enumerate()
@@ -180,7 +183,7 @@ pub fn map(all: &Devices, profile: &Profile, scene: Scene, layer: Layer) -> BTre
 }
 
 /// The `actionmap` of `scene` the action stands in: where the profile places it, else the section of its line.
-fn group_in(scene: Scene, profile: &Profile, action: &str, section: &str) -> Option<String> {
+pub fn group_in(scene: Scene, profile: &Profile, action: &str, section: &str) -> Option<String> {
     let maps = scene.maps();
     let homes: Vec<&str> = match profile.homes.get(action) {
         Some(homes) if !homes.is_empty() => homes.iter().map(String::as_str).collect(),
@@ -533,7 +536,8 @@ mod tests {
     #[test]
     fn sticks_and_pads_are_not_on_the_map() {
         let profile = game();
-        let all: Devices = vec![("js1".into(), vec![entry("button1", "v_eject", "seat_general", Kind::Joystick, Source::Mine)])];
+        let all: Devices =
+            vec![("js1".into(), vec![entry("button1", "v_eject", "seat_general", Kind::Joystick, Source::Mine)])];
         assert!(map(&all, &profile, Scene::Flight, Layer::Plain).is_empty());
     }
 
@@ -558,8 +562,20 @@ mod tests {
         for iso in [true, false] {
             let caps = keyboard(iso);
             let names = [
-                "escape", "f12", "grave", "backspace", "tab", "enter", "lshift", "rshift", "space", "ralt", "up", "np_enter",
-                "np_0", "pause",
+                "escape",
+                "f12",
+                "grave",
+                "backspace",
+                "tab",
+                "enter",
+                "lshift",
+                "rshift",
+                "space",
+                "ralt",
+                "up",
+                "np_enter",
+                "np_0",
+                "pause",
             ];
             for name in names {
                 assert!(caps.iter().any(|cap| cap.name == name), "{name} (iso {iso})");

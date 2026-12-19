@@ -464,9 +464,8 @@ fn pause_read(paths: &Paths) -> Option<PauseMark> {
 /// written.
 pub fn remember_download_failure(paths: &Paths, version: &str, now: f64, automatic: bool) -> Option<f64> {
     let version = norm(version);
-    let before = pause_read(paths)
-        .filter(|mark| mark.version == version && now >= mark.at)
-        .map_or(0, |mark| mark.failures);
+    let before =
+        pause_read(paths).filter(|mark| mark.version == version && now >= mark.at).map_or(0, |mark| mark.failures);
     let failures = if automatic { before.saturating_add(1) } else { before };
     let mark = json!({"version": version, "fehlschlaege": failures, "zeit": now});
     if let Err(error) = json_write(&paths.app_file(PAUSE_FILE), &mark) {
@@ -580,7 +579,12 @@ const DEFAULT_FOLDER: &str = "VerseKit";
 pub fn live_folder(program: &Path, registered: &[PathBuf], local_appdata: Option<&str>) -> PathBuf {
     let own = program.parent();
     let default = local_appdata.map(|base| Path::new(base).join("Programs").join(DEFAULT_FOLDER));
-    registered.iter().cloned().chain(default).find(|folder| own.is_none_or(|own| !same_path(folder, own))).unwrap_or_default()
+    registered
+        .iter()
+        .cloned()
+        .chain(default)
+        .find(|folder| own.is_none_or(|own| !same_path(folder, own)))
+        .unwrap_or_default()
 }
 
 /// The folders the registry names for the installation players get: that of the program the installer wrote under
@@ -859,8 +863,7 @@ fn hold_checked_retrying(path: &Path, checksum: &str) -> io::Result<fs::File> {
     loop {
         match hold_checked(path, checksum) {
             Err(error)
-                if tries < 5
-                    && !matches!(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::NotFound) =>
+                if tries < 5 && !matches!(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::NotFound) =>
             {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(200));

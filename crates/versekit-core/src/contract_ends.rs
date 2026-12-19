@@ -122,7 +122,10 @@ mod tests {
     const ID_B: &str = "22222222-aaaa-bbbb-cccc-000000000002";
 
     fn patterns() -> Patterns {
-        Patterns::of(&["Contract Accepted".to_string()], &["Contract Complete".to_string(), "Contract Failed".to_string()])
+        Patterns::of(
+            &["Contract Accepted".to_string()],
+            &["Contract Complete".to_string(), "Contract Failed".to_string()],
+        )
     }
 
     fn accepted(time: &str, title: &str, id: &str) -> String {
@@ -138,7 +141,9 @@ mod tests {
     }
 
     fn end_mission(time: &str, id: &str, kind: &str) -> String {
-        format!("<{time}.000Z> [Notice] <EndMission> Ending mission MissionId[{id}] Player[Xharig] CompletionType[{kind}]\n")
+        format!(
+            "<{time}.000Z> [Notice] <EndMission> Ending mission MissionId[{id}] Player[Xharig] CompletionType[{kind}]\n"
+        )
     }
 
     #[test]
@@ -186,7 +191,8 @@ mod tests {
         assert!(tracker.absorb(&end_mission("2026-11-26T10:00:00", ID_A, "Fail"), &patterns()));
         assert_eq!(tracker.ended()[0].state, FAILED);
         let again =
-            [ended_notice("2026-11-26T10:00:00", "One", ID_A), end_mission("2026-11-26T10:00:00", ID_A, "Fail")].concat();
+            [ended_notice("2026-11-26T10:00:00", "One", ID_A), end_mission("2026-11-26T10:00:00", ID_A, "Fail")]
+                .concat();
         assert!(!tracker.absorb(&again, &patterns()));
         assert_eq!(tracker.ended().len(), 1);
     }

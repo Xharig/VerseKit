@@ -305,12 +305,15 @@ fn composed(parent: &str, children: &[&FieldDiff], from_new: bool) -> Leaf {
         })
         .collect();
     parts.sort_by_key(|(rest, _)| {
-        let index: Option<usize> = rest.strip_prefix('[').and_then(|r| r.split(']').next()).and_then(|n| n.parse().ok());
+        let index: Option<usize> =
+            rest.strip_prefix('[').and_then(|r| r.split(']').next()).and_then(|n| n.parse().ok());
         (index.unwrap_or(usize::MAX), rest.to_string())
     });
     let list = parts.iter().all(|(rest, _)| rest.starts_with('['));
-    let body: Vec<String> =
-        parts.iter().map(|(rest, value)| if list { value.clone() } else { format!("{}: {value}", rest.trim_start_matches('.')) }).collect();
+    let body: Vec<String> = parts
+        .iter()
+        .map(|(rest, value)| if list { value.clone() } else { format!("{}: {value}", rest.trim_start_matches('.')) })
+        .collect();
     Leaf::Text(if list { format!("[{}]", body.join(", ")) } else { format!("{{{}}}", body.join(", ")) })
 }
 
@@ -325,7 +328,8 @@ fn merge_forms(diffs: Vec<FieldDiff>) -> Vec<FieldDiff> {
             continue;
         }
         let below = |c: &FieldDiff| {
-            let inside = c.path.starts_with(&format!("{}[", parent.path)) || c.path.starts_with(&format!("{}.", parent.path));
+            let inside =
+                c.path.starts_with(&format!("{}[", parent.path)) || c.path.starts_with(&format!("{}.", parent.path));
             inside && if went { c.old.is_none() && c.new.is_some() } else { c.old.is_some() && c.new.is_none() }
         };
         let children: Vec<usize> = (0..diffs.len()).filter(|&j| j != i && !used[j] && below(&diffs[j])).collect();
@@ -388,11 +392,7 @@ fn diff_entry(old: &Entry, new: &Entry, common: Option<&Common>, notes: &mut Vec
 }
 
 /// One row for a change shared by entries, rows for what stays with a single entry.
-fn rows_of(
-    area: &str,
-    changed: Vec<(String, Vec<FieldDiff>)>,
-    name_of: &dyn Fn(&str) -> String,
-) -> Vec<Row> {
+fn rows_of(area: &str, changed: Vec<(String, Vec<FieldDiff>)>, name_of: &dyn Fn(&str) -> String) -> Vec<Row> {
     type Sig = (String, Option<Leaf>, Option<Leaf>);
     let sig = |d: &FieldDiff| -> Sig { (d.path.clone(), d.old.clone(), d.new.clone()) };
     let mut shared: BTreeMap<Sig, (Kind, Vec<usize>)> = BTreeMap::new();
@@ -455,7 +455,8 @@ fn fields_gone(old: &Area, new: &Area) -> i64 {
 fn compare_area(cmp: &mut Comparison, name: &str, old: Option<&Area>, new: Option<&Area>, reader_changed: bool) {
     let empty = Area::default();
     let (old, new) = (old.unwrap_or(&empty), new.unwrap_or(&empty));
-    let mut count = AreaCount { area: name.to_string(), old: old.entries.len(), new: new.entries.len(), ..AreaCount::default() };
+    let mut count =
+        AreaCount { area: name.to_string(), old: old.entries.len(), new: new.entries.len(), ..AreaCount::default() };
     if reader_changed && (old.entries.is_empty() || new.entries.is_empty()) {
         cmp.counts.push(count);
         return;
@@ -538,7 +539,10 @@ fn compare_area(cmp: &mut Comparison, name: &str, old: Option<&Area>, new: Optio
     count.changed = touched;
     count.unchanged = new.entries.keys().filter(|k| old.entries.contains_key(*k)).count().saturating_sub(touched);
     let name_of = |key: &str| {
-        new.entries.get(key).or_else(|| old.entries.get(key)).map_or_else(|| key.to_string(), |entry| entry_name(key, entry))
+        new.entries
+            .get(key)
+            .or_else(|| old.entries.get(key))
+            .map_or_else(|| key.to_string(), |entry| entry_name(key, entry))
     };
     cmp.rows.extend(rows_of(name, changed, &name_of));
     for (path, mut keys) in notes {

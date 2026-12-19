@@ -128,6 +128,9 @@ pub struct Facts {
     pub reporter: String,
     /// What the player wrote; may be empty.
     pub message: String,
+    /// The report is a wish or an improvement, not an error report: the header says so and the player's text stands
+    /// under its own heading.
+    pub wish: bool,
     /// The sections of facts, each under a heading of its own.
     pub blocks: Vec<Block>,
     /// The start trail up to the boundary, and the page trail after it.
@@ -748,10 +751,13 @@ pub fn build(facts: &Facts, redactor: &Redactor) -> String {
     // name equal to the account would otherwise vanish from the line.
     let reporter = if facts.reporter.is_empty() { text(lang, "s_melder_leer") } else { facts.reporter.clone() };
     page.row(0, &text(lang, "b_melder"), &[reporter]);
+    if facts.wish {
+        page.row(0, &text(lang, "b_art"), &[text(lang, "b_art_wunsch")]);
+    }
 
     let note = py_strip(&facts.message);
     if !note.is_empty() {
-        page.heading(2, &text(lang, "b_meldung"));
+        page.heading(2, &text(lang, if facts.wish { "b_meldung_wunsch" } else { "b_meldung" }));
         page.body(INDENT, &wrap(&redactor.redact(note), LINE_WIDTH - INDENT));
     }
     for block in facts.blocks.iter().filter(|b| !b.entries.is_empty()) {
@@ -881,6 +887,7 @@ mod tests {
             now: "21.10.2026, 09:05".into(),
             reporter: "Tester".into(),
             message: "Es hängt".into(),
+            wish: false,
             blocks: vec![Block::new(
                 "System",
                 vec![Entry::new("System", "Linux"), Entry::new("Programm / Oberfläche", "egui 0.37")],
@@ -905,6 +912,20 @@ mod tests {
 
     fn built(facts: &Facts) -> String {
         build(facts, &redactor())
+    }
+
+    /// A wish says its kind under "Von" and puts the sentence under its own heading; an error report has neither.
+    #[test]
+    fn a_wish_says_its_kind_and_has_its_own_heading() {
+        let error = built(&facts("5.2.8", Vec::new()));
+        assert!(error.contains("## Was passiert ist"), "{error}");
+        assert!(!error.contains("Wunsch") && !error.contains("Art "), "an error report does not name a kind: {error}");
+        let wish = built(&Facts { wish: true, ..facts("5.2.8", Vec::new()) });
+        assert!(wish.contains("Art") && wish.contains("Wunsch oder Verbesserung"), "{wish}");
+        assert!(wish.contains("## Was wünschst du dir?"), "{wish}");
+        assert!(!wish.contains("## Was passiert ist"), "{wish}");
+        let english = built(&Facts { wish: true, lang: Lang::En, ..facts("5.2.8", Vec::new()) });
+        assert!(english.contains("Wish or improvement") && english.contains("## What do you wish for?"), "{english}");
     }
 
     #[test]
@@ -1300,7 +1321,8 @@ Von                     Tester
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("einstellungen.json"), r#"{"eigener_account": "Testpilot"}"#).unwrap();
         let data = dir.to_string_lossy().into_owned();
-        let paths = Paths::new(Host::new(Flavor::native(), &[("HOME", "/home/spieler"), ("VERSEKIT_HOME", &data)], "/"));
+        let paths =
+            Paths::new(Host::new(Flavor::native(), &[("HOME", "/home/spieler"), ("VERSEKIT_HOME", &data)], "/"));
         let line = "<2026-10-18T10:00:05.000Z> [Notice] <CEntityComponentCommodityUIProvider::SendCommoditySellRequest> \
                     Sending SShopCommoditySellRequest - playerId[2001234567] shopId[917340731320] \
                     shopName[SCShop_AdminOffice_GrimHex] kioskId[917340731318] amount[798660.000000] \
@@ -1396,9 +1418,7 @@ Von                     Tester
             "{text}"
         );
         assert!(
-            block.contains(
-                "    Thread 0x1 [hotkey] (most recent call first):\n      File \"a.py\", line 1 in wait"
-            ),
+            block.contains("    Thread 0x1 [hotkey] (most recent call first):\n      File \"a.py\", line 1 in wait"),
             "{text}"
         );
         // The same version: no mark.

@@ -44,12 +44,8 @@ fn print(fields: &[(u32, Raw<'_>)], depth: usize) {
 }
 
 fn main() {
-    let path: Vec<u32> = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "6.1".into())
-        .split('.')
-        .filter_map(|p| p.parse().ok())
-        .collect();
+    let path: Vec<u32> =
+        std::env::args().nth(1).unwrap_or_else(|| "6.1".into()).split('.').filter_map(|p| p.parse().ok()).collect();
     let mut link = TcpStream::connect_timeout(&ADDRESS, Duration::from_secs(2)).expect("no telemetry on 127.0.0.1");
     link.set_read_timeout(Some(Duration::from_secs(2))).ok();
     let mut found = false;

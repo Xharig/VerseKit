@@ -212,7 +212,8 @@ impl Need {
                 Value::Object(vec![("key".into(), Value::str(key)), ("menge".into(), Value::int(*times))])
             })
             .collect();
-        let root = Value::Object(vec![("format".into(), Value::int(NEED_FORMAT)), ("bedarf".into(), Value::Array(list))]);
+        let root =
+            Value::Object(vec![("format".into(), Value::int(NEED_FORMAT)), ("bedarf".into(), Value::Array(list))]);
         let text = jsonio::dumps(&root, Some(1), false);
         match jsonio::write_text_atomic(&paths.app_file(NEED_FILE), &text, jsonio::Newline::Keep) {
             Ok(()) => true,
@@ -385,8 +386,11 @@ pub fn latest(paths: &Paths) -> Option<News> {
         }
     }
     for channel in channels {
-        let builds: Vec<&str> =
-            listed.iter().filter(|info| info.channel.eq_ignore_ascii_case(&channel)).map(|info| info.build.as_str()).collect();
+        let builds: Vec<&str> = listed
+            .iter()
+            .filter(|info| info.channel.eq_ignore_ascii_case(&channel))
+            .map(|info| info.build.as_str())
+            .collect();
         let (Some(new), Some(old)) = (builds.first(), builds.get(1)) else { continue };
         let (Some(new), Some(old)) = (stands::load(paths, &channel, new), stands::load(paths, &channel, old)) else {
             continue;

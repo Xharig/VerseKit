@@ -302,8 +302,8 @@ mod imp {
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND, INVALID_HANDLE_VALUE, LPARAM, LocalFree};
     use windows_sys::Win32::System::Diagnostics::Debug::{
-        CONTEXT, CONTEXT_FULL_AMD64, GetThreadContext, RtlLookupFunctionEntry, RtlVirtualUnwind, SYMBOL_INFOW,
-        IMAGEHLP_LINEW64, SYMOPT_DEFERRED_LOADS, SYMOPT_FAIL_CRITICAL_ERRORS, SYMOPT_LOAD_LINES, SYMOPT_NO_PROMPTS,
+        CONTEXT, CONTEXT_FULL_AMD64, GetThreadContext, IMAGEHLP_LINEW64, RtlLookupFunctionEntry, RtlVirtualUnwind,
+        SYMBOL_INFOW, SYMOPT_DEFERRED_LOADS, SYMOPT_FAIL_CRITICAL_ERRORS, SYMOPT_LOAD_LINES, SYMOPT_NO_PROMPTS,
         SYMOPT_UNDNAME, SymAddrIncludeInlineTrace, SymFromAddrW, SymFromInlineContextW, SymGetLineFromAddrW64,
         SymGetLineFromInlineContextW, SymInitializeW, SymQueryInlineTrace, SymSetOptions, UNW_FLAG_NHANDLER,
     };
@@ -822,7 +822,8 @@ mod tests {
             assert_eq!(first.name, "test-haenger", "the watched thread first: {stacks:?}");
             assert!(first.frames.len() >= 3, "{first:?}");
             assert!(first.frames.iter().all(|f| f.contains("+0x")), "module and offset: {first:?}");
-            let sleeps = first.frames.iter().any(|f| f.to_lowercase().contains("sleep") || f.contains("DelayExecution"));
+            let sleeps =
+                first.frames.iter().any(|f| f.to_lowercase().contains("sleep") || f.contains("DelayExecution"));
             assert!(sleeps, "the place where it sleeps is named: {first:?}");
             // With line tables in the symbol file (the builds of this workspace): the line of this test, where the
             // thread sleeps.
@@ -836,11 +837,14 @@ mod tests {
         // Into the error log: the hang as an error with the stacks, its end as a note.
         let dir = crate::testdir::Dir::new("haenger-protokoll");
         let home = dir.path().to_string_lossy().into_owned();
-        let vars = [(crate::envvars::ENV_HOME, home.as_str()), ("HOME", "/home/spieler"), ("USERPROFILE", "/home/spieler")];
+        let vars =
+            [(crate::envvars::ENV_HOME, home.as_str()), ("HOME", "/home/spieler"), ("USERPROFILE", "/home/spieler")];
         let paths = crate::paths::Paths::new(crate::paths::Host::new(crate::pypath::Flavor::native(), &vars, "/"));
         let errors = crate::error_log::ErrorLog::new(&paths, "5.9.0");
         assert!(reports.iter().all(|report| log_into(&errors, report)));
-        let text = |entry: &crate::jsonio::Value, key: &str| entry.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let text = |entry: &crate::jsonio::Value, key: &str| {
+            entry.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string()
+        };
         let latest = errors.latest(2);
         let (back, stuck) = (&latest[0], &latest[1]);
         assert_eq!(text(stuck, "stelle"), "haenger:testteil");

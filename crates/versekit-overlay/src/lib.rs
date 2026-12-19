@@ -64,11 +64,8 @@
 //! program that is overlay and main window in one file decides before
 //! calling [`main`]: [`main`] hands every start over to a running overlay.
 
-mod afk;
 mod app;
 mod blueprint;
-mod stock_keys;
-mod streamdeck_host;
 mod files;
 mod fps;
 pub mod hang_choice;
@@ -78,10 +75,12 @@ mod picture;
 mod probe;
 mod probe_x11;
 mod refinery;
-mod telemetry_pace;
 #[cfg(windows)]
 mod scan_window;
 mod scanner;
+mod stock_keys;
+mod streamdeck_host;
+mod telemetry_pace;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]

@@ -40,6 +40,7 @@ use regex::Regex;
 
 use crate::contracts::{self, Event, Kind, Patterns};
 use crate::errors;
+use crate::flugbuch;
 use crate::jsonio::{self, Map, Value, map_set};
 use crate::location;
 use crate::logread;
@@ -48,7 +49,6 @@ use crate::logtime::{Facts, FactsScan, candidate_lines, seconds, time_of};
 use crate::mission_log::{self as log, ABORTED, COMPLETED, EXPIRED, FAILED, RUNNING, clean, get, key_of, text_of};
 use crate::ordered::{OrderedMap, parallel_map};
 use crate::paths::{Paths, now_seconds};
-use crate::flugbuch;
 use crate::play_stats;
 use crate::playtime;
 use crate::pypath::Flavor;
@@ -1074,7 +1074,8 @@ mod tests {
             "<{}> [Notice] <PlayerJoined> Received PlayerJoined push message for: mission_id aa11 - player_id 1\n",
             at(2)
         );
-        let given = format!("<{}> [Notice] <MissionShared> Received share push message: owner[1] - missionId[bb22]\n", at(3));
+        let given =
+            format!("<{}> [Notice] <MissionShared> Received share push message: owner[1] - missionId[bb22]\n", at(3));
         let body = [
             accept(1, "Mine With A Guest", "aa11"),
             joined,

@@ -26,6 +26,8 @@ struct FakeVerse {
     bindings: Value,
     commands: Vec<Command>,
     refuse: bool,
+    /// The code VerseKit gives when the game refused a game action it took through its telemetry.
+    refusal: Option<&'static str>,
 }
 
 impl FakeVerse {
@@ -52,6 +54,7 @@ impl FakeVerse {
             ]}),
             commands: Vec::new(),
             refuse: false,
+            refusal: None,
         }
     }
 
@@ -80,6 +83,9 @@ impl Verse for FakeVerse {
         }
         if self.refuse {
             return Err(Missing::Command(400, "nein".into()));
+        }
+        if let (Some(code), Command::GameAction { phase: Phase::Down, .. }) = (self.refusal, command) {
+            return Err(Missing::Command(409, code.into()));
         }
         self.commands.push(command.clone());
         Ok(())
@@ -137,6 +143,31 @@ fn a_key_that_appears_gets_its_picture_and_no_title() {
     assert!(lines.iter().any(|l| l.starts_with("setImage overlay K1")), "{lines:?}");
     // The same state again sends no picture.
     assert!(plugin.poll(&mut verse).is_empty());
+}
+
+/// A key the player keeps his own picture on is never painted; one setImage without a picture gives him his picture back.
+#[test]
+fn a_key_with_its_own_picture_is_never_painted() {
+    let (mut plugin, mut verse) = ready();
+    let out = plugin.on_event(&appear("K1", Action::Overlay, json!({"eigenes_bild": true})), &mut verse);
+    let sent = events(&out, "setImage");
+    assert_eq!(sent.len(), 1, "one reset to his picture");
+    assert!(sent[0]["payload"]["image"].is_null(), "without a picture of ours");
+    // The state changes and the key is redrawn: nothing is sent over his picture.
+    verse.set("overlay", json!(true));
+    let out = plugin.on_event(&json!({"event": "keyDown", "context": "K1", "payload": {}}), &mut verse);
+    assert!(events(&out, "setImage").is_empty(), "{out:?}");
+    assert!(events(&plugin.tick(&mut verse), "setImage").is_empty());
+    // A key of another player is painted as before.
+    let out = plugin.on_event(&appear("K2", Action::Overlay, json!({})), &mut verse);
+    assert!(events(&out, "setImage")[0]["payload"]["image"].is_string());
+    // Switched off again, the key is painted again.
+    let off = json!({"event": "didReceiveSettings", "context": "K1", "payload": {"settings": {}}});
+    assert!(events(&plugin.on_event(&off, &mut verse), "setImage")[0]["payload"]["image"].is_string());
+    // And switched on later, it gives the picture back once.
+    let on = json!({"event": "didReceiveSettings", "context": "K1", "payload": {"settings": {"eigenes_bild": true}}});
+    let out = plugin.on_event(&on, &mut verse);
+    assert!(events(&out, "setImage")[0]["payload"]["image"].is_null());
 }
 
 #[test]
@@ -200,14 +231,14 @@ fn without_verse_kit_every_key_says_so_and_a_press_gives_a_warning() {
 /// The system as a test wants it: the game in front, every key event written down.
 #[derive(Default)]
 struct FakeKeys {
-    sent: std::sync::Mutex<Vec<versekit_core::anti_afk::KeyEvent>>,
+    sent: std::sync::Mutex<Vec<versekit_core::key_send::KeyEvent>>,
 }
 
 impl versekit_core::streamdeck_keys::KeySink for FakeKeys {
     fn game_in_front(&self) -> bool {
         true
     }
-    fn send(&self, events: &[versekit_core::anti_afk::KeyEvent]) -> Result<(), versekit_core::anti_afk::SendError> {
+    fn send(&self, events: &[versekit_core::key_send::KeyEvent]) -> Result<(), versekit_core::key_send::SendError> {
         self.sent.lock().unwrap().extend_from_slice(events);
         Ok(())
     }
@@ -221,7 +252,7 @@ impl FakeKeys {
             .unwrap()
             .iter()
             .filter(|e| !e.up)
-            .map(|e| versekit_core::anti_afk_key::name_of(e.key).unwrap_or("?").to_string())
+            .map(|e| versekit_core::game_keys::name_of(e.key).unwrap_or("?").to_string())
             .collect()
     }
 }
@@ -280,10 +311,17 @@ fn without_any_kept_keys_a_game_action_presses_its_factory_key_with_its_short_na
     verse.away = true;
     plugin.poll(&mut verse);
     plugin.on_event(&appear("W", Action::GameAction, json!({"aktion": "v_power_toggle_weapons"})), &mut verse);
-    plugin.on_event(&appear("E", Action::GameAction, json!({"aktion": "v_engineering_assignment_engine_decrease"})), &mut verse);
+    plugin.on_event(
+        &appear("E", Action::GameAction, json!({"aktion": "v_engineering_assignment_engine_decrease"})),
+        &mut verse,
+    );
     plugin.on_event(&appear("A", Action::GameAction, json!({"aktion": "ammoRepool"})), &mut verse);
     let look = plugin.look(&plugin.keys["A"].clone());
-    assert_eq!(look.label, versekit_core::streamdeck::written("MUNITION BÜNDELN", Lang::De), "the German short name the plugin brings");
+    assert_eq!(
+        look.label,
+        versekit_core::streamdeck::written("MUNITION BÜNDELN", Lang::De),
+        "the German short name the plugin brings"
+    );
     assert!(look.badge.is_none(), "{look:?}");
     for context in ["W", "E"] {
         plugin.on_event(&json!({"event": "keyDown", "context": context}), &mut verse);
@@ -381,14 +419,23 @@ fn every_symbol_and_colour_a_shipped_profile_names_is_one_the_plugin_draws() {
             if !entry_in.name.to_ascii_lowercase().ends_with("/manifest.json") {
                 continue;
             }
-            let page: Value = serde_json::from_slice(&versekit_core::zip::read(&bytes, &entry_in).expect("read")).unwrap_or_default();
+            let page: Value =
+                serde_json::from_slice(&versekit_core::zip::read(&bytes, &entry_in).expect("read")).unwrap_or_default();
             for controller in page["Controllers"].as_array().into_iter().flatten() {
                 for action in controller["Actions"].as_object().into_iter().flat_map(|m| m.values()) {
                     if let Some(symbol) = action["Settings"]["symbol"].as_str() {
-                        assert!(crate::render::known_icon(symbol).is_some(), "{:?}: symbol {symbol}", entry.file_name());
+                        assert!(
+                            crate::render::known_icon(symbol).is_some(),
+                            "{:?}: symbol {symbol}",
+                            entry.file_name()
+                        );
                     }
                     if let Some(colour) = action["Settings"]["farbe"].as_str() {
-                        assert!(crate::paint::style().key_colour(colour).is_some(), "{:?}: farbe {colour}", entry.file_name());
+                        assert!(
+                            crate::paint::style().key_colour(colour).is_some(),
+                            "{:?}: farbe {colour}",
+                            entry.file_name()
+                        );
                     }
                 }
             }
@@ -412,7 +459,8 @@ fn no_shipped_profile_presses_an_action_the_game_takes_no_key_for_or_the_helmet_
             if !entry_in.name.to_ascii_lowercase().ends_with("/manifest.json") {
                 continue;
             }
-            let text = String::from_utf8_lossy(&versekit_core::zip::read(&bytes, &entry_in).expect("read")).into_owned();
+            let text =
+                String::from_utf8_lossy(&versekit_core::zip::read(&bytes, &entry_in).expect("read")).into_owned();
             for old in ["\"v_toggle_mining_mode\"", "\"v_toggle_salvage_mode\"", "\"toggleEquipHelmet\""] {
                 if text.contains(old) {
                     wrong.push(format!("{:?}: {old}", entry.file_name()));
@@ -431,13 +479,15 @@ fn lock_target_stands_on_the_first_part_of_dogfight_on_the_devices_with_parts() 
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
     for device in ["MK2", "Neo", "Mini"] {
         for lang in ["DE", "EN"] {
-            let bytes = std::fs::read(folder.join(format!("VerseKit-StreamDeck-{device}-{lang}.streamDeckProfile"))).expect("profile");
+            let bytes = std::fs::read(folder.join(format!("VerseKit-StreamDeck-{device}-{lang}.streamDeckProfile")))
+                .expect("profile");
             let mut pages = Vec::new();
             for entry in versekit_core::zip::entries(&bytes).expect("zip") {
                 if !entry.name.to_ascii_lowercase().ends_with("/manifest.json") {
                     continue;
                 }
-                let page: Value = serde_json::from_slice(&versekit_core::zip::read(&bytes, &entry).expect("read")).unwrap_or_default();
+                let page: Value = serde_json::from_slice(&versekit_core::zip::read(&bytes, &entry).expect("read"))
+                    .unwrap_or_default();
                 let locks = page["Controllers"]
                     .as_array()
                     .into_iter()
@@ -473,7 +523,8 @@ fn a_dangerous_game_action_goes_to_the_game_only_after_it_was_held_for_a_second(
     plugin.on_event(&appear("K1", Action::GameAction, json!({"aktion": "v_lights", "gefaehrlich": true})), &mut verse);
     let look = plugin.look(&plugin.keys["K1"].clone());
     assert_eq!(look.badge.expect("badge").word, "HALTEN", "the key says it must be held");
-    let mut pictures = events(&plugin.on_event(&json!({"event": "keyDown", "context": "K1"}), &mut verse), "setImage").len();
+    let mut pictures =
+        events(&plugin.on_event(&json!({"event": "keyDown", "context": "K1"}), &mut verse), "setImage").len();
     assert!(game_presses(&verse).is_empty(), "nothing sent on the press");
     // The ring fills: a picture at most every 100 ms, nothing sent before the second.
     for ms in (25..1000).step_by(25) {
@@ -546,9 +597,17 @@ fn a_game_action_without_a_look_of_its_own_takes_the_one_of_the_profiles_or_of_i
         let look = plugin.look(&plugin.keys["K1"].clone());
         (look.icon, look.colour)
     };
-    assert_eq!(look_of(&mut plugin, &mut verse, "v_power_toggle_shields"), ("shield-half", Some("blau")), "as in the profiles");
+    assert_eq!(
+        look_of(&mut plugin, &mut verse, "v_power_toggle_shields"),
+        ("shield-half", Some("blau")),
+        "as in the profiles"
+    );
     assert_eq!(look_of(&mut plugin, &mut verse, "v_power_preset_front"), ("zap", Some("blau")), "by its actionmap");
-    assert_eq!(look_of(&mut plugin, &mut verse, "v_flycam"), (Action::GameAction.icon(), None), "nothing known: as before");
+    assert_eq!(
+        look_of(&mut plugin, &mut verse, "v_flycam"),
+        (Action::GameAction.icon(), None),
+        "nothing known: as before"
+    );
     let dial = plugin.on_event(&dial("R1", json!({"aktion_links": "v_power_toggle_shields"})), &mut verse);
     assert_eq!(events(&dial, "setFeedback").len(), 1, "a dial is drawn with it too");
 }
@@ -609,10 +668,16 @@ fn a_key_held_with_alt_gr_says_unsafe_in_the_colour_of_warnings_whether_the_key_
     verse.set("belegung_stand", json!("u"));
     plugin.poll(&mut verse);
     for shown in [false, true] {
-        plugin.on_event(&appear("K1", Action::GameAction, json!({"aktion": "v_quantum", "taste_anzeigen": shown})), &mut verse);
+        plugin.on_event(
+            &appear("K1", Action::GameAction, json!({"aktion": "v_quantum", "taste_anzeigen": shown})),
+            &mut verse,
+        );
         let look = plugin.look(&plugin.keys["K1"].clone());
         let badge = look.badge.expect("badge");
-        assert_eq!((badge.word.as_str(), badge.tone, look.icon_tone), ("Alt Gr unsicher", Tone::Warning, Tone::Warning));
+        assert_eq!(
+            (badge.word.as_str(), badge.tone, look.icon_tone),
+            ("Alt Gr unsicher", Tone::Warning, Tone::Warning)
+        );
     }
     plugin.on_event(&appear("K2", Action::GameAction, json!({"aktion": "v_gear"})), &mut verse);
     assert_eq!(plugin.look(&plugin.keys["K2"].clone()).badge, None, "a safe key keeps the line empty");
@@ -641,13 +706,21 @@ fn the_switch_of_verse_kit_shows_the_key_on_every_game_action_key_and_the_warnin
     assert_eq!(badge(&plugin, "K1").as_deref(), Some("N"));
     assert_eq!(badge(&plugin, "K2").as_deref(), Some("L"));
     assert_eq!(badge(&plugin, "K3").as_deref(), Some("Alt Gr unsicher"), "the warning of Alt Gr stays");
-    assert_eq!(badge(&plugin, "K4").as_deref(), Some(language::t_in(Lang::De, "sd_ga_nicht_belegt").as_str()), "unbound stays");
+    assert_eq!(
+        badge(&plugin, "K4").as_deref(),
+        Some(language::t_in(Lang::De, "sd_ga_nicht_belegt").as_str()),
+        "unbound stays"
+    );
     // A key that chose not to show it keeps that choice while all keys show theirs.
-    plugin.on_event(&appear("K6", Action::GameAction, json!({"aktion": "v_lights", "taste_anzeigen": false})), &mut verse);
+    plugin.on_event(
+        &appear("K6", Action::GameAction, json!({"aktion": "v_lights", "taste_anzeigen": false})),
+        &mut verse,
+    );
     assert_eq!(badge(&plugin, "K6"), None, "the choice of the key goes before the choice for all keys");
     // Off again: only a key that asks for it itself.
     verse.set(streamdeck::FIELD_KEYS_SHOWN, json!(false));
-    plugin.on_event(&appear("K5", Action::GameAction, json!({"aktion": "v_lights", "taste_anzeigen": true})), &mut verse);
+    plugin
+        .on_event(&appear("K5", Action::GameAction, json!({"aktion": "v_lights", "taste_anzeigen": true})), &mut verse);
     plugin.poll(&mut verse);
     assert_eq!((badge(&plugin, "K2"), badge(&plugin, "K5").as_deref()), (None, Some("L")));
 }
@@ -747,6 +820,74 @@ fn a_key_without_a_binding_opens_the_page_of_the_keys_on_every_way_it_is_pressed
 }
 
 #[test]
+fn a_game_action_the_game_takes_through_its_telemetry_needs_no_rights_and_no_binding_and_says_so() {
+    let (mut plugin, mut verse) = ready();
+    // Under administrator rights and for an action with no key on the keyboard: through the game it works.
+    verse.set("spielaktion", json!({"gesperrt": "admin", "ueber_spiel": ["v_lights", "v_atc_request"]}));
+    plugin.poll(&mut verse);
+    for (context, action) in [("K1", "v_lights"), ("K2", "v_atc_request")] {
+        plugin.on_event(&appear(context, Action::GameAction, json!({"aktion": action})), &mut verse);
+        let look = plugin.look(&plugin.keys[context].clone());
+        let badge = look.badge.expect("badge");
+        assert_eq!((badge.word.as_str(), badge.tone), ("Über Spiel", Tone::Accent), "{action}");
+        assert_eq!(look.icon_tone, Tone::Accent, "{action}: not blocked");
+        let out = plugin.on_event(&json!({"event": "keyDown", "context": context}), &mut verse);
+        assert!(events(&out, "showAlert").is_empty(), "{action}");
+    }
+    assert!(verse.commands.contains(&Command::GameAction { action: "v_atc_request".into(), phase: Phase::Down }));
+    // An action the game does not take stays as it was: blocked by the rights.
+    plugin.on_event(&appear("K3", Action::GameAction, json!({"aktion": "v_shield_up"})), &mut verse);
+    let blocked = plugin.look(&plugin.keys["K3"].clone());
+    assert_eq!(blocked.badge.expect("badge").word, "VerseKit als Admin");
+}
+
+#[test]
+fn a_game_action_the_game_refused_says_why_on_the_key_for_a_moment() {
+    for (code, word) in [
+        ("tm_akt_karte", "JETZT NICHT"),
+        ("tm_akt_zu_schnell", "ZU SCHNELL"),
+        ("tm_akt_gefiltert", "GESPERRT"),
+        ("tm_akt_halten", "KEIN HALTEN"),
+        ("tm_akt_fehlgeschlagen", "FEHLER"),
+    ] {
+        let (mut plugin, mut verse) = ready();
+        verse.set("spielaktion", json!({"gesperrt": null, "ueber_spiel": ["v_lights"]}));
+        plugin.poll(&mut verse);
+        plugin.on_event(&appear("K1", Action::GameAction, json!({"aktion": "v_lights"})), &mut verse);
+        let start = Instant::now();
+        plugin.fixed_now = Some(start);
+        verse.refusal = Some(code);
+        let out = plugin.on_event(&json!({"event": "keyDown", "context": "K1"}), &mut verse);
+        assert_eq!(events(&out, "showAlert").len(), 1, "{code}");
+        assert!(events(&out, "setImage").len() == 1, "{code}: the key is drawn with the word");
+        // The key says the word of the answer in the colour of warnings while it lasts, and its own look after.
+        let said = plugin.look_of("K1").and_then(|look| look.badge).expect("badge");
+        assert_eq!((said.word.as_str(), said.tone, said.filled), (word, Tone::Warning, true), "{code}");
+        assert!(plugin.busy(), "{code}: the key is drawn again when the word is over");
+        plugin.fixed_now = Some(start + REPLY_HINT - Duration::from_millis(10));
+        assert!(events(&plugin.tick(&mut verse), "setImage").is_empty(), "{code}: still standing");
+        plugin.fixed_now = Some(start + REPLY_HINT + Duration::from_millis(10));
+        let later = plugin.tick(&mut verse);
+        assert!(plugin.reply_hint.is_empty(), "{code}");
+        assert_eq!(events(&later, "setImage").len(), 1, "{code}: drawn again without the word");
+        let own = plugin.look_of("K1").and_then(|look| look.badge).expect("badge");
+        assert_eq!(own.word, "Über Spiel", "{code}");
+    }
+}
+
+#[test]
+fn a_refusal_that_is_not_an_answer_of_the_game_says_no_word_of_the_game() {
+    let (mut plugin, mut verse) = ready();
+    verse.set("spielaktion", json!({"gesperrt": null, "ueber_spiel": ["v_lights"]}));
+    plugin.poll(&mut verse);
+    plugin.on_event(&appear("K1", Action::GameAction, json!({"aktion": "v_lights"})), &mut verse);
+    verse.refusal = Some("nicht_vorne");
+    let out = plugin.on_event(&json!({"event": "keyDown", "context": "K1"}), &mut verse);
+    assert_eq!(events(&out, "showAlert").len(), 1);
+    assert!(plugin.reply_hint.is_empty(), "no word of the game for a refusal of the rights");
+}
+
+#[test]
 fn a_game_action_is_blocked_while_verse_kit_runs_as_admin_and_the_key_says_why() {
     let (mut plugin, mut verse) = ready();
     verse.set("spielaktion", json!({"gesperrt": "admin"}));
@@ -794,7 +935,11 @@ fn the_inspector_of_a_game_key_tells_the_way_out_where_the_rights_block_the_keys
         plugin.poll(&mut verse);
         let said = hint(&mut plugin, &mut verse, "K1");
         assert!(said.contains(word), "{lang} {blocked}: {said}");
-        assert_eq!(hint(&mut plugin, &mut verse, "O1"), "", "{lang} {blocked}: a key that needs no game key says nothing");
+        assert_eq!(
+            hint(&mut plugin, &mut verse, "O1"),
+            "",
+            "{lang} {blocked}: a key that needs no game key says nothing"
+        );
     }
 }
 
@@ -814,7 +959,9 @@ fn a_long_name_of_the_game_gives_way_to_the_short_name_of_the_profiles_in_both_l
         ]});
         verse.set("belegung_stand", json!("b"));
         plugin.poll(&mut verse);
-        for (context, action) in [("K1", "v_weapon_increase_max_missiles"), ("K2", "v_lights"), ("K3", "v_nothing_short")] {
+        for (context, action) in
+            [("K1", "v_weapon_increase_max_missiles"), ("K2", "v_lights"), ("K3", "v_nothing_short")]
+        {
             plugin.on_event(&appear(context, Action::GameAction, json!({"aktion": action})), &mut verse);
         }
         let label = |context: &str| plugin.look(&plugin.keys[context].clone()).label;
@@ -853,7 +1000,14 @@ fn a_dial_presses_its_left_and_right_action_once_per_step() {
     let down = |a: &str| (a.to_string(), Phase::Down);
     assert_eq!(
         presses,
-        vec![down("v_shield_up"), up("v_shield_up"), down("v_shield_up"), up("v_shield_up"), down("v_shield_down"), up("v_shield_down")]
+        vec![
+            down("v_shield_up"),
+            up("v_shield_up"),
+            down("v_shield_up"),
+            up("v_shield_up"),
+            down("v_shield_down"),
+            up("v_shield_down")
+        ]
     );
     let out = plugin.on_event(&json!({"event": "didReceiveSettings", "context": "R1", "payload": {"settings": {"aktion_links": "v_shield_down", "aktion_rechts": "v_shield_up", "aktion_druck": "v_lights"}}}), &mut verse);
     assert_eq!(events(&out, "setFeedback").len(), 1, "a dial is drawn on the strip");
@@ -916,7 +1070,8 @@ fn a_dial_never_gets_more_than_ten_pictures_a_second_and_the_last_one_comes() {
         let now = start + Duration::from_millis(u64::from(n) * 33);
         plugin.fixed_now = Some(now);
         let turn = if n % 2 == 0 { 1 } else { -1 };
-        let mut out = plugin.on_event(&json!({"event": "dialRotate", "context": "R1", "payload": {"ticks": turn}}), &mut verse);
+        let mut out =
+            plugin.on_event(&json!({"event": "dialRotate", "context": "R1", "payload": {"ticks": turn}}), &mut verse);
         out.extend(plugin.tick(&mut verse));
         sent.extend(std::iter::repeat_n(now, events(&out, "setFeedback").len()));
     }
@@ -960,7 +1115,10 @@ fn the_objective_dial_goes_through_the_running_contracts_and_opens_the_contract_
     assert_eq!(without(&verse.commands), vec![Command::Page(PAGE_CONTRACT_LOG.into())]);
     assert!(streamdeck::page_allowed(PAGE_CONTRACT_LOG));
     // The second contract is gone: the dial stands at the one that is left.
-    verse.set(streamdeck::FIELD_CONTRACTS, json!([{"titel": "Fracht", "schritt": "Fracht abholen bei Everus Harbour", "erledigt": 1, "von": 3}]));
+    verse.set(
+        streamdeck::FIELD_CONTRACTS,
+        json!([{"titel": "Fracht", "schritt": "Fracht abholen bei Everus Harbour", "erledigt": 1, "von": 3}]),
+    );
     plugin.on_event(&json!({"event": "dialRotate", "context": "A1", "payload": {"ticks": 1}}), &mut verse);
     let left = plugin.poll(&mut verse);
     assert!(events(&left, "setFeedback").iter().all(|f| f["payload"][crate::pack::DIAL_PICTURE] == fracht));
@@ -1004,17 +1162,26 @@ fn the_status_dial_says_game_log_and_keys_and_opens_the_page_of_the_keys() {
     verse.set(streamdeck::FIELD_STATUS, ready_now.value());
     let all_good = picture(&plugin.poll(&mut verse));
     let look = plugin.info_look(Action::Status);
-    assert_eq!((look.value.as_str(), look.line.as_str(), look.tone), ("Spiel läuft", "Log ok · Tasten belegt", Tone::Accent));
+    assert_eq!(
+        (look.value.as_str(), look.line.as_str(), look.tone),
+        ("Spiel läuft", "Log ok · Tasten belegt", Tone::Accent)
+    );
     let trouble = streamdeck::Readiness { game_runs: false, log_found: Some(false), keys_missing: 3 };
     verse.set(streamdeck::FIELD_STATUS, trouble.value());
     assert_ne!(picture(&plugin.poll(&mut verse)), all_good);
     let look = plugin.info_look(Action::Status);
-    assert_eq!((look.value.as_str(), look.line.as_str(), look.tone), ("Spiel aus", "Log fehlt · 3 Tasten fehlen", Tone::Warning));
+    assert_eq!(
+        (look.value.as_str(), look.line.as_str(), look.tone),
+        ("Spiel aus", "Log fehlt · 3 Tasten fehlen", Tone::Warning)
+    );
     verse.set("sprache", json!("en"));
     plugin.poll(&mut verse);
     assert_eq!(plugin.info_look(Action::Status).line, "Log missing · 3 keys missing");
     // One key: the singular.
-    verse.set(streamdeck::FIELD_STATUS, streamdeck::Readiness { keys_missing: 1, log_found: Some(true), ..trouble }.value());
+    verse.set(
+        streamdeck::FIELD_STATUS,
+        streamdeck::Readiness { keys_missing: 1, log_found: Some(true), ..trouble }.value(),
+    );
     plugin.poll(&mut verse);
     assert_eq!(plugin.info_look(Action::Status).line, "1 key missing");
     verse.set("sprache", json!("de"));
@@ -1048,7 +1215,10 @@ fn the_log_tells_once_whether_the_balance_reaches_the_plugin() {
     let lines = told(&plugin.poll(&mut verse));
     assert_eq!(lines, ["Telemetrie: 2 Werte, Kontostand da"], "never the amount");
     verse.set(streamdeck::FIELD_TELEMETRY, Value::Null);
-    assert_eq!(told(&plugin.poll(&mut verse))[0], "Telemetrie: keine von VerseKit (Spiel ohne Telemetrie, oder in VerseKit aus)");
+    assert_eq!(
+        told(&plugin.poll(&mut verse))[0],
+        "Telemetrie: keine von VerseKit (Spiel ohne Telemetrie, oder in VerseKit aus)"
+    );
 }
 
 #[test]
@@ -1073,7 +1243,10 @@ fn the_wallet_dial_makes_nothing_up_and_the_ship_dial_shows_the_last_ship() {
     assert_eq!((look.value.as_str(), look.line.as_str(), look.tone), ("—", "keins in dieser Sitzung", Tone::Muted));
     verse.set(streamdeck::FIELD_SHIP, streamdeck::ship_value(Some("Aegis Sabre")));
     let out = plugin.poll(&mut verse);
-    let sabre = events(&out, "setFeedback").iter().find(|f| f["context"] == "F1").map(|f| f["payload"][crate::pack::DIAL_PICTURE].clone());
+    let sabre = events(&out, "setFeedback")
+        .iter()
+        .find(|f| f["context"] == "F1")
+        .map(|f| f["payload"][crate::pack::DIAL_PICTURE].clone());
     assert_ne!(sabre, Some(none), "the ship shows");
     let look = plugin.info_look(Action::Ship);
     assert_eq!((look.value.as_str(), look.line.as_str(), look.tone), ("Aegis Sabre", "zuletzt geflogen", Tone::Accent));
@@ -1141,24 +1314,41 @@ fn the_compact_setting_of_verse_kit_draws_the_dials_anew() {
 
 #[test]
 fn the_profile_in_the_language_of_verse_kit_is_offered_once_and_a_device_without_one_is_told() {
-    let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-Mobile-DE"), ed("VerseKit-StreamDeck-Mobile-EN")]);
+    let mut plugin =
+        Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-Mobile-DE"), ed("VerseKit-StreamDeck-Mobile-EN")]);
     let mut verse = FakeVerse::new();
     verse.set("sprache", json!("en"));
     plugin.poll(&mut verse);
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "IPAD", "deviceInfo": {"type": 3, "name": "iPad"}}), &mut verse);
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "IPAD", "deviceInfo": {"type": 3, "name": "iPad"}}),
+        &mut verse,
+    );
     let out = plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {}}}), &mut verse);
     let switch = events(&out, "switchToProfile");
     assert_eq!(switch.len(), 1);
     // The name as the manifest gives it: the path without the extension.
     assert_eq!(switch[0]["payload"]["profile"], profile_name(&ed("VerseKit-StreamDeck-Mobile-EN")));
     // The log of the plugin says when the profile was offered.
-    assert!(events(&out, "logMessage").iter().any(|m| m["payload"]["message"].as_str().is_some_and(|l| l.starts_with("switchToProfile"))));
-    assert_eq!(events(&out, "setGlobalSettings")[0]["payload"]["profil_angeboten"], json!([offer_mark("IPAD", PROFILE_EDITION)]));
+    assert!(
+        events(&out, "logMessage")
+            .iter()
+            .any(|m| m["payload"]["message"].as_str().is_some_and(|l| l.starts_with("switchToProfile")))
+    );
+    assert_eq!(
+        events(&out, "setGlobalSettings")[0]["payload"]["profil_angeboten"],
+        json!([offer_mark("IPAD", PROFILE_EDITION)])
+    );
     // Once only.
-    let again = plugin.on_event(&json!({"event": "deviceDidConnect", "device": "IPAD", "deviceInfo": {"type": 3, "name": "iPad"}}), &mut verse);
+    let again = plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "IPAD", "deviceInfo": {"type": 3, "name": "iPad"}}),
+        &mut verse,
+    );
     assert!(events(&again, "switchToProfile").is_empty());
     // A device kind without a profile is told to VerseKit.
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "PED", "deviceInfo": {"type": 5, "name": "Stream Deck Pedal"}}), &mut verse);
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "PED", "deviceInfo": {"type": 5, "name": "Stream Deck Pedal"}}),
+        &mut verse,
+    );
     assert!(verse.commands.contains(&Command::DeviceHint(Some("Stream Deck Pedal".into()))));
 }
 
@@ -1166,13 +1356,20 @@ fn the_profile_in_the_language_of_verse_kit_is_offered_once_and_a_device_without
 fn two_devices_are_offered_their_profiles_one_after_the_other() {
     // The Stream Deck program installs one profile at a time; a second offer in the same moment is dropped
     // („Another operation is already in progress“) and was marked as offered all the same.
-    let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-PlusXL-DE"), ed("VerseKit-StreamDeck-Mobile-DE")]);
+    let mut plugin =
+        Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-PlusXL-DE"), ed("VerseKit-StreamDeck-Mobile-DE")]);
     let start = Instant::now();
     plugin.fixed_now = Some(start);
     let mut verse = FakeVerse::new();
     plugin.poll(&mut verse);
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "XL", "deviceInfo": {"type": 13, "name": "Stream Deck + XL"}}), &mut verse);
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "IPAD", "deviceInfo": {"type": 3, "name": "Mobile"}}), &mut verse);
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "XL", "deviceInfo": {"type": 13, "name": "Stream Deck + XL"}}),
+        &mut verse,
+    );
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "IPAD", "deviceInfo": {"type": 3, "name": "Mobile"}}),
+        &mut verse,
+    );
     let out = plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {}}}), &mut verse);
     let first = events(&out, "switchToProfile");
     assert_eq!(first.len(), 1, "one offer at a time: {first:?}");
@@ -1192,12 +1389,26 @@ fn two_devices_are_offered_their_profiles_one_after_the_other() {
         json!([offer_mark(&first_device, PROFILE_EDITION), offer_mark(other, PROFILE_EDITION)])
     );
     // Without any key showing, the next device gets its offer after the pause.
-    let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-PlusXL-DE"), ed("VerseKit-StreamDeck-Mobile-DE")]);
+    let mut plugin =
+        Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-PlusXL-DE"), ed("VerseKit-StreamDeck-Mobile-DE")]);
     plugin.fixed_now = Some(start);
     plugin.poll(&mut verse);
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "XL", "deviceInfo": {"type": 13, "name": "Stream Deck + XL"}}), &mut verse);
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "IPAD", "deviceInfo": {"type": 3, "name": "Mobile"}}), &mut verse);
-    assert_eq!(events(&plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {}}}), &mut verse), "switchToProfile").len(), 1);
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "XL", "deviceInfo": {"type": 13, "name": "Stream Deck + XL"}}),
+        &mut verse,
+    );
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "IPAD", "deviceInfo": {"type": 3, "name": "Mobile"}}),
+        &mut verse,
+    );
+    assert_eq!(
+        events(
+            &plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {}}}), &mut verse),
+            "switchToProfile"
+        )
+        .len(),
+        1
+    );
     plugin.fixed_now = Some(start + OFFER_PAUSE / 2);
     assert!(events(&plugin.poll(&mut verse), "switchToProfile").is_empty(), "still waiting");
     plugin.fixed_now = Some(start + OFFER_PAUSE);
@@ -1218,10 +1429,16 @@ fn a_virtual_deck_gets_no_profile_and_no_hint() {
     let mut verse = FakeVerse::new();
     plugin.poll(&mut verse);
     plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {}}}), &mut verse);
-    let out = plugin.on_event(&json!({"event": "deviceDidConnect", "device": "MCP", "deviceInfo": {"type": 14, "name": "MCP Deck"}}), &mut verse);
+    let out = plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "MCP", "deviceInfo": {"type": 14, "name": "MCP Deck"}}),
+        &mut verse,
+    );
     assert!(events(&out, "switchToProfile").is_empty(), "no profile for the virtual deck");
     assert!(!verse.commands.contains(&Command::DeviceHint(Some("MCP Deck".into()))), "no hint about it either");
-    let out = plugin.on_event(&json!({"event": "deviceDidConnect", "device": "XL", "deviceInfo": {"type": 2, "name": "Stream Deck XL"}}), &mut verse);
+    let out = plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "XL", "deviceInfo": {"type": 2, "name": "Stream Deck XL"}}),
+        &mut verse,
+    );
     assert_eq!(events(&out, "switchToProfile").len(), 1, "the real device beside it gets its profile");
     assert!(!verse.commands.iter().any(|c| matches!(c, Command::DeviceHint(Some(_)))), "{:?}", verse.commands);
 }
@@ -1237,7 +1454,8 @@ fn the_property_inspector_gets_pages_actions_and_texts_in_the_language_of_verse_
     assert_eq!(payload["seiten"].as_array().expect("pages").len(), streamdeck::PAGES.len());
     assert_eq!(payload["aktionen"].as_array().expect("actions").len(), 8);
     assert_eq!(payload["texte"]["sd_ga_nur_maus"], "Nur Maus");
-    let out = plugin.on_event(&json!({"event": "sendToPlugin", "context": "K1", "payload": {"frage": "steuerung"}}), &mut verse);
+    let out = plugin
+        .on_event(&json!({"event": "sendToPlugin", "context": "K1", "payload": {"frage": "steuerung"}}), &mut verse);
     assert!(out.is_empty());
     assert!(verse.commands.contains(&Command::Page(streamdeck::PAGE_CONTROLS.into())));
 }
@@ -1251,7 +1469,8 @@ fn the_choice_marks_what_the_deck_cannot_press_and_an_emote_key_chooses_among_th
     };
     plugin.on_event(&appear("K1", Action::GameAction, json!({"aktion": "v_lights"})), &mut verse);
     let all = payload(&mut plugin, &mut verse, "K1");
-    let entry = |list: &Value, id: &str| list["aktionen"].as_array().expect("list").iter().find(|a| a["id"] == id).cloned();
+    let entry =
+        |list: &Value, id: &str| list["aktionen"].as_array().expect("list").iter().find(|a| a["id"] == id).cloned();
     let laser = entry(&all, "v_toggle_mining_laser_type").expect("in the list");
     assert_eq!((laser["sendbar"].clone(), laser["hinweis"].clone()), (json!(false), json!("Nur Maus")));
     let lights = entry(&all, "v_lights").expect("in the list");
@@ -1321,10 +1540,15 @@ fn an_emote_sits_on_a_dial_too_left_right_and_push() {
     plugin.on_event(&json!({"event": "dialRotate", "context": "R1", "payload": {"ticks": 1}}), &mut verse);
     plugin.on_event(&json!({"event": "dialDown", "context": "R1"}), &mut verse);
     plugin.on_event(&json!({"event": "dialUp", "context": "R1"}), &mut verse);
-    let sent: Vec<String> = game_presses(&verse).into_iter().filter(|(_, p)| *p == Phase::Down).map(|(a, _)| a).collect();
+    let sent: Vec<String> =
+        game_presses(&verse).into_iter().filter(|(_, p)| *p == Phase::Down).map(|(a, _)| a).collect();
     assert_eq!(sent, ["emote_wave", "emote_bow", "emote_cheer"]);
     let look = plugin.look(&plugin.keys["R1"].clone());
-    assert_eq!((look.icon, look.colour), ("hand", Some("charakter")), "the look of the emote to the left, as in the profiles");
+    assert_eq!(
+        (look.icon, look.colour),
+        ("hand", Some("charakter")),
+        "the look of the emote to the left, as in the profiles"
+    );
 }
 
 #[test]
@@ -1342,7 +1566,11 @@ fn every_action_draws_in_both_languages_with_the_name_fitting() {
                 None => crate::paint::plain_name(&look.label, crate::paint::style().font),
             };
             let cut = lines.iter().any(|l| l.ends_with('…'));
-            assert!(!cut && size >= crate::paint::style().font_hard_min, "{lang} {action:?}: {} as {lines:?} at {size}", look.label);
+            assert!(
+                !cut && size >= crate::paint::style().font_hard_min,
+                "{lang} {action:?}: {} as {lines:?} at {size}",
+                look.label
+            );
             assert!(render::icon_known(look.icon), "{action:?}: {}", look.icon);
         }
     }
@@ -1357,7 +1585,8 @@ fn every_state_of_a_key_differs_without_color() {
         verse.bindings["aktionen"][0]["art"] = json!(kind);
         verse.set("belegung_stand", json!(kind));
         plugin.poll(&mut verse);
-        pictures.push(crate::paint::grey(&crate::paint::png(&plugin.look(&plugin.keys["K1"].clone()), Action::GameAction)));
+        pictures
+            .push(crate::paint::grey(&crate::paint::png(&plugin.look(&plugin.keys["K1"].clone()), Action::GameAction)));
     }
     let mut unique = pictures.clone();
     unique.sort();
@@ -1385,10 +1614,14 @@ fn press_for(plugin: &mut Plugin, verse: &mut FakeVerse, context: &str, held: Du
 
 /// A plugin with the shipped iPad profiles and the iPad connected.
 fn ready_with_ipad() -> (Plugin, FakeVerse) {
-    let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-Mobile-DE"), ed("VerseKit-StreamDeck-Mobile-EN")]);
+    let mut plugin =
+        Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-Mobile-DE"), ed("VerseKit-StreamDeck-Mobile-EN")]);
     let mut verse = FakeVerse::new();
     plugin.poll(&mut verse);
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "D1", "deviceInfo": {"type": 3, "name": "iPad"}}), &mut verse);
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "D1", "deviceInfo": {"type": 3, "name": "iPad"}}),
+        &mut verse,
+    );
     // The iPad shows the profile of the plugin: a key of it is there.
     plugin.on_event(&appear("K0", Action::Overlay, json!({})), &mut verse);
     (plugin, verse)
@@ -1423,7 +1656,10 @@ fn a_new_wish_of_verse_kit_switches_the_device_to_the_page_on_foot_once() {
     verse.set("sprache", json!("en"));
     verse.set(streamdeck::FIELD_DEVICE_PAGE, wish(2));
     let out = plugin.poll(&mut verse);
-    assert_eq!(events(&out, "switchToProfile")[0]["payload"], json!({"profile": profile_name(&ed("VerseKit-StreamDeck-Mobile-EN")), "page": 5}));
+    assert_eq!(
+        events(&out, "switchToProfile")[0]["payload"],
+        json!({"profile": profile_name(&ed("VerseKit-StreamDeck-Mobile-EN")), "page": 5})
+    );
 }
 
 #[test]
@@ -1518,7 +1754,10 @@ fn a_wish_waits_while_a_key_is_held_and_a_page_chosen_by_hand_wins() {
     verse.set(streamdeck::FIELD_DEVICE_PAGE, wish_for(2, P::Back));
     plugin.poll(&mut verse);
     plugin.on_event(&page_switch("S2", 2), &mut verse);
-    assert_eq!(switched(&plugin.on_event(&json!({"event": "keyDown", "context": "S2"}), &mut verse)), [("D1".to_string(), 2)]);
+    assert_eq!(
+        switched(&plugin.on_event(&json!({"event": "keyDown", "context": "S2"}), &mut verse)),
+        [("D1".to_string(), 2)]
+    );
     plugin.on_event(&json!({"event": "keyUp", "context": "G1"}), &mut verse);
     assert!(switched(&plugin.tick(&mut verse)).is_empty(), "the wish was dropped");
     // A key held too long: the wish is dropped, not carried out later.
@@ -1585,7 +1824,10 @@ fn an_emote_tapped_goes_back_to_its_page_and_held_stays() {
 fn an_emote_goes_back_only_on_its_own_device_and_an_unlinked_profile_is_asked_once_only() {
     let (mut plugin, mut verse) = ready_with_ipad();
     // A second device of the same kind shows another profile: no key of the plugin appears there.
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "D2", "deviceInfo": {"type": 3, "name": "iPad 2"}}), &mut verse);
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "D2", "deviceInfo": {"type": 3, "name": "iPad 2"}}),
+        &mut verse,
+    );
     ipad_pages(&mut plugin);
     plugin.on_event(&appear("E1", Action::Emote, json!({"aktion": "v_lights", "zurueck_seite": 5})), &mut verse);
     // Linked: the tap sends the emote, the device goes back, the key of the page appears.
@@ -1655,7 +1897,9 @@ fn a_page_switch_key_switches_its_device_to_its_page_also_without_verse_kit() {
     let plain = picture_in(&plugin.on_event(&page_switch("S8", 4), &mut verse));
     assert_ne!(marked, plain, "the bar shows");
     // A key that names no page or no profile of the plugin gives a warning and switches nothing.
-    for (context, settings) in [("S2", json!({"profil": "VerseKit-StreamDeck-Mobile-DE"})), ("S3", json!({"seite_nr": 2, "profil": "Fremd"}))] {
+    for (context, settings) in
+        [("S2", json!({"profil": "VerseKit-StreamDeck-Mobile-DE"})), ("S3", json!({"seite_nr": 2, "profil": "Fremd"}))]
+    {
         plugin.on_event(&appear(context, Action::PageSwitch, settings), &mut verse);
         let out = plugin.on_event(&json!({"event": "keyDown", "context": context}), &mut verse);
         assert!(events(&out, "switchToProfile").is_empty(), "{context}");
@@ -1678,7 +1922,10 @@ fn a_page_switch_on_a_profile_not_linked_to_the_plugin_says_so_and_only_a_key_pr
     assert!(events(&out, "setImage").iter().any(|m| m["context"] == "S1"), "the page switch key is drawn anew");
     let look = plugin.look_of("S1").expect("key");
     assert_eq!(look.icon_tone, Tone::Warning);
-    assert_eq!(look.badge.map(|b| (b.word, b.tone)), Some((language::t_in(Lang::De, "sd_z_nicht_verbunden"), Tone::Warning)));
+    assert_eq!(
+        look.badge.map(|b| (b.word, b.tone)),
+        Some((language::t_in(Lang::De, "sd_z_nicht_verbunden"), Tone::Warning))
+    );
     // No wish of VerseKit goes there while it stands unlinked.
     verse.set(streamdeck::FIELD_DEVICE_PAGE, wish(2));
     assert!(events(&plugin.poll(&mut verse), "switchToProfile").is_empty(), "no automatic switch");
@@ -1702,15 +1949,26 @@ fn keys_of_profile(bytes: &[u8]) -> Vec<(usize, String, String, Value)> {
         let entry = entries.iter().find(|e| e.name == name).expect(name);
         serde_json::from_slice(&versekit_core::zip::read(bytes, entry).expect("read")).expect("json")
     };
-    let top = entries.iter().find(|e| e.name.split('/').count() == 2 && e.name.ends_with("/manifest.json")).expect("top");
+    let top =
+        entries.iter().find(|e| e.name.split('/').count() == 2 && e.name.ends_with("/manifest.json")).expect("top");
     let root = top.name.trim_end_matches("manifest.json").to_string();
-    let pages: Vec<String> = read(&top.name)["Pages"]["Pages"].as_array().expect("pages").iter().filter_map(|p| p.as_str().map(str::to_uppercase)).collect();
+    let pages: Vec<String> = read(&top.name)["Pages"]["Pages"]
+        .as_array()
+        .expect("pages")
+        .iter()
+        .filter_map(|p| p.as_str().map(str::to_uppercase))
+        .collect();
     let mut out = Vec::new();
     for (number, page) in pages.iter().enumerate() {
         let manifest = read(&format!("{root}Profiles/{page}/manifest.json"));
         for controller in manifest["Controllers"].as_array().into_iter().flatten() {
             for (place, key) in controller["Actions"].as_object().into_iter().flatten() {
-                out.push((number, place.clone(), key["UUID"].as_str().unwrap_or("").to_string(), key["Settings"].clone()));
+                out.push((
+                    number,
+                    place.clone(),
+                    key["UUID"].as_str().unwrap_or("").to_string(),
+                    key["Settings"].clone(),
+                ));
             }
         }
     }
@@ -1736,7 +1994,11 @@ fn the_profiles_of_the_plugin_switch_pages_with_keys_of_the_plugin_that_point_in
                     panic!("{stem} page {page} {place}: {uuid} instead of the page switch of the plugin")
                 }
                 "com.elgato.streamdeck.profile.rotate" => {
-                    assert_eq!(settings["ProfileUUID"].as_str().unwrap_or(""), "", "{stem} page {page} {place}: a page switch of Elgato inside the profile")
+                    assert_eq!(
+                        settings["ProfileUUID"].as_str().unwrap_or(""),
+                        "",
+                        "{stem} page {page} {place}: a page switch of Elgato inside the profile"
+                    )
                 }
                 _ => {}
             }
@@ -1750,10 +2012,17 @@ fn the_profiles_of_the_plugin_switch_pages_with_keys_of_the_plugin_that_point_in
                     marked += 1;
                     marked_pages.insert(page);
                     let choice = names[target].starts_with("Seiten") || names[target].starts_with("Pages");
-                    assert!(target == page || choice, "{stem} page {page} {place}: marked, but leads to page {target} ({})", names[target]);
+                    assert!(
+                        target == page || choice,
+                        "{stem} page {page} {place}: marked, but leads to page {target} ({})",
+                        names[target]
+                    );
                 }
                 assert_eq!(settings["profil"], stem, "{stem} page {page} {place}");
-                assert!(settings["name"].as_str().is_some_and(|n| !n.trim().is_empty()), "{stem} page {page} {place}: no name");
+                assert!(
+                    settings["name"].as_str().is_some_and(|n| !n.trim().is_empty()),
+                    "{stem} page {page} {place}: no name"
+                );
                 let icon = settings["symbol"].as_str().unwrap_or("");
                 assert!(crate::render::known_icon(icon).is_some(), "{stem} page {page} {place}: symbol {icon}");
             }
@@ -1770,7 +2039,8 @@ fn the_profiles_of_the_plugin_switch_pages_with_keys_of_the_plugin_that_point_in
 fn every_value_shown_from_the_factory_stands_whole_on_a_key_and_a_dial_in_both_languages() {
     // The values on the keys and dials of the shipped profiles, the suggested ones and those of the lists of the pages.
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
-    let mut keys: Vec<String> = streamdeck::SUGGESTED_KEYS.iter().chain(streamdeck::SUGGESTED_DIAL).map(|k| k.to_string()).collect();
+    let mut keys: Vec<String> =
+        streamdeck::SUGGESTED_KEYS.iter().chain(streamdeck::SUGGESTED_DIAL).map(|k| k.to_string()).collect();
     keys.extend(streamdeck::PAGE_DIAL_VALUES.iter().flat_map(|(_, values)| values.iter().map(|k| k.to_string())));
     for entry in std::fs::read_dir(&folder).expect("profiles").flatten() {
         let bytes = std::fs::read(entry.path()).expect("profile");
@@ -1814,7 +2084,11 @@ fn a_telemetry_key_shows_the_level_of_a_supply_and_the_scale_of_a_range_as_the_d
     for (share, level) in [(0.9, None), (0.45, Some("gelb")), (0.22, Some("orange")), (0.08, Some("rot"))] {
         verse.set(streamdeck::FIELD_TELEMETRY, telemetry_at("gesundheit", Reading::Number(share)));
         plugin.poll(&mut verse);
-        assert_eq!(bar(&plugin, "H"), Some(Bar::Fill { percent: (share * 100.0).round() as u8, colour: level }), "{share}");
+        assert_eq!(
+            bar(&plugin, "H"),
+            Some(Bar::Fill { percent: (share * 100.0).round() as u8, colour: level }),
+            "{share}"
+        );
     }
     verse.set(streamdeck::FIELD_TELEMETRY, telemetry_at("koerpertemperatur", Reading::Number(40.5)));
     plugin.poll(&mut verse);
@@ -1823,7 +2097,10 @@ fn a_telemetry_key_shows_the_level_of_a_supply_and_the_scale_of_a_range_as_the_d
     verse.set(streamdeck::FIELD_TELEMETRY, telemetry_at("gesundheit", Reading::Number(0.08)));
     plugin.poll(&mut verse);
     let red = crate::paint::style().colour("rot");
-    for scheme in [crate::paint::Scheme::Categories, crate::paint::Scheme::One(versekit_core::theme::Color { r: 255, g: 255, b: 255 })] {
+    for scheme in [
+        crate::paint::Scheme::Categories,
+        crate::paint::Scheme::One(versekit_core::theme::Color { r: 255, g: 255, b: 255 }),
+    ] {
         let key = plugin.keys["H"].clone();
         let look = plugin.look(&key);
         let colours = crate::paint::KeyColours::of(&scheme, &key.settings);
@@ -1839,8 +2116,11 @@ fn a_telemetry_key_shows_the_level_of_a_supply_and_the_scale_of_a_range_as_the_d
 
 /// The numbers of the pages of a profile file that hold keys or dials "Telemetriewert".
 fn telemetry_pages(bytes: &[u8]) -> Vec<usize> {
-    let mut pages: Vec<usize> =
-        keys_of_profile(bytes).into_iter().filter(|(_, _, uuid, _)| *uuid == Action::Telemetry.uuid()).map(|(p, ..)| p).collect();
+    let mut pages: Vec<usize> = keys_of_profile(bytes)
+        .into_iter()
+        .filter(|(_, _, uuid, _)| *uuid == Action::Telemetry.uuid())
+        .map(|(p, ..)| p)
+        .collect();
     pages.dedup();
     pages
 }
@@ -1867,7 +2147,10 @@ fn every_profile_of_the_plugin_has_a_telemetry_page_of_values_of_the_catalogue_r
         assert!(!pages.is_empty(), "{stem}: no telemetry page in {names:?}");
         for page in &pages {
             let name = &names[*page];
-            assert!(name.starts_with("Telemetrie") || name.starts_with("Telemetry"), "{stem}: telemetry keys on {name}");
+            assert!(
+                name.starts_with("Telemetrie") || name.starts_with("Telemetry"),
+                "{stem}: telemetry keys on {name}"
+            );
         }
         let keys = keys_of_profile(&bytes);
         let telemetry = Action::Telemetry.uuid();
@@ -1899,16 +2182,24 @@ fn every_profile_of_the_plugin_has_a_telemetry_page_of_values_of_the_catalogue_r
             .map(|(p, _, _, s)| (*p, s["seite_nr"].as_u64().unwrap_or(u64::MAX)))
             .collect();
         let is_info = |page: usize| names[page].starts_with("Info");
-        let into: Vec<usize> = switches.iter().filter(|(p, t)| !pages.contains(p) && pages.contains(&(*t as usize))).map(|(p, _)| *p).collect();
+        let into: Vec<usize> = switches
+            .iter()
+            .filter(|(p, t)| !pages.contains(p) && pages.contains(&(*t as usize)))
+            .map(|(p, _)| *p)
+            .collect();
         assert!(!into.is_empty(), "{stem}: no key leads to {}", names[pages[0]]);
-        assert!(into.iter().all(|p| is_info(*p)), "{stem}: keys to the telemetry page on {:?}", into.iter().map(|p| &names[*p]).collect::<Vec<_>>());
+        assert!(
+            into.iter().all(|p| is_info(*p)),
+            "{stem}: keys to the telemetry page on {:?}",
+            into.iter().map(|p| &names[*p]).collect::<Vec<_>>()
+        );
         for page in &pages {
             let back = switches.iter().any(|(p, t)| p == page && is_info(*t as usize));
             assert!(back, "{stem} {}: no way back to Info", names[*page]);
         }
         profiles += 1;
     }
-    assert_eq!(profiles, 12, "six devices in two languages");
+    assert_eq!(profiles, 14, "seven devices in two languages");
 }
 
 #[test]
@@ -1974,7 +2265,10 @@ fn a_key_of_an_older_profile_gets_its_new_game_action_where_it_appears_and_one_o
     assert!(events(&plugin.on_event(&appear("D", Action::GameAction, own), &mut verse), "setSettings").is_empty());
     let new = json!({"aktion": "v_ifcs_speed_limiter_toggle", "name": "Begrenzer"});
     assert!(events(&plugin.on_event(&appear("E", Action::GameAction, new), &mut verse), "setSettings").is_empty());
-    assert_eq!(updated_settings(&json!({"aktion": "v_ifcs_throttle_swap_mode", "name": "Cruise"}), Lang::En).expect("new")["name"], "Limiter");
+    assert_eq!(
+        updated_settings(&json!({"aktion": "v_ifcs_throttle_swap_mode", "name": "Cruise"}), Lang::En).expect("new")["name"],
+        "Limiter"
+    );
 }
 
 /// The game action keys of every page of a shipped profile: the place (column, row) and the settings.
@@ -1987,7 +2281,8 @@ fn shipped_game_keys(file: &str) -> Vec<((u64, u64), Value)> {
         if !lower.contains("/profiles/") || !lower.ends_with("/manifest.json") {
             continue;
         }
-        let page: Value = serde_json::from_slice(&versekit_core::zip::read(&bytes, &entry).expect("read")).expect("json");
+        let page: Value =
+            serde_json::from_slice(&versekit_core::zip::read(&bytes, &entry).expect("read")).expect("json");
         for controller in page["Controllers"].as_array().into_iter().flatten().filter(|c| c["Type"] == "Keypad") {
             for (place, action) in controller["Actions"].as_object().into_iter().flatten() {
                 if action["UUID"] != Action::GameAction.uuid() {
@@ -2001,6 +2296,64 @@ fn shipped_game_keys(file: &str) -> Vec<((u64, u64), Value)> {
     keys
 }
 
+/// Every game action dial of every shipped profile with its three settings: (profile file, place, left, right, push).
+fn shipped_dial_actions() -> Vec<(String, String, String, String, String)> {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    let mut dials = Vec::new();
+    for entry in std::fs::read_dir(&folder).expect("profiles").flatten() {
+        let file = entry.file_name().to_string_lossy().to_string();
+        let bytes = std::fs::read(entry.path()).expect("profile");
+        for zipped in versekit_core::zip::entries(&bytes).expect("zip") {
+            let lower = zipped.name.to_ascii_lowercase();
+            if !lower.contains("/profiles/") || !lower.ends_with("/manifest.json") {
+                continue;
+            }
+            let page: Value =
+                serde_json::from_slice(&versekit_core::zip::read(&bytes, &zipped).expect("read")).expect("json");
+            for controller in page["Controllers"].as_array().into_iter().flatten().filter(|c| c["Type"] == "Encoder") {
+                for (place, action) in controller["Actions"].as_object().into_iter().flatten() {
+                    if action["UUID"] != Action::GameAction.uuid() {
+                        continue;
+                    }
+                    let side = |field: &str| action["Settings"][field].as_str().unwrap_or("").to_string();
+                    dials.push((
+                        file.clone(),
+                        place.clone(),
+                        side("aktion_links"),
+                        side("aktion_rechts"),
+                        side("aktion_druck"),
+                    ));
+                }
+            }
+        }
+    }
+    dials
+}
+
+#[test]
+fn every_shipped_dial_has_a_left_a_right_and_a_push_action_each_a_different_one() {
+    let dials = shipped_dial_actions();
+    assert!(dials.iter().any(|d| d.0.contains("PlusXL")), "the profile of the Stream Deck + XL has dials");
+    for (file, place, left, right, push) in &dials {
+        for (side, name) in [("left", left), ("right", right), ("push", push)] {
+            assert!(streamdeck::plausible_action_name(name), "{file} {place}: {side} is {name:?}");
+        }
+        assert!(left != right && left != push && right != push, "{file} {place}: {left} {right} {push}");
+    }
+}
+
+#[test]
+fn every_shipped_profile_but_the_mini_has_the_key_in_view_under_the_crosshair() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    for entry in std::fs::read_dir(&folder).expect("profiles").flatten() {
+        let file = entry.file_name().to_string_lossy().to_string();
+        let has = profile_game_actions(&std::fs::read(entry.path()).expect("profile"))
+            .iter()
+            .any(|n| n == "v_target_under_reticle");
+        assert_eq!(has, !file.contains("-Mini-"), "{file}");
+    }
+}
+
 fn appear_at(context: &str, device: &str, settings: Value, column: u64, row: u64) -> Value {
     json!({"event": "willAppear", "action": Action::GameAction.uuid(), "context": context, "device": device,
            "payload": {"settings": settings, "controller": "Keypad", "coordinates": {"column": column, "row": row}}})
@@ -2010,9 +2363,10 @@ fn appear_at(context: &str, device: &str, settings: Value, column: u64, row: u64
 fn a_new_edition_of_the_profiles_is_offered_once_more_to_a_device_that_had_the_old_one() {
     // Edition 4 is shipped: edition 2 made the page switch keys of the profiles keys of the plugin, edition 3 added the
     // page of telemetry values, edition 4 offers it once more to the devices whose offer of edition 3 was dropped
-    // while the Stream Deck program installed the profile of another device. The plugin cannot add a page to an
-    // installed profile. A new edition is a decision of the maintainer.
-    assert_eq!(PROFILE_EDITION, 4, "a new edition is a decision of the maintainer");
+    // while the Stream Deck program installed the profile of another device, edition 5 brings the four dials with tabs
+    // (page Dials on the + XL, the profile of the +). The plugin cannot add a page to an installed profile. A new
+    // edition is a decision of the maintainer.
+    assert_eq!(PROFILE_EDITION, 5, "a new edition is a decision of the maintainer");
     // The first edition keeps the names and the marks from before editions: nothing is offered twice.
     assert_eq!(shipped_profile("VerseKit-StreamDeck-MK2", Lang::En, 1), "VerseKit-StreamDeck-MK2-EN");
     assert_eq!(offer_mark("IPAD", 1), "IPAD");
@@ -2036,7 +2390,8 @@ fn a_new_edition_of_the_profiles_is_offered_once_more_to_a_device_that_had_the_o
     assert_eq!(events(&out, "setGlobalSettings")[0]["payload"]["profil_angeboten"], json!(["IPAD", "IPAD#2"]));
     assert!(events(&plugin.on_event(&connect, &mut verse), "switchToProfile").is_empty(), "once only");
     // Edition 3: offered once more to the device that had edition 2.
-    let had_two = json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {"profil_angeboten": ["IPAD", "IPAD#2"]}}});
+    let had_two =
+        json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {"profil_angeboten": ["IPAD", "IPAD#2"]}}});
     let mut plugin = Plugin::new("PLUGIN", vec!["VerseKit-StreamDeck-Mobile-DE-3".into()]);
     plugin.edition = 3;
     plugin.poll(&mut verse);
@@ -2045,14 +2400,23 @@ fn a_new_edition_of_the_profiles_is_offered_once_more_to_a_device_that_had_the_o
     let switch = events(&out, "switchToProfile");
     assert_eq!(switch.len(), 1);
     assert_eq!(switch[0]["payload"]["profile"], "profiles/VerseKit-StreamDeck-Mobile-DE-3");
-    assert_eq!(events(&out, "setGlobalSettings")[0]["payload"]["profil_angeboten"], json!(["IPAD", "IPAD#2", "IPAD#3"]));
+    assert_eq!(
+        events(&out, "setGlobalSettings")[0]["payload"]["profil_angeboten"],
+        json!(["IPAD", "IPAD#2", "IPAD#3"])
+    );
 }
 
 #[test]
 fn a_key_that_moved_in_the_shipped_profile_gets_the_key_that_stands_there_now_and_one_of_the_player_stays() {
     let (mut plugin, mut verse) = ready();
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "MK2", "deviceInfo": {"type": 0, "name": "Stream Deck"}}), &mut verse);
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "XL", "deviceInfo": {"type": 2, "name": "Stream Deck XL"}}), &mut verse);
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "MK2", "deviceInfo": {"type": 0, "name": "Stream Deck"}}),
+        &mut verse,
+    );
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "XL", "deviceInfo": {"type": 2, "name": "Stream Deck XL"}}),
+        &mut verse,
+    );
     let missiles = json!({"aktion": "v_weapon_increase_max_missiles", "farbe": "rot", "name": "Raketen +", "symbol": "package-plus"});
     let out = plugin.on_event(&appear_at("A", "MK2", missiles.clone(), 3, 0), &mut verse);
     let set = events(&out, "setSettings");
@@ -2066,11 +2430,25 @@ fn a_key_that_moved_in_the_shipped_profile_gets_the_key_that_stands_there_now_an
     for (context, device, settings, column) in [
         ("B", "MK2", missiles.clone(), 2),
         ("C", "XL", missiles.clone(), 3),
-        ("D", "MK2", json!({"aktion": "v_weapon_increase_max_missiles", "farbe": "rot", "name": "Mehr Raketen", "symbol": "package-plus"}), 3),
-        ("E", "MK2", json!({"aktion": "v_weapon_increase_max_missiles", "farbe": "rot", "name": "Raketen +", "symbol": "rocket"}), 3),
+        (
+            "D",
+            "MK2",
+            json!({"aktion": "v_weapon_increase_max_missiles", "farbe": "rot", "name": "Mehr Raketen", "symbol": "package-plus"}),
+            3,
+        ),
+        (
+            "E",
+            "MK2",
+            json!({"aktion": "v_weapon_increase_max_missiles", "farbe": "rot", "name": "Raketen +", "symbol": "rocket"}),
+            3,
+        ),
         ("F", "UNKNOWN", missiles.clone(), 3),
     ] {
-        assert!(events(&plugin.on_event(&appear_at(context, device, settings, column, 0), &mut verse), "setSettings").is_empty(), "{context}");
+        assert!(
+            events(&plugin.on_event(&appear_at(context, device, settings, column, 0), &mut verse), "setSettings")
+                .is_empty(),
+            "{context}"
+        );
     }
     let mut multi = appear_at("G", "MK2", missiles, 3, 0);
     multi["payload"]["isInMultiAction"] = json!(true);
@@ -2078,7 +2456,10 @@ fn a_key_that_moved_in_the_shipped_profile_gets_the_key_that_stands_there_now_an
     // English names, and the other side of the swap.
     let lock = json!({"aktion": "v_target_lock_selected", "farbe": "orange", "name": "Lock Target", "symbol": "lock"});
     let swapped = place_updated_settings(&lock, 0, &json!({"column": 4, "row": 0}), Lang::En).expect("swapped");
-    assert_eq!((swapped["aktion"].as_str(), swapped["name"].as_str()), (Some("v_weapon_increase_max_missiles"), Some("Missiles +")));
+    assert_eq!(
+        (swapped["aktion"].as_str(), swapped["name"].as_str()),
+        (Some("v_weapon_increase_max_missiles"), Some("Missiles +"))
+    );
 }
 
 #[test]
@@ -2088,13 +2469,17 @@ fn every_place_update_brings_the_key_of_the_shipped_profile_and_no_shipped_key_i
         for (lang, index) in [("DE", 0), ("EN", 1)] {
             let keys = shipped_game_keys(&format!("{base}-{lang}.streamDeckProfile"));
             let here: Vec<&Value> = keys.iter().filter(|(p, _)| *p == rule.place).map(|(_, s)| s).collect();
-            let wanted = json!({"aktion": rule.action, "farbe": rule.colour, "name": rule.names[index], "symbol": rule.symbol});
+            let wanted =
+                json!({"aktion": rule.action, "farbe": rule.colour, "name": rule.names[index], "symbol": rule.symbol});
             assert!(here.iter().any(|s| **s == wanted), "{base}-{lang} {:?}: {wanted} not shipped there", rule.place);
             // A key of today's profile at that place must never count as an old one.
             let coordinates = json!({"column": rule.place.0, "row": rule.place.1});
             for settings in &here {
                 let lang = if index == 1 { Lang::En } else { Lang::De };
-                assert!(place_updated_settings(settings, rule.kind, &coordinates, lang).is_none(), "{base}-{lang:?} {settings}");
+                assert!(
+                    place_updated_settings(settings, rule.kind, &coordinates, lang).is_none(),
+                    "{base}-{lang:?} {settings}"
+                );
             }
         }
     }
@@ -2103,7 +2488,10 @@ fn every_place_update_brings_the_key_of_the_shipped_profile_and_no_shipped_key_i
         for (lang, file_lang) in [(Lang::De, "DE"), (Lang::En, "EN")] {
             for (place, settings) in shipped_game_keys(&format!("{base}-{file_lang}.streamDeckProfile")) {
                 let coordinates = json!({"column": place.0, "row": place.1});
-                assert!(place_updated_settings(&settings, kind, &coordinates, lang).is_none(), "{base} {place:?} {settings}");
+                assert!(
+                    place_updated_settings(&settings, kind, &coordinates, lang).is_none(),
+                    "{base} {place:?} {settings}"
+                );
                 assert!(updated_settings(&settings, lang).is_none(), "{base} {place:?} {settings}");
             }
         }
@@ -2113,10 +2501,15 @@ fn every_place_update_brings_the_key_of_the_shipped_profile_and_no_shipped_key_i
 #[test]
 fn the_helmet_key_of_an_older_profile_goes_to_the_helmet_that_works_with_a_weapon_in_hand_and_names_are_put_right() {
     // German and English profile: „Helm an-/ablegen“ (toggleEquipHelmet) works only with empty hands.
-    for (name, lang, now) in [("Helm", Lang::De, "Helm"), ("Helmet", Lang::En, "Helmet"), ("Helmet", Lang::De, "Helm")] {
+    for (name, lang, now) in [("Helm", Lang::De, "Helm"), ("Helmet", Lang::En, "Helmet"), ("Helmet", Lang::De, "Helm")]
+    {
         let old = json!({"aktion": "toggleEquipHelmet", "name": name, "symbol": "hard-hat", "farbe": "charakter"});
         let new = updated_settings(&old, lang).expect("updated");
-        assert_eq!((new["aktion"].as_str(), new["name"].as_str()), (Some("toggleAttachHelmet"), Some(now)), "{name} {lang:?}");
+        assert_eq!(
+            (new["aktion"].as_str(), new["name"].as_str()),
+            (Some("toggleAttachHelmet"), Some(now)),
+            "{name} {lang:?}"
+        );
         assert_eq!(new["symbol"], "hard-hat", "the rest of the key stays");
     }
     // Mining and salvage press M (cycle industrial mode): the game drops a keyboard line of the toggles.
@@ -2127,7 +2520,11 @@ fn the_helmet_key_of_an_older_profile_goes_to_the_helmet_that_works_with_a_weapo
         ("v_toggle_salvage_mode", "Salvage", Lang::En, "Salvage"),
     ] {
         let new = updated_settings(&json!({"aktion": old, "name": name, "symbol": "pickaxe"}), lang).expect("updated");
-        assert_eq!((new["aktion"].as_str(), new["name"].as_str()), (Some("v_cycle_industrial_mode"), Some(now)), "{old} {name}");
+        assert_eq!(
+            (new["aktion"].as_str(), new["name"].as_str()),
+            (Some("v_cycle_industrial_mode"), Some(now)),
+            "{old} {name}"
+        );
     }
     let greet = updated_settings(&json!({"aktion": "emote_greet", "name": "Grüssen"}), Lang::De).expect("greet");
     assert_eq!((greet["aktion"].as_str(), greet["name"].as_str()), (Some("emote_greet"), Some("Grüßen")));
@@ -2140,7 +2537,8 @@ fn the_helmet_key_of_an_older_profile_goes_to_the_helmet_that_works_with_a_weapo
     assert!(updated_settings(&json!({"aktion": "toggleAttachHelmet", "name": "Helm"}), Lang::De).is_none());
     assert!(updated_settings(&json!({"aktion": "emote_greet", "name": "Grüßen"}), Lang::De).is_none());
     // The helmet the keys press now is one the plugin knows a factory key and a short name of.
-    let factory: Value = serde_json::from_str(include_str!("../../../../streamdeck-plugin/werkstasten.json")).expect("json");
+    let factory: Value =
+        serde_json::from_str(include_str!("../../../../streamdeck-plugin/werkstasten.json")).expect("json");
     assert_eq!(factory["aktionen"]["toggleAttachHelmet"]["eingabe"], "lalt+h");
     assert_eq!(factory["aktionen"]["v_cycle_industrial_mode"]["eingabe"], "m");
     assert_eq!(versekit_core::streamdeck::short_name("toggleAttachHelmet", Lang::De), Some("HELM"));
@@ -2166,7 +2564,10 @@ fn the_version_key_shows_the_version_of_verse_kit_also_without_it_and_a_press_do
 #[test]
 fn a_hand_signal_says_below_its_name_that_it_plays_only_with_a_weapon_drawn() {
     let (mut plugin, mut verse) = ready();
-    plugin.on_event(&appear("J", Action::Emote, json!({"aktion": "emote_cs_yes", "name": "Ja", "symbol": "check"})), &mut verse);
+    plugin.on_event(
+        &appear("J", Action::Emote, json!({"aktion": "emote_cs_yes", "name": "Ja", "symbol": "check"})),
+        &mut verse,
+    );
     let look = plugin.look(&plugin.keys["J"].clone());
     assert_eq!(look.label, "Ja");
     let badge = look.badge.expect("badge");
@@ -2196,12 +2597,18 @@ fn last_reported(verse: &FakeVerse) -> Vec<String> {
 
 #[test]
 fn the_game_actions_of_every_page_of_the_shipped_profile_are_reported_not_only_the_shown_keys() {
-    let mut plugin = Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-Mobile-DE"), ed("VerseKit-StreamDeck-Mobile-EN")]);
-    plugin.profile_actions.insert(ed("VerseKit-StreamDeck-Mobile-DE"), vec!["v_target_under_reticle".into(), "v_lights".into()]);
+    let mut plugin =
+        Plugin::new("PLUGIN", vec![ed("VerseKit-StreamDeck-Mobile-DE"), ed("VerseKit-StreamDeck-Mobile-EN")]);
+    plugin
+        .profile_actions
+        .insert(ed("VerseKit-StreamDeck-Mobile-DE"), vec!["v_target_under_reticle".into(), "v_lights".into()]);
     plugin.profile_actions.insert(ed("VerseKit-StreamDeck-Mobile-EN"), vec!["v_english_only".into()]);
     let mut verse = FakeVerse::new();
     plugin.poll(&mut verse);
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "D1", "deviceInfo": {"type": 3, "name": "iPad"}}), &mut verse);
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "D1", "deviceInfo": {"type": 3, "name": "iPad"}}),
+        &mut verse,
+    );
     assert_eq!(last_reported(&verse), vec!["v_lights", "v_target_under_reticle"], "a page not shown yet counts");
     // A key of the player's own page: added, and it stays when the page changes.
     plugin.on_event(&appear("K1", Action::GameAction, json!({"aktion": "v_shield_up"})), &mut verse);
@@ -2230,7 +2637,10 @@ fn the_report_of_the_game_actions_always_fits_into_one_command() {
     plugin.profile_actions.insert(ed("VerseKit-StreamDeck-Mobile-DE"), long);
     let mut verse = FakeVerse::new();
     plugin.poll(&mut verse);
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "D1", "deviceInfo": {"type": 3, "name": "iPad"}}), &mut verse);
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "D1", "deviceInfo": {"type": 3, "name": "iPad"}}),
+        &mut verse,
+    );
     let names = last_reported(&verse);
     assert_eq!(names.len(), streamdeck::MAX_REPORTED_ACTIONS, "the most a report may name, all of them");
     let body = streamdeck::command_body(&Command::GameActionsInUse(names));
@@ -2283,7 +2693,13 @@ fn every_game_action_of_the_shipped_profiles_gets_a_key_beside_real_bindings() {
     let items = plan(&names, &own, &profile, &[], false);
     let full = items.iter().filter(|i| i.outcome == Outcome::NoFreeKey).count();
     let counted = count(&items);
-    println!("{} actions, {} without a key, {} can be put in, {} with no free key", names.len(), counted.without_key, counted.addable, full);
+    println!(
+        "{} actions, {} without a key, {} can be put in, {} with no free key",
+        names.len(),
+        counted.without_key,
+        counted.addable,
+        full
+    );
     assert_eq!(full, 0);
     assert_eq!(counted.addable, counted.without_key, "one putting in leaves nothing missing");
 }
@@ -2302,7 +2718,11 @@ fn every_game_action_in_the_shipped_profiles_has_the_form_verse_kit_takes() {
             assert!(streamdeck::plausible_action_name(name), "{:?}: {name:?}", entry.file_name());
         }
         let body = streamdeck::command_body(&Command::GameActionsInUse(names.clone()));
-        assert!(names.len() <= streamdeck::MAX_REPORTED_ACTIONS && body.len() <= streamdeck::MAX_BODY, "{:?}", entry.file_name());
+        assert!(
+            names.len() <= streamdeck::MAX_REPORTED_ACTIONS && body.len() <= streamdeck::MAX_BODY,
+            "{:?}",
+            entry.file_name()
+        );
     }
     assert!(files >= 2);
 }
@@ -2419,7 +2839,11 @@ fn the_name_of_a_key_with_a_state_stands_at_18_pixels_or_more_in_one_or_two_line
             }
         }
     }
-    assert!(problems.is_empty(), "names of keys with a state that stand smaller than 18 pixels or cut:\n{}", problems.join("\n"));
+    assert!(
+        problems.is_empty(),
+        "names of keys with a state that stand smaller than 18 pixels or cut:\n{}",
+        problems.join("\n")
+    );
 }
 
 #[test]
@@ -2438,13 +2862,11 @@ fn the_mining_scanner_shows_its_state_and_switches_through_verse_kit() {
 
 #[test]
 fn click_through_and_sounds_show_their_state_and_switch_through_verse_kit() {
-    for (action, field, command) in
-        [
-            (Action::ClickThrough, "durchklick", Command::ClickThrough),
-            (Action::Sounds, "toene", Command::Sounds),
-            (Action::StickyNotes, "haftzettel", Command::StickyNotes),
-        ]
-    {
+    for (action, field, command) in [
+        (Action::ClickThrough, "durchklick", Command::ClickThrough),
+        (Action::Sounds, "toene", Command::Sounds),
+        (Action::StickyNotes, "haftzettel", Command::StickyNotes),
+    ] {
         let (mut plugin, mut verse) = ready();
         plugin.on_event(&appear("S1", action, json!({})), &mut verse);
         let off = plugin.look(&plugin.keys["S1"].clone()).badge.expect("badge");
@@ -2478,9 +2900,12 @@ fn a_telemetry_key_shows_the_value_the_player_chose_and_nothing_made_up_without_
     plugin.on_event(&appear("T2", Action::Telemetry, json!({})), &mut verse);
     let look = plugin.look(&plugin.keys["T1"].clone());
     assert_eq!(look.label, "Durst");
-    assert_eq!(look.icon, "glass-water");
+    assert_eq!(look.icon, "cig-thirst", "the symbol of the game");
     assert_eq!(look.badge.expect("badge").word, "ohne Daten", "no telemetry, no value");
-    verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&[("durst", "64 %", Some(0.64)), ("gesundheit", "97 %", Some(0.97))]));
+    verse.set(
+        streamdeck::FIELD_TELEMETRY,
+        telemetry(&[("durst", "64 %", Some(0.64)), ("gesundheit", "97 %", Some(0.97))]),
+    );
     plugin.poll(&mut verse);
     assert_eq!(plugin.look(&plugin.keys["T1"].clone()).badge.expect("badge").word, "64 %");
     // Without a choice the key shows the first suggested value.
@@ -2497,14 +2922,18 @@ fn a_telemetry_key_shows_the_value_the_player_chose_and_nothing_made_up_without_
 fn a_telemetry_dial_turns_through_the_list_of_the_player_and_keeps_its_place() {
     let (mut plugin, mut verse) = ready();
     let settings = json!({"werte": ["tempo", "konto", "gibt_es_nicht", "tempo"]});
-    plugin.on_event(&json!({"event": "willAppear", "action": Action::Telemetry.uuid(), "context": "R1", "device": "D1",
-                            "payload": {"settings": settings, "controller": "Encoder"}}), &mut verse);
+    plugin.on_event(
+        &json!({"event": "willAppear", "action": Action::Telemetry.uuid(), "context": "R1", "device": "D1",
+                            "payload": {"settings": settings, "controller": "Encoder"}}),
+        &mut verse,
+    );
     verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&[("tempo", "123 m/s", None), ("konto", "1,3M", None)]));
     plugin.poll(&mut verse);
     let look = plugin.telemetry_dial_look(&plugin.keys["R1"].clone());
     assert_eq!((look.label.as_str(), look.value.as_str(), look.line.as_str()), ("Tempo", "123 m/s", "1/2"));
     for (ticks, label) in [(1, "Kontostand"), (1, "Tempo"), (-1, "Kontostand"), (-3, "Tempo")] {
-        let out = plugin.on_event(&json!({"event": "dialRotate", "context": "R1", "payload": {"ticks": ticks}}), &mut verse);
+        let out =
+            plugin.on_event(&json!({"event": "dialRotate", "context": "R1", "payload": {"ticks": ticks}}), &mut verse);
         assert_eq!(events(&out, "setSettings").len(), 1, "the place is kept in the settings");
         assert_eq!(plugin.telemetry_dial_look(&plugin.keys["R1"].clone()).label, label, "after {ticks}");
     }
@@ -2559,7 +2988,9 @@ fn shipped_dials() -> Vec<(String, Value)> {
             if !file.name.to_ascii_lowercase().ends_with("/manifest.json") {
                 continue;
             }
-            let Some(page) = versekit_core::zip::read(&bytes, file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
+            let Some(page) =
+                versekit_core::zip::read(&bytes, file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            else {
                 continue;
             };
             for controller in page["Controllers"].as_array().into_iter().flatten().filter(|c| c["Type"] == "Encoder") {
@@ -2616,7 +3047,13 @@ fn without_telemetry_every_dial_of_the_profiles_looks_as_before() {
         assert_eq!(dial_picture(&mut plugin, &mut verse, settings.clone()), before, "{place} on foot");
         verse.set(streamdeck::FIELD_TELEMETRY, Value::Null);
         plugin.poll(&mut verse);
-        let key = Key { action: Action::GameAction, settings: settings.clone(), device: "D1".into(), controller: Controller::Encoder, page: None };
+        let key = Key {
+            action: Action::GameAction,
+            settings: settings.clone(),
+            device: "D1".into(),
+            controller: Controller::Encoder,
+            page: None,
+        };
         if streamdeck::shown_value(settings, &Plugin::game_actions(&key)).is_some() {
             shown += 1;
         }
@@ -2628,7 +3065,8 @@ fn without_telemetry_every_dial_of_the_profiles_looks_as_before() {
 fn a_game_action_dial_shows_the_value_of_the_telemetry_or_its_switch() {
     let (mut plugin, mut verse) = ready();
     let speed = json!({"aktion_links": "v_ifcs_speed_limiter_decrement", "aktion_rechts": "v_ifcs_speed_limiter_increment", "name": "Tempo"});
-    let weapons = json!({"aktion_links": "v_engineering_assignment_weapons_decrease", "name": "Waffen", "energie": true});
+    let weapons =
+        json!({"aktion_links": "v_engineering_assignment_weapons_decrease", "name": "Waffen", "energie": true});
     plugin.on_event(&dial("R1", speed.clone()), &mut verse);
     plugin.on_event(&dial("R2", weapons), &mut verse);
     let mut none = speed.clone();
@@ -2656,11 +3094,19 @@ fn a_game_action_dial_shows_the_value_of_the_telemetry_or_its_switch() {
 #[test]
 fn a_telemetry_dial_takes_the_list_of_the_page_it_stands_on() {
     let (mut plugin, mut verse) = ipad_on_page(4);
-    plugin.on_event(&json!({"event": "willAppear", "action": Action::Telemetry.uuid(), "context": "T1", "device": "D1",
-                            "payload": {"settings": {}, "controller": "Encoder"}}), &mut verse);
+    plugin.on_event(
+        &json!({"event": "willAppear", "action": Action::Telemetry.uuid(), "context": "T1", "device": "D1",
+                            "payload": {"settings": {}, "controller": "Encoder"}}),
+        &mut verse,
+    );
     assert_eq!(plugin.keys["T1"].page.as_deref(), Some("Flug"));
-    let all = [("tempo", "12 m/s", None), ("wasserstoff", "99 %", Some(0.99)), ("quantum", "85 %", Some(0.85)),
-               ("schilde", "100 %", Some(1.0)), ("zustand", "98 %", Some(0.98))];
+    let all = [
+        ("tempo", "12 m/s", None),
+        ("wasserstoff", "99 %", Some(0.99)),
+        ("quantum", "85 %", Some(0.85)),
+        ("schilde", "100 %", Some(1.0)),
+        ("zustand", "98 %", Some(0.98)),
+    ];
     verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&all));
     plugin.poll(&mut verse);
     let look = plugin.telemetry_dial_look(&plugin.keys["T1"].clone());
@@ -2675,16 +3121,27 @@ fn a_telemetry_dial_takes_the_list_of_the_page_it_stands_on() {
     assert_eq!((look.label.as_str(), look.line.as_str()), ("Tempo", "1/2"), "around after Wasserstoff");
     let out = plugin.on_event(&json!({"event": "propertyInspectorDidAppear", "context": "T1"}), &mut verse);
     let payload = &events(&out, "sendToPropertyInspector")[0]["payload"];
-    assert_eq!(payload["vorschlag_regler"], json!(streamdeck::page_dial_values("Flug")), "the settings page starts from it");
+    assert_eq!(
+        payload["vorschlag_regler"],
+        json!(streamdeck::page_dial_values("Flug")),
+        "the settings page starts from it"
+    );
     // A page the plugin does not know: the suggested list.
     let (mut other, mut verse) = ready();
-    other.on_event(&json!({"event": "willAppear", "action": Action::Telemetry.uuid(), "context": "T2", "device": "D1",
-                           "payload": {"settings": {}, "controller": "Encoder"}}), &mut verse);
-    let suggested: Vec<(&str, &str, Option<f64>)> = streamdeck::SUGGESTED_DIAL.iter().map(|k| (*k, "1", None)).collect();
+    other.on_event(
+        &json!({"event": "willAppear", "action": Action::Telemetry.uuid(), "context": "T2", "device": "D1",
+                           "payload": {"settings": {}, "controller": "Encoder"}}),
+        &mut verse,
+    );
+    let suggested: Vec<(&str, &str, Option<f64>)> =
+        streamdeck::SUGGESTED_DIAL.iter().map(|k| (*k, "1", None)).collect();
     verse.set(streamdeck::FIELD_TELEMETRY, telemetry(&suggested));
     other.poll(&mut verse);
     assert_eq!(other.keys["T2"].page, None);
-    assert_eq!(other.telemetry_dial_look(&other.keys["T2"].clone()).line, format!("1/{}", streamdeck::SUGGESTED_DIAL.len()));
+    assert_eq!(
+        other.telemetry_dial_look(&other.keys["T2"].clone()).line,
+        format!("1/{}", streamdeck::SUGGESTED_DIAL.len())
+    );
 }
 
 #[test]
@@ -2705,7 +3162,12 @@ fn the_settings_page_of_a_game_action_dial_offers_what_it_shows() {
 fn the_shield_faces_say_rundum_in_a_ship_with_a_bubble_shield() {
     let (mut plugin, mut verse) = ready();
     if let Some(list) = verse.bindings["aktionen"].as_array_mut() {
-        for (id, key) in [("v_shield_raise_level_back", "F1"), ("v_shield_raise_level_forward", "F2"), ("v_shield_reset_level", "F3"), ("v_power_toggle_shields", "O")] {
+        for (id, key) in [
+            ("v_shield_raise_level_back", "F1"),
+            ("v_shield_raise_level_forward", "F2"),
+            ("v_shield_reset_level", "F3"),
+            ("v_power_toggle_shields", "O"),
+        ] {
             list.push(json!({"id": id, "art": "tastatur", "taste": key, "name": id, "gruppe": "Schilde"}));
         }
     }
@@ -2714,8 +3176,14 @@ fn the_shield_faces_say_rundum_in_a_ship_with_a_bubble_shield() {
     let faces = json!({"aktion_links": "v_shield_raise_level_back", "aktion_rechts": "v_shield_raise_level_forward",
                        "aktion_druck": "v_shield_reset_level", "name": "Schild V/H"});
     plugin.on_event(&dial("R1", faces), &mut verse);
-    plugin.on_event(&appear("K1", Action::GameAction, json!({"aktion": "v_shield_raise_level_back", "name": "Hinten"})), &mut verse);
-    plugin.on_event(&appear("K2", Action::GameAction, json!({"aktion": "v_power_toggle_shields", "name": "Schilde"})), &mut verse);
+    plugin.on_event(
+        &appear("K1", Action::GameAction, json!({"aktion": "v_shield_raise_level_back", "name": "Hinten"})),
+        &mut verse,
+    );
+    plugin.on_event(
+        &appear("K2", Action::GameAction, json!({"aktion": "v_power_toggle_shields", "name": "Schilde"})),
+        &mut verse,
+    );
     let dial_value = |plugin: &Plugin| {
         let key = plugin.keys["R1"].clone();
         plugin.dial_look("R1", &plugin.look(&key)).value
@@ -2769,7 +3237,13 @@ fn the_colours_of_all_keys_come_from_the_global_settings_and_every_key_is_drawn_
     assert_eq!(plugin.scheme, crate::paint::Scheme::One(versekit_core::theme::Color::parse("#ffffff").expect("white")));
     assert_ne!(picture_in(&white), colourful, "the key is drawn white");
     // The same settings again draw nothing; back to colourful draws the first picture again.
-    assert!(events(&plugin.on_event(&global(json!({"farbschema": "eine", "farbe_alle": "#ffffff"})), &mut verse), "setImage").is_empty());
+    assert!(
+        events(
+            &plugin.on_event(&global(json!({"farbschema": "eine", "farbe_alle": "#ffffff"})), &mut verse),
+            "setImage"
+        )
+        .is_empty()
+    );
     assert_eq!(picture_in(&plugin.on_event(&global(json!({"farbschema": "bunt"})), &mut verse)), colourful);
 }
 
@@ -2778,18 +3252,29 @@ fn the_colour_of_a_key_goes_before_the_colour_of_all_keys() {
     let (mut plugin, mut verse) = ready();
     plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {"farbschema": "eine", "farbe_alle": "#ffffff"}}}), &mut verse);
     let all_white = picture_in(&plugin.on_event(&appear("K1", Action::Overlay, json!({})), &mut verse));
-    let own = json!({"event": "didReceiveSettings", "context": "K1", "payload": {"settings": {"eigene_farbe": "#ff6fae"}}});
+    let own =
+        json!({"event": "didReceiveSettings", "context": "K1", "payload": {"settings": {"eigene_farbe": "#ff6fae"}}});
     let pink = picture_in(&plugin.on_event(&own, &mut verse));
     assert_ne!(pink, all_white);
     let look = plugin.look_of("K1").expect("key");
-    let colours = crate::paint::KeyColours { scheme: crate::paint::Scheme::default(), own: versekit_core::theme::Color::parse("#ff6fae") };
-    assert_eq!(pink, crate::paint::data_url(&crate::paint::png_in(&look, Action::Overlay, &colours)), "pink whatever the scheme");
+    let colours = crate::paint::KeyColours {
+        scheme: crate::paint::Scheme::default(),
+        own: versekit_core::theme::Color::parse("#ff6fae"),
+    };
+    assert_eq!(
+        pink,
+        crate::paint::data_url(&crate::paint::png_in(&look, Action::Overlay, &colours)),
+        "pink whatever the scheme"
+    );
 }
 
 #[test]
 fn the_property_inspector_chooses_the_colours_of_all_keys_and_nothing_else_of_the_global_settings_is_lost() {
     let (mut plugin, mut verse) = ready();
-    plugin.on_event(&json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {"profil_angeboten": ["IPAD"]}}}), &mut verse);
+    plugin.on_event(
+        &json!({"event": "didReceiveGlobalSettings", "payload": {"settings": {"profil_angeboten": ["IPAD"]}}}),
+        &mut verse,
+    );
     let first = picture_in(&plugin.on_event(&appear("K1", Action::Overlay, json!({})), &mut verse));
     let shown = plugin.on_event(&json!({"event": "propertyInspectorDidAppear", "context": "K1"}), &mut verse);
     let colours = &events(&shown, "sendToPropertyInspector")[0]["payload"]["farben"];
@@ -2811,9 +3296,15 @@ fn the_property_inspector_chooses_the_colours_of_all_keys_and_nothing_else_of_th
     // An unknown scheme changes nothing.
     assert!(plugin.on_event(&ask(json!({"frage": "farben", "farbschema": "grell"})), &mut verse).is_empty());
     // A profile offered later keeps the colours.
-    plugin.on_event(&json!({"event": "deviceDidConnect", "device": "MK2", "deviceInfo": {"type": 0, "name": "Stream Deck"}}), &mut verse);
+    plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "MK2", "deviceInfo": {"type": 0, "name": "Stream Deck"}}),
+        &mut verse,
+    );
     plugin.profiles = vec![ed("VerseKit-StreamDeck-MK2-DE")];
-    let offered = plugin.on_event(&json!({"event": "deviceDidConnect", "device": "MK2", "deviceInfo": {"type": 0, "name": "Stream Deck"}}), &mut verse);
+    let offered = plugin.on_event(
+        &json!({"event": "deviceDidConnect", "device": "MK2", "deviceInfo": {"type": 0, "name": "Stream Deck"}}),
+        &mut verse,
+    );
     let saved = &events(&offered, "setGlobalSettings")[0]["payload"];
     assert_eq!(saved["farbschema"], "je_art");
     assert_eq!(saved["profil_angeboten"], json!(["IPAD", offer_mark("MK2", PROFILE_EDITION)]));
@@ -2825,7 +3316,273 @@ fn every_key_has_the_settings_page_with_its_colour() {
     for entry in manifest["Actions"].as_array().expect("actions") {
         assert_eq!(entry["PropertyInspectorPath"], "ui/inspector.html", "{}", entry["UUID"]);
     }
-    for id in ["farbe_taste", "farbschema", "farbe_alle_wahl", "farben_je_art_wahl", "type = \"color\"", "eigene_farbe"] {
+    for id in ["farbe_taste", "farbschema", "farbe_alle_wahl", "farben_je_art_wahl", "type = \"color\"", "eigene_farbe"]
+    {
         assert!(include_str!("../inspector.html").contains(id), "{id}");
+    }
+}
+
+/// The key of the CrimeStat at a level, or without telemetry: its look and its picture.
+fn crimestat_key(level: Option<i64>) -> (Look, Vec<u8>) {
+    use versekit_core::telemetry::catalog::Reading;
+    let (mut plugin, mut verse) = ready();
+    plugin.on_event(&appear("C", Action::CrimeStat, json!({})), &mut verse);
+    if let Some(level) = level {
+        verse.set(streamdeck::FIELD_TELEMETRY, telemetry_at("straftat", Reading::Whole(level)));
+        plugin.poll(&mut verse);
+    }
+    let look = plugin.look(&plugin.keys["C"].clone());
+    let png = crate::paint::png(&look, Action::CrimeStat);
+    (look, png)
+}
+
+#[test]
+fn the_crimestat_key_shows_the_shield_with_the_stars_and_wanted_from_level_one() {
+    let (plugin, _) = ready();
+    let (none, _) = crimestat_key(None);
+    assert_eq!(none.icon, "cig-crimestat-0", "the shield without data");
+    assert_eq!(none.badge.as_ref().map(|b| (b.word.clone(), b.tone)), Some((plugin.t("sd_z_ab"), Tone::Muted)));
+    let (calm, calm_png) = crimestat_key(Some(0));
+    assert_eq!((calm.icon, calm.badge.is_none()), ("cig-crimestat-0", true), "level 0: the tick, no word");
+    for level in 1..=5 {
+        let (look, _) = crimestat_key(Some(level));
+        assert_eq!(look.icon, format!("cig-crimestat-{level}"), "level {level}");
+        let badge = look.badge.expect("wanted");
+        assert_eq!(
+            (badge.word, badge.filled, badge.tone),
+            (plugin.t("sd_z_gesucht"), true, Tone::Accent),
+            "level {level}"
+        );
+    }
+    assert_eq!(plugin.t("sd_z_gesucht"), versekit_core::language::t_in(plugin.lang(), "sd_z_gesucht"));
+    // The shield is drawn: the stars make a picture of its own, and the shield fills more than a few pixels.
+    let (_, wanted_png) = crimestat_key(Some(3));
+    assert_ne!(calm_png, wanted_png, "the picture of the stars is not the one of the tick");
+    let calm = image::load_from_memory(&calm_png).expect("png").to_rgba8();
+    let (size, _) = calm.dimensions();
+    let shield = calm
+        .enumerate_pixels()
+        .filter(|(x, y, p)| *y < size / 2 && *x > size / 4 && *x < size * 3 / 4 && p[1] > 150)
+        .count();
+    assert!(shield > 150, "the shield in the green of the key: {shield} pixels");
+    // A press does nothing.
+    let (mut plugin, mut verse) = ready();
+    plugin.on_event(&appear("C", Action::CrimeStat, json!({})), &mut verse);
+    plugin.on_event(&json!({"event": "keyDown", "context": "C", "payload": {}}), &mut verse);
+    assert!(without(&verse.commands).is_empty(), "{:?}", verse.commands);
+}
+
+/// Writes the CrimeStat key at every level and without data, in German and English, into `VERSEKIT_RENDER_OUT`.
+#[test]
+#[ignore = "writes pictures to look at"]
+fn pictures_of_the_crimestat_key_to_look_at() {
+    let Some(out) = std::env::var_os("VERSEKIT_RENDER_OUT") else { return };
+    let out = std::path::Path::new(&out);
+    std::fs::create_dir_all(out).expect("folder");
+    let mut levels: Vec<Option<i64>> = vec![None];
+    levels.extend((0..=5).map(Some));
+    for lang in [Lang::De, Lang::En] {
+        for level in &levels {
+            let (mut look, _) = crimestat_key(*level);
+            // The words in the language of the picture.
+            look.label = versekit_core::language::t_in(lang, "sd_a_crimestat");
+            if let Some(badge) = &mut look.badge {
+                badge.word = versekit_core::language::t_in(lang, if badge.filled { "sd_z_gesucht" } else { "sd_z_ab" });
+            }
+            let name = level.map_or_else(|| "ohne-daten".to_string(), |l| format!("stufe-{l}"));
+            let png = crate::paint::png(&look, Action::CrimeStat);
+            std::fs::write(out.join(format!("sd-crimestat-{}-{name}.png", lang.code())), png).expect("save");
+        }
+    }
+}
+
+/// A dial with tabs on the touch strip of the action `action`, as the Stream Deck program starts it.
+fn panel_dial(plugin: &mut Plugin, verse: &mut FakeVerse, context: &str, action: Action) {
+    let appear = json!({"event": "willAppear", "action": action.uuid(), "context": context, "device": "D1",
+                        "payload": {"settings": {}, "controller": "Encoder"}});
+    let drawn = plugin.on_event(&appear, verse);
+    assert_eq!(events(&drawn, "setFeedback").len(), 1, "{action:?}: drawn as a dial");
+}
+
+/// The telemetry of a flight, a contract and a place, for the dials with tabs.
+fn panel_telemetry() -> Value {
+    use versekit_core::telemetry::catalog::Reading;
+    let readings = [
+        ("spielername", Reading::Text("Xharig".into())),
+        ("straftat", Reading::Whole(2)),
+        ("ort", Reading::Text("Stanton › Hurston › Lorville".into())),
+        ("auftrag", Reading::Text("Fracht nach Lorville".into())),
+        ("auftrag_geber", Reading::Text("Covalex".into())),
+        ("quantum_ziel", Reading::Text("Lorville".into())),
+        ("quantum_ankunft", Reading::Number(80.0)),
+        ("quantum_strecke", Reading::Number(50_000.0)),
+        ("tempo", Reading::Number(180.0)),
+        ("hoehe", Reading::Number(2400.0)),
+        ("g_kraft", Reading::Number(1.1)),
+    ];
+    let mut all = serde_json::Map::new();
+    for (key, reading) in readings {
+        if let Some(entry) = telemetry_at(key, reading).as_object() {
+            all.extend(entry.clone());
+        }
+    }
+    Value::Object(all)
+}
+
+#[test]
+fn the_dials_with_tabs_turn_to_the_next_tab_tap_to_a_tab_and_press_to_a_view_and_send_nothing_to_the_game() {
+    for (action, tabs) in
+        [(Action::Pilot, 3), (Action::ContractCard, 2), (Action::Navigation, 2), (Action::Instruments, 6)]
+    {
+        let (mut plugin, mut verse) = ready();
+        verse.set(streamdeck::FIELD_TELEMETRY, panel_telemetry());
+        plugin.poll(&mut verse);
+        panel_dial(&mut plugin, &mut verse, "P", action);
+        let first = plugin.panel_picture("P").expect("a picture");
+        assert_eq!(plugin.panel_of("P").map(|(_, tab)| tab), Some(0));
+        // Turning: one tab on, round at the ends, and back.
+        plugin.on_event(&json!({"event": "dialRotate", "context": "P", "payload": {"ticks": 1}}), &mut verse);
+        assert_eq!(plugin.panel_of("P").map(|(_, tab)| tab), Some(1), "{action:?}: one tab on");
+        assert_ne!(plugin.panel_picture("P").expect("picture"), first, "{action:?}: the picture follows the tab");
+        plugin.on_event(&json!({"event": "dialRotate", "context": "P", "payload": {"ticks": -2}}), &mut verse);
+        assert_eq!(plugin.panel_of("P").map(|(_, tab)| tab), Some(tabs - 1), "{action:?}: round at the start");
+        plugin.on_event(&json!({"event": "dialRotate", "context": "P", "payload": {"ticks": 1}}), &mut verse);
+        assert_eq!(plugin.panel_of("P").map(|(_, tab)| tab), Some(0), "{action:?}: round at the end");
+        // Tapping: the tab of the column under the finger, the last one at the right edge.
+        let tap = |x: u32| json!({"event": "touchTap", "context": "P", "payload": {"tapPos": [x, 50], "hold": false}});
+        plugin.on_event(&tap(199), &mut verse);
+        assert_eq!(plugin.panel_of("P").map(|(_, tab)| tab), Some(tabs - 1), "{action:?}: a tap at the right edge");
+        plugin.on_event(&tap(1), &mut verse);
+        assert_eq!(plugin.panel_of("P").map(|(_, tab)| tab), Some(0), "{action:?}: a tap at the left edge");
+        // Pressing: the view of the tab changes and the tab stays; letting go changes nothing.
+        let before = plugin.panel_picture("P").expect("picture");
+        plugin.on_event(&json!({"event": "dialDown", "context": "P"}), &mut verse);
+        plugin.on_event(&json!({"event": "dialUp", "context": "P"}), &mut verse);
+        assert_eq!(plugin.panel_of("P").map(|(_, tab)| tab), Some(0), "{action:?}: a press keeps the tab");
+        let views = plugin.panel_of("P").map_or(1, |(kind, tab)| kind.views(tab));
+        let after = plugin.panel_picture("P").expect("picture");
+        assert_eq!(
+            before != after,
+            views > 1,
+            "{action:?}: a press changes the view where the tab has more than one ({views})"
+        );
+        // None of it reached the game or VerseKit.
+        assert!(game_presses(&verse).is_empty(), "{action:?}: {:?}", verse.commands);
+        assert!(without(&verse.commands).is_empty(), "{action:?}: {:?}", verse.commands);
+    }
+}
+
+#[test]
+fn the_tab_of_a_dial_stays_while_its_page_is_away() {
+    let (mut plugin, mut verse) = ready();
+    panel_dial(&mut plugin, &mut verse, "P", Action::Instruments);
+    plugin.on_event(&json!({"event": "touchTap", "context": "P", "payload": {"tapPos": [120, 40]}}), &mut verse);
+    assert_eq!(plugin.panel_of("P").map(|(_, tab)| tab), Some(3));
+    plugin.on_event(&json!({"event": "willDisappear", "context": "P", "payload": {}}), &mut verse);
+    panel_dial(&mut plugin, &mut verse, "P", Action::Instruments);
+    assert_eq!(plugin.panel_of("P").map(|(_, tab)| tab), Some(3), "back on its page it stands where it stood");
+}
+
+#[test]
+fn a_dial_with_tabs_starts_at_the_tab_of_its_setting_and_the_inspector_offers_the_tabs_in_both_languages() {
+    for (action, wanted, index) in [
+        (Action::Pilot, "sitz", 2),
+        (Action::ContractCard, "ziel", 1),
+        (Action::Navigation, "qt", 1),
+        (Action::Instruments, "atm", 4),
+    ] {
+        let (mut plugin, mut verse) = ready();
+        let appear = json!({"event": "willAppear", "action": action.uuid(), "context": "P", "device": "D1",
+                            "payload": {"settings": {"startreiter": wanted}, "controller": "Encoder"}});
+        plugin.on_event(&appear, &mut verse);
+        assert_eq!(plugin.panel_of("P").map(|(_, tab)| tab), Some(index), "{action:?}: starts at {wanted}");
+        // Turning goes on from there.
+        plugin.on_event(&json!({"event": "dialRotate", "context": "P", "payload": {"ticks": 1}}), &mut verse);
+        let count = versekit_core::streamdeck_panel::Kind::of(action).expect("kind").tabs().len();
+        assert_eq!(
+            plugin.panel_of("P").map(|(_, tab)| tab),
+            Some((index + 1) % count),
+            "{action:?}: turning goes on from the start tab"
+        );
+        // A changed setting shows its tab at once, also after turning; a setting that names no tab means the first.
+        let settings =
+            |value: Value| json!({"event": "didReceiveSettings", "context": "P", "payload": {"settings": value}});
+        plugin.on_event(&settings(json!({"startreiter": "gibt-es-nicht"})), &mut verse);
+        assert_eq!(plugin.panel_of("P").map(|(_, tab)| tab), Some(0), "{action:?}: an unknown tab means the first");
+        plugin.on_event(&settings(json!({"startreiter": wanted})), &mut verse);
+        assert_eq!(plugin.panel_of("P").map(|(_, tab)| tab), Some(index), "{action:?}: the new setting shows at once");
+        // The inspector gets the tabs with their names in the language of VerseKit.
+        for lang in ["de", "en"] {
+            verse.set("sprache", json!(lang));
+            plugin.poll(&mut verse);
+            let shown = plugin.on_event(&json!({"event": "propertyInspectorDidAppear", "context": "P"}), &mut verse);
+            let payload = &events(&shown, "sendToPropertyInspector")[0]["payload"];
+            let tabs = payload["reiter"].as_array().expect("tabs");
+            assert_eq!(tabs.len(), count, "{action:?} {lang}");
+            assert_eq!(tabs[index]["id"], wanted);
+            assert!(tabs.iter().all(|t| !t["name"].as_str().unwrap_or("").is_empty()), "{action:?} {lang}");
+            for key in ["sd_pi_startreiter", "sd_pi_startreiter_h"] {
+                assert!(!payload["texte"][key].as_str().unwrap_or("").is_empty(), "{lang} {key}");
+            }
+            assert_ne!(
+                payload["texte"]["sd_pi_startreiter"],
+                json!(if lang == "de" { "Tab at start" } else { "Reiter beim Start" }),
+                "{lang}"
+            );
+        }
+    }
+    // Any other action offers no tabs.
+    let (mut plugin, mut verse) = ready();
+    plugin.on_event(&appear("K1", Action::Overlay, json!({})), &mut verse);
+    let shown = plugin.on_event(&json!({"event": "propertyInspectorDidAppear", "context": "K1"}), &mut verse);
+    assert_eq!(events(&shown, "sendToPropertyInspector")[0]["payload"]["reiter"], json!([]));
+    // The inspector page has the choice.
+    let page = include_str!("../inspector.html");
+    for id in ["startreiter", "startreiter_titel", "startreiter_hinweis", "reiter_feld"] {
+        assert!(page.contains(&format!("id=\"{id}\"")), "{id}");
+    }
+}
+
+/// Writes the four fields (every tab and view) with telemetry, and without, into `VERSEKIT_RENDER_OUT`, in both
+/// languages; the names say that they are test pictures.
+#[test]
+#[ignore = "writes pictures to look at"]
+fn pictures_of_the_dials_with_tabs_to_look_at() {
+    let Some(out) = std::env::var_os("VERSEKIT_RENDER_OUT") else { return };
+    let out = std::path::Path::new(&out);
+    std::fs::create_dir_all(out).expect("folder");
+    for lang in ["de", "en"] {
+        for with in [true, false] {
+            for (action, tabs, views) in [
+                (Action::Pilot, 3, 2),
+                (Action::ContractCard, 2, 2),
+                (Action::Navigation, 2, 3),
+                (Action::Instruments, 6, 2),
+            ] {
+                let (mut plugin, mut verse) = ready();
+                verse.set("sprache", json!(lang));
+                if with {
+                    verse.set(streamdeck::FIELD_TELEMETRY, panel_telemetry());
+                }
+                plugin.poll(&mut verse);
+                panel_dial(&mut plugin, &mut verse, "P", action);
+                for tab in 0..tabs {
+                    for view in 0..views {
+                        plugin.panel_tab.insert("P".into(), tab);
+                        plugin.panel_view.insert(("P".into(), tab), view);
+                        let png = plugin.panel_picture("P").expect("picture");
+                        let state = if with { "mit-telemetrie" } else { "ohne-telemetrie" };
+                        std::fs::write(
+                            out.join(format!(
+                                "TESTBILD-regler-{}-{lang}-{state}-reiter{tab}-ansicht{view}.png",
+                                action.id()
+                            )),
+                            png,
+                        )
+                        .expect("save");
+                    }
+                }
+            }
+        }
     }
 }

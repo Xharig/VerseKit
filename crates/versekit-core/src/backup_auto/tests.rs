@@ -99,7 +99,8 @@ fn the_oldest_go_the_newest_always_stays_and_nothing_foreign_is_removed() {
 fn a_backup_written_by_itself_holds_the_game_files_and_keeps_the_number_set() {
     let w = world("schreiben");
     std::fs::create_dir_all(format!("{}/USER/Client/0/Profiles/default", w.live)).expect("folder");
-    std::fs::write(format!("{}/USER/Client/0/Profiles/default/actionmaps.xml", w.live), "<ActionMaps/>").expect("binding");
+    std::fs::write(format!("{}/USER/Client/0/Profiles/default/actionmaps.xml", w.live), "<ActionMaps/>")
+        .expect("binding");
     std::fs::write(format!("{}/user.cfg", w.live), "sys_maxfps = 90\n").expect("cfg");
     let folder = folder(&w.paths);
     touch(&folder, "auto-2020-01-01-000000-start-5.0.0.zip");
@@ -125,6 +126,41 @@ fn a_backup_written_by_itself_holds_the_game_files_and_keeps_the_number_set() {
     assert!(set_enabled(&w.paths, Trigger::GameEnd, false));
     assert_eq!(write(&w.paths, "5.4.0", Trigger::GameEnd), Ok(None));
     assert!(enabled(&w.paths, Trigger::Start), "the other one stays on");
+}
+
+/// Right before a game file is written a full backup lies in the data folder: one for a run of writings, cut apart
+/// from the daily ones, and it never counts as the backup of the day.
+#[test]
+fn a_full_backup_is_made_before_a_writing_once_for_a_run_and_is_cut_apart_from_the_daily_ones() {
+    let w = world("vor-schreiben");
+    let folder = folder(&w.paths);
+    before_write(&w.paths);
+    let made = list(&folder);
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert!(made[0].contains("-schreiben-"), "{made:?}");
+    assert!(backup::check(&Path::new(&folder).join(&made[0]).to_string_lossy()).is_some(), "a backup of this program");
+    before_write(&w.paths);
+    assert_eq!(list(&folder).len(), 1, "a run of writings makes one");
+    assert!(due_at_start(&w.paths), "it is not the backup of the day");
+    // Cut apart: many before-writing backups never push a daily one out, and the daily ones never push theirs out.
+    for day in 1..=8 {
+        touch(&folder, &format!("auto-2026-11-{day:02}-080000-schreiben-5.4.0.zip"));
+    }
+    touch(&folder, "auto-2026-11-01-070000-start-5.4.0.zip");
+    touch(&folder, "auto-2026-11-02-070000-start-5.4.0.zip");
+    prune(&folder, 2);
+    let left = list(&folder);
+    assert_eq!(left.iter().filter(|n| n.contains("-schreiben-")).count(), KEEP_WRITE, "{left:?}");
+    assert_eq!(left.iter().filter(|n| n.contains("-start-")).count(), 2, "{left:?}");
+    // Switched off: none.
+    assert!(set_enabled(&w.paths, Trigger::Write, false));
+    let count = list(&folder).len();
+    std::fs::remove_file(
+        Path::new(&folder).join(list(&folder).iter().rfind(|n| n.contains("-schreiben-")).expect("one")),
+    )
+    .expect("remove");
+    before_write(&w.paths);
+    assert_eq!(list(&folder).len(), count - 1, "switched off: nothing made");
 }
 
 /// A backup written by itself that fails is kept for the window once, with its reason; one that works is not.
@@ -184,13 +220,23 @@ fn the_end_of_the_game_is_seen_once_after_it_ran() {
 /// Removing the own data takes the backups written by themselves along, by the form of their names.
 #[test]
 fn the_removal_of_the_own_data_knows_the_folder_and_its_names() {
-    let (folder, pattern) = crate::data_removal::INNER_FOLDERS
-        .iter()
-        .find(|(name, _)| *name == FOLDER)
-        .expect("the folder is known");
+    let (folder, pattern) =
+        crate::data_removal::INNER_FOLDERS.iter().find(|(name, _)| *name == FOLDER).expect("the folder is known");
     assert_eq!(*folder, FOLDER);
     let pattern = Regex::new(pattern).expect("pattern");
     assert!(pattern.is_match("auto-2026-11-19-081500-start-5.4.0.zip"));
     assert!(pattern.is_match("auto-2026-11-19-081500-spielende-5.4.0.zip.teil"));
     assert!(!pattern.is_match("meine-sicherung.zip"));
+    // Every trigger by the word the code gives it, finished and half written.
+    for trigger in Trigger::ALL {
+        for end in [".zip", ".zip.teil"] {
+            let name = format!("auto-2026-11-19-081500-{}-5.4.0{end}", trigger.word());
+            assert!(pattern.is_match(&name), "the removal does not know {name}");
+        }
+    }
+    // A new trigger fails to compile here until it is in `Trigger::ALL`, too.
+    let known = match Trigger::Start {
+        Trigger::Start | Trigger::GameEnd | Trigger::Write => 3,
+    };
+    assert_eq!(Trigger::ALL.len(), known, "`Trigger::ALL` lacks a trigger");
 }

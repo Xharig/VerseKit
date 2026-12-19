@@ -37,7 +37,7 @@ use p4kx_dataforge::{DataForge, TreeBuilder};
 use serde_json::Value as Json;
 use versekit_core::jsonio::{Map, Value};
 
-use crate::fields::{component, number, structure, text};
+use crate::fields::{component, number, reference, structure, text};
 
 /// What the DataForge says about the ships beyond the catalog of p4kx.
 #[derive(Clone, Debug, Default)]
@@ -52,6 +52,9 @@ pub struct ShipValues {
     /// Shield controller identifier (lower case) → how its shield covers the ship
     /// (`SCItemShieldEmitterParams.FaceType`: `Bubble` or `Quadrant`).
     pub shields: HashMap<String, versekit_core::streamdeck::ShieldKind>,
+    /// Ship identifier (lower case) → career and role as the Record writes them
+    /// (`VehicleComponentParams.vehicleCareer`, `vehicleRole`), each empty where the Record has none.
+    pub roles: HashMap<String, (String, String)>,
 }
 
 impl ShipValues {
@@ -61,9 +64,23 @@ impl ShipValues {
         let mut builder = TreeBuilder::new();
         let mut values = ShipValues::default();
         let mut boxes: Vec<(String, String, [f64; 3])> = Vec::new();
+        // Career and role of a ship are references: ship → (career, role) GUIDs, and the name each record has
+        // (the last part of its path: `combat`, `interceptor`).
+        let mut role_refs: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+        let mut role_names: HashMap<String, String> = HashMap::new();
         for record in forge.records() {
-            let (Ok("EntityClassDefinition"), Ok(path)) = (record.type_name(), record.record_path()) else { continue };
+            let (Ok(kind), Ok(path)) = (record.type_name(), record.record_path()) else { continue };
             let path = path.to_ascii_lowercase();
+            if matches!(kind, "VehicleCareer" | "VehicleRole") {
+                if let Ok(tree) = builder.build(&record) {
+                    let name = path.rsplit('/').next().unwrap_or_default().to_string();
+                    role_names.insert(tree.guid().to_string().to_ascii_lowercase(), name);
+                }
+                continue;
+            }
+            if kind != "EntityClassDefinition" {
+                continue;
+            }
             let vehicle = path.contains("entities/spaceships/") || path.contains("entities/groundvehicles/");
             let controller = path.contains("entities/scitem/") && path.contains("/controller/");
             let pod = path.contains("entities/scitem/ships/utility/mining/miningpods/");
@@ -77,7 +94,13 @@ impl ShipValues {
                     values.pods.insert(guid, scu);
                 }
             } else if vehicle {
-                let size = structure(component(&tree, "VehicleComponentParams"), "maxBoundingBoxSize");
+                let params = component(&tree, "VehicleComponentParams");
+                let guid_of = |name: &str| reference(params, name).map(|g| g.to_string().to_ascii_lowercase());
+                let (career, role) = (guid_of("vehicleCareerRef"), guid_of("vehicleRoleRef"));
+                if career.is_some() || role.is_some() {
+                    role_refs.push((guid.clone(), career, role));
+                }
+                let size = structure(params, "maxBoundingBoxSize");
                 let sides = ["x", "y", "z"].map(|axis| number(size, axis).filter(|v| *v > 0.0));
                 if let [Some(a), Some(b), Some(c)] = sides {
                     // The maker is the first word of the file name (`tmbl_cyclone` → `tmbl`).
@@ -94,6 +117,7 @@ impl ShipValues {
             }
         }
         values.sizes = real_sizes(boxes);
+        values.roles = resolved_roles(&role_refs, &role_names);
         values
     }
 
@@ -105,7 +129,13 @@ impl ShipValues {
     /// (`ship_slots::cargo_outside_grids`: the mining pods), `Some(0.0)` for a ship without any, and `None` for a ship
     /// with cargo space that cannot be counted: no `fracht` then. `fabricator_grids` is how many of its cargo grids
     /// sit at a fabricator port; they are neither cargo space nor unreadable grids.
-    pub fn of(&self, ship: &Json, controller: Option<&str>, outside: Option<f64>, fabricator_grids: u64) -> Option<Value> {
+    pub fn of(
+        &self,
+        ship: &Json,
+        controller: Option<&str>,
+        outside: Option<f64>,
+        fabricator_grids: u64,
+    ) -> Option<Value> {
         let mut out: Map = Vec::new();
         if let Some(scm) = controller.and_then(|guid| self.scm.get(&guid.to_ascii_lowercase())) {
             out.push(("scm".to_string(), Value::Float(*scm)));
@@ -114,6 +144,10 @@ impl ShipValues {
         if let Some(size) = self.sizes.get(&guid) {
             out.push(("masse".to_string(), Value::Array(size.iter().map(|v| Value::Float(*v)).collect())));
         }
+        if let Some((career, role)) = self.roles.get(&guid) {
+            out.push(("karriere".to_string(), Value::str(career.as_str())));
+            out.push(("rolle".to_string(), Value::str(role.as_str())));
+        }
         let unreadable = ship["cargoGridsWithIssue"].as_u64().unwrap_or(0).saturating_sub(fabricator_grids);
         let size = self.sizes.get(&guid);
         let fits = |scu: f64| size.is_none_or(|size| cargo_fits(scu, size));
@@ -121,7 +155,8 @@ impl ShipValues {
         let ore = outside.unwrap_or(0.0);
         let known = known_cargo(ship["className"].as_str().unwrap_or_default());
         // The data win once they count as much themselves.
-        let grids = ship["cargoScu"].as_f64().filter(|v| v.is_finite() && *v >= 0.0).map(|v| known.map_or(v, |k| v.max(k)));
+        let grids =
+            ship["cargoScu"].as_f64().filter(|v| v.is_finite() && *v >= 0.0).map(|v| known.map_or(v, |k| v.max(k)));
         // Both together must fit the box of the ship; each is shown on its own.
         if let Some(scu) = grids.filter(|v| readable && fits(*v + ore)) {
             out.push(("fracht".to_string(), Value::Float(scu)));
@@ -135,6 +170,22 @@ impl ShipValues {
         }
         (!out.is_empty()).then_some(Value::Object(out))
     }
+}
+
+/// The career and the role of each ship by name: the references of the ships (`ship → career, role` GUIDs) looked up
+/// in the names of the career and role records. A ship whose references name no record is left out.
+fn resolved_roles(
+    refs: &[(String, Option<String>, Option<String>)],
+    names: &HashMap<String, String>,
+) -> HashMap<String, (String, String)> {
+    let name = |guid: &Option<String>| guid.as_ref().and_then(|g| names.get(g)).cloned();
+    refs.iter()
+        .filter_map(|(ship, career, role)| {
+            let (career, role) = (name(career), name(role));
+            (career.is_some() || role.is_some())
+                .then(|| (ship.clone(), (career.unwrap_or_default(), role.unwrap_or_default())))
+        })
+        .collect()
 }
 
 /// Ships whose hold the DataForge does not hold as cargo grids, with their cargo as the game shows it: the
@@ -229,7 +280,33 @@ mod tests {
             scm: HashMap::from([("cc".to_string(), 226.0)]),
             pods: HashMap::new(),
             shields: HashMap::new(),
+            roles: HashMap::from([("aa".to_string(), ("Combat".to_string(), "Interceptor".to_string()))]),
         }
+    }
+
+    #[test]
+    fn career_and_role_references_of_a_ship_resolve_to_the_names_of_their_records() {
+        // The references of the M60 record: `vehicle/careers/combat` and `vehicle/roles/interceptor`.
+        let names = HashMap::from([
+            ("2bf4345e-cf3c-4ecb-91ce-f9daa8ff47f8".to_string(), "combat".to_string()),
+            ("698628f1-f6c1-47cd-ae52-a0fa1234fca9".to_string(), "interceptor".to_string()),
+        ]);
+        let refs = vec![
+            (
+                "m60".to_string(),
+                Some("2bf4345e-cf3c-4ecb-91ce-f9daa8ff47f8".to_string()),
+                Some("698628f1-f6c1-47cd-ae52-a0fa1234fca9".to_string()),
+            ),
+            ("lost".to_string(), Some("00000000-0000-0000-0000-000000000000".to_string()), None),
+            ("none".to_string(), None, None),
+        ];
+        let roles = resolved_roles(&refs, &names);
+        assert_eq!(roles.get("m60"), Some(&("combat".to_string(), "interceptor".to_string())));
+        assert_eq!(roles.get("lost"), None, "a reference to no known record names nothing");
+        assert_eq!(roles.get("none"), None);
+        // and the name leads to the loop of the fleet analysis
+        let (career, role) = &roles["m60"];
+        assert_eq!(versekit_core::fleet_analysis::provisional_loop(career, role), Some("fighter"));
     }
 
     #[test]
@@ -241,6 +318,8 @@ mod tests {
             Some(&Value::Array(vec![Value::Float(21.0), Value::Float(17.5), Value::Float(5.5)]))
         );
         assert_eq!(all.get("fracht"), Some(&Value::Float(46.0)));
+        assert_eq!(all.get("karriere"), Some(&Value::str("Combat")));
+        assert_eq!(all.get("rolle"), Some(&Value::str("Interceptor")));
         // No controller, no size, no cargo: no field of its own, and no values at all.
         let none = values().of(&ship("bb", Json::Null, 0), None, Some(0.0), 0);
         assert_eq!(none, None);
@@ -249,7 +328,9 @@ mod tests {
         assert_eq!(only_size.get("fracht"), None);
         // A ship without a cargo grid has 0 SCU, which is a value.
         assert_eq!(
-            values().of(&ship("bb", serde_json::json!(0.0), 0), None, Some(0.0), 0).and_then(|v| v.get("fracht").cloned()),
+            values()
+                .of(&ship("bb", serde_json::json!(0.0), 0), None, Some(0.0), 0)
+                .and_then(|v| v.get("fracht").cloned()),
             Some(Value::Float(0.0))
         );
     }
@@ -257,7 +338,8 @@ mod tests {
     #[test]
     fn a_cargo_grid_of_a_fabricator_is_no_unreadable_grid() {
         let with = |issues: u64, fabricators: u64| {
-            values().of(&ship("aa", serde_json::json!(456.0), issues), None, Some(0.0), fabricators)
+            values()
+                .of(&ship("aa", serde_json::json!(456.0), issues), None, Some(0.0), fabricators)
                 .and_then(|v| v.get("fracht").cloned())
         };
         assert_eq!(with(1, 1), Some(Value::Float(456.0)), "its only unreadable grid is the fabricator's");
@@ -303,6 +385,7 @@ mod tests {
             scm: HashMap::new(),
             pods: HashMap::new(),
             shields: HashMap::new(),
+            roles: HashMap::new(),
         };
         let overfull = small.of(&ship("aa", serde_json::json!(14_000.0), 0), None, Some(0.0), 0).expect("size");
         assert_eq!(overfull.get("fracht"), None, "14,000 SCU are 27,300 m³ in a box of 26,880 m³");
@@ -351,7 +434,12 @@ mod tests {
     fn the_hold_of_the_890_jump_that_the_data_lack_is_counted_and_the_data_win_once_they_have_more() {
         let jump = |class: &str, grids: f64| {
             values()
-                .of(&serde_json::json!({"guid": "bb", "className": class, "cargoScu": grids, "cargoGridsWithIssue": 0}), None, Some(0.0), 0)
+                .of(
+                    &serde_json::json!({"guid": "bb", "className": class, "cargoScu": grids, "cargoGridsWithIssue": 0}),
+                    None,
+                    Some(0.0),
+                    0,
+                )
                 .and_then(|v| v.get("fracht").cloned())
         };
         // LIVE 4.10.3: the six grids of the hangar deck give 100 SCU; the game shows 388.
@@ -366,7 +454,12 @@ mod tests {
     fn a_ship_whose_cargo_hangs_on_its_modules_names_what_it_holds_with_cargo_modules() {
         let of = |class: &str, grids: f64| {
             values()
-                .of(&serde_json::json!({"guid": "bb", "className": class, "cargoScu": grids, "cargoGridsWithIssue": 0}), None, Some(0.0), 0)
+                .of(
+                    &serde_json::json!({"guid": "bb", "className": class, "cargoScu": grids, "cargoGridsWithIssue": 0}),
+                    None,
+                    Some(0.0),
+                    0,
+                )
                 .expect("values")
         };
         let retaliator = of("AEGS_Retaliator", 0.0);
@@ -376,7 +469,10 @@ mod tests {
             "the factory modules hold nothing, the cargo modules 38 + 36"
         );
         let aurora = of("RSI_Aurora_Mk2", 2.0);
-        assert_eq!((aurora.get("fracht"), aurora.get("fracht_module")), (Some(&Value::Float(2.0)), Some(&Value::Float(8.0))));
+        assert_eq!(
+            (aurora.get("fracht"), aurora.get("fracht_module")),
+            (Some(&Value::Float(2.0)), Some(&Value::Float(8.0)))
+        );
         // Counter-check: a ship without cargo modules, and another class that only begins like one, have no line.
         assert_eq!(of("AEGS_Hammerhead_GS", 64.0).get("fracht_module"), None);
         assert_eq!(of("RSI_Aurora_Mk2_MissileModule_TEMP", 2.0).get("fracht_module"), None);
@@ -389,7 +485,10 @@ mod tests {
         let mole = values().of(&ship("aa", serde_json::json!(32.0), 0), None, Some(96.0), 0).expect("values");
         assert_eq!((mole.get("fracht"), mole.get("erz")), (Some(&Value::Float(32.0)), Some(&Value::Float(96.0))));
         let prospector = values().of(&ship("bb", serde_json::json!(0.0), 0), None, Some(32.0), 0).expect("values");
-        assert_eq!((prospector.get("fracht"), prospector.get("erz")), (Some(&Value::Float(0.0)), Some(&Value::Float(32.0))));
+        assert_eq!(
+            (prospector.get("fracht"), prospector.get("erz")),
+            (Some(&Value::Float(0.0)), Some(&Value::Float(32.0)))
+        );
         // A ship without pods has no ore line at all.
         let plain = values().of(&ship("bb", serde_json::json!(46.0), 0), None, Some(0.0), 0).expect("values");
         assert_eq!((plain.get("fracht"), plain.get("erz")), (Some(&Value::Float(46.0)), None));
@@ -399,6 +498,7 @@ mod tests {
             scm: HashMap::new(),
             pods: HashMap::new(),
             shields: HashMap::new(),
+            roles: HashMap::new(),
         };
         let overfull = small.of(&ship("aa", serde_json::json!(0.0), 0), None, Some(96.0), 0).expect("size");
         assert_eq!((overfull.get("fracht"), overfull.get("erz")), (None, None));

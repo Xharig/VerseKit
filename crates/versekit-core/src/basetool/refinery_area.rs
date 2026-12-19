@@ -30,7 +30,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::basetool::area_support::{Posted, pull_generic, put_object, send_unless_held, store_busy, take_object, text_map};
+use crate::basetool::area_support::{
+    Posted, pull_generic, put_object, send_unless_held, store_busy, take_object, text_map,
+};
 use crate::basetool::error::ApiError;
 use crate::basetool::feed;
 use crate::basetool::orgunits::OrgUnit;
@@ -71,18 +73,23 @@ impl RefineryArea {
     }
 
     /// The open orders of the feed by id, the stand of the last pass carried on; closed ones are left out.
-    fn pull(conn: &crate::basetool::connection::Connection, sub: &mut Map) -> Result<BTreeMap<String, Order>, ApiError> {
+    fn pull(
+        conn: &crate::basetool::connection::Connection,
+        sub: &mut Map,
+    ) -> Result<BTreeMap<String, Order>, ApiError> {
         let (items, _) = pull_generic(conn, sub, ROUTE_READ, "id")?;
-        let open: BTreeMap<String, Value> = items
-            .into_iter()
-            .filter(|(_, item)| refinery_sync::parse_order(item).is_some_and(|o| o.open()))
-            .collect();
+        let open: BTreeMap<String, Value> =
+            items.into_iter().filter(|(_, item)| refinery_sync::parse_order(item).is_some_and(|o| o.open())).collect();
         map_set(sub, "server", Value::Object(open.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
         Ok(open.values().filter_map(refinery_sync::parse_order).map(|o| (o.id.clone(), o)).collect())
     }
 
     /// The raw material of each refined one of the jobs that wait to become an order.
-    fn raw_materials(pass: &Pass<'_>, sub: &mut Map, materials: &BTreeSet<String>) -> Result<BTreeMap<String, String>, ApiError> {
+    fn raw_materials(
+        pass: &Pass<'_>,
+        sub: &mut Map,
+        materials: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, String>, ApiError> {
         if materials.is_empty() {
             return Ok(BTreeMap::new());
         }
@@ -171,11 +178,8 @@ impl RefineryArea {
         // Links: every open order with the key of an own job; a key the Basetool knows but the feed does not show
         // (closed already) stays linked to nothing, so it is never created again.
         let jobs = refinery_jobs::load(pass.paths);
-        let own_keys: BTreeSet<String> = jobs
-            .iter()
-            .map(|job| refinery_jobs::text(job, refinery_jobs::KEY))
-            .filter(|key| !key.is_empty())
-            .collect();
+        let own_keys: BTreeSet<String> =
+            jobs.iter().map(|job| refinery_jobs::text(job, refinery_jobs::KEY)).filter(|key| !key.is_empty()).collect();
         for order in server.values() {
             if let Some(key) = order.client_key.as_ref().filter(|k| own_keys.contains(*k)) {
                 links.insert(key.clone(), order.id.clone());
@@ -218,7 +222,9 @@ impl RefineryArea {
             plan.ops
                 .iter()
                 .filter(|(key, op)| {
-                    op.get("op").and_then(Value::as_str) == Some(kind) && posted.contains(key) && !refused.contains_key(key)
+                    op.get("op").and_then(Value::as_str) == Some(kind)
+                        && posted.contains(key)
+                        && !refused.contains_key(key)
                 })
                 .count() as i64
         };

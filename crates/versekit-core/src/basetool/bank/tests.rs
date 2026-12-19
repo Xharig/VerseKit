@@ -115,8 +115,16 @@ fn a_typed_request_is_checked_and_becomes_the_body_of_the_contract() {
 #[test]
 fn the_overlay_takes_over_what_the_main_window_hands() {
     let bank = Bank {
-        accounts: vec![Account { id: "a1".into(), no: "KB-1".into(), name: "KRT".into(), balance: 900, ..Account::default() }],
-        requests: (0..20).map(|i| Request { id: format!("r{i}"), status: "PENDING".into(), ..Request::default() }).collect(),
+        accounts: vec![Account {
+            id: "a1".into(),
+            no: "KB-1".into(),
+            name: "KRT".into(),
+            balance: 900,
+            ..Account::default()
+        }],
+        requests: (0..20)
+            .map(|i| Request { id: format!("r{i}"), status: "PENDING".into(), ..Request::default() })
+            .collect(),
         open_cap: 20,
         queue: Some(Queue { open: vec![QueueEntry { id: "q".into(), ..QueueEntry::default() }], ..Queue::default() }),
         not_staff: false,
@@ -152,8 +160,10 @@ fn only_a_clear_refusal_settles_a_write() {
 #[test]
 fn a_bank_error_goes_into_the_log_without_ids_and_details() {
     use crate::basetool::error::ApiError;
-    let mut error = ApiError::new("NOT_FOUND", 404)
-        .with_problem(vec![("detail".into(), Value::str("Konto KB-7 Geheim")), ("correlationId".into(), Value::str("c-1"))]);
+    let mut error = ApiError::new("NOT_FOUND", 404).with_problem(vec![
+        ("detail".into(), Value::str("Konto KB-7 Geheim")),
+        ("correlationId".into(), Value::str("c-1")),
+    ]);
     error.path = "GET /bank/accounts/5d0e9c1a/bookings".into();
     let line = error.private().describe();
     assert_eq!(line, "NOT_FOUND · HTTP 404 · GET /bank/accounts/{id}/bookings");

@@ -480,11 +480,25 @@ mod tests {
     }
 
     fn session(start: i64, purchases: Vec<Purchase>) -> Session {
-        Session { start, purchases, sales: Vec::new(), movements: Vec::new(), transfers: Vec::new(), awards: Vec::new() }
+        Session {
+            start,
+            purchases,
+            sales: Vec::new(),
+            movements: Vec::new(),
+            transfers: Vec::new(),
+            awards: Vec::new(),
+        }
     }
 
     fn sold(start: i64, sales: Vec<Sale>) -> Session {
-        Session { start, purchases: Vec::new(), sales, movements: Vec::new(), transfers: Vec::new(), awards: Vec::new() }
+        Session {
+            start,
+            purchases: Vec::new(),
+            sales,
+            movements: Vec::new(),
+            transfers: Vec::new(),
+            awards: Vec::new(),
+        }
     }
 
     /// An item stack of the stock.
@@ -607,7 +621,12 @@ mod tests {
         assert!(p.key.starts_with("verkauf:"));
         assert_eq!(gold_sale(Proof::BoxGone).proof, Proof::BoxGone);
         // Without the names of the goods nothing names it.
-        let deal = Deal { class: String::new(), guid: GOLD.into(), proof: Proof::Requested, ..purchase(150, "", 68, 1.0, None) };
+        let deal = Deal {
+            class: String::new(),
+            guid: GOLD.into(),
+            proof: Proof::Requested,
+            ..purchase(150, "", 68, 1.0, None)
+        };
         assert_eq!(open(&[sold(100, vec![deal])], &Decisions::default()).unnamed, 1);
     }
 
@@ -726,7 +745,8 @@ mod tests {
         assert!(!flying.bookable(&[stack("Venture Arms", 4.0, "Levski", false)]));
         assert!(flying.bookable(&[stack("Venture Arms", 4.0, "", false)]));
         // A purchase is bookable without any stock.
-        let bought = &open(&[session(100, vec![purchase(150, "mag", 1, 9.0, Some("1"))])], &Decisions::default()).list[0];
+        let bought =
+            &open(&[session(100, vec![purchase(150, "mag", 1, 9.0, Some("1"))])], &Decisions::default()).list[0];
         assert!(bought.bookable(&[]));
         assert_eq!(take_plan(&[stack("Venture Arms", 4.0, "Levski", false)], bought), Take::default());
     }

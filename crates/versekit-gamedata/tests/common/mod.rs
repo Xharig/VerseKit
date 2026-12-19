@@ -692,6 +692,17 @@ fn german() -> Vec<u8> {
         .build()
 }
 
+/// Opens the archive of a channel folder of the checks without asking whether a Star Citizen runs on this machine:
+/// the archives of the checks are made up and no game holds them.
+#[allow(dead_code, reason = "not every check file uses it")]
+pub fn open(channel_folder: impl AsRef<Path>) -> Result<versekit_gamedata::GameData, versekit_gamedata::Error> {
+    versekit_gamedata::GameData::open_file_after(
+        channel_folder.as_ref().join(versekit_gamedata::ARCHIVE_NAME),
+        &|| true,
+        std::time::Duration::ZERO,
+    )
+}
+
 /// The folder of the checks of this run below the temporary folder of the build: a run of its own (two runs of the
 /// same checks at the same time) never empties the folders of the other.
 #[allow(dead_code, reason = "not every check file uses it")]

@@ -914,7 +914,8 @@ mod tests {
     /// The build decides, nothing a player could set: a variable of the environment makes no test build.
     #[test]
     fn no_variable_makes_a_test_build() {
-        let old = crate::legacy::old_env_name(crate::envvars::ENV_TEST_BUILD).expect("the variable had an earlier name");
+        let old =
+            crate::legacy::old_env_name(crate::envvars::ENV_TEST_BUILD).expect("the variable had an earlier name");
         for name in [old, crate::envvars::ENV_TEST_BUILD, "VERSEKIT_TEST_BUILD"] {
             let host = Host::new(Flavor::Posix, &[(name, "1")], "/");
             assert_eq!(test_build(&host), crate::edition::IS_TEST_BUILD, "{name}");

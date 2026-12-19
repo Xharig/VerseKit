@@ -34,7 +34,10 @@ fn walk(ports: &[Value], path: &str, ship: &str, items: &HashMap<String, (String
         let Some(name) = port["name"].as_str().filter(|n| !n.is_empty()) else { continue };
         let full = if path.is_empty() { name.to_string() } else { format!("{path}/{name}") };
         if let Some(guid) = port["itemGuid"].as_str() {
-            let (class, kind) = items.get(guid).cloned().unwrap_or_else(|| (port["itemClassName"].as_str().unwrap_or("?").to_string(), String::new()));
+            let (class, kind) = items
+                .get(guid)
+                .cloned()
+                .unwrap_or_else(|| (port["itemClassName"].as_str().unwrap_or("?").to_string(), String::new()));
             let flags: Vec<&str> = port["flags"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
             let _ = writeln!(out, "{ship}\t{full}\t{class}\t{kind}\t{}", flags.join(","));
         }
@@ -90,6 +93,10 @@ fn every_factory_part_and_every_slot() {
         walk(&ports, "", class, &items, &mut parts);
     }
     std::fs::write(format!("{out}/werksteile.tsv"), parts).expect("written");
-    std::fs::write(format!("{out}/schiffe-520.json"), versekit_core::jsonio::dumps(&ships_file(&catalogs), None, false)).expect("written");
+    std::fs::write(
+        format!("{out}/schiffe-520.json"),
+        versekit_core::jsonio::dumps(&ships_file(&catalogs), None, false),
+    )
+    .expect("written");
     println!("{} ships", ships.len());
 }

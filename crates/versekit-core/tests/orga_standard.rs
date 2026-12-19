@@ -48,7 +48,9 @@ fn start_with(public: impl FnOnce(&str) -> String, setup: impl FnOnce(Config) ->
     let mut config = Config::new(&public(&url), "Testorga", "TST")
         .with_member("m1", "Pilot", KEY)
         .with_member("m2", "Zweite", "schluessel-der-zweiten-0002")
-        .with_order(json!({ "id": "a1", "title": "Erz", "items": [{ "item": "Quantanium", "quantity": 10, "unit": "scu" }] }));
+        .with_order(
+            json!({ "id": "a1", "title": "Erz", "items": [{ "item": "Quantanium", "quantity": 10, "unit": "scu" }] }),
+        );
     config.poll_interval = 0;
     let server = Arc::new(Server::new(setup(config)));
     let handler = server.clone();
@@ -101,7 +103,8 @@ fn connect_as(url: &str, key: &str, scopes: Option<&[&str]>) -> Connection {
     let code = client.start_login(&discovery).unwrap();
     assert_eq!(client.poll_login(&discovery, &code).unwrap(), Poll::Pending);
     let mut form = vec![("user_code", code.user_code.as_str()), ("key", key), ("action", "approve")];
-    let chosen: Vec<&str> = scopes.map_or_else(|| discovery.scopes.iter().map(String::as_str).collect(), <[&str]>::to_vec);
+    let chosen: Vec<&str> =
+        scopes.map_or_else(|| discovery.scopes.iter().map(String::as_str).collect(), <[&str]>::to_vec);
     form.extend(chosen.iter().map(|s| ("scope", *s)));
     assert!(panel(url, &form).contains("Freigegeben"));
     let Poll::Done(tokens) = client.poll_login(&discovery, &code).unwrap() else { panic!("not confirmed") };
@@ -129,8 +132,14 @@ fn a_member_connects_with_a_code_from_the_panel_and_the_api_answers() {
     // The panel: the code form, a wrong key, then the rights asked for.
     let code = client.start_login(&discovery).unwrap();
     assert!(code.verification_uri.starts_with(&url) && code.verification_uri.ends_with("/device"));
-    assert!(panel(&url, &[("user_code", &code.user_code), ("key", "falsch-falsch-falsch"), ("action", "show")]).contains("stimmt nicht"));
-    let shown = panel(&url, &[("user_code", &code.user_code.to_lowercase().replace('-', " ")), ("key", KEY), ("action", "show")]);
+    assert!(
+        panel(&url, &[("user_code", &code.user_code), ("key", "falsch-falsch-falsch"), ("action", "show")])
+            .contains("stimmt nicht")
+    );
+    let shown = panel(
+        &url,
+        &[("user_code", &code.user_code.to_lowercase().replace('-', " ")), ("key", KEY), ("action", "show")],
+    );
     assert!(shown.contains("Hallo Pilot") && shown.contains("stock:write"), "{shown}");
     server.deny(&code.user_code);
     assert_eq!(client.poll_login(&discovery, &code).unwrap_err().code, E_DENIED);
@@ -139,10 +148,16 @@ fn a_member_connects_with_a_code_from_the_panel_and_the_api_answers() {
     let me = client.me(&mut connection, now()).unwrap();
     assert_eq!(me.member, "Pilot");
     assert_eq!(me.scopes.len(), 6);
-    let items = [json!({ "item": "Quantanium", "quantity": 12.5, "unit": "scu", "quality": 650, "location": "Area18" })];
+    let items =
+        [json!({ "item": "Quantanium", "quantity": 12.5, "unit": "scu", "quality": 650, "location": "Area18" })];
     client.share_stock(&mut connection, &items, now()).unwrap();
     let stock = client.org_stock(&mut connection, now()).unwrap();
-    assert_eq!(stock, [json!({ "item": "Quantanium", "quantity": 12.5, "unit": "scu", "quality": 650, "location": "Area18", "member": "Pilot" })]);
+    assert_eq!(
+        stock,
+        [
+            json!({ "item": "Quantanium", "quantity": 12.5, "unit": "scu", "quality": 650, "location": "Area18", "member": "Pilot" })
+        ]
+    );
     client.share_blueprints(&mut connection, &["P4-AR Rifle".into(), "Arclight Pistol".into()], now()).unwrap();
     let blueprints = client.org_blueprints(&mut connection, now()).unwrap();
     assert_eq!(blueprints[0], json!({ "name": "Arclight Pistol", "holders": ["Pilot"] }));

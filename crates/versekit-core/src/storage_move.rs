@@ -54,9 +54,14 @@ pub const OWN_FOLDERS: [&str; 8] = [
     crate::paths::CHANNEL_DATA_FOLDER,
 ];
 
-/// Own folders a move leaves in the old data folder, and says so ([`Outcome::Moved`]): the backup of the first
-/// start stays where it was made, and the installer of an update is fetched anew.
-pub const STAYING_FOLDERS: [&str; 2] = [crate::first_backup::FOLDER, crate::updater::INSTALLER_FOLDER_IN_DATA];
+/// Own folders that go along in a move although they are no part of a backup of the data
+/// ([`OWN_FOLDERS`] is that): the backup of the first start. ⚠ Not in [`OWN_FOLDERS`]: that list also decides what
+/// goes into a backup and what counts as a data folder of someone else, and a folder of this name is a common one.
+pub const MOVING_FOLDERS: [&str; 1] = [crate::first_backup::FOLDER];
+
+/// Own folders a move leaves in the old data folder, and says so ([`Outcome::Moved`]): the installer of an update is
+/// fetched anew.
+pub const STAYING_FOLDERS: [&str; 1] = [crate::updater::INSTALLER_FOLDER_IN_DATA];
 
 /// The name of the file written to find out whether a folder takes files.
 const PROBE_NAME: &str = ".schreibprobe";
@@ -257,6 +262,17 @@ impl Paths {
         result
     }
 
+    /// What a move takes along: [`Paths::storage_items`] and the files of [`MOVING_FOLDERS`] (the first backup).
+    fn moving_items(&self, folder: &str) -> Vec<(String, String)> {
+        let mut result = self.storage_items(folder);
+        if fs::metadata(folder).is_ok_and(|m| m.is_dir()) {
+            for sub in MOVING_FOLDERS {
+                self.walk_files(&self.host.flavor.join(folder, sub), sub, &mut result);
+            }
+        }
+        result
+    }
+
     /// What is going on at the target, before anything else is touched.
     ///
     /// ⚠ Check first, not on failing: a switch that stops halfway leaves half
@@ -316,7 +332,7 @@ impl Paths {
             return moved;
         }
         let flavor = self.host.flavor;
-        let items = self.storage_items(source);
+        let items = self.moving_items(source);
         let total = items.len();
         watch(Progress { stage: Stage::Copy, done: 0, total });
         for (done, (from, rel)) in items.into_iter().enumerate() {
@@ -378,7 +394,7 @@ impl Paths {
         let flavor = self.host.flavor;
         let norm = |p: &str| flavor.normcase(&flavor.abspath(p, &self.host.cwd));
         let pointer = norm(&self.pointer_file());
-        let items = self.storage_items(source);
+        let items = self.moving_items(source);
         let total = items.len();
         watch(Progress { stage: Stage::Clear, done: 0, total });
         for (done, (from, rel)) in items.into_iter().enumerate() {
@@ -430,7 +446,7 @@ impl Paths {
         }
         // Empty folders from the bottom up, only the own subfolders and the
         // old folder itself, never one with content.
-        for sub in OWN_FOLDERS {
+        for sub in OWN_FOLDERS.iter().chain(MOVING_FOLDERS.iter()) {
             let mut folders = Vec::new();
             self.walk_folders(&flavor.join(source, sub), &mut folders);
             for folder in folders {
@@ -706,7 +722,10 @@ mod tests {
         let Outcome::Moved { copied, kept, .. } = outcome else { panic!("{outcome:?}") };
         assert_eq!((copied, kept.len()), (1, 0));
         assert_eq!(fs::read_to_string(join(&target, "Intern/flugbuch.json")).unwrap(), "{\"sitzungen\": {}}");
-        assert!(!Path::new(&join(&folder, "flugbuch.json")).exists() && !Path::new(&join(&folder, "Intern/flugbuch.json")).exists());
+        assert!(
+            !Path::new(&join(&folder, "flugbuch.json")).exists()
+                && !Path::new(&join(&folder, "Intern/flugbuch.json")).exists()
+        );
     }
 
     /// The stands and the own comparisons are own files: they go along with the data, in their own folders.
@@ -725,10 +744,10 @@ mod tests {
         assert_eq!(fs::read_to_string(join(&target, "Staende/LIVE_4.10.0.stand")).unwrap(), "stand");
     }
 
-    /// The data of the side channels go along whole, every channel folder with every file in it; the backup of the
-    /// first start stays in the old folder and is named.
+    /// The data of the side channels go along whole, every channel folder with every file in it, and so does the
+    /// backup of the first start; only the installer folder of an update stays in the old folder and is named.
     #[test]
-    fn the_channel_folders_go_along_whole_and_what_stays_is_named() {
+    fn the_channel_folders_and_the_first_backup_go_along_whole_and_what_stays_is_named() {
         let root = scratch("kanaele");
         let p = machine(&root);
         let folder = p.app_folder();
@@ -744,23 +763,29 @@ mod tests {
             put(&join(&folder, file), file);
         }
         put(&join(&folder, "Bauplaene/bestand.json"), "{}");
-        put(&join(&folder, &format!("{}/erster-start.zip", crate::first_backup::FOLDER)), "zip");
+        let first = format!("{}/erster-start.zip", crate::first_backup::FOLDER);
+        put(&join(&folder, &first), "zip");
+        let update = format!("{}/Setup.exe", crate::updater::INSTALLER_FOLDER_IN_DATA);
+        put(&join(&folder, &update), "installer");
         let mut expected: Vec<String> = files.to_vec();
         expected.push("Bauplaene/bestand.json".into());
         expected.sort();
-        assert_eq!(rels(&p.storage_items(&folder)), expected);
+        assert_eq!(rels(&p.storage_items(&folder)), expected, "the first backup is no file of the data proper");
 
         let target = join(&root, "Neu");
         let outcome = p.apply_storage_move(&target, Choice::TakeAlong);
         let Outcome::Moved { copied, kept, stayed, .. } = outcome else { panic!("{outcome:?}") };
-        assert_eq!((copied, kept.len()), (files.len() + 1, 0));
+        assert_eq!((copied, kept.len()), (files.len() + 2, 0));
+        assert_eq!(fs::read_to_string(join(&target, &first)).unwrap(), "zip", "the first backup is at the new place");
+        assert!(!Path::new(&join(&folder, &first)).exists(), "and gone from the old one");
+        assert!(!Path::new(&join(&folder, crate::first_backup::FOLDER)).exists(), "with its emptied folder");
         for file in &files {
             assert_eq!(fs::read_to_string(join(&target, file)).unwrap(), *file, "{file} is at the new place");
             assert!(!Path::new(&join(&folder, file)).exists(), "{file} is gone from the old place");
         }
         assert!(!Path::new(&join(&folder, channels)).exists(), "the emptied channel folder goes too");
-        assert_eq!(stayed, [crate::first_backup::FOLDER]);
-        assert!(Path::new(&join(&folder, &format!("{}/erster-start.zip", crate::first_backup::FOLDER))).exists());
+        assert_eq!(stayed, [crate::updater::INSTALLER_FOLDER_IN_DATA]);
+        assert!(Path::new(&join(&folder, &update)).exists());
     }
 
     #[test]

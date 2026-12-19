@@ -20,8 +20,8 @@
 use std::time::SystemTime;
 
 use egui::{RichText, Ui};
-use versekit_core::language::{self, Arg, Lang, t, tf};
 use versekit_core::jsonio::Value;
+use versekit_core::language::{self, Arg, Lang, t, tf};
 use versekit_core::stock_data::truthy;
 use versekit_core::stock_deductions::{self, Deduction, Taken};
 use versekit_core::theme::Scheme;
@@ -125,7 +125,13 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState) {
 fn row(ui: &mut Ui, scheme: &Scheme, state: &CraftingState, entry: &Deduction) -> bool {
     let name = format!("{}× {}", entry.count, entry.blueprint);
     let head = format!("{} · {name}", when(entry.at));
-    crate::links::name_link_text(ui, &[crate::links::Kind::Blueprint], &entry.blueprint, RichText::new(head), Some(color(scheme.fg)));
+    crate::links::name_link_text(
+        ui,
+        &[crate::links::Kind::Blueprint],
+        &entry.blueprint,
+        RichText::new(head),
+        Some(color(scheme.fg)),
+    );
     for taken in &entry.taken {
         let material = taken.entry.get("material").and_then(Value::as_str).unwrap_or_default();
         let shown = RichText::new(good(state, taken)).small();
@@ -136,18 +142,15 @@ fn row(ui: &mut Ui, scheme: &Scheme, state: &CraftingState, entry: &Deduction) -
         return false;
     }
     let word = t("s_lg_verlauf_zurueck");
-    let spoken = tf(
-        "s_lg_verlauf_zurueck_n",
-        &[("0", Arg::from(name.as_str())), ("1", Arg::from(when(entry.at).as_str()))],
-    );
+    let spoken =
+        tf("s_lg_verlauf_zurueck_n", &[("0", Arg::from(name.as_str())), ("1", Arg::from(when(entry.at).as_str()))]);
     let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("undo-2").spoken(&spoken);
     ui.add(button).on_hover_text(t("s_lg_verlauf_zurueck_h")).clicked()
 }
 
 fn take_back(state: &mut CraftingState, id: i64) {
     let Some(paths) = &state.paths else { return };
-    state.history.failed =
-        stock_deductions::undo(paths, &state.data, id) == Err(stock_deductions::UndoError::Failed);
+    state.history.failed = stock_deductions::undo(paths, &state.data, id) == Err(stock_deductions::UndoError::Failed);
     state.history.entries = None;
     state.reload_stock();
     state.reload_notes();

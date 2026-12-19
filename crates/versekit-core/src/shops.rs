@@ -551,7 +551,9 @@ impl Catalog {
         self.parts
             .iter()
             .filter(|part| !part.code.is_empty())
-            .filter_map(|part| part.offers.iter().find(|(at, _)| *at == outlet).map(|(_, price)| (part.code.clone(), *price)))
+            .filter_map(|part| {
+                part.offers.iter().find(|(at, _)| *at == outlet).map(|(_, price)| (part.code.clone(), *price))
+            })
             .collect()
     }
 
@@ -1294,7 +1296,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let home = folder.to_string_lossy().into_owned();
-        let host = crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &home)], &home);
+        let host =
+            crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &home)], &home);
         let paths = Paths::new(host);
         let write = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
         assert!(catalog_due(&paths, 1000.0, None), "no file: due");
@@ -1358,16 +1361,25 @@ mod tests {
         let catalog = Catalog::load(&paths);
         assert!(catalog.knows_outlets(), "{:?}", catalog.outlets);
         let name = |at: usize| catalog.outlets[at].name.clone();
-        let at_area18: Vec<(String, usize)> = catalog.outlets_at("Area18").into_iter().map(|(at, n)| (name(at), n)).collect();
-        assert_eq!(at_area18, [("CenterMass".to_string(), 1), ("Cool Corner".to_string(), 1)], "by name, a price of 0 is no offer");
-        let at_seraphim: Vec<(String, usize)> = catalog.outlets_at("Seraphim").into_iter().map(|(at, n)| (name(at), n)).collect();
+        let at_area18: Vec<(String, usize)> =
+            catalog.outlets_at("Area18").into_iter().map(|(at, n)| (name(at), n)).collect();
+        assert_eq!(
+            at_area18,
+            [("CenterMass".to_string(), 1), ("Cool Corner".to_string(), 1)],
+            "by name, a price of 0 is no offer"
+        );
+        let at_seraphim: Vec<(String, usize)> =
+            catalog.outlets_at("Seraphim").into_iter().map(|(at, n)| (name(at), n)).collect();
         assert_eq!(at_seraphim, [("Dumpers Depot".to_string(), 3)]);
         assert!(catalog.outlets_at("Lorville").is_empty());
         let depot = catalog.outlet_named("  dumpers depot ").expect("found by its name without case");
         assert_eq!(catalog.outlets[depot].system, "Stanton");
         let mut sold = catalog.offers_of(depot);
         sold.sort_by(|a, b| a.0.cmp(&b.0));
-        assert_eq!(sold, [("u-frost".to_string(), 480.0), ("u-glacier".to_string(), 900.0), ("u-helm".to_string(), 1300.0)]);
+        assert_eq!(
+            sold,
+            [("u-frost".to_string(), 480.0), ("u-glacier".to_string(), 900.0), ("u-helm".to_string(), 1300.0)]
+        );
         let corner = catalog.outlet_named("Cool Corner").unwrap();
         assert_eq!(catalog.offers_of(corner), [("u-frost".to_string(), 450.0)], "the cheaper of two rows of one shop");
         assert_eq!(catalog.outlet_names(), ["CenterMass", "Cool Corner", "Dumpers Depot"]);
@@ -1376,7 +1388,8 @@ mod tests {
         assert_eq!(frost.offers.first().map(|(_, price)| *price), Some(450.0), "the cheapest shop first");
         assert_eq!(frost.places, ["Area18", "Seraphim"], "the places stay as before");
         // A catalog built before the shops were kept knows none and reads all the same; it is due once.
-        let older = Catalog::from_value(&jsonio::loads(r#"{"teile": [{"n": "X", "s": "u-x", "o": ["Area18"]}]}"#).unwrap());
+        let older =
+            Catalog::from_value(&jsonio::loads(r#"{"teile": [{"n": "X", "s": "u-x", "o": ["Area18"]}]}"#).unwrap());
         assert!(older.ready() && !older.knows_outlets() && older.outlets_at("Area18").is_empty());
         assert!(!catalog_due(&paths, 1000.0, None), "the new one is not due");
         // The part texts in the game read the same file as before: the cheapest price of each part.

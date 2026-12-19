@@ -531,7 +531,11 @@ mod tests {
     fn file_store_is_private_and_round_trips() {
         use std::os::unix::fs::PermissionsExt;
         let dir = scratch("file");
-        let host = Host::new(Flavor::Posix, &[(crate::envvars::ENV_SECRETS, &dir), (crate::envvars::ENV_SECRETS_FILE, "1")], "/");
+        let host = Host::new(
+            Flavor::Posix,
+            &[(crate::envvars::ENV_SECRETS, &dir), (crate::envvars::ENV_SECRETS_FILE, "1")],
+            "/",
+        );
         let store = SystemSecrets::from_host(&host);
         assert_eq!(store.backend(), Backend::File);
         assert_eq!(store.load(REFRESH_SECRET).unwrap(), None);
@@ -644,7 +648,11 @@ mod tests {
     #[test]
     fn the_write_lock_holds() {
         let dir = scratch("lock");
-        let host = Host::new(Flavor::Posix, &[(crate::envvars::ENV_SECRETS, &dir), (crate::envvars::ENV_SECRETS_FILE, "1")], "/");
+        let host = Host::new(
+            Flavor::Posix,
+            &[(crate::envvars::ENV_SECRETS, &dir), (crate::envvars::ENV_SECRETS_FILE, "1")],
+            "/",
+        );
         let store = SystemSecrets::from_host(&host);
         writeguard::deny(true);
         let refused = store.save(REFRESH_SECRET, "x");

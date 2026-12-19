@@ -80,7 +80,10 @@ pub struct Tokens {
 
 impl std::fmt::Debug for Tokens {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Tokens").field("expires_in", &self.expires_in).field("scopes", &self.scopes).finish_non_exhaustive()
+        f.debug_struct("Tokens")
+            .field("expires_in", &self.expires_in)
+            .field("scopes", &self.scopes)
+            .finish_non_exhaustive()
     }
 }
 
@@ -144,7 +147,9 @@ fn tokens_of(body: &Value) -> Result<Tokens, OrgError> {
         access,
         refresh,
         expires_in: body.get("expires_in").and_then(Value::as_u64).unwrap_or(DEFAULT_ACCESS),
-        scopes: text("scope").map(|s| s.split(' ').filter(|p| !p.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
+        scopes: text("scope")
+            .map(|s| s.split(' ').filter(|p| !p.is_empty()).map(str::to_string).collect())
+            .unwrap_or_default(),
     })
 }
 
@@ -161,8 +166,15 @@ impl OrgClient {
         self
     }
 
-    fn send(&self, method: &str, url: &str, extra: &[(&str, &str)], body: Option<(&str, Vec<u8>)>) -> Result<Response, OrgError> {
-        let mut headers = vec![("User-Agent".to_string(), self.user_agent.clone()), ("Accept".into(), "application/json".into())];
+    fn send(
+        &self,
+        method: &str,
+        url: &str,
+        extra: &[(&str, &str)],
+        body: Option<(&str, Vec<u8>)>,
+    ) -> Result<Response, OrgError> {
+        let mut headers =
+            vec![("User-Agent".to_string(), self.user_agent.clone()), ("Accept".into(), "application/json".into())];
         headers.extend(extra.iter().map(|(n, v)| (n.to_string(), v.to_string())));
         let body = body.map(|(kind, bytes)| {
             headers.push(("Content-Type".into(), kind.to_string()));
@@ -222,7 +234,8 @@ impl OrgClient {
 
     /// One poll of the login.
     pub fn poll_login(&self, discovery: &Discovery, code: &DeviceCode) -> Result<Poll, OrgError> {
-        let pairs = [("grant_type", DEVICE_GRANT), ("device_code", code.device_code.as_str()), ("client_id", CLIENT_ID)];
+        let pairs =
+            [("grant_type", DEVICE_GRANT), ("device_code", code.device_code.as_str()), ("client_id", CLIENT_ID)];
         let response = self.form(&discovery.token_endpoint, &pairs)?;
         if response.status == 200 {
             return tokens_of(&json_of(&response).ok_or(OrgError::new(E_ANSWER))?).map(Poll::Done);
@@ -330,7 +343,10 @@ impl OrgClient {
         let body = self.call(connection, "GET", "/me", None, &[], now)?;
         let member = body.pointer("/member/name").and_then(Value::as_str).ok_or(OrgError::new(E_ANSWER))?;
         let scopes = body.get("scopes").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-        Ok(Me { member: member.chars().filter(|c| !c.is_control()).take(80).collect(), scopes: scopes.map(str::to_string).collect() })
+        Ok(Me {
+            member: member.chars().filter(|c| !c.is_control()).take(80).collect(),
+            scopes: scopes.map(str::to_string).collect(),
+        })
     }
 
     /// The stock the members of the org share.
@@ -367,7 +383,8 @@ impl OrgClient {
         key: &str,
         now: u64,
     ) -> Result<Value, OrgError> {
-        let items: Vec<Value> = items.iter().map(|(item, quantity)| json!({ "item": item, "quantity": quantity })).collect();
+        let items: Vec<Value> =
+            items.iter().map(|(item, quantity)| json!({ "item": item, "quantity": quantity })).collect();
         let path = format!("/orders/{}/deliveries", urlencode(&[("", order)]).trim_start_matches('='));
         self.call(connection, "POST", &path, Some(&json!({ "items": items })), &[("Idempotency-Key", key)], now)
     }

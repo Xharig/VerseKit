@@ -249,7 +249,8 @@ pub(crate) fn toolbar(ui: &mut Ui, scheme: &Scheme, text: &str, look: &Formattin
     };
     const GAP: f32 = 4.0;
     const GROUP_GAP: f32 = 12.0;
-    let width_of = |group: &[&BarButton]| group.len() as f32 * widgets::ICON_BUTTON_SIZE + (group.len() - 1) as f32 * GAP;
+    let width_of =
+        |group: &[&BarButton]| group.len() as f32 * widgets::ICON_BUTTON_SIZE + (group.len() - 1) as f32 * GAP;
     // The groups go into rows by their widths, so that a group never breaks apart.
     let room = ui.available_width();
     let mut rows: Vec<Vec<&[&BarButton]>> = Vec::new();
@@ -635,7 +636,13 @@ pub(crate) fn paint_markers(ui: &Ui, galley: &egui::Galley, at: Pos2, clip: Rect
                 LineKind::Number => {
                     let number = look.number_of(line).unwrap_or(1);
                     let right = Pos2::new(at.x + indent - fonts.body.size * 0.35, middle);
-                    painter.text(right, Align2::RIGHT_CENTER, format!("{number}."), fonts.body.clone(), fonts.body_color);
+                    painter.text(
+                        right,
+                        Align2::RIGHT_CENTER,
+                        format!("{number}."),
+                        fonts.body.clone(),
+                        fonts.body_color,
+                    );
                 }
             }
         }
@@ -767,7 +774,12 @@ pub(crate) mod tests {
         let mut problems = Vec::new();
         let room = drawn.pad * 0.5;
         if drawn.verticals.len() != columns + 1 {
-            problems.push(format!("{} vertical lines, wanted {}: {:?}", drawn.verticals.len(), columns + 1, drawn.verticals));
+            problems.push(format!(
+                "{} vertical lines, wanted {}: {:?}",
+                drawn.verticals.len(),
+                columns + 1,
+                drawn.verticals
+            ));
             return problems;
         }
         let (left, right) = (drawn.verticals[0], drawn.verticals[columns]);
@@ -792,16 +804,25 @@ pub(crate) mod tests {
                 continue;
             }
             if (above - rooms[0].0).abs() > 1.0 || (below - rooms[0].1).abs() > 1.0 || *above < 1.0 || *below < 1.0 {
-                problems.push(format!("row {r}: {above} above the letters and {below} below, the first row {:?}", rooms[0]));
+                problems.push(format!(
+                    "row {r}: {above} above the letters and {below} below, the first row {:?}",
+                    rooms[0]
+                ));
             }
         }
         for (row, cells) in drawn.cells.iter().enumerate() {
             for (c, (from, to)) in cells.iter().enumerate() {
                 if (from - drawn.verticals[c] - room).abs() > 1.0 {
-                    problems.push(format!("row {row} cell {c}: text starts {} after the line, wanted {room}", from - drawn.verticals[c]));
+                    problems.push(format!(
+                        "row {row} cell {c}: text starts {} after the line, wanted {room}",
+                        from - drawn.verticals[c]
+                    ));
                 }
                 if drawn.verticals[c + 1] - to < room - 1.0 {
-                    problems.push(format!("row {row} cell {c}: text ends {} before the line, wanted {room}", drawn.verticals[c + 1] - to));
+                    problems.push(format!(
+                        "row {row} cell {c}: text ends {} before the line, wanted {room}",
+                        drawn.verticals[c + 1] - to
+                    ));
                 }
             }
         }
@@ -820,7 +841,13 @@ pub(crate) mod tests {
             ("Lindinium\t\nSavrilium\t7", 0..2, 2),
         ] {
             let drawn = draw(text, rows, 600.0);
-            assert_eq!(check(&drawn, columns), Vec::<String>::new(), "{text:?}: {:?} {:?}", drawn.verticals, drawn.cells);
+            assert_eq!(
+                check(&drawn, columns),
+                Vec::<String>::new(),
+                "{text:?}: {:?} {:?}",
+                drawn.verticals,
+                drawn.cells
+            );
         }
     }
 }

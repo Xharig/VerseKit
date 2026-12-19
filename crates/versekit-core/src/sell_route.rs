@@ -283,9 +283,8 @@ fn stop_of(selling: &Selling, terminal: &str, lines: Vec<Line>) -> Stop {
 
 /// Puts the stations in a row: nearest known first, the largest proceeds where no distance is known.
 fn order(mut left: Vec<Stop>, start: Option<&str>, distances: &Distances) -> Vec<Stop> {
-    let by_proceeds = |a: &Stop, b: &Stop| {
-        b.proceeds.total_cmp(&a.proceeds).then_with(|| id_order(&a.terminal, &b.terminal))
-    };
+    let by_proceeds =
+        |a: &Stop, b: &Stop| b.proceeds.total_cmp(&a.proceeds).then_with(|| id_order(&a.terminal, &b.terminal));
     left.sort_by(by_proceeds);
     let mut result: Vec<Stop> = Vec::new();
     let mut here: Option<String> = start.map(str::to_string);

@@ -34,9 +34,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use egui::{RichText, Ui};
+use versekit_core::contract_rewards::Reward;
 use versekit_core::finance::telemetry;
 use versekit_core::finance::{self, Account, Ask, Before, Booking, Count, Entry, Period, Totals, Window};
-use versekit_core::contract_rewards::Reward;
 use versekit_core::formats;
 use versekit_core::jsonio::Value;
 use versekit_core::language::{self, Arg, t, tf};
@@ -181,7 +181,14 @@ impl Data {
             (now - 6000, now),
         ];
         let counts = vec![
-            Count { time: now - 9 * day - 1200, balance: 1_100_000, logged: None, unseen: None, requested: 0.0, telemetry: false },
+            Count {
+                time: now - 9 * day - 1200,
+                balance: 1_100_000,
+                logged: None,
+                unseen: None,
+                requested: 0.0,
+                telemetry: false,
+            },
             Count {
                 time: now - 2 * day,
                 balance: 1_950_000,
@@ -191,12 +198,9 @@ impl Data {
                 telemetry: false,
             },
         ];
-        let items = Items::from_parts(
-            [("item_Namesample_item".to_string(), t("s_fi_b_muster"))],
-            Vec::new(),
-            Vec::new(),
-        )
-        .with_goods([("sample".to_string(), "Gold".to_string())]);
+        let items =
+            Items::from_parts([("item_Namesample_item".to_string(), t("s_fi_b_muster"))], Vec::new(), Vec::new())
+                .with_goods([("sample".to_string(), "Gold".to_string())]);
         let contract = |ago: i64, name: &str, reward: Option<Reward>, cost: Option<Reward>| finance::Contract {
             shared: false,
             time: now - ago,
@@ -214,18 +218,7 @@ impl Data {
         let lines = bookings_of(&sessions, &contracts, &items, &Places::default());
         let sales = sold(&lines);
         let ledger = Ledger::new(telemetry_book::sample::book(now), lines).with_log(span_starts(&spans), spans.clone());
-        Data {
-            now,
-            sessions,
-            contracts,
-            spans,
-            counts,
-            account,
-            adopts: true,
-            journal_off: false,
-            ledger,
-            sales,
-        }
+        Data { now, sessions, contracts, spans, counts, account, adopts: true, journal_off: false, ledger, sales }
     }
 }
 
@@ -237,12 +230,7 @@ fn span_starts(spans: &[(i64, i64)]) -> Vec<i64> {
 
 /// Every booking of the journal and the contracts, with the names of the goods, items and places: what explains
 /// a change of the balance of the telemetry.
-fn bookings_of(
-    sessions: &[Session],
-    contracts: &[finance::Contract],
-    items: &Items,
-    places: &Places,
-) -> Vec<Entry> {
+fn bookings_of(sessions: &[Session], contracts: &[finance::Contract], items: &Items, places: &Places) -> Vec<Entry> {
     let item = |class: &str, guid: &str| items.item(class, guid).name().map(str::to_string);
     let place = |number: &str| places.place(number).name().map(str::to_string);
     finance::bookings(sessions, contracts, &finance::Namer { item: &item, place: &place }, 0)
@@ -558,7 +546,8 @@ pub(crate) fn glance(paths: &Paths, lang: language::Lang) -> (String, Vec<String
         let paths = Paths::new(paths.host.clone());
         std::thread::spawn(move || {
             let card = glance_now(&paths, lang);
-            *KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((lang, std::time::Instant::now(), card));
+            *KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some((lang, std::time::Instant::now(), card));
             MAKING.store(false, std::sync::atomic::Ordering::SeqCst);
         });
     }
@@ -585,7 +574,8 @@ fn glance_now(paths: &Paths, lang: language::Lang) -> (String, Vec<String>) {
         return (language::t_in(lang, "s_uv_lese"), Vec::new());
     }
     let counts = finance::counts(paths);
-    let sessions = if stock_journal::enabled(paths) { stock_journal::sessions(&stock_journal::load(paths)) } else { Vec::new() };
+    let sessions =
+        if stock_journal::enabled(paths) { stock_journal::sessions(&stock_journal::load(paths)) } else { Vec::new() };
     let nobody = |_: &str, _: &str| None;
     let nowhere = |_: &str| None;
     let contracts = contracts_of(paths);
@@ -610,10 +600,9 @@ fn glance_now(paths: &Paths, lang: language::Lang) -> (String, Vec<String>) {
     };
     let now = now_seconds();
     let ask = Ask { period: Period::Today, now, sessions: &[], custom: None };
-    let today = finance::windows(&ask, &finance::local_offset)
-        .map_or(0.0, |(window, ..)| {
-            finance::totals(&sessions, &contracts, window).with_telemetry(&account.entries, window).result()
-        });
+    let today = finance::windows(&ask, &finance::local_offset).map_or(0.0, |(window, ..)| {
+        finance::totals(&sessions, &contracts, window).with_telemetry(&account.entries, window).result()
+    });
     let one = |key: &str, text: String| language::tf_in(lang, key, &[("0", Arg::from(text))]);
     (
         one("s_fi_karte_konto", shown(balance, false)),
@@ -777,13 +766,15 @@ fn figures(ui: &mut Ui, scheme: &Scheme, data: &Data, view: &View) {
         )
     };
     let result = now.result();
-    let result_text = signed(result);
+    // Goods bought only as a request in the log: the spending and the result stand as "ca.".
+    let roughly = |text: String| if now.spent_requested() > 0.0 { about(text) } else { text };
+    let result_text = roughly(signed(result));
     let per_hour = finance::per_hour(now.income(), view.play);
     let per_hour_before = per_hour
         .map_or_else(|| t("s_fi_zu_kurz"), |_| tf("s_fi_spielzeit", &[("0", Arg::from(playtime::as_text(view.play)))]));
     let cards = [
         tile(t("s_fi_einnahmen"), money(now.income()), versus(now.income(), before.income())),
-        tile(t("s_fi_ausgaben"), money(now.spent()), versus(now.spent(), before.spent())),
+        tile(t("s_fi_ausgaben"), roughly(money(now.spent())), versus(now.spent(), before.spent())),
         tile(t("s_fi_ergebnis"), result_text, versus(result, before.result())),
         tile(t("s_fi_pro_stunde"), per_hour.map_or_else(|| NONE.to_string(), money), per_hour_before),
     ];
@@ -793,6 +784,10 @@ fn figures(ui: &mut Ui, scheme: &Scheme, data: &Data, view: &View) {
     if now.income_requested() > 0.0 {
         ui.add_space(4.0);
         small(ui, scheme, &tf("s_fi_davon_angefragt", &[("0", Arg::from(money(now.income_requested())))]));
+    }
+    if now.spent_requested() > 0.0 {
+        ui.add_space(4.0);
+        small(ui, scheme, &tf("s_fi_davon_kaufanfrage", &[("0", Arg::from(money(now.spent_requested())))]));
     }
     section(ui, scheme, &t("s_fi_quellen"), "");
     sources(ui, now);
@@ -829,7 +824,10 @@ fn sales_table(ui: &mut Ui, scheme: &Scheme, shares: &[finance::Share], split: S
             let deals = if share.requested_count == 0 {
                 count(share.count)
             } else {
-                tf("s_lj_n_angefragt", &[("0", Arg::from(count(share.count))), ("1", Arg::from(count(share.requested_count)))])
+                tf(
+                    "s_lj_n_angefragt",
+                    &[("0", Arg::from(count(share.count))), ("1", Arg::from(count(share.requested_count)))],
+                )
             };
             vec![name, (money(share.sum), None), (deals, Some(scheme.sub))]
         })
@@ -851,7 +849,11 @@ fn sources(ui: &mut Ui, now: &Totals) {
     } else {
         count(trade_deals)
     };
-    let trade_out = if now.trade_purchases.count == 0 { dash() } else { plain(money(now.trade_purchases.sum)) };
+    let trade_out = match (now.trade_purchases.count, now.trade_purchases.requested_count) {
+        (0, _) => dash(),
+        (_, 0) => plain(money(now.trade_purchases.sum)),
+        _ => plain(about(money(now.trade_purchases.sum))),
+    };
     let shop_count = now.shop_sales.count + now.shop_purchases.count;
     let contracts_in = match (now.contracts_priced, now.contracts_approx) {
         (0, _) => NONE.to_string(),
@@ -905,7 +907,8 @@ fn contracts_line(now: &Totals) -> String {
         return rewards;
     }
     let count = crate::statistics_page::count(now.contracts_cost_count as i64);
-    let money_text = if now.contracts_cost_approx > 0.0 { about(money(now.contracts_cost)) } else { money(now.contracts_cost) };
+    let money_text =
+        if now.contracts_cost_approx > 0.0 { about(money(now.contracts_cost)) } else { money(now.contracts_cost) };
     let cost = tf("s_fi_auftraege_einsatz", &[("0", Arg::from(count)), ("1", Arg::from(money_text))]);
     format!("{rewards} {cost}")
 }
@@ -952,17 +955,16 @@ fn account_section(ui: &mut Ui, scheme: &Scheme, state: &mut FinanceState, data:
         (Some(balance), Some(last)) => {
             let size = egui::TextStyle::Heading.resolve(ui.style()).size;
             ui.add(
-                egui::Label::new(RichText::new(money(balance)).font(crate::fonts::bold(size)).color(crate::color(scheme.accent)))
-                    .wrap(),
+                egui::Label::new(
+                    RichText::new(money(balance)).font(crate::fonts::bold(size)).color(crate::color(scheme.accent)),
+                )
+                .wrap(),
             );
             let said = if last.telemetry { "s_fi_konto_stand_tm" } else { "s_fi_konto_stand" };
             small(
                 ui,
                 scheme,
-                &tf(
-                    said,
-                    &[("0", Arg::from(moment(lang, last.time))), ("1", Arg::from(money(last.balance as f64)))],
-                ),
+                &tf(said, &[("0", Arg::from(moment(lang, last.time))), ("1", Arg::from(money(last.balance as f64)))]),
             );
         }
         _ => {
@@ -1031,7 +1033,11 @@ fn stamp(lang: language::Lang, seconds: i64) -> String {
 pub fn booking_text(entry: &Entry) -> String {
     let named = |fallback: &str| entry.what.clone().unwrap_or_else(|| t(fallback));
     let with_count = |name: String| {
-        if entry.quantity > 1 { tf("s_fi_b_stueck", &[("0", Arg::from(entry.quantity)), ("1", Arg::from(name))]) } else { name }
+        if entry.quantity > 1 {
+            tf("s_fi_b_stueck", &[("0", Arg::from(entry.quantity)), ("1", Arg::from(name))])
+        } else {
+            name
+        }
     };
     match entry.kind {
         Booking::Opening => t("s_fi_b_start"),
@@ -1088,6 +1094,7 @@ fn statement(ui: &mut Ui, scheme: &Scheme, state: &mut FinanceState, account: &A
                 Booking::Opening | Booking::TelemetryOpening => NONE.to_string(),
                 Booking::ContractShared if !entry.real => t("s_fi_b_anteil_unbekannt"),
                 _ if entry.approx => about(signed(entry.amount)),
+                Booking::GoodsBought if entry.requested => about(signed(entry.amount)),
                 _ => signed(entry.amount),
             };
             let what = match entry.expected.filter(|_| entry.real) {

@@ -335,9 +335,9 @@ impl ExchangeDouble {
                     ("bt-ship-avenger", "Aegis Avenger Titan"),
                     ("bt-ship-cutlass", "Drake Cutlass Black"),
                 ]
-                    .iter()
-                    .map(|(b, n)| ((*b).into(), (*n).into()))
-                    .collect(),
+                .iter()
+                .map(|(b, n)| ((*b).into(), (*n).into()))
+                .collect(),
                 concepts: Vec::new(),
                 loaners: Vec::new(),
                 loaner_log: Vec::new(),
@@ -796,7 +796,10 @@ impl ExchangeDouble {
             let revision = world.bump();
             world.lot_log.push(Log { revision, key: lot.key.clone(), gone_by: None });
             let target = world.lots.iter().position(|l| {
-                l.bt == new_bt && lower(&l.place) == lower(&lot.place) && l.quality == lot.quality && l.stolen == lot.stolen
+                l.bt == new_bt
+                    && lower(&l.place) == lower(&lot.place)
+                    && l.quality == lot.quality
+                    && l.stolen == lot.stolen
             });
             let revision = world.bump();
             match target {
@@ -1006,6 +1009,11 @@ impl ExchangeDouble {
         }
     }
 
+    /// The loaners over there, by id.
+    pub fn loaners(&self) -> Vec<(String, Value)> {
+        self.world().loaners.clone()
+    }
+
     /// The ships over there.
     pub fn ships(&self) -> Vec<Ship> {
         self.world().ships.clone()
@@ -1201,7 +1209,7 @@ impl ExchangeDouble {
                         world.change_stock(body)
                     }
                     "/me/ships/changes" => world.change_ships(body),
-                    "/me/loaners/changes" => results(ops_of(body).len() as i64, 0, Vec::new(), world.revision),
+                    "/me/loaners/changes" => world.change_loaners(body),
                     "/me/refinery-orders/changes" => world.change_refinery(body),
                     _ => problem(404, "NOT_FOUND"),
                 }
@@ -1550,7 +1558,8 @@ impl World {
                         }
                     }
                 });
-                let after = self.bank.requests.iter().find(|(k, _)| *k == id).map(|(_, r)| r.clone()).unwrap_or(Value::Null);
+                let after =
+                    self.bank.requests.iter().find(|(k, _)| *k == id).map(|(_, r)| r.clone()).unwrap_or(Value::Null);
                 answer(
                     200,
                     object(vec![
@@ -1608,7 +1617,11 @@ impl World {
             .enumerate()
             .map(|(index, reference)| {
                 let record = lower(&text_of(reference.get("scRecord")));
-                let by_record = self.records.iter().find(|(r, _)| (kind == "ITEM" || kind == "SHIP_TYPE") && *r == record).map(|(_, b)| b.as_str());
+                let by_record = self
+                    .records
+                    .iter()
+                    .find(|(r, _)| (kind == "ITEM" || kind == "SHIP_TYPE") && *r == record)
+                    .map(|(_, b)| b.as_str());
                 let guid = lower(&text_of(reference.get("scGuid")));
                 let by_guid = self.guids.iter().find(|(g, _)| !guid.is_empty() && *g == guid).map(|(_, b)| b.as_str());
                 // An old id of a folded entry: a ship type always resolves to the new one, a material only from
@@ -2019,6 +2032,88 @@ impl World {
         results_with(applied, 0, report, self.revision, &effects)
     }
 
+    /// The loaner change set: `update`, `hide` and `show` by the table of the resource. Decided in order, a loaner
+    /// is changed once per batch; the answer lists only what was not applied.
+    fn change_loaners(&mut self, body: &Value) -> Response {
+        let (mut applied, mut unchanged) = (0, 0);
+        let mut report = Vec::new();
+        let mut touched: Vec<String> = Vec::new();
+        for (index, op) in ops_of(body).iter().enumerate() {
+            let id = text_of(op.get("loanerId"));
+            if self.ships.iter().any(|s| s.id == id) {
+                report.push(failure(index, "rejected", "IS_SHIP"));
+                continue;
+            }
+            let Some(at) = self.loaners.iter().position(|(k, _)| *k == id) else {
+                if self.loaner_log.iter().any(|l| l.key == id) {
+                    report.push(failure(index, "rejected", "REMOVED_ELSEWHERE"));
+                } else {
+                    report.push(failure(index, "unmatched", "UNMATCHED"));
+                }
+                continue;
+            };
+            if touched.contains(&id) {
+                report.push(failure(index, "rejected", "VERSION_CONFLICT"));
+                continue;
+            }
+            let mut loaner = self.loaners[at].1.clone();
+            let version = match loaner.get("version") {
+                Some(Value::Int(n)) => n.parse().unwrap_or(0),
+                _ => 0,
+            };
+            let changed = match text_of(op.get("op")).as_str() {
+                kind @ ("hide" | "show") => {
+                    let hidden = matches!(loaner.get("hidden"), Some(Value::Bool(true)));
+                    let now = kind == "hide";
+                    set_field(&mut loaner, "hidden", Value::Bool(now));
+                    hidden != now
+                }
+                "update" => {
+                    let sent = match op.get("version") {
+                        Some(Value::Int(n)) => n.parse().unwrap_or(-1),
+                        _ => -1,
+                    };
+                    if sent != version {
+                        report.push(failure(index, "rejected", "VERSION_CONFLICT"));
+                        continue;
+                    }
+                    let mut changed = false;
+                    // The place is written as sent: left out, it clears the place.
+                    let place = op.get("location").cloned().unwrap_or(Value::Null);
+                    if loaner.get("location").cloned().unwrap_or(Value::Null) != place {
+                        set_field(&mut loaner, "location", place);
+                        changed = true;
+                    }
+                    if let Some(Value::Bool(fitted)) = op.get("fitted")
+                        && loaner.get("fitted") != Some(&Value::Bool(*fitted))
+                    {
+                        set_field(&mut loaner, "fitted", Value::Bool(*fitted));
+                        changed = true;
+                    }
+                    if changed {
+                        set_field(&mut loaner, "version", Value::int(version + 1));
+                    }
+                    changed
+                }
+                _ => {
+                    report.push(failure(index, "rejected", "UNMATCHED"));
+                    continue;
+                }
+            };
+            if !changed {
+                unchanged += 1;
+                report.push(failure(index, "unchanged", ""));
+                continue;
+            }
+            self.loaners[at].1 = loaner;
+            touched.push(id.clone());
+            let revision = self.bump();
+            self.loaner_log.push(Log { revision, key: id, gone_by: None });
+            applied += 1;
+        }
+        results_with(applied, unchanged, report, self.revision, &[])
+    }
+
     /// The refinery change set: `create`, `update` of the timer, `pickup` without store lines, by the rules of the
     /// resource (keys, counters, refineries, raw inputs, units). Store lines are refused: VerseKit never sends them.
     fn change_refinery(&mut self, body: &Value) -> Response {
@@ -2028,7 +2123,8 @@ impl World {
             let key = text_of(op.get("clientKey"));
             let id = text_of(op.get("id"));
             let found = self.orders.iter().position(|o| {
-                (!id.is_empty() && o.id == id) || (id.is_empty() && !key.is_empty() && o.client_key.as_deref() == Some(&key))
+                (!id.is_empty() && o.id == id)
+                    || (id.is_empty() && !key.is_empty() && o.client_key.as_deref() == Some(&key))
             });
             let counter = match op.get("versions").and_then(|v| v.get("gameData")) {
                 Some(Value::Int(n)) => n.parse::<i64>().ok(),

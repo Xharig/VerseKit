@@ -182,6 +182,7 @@ impl Server {
         let at = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX - 1);
         let contact = if touch_portal { &self.contact_touch_portal } else { &self.contact };
         contact.store(at + 1, Ordering::Relaxed);
+        crate::usage::note_plugin_contact(touch_portal);
     }
 
     /// The state with its revision: the revision goes up when the content changed.
@@ -626,7 +627,9 @@ mod tests {
         let (port, server, _) = start();
         let origin = send(
             port,
-            &format!("GET /v1/zustand HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://example.org\r\nAuthorization: Bearer {KEY}\r\n\r\n"),
+            &format!(
+                "GET /v1/zustand HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://example.org\r\nAuthorization: Bearer {KEY}\r\n\r\n"
+            ),
         );
         assert_eq!((origin.0, code(&origin.1)), (403, "origin".into()));
         let rebinding = send(
@@ -666,21 +669,20 @@ mod tests {
         assert_eq!((unknown.0, code(&unknown.1)), (400, "aktion".into()));
         let id = post(port, r#"{"id":"loeschen"}"#);
         assert_eq!((id.0, code(&id.1)), (400, "id".into()));
-        assert_eq!(
-            *fake.commands.lock().unwrap(),
-            vec![Command::Overlay, Command::Page("hf_bergbau".into())]
-        );
+        assert_eq!(*fake.commands.lock().unwrap(), vec![Command::Overlay, Command::Page("hf_bergbau".into())]);
     }
 
     #[test]
     fn the_largest_report_of_game_actions_goes_through_and_one_more_action_is_refused() {
         let (port, _, fake) = start();
-        let names = |count: usize| -> Vec<String> { (0..count).map(|n| format!("v_{n:04}_{}", "x".repeat(89))).collect() };
+        let names =
+            |count: usize| -> Vec<String> { (0..count).map(|n| format!("v_{n:04}_{}", "x".repeat(89))).collect() };
         let most = names(streamdeck::MAX_REPORTED_ACTIONS);
         let (status, _) = post(port, &streamdeck::command_body(&Command::GameActionsInUse(most.clone())));
         assert_eq!(status, 200);
         assert_eq!(*fake.commands.lock().unwrap(), vec![Command::GameActionsInUse(most)]);
-        let one_more = streamdeck::command_body(&Command::GameActionsInUse(names(streamdeck::MAX_REPORTED_ACTIONS + 1)));
+        let one_more =
+            streamdeck::command_body(&Command::GameActionsInUse(names(streamdeck::MAX_REPORTED_ACTIONS + 1)));
         let (status, body) = post(port, &one_more);
         assert_eq!((status, code(&body)), (400, "liste".into()));
         assert_eq!(fake.commands.lock().unwrap().len(), 1, "the refused report reaches no one");
@@ -694,7 +696,9 @@ mod tests {
         assert_eq!((status, code(&body)), (413, "zu_gross".into()));
         let chunked = send(
             port,
-            &format!("POST /v1/befehl HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {KEY}\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"),
+            &format!(
+                "POST /v1/befehl HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {KEY}\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+            ),
         );
         assert_eq!(chunked.0, 411);
         assert!(fake.commands.lock().unwrap().is_empty());

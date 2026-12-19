@@ -62,14 +62,20 @@ pub enum Trigger {
     Start,
     /// The game has ended.
     GameEnd,
+    /// A file of the game is about to be written ([`before_write`]).
+    Write,
 }
 
 impl Trigger {
+    /// Every trigger.
+    pub const ALL: [Trigger; 3] = [Trigger::Start, Trigger::GameEnd, Trigger::Write];
+
     /// The word in the file name.
     pub fn word(self) -> &'static str {
         match self {
             Trigger::Start => "start",
             Trigger::GameEnd => "spielende",
+            Trigger::Write => "schreiben",
         }
     }
 
@@ -77,15 +83,24 @@ impl Trigger {
         match self {
             Trigger::Start => SETTING_START,
             Trigger::GameEnd => SETTING_GAME_END,
+            Trigger::Write => SETTING_WRITE,
         }
     }
 }
+
+/// The setting: a backup before a file of the game is written (on unless switched off).
+pub const SETTING_WRITE: &str = "sicherung_vor_schreiben";
+/// How many of the backups before a writing stay: they are cut apart from the others, so that a day of changes does
+/// not push out the daily ones.
+pub const KEEP_WRITE: usize = 5;
+/// A backup before a writing is made at most this often (seconds), so that a run of writings makes one.
+pub const WRITE_PAUSE: u32 = 600;
 
 /// The form of the names of the backups written by themselves.
 fn name_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| {
-        Regex::new(r"^auto-\d{4}-\d{2}-\d{2}-\d{6}-(start|spielende)-[^\\/]+\.zip$").expect("pattern")
+        Regex::new(r"^auto-\d{4}-\d{2}-\d{2}-\d{6}-(start|spielende|schreiben)-[^\\/]+\.zip$").expect("pattern")
     })
 }
 
@@ -142,7 +157,19 @@ pub fn list(folder: &str) -> Vec<String> {
 /// Removes the oldest backups written by themselves until `keep` are left; the newest always stays. Gives the names
 /// removed.
 pub fn prune(folder: &str, keep: usize) -> Vec<String> {
-    let names = list(folder);
+    let names: Vec<String> = list(folder).into_iter().filter(|name| !is_write_backup(name)).collect();
+    let mut removed = prune_names(folder, &names, keep);
+    let writes: Vec<String> = list(folder).into_iter().filter(|name| is_write_backup(name)).collect();
+    removed.extend(prune_names(folder, &writes, KEEP_WRITE));
+    removed
+}
+
+/// Is this one of the backups made before a writing of a game file?
+fn is_write_backup(name: &str) -> bool {
+    name.contains(&format!("-{}-", Trigger::Write.word()))
+}
+
+fn prune_names(folder: &str, names: &[String], keep: usize) -> Vec<String> {
     let surplus = names.len().saturating_sub(keep.max(1));
     let mut removed = Vec::new();
     for old in &names[..surplus] {
@@ -162,7 +189,36 @@ pub fn due_at_start(paths: &Paths) -> bool {
     }
     let (year, month, day, ..) = jsonio::local_time();
     let today = format!("{PREFIX}-{year:04}-{month:02}-{day:02}-");
-    !list(&folder(paths)).iter().any(|name| name.starts_with(&today))
+    !list(&folder(paths)).iter().any(|name| name.starts_with(&today) && !is_write_backup(name))
+}
+
+/// A full backup in the data folder right before a file of the game is written, where it is switched on and none
+/// of the same kind was made in the last [`WRITE_PAUSE`] seconds. It never stops the writing: a failure goes into the
+/// error log (the copy beside the file and the first state of it are what the writing needs).
+pub fn before_write(paths: &Paths) {
+    if !enabled(paths, Trigger::Write) {
+        return;
+    }
+    let (year, month, day, hour, minute, second) = jsonio::local_time();
+    let now = i64::from(hour) * 3600 + i64::from(minute) * 60 + i64::from(second);
+    let today = format!("{PREFIX}-{year:04}-{month:02}-{day:02}-");
+    let recent = list(&folder(paths)).iter().rev().filter(|name| is_write_backup(name)).find_map(|name| {
+        let time = name.strip_prefix(&today)?.get(..6)?;
+        let (h, m, s) = (
+            time.get(..2)?.parse::<i64>().ok()?,
+            time.get(2..4)?.parse::<i64>().ok()?,
+            time.get(4..6)?.parse::<i64>().ok()?,
+        );
+        Some(now - (h * 3600 + m * 60 + s))
+    });
+    if recent.is_some_and(|age| (0..i64::from(WRITE_PAUSE)).contains(&age)) {
+        return;
+    }
+    let _mark = backup::RunningMark::begin(paths, updater::now());
+    match write_now(paths, env!("CARGO_PKG_VERSION"), Trigger::Write) {
+        Ok(_) | Err(WriteError::Empty) => {}
+        Err(WriteError::Failed(why)) => errors::note("backup_auto.before_write", &why),
+    }
 }
 
 /// Writes a backup of `trigger` now, where it is switched on, and cuts the folder to [`keep`]. Gives the file written

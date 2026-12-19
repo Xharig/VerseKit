@@ -1290,12 +1290,8 @@ fn match_name_as_read(text: &str, names: &Names) -> Reading {
     if whole.certainty < Certainty::Sure
         && let Some(name) = by_numeral(&base, &whole.candidates)
     {
-        whole = Reading {
-            certainty: Certainty::Sure,
-            name: Some(name.clone()),
-            candidates: vec![(name, 1.0)],
-            ..whole
-        };
+        whole =
+            Reading { certainty: Certainty::Sure, name: Some(name.clone()), candidates: vec![(name, 1.0)], ..whole };
     }
     // Brackets that belong to the name (`Titanium (Ore)`) are no tag.
     if tag.is_none() || whole.certainty == Certainty::Sure {
@@ -1351,7 +1347,8 @@ fn one_off(a: &str, b: &str) -> bool {
     let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
     match long.len() - short.len() {
         0 => a.iter().zip(&b).filter(|(x, y)| x != y).count() == 1,
-        1 => (0..long.len()).any(|skip| long.iter().enumerate().filter(|(i, _)| *i != skip).map(|(_, c)| c).eq(short.iter())),
+        1 => (0..long.len())
+            .any(|skip| long.iter().enumerate().filter(|(i, _)| *i != skip).map(|(_, c)| c).eq(short.iter())),
         _ => false,
     }
 }
@@ -1434,10 +1431,8 @@ pub fn read_lines(lines: &[(String, Frame)], names: &Names, texts: Option<&GameT
         }
     }
     // Every line above the first label, also one left out of the name: read again alone, it must not lose it.
-    let name_frame = name_lines
-        .iter()
-        .map(|(_, f)| *f)
-        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
+    let name_frame =
+        name_lines.iter().map(|(_, f)| *f).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
     let rest = &lines[name_lines.len()..];
     let capacity = rest.iter().find_map(|(text, _)| capacity_of(text));
     // An amount above the capacity of the box was read wrong.
@@ -2059,8 +2054,10 @@ pub fn corner_written(bitmap: &Bitmap, corner: Area) -> bool {
     if x1 <= x0 || y1 <= y0 {
         return false;
     }
-    let mut values: Vec<i32> =
-        (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| brightness(&bitmap.raw, bitmap.width, x, y)).collect();
+    let mut values: Vec<i32> = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .map(|(x, y)| brightness(&bitmap.raw, bitmap.width, x, y))
+        .collect();
     values.sort_unstable();
     let middle = values[values.len() / 2];
     values.iter().filter(|v| **v >= middle + CORNER_LIFT).count() >= CORNER_WRITING
@@ -2068,7 +2065,6 @@ pub fn corner_written(bitmap: &Bitmap, corner: Area) -> bool {
 
 /// The readings of the corner of a tile where the inventory writes the count of a stack ([`stack_corner`]).
 pub const STACK_PASSES: [(f64, Mode); 3] = [(3.0, Mode::Plain), (4.0, Mode::Plain), (3.0, Mode::Gray)];
-
 
 /// How far above the pointer the count of its tile may stand where the row shows no second count, in heights of the
 /// screen.
@@ -2249,8 +2245,7 @@ pub fn combine(
             None => (None, false),
         }
     };
-    let qualities: Vec<u32> =
-        lines_of_goods.iter().filter_map(|g| g.0).chain(more_qualities.iter().copied()).collect();
+    let qualities: Vec<u32> = lines_of_goods.iter().filter_map(|g| g.0).chain(more_qualities.iter().copied()).collect();
     let (quality, quality_enough) = match agreed(&qualities, |a, b| a == b) {
         Some((q, n)) => (Some(q), enough(n, qualities.len())),
         None => (None, false),
@@ -2546,7 +2541,10 @@ pub fn read_card_where(
                 // A place read already at another enlargement is not read again.
                 let (_, tolerance) = line_steps(size.1);
                 let near = |a: i64, b: i64| (a - b).abs() <= tolerance;
-                if tried.iter().any(|t| near(t.0, card.0) && near(t.1, card.1) && near(t.2, card.2) && near(t.3, card.3)) {
+                if tried
+                    .iter()
+                    .any(|t| near(t.0, card.0) && near(t.1, card.1) && near(t.2, card.2) && near(t.3, card.3))
+                {
                     continue;
                 }
                 tried.push(card);
@@ -2644,7 +2642,8 @@ pub fn read_card_where(
         goods_line.and_then(|line| quality_field(bitmap, line, frame)),
     );
     if let Some(field) = fields.0 {
-        let read: Vec<f64> = readings.iter().filter_map(|r| r.goods.map(|g| g.1)).chain(more_goods.iter().map(|g| g.1)).collect();
+        let read: Vec<f64> =
+            readings.iter().filter_map(|r| r.goods.map(|g| g.1)).chain(more_goods.iter().map(|g| g.1)).collect();
         let most = readings.iter().find_map(|r| r.capacity_value);
         if let Some(amount) = shaped_amount(bitmap, field)
             .or_else(|| checked_amount(bitmap, field, &read))
@@ -2658,11 +2657,8 @@ pub fn read_card_where(
     // An item in a box of the inventory shows the capacity of the box, but no line of goods: without one read, a name
     // that is no good of the stock makes the card one of an item.
     let goods_read = all.iter().any(|r| r.goods.is_some()) || !more_goods.is_empty();
-    let an_item: Vec<String> = all
-        .iter()
-        .filter(|r| r.reading.certainty > Certainty::None)
-        .filter_map(|r| r.reading.name.clone())
-        .collect();
+    let an_item: Vec<String> =
+        all.iter().filter(|r| r.reading.certainty > Certainty::None).filter_map(|r| r.reading.name.clone()).collect();
     if !goods_read && !an_item.is_empty() && an_item.iter().all(|name| !is_goods(names, name)) {
         for r in &mut all {
             r.capacity = false;
@@ -2842,7 +2838,8 @@ fn coloured_field(
         let hits = (top..bottom)
             .filter(|&y| {
                 let at = ((y * bitmap.width + x) * 4) as usize;
-                let (b, g, r) = (i32::from(bitmap.raw[at]), i32::from(bitmap.raw[at + 1]), i32::from(bitmap.raw[at + 2]));
+                let (b, g, r) =
+                    (i32::from(bitmap.raw[at]), i32::from(bitmap.raw[at + 1]), i32::from(bitmap.raw[at + 2]));
                 ground(r, g, b)
             })
             .count();

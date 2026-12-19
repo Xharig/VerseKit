@@ -184,7 +184,13 @@ impl ApiError {
             })
             .collect::<Vec<_>>()
             .join("/");
-        ApiError { code: self.code.clone(), status: self.status, retry_after: self.retry_after, problem: Map::new(), path }
+        ApiError {
+            code: self.code.clone(),
+            status: self.status,
+            retry_after: self.retry_after,
+            problem: Map::new(),
+            path,
+        }
     }
 
     /// A text value of the problem document, or `None`.
@@ -292,6 +298,10 @@ pub fn jitter() -> f64 {
     (u64::from_le_bytes(bytes) >> 11) as f64 / (1u64 << 53) as f64
 }
 
+/// A patch asks the member for a new home location, and the change set writes something from before the patch: nothing
+/// was written, and waiting does not help until the member has chosen in the Basetool.
+pub const RELOCATION_PENDING: &str = "RELOCATION_PENDING";
+
 /// Error code to the text key of the user interface; `None` means the
 /// general sentence with the code (`s_btv_f_allgemein`).
 pub fn error_text_key(code: &str) -> Option<&'static str> {
@@ -314,6 +324,7 @@ pub fn error_text_key(code: &str) -> Option<&'static str> {
         "CLIENT_VERSION_UNSUPPORTED" => "s_btv_f_version",
         "TERMS_NOT_ACCEPTED" => "s_btv_f_bedingungen",
         "PENDING_APPROVAL" => "s_btv_f_wartet",
+        RELOCATION_PENDING => "s_btv_f_heimatort",
         "NO_ROLE" | "ACTING_MEMBER_REFUSED" => "s_btv_f_rolle",
         "SCOPE_MISSING" => "s_btv_f_rechte",
         "ISSUER_MISMATCH" => "s_btv_f_aussteller",

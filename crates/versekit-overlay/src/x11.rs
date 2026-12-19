@@ -506,7 +506,11 @@ mod tests {
         assert_eq!(window_type_choice(None, Some("ubuntu:KDE")).as_deref(), Some("osd"), "a list of desktops");
         assert_eq!(window_type_choice(Some(""), Some("kde")).as_deref(), Some("osd"), "an empty variable is unset");
         assert_eq!(window_type_choice(Some("utility"), Some("KDE")).as_deref(), Some("utility"), "the variable wins");
-        assert_eq!(window_types(window_type_choice(Some("normal"), Some("KDE")).as_deref()), None, "normal takes it back");
+        assert_eq!(
+            window_types(window_type_choice(Some("normal"), Some("KDE")).as_deref()),
+            None,
+            "normal takes it back"
+        );
         assert_eq!(window_type_choice(None, Some("GNOME")), None, "other desktops as before");
         assert_eq!(window_type_choice(None, None), None);
     }

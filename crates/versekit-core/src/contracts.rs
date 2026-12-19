@@ -852,7 +852,8 @@ mod tests {
             state: state.into(),
             flags: flags.into(),
         };
-        let title = |oid: &str, wording: &str| ObjectiveEvent::Title { objective_id: oid.into(), wording: wording.into() };
+        let title =
+            |oid: &str, wording: &str| ObjectiveEvent::Title { objective_id: oid.into(), wording: wording.into() };
         let mut objectives = Objectives::default();
         objectives.absorb(&[
             title("o1", "Fracht abholen"),

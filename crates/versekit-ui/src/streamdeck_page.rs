@@ -27,12 +27,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use egui::{Role, Ui, WidgetInfo};
+use versekit_core::jsonio::Value;
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::paths::Paths;
 use versekit_core::streamdeck::{self, SETTING_ON};
 use versekit_core::streamdeck_fill::{self, Item, Outcome, Record};
 use versekit_core::theme::Scheme;
-use versekit_core::jsonio::Value;
 
 use crate::settings;
 use crate::widgets::{self, ButtonKind};
@@ -78,7 +78,8 @@ fn shipped_version() -> Option<String> {
 /// What the page says after setting up about older or doubled VerseKit profiles in the Stream Deck program;
 /// `None` without any.
 fn spare_profiles_text(spare: &[String]) -> Option<String> {
-    let quoted: Vec<String> = spare.iter().map(|name| tf("sd_s_profil_name", &[("0", Arg::from(name.as_str()))])).collect();
+    let quoted: Vec<String> =
+        spare.iter().map(|name| tf("sd_s_profil_name", &[("0", Arg::from(name.as_str()))])).collect();
     match quoted.len() {
         0 => None,
         1 => Some(tf("sd_s_alte_profile_1", &[("0", Arg::from(quoted[0].as_str()))])),
@@ -264,7 +265,7 @@ fn game_not_quiet(paths: &Paths) -> String {
 fn quiet_in(reason: Option<&versekit_core::game_start::NotQuiet>) -> Option<Instant> {
     match reason {
         Some(versekit_core::game_start::NotQuiet::LogFresh { age, listed: true }) => {
-            let left = (versekit_core::mission_log::GAME_IDLE_SEC - age).max(0.0);
+            let left = (versekit_core::game_start::quiet_after(true) - age).max(0.0);
             Some(Instant::now() + Duration::from_secs_f64(left))
         }
         _ => None,
@@ -281,13 +282,14 @@ fn not_quiet_text(reason: Option<&versekit_core::game_start::NotQuiet>) -> Strin
     use versekit_core::game_start::NotQuiet;
     match reason {
         Some(NotQuiet::Process) => t("sd_f_spiel_prozess"),
-        Some(fresh @ NotQuiet::LogFresh { age, listed }) => {
+        // The game is gone from the process list: seconds are left, shown as m:ss like the counting line.
+        Some(fresh @ NotQuiet::LogFresh { listed: true, .. }) => {
+            countdown_text(Duration::from_secs(fresh.seconds_left().unwrap_or(0)))
+        }
+        // The process list cannot be read: minutes are left (at the end of them fewer than one is not named).
+        Some(fresh @ NotQuiet::LogFresh { age, listed: false }) => {
             let minutes = fresh.minutes_left().unwrap_or(1) as usize;
-            match (listed, minutes) {
-                (true, 1) => t("sd_f_spiel_beendet_1"),
-                (true, n) => tf("sd_f_spiel_beendet", &[("0", Arg::from(n))]),
-                (false, n) => tf("sd_f_spiel_log", &[("0", Arg::from(*age as usize)), ("1", Arg::from(n))]),
-            }
+            tf("sd_f_spiel_log", &[("0", Arg::from(*age as usize)), ("1", Arg::from(minutes))])
         }
         Some(NotQuiet::Unknown) => t("sd_f_spiel_unklar"),
         None => t("sd_f_spiel_laeuft"),
@@ -340,7 +342,9 @@ fn record_line_name(named: Option<&(Vec<String>, Vec<String>)>, actions: &[Strin
 fn work_out_plan(paths: &Paths, in_use: &[String], keep_deleted: bool) -> Result<(Vec<Item>, Vec<String>), String> {
     let profile = versekit_gamedata::control_profile::profile(paths);
     let own = match versekit_core::joysticks::actionmaps_path(paths, None) {
-        Some(file) if std::path::Path::new(&file).is_file() => versekit_core::joysticks::bindings(paths, Some(&file), None),
+        Some(file) if std::path::Path::new(&file).is_file() => {
+            versekit_core::joysticks::bindings(paths, Some(&file), None)
+        }
         _ => return Err(t("s_js_f_datei")),
     };
     let hotkeys: Vec<versekit_core::overlay::Hotkey> =
@@ -392,7 +396,11 @@ impl StreamDeckState {
         ];
         let items: Vec<Item> = actions
             .iter()
-            .map(|(action, group, outcome)| Item { action: (*action).into(), group: (*group).into(), outcome: outcome.clone() })
+            .map(|(action, group, outcome)| Item {
+                action: (*action).into(),
+                group: (*group).into(),
+                outcome: outcome.clone(),
+            })
             .collect();
         let lang = versekit_core::language::current();
         let names: Vec<String> = actions
@@ -401,9 +409,15 @@ impl StreamDeckState {
                 streamdeck::game_action_name(action, &versekit_core::controls::technical_readable(action), false, lang)
             })
             .collect();
-        let in_use: Vec<String> = actions.iter().map(|(action, ..)| (*action).to_string()).collect();        let report = Report { reachable: true, connected: true, in_use: in_use.clone(), ..Report::default() };
-        let counted =
-            Counted { key: (in_use, false, String::new()), items: Ok((items, names)), quiet: Ok(()), quiet_at: None, moved: 0 };
+        let in_use: Vec<String> = actions.iter().map(|(action, ..)| (*action).to_string()).collect();
+        let report = Report { reachable: true, connected: true, in_use: in_use.clone(), ..Report::default() };
+        let counted = Counted {
+            key: (in_use, false, String::new()),
+            items: Ok((items, names)),
+            quiet: Ok(()),
+            quiet_at: None,
+            moved: 0,
+        };
         let mut state = StreamDeckState {
             on: true,
             auto_page: true,
@@ -441,7 +455,10 @@ impl StreamDeckState {
         if let Some(paths) = &self.paths {
             paths.set_setting(SETTING_ON, Value::Bool(on));
             // The overlay reads its settings again and starts or stops the interface.
-            versekit_core::window_signal::send_to(versekit_core::window_signal::Role::Overlay, versekit_core::window_signal::Signal::Settings);
+            versekit_core::window_signal::send_to(
+                versekit_core::window_signal::Role::Overlay,
+                versekit_core::window_signal::Signal::Settings,
+            );
         }
     }
 
@@ -453,7 +470,8 @@ impl StreamDeckState {
         }
         self.asked = Some(Instant::now());
         *lock(&self.asking) = true;
-        let (paths, report, asking, ctx) = (Paths::new(paths.host.clone()), self.report.clone(), self.asking.clone(), ui.ctx().clone());
+        let (paths, report, asking, ctx) =
+            (Paths::new(paths.host.clone()), self.report.clone(), self.asking.clone(), ui.ctx().clone());
         let spawned = std::thread::Builder::new().name("streamdeck-bericht".into()).spawn(move || {
             *lock(&report) = ask(&paths).unwrap_or_default();
             *lock(&asking) = false;
@@ -469,7 +487,8 @@ impl StreamDeckState {
     /// looks whether the game is quiet; not more often than the report is asked for.
     fn keep_counting(&mut self, ui: &Ui) {
         let Some(paths) = &self.paths else { return };
-        if !self.on || self.copy || self.counted_at.is_some_and(|at| at.elapsed() < ASK_EVERY) || *lock(&self.counting) {
+        if !self.on || self.copy || self.counted_at.is_some_and(|at| at.elapsed() < ASK_EVERY) || *lock(&self.counting)
+        {
             return;
         }
         let in_use = lock(&self.report).in_use.clone();
@@ -480,18 +499,24 @@ impl StreamDeckState {
         self.counted_at = Some(Instant::now());
         *lock(&self.counting) = true;
         let before = lock(&self.counted).clone();
-        let (paths, counted, counting, keep, ctx) =
-            (Paths::new(paths.host.clone()), self.counted.clone(), self.counting.clone(), self.keep_deleted, ui.ctx().clone());
+        let (paths, counted, counting, keep, ctx) = (
+            Paths::new(paths.host.clone()),
+            self.counted.clone(),
+            self.counting.clone(),
+            self.keep_deleted,
+            ui.ctx().clone(),
+        );
         let lang = versekit_core::language::current();
         let spawned = std::thread::Builder::new().name("streamdeck-zaehlen".into()).spawn(move || {
-            let key = (in_use, keep, versekit_core::anti_afk_key::stamp(&paths));
+            let key = (in_use, keep, versekit_core::game_keys::stamp(&paths));
             let items = match before {
                 Some(done) if done.key == key => done.items,
                 _ => versekit_core::language::with_language(lang, || work_out_plan(&paths, &key.0, key.1)),
             };
             let quiet = versekit_core::game_files::check_quiet(&paths)
                 .map_err(|_| versekit_core::language::with_language(lang, || game_not_quiet(&paths)));
-            let quiet_at = quiet.is_err().then(|| quiet_in(versekit_core::game_start::not_quiet(&paths).as_ref())).flatten();
+            let quiet_at =
+                quiet.is_err().then(|| quiet_in(versekit_core::game_start::not_quiet(&paths).as_ref())).flatten();
             let moved = moved_count(&paths);
             *lock(&counted) = Some(Counted { key, items, quiet, quiet_at, moved });
             *lock(&counting) = false;
@@ -654,7 +679,10 @@ impl StreamDeckState {
             && let (Some(installed), Some(shipped)) = (&report.plugin_version, &report.shipped_version)
         {
             text.push_str("  ·  ");
-            text.push_str(&tf("sd_s_veraltet", &[("0", Arg::from(installed.as_str())), ("1", Arg::from(shipped.as_str()))]));
+            text.push_str(&tf(
+                "sd_s_veraltet",
+                &[("0", Arg::from(installed.as_str())), ("1", Arg::from(shipped.as_str()))],
+            ));
         }
         text
     }
@@ -677,7 +705,9 @@ impl StreamDeckState {
             let mut text = t("sd_s_bestaetigen");
             if let Some(paths) = &self.paths {
                 let folders = streamdeck::elgato_profile_folders(&paths.host);
-                if let Some(spare) = spare_profiles_text(&streamdeck::spare_profiles(&streamdeck::elgato_profiles(&folders))) {
+                if let Some(spare) =
+                    spare_profiles_text(&streamdeck::spare_profiles(&streamdeck::elgato_profiles(&folders)))
+                {
                     text.push_str("\n\n");
                     text.push_str(&spare);
                 }
@@ -764,7 +794,11 @@ impl StreamDeckState {
 
     fn undo(&mut self, whole: bool) {
         let Some(paths) = &self.paths else { return };
-        let result = if whole { streamdeck_fill::restore_copy(paths).map(|()| Vec::new()) } else { streamdeck_fill::undo(paths) };
+        let result = if whole {
+            streamdeck_fill::restore_copy(paths).map(|()| Vec::new())
+        } else {
+            streamdeck_fill::undo(paths)
+        };
         match result {
             Ok(found) => {
                 // Nothing of the record stood in the file any more (changed in the game since): the way back is dropped.
@@ -816,8 +850,13 @@ pub fn missing_bar(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) ->
     state.keep_counting_down(ui);
     let message = missing_text(versekit_core::language::current(), missing, game_runs, wait.as_deref());
     let (now_word, later_word) = (t("sd_leiste_jetzt"), t("hf_update_spaeter"));
-    let texts =
-        settings::UpdateTexts { message: &message, update: &now_word, news: &later_word, update_blocked: None, urgent: false };
+    let texts = settings::UpdateTexts {
+        message: &message,
+        update: &now_word,
+        news: &later_word,
+        update_blocked: None,
+        urgent: false,
+    };
     let choice = settings::keys_bar(ui, scheme, &texts);
     ui.add_space(4.0);
     match choice {
@@ -894,7 +933,11 @@ fn moves_head(items: &[Item]) -> String {
 fn busy_of(input: &str) -> String {
     let parts: Vec<&str> = input.split('+').collect();
     let modifiers = &parts[..parts.len().saturating_sub(1)];
-    modifiers.iter().find(|m| !streamdeck_fill::SAFE_MODIFIERS.contains(m)).or(modifiers.first()).map_or_else(String::new, |m| m.to_string())
+    modifiers
+        .iter()
+        .find(|m| !streamdeck_fill::SAFE_MODIFIERS.contains(m))
+        .or(modifiers.first())
+        .map_or_else(String::new, |m| m.to_string())
 }
 
 /// One line of the plan: the name of the action and what happens with it.
@@ -906,8 +949,10 @@ fn plan_line(item: &Item, name: &str) -> String {
         }
         Outcome::Move { mouse, key } => {
             let kind = Some(versekit_core::joysticks::Kind::Keyboard);
-            let (mouse, key) =
-                (versekit_core::controls::input_readable(mouse, kind), versekit_core::controls::input_readable(key, kind));
+            let (mouse, key) = (
+                versekit_core::controls::input_readable(mouse, kind),
+                versekit_core::controls::input_readable(key, kind),
+            );
             tf("sd_f_verschieben", &[("0", Arg::from(mouse)), ("1", Arg::from(key))])
         }
         Outcome::NotSendable(input) => {
@@ -937,7 +982,11 @@ fn plan_line(item: &Item, name: &str) -> String {
         Outcome::Restore { from, factory, .. } => {
             let kind = Some(versekit_core::joysticks::Kind::Keyboard);
             let readable = |input: &str| versekit_core::controls::input_readable(input, kind);
-            let args = [("0", Arg::from(readable(from))), ("1", Arg::from(readable(factory))), ("2", Arg::from(readable(&busy_of(from))))];
+            let args = [
+                ("0", Arg::from(readable(from))),
+                ("1", Arg::from(readable(factory))),
+                ("2", Arg::from(readable(&busy_of(from)))),
+            ];
             tf("sd_f_werk", &args)
         }
         Outcome::Refill(key) => {
@@ -1022,210 +1071,234 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
     let copy = state.copy;
     let mut compact_switched = None;
     let mut keys_switched = None;
-    settings::settings_page_capped(ui, scheme, "streamdeck", &[(plugin.as_str(), 7), (fill.as_str(), fill_rows)], &mut |ui, g, r| {
-        match (g, r) {
-            (0, 0) => {
-                let name = t("sd_s_an");
-                settings::setting_row(ui, scheme, &name, &t("sd_s_an_h"), false, |row| {
-                    let mut on = state.on;
-                    let switch = row.add_enabled(!copy, widgets::Toggle::new(&mut on, scheme));
-                    let enabled = switch.enabled();
-                    switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
-                    if switch.changed() {
-                        switched = Some(on);
-                    }
-                });
-            }
-            (0, 1) => {
-                let name = t("sd_s_seite_auto");
-                settings::setting_row(ui, scheme, &name, &t("sd_s_seite_auto_h"), false, |row| {
-                    let mut on = state.auto_page;
-                    let switch = row.add_enabled(!copy, widgets::Toggle::new(&mut on, scheme));
-                    let enabled = switch.enabled();
-                    switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
-                    if switch.changed() {
-                        auto_switched = Some(on);
-                    }
-                });
-            }
-            (0, 2) => {
-                // The state stands in the row itself, not only behind the symbol `info`.
-                let status = state.status_text();
-                settings::setting_row(ui, scheme, &t("sd_s_status"), "", false, |row| {
-                    row.add(egui::Label::new(status.as_str()).wrap());
-                });
-            }
-            (0, 3) => {
-                settings::setting_row(ui, scheme, &t("sd_s_einrichten"), &t("sd_s_einrichten_h"), false, |row| {
-                    let word = t("sd_s_einrichten_knopf");
-                    let reason = t("sd_s_kopie");
-                    let button = widgets::Button::new(&word, ButtonKind::Strong, scheme)
-                        .icon("plug-zap")
-                        .blocked(copy.then_some(reason.as_str()));
-                    set_up = row.add(button).clicked() && !copy;
-                });
-            }
-            (0, 4) => {
-                let name = t("sd_s_regler_kompakt");
-                settings::setting_row(ui, scheme, &name, &t("sd_s_regler_kompakt_h"), false, |row| {
-                    let mut on = state.compact;
-                    let switch = row.add_enabled(!copy, widgets::Toggle::new(&mut on, scheme));
-                    let enabled = switch.enabled();
-                    switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
-                    if switch.changed() {
-                        compact_switched = Some(on);
-                    }
-                });
-            }
-            (0, 5) => {
-                let name = t("sd_s_tasten_anzeigen");
-                settings::setting_row(ui, scheme, &name, &t("sd_s_tasten_anzeigen_h"), false, |row| {
-                    let mut on = state.keys_shown;
-                    let switch = row.add_enabled(!copy, widgets::Toggle::new(&mut on, scheme));
-                    let enabled = switch.enabled();
-                    switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
-                    if switch.changed() {
-                        keys_switched = Some(on);
-                    }
-                });
-            }
-            (0, _) => {
-                let text = hint.as_ref().map_or_else(
-                    || t("sd_s_elgato_h"),
-                    |device| tf("sd_geraet_kein_profil", &[("0", Arg::from(device.as_str()))]),
-                );
-                settings::setting_row(ui, scheme, &t("sd_s_programm"), &text, false, |row| {
-                    let word = t("sd_s_elgato");
-                    let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("external-link");
-                    elgato = row.add(button).clicked();
-                });
-            }
-            (_, 0) => {
-                settings::setting_row(ui, scheme, &t("sd_f_pruefen"), &count_text, false, |row| {
-                    let word = t("sd_f_pruefen_knopf");
-                    let blocked = check_blocked.as_deref();
-                    let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("keyboard").blocked(blocked);
-                    check = row.add(button).clicked() && blocked.is_none();
-                });
-            }
-            (_, r) => {
-                if moved_rows == 1 && r == 1 {
-                    let help = tf("sd_f_alte_gruppe_h", &[("0", Arg::from(moved))]);
-                    settings::setting_row(ui, scheme, &t("sd_f_alte_gruppe"), &help, false, |row| {
-                        let word = t("sd_f_umziehen_knopf");
-                        let blocked = write_blocked.as_deref();
-                        let button =
-                            widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("arrow-left-right").blocked(blocked);
-                        move_home = row.add(button).clicked() && blocked.is_none();
+    settings::settings_page_capped(
+        ui,
+        scheme,
+        "streamdeck",
+        &[(plugin.as_str(), 7), (fill.as_str(), fill_rows)],
+        &mut |ui, g, r| {
+            match (g, r) {
+                (0, 0) => {
+                    let name = t("sd_s_an");
+                    settings::setting_row(ui, scheme, &name, &t("sd_s_an_h"), false, |row| {
+                        let mut on = state.on;
+                        let switch = row.add_enabled(!copy, widgets::Toggle::new(&mut on, scheme));
+                        let enabled = switch.enabled();
+                        switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
+                        if switch.changed() {
+                            switched = Some(on);
+                        }
                     });
-                    return;
                 }
-                if let Some(wait) = &wait_line
-                    && r == 1 + moved_rows
-                {
-                    widgets::status_box(ui, scheme, scheme.yellow, wait_icon, &t("sd_f_gesperrt"), wait);
-                    return;
-                }
-                let r = r - 1 - moved_rows - wait_rows;
-                if let Some((items, names)) = &plan {
-                    if r == 0 {
-                        let adds = items.iter().any(|i| {
-                            matches!(
-                                i.outcome,
-                                Outcome::Add(_) | Outcome::Move { .. } | Outcome::Relocate { .. } | Outcome::Restore { .. } | Outcome::Refill(_)
-                            )
-                        });
-                        let none = t("sd_f_nichts_frei");
-                        let reason = if adds { write_blocked.as_deref() } else { Some(none.as_str()) };
-                        ui.horizontal(|row| {
-                            let (yes, no) = (t("sd_f_eintragen"), t("sd_f_abbrechen"));
-                            let go = widgets::Button::new(&yes, ButtonKind::Strong, scheme).icon("check").blocked(reason);
-                            write = row.add(go).clicked() && reason.is_none();
-                            cancel = row.add(widgets::Button::new(&no, ButtonKind::Normal, scheme)).clicked();
-                        });
-                        return;
-                    }
-                    let r = r - 1;
-                    if r == 0 && deleted_rows > 0 {
-                        let head = tf("sd_f_geloescht_kopf", &[("0", Arg::from(deleted.len()))]);
-                        let which = if state.keep_deleted { "sd_f_geloescht_zeile" } else { "sd_f_geloescht_mit" };
-                        let line = tf(which, &[("0", Arg::from(deleted.join(", ").as_str()))]);
-                        widgets::status_box(ui, scheme, scheme.yellow, "triangle-alert", &head, &line);
-                        return;
-                    }
-                    if r == 1 && deleted_rows > 1 {
-                        let name = t("sd_f_auch_geloeschte");
-                        settings::setting_row(ui, scheme, &name, &t("sd_f_auch_geloeschte_h"), false, |row| {
-                            let mut on = !state.keep_deleted;
-                            let switch = row.add(widgets::Toggle::new(&mut on, scheme));
-                            let enabled = switch.enabled();
-                            switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
-                            if switch.changed() {
-                                deleted_switched = Some(on);
-                            }
-                        });
-                        return;
-                    }
-                    let r = r - deleted_rows;
-                    match rows_of_plan.get(r) {
-                        Some(PlanRow::Item(i)) => {
-                            ui.label(plan_line(&items[*i], &names[*i]));
-                            return;
+                (0, 1) => {
+                    let name = t("sd_s_seite_auto");
+                    settings::setting_row(ui, scheme, &name, &t("sd_s_seite_auto_h"), false, |row| {
+                        let mut on = state.auto_page;
+                        let switch = row.add_enabled(!copy, widgets::Toggle::new(&mut on, scheme));
+                        let enabled = switch.enabled();
+                        switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
+                        if switch.changed() {
+                            auto_switched = Some(on);
                         }
-                        Some(PlanRow::Moves(_)) => {
-                            ui.horizontal_wrapped(|row| {
-                                row.label(moves_head(items));
-                                let (word, icon) = if state.show_moves {
-                                    (t("sd_f_ausblenden"), "chevron-up")
-                                } else {
-                                    (t("sd_f_anzeigen"), "chevron-down")
-                                };
-                                moves_switched = row.add(widgets::Button::new(&word, ButtonKind::Normal, scheme).icon(icon)).clicked();
+                    });
+                }
+                (0, 2) => {
+                    // The state stands in the row itself, not only behind the symbol `info`.
+                    let status = state.status_text();
+                    settings::setting_row(ui, scheme, &t("sd_s_status"), "", false, |row| {
+                        row.add(egui::Label::new(status.as_str()).wrap());
+                    });
+                }
+                (0, 3) => {
+                    settings::setting_row(ui, scheme, &t("sd_s_einrichten"), &t("sd_s_einrichten_h"), false, |row| {
+                        let word = t("sd_s_einrichten_knopf");
+                        let reason = t("sd_s_kopie");
+                        let button = widgets::Button::new(&word, ButtonKind::Strong, scheme)
+                            .icon("plug-zap")
+                            .blocked(copy.then_some(reason.as_str()));
+                        set_up = row.add(button).clicked() && !copy;
+                    });
+                }
+                (0, 4) => {
+                    let name = t("sd_s_regler_kompakt");
+                    settings::setting_row(ui, scheme, &name, &t("sd_s_regler_kompakt_h"), false, |row| {
+                        let mut on = state.compact;
+                        let switch = row.add_enabled(!copy, widgets::Toggle::new(&mut on, scheme));
+                        let enabled = switch.enabled();
+                        switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
+                        if switch.changed() {
+                            compact_switched = Some(on);
+                        }
+                    });
+                }
+                (0, 5) => {
+                    let name = t("sd_s_tasten_anzeigen");
+                    settings::setting_row(ui, scheme, &name, &t("sd_s_tasten_anzeigen_h"), false, |row| {
+                        let mut on = state.keys_shown;
+                        let switch = row.add_enabled(!copy, widgets::Toggle::new(&mut on, scheme));
+                        let enabled = switch.enabled();
+                        switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
+                        if switch.changed() {
+                            keys_switched = Some(on);
+                        }
+                    });
+                }
+                (0, _) => {
+                    let text = hint.as_ref().map_or_else(
+                        || t("sd_s_elgato_h"),
+                        |device| tf("sd_geraet_kein_profil", &[("0", Arg::from(device.as_str()))]),
+                    );
+                    settings::setting_row(ui, scheme, &t("sd_s_programm"), &text, false, |row| {
+                        let word = t("sd_s_elgato");
+                        let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("external-link");
+                        elgato = row.add(button).clicked();
+                    });
+                }
+                (_, 0) => {
+                    settings::setting_row(ui, scheme, &t("sd_f_pruefen"), &count_text, false, |row| {
+                        let word = t("sd_f_pruefen_knopf");
+                        let blocked = check_blocked.as_deref();
+                        let button =
+                            widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("keyboard").blocked(blocked);
+                        check = row.add(button).clicked() && blocked.is_none();
+                    });
+                }
+                (_, r) => {
+                    if moved_rows == 1 && r == 1 {
+                        let help = tf("sd_f_alte_gruppe_h", &[("0", Arg::from(moved))]);
+                        settings::setting_row(ui, scheme, &t("sd_f_alte_gruppe"), &help, false, |row| {
+                            let word = t("sd_f_umziehen_knopf");
+                            let blocked = write_blocked.as_deref();
+                            let button = widgets::Button::new(&word, ButtonKind::Normal, scheme)
+                                .icon("arrow-left-right")
+                                .blocked(blocked);
+                            move_home = row.add(button).clicked() && blocked.is_none();
+                        });
+                        return;
+                    }
+                    if let Some(wait) = &wait_line
+                        && r == 1 + moved_rows
+                    {
+                        widgets::status_box(ui, scheme, scheme.yellow, wait_icon, &t("sd_f_gesperrt"), wait);
+                        return;
+                    }
+                    let r = r - 1 - moved_rows - wait_rows;
+                    if let Some((items, names)) = &plan {
+                        if r == 0 {
+                            let adds = items.iter().any(|i| {
+                                matches!(
+                                    i.outcome,
+                                    Outcome::Add(_)
+                                        | Outcome::Move { .. }
+                                        | Outcome::Relocate { .. }
+                                        | Outcome::Restore { .. }
+                                        | Outcome::Refill(_)
+                                )
                             });
-                            return;
-                        }
-                        Some(PlanRow::Done(count)) => {
-                            let text = if *count == 1 {
-                                t("sd_f_haben_taste_1")
-                            } else {
-                                tf("sd_f_haben_taste", &[("0", Arg::from(*count))])
-                            };
+                            let none = t("sd_f_nichts_frei");
+                            let reason = if adds { write_blocked.as_deref() } else { Some(none.as_str()) };
                             ui.horizontal(|row| {
-                                row.label(text);
-                                let (word, icon) = if state.show_done {
-                                    (t("sd_f_ausblenden"), "chevron-up")
-                                } else {
-                                    (t("sd_f_anzeigen"), "chevron-down")
-                                };
-                                fold_switched = row.add(widgets::Button::new(&word, ButtonKind::Normal, scheme).icon(icon)).clicked();
+                                let (yes, no) = (t("sd_f_eintragen"), t("sd_f_abbrechen"));
+                                let go = widgets::Button::new(&yes, ButtonKind::Strong, scheme)
+                                    .icon("check")
+                                    .blocked(reason);
+                                write = row.add(go).clicked() && reason.is_none();
+                                cancel = row.add(widgets::Button::new(&no, ButtonKind::Normal, scheme)).clicked();
                             });
                             return;
                         }
-                        None => {}
+                        let r = r - 1;
+                        if r == 0 && deleted_rows > 0 {
+                            let head = tf("sd_f_geloescht_kopf", &[("0", Arg::from(deleted.len()))]);
+                            let which = if state.keep_deleted { "sd_f_geloescht_zeile" } else { "sd_f_geloescht_mit" };
+                            let line = tf(which, &[("0", Arg::from(deleted.join(", ").as_str()))]);
+                            widgets::status_box(ui, scheme, scheme.yellow, "triangle-alert", &head, &line);
+                            return;
+                        }
+                        if r == 1 && deleted_rows > 1 {
+                            let name = t("sd_f_auch_geloeschte");
+                            settings::setting_row(ui, scheme, &name, &t("sd_f_auch_geloeschte_h"), false, |row| {
+                                let mut on = !state.keep_deleted;
+                                let switch = row.add(widgets::Toggle::new(&mut on, scheme));
+                                let enabled = switch.enabled();
+                                switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
+                                if switch.changed() {
+                                    deleted_switched = Some(on);
+                                }
+                            });
+                            return;
+                        }
+                        let r = r - deleted_rows;
+                        match rows_of_plan.get(r) {
+                            Some(PlanRow::Item(i)) => {
+                                ui.label(plan_line(&items[*i], &names[*i]));
+                                return;
+                            }
+                            Some(PlanRow::Moves(_)) => {
+                                ui.horizontal_wrapped(|row| {
+                                    row.label(moves_head(items));
+                                    let (word, icon) = if state.show_moves {
+                                        (t("sd_f_ausblenden"), "chevron-up")
+                                    } else {
+                                        (t("sd_f_anzeigen"), "chevron-down")
+                                    };
+                                    moves_switched = row
+                                        .add(widgets::Button::new(&word, ButtonKind::Normal, scheme).icon(icon))
+                                        .clicked();
+                                });
+                                return;
+                            }
+                            Some(PlanRow::Done(count)) => {
+                                let text = if *count == 1 {
+                                    t("sd_f_haben_taste_1")
+                                } else {
+                                    tf("sd_f_haben_taste", &[("0", Arg::from(*count))])
+                                };
+                                ui.horizontal(|row| {
+                                    row.label(text);
+                                    let (word, icon) = if state.show_done {
+                                        (t("sd_f_ausblenden"), "chevron-up")
+                                    } else {
+                                        (t("sd_f_anzeigen"), "chevron-down")
+                                    };
+                                    fold_switched = row
+                                        .add(widgets::Button::new(&word, ButtonKind::Normal, scheme).icon(icon))
+                                        .clicked();
+                                });
+                                return;
+                            }
+                            None => {}
+                        }
                     }
-                }
-                let r = r - plan_rows;
-                if let Some(record) = &state.record {
-                    if r < record.entries.len() {
-                        let (_, _, key) = &record.entries[r];
-                        let shown = versekit_core::controls::input_readable(key, Some(versekit_core::joysticks::Kind::Keyboard));
-                        let actions: Vec<String> = record.entries.iter().map(|(action, _, _)| action.clone()).collect();
-                        let name = record_line_name(lock(&state.record_named).as_ref(), &actions, r);
-                        ui.label(format!("{name}: {shown}"));
-                    } else {
-                        ui.horizontal(|row| {
-                            let (back_word, all_word) = (t("sd_f_rueckgaengig"), t("sd_f_ganz"));
-                            let reason = write_blocked.as_deref();
-                            let back = widgets::Button::new(&back_word, ButtonKind::Normal, scheme).icon("undo-2").blocked(reason);
-                            undo = row.add(back).clicked() && reason.is_none();
-                            let all = widgets::Button::new(&all_word, ButtonKind::Danger, scheme).blocked(reason);
-                            whole = row.add(all).on_hover_text(t("sd_f_ganz_h")).clicked() && reason.is_none();
-                        });
+                    let r = r - plan_rows;
+                    if let Some(record) = &state.record {
+                        if r < record.entries.len() {
+                            let (_, _, key) = &record.entries[r];
+                            let shown = versekit_core::controls::input_readable(
+                                key,
+                                Some(versekit_core::joysticks::Kind::Keyboard),
+                            );
+                            let actions: Vec<String> =
+                                record.entries.iter().map(|(action, _, _)| action.clone()).collect();
+                            let name = record_line_name(lock(&state.record_named).as_ref(), &actions, r);
+                            ui.label(format!("{name}: {shown}"));
+                        } else {
+                            ui.horizontal(|row| {
+                                let (back_word, all_word) = (t("sd_f_rueckgaengig"), t("sd_f_ganz"));
+                                let reason = write_blocked.as_deref();
+                                let back = widgets::Button::new(&back_word, ButtonKind::Normal, scheme)
+                                    .icon("undo-2")
+                                    .blocked(reason);
+                                undo = row.add(back).clicked() && reason.is_none();
+                                let all = widgets::Button::new(&all_word, ButtonKind::Danger, scheme).blocked(reason);
+                                whole = row.add(all).on_hover_text(t("sd_f_ganz_h")).clicked() && reason.is_none();
+                            });
+                        }
                     }
                 }
             }
-        }
-    });
+        },
+    );
     if let Some(on) = switched {
         state.set_on(on);
     }
@@ -1361,7 +1434,10 @@ mod tests {
         let restore = Outcome::Restore { from: "lshift+r".into(), factory: "lalt+1".into(), on_mouse: false };
         let moving = [item("m", relocate), item("n", Outcome::Add("rctrl+b".into())), item("o", restore)];
         assert_eq!(plan_rows(&moving, false, false), [PlanRow::Moves(2), PlanRow::Item(1)]);
-        assert_eq!(plan_rows(&moving, true, false), [PlanRow::Moves(2), PlanRow::Item(0), PlanRow::Item(2), PlanRow::Item(1)]);
+        assert_eq!(
+            plan_rows(&moving, true, false),
+            [PlanRow::Moves(2), PlanRow::Item(0), PlanRow::Item(2), PlanRow::Item(1)]
+        );
         let head = moves_head(&moving);
         assert!(head.contains('2') && head.contains("Boost"), "{head}");
         assert_eq!(t_in_de("sd_f_haben_taste_1"), "1 Aktion hat schon eine Taste.");
@@ -1390,7 +1466,8 @@ mod tests {
             })
             .collect();
         let names: Vec<String> = (0..60).map(|n| format!("Aktion {n}")).collect();
-        let state = StreamDeckState { planned: Arc::new(Mutex::new(Some(Ok((items, names))))), ..StreamDeckState::default() };
+        let state =
+            StreamDeckState { planned: Arc::new(Mutex::new(Some(Ok((items, names))))), ..StreamDeckState::default() };
         let height = 700.0;
         let mut harness = Harness::builder()
             .with_size(egui::vec2(1000.0, height))
@@ -1442,8 +1519,9 @@ mod tests {
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable as _;
         versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
-        let items: Vec<Item> =
-            (0..60).map(|n| Item { action: format!("v_{n}"), group: "g".into(), outcome: Outcome::Add(format!("rctrl+{n}")) }).collect();
+        let items: Vec<Item> = (0..60)
+            .map(|n| Item { action: format!("v_{n}"), group: "g".into(), outcome: Outcome::Add(format!("rctrl+{n}")) })
+            .collect();
         let names: Vec<String> = (0..60).map(|n| format!("Aktion {n}")).collect();
         let report = Report { reachable: true, connected: true, ..Report::default() };
         let state = StreamDeckState {
@@ -1472,8 +1550,14 @@ mod tests {
                 (state, 0),
             );
         harness.run_steps(3);
-        assert!(harness.query_by_label(&t("sd_s_verbunden")).is_some(), "the state is written in the row, not only on hover");
-        assert!(harness.query_by_label_contains("Aktion 59").is_some_and(|n| n.rect().max.y <= height), "scrolled down");
+        assert!(
+            harness.query_by_label(&t("sd_s_verbunden")).is_some(),
+            "the state is written in the row, not only on hover"
+        );
+        assert!(
+            harness.query_by_label_contains("Aktion 59").is_some_and(|n| n.rect().max.y <= height),
+            "scrolled down"
+        );
         let done = tf("sd_f_fertig", &[("0", Arg::from(60usize))]);
         {
             let (state, _) = harness.state_mut();
@@ -1493,7 +1577,10 @@ mod tests {
         assert_eq!(missing_text(Lang::De, 3, false, None), "3 Stream-Deck-Tasten sind im Spiel nicht belegt.");
         assert_eq!(missing_text(Lang::En, 1, false, None), "1 Stream Deck key has no binding in the game.");
         assert_eq!(missing_text(Lang::En, 2, false, None), "2 Stream Deck keys have no binding in the game.");
-        assert!(missing_text(Lang::De, 1, true, None).ends_with(&versekit_core::language::t_in(Lang::De, "sd_leiste_spiel")));
+        assert!(
+            missing_text(Lang::De, 1, true, None)
+                .ends_with(&versekit_core::language::t_in(Lang::De, "sd_leiste_spiel"))
+        );
     }
 
     #[test]
@@ -1503,7 +1590,8 @@ mod tests {
         let kept = Item { action: "v_x".into(), group: "g".into(), outcome: Outcome::Deleted };
         assert_eq!(plan_line(&kept, "X"), format!("X: {}", t("sd_f_geloescht")));
         let filled = Item { action: "v_x".into(), group: "g".into(), outcome: Outcome::Refill("lalt+lshift+b".into()) };
-        let key = versekit_core::controls::input_readable("lalt+lshift+b", Some(versekit_core::joysticks::Kind::Keyboard));
+        let key =
+            versekit_core::controls::input_readable("lalt+lshift+b", Some(versekit_core::joysticks::Kind::Keyboard));
         assert_eq!(plan_line(&filled, "X"), format!("X: {}", tf("sd_f_wieder", &[("0", Arg::from(key))])));
         // Deleted lines get a key unless the player switches it off.
         assert!(!StreamDeckState::default().keep_deleted);
@@ -1519,7 +1607,10 @@ mod tests {
         };
         let line = plan_line(&moved, "Master-Modus");
         let key = versekit_core::controls::input_readable("ralt+b", Some(versekit_core::joysticks::Kind::Keyboard));
-        assert_eq!(line, format!("Master-Modus: {}", tf("sd_f_verschieben", &[("0", Arg::from(button)), ("1", Arg::from(key))])));
+        assert_eq!(
+            line,
+            format!("Master-Modus: {}", tf("sd_f_verschieben", &[("0", Arg::from(button)), ("1", Arg::from(key))]))
+        );
         // A key with Alt Gr moves, and the line says why, with what the key alone does.
         let moved = Item {
             action: "zoom_in".into(),
@@ -1535,10 +1626,19 @@ mod tests {
         let line = plan_line(&moved, "Zoom");
         let kind = Some(versekit_core::joysticks::Kind::Keyboard);
         let readable = |i: &str| versekit_core::controls::input_readable(i, kind);
-        assert!(line.starts_with("Zoom: ") && line.contains(&readable("ralt+p")) && line.contains(&readable("rctrl+b")), "{line}");
+        assert!(
+            line.starts_with("Zoom: ") && line.contains(&readable("ralt+p")) && line.contains(&readable("rctrl+b")),
+            "{line}"
+        );
         assert!(line.ends_with("Energie Waffen"), "{line}");
         let without = Item {
-            outcome: Outcome::Relocate { from: "ralt+q".into(), key: "rctrl+c".into(), alone: None, factory: true, on_mouse: false },
+            outcome: Outcome::Relocate {
+                from: "ralt+q".into(),
+                key: "rctrl+c".into(),
+                alone: None,
+                factory: true,
+                on_mouse: false,
+            },
             ..moved.clone()
         };
         assert!(!plan_line(&without, "Quantum").contains(": :"), "no empty name at the end");
@@ -1562,7 +1662,10 @@ mod tests {
         ];
         assert_eq!(line, format!("Waffenmodus: {}", tf("sd_f_umziehen_taste_mit", &args)));
         // Back to the factory key: the line says the own key goes and the factory key counts again.
-        let back = Item { outcome: Outcome::Restore { from: "lctrl+lshift+d".into(), factory: "t".into(), on_mouse: false }, ..moved };
+        let back = Item {
+            outcome: Outcome::Restore { from: "lctrl+lshift+d".into(), factory: "t".into(), on_mouse: false },
+            ..moved
+        };
         let line = plan_line(&back, "Ziele");
         assert!(line.contains(&readable("lctrl+lshift+d")) && line.contains(&readable("t")), "{line}");
         assert_eq!(t_in_de("sd_f_werk").matches('{').count(), 3);
@@ -1577,13 +1680,18 @@ mod tests {
             shipped_version: Some("5.7.1.200".into()),
             ..Report::default()
         };
-        let state = StreamDeckState { on: true, report: Arc::new(Mutex::new(report.clone())), ..StreamDeckState::default() };
+        let state =
+            StreamDeckState { on: true, report: Arc::new(Mutex::new(report.clone())), ..StreamDeckState::default() };
         let text = state.status_text();
         let old = tf("sd_s_veraltet", &[("0", Arg::from("5.7.0.100")), ("1", Arg::from("5.7.1.200"))]);
         assert!(text.contains(&old), "{text}");
         // The same version, or no plugin file beside VerseKit: nothing said.
         for (installed, shipped) in [(Some("5.7.1.200"), Some("5.7.1.200")), (Some("5.7.0.100"), None)] {
-            let same = Report { plugin_version: installed.map(String::from), shipped_version: shipped.map(String::from), ..report.clone() };
+            let same = Report {
+                plugin_version: installed.map(String::from),
+                shipped_version: shipped.map(String::from),
+                ..report.clone()
+            };
             let state = StreamDeckState { on: true, report: Arc::new(Mutex::new(same)), ..StreamDeckState::default() };
             assert!(!state.status_text().contains(&old), "{installed:?} {shipped:?}");
         }
@@ -1594,14 +1702,15 @@ mod tests {
         use versekit_core::game_start::NotQuiet;
         let ended = |age: f64| NotQuiet::LogFresh { age, listed: true };
         assert_eq!(not_quiet_text(None), t("sd_f_spiel_laeuft"));
-        assert_eq!(not_quiet_text(Some(&ended(70.0))), tf("sd_f_spiel_beendet", &[("0", Arg::from(4usize))]));
-        assert_eq!(not_quiet_text(Some(&ended(250.0))), t("sd_f_spiel_beendet_1"));
+        // Gone from the process list: the 30 s of the foot bar count down in seconds, never as a minute.
+        assert_eq!(not_quiet_text(Some(&ended(5.0))), tf("sd_f_spiel_beendet_uhr", &[("0", Arg::from("0:25"))]));
+        assert_eq!(not_quiet_text(Some(&ended(29.5))), tf("sd_f_spiel_beendet_uhr", &[("0", Arg::from("0:01"))]));
         // Each reason says itself: the process, a fresh log without the process list, nothing to go by.
         let texts = [
             not_quiet_text(Some(&NotQuiet::Process)),
             not_quiet_text(Some(&NotQuiet::LogFresh { age: 70.0, listed: false })),
             not_quiet_text(Some(&NotQuiet::Unknown)),
-            not_quiet_text(Some(&ended(70.0))),
+            not_quiet_text(Some(&ended(10.0))),
         ];
         for (i, a) in texts.iter().enumerate() {
             assert!(!texts[i + 1..].contains(a) && *a != t("sd_f_spiel_laeuft"), "{a}");
@@ -1638,7 +1747,11 @@ mod tests {
     #[test]
     fn missing_keys_are_counted_for_the_bar_with_the_game_running_or_not() {
         let missing = [Outcome::Add("ralt+a".into()), Outcome::Deleted, Outcome::HasKey, Outcome::NoFreeKey];
-        assert_eq!(counted_state(&missing, true, "1").missing(), Some((3, false)), "deleted and without a free key count");
+        assert_eq!(
+            counted_state(&missing, true, "1").missing(),
+            Some((3, false)),
+            "deleted and without a free key count"
+        );
         assert_eq!(counted_state(&missing, false, "1").missing(), Some((3, true)), "the bar says to close the game");
         assert_eq!(counted_state(&[Outcome::HasKey], true, "1").missing(), None, "nothing missing: no bar");
         let off = StreamDeckState { on: false, ..counted_state(&missing, true, "1") };
@@ -1679,7 +1792,8 @@ mod tests {
         state.drop_stale_preview();
         assert!(state.planning, "unchanged file: the preview stays");
         // The game wrote the file when it ended: the old preview goes and the new one opens.
-        *lock(&state.counted) = lock(&counted_state(&[Outcome::Add("rctrl+b".into())], true, "nachher").counted).clone();
+        *lock(&state.counted) =
+            lock(&counted_state(&[Outcome::Add("rctrl+b".into())], true, "nachher").counted).clone();
         state.drop_stale_preview();
         assert!(!state.planning && lock(&state.planned).is_none(), "the old preview is gone");
         state.open_preview_by_itself();
@@ -1720,7 +1834,8 @@ mod tests {
         let game = std::env::temp_dir().join(format!("versekit-eingetragen-namen-{}", std::process::id()));
         let german = game.join("data").join("Localization").join("german_(germany)");
         std::fs::create_dir_all(&german).expect("folder");
-        std::fs::write(german.join("global.ini"), "ui_v_target_cycle_attacker_fwd=Angreifer vorwärts\r\n").expect("ini");
+        std::fs::write(german.join("global.ini"), "ui_v_target_cycle_attacker_fwd=Angreifer vorwärts\r\n")
+            .expect("ini");
         let name_of = action_namer_in(&profile, Some(game.to_string_lossy().into_owned()), Lang::De);
         let actions = vec!["v_target_cycle_attacker_fwd".to_string()];
         let names: Vec<String> = actions.iter().map(|a| name_of(a)).collect();
@@ -1740,11 +1855,20 @@ mod tests {
     fn setting_up_names_the_older_profiles_and_says_that_verse_kit_does_not_delete_them() {
         assert_eq!(spare_profiles_text(&[]), None, "none: nothing said");
         let one = spare_profiles_text(&["VerseKit Plus XL alt".into()]).expect("one");
-        assert_eq!(one, tf("sd_s_alte_profile_1", &[("0", Arg::from(tf("sd_s_profil_name", &[("0", Arg::from("VerseKit Plus XL alt"))])))]));
+        assert_eq!(
+            one,
+            tf(
+                "sd_s_alte_profile_1",
+                &[("0", Arg::from(tf("sd_s_profil_name", &[("0", Arg::from("VerseKit Plus XL alt"))])))]
+            )
+        );
         let two = spare_profiles_text(&["VerseKit A".into(), "VerseKit B".into()]).expect("two");
         assert!(two.contains("VerseKit A") && two.contains("VerseKit B") && two.contains('2'), "{two}");
         assert!(t_in_de("sd_s_alte_profile").contains("löscht sie nicht selbst"), "never deleted by VerseKit");
-        assert!(versekit_core::language::t_in(versekit_core::language::Lang::En, "sd_s_alte_profile").contains("does not delete"));
+        assert!(
+            versekit_core::language::t_in(versekit_core::language::Lang::En, "sd_s_alte_profile")
+                .contains("does not delete")
+        );
     }
 
     #[test]

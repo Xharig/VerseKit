@@ -43,12 +43,12 @@ use egui::epaint::Shape;
 use egui::{Pos2, Rect, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::NodeT;
+use versekit_core::build_progress::{Snapshot, Step};
 use versekit_core::font_size;
 use versekit_core::language::{Choice, set_thread_language};
 use versekit_core::paths::{Host, Paths};
 use versekit_core::pypath::Flavor;
 use versekit_core::theme;
-use versekit_core::build_progress::{Snapshot, Step};
 use versekit_core::updater::{self, Asset, Cache, Release};
 use versekit_ui::sample::SamplePage;
 use versekit_ui::widgets::drawn_cards;
@@ -216,7 +216,14 @@ fn collect_lines(shape: &Shape, (clip, order): (Rect, usize), out: &mut Vec<Line
                 let line = row.row.text();
                 if !line.trim().is_empty() {
                     let word_cut = word_cut_of(&text.galley, index);
-                    out.push(Line { text: line.to_string(), rect, clip, shortened: text.galley.elided, order, word_cut });
+                    out.push(Line {
+                        text: line.to_string(),
+                        rect,
+                        clip,
+                        shortened: text.galley.elided,
+                        order,
+                        word_cut,
+                    });
                 }
             }
         }
@@ -354,7 +361,8 @@ fn cut_off(frame: &Frame) -> Vec<String> {
         } else if let Some(card) = owner(&frame.cards, node.rect)
             && wide(node.rect, card)
         {
-            found.push(format!("Bedienelement über dem Rand der Karte: {} {:?} in {card:?}", describe(), node.rect));        }
+            found.push(format!("Bedienelement über dem Rand der Karte: {} {:?} in {card:?}", describe(), node.rect));
+        }
     }
     found
 }
@@ -445,7 +453,7 @@ const SETTINGS_PAGES: [&str; 14] = [
     "s_reiter_infoleiste",
     "hf_streamdeck",
     "s_reiter_streamdeck",
-        "s_reiter_touchportal",
+    "s_reiter_touchportal",
     "hf_spieldaten",
     "hf_startprogramme",
     "hf_sichern",
@@ -925,13 +933,17 @@ fn flight_page(dir: &Path) -> SamplePage {
             "{} <Player Selected Quantum Target - Local> a | {ship}[900001]|b Player has selected point LOC_rs_ext_nyx-castra_jp1 as their destination\n",
             stamp(10)
         ));
-        text.push_str(&format!("{} <Quantum Drive Arrived - Arrived at Final Destination> a | {ship}[900002]|b\n", stamp(11)));
+        text.push_str(&format!(
+            "{} <Quantum Drive Arrived - Arrived at Final Destination> a | {ship}[900002]|b\n",
+            stamp(11)
+        ));
         text.push_str(&format!("{} <SystemQuit>\n{} Ende\n", stamp(40), stamp(41)));
         let file = logs.join(format!("Game-{day}.log"));
         std::fs::write(&file, text).expect("log");
         files.push(file.to_string_lossy().into_owned());
     }
-    let source = versekit_core::logsource::LogSource::new(&paths, versekit_core::logsource::LogSource::sources_of(&paths));
+    let source =
+        versekit_core::logsource::LogSource::new(&paths, versekit_core::logsource::LogSource::sources_of(&paths));
     versekit_core::flugbuch::catch_up(&source, &files);
     let place = "Observation Platform on the far side of the moon with a name nobody can say in one breath";
     versekit_core::location::remember(&paths, &vec![("123".to_string(), place.to_string())]);
@@ -974,7 +986,14 @@ fn flight_states(findings: &mut Vec<String>) {
         for points in font_size::POINTS_RANGE.0..=font_size::POINTS_RANGE.1 {
             for (window, watch) in windows(points) {
                 settle(&mut harness, points, window);
-                let place = Place { key: FLIGHT_PAGE, points, window, english, scheme: "krt", what: "Flugbuch geladen".to_string() };
+                let place = Place {
+                    key: FLIGHT_PAGE,
+                    points,
+                    window,
+                    english,
+                    scheme: "krt",
+                    what: "Flugbuch geladen".to_string(),
+                };
                 measure(&mut harness, window, watch, &place, findings);
             }
         }
@@ -1537,7 +1556,8 @@ fn the_check_measures_the_cards_of_the_pass_that_is_shown_only() {
     let shown = cards.first().expect("the card of the shown pass").0;
     assert!(shown.top() < shift / 2.0, "the card of the shown pass, not of the first one: {cards:?}");
     // A label below the card, wider than it, where the card of the thrown away pass stood: nothing is over a card.
-    let below = Rect::from_min_max(egui::pos2(shown.left(), shown.bottom() + 40.0), egui::pos2(700.0, shown.bottom() + 68.0));
+    let below =
+        Rect::from_min_max(egui::pos2(shown.left(), shown.bottom() + 40.0), egui::pos2(700.0, shown.bottom() + 68.0));
     let found = cut_off(&frame_with_label(cards, below));
     assert!(found.is_empty(), "a card of a pass that is never seen: {found:?}");
 }
@@ -1547,7 +1567,8 @@ fn the_check_sees_a_control_over_a_card_of_the_pass_that_is_shown() {
     let cards = cards_of_two_passes(150.0);
     let shown = cards.first().expect("the card of the shown pass").0;
     // A label in the card of the shown pass that reaches over its right edge.
-    let over = Rect::from_min_max(egui::pos2(shown.left() + 12.0, shown.top() + 20.0), egui::pos2(700.0, shown.top() + 48.0));
+    let over =
+        Rect::from_min_max(egui::pos2(shown.left() + 12.0, shown.top() + 20.0), egui::pos2(700.0, shown.top() + 48.0));
     let found = cut_off(&frame_with_label(cards, over));
     assert!(found.iter().any(|f| f.contains("über dem Rand der Karte")), "{found:?}");
 }
@@ -1596,7 +1617,8 @@ fn the_check_sees_a_control_over_the_window_and_a_shortened_line() {
 fn lines_in_cell(width: f32, add: impl FnOnce(&mut egui::Ui)) -> Vec<Line> {
     let ctx = egui::Context::default();
     versekit_ui::install(&ctx);
-    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))), ..Default::default() };
+    let input =
+        egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))), ..Default::default() };
     let mut add = Some(add);
     let mut output = ctx.run_ui(input, |ui| {
         if let Some(add) = add.take() {
@@ -1647,7 +1669,11 @@ fn the_check_sees_a_word_cut_in_the_middle() {
         ui.label(job);
     }));
     let found = cut_off(&anywhere);
-    assert_eq!(found.iter().filter(|find| find.starts_with("Wortbruch")).count(), 1, "only the label that did not allow it: {found:?}");
+    assert_eq!(
+        found.iter().filter(|find| find.starts_with("Wortbruch")).count(),
+        1,
+        "only the label that did not allow it: {found:?}"
+    );
     // A line break of the text itself is no cut word.
     let breaks = frame_with(lines_in_cell(300.0, |ui| {
         ui.add(egui::Label::new("Auftrag\ngeber").wrap());
@@ -1666,13 +1692,22 @@ fn the_windows_are_divided_by_the_zoom() {
         let zoom = font_size::zoom_factor(points);
         let screen = SCREENS[0];
         let expected = (screen / zoom).max(smallest);
-        assert!(list.iter().any(|(window, watch)| *window == expected && !watch), "{points}: {expected:?} not in {list:?}");
+        assert!(
+            list.iter().any(|(window, watch)| *window == expected && !watch),
+            "{points}: {expected:?} not in {list:?}"
+        );
     }
     // At the biggest size a window of 1280 x 820 screen points is only 880 x 531 interface points.
     let at_seven = windows(7);
     let height = 820.0 / font_size::zoom_factor(7);
-    assert!(at_seven.iter().any(|(window, _)| (window.x - 880.0).abs() < 0.5 && (window.y - height).abs() < 0.5), "{at_seven:?}");
-    assert!(at_seven.iter().all(|(window, _)| *window != USUAL_WINDOW), "no window of 1280 x 820 interface points at size 7");
+    assert!(
+        at_seven.iter().any(|(window, _)| (window.x - 880.0).abs() < 0.5 && (window.y - height).abs() < 0.5),
+        "{at_seven:?}"
+    );
+    assert!(
+        at_seven.iter().all(|(window, _)| *window != USUAL_WINDOW),
+        "no window of 1280 x 820 interface points at size 7"
+    );
     // The size 0 has a zoom below one: its windows are bigger than the screen has points, not smaller.
     assert!(windows(0).iter().any(|(window, _)| window.x >= 1280.0 / font_size::zoom_factor(0) - 0.5));
     // The window of the smallest width and the tall one stand on three sizes only; the rest has all eight.
@@ -1882,7 +1917,8 @@ fn in_a_wide_window_nothing_stands_far_from_what_it_belongs_to() {
     // The hangar is rebuilt in a session of its own.
     for (n, key) in page_keys().into_iter().enumerate().filter(|(_, key)| *key != "hf_hangar") {
         // The sample: one of the wide windows for each page, in turn; all of them in the full pass.
-        let windows: Vec<Vec2> = if full() { WIDE_WINDOWS.to_vec() } else { vec![WIDE_WINDOWS[n % WIDE_WINDOWS.len()]] };
+        let windows: Vec<Vec2> =
+            if full() { WIDE_WINDOWS.to_vec() } else { vec![WIDE_WINDOWS[n % WIDE_WINDOWS.len()]] };
         for window in windows {
             let mut harness = harness(key);
             settle(&mut harness, 1, window);
@@ -1972,7 +2008,10 @@ const RULE_EXCEPTIONS: [(&str, &str); 22] = [
     ("hf_sichern", "Umbau ausstehend: Karten über volle Breite"),
     ("hf_verbindungen", "Umbau ausstehend: Teil Basetool mit Verbindung und Datenschutz über volle Breite"),
     ("hf_spiel", "Umbau ausstehend: Karten über volle Breite"),
-    ("hf_grafik", "Umbau ausstehend: Schreib-Leiste und Rechner-Karte über volle Breite (Shader-Karte erfüllt die Regeln)"),
+    (
+        "hf_grafik",
+        "Umbau ausstehend: Schreib-Leiste und Rechner-Karte über volle Breite (Shader-Karte erfüllt die Regeln)",
+    ),
     ("hf_blickwinkel", "Umbau ausstehend: Karte über volle Breite"),
     ("hf_joysticks", "Umbau ausstehend: Karten über volle Breite"),
     ("hf_ueber", "Umbau ausstehend (Auftrag Update & Über)"),
@@ -1984,7 +2023,10 @@ const RULE_EXCEPTIONS: [(&str, &str); 22] = [
     ("hf_diagnose", "Umbau ausstehend: Karten über volle Breite"),
     // Wide windows: a short sentence (the empty state, the hint of the export) in a card of the full width. How such
     // cards are to look is an open decision on rule 8.17; until then the page stands here.
-    ("hf_st_flugbuch", "breite Fenster: ein Kasten je Sitzung und kurzer Satz in Karte über volle Breite (Leerzustand, Export)"),
+    (
+        "hf_st_flugbuch",
+        "breite Fenster: ein Kasten je Sitzung und kurzer Satz in Karte über volle Breite (Leerzustand, Export)",
+    ),
 ];
 
 /// Cards that run empty to the right: the content (lines and controls seen in the card) ends before
@@ -2168,7 +2210,9 @@ fn every_page_keeps_the_rules_of_cards_hints_and_choices() {
         theme::set_thread_current("krt");
         // One page alone for a look at it (`LAYOUT_GUARD_PAGE=hf_overlay cargo test ...`).
         let only = std::env::var("LAYOUT_GUARD_PAGE").ok();
-        for (n, key) in page_keys().into_iter().enumerate().filter(|(_, key)| only.as_deref().is_none_or(|one| one == *key)) {
+        for (n, key) in
+            page_keys().into_iter().enumerate().filter(|(_, key)| only.as_deref().is_none_or(|one| one == *key))
+        {
             // The sample: each page in one language, in turn; both of them in the full pass.
             if !languages(n).contains(&(language == Choice::En)) {
                 continue;

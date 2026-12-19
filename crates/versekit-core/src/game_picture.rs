@@ -355,7 +355,8 @@ mod tests {
         let Fetched::Got(picture) = take_now(&mut screen, &file) else { panic!("a picture") };
         assert_eq!(screen.grabbed, vec![game]);
         assert_eq!(GamePicture::read(&file), Some(picture));
-        let mut away = Made { game: (0, 0, 800, 600), after: usize::MAX, asked: 0, grabbed: Vec::new(), looked: Vec::new() };
+        let mut away =
+            Made { game: (0, 0, 800, 600), after: usize::MAX, asked: 0, grabbed: Vec::new(), looked: Vec::new() };
         assert_eq!(take_now(&mut away, &file), Fetched::NoGame);
         assert_eq!(away.asked, 1, "asked once, not waited for");
         assert_eq!(GamePicture::read(&file).map(|p| p.game), Some((1920, 1080)), "the picture before stays");

@@ -107,7 +107,8 @@ fn every_kind_of_change_is_found_once() {
 #[test]
 fn a_number_becoming_a_range_is_a_form_change() {
     let one = stand_of("r", &[("teile.teile", vec![("a", entry(&[("dmg", Leaf::Int(60))]))])]);
-    let range = stand_of("r", &[("teile.teile", vec![("a", entry(&[("dmg[0]", Leaf::Int(1)), ("dmg[1]", Leaf::Int(60))]))])]);
+    let range =
+        stand_of("r", &[("teile.teile", vec![("a", entry(&[("dmg[0]", Leaf::Int(1)), ("dmg[1]", Leaf::Int(60))]))])]);
     let found = changes_of(&compare(&one, &range));
     assert_eq!(found, [("dmg".to_string(), Some(Leaf::Int(60)), Some(text("[1, 60]")), Kind::Shape)]);
     let back = changes_of(&compare(&range, &one));
@@ -187,7 +188,8 @@ fn only_a_grown_gap_counter_warns() {
 #[test]
 fn a_scale_rebuilt_is_its_own_row() {
     let scale = |levels: i64| {
-        let entries: Vec<(String, Entry)> = (0..levels).map(|i| (format!("r{i:02}"), entry(&[("", Leaf::Int(i * 100))]))).collect();
+        let entries: Vec<(String, Entry)> =
+            (0..levels).map(|i| (format!("r{i:02}"), entry(&[("", Leaf::Int(i * 100))]))).collect();
         let mut stand = Stand::new("LIVE", "1", "2026-01-01", "r");
         let area = Area { entries: entries.into_iter().collect() };
         stand.areas.insert("rufstufen.stufen".into(), area);
@@ -212,7 +214,8 @@ fn a_scale_rebuilt_is_its_own_row() {
 fn a_field_of_a_struct_we_read_that_goes_away_breaks_and_a_new_one_does_not() {
     let forms = |structs: Vec<(&str, Entry)>| stand_of("r", &[(stands::AREA_FORMS, structs)]);
     let hp = |a: &str, b: &str| entry(&[("health", text(a)), ("armor", text(b))]);
-    let before = forms(vec![("SHealthComponentParams", hp("Float", "Float")), ("GCSParams", entry(&[("g", text("Int"))]))]);
+    let before =
+        forms(vec![("SHealthComponentParams", hp("Float", "Float")), ("GCSParams", entry(&[("g", text("Int"))]))]);
     // A field gone, one new: the gone one breaks, the new one only shows as a change.
     let lost_one = forms(vec![
         ("SHealthComponentParams", entry(&[("health", text("Float")), ("extra", text("Int"))])),
@@ -225,7 +228,10 @@ fn a_field_of_a_struct_we_read_that_goes_away_breaks_and_a_new_one_does_not() {
     assert_eq!(cmp.classes().breaks, 1);
     // Only a new field: nothing breaks.
     let grew = forms(vec![
-        ("SHealthComponentParams", entry(&[("health", text("Float")), ("armor", text("Float")), ("extra", text("Int"))])),
+        (
+            "SHealthComponentParams",
+            entry(&[("health", text("Float")), ("armor", text("Float")), ("extra", text("Int"))]),
+        ),
         ("GCSParams", entry(&[("g", text("Int"))])),
     ]);
     assert!(compare(&before, &grew).warnings.iter().all(|w| w.name != FIELDS_GONE));
@@ -251,7 +257,11 @@ fn an_older_reader_without_shapes_does_not_make_the_fields_look_gone() {
     let (old, new) = (new, stand_of("archiv-4", &[parts()]));
     let cmp = compare(&old, &new);
     assert!(cmp.reader_changed);
-    assert!(cmp.warnings.iter().all(|w| w.name != FIELDS_GONE && !w.name.starts_with("bereich:")), "{:?}", cmp.warnings);
+    assert!(
+        cmp.warnings.iter().all(|w| w.name != FIELDS_GONE && !w.name.starts_with("bereich:")),
+        "{:?}",
+        cmp.warnings
+    );
 }
 
 #[test]
@@ -297,8 +307,16 @@ fn a_reader_of_another_version_compares_common_fields_only() {
     assert_eq!(plain[0].changes[0].path, "hp", "the common field is compared");
     let notes: Vec<&str> = cmp.rows.iter().filter(|r| r.reader_note).map(|r| r.changes[0].path.as_str()).collect();
     assert_eq!(notes, ["new_field", "old_field"], "the others are one row each, not gone and new");
-    assert!(cmp.rows.iter().filter(|r| r.reader_note).all(|r| r.kind() == Kind::Shape && r.class() == Class::LooksDifferent));
-    assert!(cmp.rows.iter().all(|r| r.fate == Fate::Changed), "an area of one reader is not a list of new or gone entries");
+    assert!(
+        cmp.rows
+            .iter()
+            .filter(|r| r.reader_note)
+            .all(|r| r.kind() == Kind::Shape && r.class() == Class::LooksDifferent)
+    );
+    assert!(
+        cmp.rows.iter().all(|r| r.fate == Fate::Changed),
+        "an area of one reader is not a list of new or gone entries"
+    );
     // The same stands from the same reader: the fields are what the game did.
     let same = compare(&old, &Stand { reader: "reader-1".into(), ..new });
     assert!(!same.reader_changed);
@@ -340,15 +358,22 @@ fn a_new_writing_of_a_new_reader_is_no_change() {
 #[test]
 fn the_eigen_file_is_read_by_the_old_page_code() {
     let (paths, dir) = paths_in("eigen-file");
-    let old = stand_of("r", &[("teile.teile", vec![("a", entry(&[("hp", Leaf::Int(10))])), ("b", entry(&[("hp", Leaf::Int(1))]))])]);
-    let new = stand_of("r", &[("teile.teile", vec![("a", entry(&[("hp", Leaf::number(12.5))])), ("c", entry(&[("hp", Leaf::Int(5))]))])]);
+    let old = stand_of(
+        "r",
+        &[("teile.teile", vec![("a", entry(&[("hp", Leaf::Int(10))])), ("b", entry(&[("hp", Leaf::Int(1))]))])],
+    );
+    let new = stand_of(
+        "r",
+        &[("teile.teile", vec![("a", entry(&[("hp", Leaf::number(12.5))])), ("c", entry(&[("hp", Leaf::Int(5))]))])],
+    );
     let cmp = compare(&old, &new);
     let file = write_patch(&paths, &cmp).expect("written").expect("says something");
     assert!(file.ends_with("eigen-4.10.0-LIVE.12345678.json"), "{file}");
     let version = "4.10.0-LIVE.12345678";
     assert_eq!(crate::patch_changes::stored(&paths), [version]);
     let items = crate::patch_changes::changes(&paths, version, None);
-    let seen: Vec<(&str, crate::patch_changes::Fate, &str)> = items.iter().map(|c| (c.kind.as_str(), c.fate, c.id.as_str())).collect();
+    let seen: Vec<(&str, crate::patch_changes::Fate, &str)> =
+        items.iter().map(|c| (c.kind.as_str(), c.fate, c.id.as_str())).collect();
     assert_eq!(
         seen,
         [
@@ -359,11 +384,15 @@ fn the_eigen_file_is_read_by_the_old_page_code() {
         "added, removed, modified, as erkul's files list them"
     );
     let changed = &items[2];
-    assert_eq!((changed.fields[0].path.as_str(), changed.fields[0].old.clone(), changed.fields[0].new.clone()),
-        ("hp", Some(Value::int(10)), Some(Value::Float(12.5))));
+    assert_eq!(
+        (changed.fields[0].path.as_str(), changed.fields[0].old.clone(), changed.fields[0].new.clone()),
+        ("hp", Some(Value::int(10)), Some(Value::Float(12.5)))
+    );
     let data = crate::patch_changes::load(&paths, version).unwrap();
-    assert_eq!(crate::patch_changes::Summary::of(data.iter().find(|(k, _)| k == "summary").map(|(_, v)| v)),
-        crate::patch_changes::Summary { added: 1, removed: 1, modified: 1 });
+    assert_eq!(
+        crate::patch_changes::Summary::of(data.iter().find(|(k, _)| k == "summary").map(|(_, v)| v)),
+        crate::patch_changes::Summary { added: 1, removed: 1, modified: 1 }
+    );
     assert_eq!(data.iter().find(|(k, _)| k == "quelle").and_then(|(_, v)| v.as_str()), Some("eigen"));
     let _ = std::fs::remove_dir_all(&dir);
 }

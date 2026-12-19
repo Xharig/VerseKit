@@ -29,11 +29,11 @@
 
 use std::time::{Duration, Instant};
 
+use crate::data_removal;
 use crate::jsonio::{self, Value};
 use crate::language::{self, Arg};
 use crate::paths::{EARLIER_FOLDER_NAMES, NEW_FOLDER_NAME, Paths, SETTINGS_FILE, STORAGE_KEY};
 use crate::pypath::Flavor;
-use crate::data_removal;
 
 /// How long the answer for one missing folder stands before the places are looked at again.
 const MEMO: Duration = Duration::from_secs(5);
@@ -67,8 +67,8 @@ pub struct Lost {
     pub unreachable: Option<String>,
 }
 
-/// The root of `path` whose absence means its drive is not there rather than the folder: the drive (`E:\`) or share
-/// (`\\server\share\`) under Windows, the mount point under the usual places for them (`/media/<user>/<disk>`,
+/// The root of `path` whose absence means its drive is not there rather than the folder: the drive (`E:\`) or the
+/// network share under Windows, the mount point under the usual places for them (`/media/<user>/<disk>`,
 /// `/run/media/<user>/<disk>`, `/mnt/<disk>`, `/Volumes/<disk>`) elsewhere. `None` for a path without one.
 pub(crate) fn storage_root(flavor: Flavor, path: &str) -> Option<String> {
     match flavor {
@@ -168,8 +168,11 @@ impl Paths {
     pub fn storage_lost(&self) -> Option<Lost> {
         let _ = self.app_folder();
         let memo = self.lost_memo()?;
-        (memo.taken.is_none() && !fs_is_dir(&memo.missing))
-            .then_some(Lost { missing: memo.missing, found: memo.found, unreachable: memo.unreachable })
+        (memo.taken.is_none() && !fs_is_dir(&memo.missing)).then_some(Lost {
+            missing: memo.missing,
+            found: memo.found,
+            unreachable: memo.unreachable,
+        })
     }
 
     /// The sentence for the player about [`Paths::storage_lost`]; `None` when the data folder is there.
@@ -182,7 +185,11 @@ impl Paths {
         let lost = self.storage_lost()?;
         let missing = Arg::from(lost.missing.as_str());
         if let Some(root) = &lost.unreachable {
-            return Some(language::tf_in(lang, "ablage_laufwerk_fehlt", &[("0", missing), ("1", Arg::from(root.as_str()))]));
+            return Some(language::tf_in(
+                lang,
+                "ablage_laufwerk_fehlt",
+                &[("0", missing), ("1", Arg::from(root.as_str()))],
+            ));
         }
         Some(if lost.found.is_empty() {
             language::tf_in(lang, "ablage_fehlt", &[("0", missing)])

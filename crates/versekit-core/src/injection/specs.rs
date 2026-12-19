@@ -230,8 +230,11 @@ pub fn save_original<S: AsRef<str>>(paths: &Paths, lines: &[S]) -> usize {
         build_table(lines).into_iter().map(|(key, tag)| (key.to_lowercase(), tag)).collect();
     tags.sort();
     let value = Value::Object(tags.iter().map(|(key, tag)| (key.clone(), Value::str(tag.as_str()))).collect());
-    match jsonio::write_text_atomic(&paths.app_file(ORIGINAL_FILE), &jsonio::dumps(&value, None, false), jsonio::Newline::Keep)
-    {
+    match jsonio::write_text_atomic(
+        &paths.app_file(ORIGINAL_FILE),
+        &jsonio::dumps(&value, None, false),
+        jsonio::Newline::Keep,
+    ) {
         Ok(()) => tags.len(),
         Err(error) => {
             crate::errors::record("injection.kurzzeichen", &error);

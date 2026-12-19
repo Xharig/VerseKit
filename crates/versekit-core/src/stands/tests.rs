@@ -48,7 +48,8 @@ fn stand(channel: &str, build: &str) -> Stand {
 
 /// Writes a stand file without asking the channel, as a file of another build or a copy would be there.
 fn put_without_guard(paths: &Paths, stand: &Stand) {
-    let packed = miniz_oxide::deflate::compress_to_vec_zlib(crate::patch_changes::compact(&stand.to_value()).as_bytes(), 6);
+    let packed =
+        miniz_oxide::deflate::compress_to_vec_zlib(crate::patch_changes::compact(&stand.to_value()).as_bytes(), 6);
     std::fs::write(path_of(paths, &stand.channel, &stand.build), packed).unwrap();
 }
 
@@ -104,11 +105,25 @@ fn the_marks_follow_from_the_channel_not_from_the_file() {
     assert!(!live.confidential && !live.under_agreement);
     assert!(!ptu.confidential && !ptu.under_agreement, "PTU is public");
     let mut value = live.to_value();
-    jsonio::map_set(match &mut value { Value::Object(map) => map, _ => unreachable!() }, "vertraulich", Value::Bool(true));
+    jsonio::map_set(
+        match &mut value {
+            Value::Object(map) => map,
+            _ => unreachable!(),
+        },
+        "vertraulich",
+        Value::Bool(true),
+    );
     assert!(!Stand::from_value(&value).unwrap().confidential, "what the file says does not count");
     // A stand of PTU written when PTU was still marked keeps no mark: the channel decides.
     let mut value = ptu.to_value();
-    jsonio::map_set(match &mut value { Value::Object(map) => map, _ => unreachable!() }, "vertraulich", Value::Bool(true));
+    jsonio::map_set(
+        match &mut value {
+            Value::Object(map) => map,
+            _ => unreachable!(),
+        },
+        "vertraulich",
+        Value::Bool(true),
+    );
     assert!(!Stand::from_value(&value).unwrap().confidential, "an old mark on PTU does not count");
     assert_eq!(ptu.to_value().get("vertraulich"), Some(&Value::Bool(false)), "the file carries no mark for PTU");
     // The channels under an agreement are confidential, the others never (in the test build, where they exist).
@@ -118,7 +133,14 @@ fn the_marks_follow_from_the_channel_not_from_the_file() {
             assert!(secret.confidential && secret.under_agreement, "{channel}");
             assert_eq!(secret.to_value().get("vertraulich"), Some(&Value::Bool(true)), "{channel}");
             let mut value = secret.to_value();
-            jsonio::map_set(match &mut value { Value::Object(map) => map, _ => unreachable!() }, "vertraulich", Value::Bool(false));
+            jsonio::map_set(
+                match &mut value {
+                    Value::Object(map) => map,
+                    _ => unreachable!(),
+                },
+                "vertraulich",
+                Value::Bool(false),
+            );
             assert!(Stand::from_value(&value).unwrap().confidential, "{channel}: the channel decides");
         }
     }
@@ -231,13 +253,21 @@ fn the_caches_make_a_stand_without_their_header() {
     );
     let list = &stand.areas["katalog.bauplaene"].entries;
     let keys: Vec<&str> = list.keys().map(String::as_str).collect();
-    assert_eq!(keys, ["b1", "b1#2", "~mission(Title)"], "a repeated key gets a number, the name names an entry without a key");
+    assert_eq!(
+        keys,
+        ["b1", "b1#2", "~mission(Title)"],
+        "a repeated key gets a number, the name names an entry without a key"
+    );
     assert_eq!(list["b1"].get("seit"), None, "what the device works out itself is left out");
     assert_eq!(list["b1"]["s"], Leaf::Int(1));
     let mission: Vec<&str> = stand.areas["katalog.missionen"].entries["m1"].keys().map(String::as_str).collect();
     assert_eq!(mission, ["bp[0]", "cooldown"], "what only scmdb fills in is left out");
     assert_eq!(stand.areas["schiffe.schiffe"].entries["s1"]["plaetze[1]"], Leaf::Int(2));
-    assert_eq!(stand.areas["rufstufen.stufen"].entries["r2"][""], Leaf::Int(100), "a plain value is the leaf without a path");
+    assert_eq!(
+        stand.areas["rufstufen.stufen"].entries["r2"][""],
+        Leaf::Int(100),
+        "a plain value is the leaf without a path"
+    );
     assert!(stand.areas["auftragsruf.regionen"].entries.is_empty());
     assert!(!stand.archive_stamp.is_empty(), "the stamp of the archive is taken from the catalog");
     assert_eq!(stand.probe[PROBE_FAILED], 1);
@@ -282,7 +312,14 @@ fn no_report_export_or_basetool_code_reads_the_stands() {
 fn a_stand_of_another_layout_or_a_broken_file_is_no_stand() {
     let (paths, dir) = paths_in("broken");
     let mut value = stand("LIVE", "1").to_value();
-    jsonio::map_set(match &mut value { Value::Object(map) => map, _ => unreachable!() }, "format", Value::int(FORMAT + 1));
+    jsonio::map_set(
+        match &mut value {
+            Value::Object(map) => map,
+            _ => unreachable!(),
+        },
+        "format",
+        Value::int(FORMAT + 1),
+    );
     assert!(Stand::from_value(&value).is_none());
     std::fs::write(path_of(&paths, "LIVE", "2"), b"not a stand").unwrap();
     assert!(load(&paths, "LIVE", "2").is_none());

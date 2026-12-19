@@ -137,9 +137,8 @@ fn a_token_refused_with_401_falls_back_and_is_noted_once() {
     let _turn = turn();
     activate(Some(token()));
     let wire = Wire::new(denied(401), Ok(br#"{"status":"ok","data":[1]}"#.to_vec()));
-    let (results, caught) = crate::errors::captured(|| {
-        (0..3).map(|_| fetch_through(UEX, &|u, b| wire.send(u, b))).collect::<Vec<_>>()
-    });
+    let (results, caught) =
+        crate::errors::captured(|| (0..3).map(|_| fetch_through(UEX, &|u, b| wire.send(u, b))).collect::<Vec<_>>());
     assert!(results.iter().all(Result::is_ok), "the lists come without the token: {results:?}");
     assert!(refused());
     // The first request with the token, again without, then only without.
@@ -336,7 +335,8 @@ fn the_error_log_and_every_redacted_text_lose_the_token() {
         assert!(!said.contains(MADE_UP) && said.contains("<geheim>"), "{said}");
     }
     let log = crate::error_log::ErrorLog::new(&paths, "5.0.0");
-    let problem = crate::error_log::Problem { kind: "Failed", message: &format!("uex said no to {MADE_UP}"), trace: None };
+    let problem =
+        crate::error_log::Problem { kind: "Failed", message: &format!("uex said no to {MADE_UP}"), trace: None };
     assert!(log.record("uex.fetch.test", Some(problem), &format!("note {MADE_UP}")));
     for (file, bytes) in all_files(&data) {
         assert!(!holds(&bytes, MADE_UP), "{} holds the token", file.display());

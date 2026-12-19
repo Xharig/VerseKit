@@ -82,10 +82,57 @@ impl Kind {
     /// The values a shipped preset starts with.
     pub fn shipped_values(self) -> &'static [&'static str] {
         match self {
-            Kind::General => &["konto", "gesundheit", "sauerstoff", "hunger", "durst", "aussentemperatur"],
-            Kind::Flight => &["tempo", "radarhoehe", "zustand", "schilde", "wasserstoff", "quantum", "g_kraft", "modus"],
+            Kind::General => &[
+                "konto",
+                "gesundheit",
+                "sauerstoff",
+                "hunger",
+                "durst",
+                "aussentemperatur",
+                "straftat",
+                "hoheitsgebiet",
+                "schutzzone",
+            ],
+            Kind::Flight => &[
+                "tempo",
+                "radarhoehe",
+                "zustand",
+                "schilde",
+                "wasserstoff",
+                "quantum",
+                "g_kraft",
+                "modus",
+                "warn_tafel",
+                "taeuschkoerper",
+                "stoerer",
+                "quantum_status",
+                "quantum_ankunft",
+                "quantum_ziel",
+            ],
+            Kind::OnFoot => &[
+                "gesundheit",
+                "sauerstoff",
+                "puls",
+                "koerpertemperatur",
+                "aussentemperatur",
+                "druck",
+                "atemluft",
+                "strahlung",
+            ],
+            Kind::Own => &[],
+        }
+    }
+
+    /// The values the shipped preset had before: a preset saved exactly so was never changed by the player and gets
+    /// the values it ships with now. Each list holds only values the list of now still has.
+    fn earlier_values(self) -> &'static [&'static [&'static str]] {
+        match self {
+            Kind::General => &[&["konto", "gesundheit", "sauerstoff", "hunger", "durst", "aussentemperatur"]],
+            Kind::Flight => {
+                &[&["tempo", "radarhoehe", "zustand", "schilde", "wasserstoff", "quantum", "g_kraft", "modus"]]
+            }
             Kind::OnFoot => {
-                &["gesundheit", "sauerstoff", "puls", "koerpertemperatur", "aussentemperatur", "druck", "atemluft"]
+                &[&["gesundheit", "sauerstoff", "puls", "koerpertemperatur", "aussentemperatur", "druck", "atemluft"]]
             }
             Kind::Own => &[],
         }
@@ -214,7 +261,13 @@ impl Preset {
             }
         }
         let overlay = !matches!(value.get("overlay"), Some(Value::Bool(false)));
-        Some(Preset { kind, name, tiles, overlay })
+        let preset = Preset { kind, name, tiles, overlay };
+        // A shipped preset the player never touched, saved with the values of an earlier version, gets the values of
+        // now; one the player changed in any way stays as it is.
+        let untouched = kind.earlier_values().iter().any(|earlier| {
+            preset == Preset { tiles: earlier.iter().map(|k| Tile::new(k)).collect(), ..Preset::shipped(kind) }
+        });
+        Some(if untouched { Preset::shipped(kind) } else { preset })
     }
 }
 

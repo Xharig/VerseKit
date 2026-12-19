@@ -91,7 +91,8 @@ fn the_twelve_boxes_of_5_0_are_read_when_the_new_rocks_are_among_the_values() {
         .iter()
         .filter_map(|(number, name, images)| {
             let found = read_variants(images, &known, &values);
-            (found.reading.value != Some(*number)).then(|| format!("{name}: {:?} {:?}", found.reading.value, found.reading.reason))
+            (found.reading.value != Some(*number))
+                .then(|| format!("{name}: {:?} {:?}", found.reading.value, found.reading.reason))
         })
         .collect();
     assert!(wrong.is_empty(), "not read as the number the box shows: {wrong:?}");

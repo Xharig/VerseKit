@@ -43,7 +43,10 @@ fn fail(message: &str) -> ! {
 }
 
 fn data_dir(state_file: &str) -> PathBuf {
-    Path::new(state_file).parent().filter(|d| !d.as_os_str().is_empty()).map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+    Path::new(state_file)
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 }
 
 /// Asks `/healthz` on the own computer; 0 when it answers 200.
@@ -89,7 +92,8 @@ fn main() {
         return;
     }
 
-    let text = std::fs::read_to_string(&config_file).unwrap_or_else(|error| fail(&format!("cannot read {config_file}: {error}")));
+    let text = std::fs::read_to_string(&config_file)
+        .unwrap_or_else(|error| fail(&format!("cannot read {config_file}: {error}")));
     let mut config = Config::from_json(&text)
         .and_then(|c| c.with_env(|name| std::env::var(name).ok()))
         .unwrap_or_else(|error| fail(&format!("{config_file}: {error}")));
@@ -114,9 +118,12 @@ fn main() {
         }
     }
     if config.test_mode {
-        eprintln!("WARNING: TEST MODE without HTTPS (VERSEKIT_ORG_TESTBETRIEB=1): for trying out only, never for real members");
+        eprintln!(
+            "WARNING: TEST MODE without HTTPS (VERSEKIT_ORG_TESTBETRIEB=1): for trying out only, never for real members"
+        );
     }
-    let listener = TcpListener::bind(&listen).unwrap_or_else(|error| fail(&format!("cannot listen on {listen}: {error}")));
+    let listener =
+        TcpListener::bind(&listen).unwrap_or_else(|error| fail(&format!("cannot listen on {listen}: {error}")));
     let address = config.public_url.clone();
     let checking = config.update_check;
     let server = Arc::new(Server::open(config).unwrap_or_else(|error| fail(&error)));
@@ -132,7 +139,8 @@ fn main() {
             let client = net::Client::new();
             std::thread::sleep(Duration::from_secs(60));
             loop {
-                let mut found = updates::UpdateState { checked: versekit_orgserver::unix_now(), ..updates::UpdateState::default() };
+                let mut found =
+                    updates::UpdateState { checked: versekit_orgserver::unix_now(), ..updates::UpdateState::default() };
                 match updates::check(&client, env!("CARGO_PKG_VERSION")) {
                     Ok(offer) => found.offer = offer,
                     Err(why) => found.failed = Some(why),

@@ -1511,9 +1511,7 @@ pub fn has_locator_in(rasters: &[&Gray], reading: &Reading) -> bool {
     let (Some(threshold), Some(row)) = (reading.threshold, row_box(&reading.digits)) else {
         return false;
     };
-    rasters.iter().any(|raster| {
-        locator_in(&components(raster, threshold), row) || locator_beside(raster, row, false)
-    })
+    rasters.iter().any(|raster| locator_in(&components(raster, threshold), row) || locator_beside(raster, row, false))
 }
 
 /// Whether a picture shows a signature pill at all: a row of digits with the location symbol before it, in any of
@@ -1939,10 +1937,8 @@ pub fn learn_variants(
         return Err("anlernen_schon");
     }
     let name = sample_name(&number);
-    let outcomes: Vec<Result<Tally, &'static str>> = order
-        .iter()
-        .map(|&(v, raster)| learn_into(raster, typed, known.get(v), files.of(v), Some(&name)))
-        .collect();
+    let outcomes: Vec<Result<Tally, &'static str>> =
+        order.iter().map(|&(v, raster)| learn_into(raster, typed, known.get(v), files.of(v), Some(&name))).collect();
     let kept = outcomes.iter().position(Result::is_ok);
     if let Some(at) = kept {
         save_sample_as(sample_folder, order[at].1, &name);
@@ -1981,14 +1977,20 @@ pub(crate) fn lesson(raster: &Gray, typed: &str, pin: bool) -> Result<Lesson, &'
             break;
         }
         for threshold in thresholds(raster) {
-            let boxes =
-                if ground { components(&without_ground(raster, threshold), threshold) } else { components(raster, threshold) };
+            let boxes = if ground {
+                components(&without_ground(raster, threshold), threshold)
+            } else {
+                components(raster, threshold)
+            };
             for row in digit_rows(&boxes, raster, threshold, variants) {
                 if row.len() != digits.len() {
                     continue;
                 }
                 let reading = Reading { digits: row.clone(), threshold: Some(threshold), ..Reading::silent() };
-                if pin && !has_locator(raster, &reading) && !row_box(&row).is_some_and(|b| locator_beside(raster, b, true)) {
+                if pin
+                    && !has_locator(raster, &reading)
+                    && !row_box(&row).is_some_and(|b| locator_beside(raster, b, true))
+                {
                     unpinned = true;
                     continue;
                 }

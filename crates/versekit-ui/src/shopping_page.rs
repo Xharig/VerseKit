@@ -921,7 +921,13 @@ fn stop_block(
                 |row| {
                     row.add_space(indent);
                     let shown = widgets::bold(row, name.clone(), egui::TextStyle::Body);
-                    crate::links::name_link_text(row, &[crate::links::Kind::Item], &line.name, shown, Some(color(tone)));
+                    crate::links::name_link_text(
+                        row,
+                        &[crate::links::Kind::Item],
+                        &line.name,
+                        shown,
+                        Some(color(tone)),
+                    );
                 },
                 |right| {
                     right.label(RichText::new(price.clone()).color(color(tone)));
@@ -1276,7 +1282,13 @@ fn basket_row(
                 ],
             );
             let shop = shop_name(ui.ctx(), &line.buy.shop, &line.buy.place);
-            crate::links::name_link_text(ui, &[crate::links::Kind::Shop], &shop, RichText::new(best).small(), Some(color(scheme.sub)));
+            crate::links::name_link_text(
+                ui,
+                &[crate::links::Kind::Shop],
+                &shop,
+                RichText::new(best).small(),
+                Some(color(scheme.sub)),
+            );
         }
         // Every shop that sells it, not only the cheapest: the route may pass another one.
         let offers = sources.shops_for(&line.reference);
@@ -1288,7 +1300,13 @@ fn basket_row(
                         [offer.place.as_str(), offer.system.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
                     let text = format!("{} · {} · {}", auec(offer.price), offer.shop, place.join(" · "));
                     let shop = shop_name(inner.ctx(), &offer.shop, &offer.place);
-                    crate::links::name_link_text(inner, &[crate::links::Kind::Shop], &shop, RichText::new(text).small(), Some(color(scheme.sub)));
+                    crate::links::name_link_text(
+                        inner,
+                        &[crate::links::Kind::Shop],
+                        &shop,
+                        RichText::new(text).small(),
+                        Some(color(scheme.sub)),
+                    );
                 }
             });
         }
@@ -1676,7 +1694,13 @@ fn template_parts(
                     if row_button(row, scheme, "plus", &t("s_ek_vorlage_hinzufuegen"), &part.name, true) {
                         *action = Some(SetAction::Add(set.name.clone(), part.code.clone(), part.name.clone()));
                     }
-                    crate::links::name_link_text(row, &[crate::links::Kind::Item], &part.name, RichText::new(&part.name), None);
+                    crate::links::name_link_text(
+                        row,
+                        &[crate::links::Kind::Item],
+                        &part.name,
+                        RichText::new(&part.name),
+                        None,
+                    );
                     let group = shops::group_label(&part.group);
                     let what: Vec<&str> =
                         [group.as_str(), part.maker.as_str()].into_iter().filter(|s| !s.trim().is_empty()).collect();
@@ -2302,7 +2326,11 @@ mod tests {
     }
 
     /// One frame of the page with `events` coming in; the painted shapes.
-    fn draw_events(ctx: &egui::Context, state: &mut ShoppingState, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
+    fn draw_events(
+        ctx: &egui::Context,
+        state: &mut ShoppingState,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
         let scheme = versekit_core::theme::current();
         let mut crafting = CraftingState::default();
         let mut output = ctx.run_ui(
@@ -2480,10 +2508,7 @@ mod tests {
         assert!(shown.contains(&tf("s_ek_korb", &[("0", Arg::from(1))])), "{shown:?}");
         let total = 3.0 * 22_700.0;
         assert!(shown.contains(&tf("s_wk_summe", &[("preis", Arg::from(plain(total)))])), "{shown:?}");
-        assert!(
-            shown.iter().any(|s| s == "1  3 × Frostline Cooler"),
-            "one stop for all three: {shown:?}"
-        );
+        assert!(shown.iter().any(|s| s == "1  3 × Frostline Cooler"), "one stop for all three: {shown:?}");
     }
 
     #[test]

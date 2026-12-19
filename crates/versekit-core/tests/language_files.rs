@@ -335,7 +335,7 @@ fn sources() -> Vec<(String, String)> {
 /// to `s_`. Families whose prefix is also a common word or a settings name
 /// (`art_`, `gruppe_`, `ohne_`, `inj_`) are left out: they are found only where
 /// a call names them.
-const FAMILIES: &str = "hf|ov|bf|b|m|he|hk|ff|up|bv|kb|tray|gal|scan|hinweis|schritt|sich|ka|aafk";
+const FAMILIES: &str = "hf|ov|bf|b|m|he|hk|ff|up|bv|kb|tray|gal|scan|hinweis|schritt|sich|ka";
 
 /// Keys named by a literal, with the file: `t("k")`, `tf("k", …)`,
 /// `Phrase::new("k")`, `t_in(lang, "k")`, `tf_in(lang, "k", …)`,

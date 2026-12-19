@@ -296,7 +296,8 @@ fn lower(text: &str) -> String {
 /// (`MIC L4`).
 fn folded(object: &RawObject, objects: &HashMap<String, &RawObject>) -> Option<String> {
     let name = object.english()?;
-    let parent = object.parent_guid.as_deref().and_then(|guid| objects.get(&lower(guid))).and_then(|parent| parent.english());
+    let parent =
+        object.parent_guid.as_deref().and_then(|guid| objects.get(&lower(guid))).and_then(|parent| parent.english());
     if let Some(parent) = parent
         && let Some(rest) = name.strip_prefix(parent)
         && let Some(suffix) = rest.strip_prefix('-')
@@ -317,7 +318,9 @@ const NAMING: i64 = 2;
 fn serial(word: &str) -> bool {
     word.starts_with('#')
         || word.split_once('-').is_some_and(|(a, b)| {
-            [a, b].iter().all(|part| part.len() == 3 && part.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
+            [a, b]
+                .iter()
+                .all(|part| part.len() == 3 && part.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()))
         })
 }
 
@@ -357,7 +360,11 @@ fn mining_groups(preset: &RawPreset) -> Vec<Group> {
             })
             .collect();
         if !deposits.is_empty() {
-            groups.push(Group { name: name.to_string(), probability: group.group_probability.unwrap_or(1.0), deposits });
+            groups.push(Group {
+                name: name.to_string(),
+                probability: group.group_probability.unwrap_or(1.0),
+                deposits,
+            });
         }
     }
     groups
@@ -470,12 +477,16 @@ fn places_of(raw: &RawCatalog, goods: &[Good]) -> Places {
         }
         let mut parts = Vec::new();
         for part in &composition.parts {
-            let Some(element) = part.mineable_element_guid.as_deref().and_then(|guid| elements.get(&lower(guid))) else {
+            let Some(element) = part.mineable_element_guid.as_deref().and_then(|guid| elements.get(&lower(guid)))
+            else {
                 continue;
             };
             let good = element.resource_type_guid.as_deref().and_then(|guid| by_guid.get(lower(guid).as_str()));
             let ore = good.map_or_else(|| element.class_name.clone(), |good| good.name.clone());
-            let refined = good.and_then(|good| good.refined.as_deref()).and_then(|guid| by_guid.get(guid)).map(|g| g.name.clone());
+            let refined = good
+                .and_then(|good| good.refined.as_deref())
+                .and_then(|guid| by_guid.get(guid))
+                .map(|g| g.name.clone());
             ores.entry(ore.clone()).or_insert(refined);
             parts.push(Part {
                 element: lower(&element.guid),
@@ -586,7 +597,8 @@ pub fn file_text(stamp: &str, places: &Places) -> String {
 /// Whether `file` was read from an archive with `stamp`, in the current layout.
 pub fn is_current(file: &str, stamp: &str) -> bool {
     let Ok(read) = jsonio::read_json(file) else { return false };
-    read.get("stand").and_then(Json::as_str) == Some(stamp) && read.get("format") == Some(&Json::int(FORMAT))
+    read.get("stand").and_then(Json::as_str) == Some(stamp)
+        && read.get("format") == Some(&Json::int(FORMAT))
         && read.get("namen") == Some(&Json::int(NAMING))
 }
 
@@ -790,7 +802,10 @@ mod tests {
     fn the_points_of_a_cluster_become_one_place_and_a_side_cluster_is_its_main_point() {
         let places = built();
         let cluster = places.places.iter().find(|p| p.template == "HPP_Lagrange_A" && p.system == "Stanton").unwrap();
-        assert_eq!(cluster.name, "MIC L4 · MIC L5", "MIC L4-A and MIC L4 are one point; null and unnamed rows count none");
+        assert_eq!(
+            cluster.name, "MIC L4 · MIC L5",
+            "MIC L4-A and MIC L4 are one point; null and unnamed rows count none"
+        );
         assert_eq!((cluster.kind.as_str(), cluster.points), ("Cluster", 2));
         let other = places.places.iter().find(|p| p.template == "HPP_Lagrange_A" && p.system == "Pyro").unwrap();
         assert_eq!(other.name, "MIC L5", "per system, with the name of the star");
@@ -916,8 +931,11 @@ mod tests {
             .collect::<Vec<_>>()
             .join(",");
         let tail = catalog();
-        let elements_and_compositions = &tail[tail.find("\"mineableElements\"").unwrap()..tail.find("\"harvestableProviderPresets\"").unwrap()];
-        format!(r#"{{"starmapObjects": [{objects}], {elements_and_compositions} "harvestableProviderPresets": [{presets}]}}"#)
+        let elements_and_compositions =
+            &tail[tail.find("\"mineableElements\"").unwrap()..tail.find("\"harvestableProviderPresets\"").unwrap()];
+        format!(
+            r#"{{"starmapObjects": [{objects}], {elements_and_compositions} "harvestableProviderPresets": [{presets}]}}"#
+        )
     }
 
     #[test]
@@ -933,19 +951,28 @@ mod tests {
         let file = paths.app_file(FILE);
         assert_eq!(keep_current_with(&archive, &file, || unreachable!("no archive, no reading")), Keep::NoArchive);
         std::fs::write(&archive, b"p4k").unwrap();
-        let many = || build(big_catalog(MINIMUM).as_bytes(), &goods_of_forge()).map_err(|s| Error::Places { source: Box::new(s) });
+        let many = || {
+            build(big_catalog(MINIMUM).as_bytes(), &goods_of_forge()).map_err(|s| Error::Places { source: Box::new(s) })
+        };
         assert_eq!(keep_current_with(&archive, &file, many), Keep::Written);
         let kept = jsonio::read_json(&file).expect("the file");
         assert_eq!(kept.get("format"), Some(&Json::int(FORMAT)));
         assert_eq!(kept.get("stand").and_then(Json::as_str), archive_stamp(&archive).as_deref());
-        assert_eq!(kept.get("orte").and_then(|o| match o { Json::Array(list) => Some(list.len()), _ => None }), Some(MINIMUM));
+        assert_eq!(
+            kept.get("orte").and_then(|o| match o {
+                Json::Array(list) => Some(list.len()),
+                _ => None,
+            }),
+            Some(MINIMUM)
+        );
         assert_eq!(
             keep_current_with(&archive, &file, || unreachable!("the same archive is not read again")),
             Keep::Current
         );
         // A patch: read again; too few places leave the file as it was; a broken catalog is a failure.
         std::fs::write(&archive, b"patched p4k").unwrap();
-        let few = || build(big_catalog(3).as_bytes(), &goods_of_forge()).map_err(|s| Error::Places { source: Box::new(s) });
+        let few =
+            || build(big_catalog(3).as_bytes(), &goods_of_forge()).map_err(|s| Error::Places { source: Box::new(s) });
         assert_eq!(keep_current_with(&archive, &file, few), Keep::TooFew(3));
         assert_eq!(jsonio::read_json(&file).unwrap(), kept);
         let broken = || build(b"{kaputt", &[]).map_err(|s| Error::Places { source: Box::new(s) });
@@ -988,7 +1015,10 @@ mod tests {
         assert_eq!(keep_current(Path::new(&archive), &file), Keep::Current);
         eprintln!("the same archive again: {:?}", again.elapsed());
         let places = jsonio::read_json(&file).expect("the file");
-        let count = places.get("orte").and_then(|o| match o { Json::Array(list) => Some(list.len()), _ => None });
+        let count = places.get("orte").and_then(|o| match o {
+            Json::Array(list) => Some(list.len()),
+            _ => None,
+        });
         eprintln!("places in the file: {count:?}");
         assert!(count.is_some_and(|n| n >= MINIMUM));
     }

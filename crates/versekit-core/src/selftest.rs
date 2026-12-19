@@ -61,6 +61,26 @@ const SMALLEST_LIST: usize = 5;
 /// A field is looked at only in lists of at least this many entries.
 const SMALLEST_FOR_FIELDS: usize = 10;
 
+/// The list whose entries of clothing are not counted: the game took the changeable slots off clothing.
+const PARTS_LIST: &str = "teile.teile";
+/// The field of an entry of [`PARTS_LIST`] with its type.
+const PART_TYPE_FIELD: &str = "typ";
+/// Types starting with this are clothing.
+const CLOTHING_PREFIX: &str = "Char_";
+
+/// How many entries of `area` count for the size of the list `list`: all, but in [`PARTS_LIST`] not the clothing.
+fn counted(list: &str, area: &Area) -> usize {
+    if list != PARTS_LIST {
+        return area.entries.len();
+    }
+    area.entries
+        .values()
+        .filter(
+            |entry| !matches!(entry.get(PART_TYPE_FIELD), Some(Leaf::Text(kind)) if kind.starts_with(CLOTHING_PREFIX)),
+        )
+        .count()
+}
+
 /// One thing that stands out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finding {
@@ -182,7 +202,7 @@ pub fn check(previous: Option<&Stand>, new: &Stand, guards: &[Triggered]) -> Vec
         }
         for (list, before) in previous.areas.iter().filter(|(list, _)| !GAPS.contains(&list.as_str())) {
             let now = new.areas.get(list);
-            let entries = now.map_or(0, |area| area.entries.len());
+            let entries = now.map_or(0, |area| counted(list, area));
             if list == AREA_FORMS {
                 for structure in before.entries.keys() {
                     if now.is_some_and(|area| !area.entries.contains_key(structure)) {
@@ -191,7 +211,7 @@ pub fn check(previous: Option<&Stand>, new: &Stand, guards: &[Triggered]) -> Vec
                 }
                 continue;
             }
-            let old = before.entries.len();
+            let old = counted(list, before);
             if old >= SMALLEST_LIST && list_guard::too_few(entries, old) {
                 found.push(Finding::Fewer { list: list.clone(), now: entries, before: old });
             } else if let Some(now) = now
@@ -318,7 +338,8 @@ impl Watched {
             ("gesehen".into(), Value::Bool(self.seen)),
         ]);
         let file = paths.app_file(WATCH_FILE);
-        if let Err(error) = jsonio::write_text_atomic(&file, &jsonio::dumps(&data, Some(1), false), jsonio::Newline::Keep)
+        if let Err(error) =
+            jsonio::write_text_atomic(&file, &jsonio::dumps(&data, Some(1), false), jsonio::Newline::Keep)
         {
             crate::errors::record("selftest.save", &error);
         }
@@ -444,6 +465,32 @@ mod tests {
         );
     }
 
+    /// A stand with a parts list of `ship_parts` ship parts and `clothing` pieces of clothing.
+    fn parts_stand(build: &str, ship_parts: usize, clothing: usize) -> Stand {
+        let mut stand = Stand::new("LIVE", build, "2026-12-16", "archiv-4");
+        let entry = |kind: String| BTreeMap::from([(PART_TYPE_FIELD.to_string(), Leaf::Text(kind))]);
+        let mut list = BTreeMap::new();
+        for i in 0..ship_parts {
+            list.insert(format!("p{i}"), entry("Cooler".into()));
+        }
+        for i in 0..clothing {
+            list.insert(format!("c{i}"), entry("Char_Clothing_Torso_1".into()));
+        }
+        stand.areas.insert(PARTS_LIST.into(), Area { entries: list });
+        stand
+    }
+
+    #[test]
+    fn clothing_leaving_the_parts_list_says_nothing_but_lost_ship_parts_do() {
+        let before = parts_stand("1", 2000, 1500);
+        assert_eq!(check(Some(&before), &parts_stand("2", 2000, 0), &[]), []);
+        assert_eq!(
+            check(Some(&before), &parts_stand("2", 1000, 1500), &[]),
+            [Finding::Fewer { list: PARTS_LIST.into(), now: 1000, before: 2000 }],
+            "the numbers leave the clothing out"
+        );
+    }
+
     /// The thresholds on real stands: `VERSEKIT_SELFTEST_DATA` names a copy of a data folder with stands. Each stand
     /// against the one before of its channel must say nothing; with the largest list halved it must name that list.
     /// Prints numbers only.
@@ -474,7 +521,8 @@ mod tests {
             wrong.extend(found);
             // Each list halved on its own.
             let (mut caught, mut small, mut missed) = (0, Vec::new(), Vec::new());
-            let lists = now.areas.iter().filter(|(name, _)| name.as_str() != AREA_FORMS && !GAPS.contains(&name.as_str()));
+            let lists =
+                now.areas.iter().filter(|(name, _)| name.as_str() != AREA_FORMS && !GAPS.contains(&name.as_str()));
             for (name, area) in lists {
                 let half = area.entries.len() / 2;
                 if before.areas.get(name).is_none_or(|a| a.entries.len() < SMALLEST_LIST) {
@@ -512,7 +560,8 @@ mod tests {
         let paths = folder_paths(&dir.to_string_lossy());
         let write = |places: usize| {
             let entries: Vec<String> = (0..places).map(|i| format!("\"o{i}\": \"Ort {i}\"")).collect();
-            std::fs::write(paths.app_file("orte-namen.json"), format!("{{\"orte\": {{{}}}}}", entries.join(", "))).unwrap();
+            std::fs::write(paths.app_file("orte-namen.json"), format!("{{\"orte\": {{{}}}}}", entries.join(", ")))
+                .unwrap();
         };
         write(30);
         assert_eq!(watch(&paths), [], "the first look only remembers");

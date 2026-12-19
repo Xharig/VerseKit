@@ -127,12 +127,7 @@ pub fn sample_rows() -> Rows {
 /// The overlay as the player's settings draw it, inside a frame of the game. `opacity` is 0.3 … 1.0.
 ///
 /// What the overlay learned in the frame comes back, for a test: in the picture it must always be nothing.
-pub fn overlay_picture(
-    ui: &mut Ui,
-    scheme: &Scheme,
-    opacity: f32,
-    bar: BarSide,
-) -> overlay::Output {
+pub fn overlay_picture(ui: &mut Ui, scheme: &Scheme, opacity: f32, bar: BarSide) -> overlay::Output {
     let mut learned = overlay::Output::default();
     frame(ui, scheme, &t("as_vorschau_name"), FRAME_HEIGHT, |ui, rect| {
         let rows = sample_rows();
@@ -616,8 +611,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut out =
-                ctx.run_ui(input, |ui| learned = overlay_picture(ui, scheme, 0.9, BarSide::Top));
+            let mut out = ctx.run_ui(input, |ui| learned = overlay_picture(ui, scheme, 0.9, BarSide::Top));
             out.textures_delta.clear();
             assert!(ctx.memory(|m| m.focused()).is_none(), "the picture took the focus at step {step}");
             assert!(learned.actions.is_empty() && learned.drag.is_none(), "step {step}: {learned:?}");
@@ -641,8 +635,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut out =
-                ctx.run_ui(input, |ui| *learned = overlay_picture(ui, scheme, 0.9, BarSide::Top));
+            let mut out = ctx.run_ui(input, |ui| *learned = overlay_picture(ui, scheme, 0.9, BarSide::Top));
             out.textures_delta.clear();
         };
         // A few frames so that the buttons have their places.

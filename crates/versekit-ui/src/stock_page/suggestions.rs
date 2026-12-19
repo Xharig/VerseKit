@@ -747,7 +747,8 @@ mod tests {
             .replace('\\', "/");
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).expect("folder");
-        let paths = Paths::new(Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, home.as_str())], &home));
+        let paths =
+            Paths::new(Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, home.as_str())], &home));
         let write = |name: &str, text: &str| std::fs::write(paths.app_file(name), text).expect("file");
         write("orte.json", r#"{"format": 1, "orte": ["Levski", "Area 18"]}"#);
         write("orte-gelernt.json", r#"{"orte": {"1": "levski", "2": "outpost"}, "gelesen": {}}"#);
@@ -1290,11 +1291,17 @@ mod tests {
         assert_eq!(pieces_of(&paths, "Gold", "Levski"), None, "the place first, emptied");
         assert_eq!(pieces_of(&paths, "Gold", ""), Some(18.5), "the rest without a place");
         let message = bench.state.message.take().expect("a message");
-        assert_eq!(message.text, tf("s_lj_abgebucht_eins", &[("name", Arg::from("Gold")), ("menge", Arg::from(scu(68.0)))]));
+        assert_eq!(
+            message.text,
+            tf("s_lj_abgebucht_eins", &[("name", Arg::from("Gold")), ("menge", Arg::from(scu(68.0)))])
+        );
         let before = trade_on_disk(&paths);
         bench.press_button("Abbuchen: Stims");
         assert_eq!(trade_on_disk(&paths), before, "noted only, the stock stays");
-        assert_eq!(bench.state.message.as_ref().map(|m| m.text.clone()), Some(tf("s_lj_vermerkt_eins", &[("name", Arg::from("Stims"))])));
+        assert_eq!(
+            bench.state.message.as_ref().map(|m| m.text.clone()),
+            Some(tf("s_lj_vermerkt_eins", &[("name", Arg::from("Stims"))]))
+        );
         assert_eq!(Decisions::load(&paths).len(), 2);
         assert!(!shows(&bench.settle(), "Laut Log neu"), "nothing open any more");
         let _ = std::fs::remove_dir_all(home);

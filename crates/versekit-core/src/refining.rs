@@ -168,11 +168,8 @@ impl Methods {
     /// nothing.
     pub fn recommend(&self, first: Option<&str>, second: Option<&str>) -> (&'static str, Vec<&'static str>) {
         let mut order: Vec<&str> = Vec::new();
-        for axis in [first, second]
-            .into_iter()
-            .flatten()
-            .filter(|a| position(a).is_some())
-            .chain(["ertrag", "kosten", "tempo"])
+        for axis in
+            [first, second].into_iter().flatten().filter(|a| position(a).is_some()).chain(["ertrag", "kosten", "tempo"])
         {
             if !order.contains(&axis) {
                 order.push(axis);

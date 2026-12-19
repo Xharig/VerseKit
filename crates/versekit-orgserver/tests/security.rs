@@ -63,7 +63,10 @@ fn without_https_the_server_runs_only_in_the_test_mode() {
     let direct = get(&server, "/", &[]);
     assert_eq!(direct.status, 403, "a request that did not come over HTTPS");
     assert!(text(&direct).contains("HTTPS"));
-    let api = server.handle_at(&Request::new("POST", "/versekit/v1/device/code", &[("X-Forwarded-Proto", "http")], b"scope=stock%3Aread"), T0);
+    let api = server.handle_at(
+        &Request::new("POST", "/versekit/v1/device/code", &[("X-Forwarded-Proto", "http")], b"scope=stock%3Aread"),
+        T0,
+    );
     assert_eq!(api.status, 403);
     for headers in [&[("X-Forwarded-Proto", "https")][..], &[("Forwarded", "for=1.2.3.4;proto=https")][..]] {
         let answer = get(&server, "/", headers);
@@ -111,7 +114,11 @@ fn the_public_page_says_only_setup_incomplete_and_the_administration_names_the_f
     let answer = server.handle_at(&Request::new("POST", "/admin/login", &headers, body.as_bytes()), T0);
     assert_eq!(answer.status, 303);
     let session = header(&answer, "Set-Cookie").unwrap().split(';').next().unwrap().to_string();
-    let overview = text(&get(&server, "/admin", &[("X-Forwarded-Proto", "https"), ("Cookie", session.as_str()), ("Accept-Language", "de")]));
+    let overview = text(&get(
+        &server,
+        "/admin",
+        &[("X-Forwarded-Proto", "https"), ("Cookie", session.as_str()), ("Accept-Language", "de")],
+    ));
     assert!(overview.contains("1 Anfragen ohne HTTPS abgewiesen"), "{overview}");
     assert!(overview.contains("Uhr plausibel") && overview.contains("Admin-Passwort aus der Umgebung"), "{overview}");
 }
@@ -152,7 +159,11 @@ fn a_refresh_token_used_again_ends_the_login_and_an_unused_one_runs_out() {
     let idle = logged_in(&server, T0);
     let ninety_days = 90 * 86_400;
     let kept = refresh(&server, &idle, T0 + ninety_days - 60)["refresh_token"].as_str().unwrap().to_string();
-    assert_eq!(refresh(&server, &kept, T0 + 2 * ninety_days)["error"], "invalid_grant", "unused for 90 days it ran out");
+    assert_eq!(
+        refresh(&server, &kept, T0 + 2 * ninety_days)["error"],
+        "invalid_grant",
+        "unused for 90 days it ran out"
+    );
 }
 
 #[test]
@@ -163,11 +174,20 @@ fn waiting_logins_and_wrong_keys_on_the_panel_are_braked() {
     }
     let over = post(&server, "/versekit/v1/device/code", "scope=stock%3Aread", T0);
     assert_eq!((over.status, header(&over, "Retry-After")), (429, Some("60")));
-    assert_eq!(post(&server, "/versekit/v1/device/code", "scope=stock%3Aread", T0 + 601).status, 200, "the old codes ran out");
+    assert_eq!(
+        post(&server, "/versekit/v1/device/code", "scope=stock%3Aread", T0 + 601).status,
+        200,
+        "the old codes ran out"
+    );
 
     let server = member_server();
     let codes: Vec<String> = (0..8)
-        .map(|_| post(&server, "/versekit/v1/device/code", "scope=stock%3Aread", T0).json_body()["user_code"].as_str().unwrap().to_string())
+        .map(|_| {
+            post(&server, "/versekit/v1/device/code", "scope=stock%3Aread", T0).json_body()["user_code"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
         .collect();
     let mut wrong = 0;
     'codes: for code in &codes {
@@ -180,22 +200,38 @@ fn waiting_logins_and_wrong_keys_on_the_panel_are_braked() {
         }
     }
     let last = codes.last().unwrap();
-    let held = String::from_utf8_lossy(&post(&server, "/device", &format!("user_code={last}&key={KEY}&action=show"), T0 + 1).body).into_owned();
+    let held = String::from_utf8_lossy(
+        &post(&server, "/device", &format!("user_code={last}&key={KEY}&action=show"), T0 + 1).body,
+    )
+    .into_owned();
     assert!(held.contains("zu viele falsche Schlüssel"), "even the right key waits for the rest of the minute: {held}");
-    let later = String::from_utf8_lossy(&post(&server, "/device", &format!("user_code={last}&key={KEY}&action=show"), T0 + 60).body).into_owned();
+    let later = String::from_utf8_lossy(
+        &post(&server, "/device", &format!("user_code={last}&key={KEY}&action=show"), T0 + 60).body,
+    )
+    .into_owned();
     assert!(later.contains("Hallo Testpilot"), "the next minute the right key works: {later}");
 }
 
 #[test]
 fn the_page_of_the_rights_carries_a_ticket_and_never_the_key() {
     let server = member_server();
-    let code = post(&server, "/versekit/v1/device/code", "scope=stock%3Aread", T0).json_body()["user_code"].as_str().unwrap().to_string();
-    let rights = String::from_utf8_lossy(&post(&server, "/device", &format!("user_code={code}&key={KEY}&action=show"), T0).body).into_owned();
+    let code = post(&server, "/versekit/v1/device/code", "scope=stock%3Aread", T0).json_body()["user_code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let rights =
+        String::from_utf8_lossy(&post(&server, "/device", &format!("user_code={code}&key={KEY}&action=show"), T0).body)
+            .into_owned();
     assert!(!rights.contains(KEY), "the key is not in the page");
     let ticket = rights.split("name=\"ticket\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
-    let forged = post(&server, "/device", &format!("user_code={code}&ticket=0000&action=approve&scope=stock%3Aread"), T0);
-    assert!(String::from_utf8_lossy(&forged.body).contains("Der Schlüssel stimmt nicht."), "a made-up ticket is no key");
-    let done = post(&server, "/device", &format!("user_code={code}&ticket={ticket}&action=approve&scope=stock%3Aread"), T0);
+    let forged =
+        post(&server, "/device", &format!("user_code={code}&ticket=0000&action=approve&scope=stock%3Aread"), T0);
+    assert!(
+        String::from_utf8_lossy(&forged.body).contains("Der Schlüssel stimmt nicht."),
+        "a made-up ticket is no key"
+    );
+    let done =
+        post(&server, "/device", &format!("user_code={code}&ticket={ticket}&action=approve&scope=stock%3Aread"), T0);
     assert!(String::from_utf8_lossy(&done.body).contains("Freigegeben"), "the ticket confirms");
 }
 
@@ -212,12 +248,18 @@ fn a_delivery_beyond_reason_is_refused() {
         "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code={}",
         code["device_code"].as_str().unwrap()
     );
-    let access = post(&server, "/versekit/v1/token", &form, T0).json_body()["access_token"].as_str().unwrap().to_string();
+    let access =
+        post(&server, "/versekit/v1/token", &form, T0).json_body()["access_token"].as_str().unwrap().to_string();
     let bearer = format!("Bearer {access}");
     let deliver = |quantity: &str| {
         let body = format!(r#"{{"items":[{{"item":"Quantanium","quantity":{quantity}}}]}}"#);
         server.handle_at(
-            &Request::new("POST", "/versekit/v1/orders/a1/deliveries", &[("Authorization", bearer.as_str()), ("Idempotency-Key", quantity)], body.as_bytes()),
+            &Request::new(
+                "POST",
+                "/versekit/v1/orders/a1/deliveries",
+                &[("Authorization", bearer.as_str()), ("Idempotency-Key", quantity)],
+                body.as_bytes(),
+            ),
             T0,
         )
     };

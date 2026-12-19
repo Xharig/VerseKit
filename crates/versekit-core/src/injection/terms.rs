@@ -389,7 +389,9 @@ mod tests {
             ("part".into(), given(None)),
             ("none".into(), given(None)),
         ]);
-        let giver = |title: &str| entry_for(&table, title).and_then(|e| get(e, GIVER)).and_then(Value::as_str).map(str::to_string);
+        let giver = |title: &str| {
+            entry_for(&table, title).and_then(|e| get(e, GIVER)).and_then(Value::as_str).map(str::to_string)
+        };
         assert_eq!(giver("one").as_deref(), Some("Headhunters"));
         assert_eq!(giver("same").as_deref(), Some("Bit Zeros"));
         assert_eq!(giver("two"), None, "two givers name none");
@@ -440,7 +442,10 @@ mod tests {
         assert_eq!(line(r#"{"belohnung_ca": 34000}"#, &de, false).as_deref(), Some("# Belohnung: ca. 34.000 aUEC"));
         assert_eq!(line(r#"{"belohnung_ca": 34000}"#, &en, false).as_deref(), Some("# Payout: approx. 34,000 aUEC"));
         assert_eq!(line(r#"{"belohnung": [1000, 3000]}"#, &de, false).as_deref(), Some("# Belohnung: ca. 1.000 aUEC"));
-        assert_eq!(line(r#"{"belohnung": 5000, "belohnung_ca": 100}"#, &de, false).as_deref(), Some("# Belohnung: 5.000 aUEC"));
+        assert_eq!(
+            line(r#"{"belohnung": 5000, "belohnung_ca": 100}"#, &de, false).as_deref(),
+            Some("# Belohnung: 5.000 aUEC")
+        );
         assert_eq!(line(r#"{"warte": 15}"#, &de, false), None, "no payout, no line");
         assert_eq!(line(r#"{"belohnung_ca": 34000}"#, &de, true), None, "the blueprint block has its own line");
     }
@@ -457,7 +462,9 @@ mod tests {
             ("tiers".into(), paid(Some(1_000))),
             ("tiers".into(), paid(Some(3_000))),
         ]);
-        let reward = |title: &str| entry_for(&table, title).and_then(|e| e.iter().find(|(k, _)| k == "belohnung")).map(|(_, v)| v.clone());
+        let reward = |title: &str| {
+            entry_for(&table, title).and_then(|e| e.iter().find(|(k, _)| k == "belohnung")).map(|(_, v)| v.clone())
+        };
         assert_eq!(reward("fixed"), Some(Value::int(134_500)));
         assert_eq!(reward("computed"), None);
         assert_eq!(reward("mixed"), None);

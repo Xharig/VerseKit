@@ -214,7 +214,10 @@ mod tests {
             assert_eq!(found.hits.first().map(|h| h.index), Some(0), "{typed}");
             assert_eq!(&ships[0][found.hits[0].matched.clone()], "Hyūn", "{typed}");
         }
-        assert!(suggest("Hyün", &ships).hits.iter().all(|h| h.tier == Tier::Typo), "the plain search finds it only as a typo");
+        assert!(
+            suggest("Hyün", &ships).hits.iter().all(|h| h.tier == Tier::Typo),
+            "the plain search finds it only as a typo"
+        );
     }
 
     #[test]

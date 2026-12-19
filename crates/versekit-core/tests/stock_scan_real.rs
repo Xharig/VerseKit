@@ -41,10 +41,10 @@ use std::path::{Path, PathBuf};
 
 use versekit_core::blueprint_scan::{Certainty, Names};
 use versekit_core::refinery_scan::Area;
+use versekit_core::stock_scan::important::{Group, add_important_names, important_names};
 use versekit_core::stock_scan::{
     CardOutcome, GameTexts, Unit, card_frames, read_card, read_card_where, stock_names, translation_pairs,
 };
-use versekit_core::stock_scan::important::{Group, add_important_names, important_names};
 use versekit_core::win_ocr::{Bitmap, Recognition};
 
 /// A screenshot as BGRA.
@@ -290,12 +290,21 @@ impl Sheets {
         for dy in 0..i64::from(ch) {
             for dx in 0..i64::from(cw) {
                 let (x, y) = (part.0 - 2 + dx / zoom, part.1 - 2 + dy / zoom);
-                if x < 0 || y < 0 || x >= bitmap.width || y >= bitmap.height || x > part.0 + part.2 + 1 || y > part.1 + part.3 + 1
+                if x < 0
+                    || y < 0
+                    || x >= bitmap.width
+                    || y >= bitmap.height
+                    || x > part.0 + part.2 + 1
+                    || y > part.1 + part.3 + 1
                 {
                     continue;
                 }
                 let p = ((y * bitmap.width + x) * 4) as usize;
-                entry.0.put_pixel(cx + dx as u32, cy + dy as u32, image::Rgba([bitmap.raw[p + 2], bitmap.raw[p + 1], bitmap.raw[p], 255]));
+                entry.0.put_pixel(
+                    cx + dx as u32,
+                    cy + dy as u32,
+                    image::Rgba([bitmap.raw[p + 2], bitmap.raw[p + 1], bitmap.raw[p], 255]),
+                );
             }
         }
         let place = format!("{group}{:02}/{at:02}", entry.2);
@@ -327,8 +336,10 @@ fn box_inside(b: Area) -> Area {
 fn windows_ammo(bitmap: &Bitmap, b: Area) -> Option<String> {
     use versekit_core::refinery_scan::{Job, Mode, Ocr};
     let (strip, _) = versekit_core::stock_scan::count_strip(bitmap, &[b])?;
-    let jobs: Vec<Job> =
-        [0.5, 0.75, 1.0].iter().map(|&scale| Job { area: (0, 0, strip.width, strip.height), scale, mode: Mode::Plain }).collect();
+    let jobs: Vec<Job> = [0.5, 0.75, 1.0]
+        .iter()
+        .map(|&scale| Job { area: (0, 0, strip.width, strip.height), scale, mode: Mode::Plain })
+        .collect();
     let readings: Vec<String> = Recognition::new(&strip)
         .read(&jobs)
         .ok()?
@@ -384,7 +395,8 @@ fn greyish(bitmap: &Bitmap, part: Area) -> bool {
 fn survey_of_count_boxes() {
     use versekit_core::stock_scan::glyphs::{Ink, cells, font, judge, read};
     use versekit_core::stock_scan::{count_boxes, light_boxes};
-    let (Some(folder), Some(out)) = (std::env::var_os("VERSEKIT_GLYPH_SURVEY"), std::env::var_os("VERSEKIT_STOCK_SHEETS"))
+    let (Some(folder), Some(out)) =
+        (std::env::var_os("VERSEKIT_GLYPH_SURVEY"), std::env::var_os("VERSEKIT_STOCK_SHEETS"))
     else {
         return;
     };
@@ -418,7 +430,11 @@ fn survey_of_count_boxes() {
             };
             // A box of the ammunition grouped by what the text recognition of Windows reads in it, where two of its
             // readings agree on `<number>/<number>`.
-            let read = if wide { windows_ammo(&bitmap, b).map_or(read.clone(), |t| format!("{read}-{}", t.replace('/', "_"))) } else { read };
+            let read = if wide {
+                windows_ammo(&bitmap, b).map_or(read.clone(), |t| format!("{read}-{}", t.replace('/', "_")))
+            } else {
+                read
+            };
             let place = sheets.put(&format!("box-{read}-"), &bitmap, b);
             let judged: Vec<String> = found
                 .iter()
@@ -450,7 +466,8 @@ fn survey_of_quality_fields() {
     use versekit_core::refinery_scan::{Job, Ocr};
     use versekit_core::stock_scan::glyphs::{Ink, cells, font, judge, read_whole};
     use versekit_core::stock_scan::{CARD_PASSES, card_lines, field_number, quality_field, read_lines};
-    let (Some(folder), Some(out)) = (std::env::var_os("VERSEKIT_GLYPH_SURVEY"), std::env::var_os("VERSEKIT_STOCK_SHEETS"))
+    let (Some(folder), Some(out)) =
+        (std::env::var_os("VERSEKIT_GLYPH_SURVEY"), std::env::var_os("VERSEKIT_STOCK_SHEETS"))
     else {
         return;
     };
@@ -466,7 +483,8 @@ fn survey_of_quality_fields() {
         let Some((frame, _)) = card_and_pointer(&bitmap) else { continue };
         let scale = |s: f64| (s * 1440.0 / bitmap.height as f64).clamp(1.0, 6.0);
         let inner = (frame.0 + 4, frame.1 + 4, frame.2 - 8, frame.3 - 8);
-        let jobs: Vec<Job> = CARD_PASSES.iter().map(|(s, mode)| Job { area: inner, scale: scale(*s), mode: *mode }).collect();
+        let jobs: Vec<Job> =
+            CARD_PASSES.iter().map(|(s, mode)| Job { area: inner, scale: scale(*s), mode: *mode }).collect();
         let line = Recognition::new(&bitmap)
             .read(&jobs)
             .expect("read")
@@ -494,7 +512,9 @@ fn survey_of_quality_fields() {
                                     Some((c, s, lead)) => format!("{l}-{r}:{c}:{s:.2}:{lead:.2}"),
                                     None => format!("{l}-{r}:?"),
                                 },
-                                Mark::Speck { columns, low } => format!("{}-{}:{}", columns.0, columns.1, if *low { "." } else { "'" }),
+                                Mark::Speck { columns, low } => {
+                                    format!("{}-{}:{}", columns.0, columns.1, if *low { "." } else { "'" })
+                                }
                             }));
                             out
                         })
@@ -680,10 +700,13 @@ fn groups_of(samples: &[Vec<f64>]) -> Vec<(Vec<f64>, usize)> {
     for _ in 0..10 {
         members = vec![Vec::new(); centres.len()];
         for s in samples {
-            let best = (0..centres.len()).max_by(|&a, &b| likeness(s, &centres[a]).total_cmp(&likeness(s, &centres[b]))).expect("a centre");
+            let best = (0..centres.len())
+                .max_by(|&a, &b| likeness(s, &centres[a]).total_cmp(&likeness(s, &centres[b])))
+                .expect("a centre");
             members[best].push(s);
         }
-        centres = members.iter().zip(&centres).map(|(m, c)| if m.is_empty() { c.clone() } else { mean_of(m) }).collect();
+        centres =
+            members.iter().zip(&centres).map(|(m, c)| if m.is_empty() { c.clone() } else { mean_of(m) }).collect();
     }
     let kept: Vec<(Vec<f64>, usize)> =
         members.iter().zip(centres).filter(|(m, _)| m.len() >= GROUP_LEAST).map(|(m, c)| (c, m.len())).collect();
@@ -697,7 +720,8 @@ fn groups_of(samples: &[Vec<f64>]) -> Vec<(Vec<f64>, usize)> {
 #[ignore = "reads test pictures of the game"]
 fn labelled_digits_are_read_right_or_not_at_all() {
     use versekit_core::stock_scan::glyphs::{Ink, font, read, read_whole};
-    let (Some(labels), Some(folder)) = (std::env::var_os("VERSEKIT_GLYPH_LABELS"), std::env::var_os("VERSEKIT_GLYPH_SURVEY"))
+    let (Some(labels), Some(folder)) =
+        (std::env::var_os("VERSEKIT_GLYPH_LABELS"), std::env::var_os("VERSEKIT_GLYPH_SURVEY"))
     else {
         return;
     };
@@ -710,7 +734,8 @@ fn labelled_digits_are_read_right_or_not_at_all() {
         if !list.exists() {
             continue;
         }
-        let digits = fonts.as_ref().map_or_else(|| font(name), |f| f.iter().find(|f| f.name == name)).expect("the font");
+        let digits =
+            fonts.as_ref().map_or_else(|| font(name), |f| f.iter().find(|f| f.name == name)).expect("the font");
         let amount = name == "amount";
         let mut by_label: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
         for (file, part, writing) in labelled(&list) {
@@ -721,7 +746,8 @@ fn labelled_digits_are_read_right_or_not_at_all() {
             // An amount is labelled without its point (`0509SCU`): the point is no cell.
             let got = ink.as_ref().and_then(|ink| {
                 if amount {
-                    versekit_core::stock_scan::glyphs::read_number(digits, ink).map(|n| format!("{}SCU", n.replace('.', "")))
+                    versekit_core::stock_scan::glyphs::read_number(digits, ink)
+                        .map(|n| format!("{}SCU", n.replace('.', "")))
                 } else if dark {
                     read(digits, ink)
                 } else {
@@ -737,7 +763,10 @@ fn labelled_digits_are_read_right_or_not_at_all() {
                         if let Some((best, score, lead)) = judge(digits, &cell.grid)
                             && best != c
                         {
-                            astray.push((lead, format!("{name}: {file} {part:?} {c} looks like {best} {score:.2} lead {lead:.2}")));
+                            astray.push((
+                                lead,
+                                format!("{name}: {file} {part:?} {c} looks like {best} {score:.2} lead {lead:.2}"),
+                            ));
                         }
                     }
                 }
@@ -1033,7 +1062,10 @@ fn show_what_was_read(bitmap: &Bitmap, pointer: (i64, i64), names: &Names) {
         println!("   line {:.0},{:.0}-{:.0},{:.0}: {}", line.left, line.top, line.right, line.bottom, line.text);
     }
     let card = versekit_core::stock_scan::card_by_writing(&lines, pointer, bitmap.height as f64);
-    println!("   card by writing: {card:?}; hovered tile: {:?}", versekit_core::stock_scan::hovered_tile(bitmap, pointer));
+    println!(
+        "   card by writing: {card:?}; hovered tile: {:?}",
+        versekit_core::stock_scan::hovered_tile(bitmap, pointer)
+    );
     if let Some(card) = card {
         use versekit_core::stock_scan::{CARD_PASSES, card_lines, read_lines};
         let jobs: Vec<Job> =
@@ -1042,13 +1074,17 @@ fn show_what_was_read(bitmap: &Bitmap, pointer: (i64, i64), names: &Names) {
             let lines = card_lines(&words);
             let r = read_lines(&lines, names, None);
             let shown: Vec<&String> = lines.iter().map(|(t, _)| t).take(3).collect();
-            println!("   card pass: {:?} {:?} labelled {} {:?}", r.reading.certainty, r.reading.name, r.labelled, shown);
+            println!(
+                "   card pass: {:?} {:?} labelled {} {:?}",
+                r.reading.certainty, r.reading.name, r.labelled, shown
+            );
         }
     }
     if let Some(tile) = versekit_core::stock_scan::hovered_tile(bitmap, pointer) {
         use versekit_core::stock_scan::{STACK_PASSES, corner_written, stack_corner};
         let corner = stack_corner(tile);
-        let jobs: Vec<Job> = STACK_PASSES.iter().map(|(s, mode)| Job { area: corner, scale: scale(*s), mode: *mode }).collect();
+        let jobs: Vec<Job> =
+            STACK_PASSES.iter().map(|(s, mode)| Job { area: corner, scale: scale(*s), mode: *mode }).collect();
         let read: Vec<Vec<String>> = Recognition::new(bitmap)
             .read(&jobs)
             .expect("read")
@@ -1086,8 +1122,10 @@ fn show_what_was_read(bitmap: &Bitmap, pointer: (i64, i64), names: &Names) {
         let boxes = count_boxes(bitmap, area);
         match count_box_at(&boxes, (pointer.0 as f64, pointer.1 as f64), bitmap.height as f64) {
             Some((b, pitch)) => {
-                let marks: Vec<String> =
-                    count_marks(bitmap, b).iter().map(|m| format!("{}x{}@{},{}", m.2, m.3, m.0 - b.0, m.1 - b.1)).collect();
+                let marks: Vec<String> = count_marks(bitmap, b)
+                    .iter()
+                    .map(|m| format!("{}x{}@{},{}", m.2, m.3, m.0 - b.0, m.1 - b.1))
+                    .collect();
                 println!("   box {b:?} pitch {pitch:?} of {} boxes: marks {marks:?}", boxes.len());
                 if let Some((strip, _)) = versekit_core::stock_scan::count_strip(bitmap, &[b]) {
                     let jobs: Vec<Job> = [0.35, 0.5, 0.75, 1.0, 1.5, 2.0]
@@ -1119,12 +1157,18 @@ fn show_goods_passes(bitmap: &Bitmap, frame: Area, names: &Names, texts: Option<
     use versekit_core::stock_scan::{CARD_PASSES, GOODS_PASSES, card_lines, goods_line, read_lines};
     let scale = |s: f64| (s * 1440.0 / bitmap.height as f64).clamp(1.0, 6.0);
     let inner = (frame.0 + 4, frame.1 + 4, frame.2 - 8, frame.3 - 8);
-    let jobs: Vec<Job> = CARD_PASSES.iter().map(|(s, mode)| Job { area: inner, scale: scale(*s), mode: *mode }).collect();
+    let jobs: Vec<Job> =
+        CARD_PASSES.iter().map(|(s, mode)| Job { area: inner, scale: scale(*s), mode: *mode }).collect();
     let mut line_frame = None;
     for words in Recognition::new(bitmap).read(&jobs).expect("read") {
         let r = read_lines(&card_lines(&words), names, texts);
         line_frame = line_frame.or(r.goods_frame);
-        println!("   card pass goods {:?} capacity {:?} lines {:?}", r.goods, r.capacity_value, r.lines.iter().skip(1).collect::<Vec<_>>());
+        println!(
+            "   card pass goods {:?} capacity {:?} lines {:?}",
+            r.goods,
+            r.capacity_value,
+            r.lines.iter().skip(1).collect::<Vec<_>>()
+        );
     }
     let Some(f) = line_frame else { return };
     let field = versekit_core::stock_scan::quality_field(bitmap, f, frame);
@@ -1156,7 +1200,12 @@ fn show_goods_passes(bitmap: &Bitmap, frame: Area, names: &Names, texts: Option<
     }
     let margin = 0.008 * bitmap.height as f64;
     let right = (f.2 + margin).max((frame.0 + frame.2) as f64 - margin / 2.0);
-    let area = ((f.0 - margin) as i64, (f.1 - margin) as i64, (right - f.0 + margin) as i64, (f.3 - f.1 + 2.0 * margin) as i64);
+    let area = (
+        (f.0 - margin) as i64,
+        (f.1 - margin) as i64,
+        (right - f.0 + margin) as i64,
+        (f.3 - f.1 + 2.0 * margin) as i64,
+    );
     let jobs: Vec<Job> = GOODS_PASSES.iter().map(|(s, mode)| Job { area, scale: scale(*s), mode: *mode }).collect();
     for words in Recognition::new(bitmap).read(&jobs).expect("read") {
         let text = words.iter().map(|w| w.t.as_str()).collect::<Vec<_>>().join(" ");
@@ -1171,7 +1220,8 @@ fn show_name_density(bitmap: &Bitmap, frame: Area) {
     use versekit_core::stock_scan::{CARD_PASSES, card_lines, is_label};
     let scale = |s: f64| (s * 1440.0 / bitmap.height as f64).clamp(1.0, 6.0);
     let inner = (frame.0 + 4, frame.1 + 4, frame.2 - 8, frame.3 - 8);
-    let jobs: Vec<Job> = CARD_PASSES.iter().map(|(s, mode)| Job { area: inner, scale: scale(*s), mode: *mode }).collect();
+    let jobs: Vec<Job> =
+        CARD_PASSES.iter().map(|(s, mode)| Job { area: inner, scale: scale(*s), mode: *mode }).collect();
     for words in Recognition::new(bitmap).read(&jobs).expect("read") {
         for (text, f) in card_lines(&words).iter().take_while(|(t, _)| !is_label(t)) {
             let chars = text.chars().filter(|c| !c.is_whitespace()).count().max(1) as f64;
@@ -1297,7 +1347,11 @@ fn every_set_holds_its_share() {
         }
         let right: usize = counts.values().map(|c| c.right).sum();
         let share = right as f64 / items.len().max(1) as f64;
-        println!("SET {file}: {right} of {} sure and right ({:.0} %), sure and wrong {wrong:?}", items.len(), share * 100.0);
+        println!(
+            "SET {file}: {right} of {} sure and right ({:.0} %), sure and wrong {wrong:?}",
+            items.len(),
+            share * 100.0
+        );
         if !wrong.is_empty() {
             failed.push(format!("{file}: sure and wrong {wrong:?}"));
         }
@@ -1342,8 +1396,9 @@ fn the_product_reads_nothing_at_the_inventory_terminal() {
             let name = item["datei"].as_str().expect("datei");
             let pointer = (item["zeiger"][0].as_i64().expect("x"), item["zeiger"][1].as_i64().expect("y"));
             let bitmap = bitmap_of(&folder.join(name));
-            let outcome = read_card_where(&bitmap, pointer, &mut Recognition::new(&bitmap), &names, texts.as_ref(), false)
-                .expect("read");
+            let outcome =
+                read_card_where(&bitmap, pointer, &mut Recognition::new(&bitmap), &names, texts.as_ref(), false)
+                    .expect("read");
             if outcome.certainty != Certainty::None {
                 read.push(format!("{name}: {:?} {:?}", outcome.certainty, outcome.name));
             }
@@ -1428,7 +1483,9 @@ fn count_list(
         }
         // The tiles of the kinds that matter (blueprint items, components, armour, weapons of a person): the
         // expected name is one of the names of the game of those kinds.
-        if let Some(group) = expected.and_then(|name| IMPORTANT.get().and_then(|all| all.get(&versekit_core::blueprint_scan::plain(name)))) {
+        if let Some(group) = expected
+            .and_then(|name| IMPORTANT.get().and_then(|all| all.get(&versekit_core::blueprint_scan::plain(name))))
+        {
             tally(important.entry(group.label().to_string()).or_default(), expected, &outcome, item);
             tally(important.entry("all".to_string()).or_default(), expected, &outcome, item);
         }

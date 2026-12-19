@@ -19,10 +19,10 @@
 //! after the other (`versekit_core::handle_query::pictures` keeps them on disk); the frame only takes what came.
 //! Until a picture is there, or when there is none, [`Pictures::show`] draws a quiet box of the same size.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2};
 use versekit_core::handle_query::pictures;
@@ -62,11 +62,8 @@ pub fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
     let picture = reader.decode().ok()?;
-    let picture = if picture.width().max(picture.height()) > SIDE_MAX {
-        picture.thumbnail(SIDE_MAX, SIDE_MAX)
-    } else {
-        picture
-    };
+    let picture =
+        if picture.width().max(picture.height()) > SIDE_MAX { picture.thumbnail(SIDE_MAX, SIDE_MAX) } else { picture };
     let rgba = picture.to_rgba8();
     Some(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
 }
@@ -167,13 +164,21 @@ impl Pictures {
                     .paint_at(ui, Rect::from_center_size(rect.center(), fit));
             }
             None => {
-                ui.painter().rect(rect, radius, color(scheme.field), Stroke::new(1.0, color(scheme.line)), StrokeKind::Inside);
+                ui.painter().rect(
+                    rect,
+                    radius,
+                    color(scheme.field),
+                    Stroke::new(1.0, color(scheme.line)),
+                    StrokeKind::Inside,
+                );
                 // A picture on its way shows the spinner in its box; one that will not come keeps the quiet box.
                 if self.is_waiting(url) {
                     let side = (size * 0.45).max(8.0);
                     let place = Rect::from_center_size(rect.center(), Vec2::splat(side));
                     if versekit_core::motion::reduced() {
-                        if let Some(image) = crate::icons::image(crate::widgets::STILL_SPINNER_ICON, scheme.accent, side) {
+                        if let Some(image) =
+                            crate::icons::image(crate::widgets::STILL_SPINNER_ICON, scheme.accent, side)
+                        {
                             image.paint_at(ui, place);
                         }
                     } else {

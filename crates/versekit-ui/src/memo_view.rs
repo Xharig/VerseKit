@@ -82,7 +82,8 @@ pub struct HeadButtons {
 /// Where the buttons of the head stand in a memo whose window is `rect`.
 pub fn head_buttons(rect: Rect) -> HeadButtons {
     let top = rect.top() + (HEAD - BUTTON) / 2.0;
-    let at = |n: f32| Rect::from_min_size(pos2(rect.right() - 4.0 - BUTTON * n - 2.0 * (n - 1.0), top), Vec2::splat(BUTTON));
+    let at =
+        |n: f32| Rect::from_min_size(pos2(rect.right() - 4.0 - BUTTON * n - 2.0 * (n - 1.0), top), Vec2::splat(BUTTON));
     HeadButtons { close: at(1.0), opacity: at(2.0), color: at(3.0), kind: at(4.0) }
 }
 
@@ -187,7 +188,13 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, view: &View, memo: &mut Memo, field: &
     let rect = ui.max_rect();
     let paper = paper(memo.color);
     let opacity = if view.transparent { memo.opacity } else { 100 };
-    ui.painter().rect(rect, CornerRadius::same(6), with_opacity(paper, opacity), Stroke::new(1.0, shade(paper, 0.78)), StrokeKind::Inside);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(6),
+        with_opacity(paper, opacity),
+        Stroke::new(1.0, shade(paper, 0.78)),
+        StrokeKind::Inside,
+    );
     let head_height = if view.movable { HEAD } else { 6.0 };
     if view.movable {
         head(ui, view, rect, memo, &mut out);
@@ -256,7 +263,11 @@ fn head(ui: &mut Ui, view: &View, rect: Rect, memo: &mut Memo, out: &mut Output)
     let band = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD));
     let paper = paper(memo.color);
     let opacity = if view.transparent { memo.opacity } else { 100 };
-    ui.painter().rect_filled(band.shrink(1.0), CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 }, with_opacity(shade(paper, 0.9), opacity));
+    ui.painter().rect_filled(
+        band.shrink(1.0),
+        CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 },
+        with_opacity(shade(paper, 0.9), opacity),
+    );
     let ground = ui.interact(head_ground(rect), ui.make_persistent_id("notiz-grund"), Sense::drag());
     if ground.drag_started() {
         out.drag = Some(Drag::Move);
@@ -265,7 +276,10 @@ fn head(ui: &mut Ui, view: &View, rect: Rect, memo: &mut Memo, out: &mut Output)
     ground.widget_info(|| WidgetInfo::labeled(Role::Button, true, &meaning));
     let _ = ground.on_hover_cursor(CursorIcon::Grab).on_hover_text(&meaning);
     if let Some(image) = crate::icons::image("sticky-note", ink_tint(), 14.0) {
-        image.paint_at(ui, Rect::from_min_size(pos2(band.left() + 7.0, band.top() + (HEAD - 14.0) / 2.0), Vec2::splat(14.0)));
+        image.paint_at(
+            ui,
+            Rect::from_min_size(pos2(band.left() + 7.0, band.top() + (HEAD - 14.0) / 2.0), Vec2::splat(14.0)),
+        );
     }
     let buttons = head_buttons(rect);
     let (icon, meaning) = kind_button(memo.kind);
@@ -278,7 +292,8 @@ fn head(ui: &mut Ui, view: &View, rect: Rect, memo: &mut Memo, out: &mut Output)
     }
     if view.transparent {
         let next = memo::next_opacity(memo.opacity);
-        let meaning = tf("s_nz_deckkraft", &[("0", Arg::from(memo.opacity.to_string())), ("1", Arg::from(next.to_string()))]);
+        let meaning =
+            tf("s_nz_deckkraft", &[("0", Arg::from(memo.opacity.to_string())), ("1", Arg::from(next.to_string()))]);
         if tool(ui, buttons.opacity, "droplet", &meaning, "deckkraft").clicked() {
             memo.opacity = next;
             out.changed = true;
@@ -309,8 +324,11 @@ mod tests {
         let scheme = versekit_core::theme::current();
         let (mut outs, mut shapes) = (Vec::new(), Vec::new());
         for events in steps {
-            let input =
-                egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)), events, ..Default::default() };
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+                events,
+                ..Default::default()
+            };
             let mut out = Output::default();
             let mut output = ctx.run_ui(input, |ui| out = show(ui, scheme, view, memo, field));
             output.textures_delta.clear();
@@ -329,11 +347,22 @@ mod tests {
     }
 
     fn press(at: Pos2, pressed: bool) -> egui::Event {
-        egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+        egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }
     }
 
     fn click_at(at: Pos2) -> Vec<Vec<egui::Event>> {
-        vec![vec![egui::Event::PointerMoved(at)], vec![egui::Event::PointerMoved(at)], vec![press(at, true)], vec![press(at, false)], vec![]]
+        vec![
+            vec![egui::Event::PointerMoved(at)],
+            vec![egui::Event::PointerMoved(at)],
+            vec![press(at, true)],
+            vec![press(at, false)],
+            vec![],
+        ]
     }
 
     fn memo() -> Memo {
@@ -349,7 +378,9 @@ mod tests {
         shapes
             .iter()
             .find_map(|c| match &c.shape {
-                egui::epaint::Shape::Rect(r) if (r.rect.width() - SIZE.x).abs() < 0.5 && r.fill != Color32::TRANSPARENT => {
+                egui::epaint::Shape::Rect(r)
+                    if (r.rect.width() - SIZE.x).abs() < 0.5 && r.fill != Color32::TRANSPARENT =>
+                {
                     Some(r.fill)
                 }
                 _ => None,
@@ -447,8 +478,15 @@ mod tests {
         m.look = look;
         let text = pos2(150.0, HEAD + 60.0);
         run_in(&ctx, &mut m, &mut field, &OPEN, click_at(text));
-        let end = egui::Event::Key { key: egui::Key::End, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
-        let (outs, _) = run_in(&ctx, &mut m, &mut field, &OPEN, vec![vec![end], vec![egui::Event::Text(" Gold".into())], vec![]]);
+        let end = egui::Event::Key {
+            key: egui::Key::End,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        let (outs, _) =
+            run_in(&ctx, &mut m, &mut field, &OPEN, vec![vec![end], vec![egui::Event::Text(" Gold".into())], vec![]]);
         assert_eq!(m.text, "Einkauf\nTitanium Gold");
         assert!(m.look.all_have(8..16, versekit_core::memo::format::BOLD), "the look stays");
         assert!(outs.iter().any(|o| o.changed) && outs.last().is_some_and(|o| o.typing));
@@ -504,7 +542,8 @@ mod tests {
         let mut m = memo();
         let b = head_buttons(window());
         let next = memo::next_opacity(m.opacity);
-        let opacity = tf("s_nz_deckkraft", &[("0", Arg::from(m.opacity.to_string())), ("1", Arg::from(next.to_string()))]);
+        let opacity =
+            tf("s_nz_deckkraft", &[("0", Arg::from(m.opacity.to_string())), ("1", Arg::from(next.to_string()))]);
         let move_word = t("s_nz_fenster_verschieben");
         for (at, own) in [
             (b.kind, t("s_nz_als_liste")),
@@ -525,7 +564,12 @@ mod tests {
     /// keep their full strength, the paper alone takes the opacity.
     #[test]
     fn at_the_least_opacity_only_the_paper_is_see_through_and_the_ink_stays_full() {
-        fn collect(shape: &egui::epaint::Shape, texts: &mut Vec<egui::epaint::TextShape>, meshes: &mut usize, faint: &mut Vec<Color32>) {
+        fn collect(
+            shape: &egui::epaint::Shape,
+            texts: &mut Vec<egui::epaint::TextShape>,
+            meshes: &mut usize,
+            faint: &mut Vec<Color32>,
+        ) {
             match shape {
                 egui::epaint::Shape::Text(text) => texts.push(text.clone()),
                 egui::epaint::Shape::Mesh(mesh) => {
@@ -574,7 +618,10 @@ mod tests {
         set_thread_language(Choice::De);
         let ctx = context();
         let (mut m, mut field) = (memo(), FieldState::default());
-        m.points = vec![memo::Point { text: "Titanium".into(), done: false }, memo::Point { text: "Gold".into(), done: false }];
+        m.points = vec![
+            memo::Point { text: "Titanium".into(), done: false },
+            memo::Point { text: "Gold".into(), done: false },
+        ];
         assert_eq!(kind_button(Kind::Text), ("list-checks", t("s_nz_als_liste")));
         assert_eq!(kind_button(Kind::List), ("file-text", t("s_nz_als_text")));
         let at = head_buttons(window()).kind.center();
@@ -607,7 +654,9 @@ mod tests {
     fn the_head_moves_and_the_grip_resizes() {
         let _language = crate::language_lock();
         set_thread_language(Choice::De);
-        for (from, drag) in [(pos2(60.0, HEAD / 2.0), Drag::Move), (window().right_bottom() - Vec2::splat(GRIP / 2.0), Drag::Resize)] {
+        for (from, drag) in
+            [(pos2(60.0, HEAD / 2.0), Drag::Move), (window().right_bottom() - Vec2::splat(GRIP / 2.0), Drag::Resize)]
+        {
             let ctx = context();
             let (mut m, mut field) = (memo(), FieldState::default());
             let to = from + vec2(-30.0, -20.0);

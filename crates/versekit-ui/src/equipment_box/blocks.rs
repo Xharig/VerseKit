@@ -190,14 +190,29 @@ pub(super) fn forest(
                     let count = group.paths.len();
                     if count > 1 && !group.slot.fixed && !in_grid(&group, crafted) {
                         // Slots that stand alike, few: a block each, under a line that says what they hold.
-                        nodes.push(Node { head: None, label: String::new(), kids: Vec::new(), header: Some(group.clone()) });
+                        nodes.push(Node {
+                            head: None,
+                            label: String::new(),
+                            kids: Vec::new(),
+                            header: Some(group.clone()),
+                        });
                         roots.push(nodes.len() - 1);
                         for at in 0..count {
-                            nodes.push(Node { head: Some(group.single(at)), label: String::new(), kids: Vec::new(), header: None });
+                            nodes.push(Node {
+                                head: Some(group.single(at)),
+                                label: String::new(),
+                                kids: Vec::new(),
+                                header: None,
+                            });
                             roots.push(nodes.len() - 1);
                         }
                     } else {
-                        nodes.push(Node { head: None, label: String::new(), kids: vec![Kid::Slots(group)], header: None });
+                        nodes.push(Node {
+                            head: None,
+                            label: String::new(),
+                            kids: vec![Kid::Slots(group)],
+                            header: None,
+                        });
                         roots.push(nodes.len() - 1);
                     }
                 }
@@ -228,7 +243,8 @@ fn node_area(nodes: &[Node], id: usize) -> Area {
 
 /// The names of the parts that stand as a block, a number after those that read alike: "Mining head S2 1", "… 2".
 fn head_titles(nodes: &[Node]) -> Vec<String> {
-    let plain: Vec<String> = nodes.iter().map(|n| n.head.as_ref().map_or_else(|| n.label.clone(), kind_title)).collect();
+    let plain: Vec<String> =
+        nodes.iter().map(|n| n.head.as_ref().map_or_else(|| n.label.clone(), kind_title)).collect();
     plain
         .iter()
         .enumerate()
@@ -266,9 +282,7 @@ pub(super) fn slot_list(
     active: Option<&Equipment>,
     actions: &mut Vec<Action>,
 ) {
-    let crafted = |path: &str| {
-        active.and_then(|e| e.slot(path)).is_some_and(|s| s.acquisition == Acquisition::Crafted)
-    };
+    let crafted = |path: &str| active.and_then(|e| e.slot(path)).is_some_and(|s| s.acquisition == Acquisition::Crafted);
     let (nodes, roots) = forest(grouped, holders, &crafted);
     let titles = head_titles(&nodes);
     // Room for the title, the field, the way back and the tag, and the indent and edge of a block.
@@ -282,7 +296,8 @@ pub(super) fn slot_list(
             + EDGE;
     let catalog: HashMap<&str, (&str, &str)> =
         ctx.stores.catalog.iter().map(|p| (p.code.as_str(), (p.grade.as_str(), p.class.as_str()))).collect();
-    let blocks = Blocks { of: LineOf { scheme, ctx, stacked, catalog: &catalog, active }, key, nodes: &nodes, titles: &titles };
+    let blocks =
+        Blocks { of: LineOf { scheme, ctx, stacked, catalog: &catalog, active }, key, nodes: &nodes, titles: &titles };
     for (area, heading) in AREAS {
         let ours: Vec<usize> = roots.iter().copied().filter(|id| node_area(&nodes, *id) == area).collect();
         if ours.is_empty() {
@@ -295,10 +310,12 @@ pub(super) fn slot_list(
                 group_head(ui, &blocks.of, header, actions);
                 continue;
             }
-            let frame = egui::Frame::new()
-                .fill(color(scheme.field))
-                .corner_radius(4)
-                .inner_margin(egui::Margin { left: 12, right: 8, top: 6, bottom: 6 });
+            let frame = egui::Frame::new().fill(color(scheme.field)).corner_radius(4).inner_margin(egui::Margin {
+                left: 12,
+                right: 8,
+                top: 6,
+                bottom: 6,
+            });
             let shown = frame.show(ui, |inner| {
                 inner.set_width(inner.available_width());
                 show_node(inner, &blocks, state, id, actions);
@@ -352,7 +369,9 @@ pub(super) fn same_for_all(group: &Group) -> Option<Action> {
         Fill::Own(reference, name) => Action::SetPart { paths, reference: reference.clone(), name: name.clone() },
         Fill::Empty => Action::Empty { paths },
         Fill::Stock => match &group.members[0].factory {
-            Some((reference, name)) if group.members[1..].iter().any(|m| m.factory.as_ref().map(|(r, _)| r) != Some(reference)) => {
+            Some((reference, name))
+                if group.members[1..].iter().any(|m| m.factory.as_ref().map(|(r, _)| r) != Some(reference)) =>
+            {
                 Action::SetPart { paths, reference: reference.clone(), name: name.clone() }
             }
             Some(_) => Action::Clear { paths },
@@ -363,7 +382,14 @@ pub(super) fn same_for_all(group: &Group) -> Option<Action> {
 
 /// Slots that stand alike: a line where there is one, else a small heading with the button "all alike" and then
 /// a line each, or a grid where there are many.
-fn show_slots(ui: &mut Ui, blocks: &Blocks, state: &mut EquipmentState, group: &Group, mount: &str, actions: &mut Vec<Action>) {
+fn show_slots(
+    ui: &mut Ui,
+    blocks: &Blocks,
+    state: &mut EquipmentState,
+    group: &Group,
+    mount: &str,
+    actions: &mut Vec<Action>,
+) {
     let of = &blocks.of;
     let title = kind_title(group);
     // What a screen reader says for the slots: the part they sit in, then what they are.
@@ -382,9 +408,8 @@ fn show_slots(ui: &mut Ui, blocks: &Blocks, state: &mut EquipmentState, group: &
         return;
     }
     group_head(ui, of, group, actions);
-    let crafted = |path: &str| {
-        of.active.and_then(|e| e.slot(path)).is_some_and(|s| s.acquisition == Acquisition::Crafted)
-    };
+    let crafted =
+        |path: &str| of.active.and_then(|e| e.slot(path)).is_some_and(|s| s.acquisition == Acquisition::Crafted);
     if in_grid(group, &crafted) {
         show_grid(ui, blocks, state, group, &whole, actions);
         return;
@@ -408,7 +433,8 @@ fn group_head(ui: &mut Ui, of: &LineOf, group: &Group, actions: &mut Vec<Action>
     let word = t("s_wk_alle_gleich");
     let asked = same_for_all(group);
     let button_width = text_width(ui, &word, egui::TextStyle::Button, false) + 24.0;
-    let left_width = text_width(ui, &heading, egui::TextStyle::Small, false) + origin_width(ui) + ui.spacing().item_spacing.x;
+    let left_width =
+        text_width(ui, &heading, egui::TextStyle::Small, false) + origin_width(ui) + ui.spacing().item_spacing.x;
     spread(
         ui,
         left_width,
@@ -449,7 +475,14 @@ fn cell_min(ui: &Ui) -> f32 {
 
 /// Many alike slots as small cells, a few in a row, each with its number: the field with the way back, below it the
 /// tag. A cell that holds another part than most of them has a coloured frame.
-fn show_grid(ui: &mut Ui, blocks: &Blocks, state: &mut EquipmentState, group: &Group, title: &str, actions: &mut Vec<Action>) {
+fn show_grid(
+    ui: &mut Ui,
+    blocks: &Blocks,
+    state: &mut EquipmentState,
+    group: &Group,
+    title: &str,
+    actions: &mut Vec<Action>,
+) {
     let of = &blocks.of;
     let gap = ui.spacing().item_spacing.x;
     let room = ui.available_width();
@@ -459,11 +492,8 @@ fn show_grid(ui: &mut Ui, blocks: &Blocks, state: &mut EquipmentState, group: &G
     let inner = width - 2.0 * FRAME;
     let height = ui.spacing().interact_size.y * 2.0 + ui.spacing().item_spacing.y + 2.0 * FRAME;
     let parts: Vec<&str> = (0..group.paths.len()).map(|at| group.part_at(at)).collect();
-    let usual = parts
-        .iter()
-        .max_by_key(|part| parts.iter().filter(|other| other == part).count())
-        .copied()
-        .unwrap_or("");
+    let usual =
+        parts.iter().max_by_key(|part| parts.iter().filter(|other| other == part).count()).copied().unwrap_or("");
     for first in (0..group.paths.len()).step_by(columns) {
         ui.horizontal_top(|row| {
             let last = (first + columns).min(group.paths.len());
@@ -472,21 +502,32 @@ fn show_grid(ui: &mut Ui, blocks: &Blocks, state: &mut EquipmentState, group: &G
                 let id = format!("equipment-slot-{}-{}", blocks.key, one.paths[0]);
                 let number = (at + 1).to_string();
                 let spoken = format!("{title}, {}", tf("s_wk_platz_n", &[("n", Arg::from(number.clone()))]));
-                let edge = if *part == usual { egui::Stroke::new(CELL_STROKE, egui::Color32::TRANSPARENT) } else { egui::Stroke::new(CELL_STROKE, mixed_tone(of.scheme)) };
+                let edge = if *part == usual {
+                    egui::Stroke::new(CELL_STROKE, egui::Color32::TRANSPARENT)
+                } else {
+                    egui::Stroke::new(CELL_STROKE, mixed_tone(of.scheme))
+                };
                 row.allocate_ui(egui::vec2(width, height), |cell| {
                     cell.set_width(width);
-                    egui::Frame::new().stroke(edge).corner_radius(4).inner_margin(egui::Margin::same(CELL_MARGIN)).show(cell, |cell| {
-                        cell.set_width(inner);
-                        // The two lines of a cell stand one below the other, whatever the layout of the row is.
-                        cell.vertical(|stack| {
-                            stack.horizontal(|top| {
-                                top.label(sub(of.scheme, number.clone()));
-                                let room = inner - button_room(top, 1) - text_width(top, &number, egui::TextStyle::Small, false) - gap;
-                                slot_controls(top, of, state, &id, &one, &spoken, room.max(1.0), actions);
+                    egui::Frame::new()
+                        .stroke(edge)
+                        .corner_radius(4)
+                        .inner_margin(egui::Margin::same(CELL_MARGIN))
+                        .show(cell, |cell| {
+                            cell.set_width(inner);
+                            // The two lines of a cell stand one below the other, whatever the layout of the row is.
+                            cell.vertical(|stack| {
+                                stack.horizontal(|top| {
+                                    top.label(sub(of.scheme, number.clone()));
+                                    let room = inner
+                                        - button_room(top, 1)
+                                        - text_width(top, &number, egui::TextStyle::Small, false)
+                                        - gap;
+                                    slot_controls(top, of, state, &id, &one, &spoken, room.max(1.0), actions);
+                                });
+                                stack.horizontal(|below| origin(below, of, state, &id, &one, &spoken, actions));
                             });
-                            stack.horizontal(|below| origin(below, of, state, &id, &one, &spoken, actions));
                         });
-                    });
                 });
             }
         });
@@ -554,12 +595,24 @@ fn tag(ui: &mut Ui, scheme: &Scheme, word: &str, tone: egui::Color32, name: &str
     let role = if click { egui::accesskit::Role::Button } else { egui::accesskit::Role::Label };
     response.widget_info(|| egui::WidgetInfo::labeled(role, enabled, spoken.clone()));
     if click {
-        widgets::focus_ring(ui, &response, scheme, egui::CornerRadius::same(8)); response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+        widgets::focus_ring(ui, &response, scheme, egui::CornerRadius::same(8));
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 /// The tag at the right of the line of a slot: "from the factory" for the stock part; for a part of the player's
 /// the way it was got, with a list to change it; "to get" (in yellow) as long as that is not known.
-fn origin(row: &mut Ui, of: &LineOf, state: &mut EquipmentState, id: &str, group: &Group, spoken: &str, actions: &mut Vec<Action>) {
+fn origin(
+    row: &mut Ui,
+    of: &LineOf,
+    state: &mut EquipmentState,
+    id: &str,
+    group: &Group,
+    spoken: &str,
+    actions: &mut Vec<Action>,
+) {
     let scheme = of.scheme;
     let own = group
         .own
@@ -590,7 +643,9 @@ fn origin(row: &mut Ui, of: &LineOf, state: &mut EquipmentState, id: &str, group
             for way in WAYS {
                 let word = acquisition_word(way);
                 let spoken = format!("{name}: {word}");
-                if menu.add(widgets::Button::new(&word, ButtonKind::Normal, scheme).spoken(&spoken).wide()).clicked() && way != acquisition {
+                if menu.add(widgets::Button::new(&word, ButtonKind::Normal, scheme).spoken(&spoken).wide()).clicked()
+                    && way != acquisition
+                {
                     let blueprint = (way == Acquisition::Crafted)
                         .then(|| recipe_for(of.ctx.extra, reference, name).map(|r| r.blueprint.clone()))
                         .flatten();
@@ -779,7 +834,11 @@ fn built_details(
                     && let Some(number) = quality_number(&text)
                     && number != current
                 {
-                    actions.push(Action::Quality { paths: group.paths.clone(), slot: recipe_slot.clone(), value: number });
+                    actions.push(Action::Quality {
+                        paths: group.paths.clone(),
+                        slot: recipe_slot.clone(),
+                        value: number,
+                    });
                 }
             }
             if response.changed() {

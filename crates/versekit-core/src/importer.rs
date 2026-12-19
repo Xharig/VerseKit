@@ -494,8 +494,7 @@ pub fn merge(collection: &Collection<'_>, entries: &[Entry], data: &mut Map, sav
             .and_then(|k| k.get(&name_key(name)).or_else(|| k.get_loose(&loose_key(name))));
         spelled.flatten().map_or_else(|| name.to_string(), str::to_string)
     };
-    let added =
-        entries.iter().filter(|e| collection.add(data, &shown(&e.name), SOURCE, e.time.as_deref())).count();
+    let added = entries.iter().filter(|e| collection.add(data, &shown(&e.name), SOURCE, e.time.as_deref())).count();
     if save && added > 0 {
         collection.save(data);
     }
@@ -565,14 +564,17 @@ mod tests {
 
     #[test]
     fn a_key_that_comes_back_unchanged_loses_its_at_sign() {
-        let data = value(r#"{"format": "basetool.blueprints", "formatVersion": "1.0", "items": [{"ref": {"locKey": "bp z"}}]}"#);
+        let data = value(
+            r#"{"format": "basetool.blueprints", "formatVersion": "1.0", "items": [{"ref": {"locKey": "bp z"}}]}"#,
+        );
         let (_, entries) = read_value(&data, &|key: &str| key.to_string());
         assert_eq!(names(&entries), ["bp z"]);
     }
 
     #[test]
     fn another_major_version_of_the_envelope_is_an_unknown_file() {
-        let data = value(r#"{"format": "basetool.blueprints", "formatVersion": "2.0", "items": [{"ref": {"name": "A"}}]}"#);
+        let data =
+            value(r#"{"format": "basetool.blueprints", "formatVersion": "2.0", "items": [{"ref": {"name": "A"}}]}"#);
         assert_eq!(detect(&data), None);
         let data = value(r#"{"format": "basetool.blueprints", "formatVersion": 1, "items": []}"#);
         assert_eq!(detect(&data), None, "the version is a text");
@@ -590,7 +592,8 @@ mod tests {
         assert_eq!((kind, names(&entries)), (Some(Kind::Own), vec!["A"]));
         assert_eq!(entries[0].time.as_deref(), Some("2026-01-02 03:04:05"), "no zone: as it is");
 
-        let old = value(r#"{"exportSchemaVersion": 1, "blueprints": [{"productName": "B", "ts": 0}, {"productName": "C"}]}"#);
+        let old =
+            value(r#"{"exportSchemaVersion": 1, "blueprints": [{"productName": "B", "ts": 0}, {"productName": "C"}]}"#);
         let (kind, entries) = read_value(&old, &plain);
         assert_eq!((kind, names(&entries)), (Some(Kind::ScmdbOld), vec!["B", "C"]));
         assert_eq!(entries[0].time, None, "a zero time is no time");
@@ -600,12 +603,16 @@ mod tests {
         assert_eq!((kind, names(&entries)), (Some(Kind::Basetool), vec!["D"]));
         assert_eq!(entries[0].time.as_deref(), Some("2026-03-04 05:06:07"));
 
-        let new = value(r#"{"version": 3, "blueprints": [{"tag": "t", "name": "E", "completed": true}, {"tag": "u", "name": "F", "completed": false}]}"#);
+        let new = value(
+            r#"{"version": 3, "blueprints": [{"tag": "t", "name": "E", "completed": true}, {"tag": "u", "name": "F", "completed": false}]}"#,
+        );
         let (kind, entries) = read_value(&new, &plain);
         assert_eq!((kind, names(&entries)), (Some(Kind::ScmdbNew), vec!["E"]), "only what is completed");
 
         // ⚠ The DB: the first entry may carry neither switch, the others do; only `isDone` counts.
-        let db = value(r#"{"blueprints": [{"key": "G"}, {"key": "H", "isDone": true}, {"key": "I", "isMarked": true}, {"key": "J", "isDone": false}]}"#);
+        let db = value(
+            r#"{"blueprints": [{"key": "G"}, {"key": "H", "isDone": true}, {"key": "I", "isMarked": true}, {"key": "J", "isDone": false}]}"#,
+        );
         let (kind, entries) = read_value(&db, &plain);
         assert_eq!((kind, names(&entries)), (Some(Kind::BlueprintDb), vec!["H"]));
 
@@ -636,10 +643,11 @@ mod tests {
     fn the_preview_splits_into_new_present_and_unknown_and_counts_a_name_once() {
         let data = value(r#"{"bauplaene": {"karna rifle": {"name": "Karna Rifle"}}}"#);
         let Value::Object(data) = data else { panic!("object") };
-        let entries: Vec<Entry> = ["Karna Rifle", "KARNA RIFLE", "Singe Cannon (S2)", "Singe Cannon (S4)", "Typo Gun", ""]
-            .iter()
-            .map(|n| Entry { name: (*n).to_string(), time: None })
-            .collect();
+        let entries: Vec<Entry> =
+            ["Karna Rifle", "KARNA RIFLE", "Singe Cannon (S2)", "Singe Cannon (S4)", "Typo Gun", ""]
+                .iter()
+                .map(|n| Entry { name: (*n).to_string(), time: None })
+                .collect();
         let catalog = ["Karna Rifle", "Singe Cannon (S1)", "Singe Cannon (S2)", "Singe Cannon (S3)"].map(String::from);
         let got = preview(&entries, &data, &catalog);
         assert_eq!(got.present, ["Karna Rifle"]);

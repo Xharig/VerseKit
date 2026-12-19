@@ -85,14 +85,14 @@ const LIGHT_DISCONNECT: &str = "DisconnectLight";
 static SHIP_BAR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\|\s*([^\s|\[\]]+)\[\d+\]\s*\|").expect("fester Ausdruck"));
 static PLANET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"{}.*?Planet '([^']+)' \(entity (\d+)\)", regex::escape(PLANET_MARK))).expect("fester Ausdruck")
+    Regex::new(&format!(r"{}.*?Planet '([^']+)' \(entity (\d+)\)", regex::escape(PLANET_MARK)))
+        .expect("fester Ausdruck")
 });
 static LOADING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"Loading screen for ([A-Za-z0-9_]+) : [A-Za-z0-9_]+ closed after ([0-9]+(?:\.[0-9]+)?) seconds")
         .expect("fester Ausdruck")
 });
-static CODE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:cause|errorCode)=(\d+)").expect("fester Ausdruck"));
+static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:cause|errorCode)=(\d+)").expect("fester Ausdruck"));
 
 /// The lines worth a look; every other line cannot change anything.
 static MARKERS: LazyLock<Regex> = LazyLock::new(|| {
@@ -682,8 +682,10 @@ pub fn catch_up(src: &LogSource<'_>, files: &[String]) -> usize {
         return 0;
     }
     let phrases = Phrases::of(&LogSource::sources_of(paths));
-    let found: Vec<Session> =
-        parallel_map(&jobs, |(path, account)| read_log(path, account.as_deref(), &phrases)).into_iter().flatten().collect();
+    let found: Vec<Session> = parallel_map(&jobs, |(path, account)| read_log(path, account.as_deref(), &phrases))
+        .into_iter()
+        .flatten()
+        .collect();
     // ⚠ The reading above takes long and runs without the lock; what is written is loaded anew under it, or two
     // writers would overwrite each other's sessions.
     let _guard = jsonio::lock_saves();
@@ -745,11 +747,19 @@ pub enum Where {
 pub enum Item {
     Event(Event),
     /// A contract accepted.
-    Accepted { name: String },
+    Accepted {
+        name: String,
+    },
     /// A contract ended, with its state (`mission_log::COMPLETED` and the like).
-    Ended { name: String, state: String },
+    Ended {
+        name: String,
+        state: String,
+    },
     /// A blueprint the contract gave.
-    Find { name: String, contract: String },
+    Find {
+        name: String,
+        contract: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -943,7 +953,10 @@ impl Book {
                 rows.push((end, Item::Ended { name: mission.name.clone(), state: mission.state.clone() }));
             }
             for blueprint in &mission.blueprints {
-                rows.push((ended.unwrap_or(at), Item::Find { name: blueprint.clone(), contract: mission.name.clone() }));
+                rows.push((
+                    ended.unwrap_or(at),
+                    Item::Find { name: blueprint.clone(), contract: mission.name.clone() },
+                ));
             }
         }
         rows.sort_by_key(|(at, _)| *at);
@@ -953,7 +966,8 @@ impl Book {
                 if let Item::Event(Event { kind: Kind::Place, data, .. }) = &item
                     && let Some(number) = &data.place
                 {
-                    place = if number == location::NOWHERE { Where::Underway } else { Where::At(self.place_name(number)) };
+                    place =
+                        if number == location::NOWHERE { Where::Underway } else { Where::At(self.place_name(number)) };
                 }
                 Row { at, item, place: place.clone() }
             })
@@ -989,7 +1003,12 @@ impl Book {
     /// The ship a session was flown in most: the class with the most events of its own.
     pub fn main_ship(&self, session: &Session) -> Option<String> {
         let mut counts: Vec<(String, usize)> = Vec::new();
-        for ship in session.events.iter().filter(|e| matches!(e.kind, Kind::Jump | Kind::Ship)).filter_map(|e| e.data.ship.as_ref()) {
+        for ship in session
+            .events
+            .iter()
+            .filter(|e| matches!(e.kind, Kind::Jump | Kind::Ship))
+            .filter_map(|e| e.data.ship.as_ref())
+        {
             match counts.iter_mut().find(|(class, _)| class == ship) {
                 Some((_, n)) => *n += 1,
                 None => counts.push((ship.clone(), 1)),

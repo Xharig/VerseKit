@@ -357,12 +357,7 @@ mod tests {
                 head.push(byte[0]);
             }
             let text = String::from_utf8_lossy(&head).into_owned();
-            let key = text
-                .lines()
-                .find_map(|l| l.strip_prefix("Sec-WebSocket-Key: "))
-                .expect("key")
-                .trim()
-                .to_string();
+            let key = text.lines().find_map(|l| l.strip_prefix("Sec-WebSocket-Key: ")).expect("key").trim().to_string();
             let answer = format!(
                 "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
                 accept_value(&key)

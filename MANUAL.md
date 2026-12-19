@@ -92,7 +92,7 @@ sudo usermod -aG input $USER
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-**Nur unter Windows:** das Symbol in der Ablage neben der Uhr, der Bauplan-, der Raffinerie- und der Lager-Scan, das Lesen von FPS und Spielerzahl, Touch Portal, das Stream-Deck-Plugin und Anti-AFK. Der Signatur-Scanner läuft auch unter X11. Die Einstellungen sagen das an der jeweiligen Stelle.
+**Nur unter Windows:** das Symbol in der Ablage neben der Uhr, der Bauplan-, der Raffinerie- und der Lager-Scan, das Lesen von FPS und Spielerzahl, Touch Portal und das Stream-Deck-Plugin. Der Signatur-Scanner läuft auch unter X11. Die Einstellungen sagen das an der jeweiligen Stelle.
 
 ### Auf bestimmte Gegenstände warten
 
@@ -168,6 +168,20 @@ Ins Suchfeld kommt ein Name oder der im Spiel gesehene Wert; zum Wert stehen Roh
 
 Die Werte sind dieselben, die die Signatursuche und der Mining-Scanner nutzen (Spieldaten und Bergbau-Daten). Für Bergung, und ohne gelesene Spieldaten auch für ROC und FPS, gilt ein fest hinterlegter Wert.
 
+## Schutz der Spieldateien
+
+Bevor VerseKit eine Datei des Spiels ändert (Belegung, `user.cfg`, `attributes.xml`, `global.ini`), liegt dreierlei bereit:
+
+- die Kopie neben der Datei, die letzten zehn bleiben liegen,
+- einmalig der Stand vor dem allerersten Schreiben als `<Datei>.versekit-vorher`, den nichts überschreibt,
+- eine vollständige Sicherung im Datenordner (`auto-…-schreiben-…zip`, höchstens eine je zehn Minuten, die letzten fünf bleiben).
+
+Lässt sich die Kopie nicht anlegen oder ist sie nicht so groß wie die Datei, schreibt VerseKit nichts und sagt dir, dass du die Schreibrechte des Ordners prüfen sollst. Sieht VerseKit in der Prozessliste, dass Star Citizen beendet ist, schreibt es 30 Sekunden nach dem letzten Schreiben der `Game.log` wieder in die Spieldateien; ist die Prozessliste nicht lesbar, sind es 5 Minuten.
+
+## Spieltelemetrie
+
+VerseKit liest die offizielle Telemetrie von Star Citizen 5.0. Im Spiel schaltest du sie unter Esc → Optionen → Reiter „Komms, FOIP, VR & Head-Tracking“ → ganz unten ein. Das Kennwort (die Passphrase) nimmt VerseKit zuerst aus deinem Spielprofil; einfügen musst du es nur, wenn das Spiel auf einem anderen Rechner läuft. Den Port übernimmt VerseKit aus der `user.cfg` (`grpc.client.server.port`). Unter *Einstellungen → Spiel & Daten* schreibt der Knopf „Telemetrie im Spiel einschalten“ die nötige Zeile in die `user.cfg`, nur auf deinen Klick und bei geschlossenem Spiel, nach einer Kopie der Datei.
+
 ## Touch Portal
 
 Spielaktionen auf Tasten von [Touch Portal](https://www.touch-portal.com/) (Tablet oder Handy als Tastenfeld), vorerst nur unter Windows. Plugins brauchen **Touch Portal Pro**.
@@ -184,11 +198,11 @@ Der Zustand **VerseKit connected** (`yes` / `no`) lässt sich auf eine Taste leg
 
 ### Zustand auf den Tasten
 
-Die Tasten der fertigen Seiten zeigen, was im Spiel gerade ist, über den Reiter **On Event** der Taste: Türen, Türschlösser, Licht und die Energie von Waffen, Schilden und Triebwerken wechseln Titel und Farbe (offen/zu, an/aus). Eigene Tasten baust du genauso: Reiter *On Event*, Block *Wenn VerseKit-Zustand ist/wechselt zu …*, darin *Titel ändern zu* (mit `${value:…}` für den Wert). Für jeden Schalter gibt es ein Ereignis (*Wenn VerseKit … ist*). Die Zustände stehen in der Gruppe **Switches** (Wörter wie `open`/`closed`, `on`/`off`, unabhängig von der Sprache) und in den Gruppen der Telemetrie. Türen und Schlösser sind ein Wert für alle Türen des Schiffs; einzelne Türen kennt die Telemetrie nicht. Die Telemetrie läuft im Spiel (LIVE 4.10); im 5.0-PTU ist sie aus, dann zeigen die Tasten „–“.
+Die Tasten der fertigen Seiten zeigen, was im Spiel gerade ist, über den Reiter **On Event** der Taste: Türen, Türschlösser, Licht und die Energie von Waffen, Schilden und Triebwerken wechseln Titel und Farbe (offen/zu, an/aus). Eigene Tasten baust du genauso: Reiter *On Event*, Block *Wenn VerseKit-Zustand ist/wechselt zu …*, darin *Titel ändern zu* (mit `${value:…}` für den Wert). Für jeden Schalter gibt es ein Ereignis (*Wenn VerseKit … ist*). Die Zustände stehen in der Gruppe **Switches** (Wörter wie `open`/`closed`, `on`/`off`, unabhängig von der Sprache) und in den Gruppen der Telemetrie. Türen und Schlösser sind ein Wert für alle Türen des Schiffs; einzelne Türen kennt die Telemetrie nicht. Die Telemetrie ist die offizielle des Spiels (ab Star Citizen 5.0); ist sie aus, zeigen die Tasten „–“.
 
 ### VerseKit selbst bedienen
 
-In der Gruppe **VerseKit** stehen die Aktionen der Stream-Deck-Tasten: Overlay, Hauptfenster, Raffinerie lesen, Bauplan scannen, Mein Lager und Staffellager scannen, Handle-Suche, Spielbild, Mining-Scanner, Durchklickbar, Töne, Anti-AFK, Belegungs-Ordner, Raffinerie-Aufträge, Executive-Hangar, Kontostand, Auftrag, Schiff und **Seite öffnen** (die Seite wählst du in der Liste). Die fertige Seite **VerseKit** hat die wichtigsten. Was die Tasten des Stream Decks anzeigen, gibt es als Zustände (Gruppe *VerseKit*), etwa Overlay an/aus, Raffinerie-Aufträge oder Bereitschaft.
+In der Gruppe **VerseKit** stehen die Aktionen der Stream-Deck-Tasten: Overlay, Hauptfenster, Raffinerie lesen, Bauplan scannen, Mein Lager und Staffellager scannen, Handle-Suche, Spielbild, Mining-Scanner, Durchklickbar, Töne, Belegungs-Ordner, Raffinerie-Aufträge, Executive-Hangar, Kontostand, Auftrag, Schiff und **Seite öffnen** (die Seite wählst du in der Liste). Die fertige Seite **VerseKit** hat die wichtigsten. Was die Tasten des Stream Decks anzeigen, gibt es als Zustände (Gruppe *VerseKit*), etwa Overlay an/aus, Raffinerie-Aufträge oder Bereitschaft.
 
 ### Live-Werte
 

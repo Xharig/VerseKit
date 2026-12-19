@@ -120,16 +120,18 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut WorkbenchState, paths: Opt
         }
         let mut take_out = None;
         // At most a few lines high: the history of ten scrolls.
-        egui::ScrollArea::vertical().id_salt("werkbank-liste").max_height(LIST_HEIGHT).min_scrolled_height(LIST_HEIGHT).auto_shrink([false, true]).show(
-            ui,
-            |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("werkbank-liste")
+            .max_height(LIST_HEIGHT)
+            .min_scrolled_height(LIST_HEIGHT)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
                 for job in &planned {
                     if job_row(ui, scheme, job, now) {
                         take_out = Some(job.job.id);
                     }
                 }
-            },
-        );
+            });
         if let Some(id) = take_out {
             state.jobs = workbench_jobs::remove(paths, id, now);
         }

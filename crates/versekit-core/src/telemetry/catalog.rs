@@ -110,6 +110,8 @@ pub enum Unit {
     YesNo,
     /// Text or a named state.
     Word,
+    /// A moment in milliseconds since 1970 (UTC), written as the date and time of the game (`2991-10-15 23:55`).
+    Moment,
 }
 
 impl Unit {
@@ -131,7 +133,14 @@ impl Unit {
             Unit::Percent => "%",
             Unit::Megabytes => "MB",
             Unit::Bits => "kbit/s",
-            Unit::Duration | Unit::Distance | Unit::Plain | Unit::Pieces | Unit::OnOff | Unit::YesNo | Unit::Word => "",
+            Unit::Duration
+            | Unit::Distance
+            | Unit::Plain
+            | Unit::Pieces
+            | Unit::OnOff
+            | Unit::YesNo
+            | Unit::Word
+            | Unit::Moment => "",
         }
     }
 }
@@ -186,6 +195,8 @@ pub enum Source {
     Level(&'static [u32]),
     Flag(&'static [u32]),
     Text(&'static [u32]),
+    /// The first non-empty text of these leaf numbers of the message at the path, tried in order.
+    FirstText(&'static [u32], &'static [u32]),
     /// An enum; the names of its values by number, `""` for the unspecified one.
     Choice(&'static [u32], &'static [&'static str]),
     /// A `Gauge` message at the path.
@@ -224,6 +235,19 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Whether the game sends this value only with its switch "Game Telemetry Debug Info" on: it stands in the
+    /// `DebugInfo` group (`9.5`).
+    pub fn is_debug(&self) -> bool {
+        match self.source {
+            Source::Float(path)
+            | Source::OptFloat(path)
+            | Source::Int(path)
+            | Source::Text(path)
+            | Source::FirstText(path, _) => path.starts_with(&[9, 5]),
+            _ => false,
+        }
+    }
+
     /// The text key of the name of the value.
     pub fn text_key(&self) -> String {
         format!("tm_w_{}", self.key)
@@ -248,8 +272,16 @@ impl Entry {
         let new_group = matches!(self.group, Group::Shields | Group::Contract | Group::Game);
         let new_key = matches!(
             self.key,
-            "zustand" | "quantum" | "modus" | "modus_bereit" | "arbeitsmodus" | "ort" | "hoheitsgebiet" | "schutzzone"
-                | "straftat" | "spielername"
+            "zustand"
+                | "quantum"
+                | "modus"
+                | "modus_bereit"
+                | "arbeitsmodus"
+                | "ort"
+                | "hoheitsgebiet"
+                | "schutzzone"
+                | "straftat"
+                | "spielername"
         );
         if new_group || new_key || self.key.starts_with("quantum_") {
             Live::From5_0
@@ -314,15 +346,8 @@ impl Reading {
 
 const DEPLOY: &[&str] = &["", "tm_c_eingefahren", "tm_c_faehrt_aus", "tm_c_ausgefahren", "tm_c_faehrt_ein"];
 /// The names of the states of a lamp by number (0, the unspecified one, has none).
-pub const ANNUNCIATOR: &[&str] = &[
-    "",
-    "tm_c_normal",
-    "tm_c_aus",
-    "tm_c_klein_blinkt",
-    "tm_c_klein_an",
-    "tm_c_gross_blinkt",
-    "tm_c_gross_an",
-];
+pub const ANNUNCIATOR: &[&str] =
+    &["", "tm_c_normal", "tm_c_aus", "tm_c_klein_blinkt", "tm_c_klein_an", "tm_c_gross_blinkt", "tm_c_gross_an"];
 
 /// The keys of the ten warning lamps, in the order of the board of the ship.
 pub const LAMPS: [&str; 10] = [
@@ -591,40 +616,62 @@ pub const CATALOG: &[Entry] = &[
     e("server_fps", G::Game, S::Float(&[9, 5, 8, 1]), U::Fps, false),
     e("server_bildzeit_min", G::Game, S::Float(&[9, 5, 8, 2]), U::Millis, false),
     e("server_bildzeit_max", G::Game, S::Float(&[9, 5, 8, 3]), U::Millis, false),
+    e("universumszeit", G::Game, S::Int(&[9, 5, 9]), U::Moment, false),
     e("server_ruckler", G::Game, S::Int(&[9, 5, 8, 4]), U::Pieces, false),
-    e("shard", G::Game, S::Text(&[9, 5, 11]), U::Word, false),
+    e("shard", G::Game, S::FirstText(&[9, 5], &[11, 10]), U::Word, false),
 ];
 
-/// The Lucide symbol of a value (`tools/symbol-vorlagen/<name>.svg`).
+/// The symbol of a value as the reading of it calls for: the shield with as many stars as the CrimeStat, the emblem of
+/// the jurisdiction where its name says UEE or Advocacy; [`icon`] for every other value and without a reading.
+pub fn icon_of(entry: &Entry, reading: Option<&Reading>) -> &'static str {
+    match (entry.key, reading) {
+        ("straftat", Some(Reading::Whole(level))) => crate::cig_icons::crimestat(*level),
+        ("hoheitsgebiet", Some(Reading::Text(name))) => {
+            let name = name.to_lowercase();
+            if name.contains("advocacy") {
+                "cig-advocacy"
+            } else if name.contains("uee") {
+                "cig-uee"
+            } else {
+                icon(entry)
+            }
+        }
+        _ => icon(entry),
+    }
+}
+
+/// The symbol of a value: a symbol of the game (`cig-…`, [`crate::cig_icons`]) where CIG has one for it, else a
+/// Lucide symbol (`tools/symbol-vorlagen/<name>.svg`).
 pub fn icon(entry: &Entry) -> &'static str {
     match entry.key {
         "konto" => "wallet",
         "fortbewegung" => "footprints",
         "rolle" => "user",
         "sitz" | "ereignis_sitz_rein" | "ereignis_sitz_raus" => "armchair",
-        "ort" => "map-pin",
+        "ort" => "cig-location",
         "hoheitsgebiet" => "landmark",
-        "schutzzone" => "shield-check",
-        "straftat" => "siren",
+        "schutzzone" => "cig-armistice",
+        "straftat" => "cig-crimestat-0",
         "arbeitsmodus" => "scan-eye",
-        "quantum_status" | "quantum_aufladen" | "quantum_kalibrierung" => "orbit",
+        "quantum" | "quantum_status" | "quantum_aufladen" | "quantum_kalibrierung" => "cig-quantum",
         "quantum_ziel" => "target",
         "quantum_ankunft" => "timer",
         "quantum_strecke" => "route",
         "auftrag_restzeit" => "hourglass",
+        "universumszeit" => "calendar-clock",
         "fps" | "bildzeit" | "hauptthread" | "renderthread" | "grafikzeit" => "gauge",
-        "gesundheit" => "heart-pulse",
-        "sauerstoff" => "circle-gauge",
-        "hunger" => "utensils",
-        "durst" => "glass-water",
-        "koerpertemperatur" => "thermometer",
+        "gesundheit" => "cig-health",
+        "sauerstoff" => "cig-oxygen",
+        "hunger" => "cig-hunger",
+        "durst" => "cig-thirst",
+        "koerpertemperatur" => "cig-temperature",
         "puls" => "activity",
         "schwerkraft" | "g_kraft" | "g_hoechst" => "weight",
         "druck" => "gauge",
         "rausch" => "wine",
         "aussentemperatur" => "thermometer-sun",
-        "strahlung" => "radiation",
-        "atemluft" => "wind",
+        "strahlung" => "cig-radiation",
+        "atemluft" => "cig-suffocation",
         "schiff_kennung" => "tag",
         "hersteller" => "factory",
         "zustand" => "shield-half",
@@ -633,7 +680,6 @@ pub fn icon(entry: &Entry) -> &'static str {
         "tuerschloss" => "lock",
         "tempo" => "gauge",
         "wasserstoff" => "fuel",
-        "quantum" => "orbit",
         "hoehe" => "mountain",
         "radarhoehe" => "radar",
         "steigrate" => "arrow-up-down",
@@ -644,8 +690,7 @@ pub fn icon(entry: &Entry) -> &'static str {
         "vtol" => "plane-takeoff",
         "umbau" => "rotate-cw",
         "lichtverstaerkung" | "turm_lichtverstaerkung" => "eye",
-        "taeuschkoerper" => "sparkles",
-        "stoerer" => "radar",
+        "taeuschkoerper" | "stoerer" => "cig-countermeasures",
         "ereignis_letztes" => "siren",
         "ereignis_tode" => "skull",
         "ereignis_niedergestreckt" => "hand",
@@ -689,6 +734,9 @@ pub fn shown_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
     {
         return super::compass::shown_in(lang, *heading);
     }
+    if let Some(short) = short_shard(entry, reading) {
+        return short;
+    }
     if entry.key == "warn_tafel"
         && let Reading::Text(codes) = reading
     {
@@ -731,6 +779,7 @@ pub fn shown_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
             };
             with_sign(text)
         }
+        Reading::Whole(millis) if entry.unit == Unit::Moment => moment_text(*millis),
         Reading::Whole(value) if entry.unit == Unit::Bits => with_sign(formats::count(lang, value / 1000)),
         Reading::Whole(value) => with_sign(formats::count(lang, *value)),
         Reading::Flag(on) => {
@@ -744,6 +793,41 @@ pub fn shown_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
         }
         Reading::Text(text) => text.clone(),
         Reading::Choice(key) => language::t_in(lang, key),
+    }
+}
+
+/// A moment in milliseconds since 1970 (UTC) as `2991-10-15 23:55`; the same in both languages.
+fn moment_text(millis: i64) -> String {
+    let minutes = millis.div_euclid(60_000);
+    let (days, minute_of_day) = (minutes.div_euclid(1440), minutes.rem_euclid(1440));
+    // Days since 1970 to a date of the Gregorian calendar (H. Hinnant, "civil_from_days").
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", minute_of_day / 60, minute_of_day % 60)
+}
+
+/// The shard as the first line of the overlay writes it (`PTU use1b · 010`); `None` for every other value.
+fn short_shard(entry: &Entry, reading: &Reading) -> Option<String> {
+    match reading {
+        Reading::Text(name) if entry.key == "shard" => Some(crate::shard::Shard { id: name.clone() }.short()),
+        _ => None,
+    }
+}
+
+/// The whole text of a value that [`shown_in`] writes shorter (the shard), for its hint; `None` where the shown
+/// value is already whole.
+pub fn whole_text(entry: &Entry, reading: &Reading) -> Option<String> {
+    let short = short_shard(entry, reading)?;
+    match reading {
+        Reading::Text(name) if *name != short => Some(name.clone()),
+        _ => None,
     }
 }
 
@@ -789,7 +873,9 @@ pub fn usual(entry: &Entry) -> Reading {
     );
     match entry.source {
         Source::Flag(_) => Reading::Flag(true),
-        Source::Text(_) | Source::Names(_) | Source::Progress(..) => Reading::Text(example_text(entry.key).to_string()),
+        Source::Text(_) | Source::FirstText(..) | Source::Names(_) | Source::Progress(..) => {
+            Reading::Text(example_text(entry.key).to_string())
+        }
         Source::Lamps => Reading::Text("1".repeat(LAMPS.len())),
         Source::Choice(_, names) => Reading::Choice(names.iter().copied().find(|n| !n.is_empty()).unwrap_or("")),
         Source::Availability(_) => Reading::Choice("tm_c_an"),
@@ -799,6 +885,7 @@ pub fn usual(entry: &Entry) -> Reading {
             Unit::Pieces => 4,
             Unit::Megabytes => 7_800,
             Unit::Bits => 480_000,
+            Unit::Moment => 32_244_566_100_000,
             _ => 2,
         }),
         _ => Reading::Number(match (entry.key, entry.unit) {

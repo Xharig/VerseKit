@@ -30,6 +30,9 @@ use versekit_core::theme::Color;
 
 use crate::render::{Look, Tone, icon_body};
 
+mod panel;
+pub use panel::panel_png_in;
+
 const HAUSSTIL: &str = include_str!("../../../streamdeck-plugin/hausstil.json");
 const LATO: &[u8] = include_bytes!("../../versekit-ui/fonts/Lato-Bold.ttf");
 
@@ -126,7 +129,8 @@ impl Style {
 }
 
 /// The colours of the categories of the profiles a key may take.
-pub const KEY_COLOURS: [&str; 10] = ["gruen", "tuerkis", "seite", "rot", "orange", "blau", "violett", "gelb", "pink", "charakter"];
+pub const KEY_COLOURS: [&str; 10] =
+    ["gruen", "tuerkis", "seite", "rot", "orange", "blau", "violett", "gelb", "pink", "charakter"];
 
 /// The colours a player picks from first: the green of VerseKit, white, then the colours of the house style.
 pub const PALETTE: [(&str, &str); 10] = [
@@ -162,7 +166,9 @@ impl Scheme {
     /// colours of the categories for anything else.
     pub fn from_settings(settings: &Value) -> Scheme {
         match settings["farbschema"].as_str() {
-            Some("eine") => settings["farbe_alle"].as_str().and_then(Color::parse).map_or(Scheme::Categories, Scheme::One),
+            Some("eine") => {
+                settings["farbe_alle"].as_str().and_then(Color::parse).map_or(Scheme::Categories, Scheme::One)
+            }
             Some("je_art") => Scheme::PerCategory(
                 settings["farben_je_art"]
                     .as_object()
@@ -222,7 +228,10 @@ pub fn readable(colour: Color, ground: Color) -> Color {
 /// `colour`, or the least step of it toward white that stands `least` apart from `ground`.
 fn readable_by(colour: Color, ground: Color, least: f64) -> Color {
     let white = Color { r: 255, g: 255, b: 255 };
-    (0..=100).map(|step| colour.mix(white, f64::from(step) / 100.0)).find(|c| c.contrast(ground) >= least).unwrap_or(white)
+    (0..=100)
+        .map(|step| colour.mix(white, f64::from(step) / 100.0))
+        .find(|c| c.contrast(ground) >= least)
+        .unwrap_or(white)
 }
 
 /// The least contrast of writing against the card (WCAG for text).
@@ -237,7 +246,8 @@ pub fn style() -> &'static Style {
     static STYLE: OnceLock<Style> = OnceLock::new();
     STYLE.get_or_init(|| {
         let v: Value = serde_json::from_str(HAUSSTIL).expect("hausstil.json");
-        let colour = |name: &str| v[name].as_str().and_then(Color::parse).unwrap_or_else(|| panic!("hausstil.json: {name}"));
+        let colour =
+            |name: &str| v[name].as_str().and_then(Color::parse).unwrap_or_else(|| panic!("hausstil.json: {name}"));
         Style {
             size: v["groesse"].as_u64().unwrap_or(144) as u32,
             ground: colour("grund"),
@@ -261,7 +271,10 @@ pub fn style() -> &'static Style {
                     name_two_max: number(z, "name_zwei_max_px"),
                     name_two_width: number(z, "name_zwei_breite"),
                     name_one_middle: number(z, "name_mitte_eine"),
-                    name_two_middles: [z["name_mitte_zwei"][0].as_f64().unwrap_or(66.0) as f32, z["name_mitte_zwei"][1].as_f64().unwrap_or(87.0) as f32],
+                    name_two_middles: [
+                        z["name_mitte_zwei"][0].as_f64().unwrap_or(66.0) as f32,
+                        z["name_mitte_zwei"][1].as_f64().unwrap_or(87.0) as f32,
+                    ],
                     state_middle_one: number(z, "zustand_mitte_eine"),
                     state_middle_two: number(z, "zustand_mitte_zwei"),
                     state_size: number(z, "zustand_px"),
@@ -272,16 +285,25 @@ pub fn style() -> &'static Style {
             text_width: number(&v, "schrift_breite_eine"),
             text_width_two: number(&v, "schrift_breite_zwei"),
             one_line: number(&v, "zeile_mitte_eine"),
-            two_lines: [v["zeile_mitte_zwei"][0].as_f64().unwrap_or(88.0) as f32, v["zeile_mitte_zwei"][1].as_f64().unwrap_or(109.0) as f32],
+            two_lines: [
+                v["zeile_mitte_zwei"][0].as_f64().unwrap_or(88.0) as f32,
+                v["zeile_mitte_zwei"][1].as_f64().unwrap_or(109.0) as f32,
+            ],
             dimmed: v["gedimmt_anteil"].as_f64().unwrap_or(0.45),
             game: {
                 let g = &v["spielaktion_schrift"];
                 let list = |name: &str| -> Vec<f32> {
-                    g[name].as_array().map(|l| l.iter().filter_map(Value::as_f64).map(|n| n as f32).collect()).unwrap_or_default()
+                    g[name]
+                        .as_array()
+                        .map(|l| l.iter().filter_map(Value::as_f64).map(|n| n as f32).collect())
+                        .unwrap_or_default()
                 };
                 let pair = |name: &str| -> [f32; 2] {
                     let l = list(name);
-                    [l.first().copied().unwrap_or_else(|| panic!("hausstil.json: {name}")), l.get(1).copied().unwrap_or(0.0)]
+                    [
+                        l.first().copied().unwrap_or_else(|| panic!("hausstil.json: {name}")),
+                        l.get(1).copied().unwrap_or(0.0),
+                    ]
                 };
                 GameWriting {
                     one: list("eine_px"),
@@ -427,8 +449,10 @@ pub fn state_name(label: &str, start: f32) -> (Vec<String>, f32) {
 pub fn game_lines(label: &str) -> Option<(Vec<String>, f32)> {
     let g = &style().game;
     let one = g.one.iter().copied().find(|&size| line_width(label, size) <= g.width_one);
-    let splits: Vec<(String, String)> =
-        label.match_indices(' ').map(|(at, _)| (label[..at].trim().to_string(), label[at + 1..].trim().to_string())).collect();
+    let splits: Vec<(String, String)> = label
+        .match_indices(' ')
+        .map(|(at, _)| (label[..at].trim().to_string(), label[at + 1..].trim().to_string()))
+        .collect();
     let two = g.two.iter().copied().find_map(|size| {
         splits
             .iter()
@@ -512,11 +536,15 @@ fn symbol(pixmap: &mut Pixmap, icon: &str, colour: Color, size: f32, middle: f32
 /// The Lucide symbol, `size` pixels wide, its middle at `x`, `middle`.
 fn symbol_at(pixmap: &mut Pixmap, icon: &str, colour: Color, size: f32, x: f32, middle: f32) {
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{}</svg>"##,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{0}" color="{0}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{1}</svg>"##,
         colour.to_hex(),
         icon_body(icon)
     );
-    let Ok(tree) = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default()) else { return };
+    let Ok(tree) =
+        resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default())
+    else {
+        return;
+    };
     let scale = size / 24.0;
     let left = x - size / 2.0;
     let transform = Transform::from_row(scale, 0.0, 0.0, scale, left, middle - size / 2.0);
@@ -536,7 +564,8 @@ fn coverage(text: &str, size: f32, centre: f32, middle: f32, width: u32, height:
         if let Some(prev) = last {
             x += font.kern(prev, id);
         }
-        if let Some(outline) = lato().outline_glyph(id.with_scale_and_position(em(size), ab_glyph::point(x, baseline))) {
+        if let Some(outline) = lato().outline_glyph(id.with_scale_and_position(em(size), ab_glyph::point(x, baseline)))
+        {
             let bounds = outline.px_bounds();
             outline.draw(|gx, gy, cover| {
                 let (px, py) = (bounds.min.x as i32 + gx as i32, bounds.min.y as i32 + gy as i32);
@@ -586,9 +615,12 @@ fn glow(pixmap: &mut Pixmap, text: &str, size: f32, centre: f32, middle: f32, co
         }
         let under = pixel.demultiply();
         let mix = |u: u8, c: u8| (f32::from(u) * (1.0 - a) + f32::from(c) * a).round() as u8;
-        if let Some(new) =
-            tiny_skia::PremultipliedColorU8::from_rgba(mix(under.red(), colour.r), mix(under.green(), colour.g), mix(under.blue(), colour.b), 255)
-        {
+        if let Some(new) = tiny_skia::PremultipliedColorU8::from_rgba(
+            mix(under.red(), colour.r),
+            mix(under.green(), colour.g),
+            mix(under.blue(), colour.b),
+            255,
+        ) {
             *pixel = new;
         }
     }
@@ -661,7 +693,13 @@ pub fn png_marked(look: &Look, action: Action, colours: &KeyColours, here: bool)
 
 /// [`png_marked`] with the bar of a value of the telemetry below its state ([`KEY_BAR`]); the state takes the colour of
 /// the level or of the scale.
-pub fn png_gauged(look: &Look, action: Action, colours: &KeyColours, here: bool, gauge: Option<&crate::render::Bar>) -> Vec<u8> {
+pub fn png_gauged(
+    look: &Look,
+    action: Action,
+    colours: &KeyColours,
+    here: bool,
+    gauge: Option<&crate::render::Bar>,
+) -> Vec<u8> {
     let s = style();
     let Some(mut pixmap) = Pixmap::new(s.size, s.size) else { return Vec::new() };
     pixmap.fill(tiny_skia::Color::from_rgba8(s.ground.r, s.ground.g, s.ground.b, 255));
@@ -676,7 +714,8 @@ pub fn png_gauged(look: &Look, action: Action, colours: &KeyColours, here: bool,
     let writing = if base == s.colour("gruen") { base } else { s.colour("weiss") };
     // The name of a game action, and of the keys of the pages of VerseKit (a page, the timer of the contested zones),
     // stands larger where it fits: the short names of the profiles ([`game_lines`] first).
-    let game = matches!(action, Action::GameAction | Action::Emote | Action::Page | Action::Contested | Action::PageSwitch);
+    let game =
+        matches!(action, Action::GameAction | Action::Emote | Action::Page | Action::Contested | Action::PageSwitch);
     let name_start = if game { s.font_game } else { s.font };
     let muted = s.colour("gedaempft");
     // The balance without telemetry stands dimmed: its colour mixed into the card.
@@ -703,7 +742,10 @@ pub fn png_gauged(look: &Look, action: Action, colours: &KeyColours, here: bool,
     match &look.badge {
         // A game action as the key pictures of the profiles: large, on one line or split at a space; with the bar of the
         // page shown below it, two lines stand in the smaller writing above it.
-        None if game && let Some((lines, size)) = game_lines(&look.label) && !(here && lines.len() > 1) => {
+        None if game
+            && let Some((lines, size)) = game_lines(&look.label)
+            && !(here && lines.len() > 1) =>
+        {
             if lines.len() == 1 {
                 line(&mut pixmap, &lines[0], size, g.one_line, name_colour);
             } else {
@@ -738,7 +780,11 @@ pub fn png_gauged(look: &Look, action: Action, colours: &KeyColours, here: bool,
                 Tone::Warning => s.colour("warnung"),
                 Tone::Error => s.colour("fehler"),
                 // A value of the telemetry in the colour of its level or scale.
-                _ if badge.filled && let Some(bar) = gauge => bar_colour(bar, colours.on(category)),
+                _ if badge.filled
+                    && let Some(bar) = gauge =>
+                {
+                    bar_colour(bar, colours.on(category))
+                }
                 // A health that is well, in the green of a good value.
                 _ if badge.filled && action == Action::Health => good(colours.on(category)),
                 // On, open, done: in the colour chosen, green where the key keeps the colours of the profiles.
@@ -950,7 +996,13 @@ pub fn dial_png_in(look: &crate::render::DialLook, colours: &KeyColours) -> Vec<
     if motion.pulse > 0.0 {
         let r = 6.0 + 6.0 * motion.pulse;
         if let Some(dot) = PathBuilder::from_circle(RING.0, 91.0, r) {
-            pixmap.fill_path(&dot, &paint(mixed(k, s.card, f64::from(motion.pulse))), FillRule::Winding, Transform::identity(), None);
+            pixmap.fill_path(
+                &dot,
+                &paint(mixed(k, s.card, f64::from(motion.pulse))),
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
         }
     }
     // A dial of the power of the ship: the power symbol in the hole of the ring; when the game says on, green or the
@@ -974,7 +1026,8 @@ pub fn dial_png_in(look: &crate::render::DialLook, colours: &KeyColours) -> Vec<
     if let Some(warning) = &look.warning {
         // Between − and +; where one line stands smaller than 18 pixels, two lines of 18 above and below the height
         // of the signs (the name stands above them, the needle of the ring below).
-        let (lines, size) = field_lines(warning, DIAL_TEXT_WIDTH, if look.compact { 24.0 } else { 22.0 }, DIAL_TEXT_WIDTH);
+        let (lines, size) =
+            field_lines(warning, DIAL_TEXT_WIDTH, if look.compact { 24.0 } else { 22.0 }, DIAL_TEXT_WIDTH);
         if let [first, second] = &lines[..] {
             line_at(&mut pixmap, first, size, 100.0, sign_y - 9.0, s.colour("warnung"));
             line_at(&mut pixmap, second, size, 100.0, sign_y + 9.0, s.colour("warnung"));
@@ -1075,7 +1128,13 @@ pub fn info_png_in(look: &crate::render::InfoLook, colours: &KeyColours) -> Vec<
 /// A bar of a value from `left` to `right` at height `y`, `thick` pixels: a share as the empty track and the part
 /// filled in the colour of its level (`plain` where it has none), or a colour scale in short pieces with a white notch
 /// across it at the mark.
-fn draw_bar(pixmap: &mut Pixmap, bar: &crate::render::Bar, (left, right, y): (f32, f32, f32), thick: f32, plain: Color) {
+fn draw_bar(
+    pixmap: &mut Pixmap,
+    bar: &crate::render::Bar,
+    (left, right, y): (f32, f32, f32),
+    thick: f32,
+    plain: Color,
+) {
     let s = style();
     let along = |percent: u8| left + (right - left) * f32::from(percent.min(100)) / 100.0;
     match bar {
@@ -1249,19 +1308,19 @@ pub const WRITING_PLACE: (std::ops::Range<u32>, std::ops::Range<u32>) = (14..106
 /// As [`drawn_box`], with the top of the box.
 #[cfg(test)]
 pub fn drawn_box_at(png: &[u8], x: std::ops::Range<u32>, y: std::ops::Range<u32>) -> (u32, u32, u32) {
-        let picture = image::load_from_memory(png).expect("png").to_rgba8();
-        let picture = image::imageops::resize(&picture, 144, 144, image::imageops::FilterType::Triangle);
-        let lum = |p: &image::Rgba<u8>| 0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2]);
-        let card = lum(picture.get_pixel(72, 125));
-        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
-        for py in y.clone() {
-            for px in x.clone() {
-                if (lum(picture.get_pixel(px, py)) - card).abs() > 60.0 {
-                    (x0, y0, x1, y1) = (x0.min(px), y0.min(py), x1.max(px), y1.max(py));
-                }
+    let picture = image::load_from_memory(png).expect("png").to_rgba8();
+    let picture = image::imageops::resize(&picture, 144, 144, image::imageops::FilterType::Triangle);
+    let lum = |p: &image::Rgba<u8>| 0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2]);
+    let card = lum(picture.get_pixel(72, 125));
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for py in y.clone() {
+        for px in x.clone() {
+            if (lum(picture.get_pixel(px, py)) - card).abs() > 60.0 {
+                (x0, y0, x1, y1) = (x0.min(px), y0.min(py), x1.max(px), y1.max(py));
             }
         }
-        if x1 < x0 { (0, 0, 0) } else { (x1 - x0 + 1, y1 - y0 + 1, y0) }
+    }
+    if x1 < x0 { (0, 0, 0) } else { (x1 - x0 + 1, y1 - y0 + 1, y0) }
 }
 
 #[cfg(test)]
@@ -1272,17 +1331,26 @@ mod tests {
     /// A model picture of the profiles (`streamdeck-plugin/vorlagen`, drawn by the profile repository): what the
     /// plugin must look like.
     fn template(name: &str) -> Vec<u8> {
-        std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/vorlagen").join(name))
-            .expect("model picture")
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/vorlagen").join(name),
+        )
+        .expect("model picture")
     }
 
-    /// The Anti-AFK key of the profiles, the model of the keys with a state.
+    /// A key of the profiles with a state, the model of the keys with a state.
     fn model() -> Vec<u8> {
-        template("taste-anti-afk.png")
+        template("taste-mit-zustand.png")
     }
 
     fn hangar() -> Vec<u8> {
-        let look = Look { icon: crate::plugin::page_icon("hf_hangar"), icon_tone: Tone::Accent, label: "Mein Hangar".into(), badge: None, colour: None, hold: None };
+        let look = Look {
+            icon: crate::plugin::page_icon("hf_hangar"),
+            icon_tone: Tone::Accent,
+            label: "Mein Hangar".into(),
+            badge: None,
+            colour: None,
+            hold: None,
+        };
         png(&look, Action::Page)
     }
 
@@ -1308,9 +1376,16 @@ mod tests {
         assert_eq!(style().writing_of(Action::Page).to_hex(), "#ffffff", "the name white on a page key");
     }
 
-    fn anti_afk() -> Vec<u8> {
-        let look = Look { icon: Action::AntiAfk.icon(), icon_tone: Tone::Accent, label: "Anti-AFK an/aus".into(), badge: None, colour: None, hold: None };
-        png(&look, Action::AntiAfk)
+    fn state_key() -> Vec<u8> {
+        let look = Look {
+            icon: Action::Overlay.icon(),
+            icon_tone: Tone::Accent,
+            label: "Overlay an/aus".into(),
+            badge: None,
+            colour: None,
+            hold: None,
+        };
+        png(&look, Action::Overlay)
     }
 
     /// The middle of the top left bracket, on the quarter circle (old and new brackets share it).
@@ -1318,7 +1393,7 @@ mod tests {
 
     #[test]
     fn the_brackets_are_the_small_quarter_circles_without_legs() {
-        let a = image::load_from_memory(&anti_afk()).expect("ours").to_rgba8();
+        let a = image::load_from_memory(&state_key()).expect("ours").to_rgba8();
         let card = style().card;
         let is_card = |x: u32, y: u32| {
             let p = a.get_pixel(x, y);
@@ -1343,7 +1418,7 @@ mod tests {
 
     #[test]
     fn the_symbol_is_a_little_smaller_and_the_writing_clearly_larger_than_on_the_keys_of_the_profile() {
-        let (ours, theirs) = (anti_afk(), model());
+        let (ours, theirs) = (state_key(), model());
         let (sw, sh, _) = drawn_box_at(&ours, SYMBOL_X, OUR_SYMBOL_Y);
         let (mw, mh, _) = drawn_box_at(&theirs, SYMBOL_X, SYMBOL_Y);
         assert!(sw <= mw && sh <= mh && mw - sw <= 14 && mh - sh <= 14, "symbol {sw}×{sh}, profile {mw}×{mh}");
@@ -1352,12 +1427,16 @@ mod tests {
         let (_, mth) = drawn_box(&theirs, LINE_X, LINE_Y);
         assert!(th >= mth + 2, "first line {th} high, profile {mth}");
         assert!(th >= 15, "letters of about 22 pixels: {th}");
-        assert_eq!((style().symbol, style().font, style().font_min), (44.0, 22.0, 18.0), "the measures of the house style");
+        assert_eq!(
+            (style().symbol, style().font, style().font_min),
+            (44.0, 22.0, 18.0),
+            "the measures of the house style"
+        );
     }
 
     #[test]
     fn the_card_brackets_and_colours_are_those_of_the_profile() {
-        let (ours, theirs) = (anti_afk(), model());
+        let (ours, theirs) = (state_key(), model());
         let a = image::load_from_memory(&ours).expect("ours").to_rgba8();
         let b = image::load_from_memory(&theirs).expect("theirs").to_rgba8();
         let b = image::imageops::resize(&b, 144, 144, image::imageops::FilterType::Triangle);
@@ -1374,14 +1453,14 @@ mod tests {
         let off = Look {
             icon: "footprints",
             icon_tone: Tone::Accent,
-            label: "Anti-AFK".into(),
+            label: "Scanner".into(),
             badge: Some(Badge { word: "AUS".into(), filled: false, tone: Tone::Muted }),
             colour: None,
             hold: None,
         };
         let on = Look { badge: Some(Badge { word: "AN".into(), filled: true, tone: Tone::Accent }), ..off.clone() };
-        assert_ne!(grey(&png(&off, Action::AntiAfk)), grey(&png(&on, Action::AntiAfk)));
-        let (_, second) = drawn_box(&png(&on, Action::AntiAfk), 14..106, 100..120);
+        assert_ne!(grey(&png(&off, Action::MiningScanner)), grey(&png(&on, Action::MiningScanner)));
+        let (_, second) = drawn_box(&png(&on, Action::MiningScanner), 14..106, 100..120);
         assert!(second >= 10, "the word stands on the second line: {second}");
     }
 
@@ -1404,14 +1483,28 @@ mod tests {
         let ours = image::load_from_memory(&short_key("Fadenkreuz", Some("orange"))).expect("png").to_rgba8();
         let p = ours.get_pixel(BRACKET.0, BRACKET.1);
         let orange = s.colour("orange");
-        assert!(p[0].abs_diff(orange.r) <= 24 && p[1].abs_diff(orange.g) <= 24 && p[2].abs_diff(orange.b) <= 24, "bracket {:?}", p.0);
-        assert_ne!(grey(&short_key("Fadenkreuz", Some("orange"))), grey(&short_key("Fadenkreuz", None)), "the colour shows");
+        assert!(
+            p[0].abs_diff(orange.r) <= 24 && p[1].abs_diff(orange.g) <= 24 && p[2].abs_diff(orange.b) <= 24,
+            "bracket {:?}",
+            p.0
+        );
+        assert_ne!(
+            grey(&short_key("Fadenkreuz", Some("orange"))),
+            grey(&short_key("Fadenkreuz", None)),
+            "the colour shows"
+        );
         // A short name stands in 20 pixels or more: wider than it would be in the 18 of the smallest writing.
         let (wide, _) = drawn_box(&short_key("Fadenkreuz", Some("orange")), LINE_X, 66..92);
         assert!(wide as f32 > line_width("Fadenkreuz", s.font_min) + 2.0, "name {wide} wide");
         // Without a state below it, too.
-        let alone =
-            Look { icon: "crosshair", icon_tone: Tone::Accent, label: "Fadenkreuz".into(), badge: None, colour: Some("orange"), hold: None };
+        let alone = Look {
+            icon: "crosshair",
+            icon_tone: Tone::Accent,
+            label: "Fadenkreuz".into(),
+            badge: None,
+            colour: Some("orange"),
+            hold: None,
+        };
         let (alone_wide, _) = drawn_box(&png(&alone, Action::GameAction), LINE_X, 80..106);
         assert!(alone_wide as f32 > line_width("Fadenkreuz", s.font_min) + 2.0, "name alone {alone_wide} wide");
         assert_eq!(s.font_game, 24.0);
@@ -1489,7 +1582,14 @@ mod tests {
         assert!(close(bracket_of(&key_in("rot", &per)), white));
         assert!(close(bracket_of(&key_in("orange", &per)), s.colour("orange")));
         // A key of VerseKit (no category of its own) takes the scheme too.
-        let page = Look { icon: "layers", icon_tone: Tone::Accent, label: "Seite".into(), badge: None, colour: None, hold: None };
+        let page = Look {
+            icon: "layers",
+            icon_tone: Tone::Accent,
+            label: "Seite".into(),
+            badge: None,
+            colour: None,
+            hold: None,
+        };
         assert!(close(bracket_of(&png_in(&page, Action::Page, &one)), blue));
         assert!(close(bracket_of(&png(&page, Action::Page)), s.colour("seite")));
     }
@@ -1510,8 +1610,14 @@ mod tests {
                 };
                 let picture = png_in(&look, Action::GameAction, &colours);
                 let (sx, sy) = SYMBOL_PLACE;
-                assert!(pixels_near(&picture, s.colour(name), sx, sy) > 40, "{chosen}: the symbol in the colour of {name}");
-                assert!(pixels_near(&picture, s.colour(name), 14..130, 96..122) > 20, "{chosen}: the word in the colour of {name}");
+                assert!(
+                    pixels_near(&picture, s.colour(name), sx, sy) > 40,
+                    "{chosen}: the symbol in the colour of {name}"
+                );
+                assert!(
+                    pixels_near(&picture, s.colour(name), 14..130, 96..122) > 20,
+                    "{chosen}: the word in the colour of {name}"
+                );
             }
         }
     }
@@ -1524,7 +1630,15 @@ mod tests {
         let green = s.colour("gruen");
         let warnings = ["gelb", "orange", "rot", "warnung", "fehler"].map(|n| s.colour(n));
         assert!(green.apart_from(&warnings), "the green of VerseKit stands apart from the warnings");
-        for (chosen, keeps) in [("#9ce430", true), ("#4da3ff", true), ("#ffffff", true), ("#ff9a3c", false), ("#ffd23f", false), ("#ff5a5a", false), ("#e77e23", false)] {
+        for (chosen, keeps) in [
+            ("#9ce430", true),
+            ("#4da3ff", true),
+            ("#ffffff", true),
+            ("#ff9a3c", false),
+            ("#ffd23f", false),
+            ("#ff5a5a", false),
+            ("#e77e23", false),
+        ] {
             let plain = hex(chosen);
             assert_eq!(good(plain), if keeps { plain } else { green }, "{chosen}");
             let well = crate::render::Bar::Fill { percent: 90, colour: None };
@@ -1538,12 +1652,26 @@ mod tests {
     #[test]
     fn the_page_switch_key_of_the_page_shown_has_its_bar_in_the_colour_of_the_key_clear_of_the_bracket() {
         let s = style();
-        let key = |label: &str| Look { icon: "pickaxe", icon_tone: Tone::Accent, label: label.into(), badge: None, colour: Some("gruen"), hold: None };
+        let key = |label: &str| Look {
+            icon: "pickaxe",
+            icon_tone: Tone::Accent,
+            label: label.into(),
+            badge: None,
+            colour: Some("gruen"),
+            hold: None,
+        };
         let bar = |png: &[u8], colour: Color| pixels_near(png, colour, 46..98, 121..126);
         let green = s.colour("gruen");
         let colourful = KeyColours::default();
-        assert!(bar(&png_marked(&key("Bergbau"), Action::PageSwitch, &colourful, true), green) > 150, "the bar of the page shown");
-        assert_eq!(bar(&png_marked(&key("Bergbau"), Action::PageSwitch, &colourful, false), green), 0, "no bar on another page");
+        assert!(
+            bar(&png_marked(&key("Bergbau"), Action::PageSwitch, &colourful, true), green) > 150,
+            "the bar of the page shown"
+        );
+        assert_eq!(
+            bar(&png_marked(&key("Bergbau"), Action::PageSwitch, &colourful, false), green),
+            0,
+            "no bar on another page"
+        );
         let blue = hex("#4da3ff");
         let one = KeyColours { scheme: Scheme::One(blue), own: None };
         assert!(bar(&png_marked(&key("Bergbau"), Action::PageSwitch, &one, true), blue) > 150, "in the colour chosen");
@@ -1555,11 +1683,18 @@ mod tests {
             let with = png_marked(&key(label), Action::PageSwitch, &colourful, true);
             let without = png_marked(&key(label), Action::PageSwitch, &colourful, false);
             // Between the writing and the bar a gap of the card stays: rows 116 to 119 hold no writing (left of the bracket).
-            assert_eq!(pixels_near(&with, s.colour("weiss"), 14..112, 116..120) + pixels_near(&with, green, 14..112, 116..120), 0, "{label}");
+            assert_eq!(
+                pixels_near(&with, s.colour("weiss"), 14..112, 116..120) + pixels_near(&with, green, 14..112, 116..120),
+                0,
+                "{label}"
+            );
             assert_ne!(with, without, "{label}");
         }
         // With a warning below the name, no bar.
-        let warned = Look { badge: Some(Badge { word: "Nicht verbunden".into(), filled: false, tone: Tone::Warning }), ..key("Bergbau") };
+        let warned = Look {
+            badge: Some(Badge { word: "Nicht verbunden".into(), filled: false, tone: Tone::Warning }),
+            ..key("Bergbau")
+        };
         assert_eq!(bar(&png_marked(&warned, Action::PageSwitch, &colourful, true), green), 0);
     }
 
@@ -1574,19 +1709,26 @@ mod tests {
             colour: None,
             hold: None,
         };
-        let word = |colours: &KeyColours, colour: Color| pixels_near(&png_in(&on, Action::Overlay, colours), colour, 14..130, 96..122);
+        let word = |colours: &KeyColours, colour: Color| {
+            pixels_near(&png_in(&on, Action::Overlay, colours), colour, 14..130, 96..122)
+        };
         let green = s.colour("gruen");
         let blue = hex("#4da3ff");
         assert!(word(&KeyColours::default(), green) > 20, "colourful: AN in green");
         assert!(word(&KeyColours { scheme: Scheme::One(blue), own: None }, blue) > 20, "one colour: AN in blue");
         assert_eq!(word(&KeyColours { scheme: Scheme::One(blue), own: None }, green), 0, "no green left");
-        assert!(word(&KeyColours { scheme: Scheme::Categories, own: Some(hex("#ff9a3c")) }, hex("#ff9a3c")) > 20, "own colour");
+        assert!(
+            word(&KeyColours { scheme: Scheme::Categories, own: Some(hex("#ff9a3c")) }, hex("#ff9a3c")) > 20,
+            "own colour"
+        );
         // Per kind: a kind not chosen keeps the green.
         let per = |name: &str| KeyColours { scheme: Scheme::PerCategory([(name.to_string(), blue)].into()), own: None };
         assert!(word(&per("gruen"), blue) > 20);
         assert!(word(&per("rot"), green) > 20);
         // A dark colour chosen is lifted as far as writing needs.
-        assert!(KeyColours { scheme: Scheme::One(hex("#202060")), own: None }.on("gruen").contrast(s.card) >= TEXT_CONTRAST);
+        assert!(
+            KeyColours { scheme: Scheme::One(hex("#202060")), own: None }.on("gruen").contrast(s.card) >= TEXT_CONTRAST
+        );
     }
 
     #[test]
@@ -1632,7 +1774,10 @@ mod tests {
             hold: None,
         };
         assert_eq!(dial_png_in(&dial, &KeyColours::default()), dial_png(&dial), "colourful as before");
-        assert!(pixels_near(&dial_png_in(&dial, &white), hex("#ffffff"), 4..20, 4..20) > 10, "the bracket of the dial in white");
+        assert!(
+            pixels_near(&dial_png_in(&dial, &white), hex("#ffffff"), 4..20, 4..20) > 10,
+            "the bracket of the dial in white"
+        );
         assert_eq!(pixels_near(&dial_png(&dial), hex("#ffffff"), 4..20, 4..20), 0, "the bracket blue without a choice");
         let info = crate::render::InfoLook {
             label: "Status".into(),
@@ -1655,7 +1800,8 @@ mod tests {
     fn good_green_sheet() {
         let Ok(path) = std::env::var("VERSEKIT_GUT_GRUEN") else { return };
         let levels = [(82, None), (35, Some("gelb")), (18, Some("orange")), (8, Some("rot"))];
-        let rows = [Scheme::Categories, Scheme::One(hex("#e77e23")), Scheme::One(hex("#ffd23f")), Scheme::One(hex("#ff5a5a"))];
+        let rows =
+            [Scheme::Categories, Scheme::One(hex("#e77e23")), Scheme::One(hex("#ffd23f")), Scheme::One(hex("#ff5a5a"))];
         let (side, gap) = (144u32, 8u32);
         let mut canvas = image::RgbaImage::from_pixel(
             gap + levels.len() as u32 * (side + gap),
@@ -1674,7 +1820,9 @@ mod tests {
                     hold: None,
                 };
                 let bar = crate::render::Bar::Fill { percent: *percent, colour: *colour };
-                let key = image::load_from_memory(&png_gauged(&look, Action::Telemetry, &colours, false, Some(&bar))).expect("png").to_rgba8();
+                let key = image::load_from_memory(&png_gauged(&look, Action::Telemetry, &colours, false, Some(&bar)))
+                    .expect("png")
+                    .to_rgba8();
                 let (x, y) = (gap + column as u32 * (side + gap), gap + row as u32 * (side + gap));
                 image::imageops::overlay(&mut canvas, &key, i64::from(x), i64::from(y));
             }
@@ -1687,11 +1835,41 @@ mod tests {
     fn colour_comparison_sheet() {
         let Ok(path) = std::env::var("VERSEKIT_FARBVERGLEICH") else { return };
         let game = |label: &str, icon: &'static str, colour: &'static str| {
-            (Look { icon, icon_tone: Tone::Accent, label: label.into(), badge: None, colour: Some(colour), hold: None }, Action::GameAction)
+            (
+                Look {
+                    icon,
+                    icon_tone: Tone::Accent,
+                    label: label.into(),
+                    badge: None,
+                    colour: Some(colour),
+                    hold: None,
+                },
+                Action::GameAction,
+            )
         };
         let keys = vec![
-            (Look { icon: Action::Overlay.icon(), icon_tone: Tone::Accent, label: "Overlay".into(), badge: Some(Badge { word: "AN".into(), filled: true, tone: Tone::Accent }), colour: None, hold: None }, Action::Overlay),
-            (Look { icon: crate::plugin::page_icon("hf_hangar"), icon_tone: Tone::Accent, label: "Mein Hangar".into(), badge: None, colour: None, hold: None }, Action::Page),
+            (
+                Look {
+                    icon: Action::Overlay.icon(),
+                    icon_tone: Tone::Accent,
+                    label: "Overlay".into(),
+                    badge: Some(Badge { word: "AN".into(), filled: true, tone: Tone::Accent }),
+                    colour: None,
+                    hold: None,
+                },
+                Action::Overlay,
+            ),
+            (
+                Look {
+                    icon: crate::plugin::page_icon("hf_hangar"),
+                    icon_tone: Tone::Accent,
+                    label: "Mein Hangar".into(),
+                    badge: None,
+                    colour: None,
+                    hold: None,
+                },
+                Action::Page,
+            ),
             game("Scannen", "scan-eye", "tuerkis"),
             game("Raketen +", "package-plus", "rot"),
             game("Schilde", "shield-half", "blau"),
@@ -1699,17 +1877,50 @@ mod tests {
             game("Türen", "door-open", "gelb"),
             game("Bergbau", "pickaxe", "pink"),
             game("Winken", "hand", "charakter"),
-            (Look { icon: "shield-alert", icon_tone: Tone::Warning, label: "Licht".into(), badge: Some(Badge { word: "Spiel als Admin".into(), filled: false, tone: Tone::Warning }), colour: Some("violett"), hold: None }, Action::GameAction),
+            (
+                Look {
+                    icon: "shield-alert",
+                    icon_tone: Tone::Warning,
+                    label: "Licht".into(),
+                    badge: Some(Badge { word: "Spiel als Admin".into(), filled: false, tone: Tone::Warning }),
+                    colour: Some("violett"),
+                    hold: None,
+                },
+                Action::GameAction,
+            ),
             // Page switch keys: the one of the page shown with its bar, another one without.
-            (Look { icon: "pickaxe", icon_tone: Tone::Accent, label: "Bergbau".into(), badge: None, colour: Some("gruen"), hold: None }, Action::PageSwitch),
-            (Look { icon: "plane", icon_tone: Tone::Accent, label: "Flug".into(), badge: None, colour: Some("gruen"), hold: None }, Action::PageSwitch),
+            (
+                Look {
+                    icon: "pickaxe",
+                    icon_tone: Tone::Accent,
+                    label: "Bergbau".into(),
+                    badge: None,
+                    colour: Some("gruen"),
+                    hold: None,
+                },
+                Action::PageSwitch,
+            ),
+            (
+                Look {
+                    icon: "plane",
+                    icon_tone: Tone::Accent,
+                    label: "Flug".into(),
+                    badge: None,
+                    colour: Some("gruen"),
+                    hold: None,
+                },
+                Action::PageSwitch,
+            ),
         ];
         let marked = |k: usize| k == keys.len() - 2;
         let one = |c: &str| KeyColours { scheme: Scheme::One(hex(c)), own: None };
-        let mixed: Vec<KeyColours> = ["#ffffff", "#4da3ff", "#9ce430", "#ff9a3c", "#202060", "#8b98a5", "#ffd23f", "#2fd6c8", "#ff6fae", "#b48cff", "#ff5a5a", "#ffffff"]
-            .iter()
-            .map(|c| KeyColours { scheme: Scheme::Categories, own: Some(hex(c)) })
-            .collect();
+        let mixed: Vec<KeyColours> = [
+            "#ffffff", "#4da3ff", "#9ce430", "#ff9a3c", "#202060", "#8b98a5", "#ffd23f", "#2fd6c8", "#ff6fae",
+            "#b48cff", "#ff5a5a", "#ffffff",
+        ]
+        .iter()
+        .map(|c| KeyColours { scheme: Scheme::Categories, own: Some(hex(c)) })
+        .collect();
         let rows: Vec<(&str, Vec<KeyColours>)> = vec![
             ("Bunt", vec![KeyColours::default(); keys.len()]),
             ("Eine Farbe: Weiss", vec![one("#ffffff"); keys.len()]),
@@ -1725,7 +1936,8 @@ mod tests {
             let top = r as u32 * (cell + head);
             line_at(&mut sheet, title, 16.0, 4.0 + line_width(title, 16.0) / 2.0, top as f32 + 14.0, hex("#e8e8e8"));
             for (k, ((look, action), colours)) in keys.iter().zip(colours).enumerate() {
-                let picture = image::load_from_memory(&png_marked(look, *action, colours, marked(k))).expect("png").to_rgba8();
+                let picture =
+                    image::load_from_memory(&png_marked(look, *action, colours, marked(k))).expect("png").to_rgba8();
                 let small = image::imageops::resize(&picture, cell, cell, image::imageops::FilterType::Lanczos3);
                 for (x, y, p) in small.enumerate_pixels() {
                     let (px, py) = (4 + k as u32 * cell + x, top + head + y);
@@ -1747,7 +1959,9 @@ mod tests {
         assert_eq!(Scheme::from_settings(&json!({"farbschema": "eine", "farbe_alle": "#ffffff"})), Scheme::One(white));
         assert_eq!(Scheme::from_settings(&json!({"farbschema": "eine", "farbe_alle": "weiss"})), Scheme::Categories);
         assert_eq!(Scheme::from_settings(&json!({"farbschema": "anders"})), Scheme::Categories);
-        let per = Scheme::from_settings(&json!({"farbschema": "je_art", "farben_je_art": {"rot": "#ffffff", "lila": "#000000", "blau": "x"}}));
+        let per = Scheme::from_settings(
+            &json!({"farbschema": "je_art", "farben_je_art": {"rot": "#ffffff", "lila": "#000000", "blau": "x"}}),
+        );
         assert_eq!(per, Scheme::PerCategory([("rot".to_string(), white)].into()));
         let own = KeyColours::of(&Scheme::Categories, &json!({"eigene_farbe": "#ff6fae"}));
         assert_eq!(own.own, Some(hex("#ff6fae")));
@@ -1772,7 +1986,11 @@ mod tests {
                 if !zipped.name.to_ascii_lowercase().ends_with("/manifest.json") {
                     continue;
                 }
-                let Ok(page) = serde_json::from_slice::<Value>(&versekit_core::zip::read(&file, &zipped).expect("read")) else { continue };
+                let Ok(page) =
+                    serde_json::from_slice::<Value>(&versekit_core::zip::read(&file, &zipped).expect("read"))
+                else {
+                    continue;
+                };
                 for controller in page["Controllers"].as_array().into_iter().flatten() {
                     for action in controller["Actions"].as_object().into_iter().flat_map(|m| m.values()) {
                         if action["UUID"].as_str().is_some_and(|u| wanted.iter().any(|w| w == u))
@@ -1784,7 +2002,9 @@ mod tests {
                 }
             }
         }
-        let short: Value = serde_json::from_str(&std::fs::read_to_string(root.join("kurznamen.json")).expect("kurznamen")).expect("json");
+        let short: Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join("kurznamen.json")).expect("kurznamen"))
+                .expect("json");
         // As the plugin shows them: written as the profiles write them.
         for pair in short["aktionen"].as_object().expect("aktionen").values() {
             let langs = [versekit_core::language::Lang::De, versekit_core::language::Lang::En];
@@ -1821,7 +2041,14 @@ mod tests {
                 }
             }
             // Drawn in white: no writing outside the card, none in the field of the bottom right bracket.
-            let look = Look { icon: "crosshair", icon_tone: Tone::Accent, label: name.clone(), badge: None, colour: Some("rot"), hold: None };
+            let look = Look {
+                icon: "crosshair",
+                icon_tone: Tone::Accent,
+                label: name.clone(),
+                badge: None,
+                colour: Some("rot"),
+                hold: None,
+            };
             let picture = image::load_from_memory(&png(&look, Action::GameAction)).expect("png").to_rgba8();
             let picture = image::imageops::resize(&picture, 144, 144, image::imageops::FilterType::Triangle);
             'rows: for y in 60..144 {
@@ -1854,7 +2081,14 @@ mod tests {
             for lang in [Lang::De, Lang::En] {
                 let label = t_in(lang, page);
                 // Same symbol and colour: the pictures differ only where the name is written.
-                let look = Look { icon: "compass", icon_tone: Tone::Accent, label: label.clone(), badge: None, colour: Some("rot"), hold: None };
+                let look = Look {
+                    icon: "compass",
+                    icon_tone: Tone::Accent,
+                    label: label.clone(),
+                    badge: None,
+                    colour: Some("rot"),
+                    hold: None,
+                };
                 assert!(png(&look, Action::Page) == png(&look, Action::GameAction), "{lang:?} {page}: {label}");
                 checked += 1;
             }
@@ -1863,7 +2097,14 @@ mod tests {
         // The timer of the contested zones, with its state below the name, as a game key with a line below.
         for label in ["Contested".to_string(), "Timer".to_string(), t_in(Lang::De, "hf_contested")] {
             let badge = Some(Badge { word: "55 min · OFFEN".into(), filled: true, tone: Tone::Accent });
-            let look = Look { icon: "timer", icon_tone: Tone::Accent, label: label.clone(), badge, colour: Some("seite"), hold: None };
+            let look = Look {
+                icon: "timer",
+                icon_tone: Tone::Accent,
+                label: label.clone(),
+                badge,
+                colour: Some("seite"),
+                hold: None,
+            };
             assert!(png(&look, Action::Contested) == png(&look, Action::GameAction), "{label}");
         }
         // Two lines where the game keys have two.
@@ -1899,7 +2140,11 @@ mod tests {
                     icon: if state.is_some() { "keyboard-off" } else { style.as_ref().map_or("crosshair", |s| s.icon) },
                     icon_tone: if state.is_some() { Tone::Warning } else { Tone::Accent },
                     label,
-                    badge: state.map(|key| Badge { word: versekit_core::language::t_in(lang, key), filled: false, tone: Tone::Warning }),
+                    badge: state.map(|key| Badge {
+                        word: versekit_core::language::t_in(lang, key),
+                        filled: false,
+                        tone: Tone::Warning,
+                    }),
                     colour: style.as_ref().map(|s| s.colour),
                     hold: None,
                 };
@@ -1917,7 +2162,17 @@ mod tests {
     fn xl_keys() -> Vec<(Look, Action)> {
         let state = |word: &str, filled: bool, tone: Tone| Some(Badge { word: word.into(), filled, tone });
         let key = |action: Action, label: &str, badge: Option<Badge>| {
-            (Look { icon: action.icon(), icon_tone: Tone::Accent, label: label.into(), badge, colour: None, hold: None }, action)
+            (
+                Look {
+                    icon: action.icon(),
+                    icon_tone: Tone::Accent,
+                    label: label.into(),
+                    badge,
+                    colour: None,
+                    hold: None,
+                },
+                action,
+            )
         };
         let game = |label: &str| {
             let look = Look {
@@ -1937,7 +2192,6 @@ mod tests {
             key(Action::Stock, "Mein Lager scannen", None),
             key(Action::MiningScanner, "Scanner", state("AUS", false, Tone::Muted)),
             key(Action::Main, "Hauptfenster", state("HINTEN", false, Tone::Warning)),
-            key(Action::AntiAfk, "Anti-AFK", state("AUS", false, Tone::Muted)),
             game("Anzahl scharfer Raketen"),
             game("Türen öffnen/schließen"),
             game("Sperre aller Ports"),
@@ -1945,16 +2199,43 @@ mod tests {
         ]
     }
 
+    /// Every symbol of the game from CIG in the green of VerseKit on the dark of a key, six to a row, drawn as a key
+    /// draws its symbol: written as `cig-symbole-uebersicht.png` into `VERSEKIT_RENDER_OUT`, to look at by eye.
+    #[test]
+    #[ignore = "writes a picture to look at"]
+    fn a_picture_of_the_symbols_of_the_game_to_look_at() {
+        let Some(out) = std::env::var_os("VERSEKIT_RENDER_OUT") else { return };
+        let names: Vec<&str> = versekit_core::cig_icons::names().collect();
+        let (cell, across) = (96u32, 6u32);
+        let down = (names.len() as u32).div_ceil(across);
+        let mut pixmap = Pixmap::new(cell * across, cell * down).expect("picture");
+        let ground = style().ground;
+        pixmap.fill(tiny_skia::Color::from_rgba8(ground.r, ground.g, ground.b, 255));
+        let green = Color { r: 0x9c, g: 0xe4, b: 0x30 };
+        for (n, name) in names.iter().enumerate() {
+            let (col, row) = (n as u32 % across, n as u32 / across);
+            let middle = (row * cell + cell / 2) as f32;
+            symbol_at(&mut pixmap, name, green, 64.0, (col * cell + cell / 2) as f32, middle);
+        }
+        let out = std::path::Path::new(&out);
+        std::fs::create_dir_all(out).expect("folder");
+        pixmap.save_png(out.join("cig-symbole-uebersicht.png")).expect("save");
+    }
+
     /// Writes the keys of [`xl_keys`] as 144 pixel pictures into `VERSEKIT_RENDER_OUT`, named after
     /// `VERSEKIT_RENDER_TAG`, to look at by eye.
     #[test]
     #[ignore = "writes pictures to look at"]
     fn pictures_of_the_xl_keys_to_look_at() {
-        let (Some(out), Some(tag)) = (std::env::var_os("VERSEKIT_RENDER_OUT"), std::env::var_os("VERSEKIT_RENDER_TAG")) else { return };
+        let (Some(out), Some(tag)) = (std::env::var_os("VERSEKIT_RENDER_OUT"), std::env::var_os("VERSEKIT_RENDER_TAG"))
+        else {
+            return;
+        };
         let out = std::path::Path::new(&out);
         std::fs::create_dir_all(out).expect("folder");
         for (n, (look, action)) in xl_keys().iter().enumerate() {
-            std::fs::write(out.join(format!("{}-{n:02}.png", tag.to_string_lossy())), png(look, *action)).expect("save");
+            std::fs::write(out.join(format!("{}-{n:02}.png", tag.to_string_lossy())), png(look, *action))
+                .expect("save");
         }
     }
 
@@ -1981,7 +2262,12 @@ mod tests {
                 let file = out.join(format!("{}-{n:02}.png", tag.to_string_lossy()));
                 let key = image::open(&file).expect("picture").to_rgba8();
                 let key = image::imageops::resize(&key, side, side, image::imageops::FilterType::Lanczos3);
-                image::imageops::overlay(&mut canvas, &key, i64::from(gap + n * (side + gap)), i64::from(gap + row as u32 * (side + gap)));
+                image::imageops::overlay(
+                    &mut canvas,
+                    &key,
+                    i64::from(gap + n * (side + gap)),
+                    i64::from(gap + row as u32 * (side + gap)),
+                );
             }
         }
         canvas.save(sheet).expect("save");
@@ -2005,7 +2291,14 @@ mod tests {
     /// warning, and the compact form.
     fn field_pictures() -> Vec<(&'static str, Vec<u8>)> {
         let info = |label: &str, value: &str, line: &str, tone: Tone, share: Option<crate::render::Bar>| {
-            info_png(&crate::render::InfoLook { label: label.into(), colour: "gruen", value: value.into(), line: line.into(), tone, share })
+            info_png(&crate::render::InfoLook {
+                label: label.into(),
+                colour: "gruen",
+                value: value.into(),
+                line: line.into(),
+                tone,
+                share,
+            })
         };
         let dial_with = |value: Option<&str>, warning: Option<&str>, compact: bool| {
             dial_png(&crate::render::DialLook {
@@ -2016,11 +2309,33 @@ mod tests {
             })
         };
         let objective = |text: &str, stand: Option<&str>| {
-            objective_png(&crate::render::ObjectiveLook { head: "AUFTRAG".into(), text: text.into(), stand: stand.map(str::to_string) })
+            objective_png(&crate::render::ObjectiveLook {
+                head: "AUFTRAG".into(),
+                text: text.into(),
+                stand: stand.map(str::to_string),
+            })
         };
         vec![
-            ("telemetry-bar", info("Schildstärke", "78 %", "2/5", Tone::Accent, Some(crate::render::Bar::Fill { percent: 78, colour: None }))),
-            ("telemetry-low", info("Durst", "15 %", "2/5", Tone::Accent, Some(crate::render::Bar::Fill { percent: 15, colour: Some("orange") }))),
+            (
+                "telemetry-bar",
+                info(
+                    "Schildstärke",
+                    "78 %",
+                    "2/5",
+                    Tone::Accent,
+                    Some(crate::render::Bar::Fill { percent: 78, colour: None }),
+                ),
+            ),
+            (
+                "telemetry-low",
+                info(
+                    "Durst",
+                    "15 %",
+                    "2/5",
+                    Tone::Accent,
+                    Some(crate::render::Bar::Fill { percent: 15, colour: Some("orange") }),
+                ),
+            ),
             (
                 "telemetry-scale",
                 info(
@@ -2028,7 +2343,10 @@ mod tests {
                     "1,00 atm",
                     "3/5",
                     Tone::Accent,
-                    Some(crate::render::Bar::Scale { at: 50, stops: vec![(0, "rot"), (25, "gelb"), (50, "gruen"), (75, "gelb"), (100, "rot")] }),
+                    Some(crate::render::Bar::Scale {
+                        at: 50,
+                        stops: vec![(0, "rot"), (25, "gelb"), (50, "gruen"), (75, "gelb"), (100, "rot")],
+                    }),
                 ),
             ),
             ("telemetry-line", info("Geschwindigkeit", "216 m/s", "3/5", Tone::Accent, None)),
@@ -2036,7 +2354,10 @@ mod tests {
             ("health", info("Gesundheit", "82 %", "Gesund", Tone::Accent, None)),
             ("status", info("Status", "Spiel läuft", "Log fehlt · 3 Tasten fehlen", Tone::Warning, None)),
             ("objective", objective("Fracht abholen bei Everus Harbour", Some("2 von 3"))),
-            ("objective-long", objective("Sammle die Fracht an der Abholstelle bei Everus Harbour ein und bringe sie heim", None)),
+            (
+                "objective-long",
+                objective("Sammle die Fracht an der Abholstelle bei Everus Harbour ein und bringe sie heim", None),
+            ),
             ("dial-value", dial_with(Some("216 m/s"), None, false)),
             ("dial-warning", dial_with(None, Some("Belegung unbekannt"), false)),
             ("dial-compact", dial_with(Some("216 m/s"), None, true)),
@@ -2076,7 +2397,8 @@ mod tests {
                     for x in x0..x0 + 17 {
                         // The bracket: within two pixels of a pixel the reference draws.
                         let bracket = (x.saturating_sub(2)..=x + 2).any(|bx| {
-                            (y.saturating_sub(2)..=y + 2).any(|by| (lum(reference.get_pixel(bx, by)) - card).abs() > 30.0)
+                            (y.saturating_sub(2)..=y + 2)
+                                .any(|by| (lum(reference.get_pixel(bx, by)) - card).abs() > 30.0)
                         });
                         if !bracket && (lum(picture.get_pixel(x, y)) - card).abs() > 70.0 {
                             wrong.push(format!("{name}: writing at {x},{y}"));
@@ -2092,7 +2414,10 @@ mod tests {
     #[test]
     #[ignore = "writes pictures to look at"]
     fn pictures_of_the_dial_fields_to_look_at() {
-        let (Some(out), Some(tag)) = (std::env::var_os("VERSEKIT_RENDER_OUT"), std::env::var_os("VERSEKIT_RENDER_TAG")) else { return };
+        let (Some(out), Some(tag)) = (std::env::var_os("VERSEKIT_RENDER_OUT"), std::env::var_os("VERSEKIT_RENDER_TAG"))
+        else {
+            return;
+        };
         let out = std::path::Path::new(&out);
         std::fs::create_dir_all(out).expect("folder");
         for (n, (name, picture)) in field_pictures().iter().enumerate() {
@@ -2116,13 +2441,21 @@ mod tests {
         let names = field_pictures();
         let (w, h, gap) = (DIAL_WIDTH, DIAL_HEIGHT, 8u32);
         let count = names.len() as u32;
-        let mut canvas =
-            image::RgbaImage::from_pixel(gap + count * (w + gap), gap + 2 * (h + gap), image::Rgba([0x0b, 0x0d, 0x12, 255]));
+        let mut canvas = image::RgbaImage::from_pixel(
+            gap + count * (w + gap),
+            gap + 2 * (h + gap),
+            image::Rgba([0x0b, 0x0d, 0x12, 255]),
+        );
         for (row, tag) in [before, after].iter().enumerate() {
             for (n, (name, _)) in names.iter().enumerate() {
                 let file = out.join(format!("{}-{n:02}-{name}.png", tag.to_string_lossy()));
                 let field = image::open(&file).expect("picture").to_rgba8();
-                image::imageops::overlay(&mut canvas, &field, i64::from(gap + n as u32 * (w + gap)), i64::from(gap + row as u32 * (h + gap)));
+                image::imageops::overlay(
+                    &mut canvas,
+                    &field,
+                    i64::from(gap + n as u32 * (w + gap)),
+                    i64::from(gap + row as u32 * (h + gap)),
+                );
             }
         }
         canvas.save(sheet).expect("save");
@@ -2201,8 +2534,13 @@ mod tests {
         let warned = dial_png(&crate::render::DialLook { warning: Some("Nicht belegt".into()), ..dial(false) });
         let picture = image::load_from_memory(&warned).expect("png").to_rgba8();
         let warning = style().colour("warnung");
-        let near = |p: &image::Rgba<u8>| p[0].abs_diff(warning.r) <= 40 && p[1].abs_diff(warning.g) <= 40 && p[2].abs_diff(warning.b) <= 60;
-        assert!((40..160).any(|x| (28..50).any(|y| near(picture.get_pixel(x, y)))), "the word in the colour of warnings");
+        let near = |p: &image::Rgba<u8>| {
+            p[0].abs_diff(warning.r) <= 40 && p[1].abs_diff(warning.g) <= 40 && p[2].abs_diff(warning.b) <= 60
+        };
+        assert!(
+            (40..160).any(|x| (28..50).any(|y| near(picture.get_pixel(x, y)))),
+            "the word in the colour of warnings"
+        );
         // On lights the whole ring; without a value it stays dimmed.
         let on = dial_png(&crate::render::DialLook { on: Some(true), ..dial(false) });
         assert_ne!(grey(&plain), grey(&on));
@@ -2212,7 +2550,9 @@ mod tests {
     fn a_turn_lights_the_half_it_turned_to() {
         let turned = |turn: i8| {
             let motion = crate::render::turn_frames(turn)[2];
-            image::load_from_memory(&dial_png(&crate::render::DialLook { motion, ..dial(false) })).expect("png").to_rgba8()
+            image::load_from_memory(&dial_png(&crate::render::DialLook { motion, ..dial(false) }))
+                .expect("png")
+                .to_rgba8()
         };
         let lum = |p: &image::Rgba<u8>| 0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2]);
         // On the middle of the ring, 45 degrees right and left of the top.
@@ -2222,7 +2562,10 @@ mod tests {
         };
         let (right, left) = (at(315.0), at(225.0));
         let (r, l) = (turned(1), turned(-1));
-        assert!(lum(r.get_pixel(right.0, right.1)) > lum(l.get_pixel(right.0, right.1)) + 20.0, "right lit by a right turn");
+        assert!(
+            lum(r.get_pixel(right.0, right.1)) > lum(l.get_pixel(right.0, right.1)) + 20.0,
+            "right lit by a right turn"
+        );
         assert!(lum(l.get_pixel(left.0, left.1)) > lum(r.get_pixel(left.0, left.1)) + 20.0, "left lit by a left turn");
         // Nothing else changes: the other quarter, the card, the name and the symbol stand as at rest; no darkening.
         let rest = image::load_from_memory(&dial_png(&dial(false))).expect("png").to_rgba8();
@@ -2277,7 +2620,9 @@ mod tests {
         let on = dial_png(&crate::render::DialLook { energy: true, on: Some(true), ..dial(false) });
         let green = style().colour("gruen");
         let picture = image::load_from_memory(&on).expect("png").to_rgba8();
-        let near = |p: &image::Rgba<u8>| p[0].abs_diff(green.r) <= 30 && p[1].abs_diff(green.g) <= 30 && p[2].abs_diff(green.b) <= 30;
+        let near = |p: &image::Rgba<u8>| {
+            p[0].abs_diff(green.r) <= 30 && p[1].abs_diff(green.g) <= 30 && p[2].abs_diff(green.b) <= 30
+        };
         assert!((88..112).any(|x| (80..100).any(|y| near(picture.get_pixel(x, y)))), "green when the game says on");
     }
 
@@ -2303,7 +2648,8 @@ mod tests {
         let long = two_lines("Collect the cargo from the drop point at Everus Harbour and bring it home", 16.0, 170.0);
         assert_eq!(long.len(), 2);
         assert!(long[1].ends_with('…') && long.iter().all(|l| line_width(l, 16.0) <= 170.0), "{long:?}");
-        let empty = crate::render::ObjectiveLook { head: "AUFTRAG".into(), text: "Kein laufender Auftrag".into(), stand: None };
+        let empty =
+            crate::render::ObjectiveLook { head: "AUFTRAG".into(), text: "Kein laufender Auftrag".into(), stand: None };
         // Below the second line of the objective (its descenders reach y 75).
         assert_eq!(dial_box(&objective_png(&empty), 40..160, 79..94).2, 0, "nothing made up below");
     }
@@ -2328,7 +2674,11 @@ mod tests {
         let empty = info_png(&crate::render::InfoLook { value: String::new(), line: String::new(), ..look.clone() });
         // Below the glow of the name (22 pixels of writing glow down to y 36).
         assert_eq!(dial_box(&empty, 20..180, 38..92).2, 0, "nothing drawn without value and line");
-        let tone_of = |tone: Tone| image::load_from_memory(&info_png(&crate::render::InfoLook { tone, ..look.clone() })).expect("png").to_rgba8();
+        let tone_of = |tone: Tone| {
+            image::load_from_memory(&info_png(&crate::render::InfoLook { tone, ..look.clone() }))
+                .expect("png")
+                .to_rgba8()
+        };
         assert_ne!(tone_of(Tone::Accent), tone_of(Tone::Warning), "the line takes the colour of its tone");
         let long = "Log fehlt · 3 Tasten fehlen";
         assert!(fitting(long, 176.0, 16.0, 12.0).is_some(), "the longest line fits without cutting");
@@ -2399,7 +2749,9 @@ mod tests {
             };
             // The lower right bracket is drawn from x and y 118 on: the writing keeps two pixels from it, above and
             // beside it.
-            let near = |x: std::ops::Range<u32>, y: std::ops::Range<u32>| y.into_iter().any(|py| x.clone().any(|px| ink(picture.get_pixel(px, py))));
+            let near = |x: std::ops::Range<u32>, y: std::ops::Range<u32>| {
+                y.into_iter().any(|py| x.clone().any(|px| ink(picture.get_pixel(px, py))))
+            };
             if near(112..134, 116..118) || near(112..118, 118..134) {
                 wrong.push(format!("{}: writing in the field of the lower right bracket", look.label));
             }
@@ -2412,9 +2764,13 @@ mod tests {
                 }
             }
             if let Some(badge) = &look.badge {
-                let name_lines = state_name(&look.label, if action == Action::GameAction { style().font_game } else { style().font });
+                let name_lines = state_name(
+                    &look.label,
+                    if action == Action::GameAction { style().font_game } else { style().font },
+                );
                 // 18 pixels, except the one name of three words that needs 16 in two lines.
-                let least = if look.label == "Anzahl scharfer Raketen" { style().font_hard_min } else { style().font_min };
+                let least =
+                    if look.label == "Anzahl scharfer Raketen" { style().font_hard_min } else { style().font_min };
                 if name_lines.0.iter().any(|l| l.ends_with('…')) || name_lines.1 < least {
                     wrong.push(format!("{}: name {:?} at {}", look.label, name_lines.0, name_lines.1));
                 }
@@ -2432,7 +2788,10 @@ mod tests {
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
         assert_eq!(plain_name("Bauplan scannen", style().font).1, 22.0);
-        assert_eq!(plain_name("Mein Lager scannen", style().font).0, vec!["Mein Lager".to_string(), "scannen".to_string()]);
+        assert_eq!(
+            plain_name("Mein Lager scannen", style().font).0,
+            vec!["Mein Lager".to_string(), "scannen".to_string()]
+        );
     }
 
     #[test]
@@ -2450,7 +2809,9 @@ mod tests {
         };
         let s = style();
         let warning = s.colour("warnung");
-        let near = |p: &image::Rgba<u8>| p[0].abs_diff(warning.r) <= 30 && p[1].abs_diff(warning.g) <= 30 && p[2].abs_diff(warning.b) <= 40;
+        let near = |p: &image::Rgba<u8>| {
+            p[0].abs_diff(warning.r) <= 30 && p[1].abs_diff(warning.g) <= 30 && p[2].abs_diff(warning.b) <= 40
+        };
         let radius = s.symbol / 2.0 + 8.0;
         let at = |deg: f32| {
             let a = deg.to_radians();

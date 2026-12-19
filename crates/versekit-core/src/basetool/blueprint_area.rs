@@ -352,7 +352,7 @@ impl Area for BlueprintArea {
         // this very pass: a state written beside the pass would be written over at its end.
         plan_mod::rekey_state(pass.state, &local_all.keys().cloned().collect());
         let state_view = BlueprintState::from_map(pass.state);
-        let local =plan_mod::own_blueprints(&local_all, &foreign, &state_view.links);
+        let local = plan_mod::own_blueprints(&local_all, &foreign, &state_view.links);
         let mut guids: BTreeSet<String> = texts(pass.state, "guids").into_iter().collect();
         guids.extend(server.values().filter_map(|item| feed::guid_of(item.get("ref"))).map(str::to_string));
         let mut checked: BTreeMap<String, f64> = match get(pass.state, "rechecked") {
@@ -394,7 +394,14 @@ impl Area for BlueprintArea {
         let mut change_sets = plan_mod::sync_change_sets(&plan, &local);
         crate::basetool::pacing::clear_expired_wait(pass.state, pass.now);
         if crate::basetool::pacing::wait_until(pass.state, pass.now).is_some()
-            || !hold::may_send(pass.state, pass.confirmations, ROUTE_BLUEPRINTS, &change_sets, pass.now, pass.release_now)
+            || !hold::may_send(
+                pass.state,
+                pass.confirmations,
+                ROUTE_BLUEPRINTS,
+                &change_sets,
+                pass.now,
+                pass.release_now,
+            )
         {
             paused = true;
             change_sets.clear();

@@ -649,11 +649,7 @@ impl Journal {
         };
         Journal {
             scans: list("scans").iter().filter_map(Scan::from_value).collect(),
-            questions: list("fragen")
-                .iter()
-                .map(Question::from_value)
-                .filter(|q| !q.candidates.is_empty())
-                .collect(),
+            questions: list("fragen").iter().map(Question::from_value).filter(|q| !q.candidates.is_empty()).collect(),
             confirms: list("bestaetigungen").iter().map(Confirm::from_value).collect(),
         }
     }
@@ -777,7 +773,9 @@ fn refusal_in(lang: Lang, place: &str, reasons: &[String]) -> String {
         "HELD" => language::t_in(lang, "s_ml_r_wartet"),
         _ => match crate::basetool::stock_split::reason_key(code) {
             Some(key) => language::t_in(lang, key),
-            None => language::tf_in(lang, "s_ml_r_anders", &[("0", Arg::from(if code.is_empty() { "?" } else { code }))]),
+            None => {
+                language::tf_in(lang, "s_ml_r_anders", &[("0", Arg::from(if code.is_empty() { "?" } else { code }))])
+            }
         },
     }
 }
@@ -811,7 +809,11 @@ impl Outcome {
             language::tf_in(
                 lang,
                 "s_lsc_zeile",
-                &[("0", Arg::from(amount)), ("1", Arg::from(scan.item.name.as_str())), ("2", Arg::from(scan.place.as_str()))],
+                &[
+                    ("0", Arg::from(amount)),
+                    ("1", Arg::from(scan.item.name.as_str())),
+                    ("2", Arg::from(scan.place.as_str())),
+                ],
             )
         };
         // The comparison with what lay there: "9 (passt)" where the scan found the amount right, "war 9, jetzt 7"
@@ -839,16 +841,14 @@ impl Outcome {
         let (kind, detail) = match self {
             Outcome::Booked(scan) => (NoticeKind::Done, compared(scan)),
             Outcome::Same(scan) => (NoticeKind::AlreadyThere, compared(scan)),
-            Outcome::Reserved { name, reserved, .. } => {
-                (
-                    NoticeKind::Unsure,
-                    language::tf_in(
-                        lang,
-                        "s_lsc_reserviert",
-                        &[("0", Arg::from(stock::amount_text(*reserved, true, ','))), ("1", Arg::from(name.as_str()))],
-                    ),
-                )
-            }
+            Outcome::Reserved { name, reserved, .. } => (
+                NoticeKind::Unsure,
+                language::tf_in(
+                    lang,
+                    "s_lsc_reserviert",
+                    &[("0", Arg::from(stock::amount_text(*reserved, true, ','))), ("1", Arg::from(name.as_str()))],
+                ),
+            ),
             Outcome::Added(scan) => {
                 let mut total = scan.item.clone();
                 total.quantity = scan.after;
@@ -868,10 +868,9 @@ impl Outcome {
             Outcome::Counted(_, name) => {
                 (NoticeKind::Counted, language::tf_in(lang, "s_lsc_gezaehlt", &[("0", Arg::from(name.as_str()))]))
             }
-            Outcome::Asked { candidates, .. } => (
-                NoticeKind::Unsure,
-                language::tf_in(lang, "s_lsc_frage", &[("0", Arg::from(*candidates))]),
-            ),
+            Outcome::Asked { candidates, .. } => {
+                (NoticeKind::Unsure, language::tf_in(lang, "s_lsc_frage", &[("0", Arg::from(*candidates))]))
+            }
             Outcome::Nothing(_) => (NoticeKind::Nothing, say("s_lsc_nichts")),
             Outcome::NoGame(_) => {
                 // Marked as the notice of the game away, so it goes once the game is in front again; it still names
@@ -938,7 +937,8 @@ pub struct Run<'a> {
 /// The scan round a scan of `target` at `place` belongs to, `None` where there is none open: the last scan of that
 /// stock at that place is not older than [`ROUND_PAUSE`] and not from before the player came to the place.
 fn open_round(journal: &Journal, run: &Run<'_>, place: &str) -> Option<i64> {
-    let last = journal.scans.iter().rev().find(|s| s.target == run.target && stock_place(&s.place) == stock_place(place))?;
+    let last =
+        journal.scans.iter().rev().find(|s| s.target == run.target && stock_place(&s.place) == stock_place(place))?;
     let fresh = run.now - last.at <= ROUND_PAUSE;
     let here_since = run.place_since.is_none_or(|since| last.at >= since);
     (fresh && here_since).then_some(last.round)
@@ -1079,7 +1079,8 @@ pub fn confirm_reserved(paths: &Paths, unit: Option<&dyn UnitStock>, index: usiz
         journal.save(paths);
         return Some(stopped);
     }
-    let run = Run { paths, target: waiting.target, place: Some(waiting.pending.place.clone()), place_since: None, unit, now };
+    let run =
+        Run { paths, target: waiting.target, place: Some(waiting.pending.place.clone()), place_since: None, unit, now };
     Some(settle(&run, &mut journal, waiting.pending, true))
 }
 
@@ -1152,7 +1153,13 @@ pub fn usable_amount(measure: Measure, amount: f64) -> bool {
 /// The player picks an item of the question at `index` (oldest first), or none of them (`None`). The chosen item is
 /// booked as the reading would have been; the question goes only once the booking went through (or once none was
 /// picked): where the booking fails, the question stays open and nothing is lost.
-pub fn answer(paths: &Paths, unit: Option<&dyn UnitStock>, index: usize, chosen: Option<&str>, now: i64) -> Option<Outcome> {
+pub fn answer(
+    paths: &Paths,
+    unit: Option<&dyn UnitStock>,
+    index: usize,
+    chosen: Option<&str>,
+    now: i64,
+) -> Option<Outcome> {
     answer_with(paths, unit, index, chosen, None, now)
 }
 
@@ -1184,7 +1191,8 @@ pub fn answer_with(
         }
     }
     let named = ScannedItem::new(name, quantity, question.item.measure, question.item.quality);
-    let item = ScannedItem { tile_rect: question.item.tile_rect, tile_print: question.item.tile_print.clone(), ..named };
+    let item =
+        ScannedItem { tile_rect: question.item.tile_rect, tile_print: question.item.tile_print.clone(), ..named };
     let target = question.target;
     let outcome = if let Some(stopped) = check(paths, target) {
         stopped

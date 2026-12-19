@@ -37,7 +37,9 @@ fn machine(root: &Path) -> Paths {
         ("XDG_CONFIG_HOME", appdata.as_str()),
         ("LOCALAPPDATA", local.as_str()),
     ];
-    Paths::new(Host::new(Flavor::native(), &vars, &text(root.to_path_buf())))
+    // ⚠ No drives: the backup before the removal takes the controls of the game along, and this machine must never
+    // find the game of the computer the test runs on.
+    Paths::new(Host::new(Flavor::native(), &vars, &text(root.to_path_buf())).with_drives(&[]))
 }
 
 fn put(path: &Path, text: &str) {
@@ -543,7 +545,10 @@ fn an_own_comparison_is_the_programs_by_its_mark_and_a_stand_by_its_start() {
     // One over the limit of what is read as a whole: the start of the text says whose it is.
     let padding = " ".repeat(usize::try_from(LARGEST_READ).unwrap());
     fs::write(&own, format!("{{\"quelle\":\"anderes\"}}{padding}")).unwrap();
-    assert!(!owned_in_common(patches, false, "eigen-4.3.0-LIVE.9.json", &own), "a start that is not ours, too large to read");
+    assert!(
+        !owned_in_common(patches, false, "eigen-4.3.0-LIVE.9.json", &own),
+        "a start that is not ours, too large to read"
+    );
     fs::write(&own, format!("{{\"summary\":{{\"added\":1}}{padding},\"quelle\":\"eigen\"}}")).unwrap();
     assert!(owned_in_common(patches, false, "eigen-4.3.0-LIVE.9.json", &own), "the start of an own comparison");
     assert!(!owned_in_common(patches, true, "eigen-4.3.0-LIVE.9.json", &own), "not in a subfolder of it");
@@ -752,7 +757,14 @@ fn the_folders_under_every_name_the_program_had_go_with_the_data() {
     assert!(removal.failed.is_empty(), "{:?}", removal.failed);
     assert_eq!(
         listing(root),
-        ["appdata/", "appdata/Anderes/", "appdata/Anderes/x.json", "home/", "home/Dokumente/", "home/Dokumente/Brief.docx"],
+        [
+            "appdata/",
+            "appdata/Anderes/",
+            "appdata/Anderes/x.json",
+            "home/",
+            "home/Dokumente/",
+            "home/Dokumente/Brief.docx"
+        ],
         "the own data of every name are gone, everything else as it was"
     );
 }
@@ -872,4 +884,51 @@ fn the_folders_emptied_are_exactly_the_own_folders_of_the_data_folder() {
     named.sort_unstable();
     own.sort_unstable();
     assert_eq!(named, own, "a new own folder must be named here too");
+}
+
+/// The backup before the removal lies next to the data folder (not in it), reads back, holds the own data, never
+/// overwrites an earlier one, and stays when the data go.
+#[test]
+fn the_backup_before_the_removal_lies_beside_the_data_reads_back_and_stays_when_the_data_go() {
+    let dir = Dir::new("daten-sichern");
+    let root = dir.path();
+    let paths = machine(root);
+    let data = paths.app_folder();
+    put(&Path::new(&data).join("Bauplaene").join("bestand.json"), "{\"a\": 1}");
+    put(&Path::new(&data).join("Einstellungen").join(SETTINGS_FILE), "{\"sprache\": \"de\"}");
+
+    let first = backup_before_removal(&paths, "5.12.0").expect("made");
+    let beside = paths.host.flavor.dirname(&data);
+    assert_eq!(paths.host.flavor.dirname(&first), beside, "next to the data folder");
+    assert!(!under(&paths, &data, &first), "not in it: what is in it goes");
+    let found = crate::backup::check(&first).expect("a backup of this program");
+    assert!(found.count >= 2, "{found:?}");
+
+    let second = backup_before_removal(&paths, "5.12.0").expect("made again");
+    assert_ne!(first, second, "a backup of the same day is never overwritten");
+    assert!(Path::new(&first).is_file() && Path::new(&second).is_file());
+
+    let removal = remove(&paths).expect("removed");
+    assert!(removal.failed.is_empty(), "{:?}", removal.failed);
+    assert!(!Path::new(&data).join("Bauplaene").join("bestand.json").exists(), "the data are gone");
+    assert!(Path::new(&first).is_file() && Path::new(&second).is_file(), "the backups stay");
+}
+
+/// Without data there is nothing to save and no file is made; a data folder named from outside is refused.
+#[test]
+fn no_backup_is_made_without_data_or_on_a_data_folder_named_from_outside() {
+    let dir = Dir::new("daten-sichern-nichts");
+    let root = dir.path();
+    let mut paths = machine(root);
+    assert_eq!(backup_before_removal(&paths, "5.12.0"), Err(BackupFailure::Nothing));
+    assert_eq!(BackupFailure::Nothing.exit_code(), EXIT_NOTHING_TO_SAVE);
+    let documents = root.join("home").join("Dokumente");
+    let zips: Vec<String> =
+        listing(&documents).into_iter().filter(|name| name.to_lowercase().ends_with(".zip")).collect();
+    assert!(zips.is_empty(), "no file: {zips:?}");
+    let named = root.join("benannt");
+    put(&named.join("bestand.json"), "x");
+    paths.host.set_var(envvars::ENV_HOME, &named.to_string_lossy());
+    assert_eq!(backup_before_removal(&paths, "5.12.0"), Err(BackupFailure::NamedFromOutside));
+    assert_eq!(BackupFailure::NamedFromOutside.exit_code(), EXIT_REFUSED);
 }

@@ -109,11 +109,7 @@ pub fn step_line(snapshot: &Snapshot) -> String {
 /// What the foot bar shows while the catalogue is built: the line and how far it is, 0 … 1. While the build only
 /// waits for the archive to be readable, the line says what it waits for and there is no bar.
 pub fn foot(snapshot: &Snapshot) -> (String, Option<f32>) {
-    if snapshot.waiting {
-        (t("kat_wartet_spiel"), None)
-    } else {
-        (step_line(snapshot), Some(snapshot.fraction as f32))
-    }
+    if snapshot.waiting { (t("kat_wartet_spiel"), None) } else { (step_line(snapshot), Some(snapshot.fraction as f32)) }
 }
 
 /// The highlighted line that says the catalogue is read once the game is closed.

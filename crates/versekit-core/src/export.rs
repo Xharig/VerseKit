@@ -696,8 +696,12 @@ pub fn complete(data: &Map, catalog: &CatalogView, now: i64) -> Result<Value, St
 /// the bubble that other tools set as well
 /// (`<EM4>[BP]?</EM4>`, `<EM4>[150 Rep] [BP]*</EM4>`).
 static TITLE_MARKS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"{}|<EM4>[^<>]*\[(?:BP|Bauplan)[^\]]*\][^<>]*</EM4>|{}", legacy::TITLE_BLOCK, legacy::TITLE_TIERS))
-        .expect("fester Ausdruck")
+    Regex::new(&format!(
+        r"{}|<EM4>[^<>]*\[(?:BP|Bauplan)[^\]]*\][^<>]*</EM4>|{}",
+        legacy::TITLE_BLOCK,
+        legacy::TITLE_TIERS
+    ))
+    .expect("fester Ausdruck")
 });
 
 /// A title without marks and without double spaces (`contracts.clean`).

@@ -66,14 +66,15 @@ impl std::fmt::Debug for Passphrase {
 }
 
 impl Passphrase {
-    /// `None` where the game would not send it (empty, over 128 characters, `-` at an end) or where it holds a
-    /// control character, which no header may carry.
+    /// `None` where the game would not take it: the rule of the game is up to 128 printable ASCII characters
+    /// (0x20 to 0x7E), no blank at either end. A control character or a character outside ASCII is refused too, so
+    /// no header can carry anything else.
     pub fn new(text: &str) -> Option<Passphrase> {
         let fits = !text.is_empty()
-            && text.chars().count() <= MOST
-            && !text.starts_with('-')
-            && !text.ends_with('-')
-            && !text.chars().any(char::is_control);
+            && text.len() <= MOST
+            && text.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+            && !text.starts_with(' ')
+            && !text.ends_with(' ');
         fits.then(|| Passphrase(text.to_string()))
     }
 
@@ -215,16 +216,15 @@ fn of_profile(paths: &Paths, folder: &str) -> Option<Passphrase> {
     value_in(&String::from_utf8_lossy(&std::fs::read(file).ok()?))
 }
 
-/// The passphrase to use for `folder` (the channel VerseKit follows when `None`) and where it comes from: `pasted`,
-/// else the profile, else the `user.cfg`. Read anew each time: the game can make a new one.
+/// The passphrase to use for `folder` (the channel VerseKit follows when `None`) and where it comes from: the
+/// profile, else `pasted`, else the `user.cfg`. Read anew each time: the game can make a new one, and the one of the
+/// profile is always the one the game holds, so a pasted one that "Regenerate" made old never stands in its way.
 pub fn choose(paths: &Paths, folder: Option<&str>, pasted: Option<&Passphrase>) -> Option<(Passphrase, Source)> {
-    let found = pasted.map(|p| (p.clone(), Source::Pasted)).or_else(|| {
-        let folder = folder.filter(|f| !f.is_empty()).map(str::to_string).or_else(|| paths.game_folder())?;
-        let profile = of_profile(paths, &folder).map(|p| (p, Source::Profile));
-        profile.or_else(|| {
-            let set = usercfg::value(&folder, CVAR)?;
-            Passphrase::new(set.trim_matches('"')).map(|p| (p, Source::UserCfg))
-        })
+    let folder = folder.filter(|f| !f.is_empty()).map(str::to_string).or_else(|| paths.game_folder());
+    let profile = folder.as_deref().and_then(|folder| of_profile(paths, folder)).map(|p| (p, Source::Profile));
+    let found = profile.or_else(|| pasted.map(|p| (p.clone(), Source::Pasted))).or_else(|| {
+        let set = usercfg::value(folder.as_deref()?, CVAR)?;
+        Passphrase::new(set.trim_matches('"')).map(|p| (p, Source::UserCfg))
     })?;
     remember(&found.0);
     Some(found)
@@ -319,6 +319,9 @@ pub fn remove_own_line(paths: &Paths, folder: &str) -> std::io::Result<bool> {
 #[derive(Clone, Debug, Default)]
 pub struct Offer {
     pub passphrase: Option<Passphrase>,
+    /// The port the game serves on when the `user.cfg` of the channel names one ([`super::port_in`]); else the
+    /// standard port.
+    pub port: Option<u16>,
 }
 
 /// The pasted passphrase as last loaded, with the [`STAMP`] of that moment.
@@ -361,7 +364,9 @@ impl Keeper {
         }
         let pasted = self.pasted();
         let found = choose(&self.paths, folder.as_deref(), pasted.as_ref());
-        Offer { passphrase: found.map(|(passphrase, _)| passphrase) }
+        let port =
+            folder.as_deref().and_then(|folder| super::port_in(usercfg::value(folder, super::PORT_CVAR).as_deref()));
+        Offer { passphrase: found.map(|(passphrase, _)| passphrase), port }
     }
 }
 
@@ -371,7 +376,9 @@ mod tests {
     use crate::basetool::secrets::MemorySecrets;
 
     fn profile(line: &str) -> String {
-        format!("<Attributes Version=\"1\">\r\n <Attr name=\"FOV\" value=\"90\"/>\r\n{line} <Attr name=\"GameTelemetryEnabled\" value=\"1\"/>\r\n</Attributes>\r\n")
+        format!(
+            "<Attributes Version=\"1\">\r\n <Attr name=\"FOV\" value=\"90\"/>\r\n{line} <Attr name=\"GameTelemetryEnabled\" value=\"1\"/>\r\n</Attributes>\r\n"
+        )
     }
 
     fn line(value: &str) -> String {
@@ -392,10 +399,27 @@ mod tests {
         assert_eq!(value_in(&profile("")), None);
         assert_eq!(value_in(&profile(&line(""))), None);
         assert_eq!(value_in("<Attr name=\"GameTelemetryPassphraseX\" value=\"abc\"/>"), None);
-        for bad in ["-abc", "abc-", "ab&#10;c", &"x".repeat(129)] {
+        for bad in ["ab&#10;c", "ab&#127;c", "&#32;abc", "abc&#32;", "h&#228;us", &"x".repeat(129)] {
             assert_eq!(value_in(&profile(&line(bad))), None, "{}", bad.len());
         }
         assert!(value_in(&profile(&line(&"x".repeat(128)))).is_some());
+    }
+
+    #[test]
+    fn the_rule_of_the_game_is_printable_ascii_up_to_128_and_no_blank_at_an_end() {
+        // A dash at an end is fine; the game only refuses blanks there.
+        for good in ["-abc", "abc-", "a b", "!~", "a&b"] {
+            assert!(Passphrase::new(good).is_some(), "{good}");
+        }
+        assert!(Passphrase::new(&"x".repeat(128)).is_some());
+        for bad in ["", " abc", "abc ", "tab\tinside", "line\nbreak", "del\u{7f}", "über", "日本", &"x".repeat(129)]
+        {
+            assert!(Passphrase::new(bad).is_none(), "{bad:?}");
+        }
+        // 128 characters outside ASCII are far more than 128 bytes and no passphrase either.
+        assert!(Passphrase::new(&"ä".repeat(60)).is_none());
+        // What was pasted loses the blanks and line ends around it, then the rule counts.
+        assert_eq!(Passphrase::pasted("  -abc-\r\n"), Passphrase::new("-abc-"));
     }
 
     #[test]
@@ -438,7 +462,8 @@ mod tests {
         let game = root.join("PTU");
         let dir = game.join("user/client/0/Profiles/default");
         std::fs::create_dir_all(&dir).expect("folder");
-        std::fs::write(game.join("build_manifest.id"), format!("{{\"Data\": {{\"Branch\": \"{branch}\"}}}}")).expect("manifest");
+        std::fs::write(game.join("build_manifest.id"), format!("{{\"Data\": {{\"Branch\": \"{branch}\"}}}}"))
+            .expect("manifest");
         let switch = format!("<A><Attr name=\"GameTelemetryEnabled\" value=\"{}\"/></A>", u8::from(on));
         std::fs::write(dir.join("attributes.xml"), switch).expect("profile");
         let log = std::fs::File::create(game.join("Game.log")).expect("log");
@@ -494,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pasted_one_goes_before_the_profile_and_that_before_the_user_cfg() {
+    fn the_profile_goes_before_the_pasted_one_and_that_before_the_user_cfg() {
         let (root, paths, game) = channel("vorrang", "sc-alpha-5.0.0", true, 7200);
         let secrets = Shared::default();
         let keeper = keeper(&paths, &secrets);
@@ -502,20 +527,41 @@ mod tests {
         std::fs::write(game.join("user.cfg"), format!("{CVAR} = fromcfg\n")).expect("cfg");
         assert_eq!(keeper.offer().passphrase, Passphrase::new("fromcfg"));
         assert_eq!(source(None), Some(Source::UserCfg));
-        put_profile(&game, "fromprofile");
-        assert_eq!(keeper.offer().passphrase, Passphrase::new("fromprofile"));
-        assert_eq!(source(None), Some(Source::Profile));
-        // A change while the reader runs is seen: pasted, then deleted again.
+        // Without one in the profile a pasted one is taken, before the user.cfg (the game on another computer).
         let pasted = Passphrase::pasted(" frompaste\r\n").expect("takes it");
         save(&paths, &secrets, &pasted).expect("saved");
         assert_eq!(keeper.offer().passphrase, Passphrase::new("frompaste"));
         assert_eq!(source(Some(&pasted)), Some(Source::Pasted));
+        // The one of the profile is the one the game holds: it wins over an older pasted one.
+        put_profile(&game, "fromprofile");
+        assert_eq!(keeper.offer().passphrase, Passphrase::new("fromprofile"));
+        assert_eq!(source(Some(&pasted)), Some(Source::Profile));
         std::thread::sleep(std::time::Duration::from_millis(5));
         forget(&paths, &secrets).expect("deleted");
         assert_eq!(keeper.offer().passphrase, Passphrase::new("fromprofile"));
+        assert_eq!(source(None), Some(Source::Profile));
         // "Regenerate" in the menu of the game.
         put_profile(&game, "regenerated");
         assert_eq!(keeper.offer().passphrase, Passphrase::new("regenerated"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_port_comes_from_the_user_cfg_of_the_channel_each_time_and_a_bad_one_is_none() {
+        let (root, paths, game) = channel("port", "sc-alpha-5.0.0", true, 7200);
+        let keeper = keeper(&paths, &Shared::default());
+        assert_eq!(keeper.offer().port, None, "no user.cfg");
+        let cfg = game.join("user.cfg");
+        for (line, wanted) in [
+            ("grpc.client.server.port = 4000", Some(4000)),
+            ("GRPC.client.server.PORT=65535", Some(65535)),
+            ("grpc.client.server.port = 1023", None),
+            ("grpc.client.server.port = 65536", None),
+            ("grpc.client.server.port = abc", None),
+        ] {
+            std::fs::write(&cfg, format!("g_language = english\r\n{line}\r\n")).expect("cfg");
+            assert_eq!(keeper.offer().port, wanted, "{line}");
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

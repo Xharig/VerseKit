@@ -24,8 +24,8 @@
 //! known and reads nothing twice. For that reason nothing is read when the data folder cannot be written:
 //! sessions marked as read whose finds were not saved would be lost for good.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use versekit_core::catalog_cache::CatalogCache;
 use versekit_core::collection::{self, Catalog, Collection, Known};

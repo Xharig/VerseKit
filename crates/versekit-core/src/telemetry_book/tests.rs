@@ -175,7 +175,10 @@ fn a_death_takes_the_ship_and_its_state_of_the_last_look_and_none_on_foot() {
     r.observe(&dead, 1003);
     assert_eq!(r.book.deaths.len(), 1);
     let death = &r.book.deaths[0];
-    assert_eq!((death.at, death.ship.as_deref(), death.health, death.session), (1003, Some("ANVL_Lightning_F8C"), Some(0.12), 1000));
+    assert_eq!(
+        (death.at, death.ship.as_deref(), death.health, death.session),
+        (1003, Some("ANVL_Lightning_F8C"), Some(0.12), 1000)
+    );
     assert_eq!(death.cause, None);
     // Dying again on foot, a minute later: no ship.
     dead.deaths = Some(2);
@@ -233,7 +236,10 @@ fn ships_of_the_hangar_and_classes_of_the_game_meet_only_when_the_words_are_the_
     assert!(ships::is_same("DRAK_Cutlass_Black", "cutlass black"));
     assert!(ships::is_same("ANVL_Hornet_F7C_Mk2", "F7C Hornet Mk II"));
     assert!(ships::is_same("ANVL_Hornet_F7CM_Mk2", "F7C-M Hornet Mk2"));
-    assert!(!ships::is_same("ANVL_Hornet_F7CM_Mk2", "F7C-M Super Hornet Mk II"), "a different word is a different ship");
+    assert!(
+        !ships::is_same("ANVL_Hornet_F7CM_Mk2", "F7C-M Super Hornet Mk II"),
+        "a different word is a different ship"
+    );
     assert!(!ships::is_same("MISC_Prospector", "Prospector Mk2"));
     assert!(!ships::is_same("MISC_Prospector", ""));
     assert_eq!(ships::classes_of("Prospector", ["MISC_Prospector", "ARGO_MOLE"]), vec!["MISC_Prospector"]);
@@ -284,13 +290,24 @@ fn the_killer_is_another_player_a_group_of_the_game_or_another_ship_and_else_nob
     ] {
         assert_eq!(destroyed_by("Combat", name, "923456789012"), Some(Killer::Npc(group.into())), "{name}");
     }
-    assert_eq!(destroyed_by("Combat", "PU_Pilots-Human-Unheard-Of_923456789012", "923456789012"), None, "an unknown group is left out");
-    assert_eq!(destroyed_by("Collision", "AEGS_Tiburon_932957187058", "932957187058"), Some(Killer::Ship("AEGS_Tiburon".into())));
+    assert_eq!(
+        destroyed_by("Combat", "PU_Pilots-Human-Unheard-Of_923456789012", "923456789012"),
+        None,
+        "an unknown group is left out"
+    );
+    assert_eq!(
+        destroyed_by("Collision", "AEGS_Tiburon_932957187058", "932957187058"),
+        Some(Killer::Ship("AEGS_Tiburon".into()))
+    );
     // Nobody: none, the owner himself, the ship itself.
     assert_eq!(destroyed_by("Collision", "none", "0"), None);
     assert_eq!(destroyed_by("Combat", "none", "883327936433"), None);
     assert_eq!(destroyed_by("Collision", "Xharig", "871428337387"), None, "the owner crashed it");
-    assert_eq!(destroyed_by("SelfDestruct", "ANVL_Lightning_F8C_878401390805", "878401390805"), None, "the ship itself");
+    assert_eq!(
+        destroyed_by("SelfDestruct", "ANVL_Lightning_F8C_878401390805", "878401390805"),
+        None,
+        "the ship itself"
+    );
 }
 
 #[test]
@@ -357,7 +374,10 @@ fn the_cause_of_a_death_is_the_destruction_of_its_own_class_close_in_time() {
         Destroyed { at, class: "ANVL_Lightning_F8C".into(), reason: "Collision".into(), killer: None },
         Destroyed { at: at + 5, class: "MISC_Prospector".into(), reason: "Combat".into(), killer: None },
     ];
-    assert_eq!(causes::cause_of(&death(Some("ANVL_Lightning_F8C"), 1), &found).map(|d| d.reason.as_str()), Some("Collision"));
+    assert_eq!(
+        causes::cause_of(&death(Some("ANVL_Lightning_F8C"), 1), &found).map(|d| d.reason.as_str()),
+        Some("Collision")
+    );
     assert_eq!(causes::cause_of(&death(Some("MISC_Prospector"), 1), &found).map(|d| d.reason.as_str()), Some("Combat"));
     assert_eq!(causes::cause_of(&death(Some("ANVL_Lightning_F8C"), 61), &found), None, "too far in time");
     assert_eq!(causes::cause_of(&death(None, 1), &found), None, "a death on foot has no ship line");
@@ -378,7 +398,11 @@ fn a_change_gets_the_booking_with_the_same_amount_close_in_time_once() {
         booking(100, Booking::Check, 5_000.0),
     ];
     let reasons = profit::explain(&changes, &bookings);
-    assert_eq!(reasons, vec![Some(0), None, Some(1), None], "one booking explains one change; a check and a gap explain none");
+    assert_eq!(
+        reasons,
+        vec![Some(0), None, Some(1), None],
+        "one booking explains one change; a check and a gap explain none"
+    );
 }
 
 /// A ship brought out at the fleet terminal, as LIVE 4.10 and PTU 5.0 write it (ids made up, no handle).
@@ -395,7 +419,11 @@ fn a_ship_brought_out_is_read_with_the_class_a_later_piece_of_the_log_names() {
     reader.feed(&format!("{SPAWNING}\n{SPAWNED}\n{OTHER}"));
     reader.feed(NAMED);
     let at = crate::logtime::seconds(crate::logtime::time_of(SPAWNING)).expect("time");
-    assert_eq!(reader.done(), vec![spawns::Spawn { at, class: Some("RSI_Perseus".into()) }], "one ship, the second line is the same");
+    assert_eq!(
+        reader.done(),
+        vec![spawns::Spawn { at, class: Some("RSI_Perseus".into()) }],
+        "one ship, the second line is the same"
+    );
     // A ship no line names keeps no class; a log without the line brings nothing out.
     assert_eq!(spawns::spawns_in(SPAWNING), vec![spawns::Spawn { at, class: None }]);
     assert!(spawns::spawns_in(&format!("{SPAWNED}\n{NAMED}")).is_empty());
@@ -425,7 +453,10 @@ fn a_change_downwards_without_a_booking_close_to_a_ship_brought_out_is_probably_
     booked[1] = Some(0);
     assert_eq!(spawns::explain(&changes, &booked, &spawns), vec![Some(0), None, None, None, None, None]);
     let now = spawn + 100;
-    assert_eq!(spawns::open(&changes, &booked, now), vec![spawn - 20, spawn - spawns::BEFORE - 1, spawn + spawns::AFTER + 1]);
+    assert_eq!(
+        spawns::open(&changes, &booked, now),
+        vec![spawn - 20, spawn - spawns::BEFORE - 1, spawn + spawns::AFTER + 1]
+    );
     assert!(spawns::open(&changes[2..4], &none[2..4], now).is_empty(), "upwards and in a gap nothing is open");
     assert!(spawns::open(&changes, &none, spawn + spawns::LOOK_BACK + spawns::BEFORE + 10).is_empty(), "too old");
     // A log is read only where it was written while an open change happened.
@@ -442,11 +473,11 @@ fn a_change_downwards_without_a_booking_close_to_a_ship_brought_out_is_probably_
 fn on_the_measured_day_the_money_that_went_seconds_before_a_ship_came_is_that_ship_and_the_rest_stays_open() {
     let change = |at: i64, delta: i64| Change { at, from: 1_000_000, to: 1_000_000 + delta, session: 0, gap: false };
     let changes = vec![
-        change(0, -43_352),     // 12:20:12, the Andromeda the player names
-        change(1417, -27_232),  // 12:43:49
-        change(4519, -52_520),  // 13:35:31
-        change(9653, -14_526),  // 15:01:05
-        change(11_715, -665),   // 15:35:27
+        change(0, -43_352),      // 12:20:12, the Andromeda the player names
+        change(1417, -27_232),   // 12:43:49
+        change(4519, -52_520),   // 13:35:31
+        change(9653, -14_526),   // 15:01:05
+        change(11_715, -665),    // 15:35:27
         change(12_863, -14_526), // 15:54:35
         change(17_848, -14_526), // 17:17:40
     ];
@@ -466,8 +497,7 @@ fn on_the_measured_day_the_money_that_went_seconds_before_a_ship_came_is_that_sh
         ship(23_199, "ARGO_MOLE"),
     ];
     let reasons = spawns::explain(&changes, &vec![None; changes.len()], &found);
-    let named: Vec<Option<&str>> =
-        reasons.iter().map(|r| r.and_then(|k| found[k].class.as_deref())).collect();
+    let named: Vec<Option<&str>> = reasons.iter().map(|r| r.and_then(|k| found[k].class.as_deref())).collect();
     assert_eq!(
         named,
         vec![
@@ -485,7 +515,13 @@ fn on_the_measured_day_the_money_that_went_seconds_before_a_ship_came_is_that_sh
 #[test]
 fn the_profit_counts_per_stretch_and_session_and_the_hour_needs_enough_play_time() {
     let mut book = Book::default();
-    book.sessions.push(Session { start: 0, end: 7200, balance_start: Some(0), balance_end: Some(0), active: vec![(0, 3600)] });
+    book.sessions.push(Session {
+        start: 0,
+        end: 7200,
+        balance_start: Some(0),
+        balance_end: Some(0),
+        active: vec![(0, 3600)],
+    });
     book.changes = vec![
         Change { at: 10, from: 0, to: 3_000, session: 0, gap: false },
         Change { at: 20, from: 3_000, to: 2_000, session: 0, gap: false },

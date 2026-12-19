@@ -29,9 +29,9 @@
 //! Reading, the preview and taking over run in a thread of their own: the
 //! catalog may have to be read from its cache first.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, Ui};
 use versekit_core::collection::{self, Catalog, Collection, Known};
@@ -281,7 +281,14 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut ImportState, host: &Host) 
             ui.add(egui::Label::new(RichText::new(t("s_vorschau_leer_h")).small().color(color(scheme.sub))).wrap());
         }
         Stage::Unknown => {
-            widgets::status_box(ui, scheme, scheme.red_text(), "circle-x", &t("s_be_unbekannt"), &t("s_be_unbekannt_h"));
+            widgets::status_box(
+                ui,
+                scheme,
+                scheme.red_text(),
+                "circle-x",
+                &t("s_be_unbekannt"),
+                &t("s_be_unbekannt_h"),
+            );
         }
         Stage::Wishlist => {
             widgets::status_box(ui, scheme, scheme.gold, "triangle-alert", &t("s_be_leer"), &t("s_be_leer_h"));
@@ -450,7 +457,13 @@ mod tests {
         let back = BackRoute { paths: &paths, archive: &NoArchive };
         let exports = FileExports { paths: &paths, version: "5.0.0", clock: export::now_unix };
         let catalog = CacheCatalog(None);
-        let c = Collection { paths: &paths, catalog: &catalog, names: &back, exports: &exports, clock: collection::now_text };
+        let c = Collection {
+            paths: &paths,
+            catalog: &catalog,
+            names: &back,
+            exports: &exports,
+            clock: collection::now_text,
+        };
         let mut data = c.load();
         assert!(c.add(&mut data, "Found Meanwhile", "log", None));
         assert!(c.save(&mut data));
@@ -470,7 +483,8 @@ mod tests {
         state.read_now(&b.host, &format!("{}/gibt-es-nicht.json", b.dir));
         assert_eq!(state.says(), "unknown");
         // The DB with only wishes marked, scmdb with only watched ones: known, and nothing owned in them.
-        let wishes = r#"{"blueprints": [{"key": "A", "isDone": false, "isMarked": true}, {"key": "B", "isDone": false}]}"#;
+        let wishes =
+            r#"{"blueprints": [{"key": "A", "isDone": false, "isMarked": true}, {"key": "B", "isDone": false}]}"#;
         state.read_now(&b.host, &b.file("wunsch.json", wishes));
         assert_eq!(state.says(), "wishlist");
         let watched = r#"{"version": 3, "blueprints": [{"tag": "t", "name": "C", "completed": false}]}"#;
@@ -528,7 +542,7 @@ mod tests {
                 assert!(has(&seen, t("s_be_vorschau")), "{seen:?}");
                 assert!(has(&seen, tf("s_be_nimm", &[("0", Arg::Int(2))])), "{seen:?}");
                 assert!(has(&seen, t("abbrechen")), "{seen:?}");
-                assert!(!has(&seen, "Karna".into()),"the names of new blueprints are not listed");
+                assert!(!has(&seen, "Karna".into()), "the names of new blueprints are not listed");
             });
         }
     }
@@ -577,7 +591,10 @@ mod tests {
     fn what_the_collection_holds_stays_and_only_the_new_ones_count_in_the_preview() {
         let b = bench("zusammenfuehren");
         let mut state = ImportState::default();
-        let first = b.file("a.json", r#"{"werkzeug": "VerseKit", "bauplaene": [{"name": "Karna Rifle", "zeit": "2026-01-01 00:00:00"}]}"#);
+        let first = b.file(
+            "a.json",
+            r#"{"werkzeug": "VerseKit", "bauplaene": [{"name": "Karna Rifle", "zeit": "2026-01-01 00:00:00"}]}"#,
+        );
         state.read_now(&b.host, &first);
         assert_eq!(state.take_now(&b.host), Some(1));
         state.read_now(&b.host, &b.file("b.json", ENVELOPE));

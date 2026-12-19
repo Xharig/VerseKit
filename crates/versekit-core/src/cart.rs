@@ -1297,8 +1297,11 @@ mod tests {
             "c".into(),
             vec![offer("O", "Orbituary", "Pyro", 11000.0), offer("N", "New Babbage", "Stanton", 11600.0)],
         );
-        let lines =
-            vec![part("S", "p1", "a", "One", BUY), part("S", "p2", "b", "Two", BUY), part("S", "p3", "c", "Three", BUY)];
+        let lines = vec![
+            part("S", "p1", "a", "One", BUY),
+            part("S", "p2", "b", "Two", BUY),
+            part("S", "p3", "c", "Three", BUY),
+        ];
         let (stops, _) = route(&lines, &fake);
         assert_eq!(stops.iter().map(|s| s.place.as_str()).collect::<Vec<_>>(), ["Lorville", "New Babbage"]);
         assert_eq!(route_total(&stops).systems, 1);
@@ -1530,7 +1533,10 @@ mod tests {
         assert_eq!(plan.len(), 1, "what hung in the rack went with it: {plan:?}");
         assert!(plan[0].1.as_object().is_some_and(is_emptied));
         // Nothing to buy for it.
-        let fake = Fake { slots: HashMap::from([("Mole".to_string(), vec![slot("rack", "MissileLauncher", 2, "r1")])]), ..Fake::default() };
+        let fake = Fake {
+            slots: HashMap::from([("Mole".to_string(), vec![slot("rack", "MissileLauncher", 2, "r1")])]),
+            ..Fake::default()
+        };
         let (state, lines) = line_items(&entry, &fake);
         assert!(state != State::NoData && lines.is_empty(), "{lines:?}");
         // The equipment says "emptied port" where the stock has a part, and the plan comes back from it the same.
@@ -1550,11 +1556,14 @@ mod tests {
             factory: factory.map(|(r, n)| (r.to_string(), n.to_string())),
             fixed: false,
         };
-        let slots = vec![info("rack", Some(("r1", "R1"))), info("rack/missile_01", Some(("m1", "M1"))), info("pod", None)];
-        let left: Vec<String> = with_choices(slots.clone(), &plan, &ErkulParts::default()).into_iter().map(|s| s.path).collect();
+        let slots =
+            vec![info("rack", Some(("r1", "R1"))), info("rack/missile_01", Some(("m1", "M1"))), info("pod", None)];
+        let left: Vec<String> =
+            with_choices(slots.clone(), &plan, &ErkulParts::default()).into_iter().map(|s| s.path).collect();
         assert_eq!(left, ["rack", "pod"]);
         // Counter-check: without the mark the stock rack keeps its missile.
-        let kept: Vec<String> = with_choices(slots, &Map::new(), &ErkulParts::default()).into_iter().map(|s| s.path).collect();
+        let kept: Vec<String> =
+            with_choices(slots, &Map::new(), &ErkulParts::default()).into_iter().map(|s| s.path).collect();
         assert_eq!(kept, ["rack", "rack/missile_01", "pod"]);
     }
 
@@ -1654,8 +1663,10 @@ mod tests {
 
     #[test]
     fn a_tick_taken_back_never_switches_and_a_ship_that_is_ready_is_not_told_again() {
-        let mut fleet = data(r#"{"schiffe": [{"name": "Gladius", "einsatzbereit": true,
-            "belegung": {"a": {"ref": "x"}}}]}"#);
+        let mut fleet = data(
+            r#"{"schiffe": [{"name": "Gladius", "einsatzbereit": true,
+            "belegung": {"a": {"ref": "x"}}}]}"#,
+        );
         let a = ["a".to_string()];
         // Ready already: ticking the last part is no news.
         assert_eq!(

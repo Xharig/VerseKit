@@ -260,7 +260,8 @@ impl Selling {
         let narrowed = |list: &OrderedMap<Vec<Offer>>| {
             let mut kept = OrderedMap::new();
             for (name, offers) in list.iter() {
-                let on_station: Vec<Offer> = offers.iter().filter(|o| stations.contains(&o.terminal)).cloned().collect();
+                let on_station: Vec<Offer> =
+                    offers.iter().filter(|o| stations.contains(&o.terminal)).cloned().collect();
                 kept.set(name, on_station);
             }
             kept

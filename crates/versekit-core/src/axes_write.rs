@@ -39,7 +39,7 @@ use roxmltree::Node;
 use crate::axes::{self, GameProp, Prop};
 use crate::joysticks;
 use crate::joysticks_write::{
-    Done, Edit, Failure, append_child, apply, commit, escape, is_element, open, parse, whole_line,
+    Done, Edit, Failure, append_child, apply, commit, escape, is_element, newline, open, parse, whole_line,
 };
 use crate::paths::Paths;
 use crate::pyfloat;
@@ -98,8 +98,14 @@ pub fn set_device_text(
         return Err(Failure::Ident);
     }
     let document = parse(text).ok_or(Failure::Unreadable)?;
-    let blocks = axes::device_axes_from_text(text, alive);
+    let blocks = axes::blocks_with_missing(text, alive);
     let block = axes::shown_block(&blocks, &ident).ok_or(Failure::Device)?;
+    if !block.in_file() {
+        return match value {
+            Some(v) => new_block(text, &document, &ident, axis, prop, v),
+            None => Ok(text.to_string()),
+        };
+    }
     let node = document
         .descendants()
         .find(|n| is_element(*n, "deviceoptions") && n.range() == block.range)
@@ -142,6 +148,54 @@ pub fn set_device_text(
         (None, None) => {}
     }
     Ok(apply(text, edits))
+}
+
+/// `text` with a new `<deviceoptions>` block for the stick `ident` that holds one value. Its name is the `Product`
+/// of the stick in the binding as it stands (the game writes it so, with the blanks before the id). It goes behind the
+/// last block, or before the first `<options>` where there is none, at the indent of its neighbour.
+fn new_block(
+    text: &str,
+    document: &roxmltree::Document,
+    ident: &str,
+    axis: &str,
+    prop: Prop,
+    value: f64,
+) -> Result<String, Failure> {
+    let product = document
+        .descendants()
+        .filter(|n| is_element(*n, "options") && n.attribute("type").unwrap_or("").to_lowercase() == "joystick")
+        .filter_map(|n| n.attribute("Product"))
+        .find(|product| axes::ident_from(product) == ident)
+        .ok_or(Failure::Device)?;
+    let nl = newline(text);
+    let last = document.descendants().rfind(|n| is_element(*n, "deviceoptions"));
+    let first_options = document.descendants().find(|n| is_element(*n, "options"));
+    let neighbour = last.or(first_options).ok_or(Failure::Device)?;
+    let start = neighbour.range().start;
+    let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    let indent = &text[line..start];
+    let indent = if indent.chars().all(|c| c == ' ' || c == '\t') { indent } else { "" };
+    let inner = last
+        .and_then(|block| block.children().find(|n| n.is_element()))
+        .map(|child| {
+            let at = child.range().start;
+            let from = text[..at].rfind('\n').map_or(0, |i| i + 1);
+            text[from..at].to_string()
+        })
+        .filter(|step| step.chars().all(|c| c == ' ' || c == '\t'))
+        .unwrap_or_else(|| format!("{indent} "));
+    let element = format!(
+        "<deviceoptions name=\"{}\">{nl}{inner}<option input=\"{}\" {}=\"{}\"/>{nl}{indent}</deviceoptions>",
+        escape(product),
+        escape(axis),
+        prop.name(),
+        pyfloat::repr(value)
+    );
+    let edit = match last {
+        Some(block) => Edit { range: block.range().end..block.range().end, with: format!("{nl}{indent}{element}") },
+        None => Edit { range: start..start, with: format!("{element}{nl}{indent}") },
+    };
+    Ok(apply(text, vec![edit]))
 }
 
 /// Sensitivity or invert of a game axis of the device with this number put in `text`.
@@ -280,7 +334,7 @@ pub fn align_text(
     from_ident: &str,
     to_ident: &str,
 ) -> Result<(String, usize), Failure> {
-    let blocks = axes::device_axes_from_text(text, alive);
+    let blocks = axes::blocks_with_missing(text, alive);
     let settings = align_settings(&blocks, from_ident, to_ident)?;
     apply_text(text, alive, &settings)
 }
@@ -702,5 +756,69 @@ mod tests {
             Setting::Device { ident: LEFT.into(), axis: "x".into(), prop: Prop::Deadzone, value: Some(7.0) },
         ];
         assert!(matches!(apply_text(&text, &alive(), &bad), Err(Failure::Range)));
+    }
+
+    /// A binding of the game with four sticks, of which only one has a `<deviceoptions>` block.
+    const FOUR_STICKS: &str = include_str!("../tests/data/actionmaps-x56-t-rudder.xml");
+    const THROTTLE: &str = "A2210738-0000-0000-0000-504944564944";
+    const STICK: &str = "22210738-0000-0000-0000-504944564944";
+
+    fn four_alive() -> HashSet<String> {
+        joysticks::assignment_from_text(FOUR_STICKS).into_iter().map(|a| a.id).filter(|i| !i.is_empty()).collect()
+    }
+
+    #[test]
+    fn a_stick_without_a_block_gets_one_under_the_product_name_behind_the_last_block() {
+        let alive = four_alive();
+        let new = set_device_text(FOUR_STICKS, &alive, THROTTLE, "y", Prop::Deadzone, Some(0.05)).expect("written");
+        let block = "  </deviceoptions>\r\n  <deviceoptions name=\"Saitek Pro Flight X-56 Rhino Throttle  \
+                     {A2210738-0000-0000-0000-504944564944}\">\r\n   <option input=\"y\" deadzone=\"0.05\"/>\r\n  \
+                     </deviceoptions>\r\n  <options type=\"keyboard\"";
+        assert!(new.contains(block), "{}", &new[..new.find("<options type=\"gamepad\"").unwrap_or(new.len())]);
+        assert_eq!(
+            new.replace(&block["  </deviceoptions>\r\n".len()..block.len() - "  <options type=\"keyboard\"".len()], ""),
+            FOUR_STICKS,
+            "nothing else moves"
+        );
+        // The next value goes into the block now in the file, no second one.
+        let more = set_device_text(&new, &alive, THROTTLE, "y", Prop::Saturation, Some(0.9)).expect("written");
+        assert_eq!(more.matches("Rhino Throttle  {A221").count(), 2, "the head of the binding and one block");
+        let blocks = axes::device_axes_from_text(&more, &alive);
+        let shown = axes::shown_block(&blocks, THROTTLE).expect("the block is in the file");
+        assert_eq!(shown.axis("y").map(|v| (v.deadzone, v.saturation)), Some((Some(0.05), Some(0.9))));
+        // Taking out a value of a block that is not there changes nothing.
+        let unchanged = set_device_text(FOUR_STICKS, &alive, THROTTLE, "y", Prop::Deadzone, None).ok();
+        assert_eq!(unchanged.as_deref(), Some(FOUR_STICKS));
+        // A device the binding does not name gets no block.
+        assert!(matches!(
+            set_device_text(FOUR_STICKS, &alive, OLD, "y", Prop::Deadzone, Some(0.1)),
+            Err(Failure::Device)
+        ));
+    }
+
+    #[test]
+    fn a_stick_without_a_block_can_be_made_like_another_on_the_axes_both_have() {
+        let (new, count) = align_text(FOUR_STICKS, &four_alive(), STICK, THROTTLE).expect("made");
+        assert_eq!(count, 1, "only roty: the throttle uses y, roty and slider2, the stick has values on rotx to rotz");
+        let blocks = axes::device_axes_from_text(&new, &four_alive());
+        let throttle = axes::shown_block(&blocks, THROTTLE).expect("made in the file");
+        assert_eq!(
+            throttle.axes.iter().map(|(axis, v)| (axis.as_str(), v.deadzone)).collect::<Vec<_>>(),
+            [("roty", Some(0.1089))]
+        );
+    }
+
+    #[test]
+    fn a_new_block_stands_before_the_first_options_where_the_file_has_no_block() {
+        let text = format!(
+            "<ActionMaps>\n <ActionProfiles>\n  <options type=\"joystick\" instance=\"1\" Product=\"P &amp; Q  {{{LEFT}}}\"/>\n </ActionProfiles>\n</ActionMaps>\n"
+        );
+        let new = set_device_text(&text, &alive(), LEFT, "rotz", Prop::Saturation, Some(0.8)).expect("written");
+        assert!(
+            new.contains(&format!(
+                "  <deviceoptions name=\"P &amp; Q  {{{LEFT}}}\">\n   <option input=\"rotz\" saturation=\"0.8\"/>\n  </deviceoptions>\n  <options type"
+            )),
+            "{new}"
+        );
     }
 }

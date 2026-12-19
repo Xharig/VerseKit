@@ -52,7 +52,9 @@ mod mess {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, WM_ERASEBKGND, WM_PAINT};
 
     static mut ERASES: u32 = 0;
-    use windows_sys::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute,
+    };
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
         CreateRoundRectRgn, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HGDIOBJ, ReleaseDC,
@@ -62,10 +64,10 @@ mod mess {
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GetLayeredWindowAttributes, GetWindowLongPtrW,
-        RegisterClassW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-        SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, STYLESTRUCT, WM_MOUSEACTIVATE,
-        WM_NCCALCSIZE, WM_STYLECHANGED, WM_STYLECHANGING, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST, WS_POPUP, MA_NOACTIVATE,
+        MA_NOACTIVATE, RegisterClassW, STYLESTRUCT, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        WM_MOUSEACTIVATE, WM_NCCALCSIZE, WM_STYLECHANGED, WM_STYLECHANGING, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     const W: i32 = 200;
@@ -149,8 +151,21 @@ mod mess {
         }
     }
 
-    static mut STEPS: Steps =
-        Steps { noact: false, nccalc: false, rand: false, ecke: false, region: false, pass: false, opaque: false, gdi: None, erase: false, resize: false, alpha: 128, x: 0, y: 0 };
+    static mut STEPS: Steps = Steps {
+        noact: false,
+        nccalc: false,
+        rand: false,
+        ecke: false,
+        region: false,
+        pass: false,
+        opaque: false,
+        gdi: None,
+        erase: false,
+        resize: false,
+        alpha: 128,
+        x: 0,
+        y: 0,
+    };
 
     unsafe extern "system" fn sub(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
         let s = unsafe { STEPS };
@@ -224,7 +239,16 @@ mod mess {
         use windows_sys::Win32::System::Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE,
         };
-        let wanted = ["opengl32.dll", "nvoglv64.dll", "dxgi.dll", "d3d11.dll", "d3d12.dll", "dcomp.dll", "nvwgf2umx.dll", "vulkan-1.dll"];
+        let wanted = [
+            "opengl32.dll",
+            "nvoglv64.dll",
+            "dxgi.dll",
+            "d3d11.dll",
+            "d3d12.dll",
+            "dcomp.dll",
+            "nvwgf2umx.dll",
+            "vulkan-1.dll",
+        ];
         let mut found = Vec::new();
         unsafe {
             let snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, 0);
@@ -291,7 +315,17 @@ mod mess {
                 let (step, size) = if self.resized == 0 { (400, (W - 60, H - 40)) } else { (800, (W, H)) };
                 if t > Duration::from_millis(step) {
                     let h = self.hwnd as HWND;
-                    unsafe { SetWindowPos(h, std::ptr::null_mut(), self.s.x, self.s.y, size.0, size.1, SWP_NOZORDER | SWP_NOACTIVATE) };
+                    unsafe {
+                        SetWindowPos(
+                            h,
+                            std::ptr::null_mut(),
+                            self.s.x,
+                            self.s.y,
+                            size.0,
+                            size.1,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        )
+                    };
                     self.resized += 1;
                 }
             }
@@ -330,7 +364,9 @@ mod mess {
         setup.instance_descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
         setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, surface| {
             let blends = |a: &wgpu::Adapter| {
-                surface.is_some_and(|s| s.get_capabilities(a).alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied))
+                surface.is_some_and(|s| {
+                    s.get_capabilities(a).alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+                })
             };
             let rank = |a: &wgpu::Adapter| {
                 let info = a.get_info();
@@ -348,7 +384,9 @@ mod mess {
 
     /// Pumps the messages of this thread for `ms` milliseconds.
     fn pump(ms: u64) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+        };
         let end = Instant::now() + Duration::from_millis(ms);
         while Instant::now() < end {
             unsafe {

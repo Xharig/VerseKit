@@ -35,8 +35,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::anti_afk;
-use crate::anti_afk_key;
 use crate::catalog_cache;
 use crate::collection;
 use crate::crash;
@@ -787,70 +785,6 @@ pub fn overlay_line_with(paths: &Paths, lang: Lang, runs: bool) -> String {
     )
 }
 
-/// The anti-AFK line (`_anti_afk_line` of 4.12): on or off, since when, how often it pressed, which key, whether
-/// it looks at the sticks and how many it saw, the reason of the last beat, the last input with its source, and
-/// the last stop since the start of the program, with its time. The state comes from what the overlay wrote
-/// into the data folder (the overlay is the process that presses; see [`anti_afk`]) and counts only while an
-/// overlay runs: the file of an overlay that is gone says nothing about the present, but its last stop stays
-/// (it is a fact of the run that was). The key is the one the overlay presses; while it is off, the one it
-/// would press ([`anti_afk_key::resolve`]).
-pub fn anti_afk_line(paths: &Paths, lang: Lang) -> String {
-    let snapshot = anti_afk::Snapshot::read(paths);
-    let runs = overlay_runs();
-    let key = snapshot.key.clone().filter(|_| runs).unwrap_or_else(|| {
-        let chord = anti_afk_key::resolve(paths);
-        (chord.input, chord.origin)
-    });
-    let wall = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0));
-    anti_afk_line_with(&snapshot, &key, wall, anti_afk::supported(), runs, lang)
-}
-
-/// [`anti_afk_line`] for a known snapshot, the key, and `wall` (seconds since 1970, now).
-pub fn anti_afk_line_with(
-    snapshot: &anti_afk::Snapshot,
-    key: &(String, anti_afk_key::Origin),
-    wall: i64,
-    supported: bool,
-    overlay_runs: bool,
-    lang: Lang,
-) -> String {
-    if !supported {
-        return t(lang, "b_aafk_nicht");
-    }
-    let none = || "—".to_string();
-    let word = |on: bool| t(lang, if on { "e_an" } else { "e_aus" });
-    let on = snapshot.on && overlay_runs;
-    let ago = |at: i64| Arg::from((wall - at).max(0));
-    let failure = snapshot.failure.as_ref().map_or_else(none, |(key, when)| format!("{key} ({when})"));
-    let since = snapshot.on_since.filter(|_| on).map_or_else(none, |at| tf_in(lang, "b_aafk_seit", &[("0", ago(at))]));
-    let reason = snapshot.reason.filter(|_| on).map_or_else(none, |reason| reason.key().to_string());
-    let input = match (snapshot.input_at.filter(|_| on), snapshot.input_source) {
-        (None, _) => none(),
-        (Some(at), Some(source)) => {
-            tf_in(lang, "b_aafk_eingabe", &[("0", ago(at)), ("1", Arg::from(t(lang, source.text_key())))])
-        }
-        (Some(at), None) => tf_in(lang, "b_aafk_still", &[("0", ago(at))]),
-    };
-    let sticks = if on { snapshot.sticks } else { 0 };
-    tf_in(
-        lang,
-        "b_aafk_wert",
-        &[
-            ("0", Arg::from(word(on))),
-            ("1", Arg::from(since)),
-            ("2", Arg::from(snapshot.sent)),
-            ("3", Arg::from(format!("{} ({})", key.0, key.1.key()))),
-            ("4", Arg::from(word(snapshot.joystick && overlay_runs))),
-            ("5", Arg::from(sticks)),
-            ("6", Arg::from(reason)),
-            ("7", Arg::from(input)),
-            ("8", Arg::from(failure)),
-        ],
-    )
-}
-
 /// Does an overlay run on this desktop?
 fn overlay_runs() -> bool {
     crate::window_signal::find(crate::window_signal::Role::Overlay).is_some()
@@ -1092,6 +1026,8 @@ pub struct Request<'a> {
     /// The reporter as the field of the page shows it; `None`: `reporter_name`.
     pub reporter: Option<&'a str>,
     pub message: &'a str,
+    /// The report is a wish or an improvement, not an error report.
+    pub wish: bool,
     pub error_count: usize,
 }
 
@@ -1192,7 +1128,6 @@ pub fn collect(request: &Request<'_>) -> Facts {
     stock_block.push(Entry::new(lang_text("b_rezepte"), recipe_line(paths, lang)));
     stock_block.push(Entry::new(lang_text("b_bergbaudaten"), mining_line(paths, lang)));
     stock_block.push(Entry::new(lang_text("b_scanner"), scanner_line(paths, lang, env.scale)));
-    stock_block.push(Entry::new(lang_text("b_aafk"), anti_afk_line(paths, lang)));
 
     let log = ErrorLog::new(paths, &env.version);
     let mut folder = vec![
@@ -1218,11 +1153,13 @@ pub fn collect(request: &Request<'_>) -> Facts {
         now,
         reporter: request.reporter.map_or_else(|| reporter_name(paths), str::to_string),
         message: request.message.to_string(),
+        wish: request.wish,
         blocks: vec![
             Block::new(lang_text("bf_h_system"), system),
             Block::new(lang_text("bf_h_spiel"), game),
             Block::new(lang_text("bf_h_bestand"), stock_block),
             Block::new(lang_text("bf_h_ordner"), folder),
+            Block::new(lang_text("bf_h_geraete"), crate::device_report::collect(paths, lang)),
         ],
         trail_start,
         trail_pages,
@@ -1281,8 +1218,15 @@ mod tests {
     fn the_overlay_and_the_teaching_window_bring_their_crash_and_trail() {
         let (paths, dir) = paths_in("andere");
         let env = Environment { version: "5.0.0".into(), ..Default::default() };
-        let request =
-            Request { paths: &paths, lang: Lang::De, env: &env, reporter: Some(""), message: "", error_count: 8 };
+        let request = Request {
+            paths: &paths,
+            lang: Lang::De,
+            env: &env,
+            reporter: Some(""),
+            message: "",
+            wish: false,
+            error_count: 8,
+        };
         fs::write(paths.app_file(trail::FILE_OVERLAY), "10:00:00  Overlay wird gebaut\n").unwrap();
         fs::write(paths.app_file(trail::FILE_LEARN), "10:00:00  Start, Version 5.0.0, windows\n").unwrap();
         let others = collect(&request).others;
@@ -1459,8 +1403,15 @@ mod tests {
         );
         // In the report it stands in the block of the game, after the kept logs.
         let env = Environment { version: "5.0.0".into(), ..Default::default() };
-        let request =
-            Request { paths: &paths, lang: Lang::De, env: &env, reporter: Some(""), message: "", error_count: 0 };
+        let request = Request {
+            paths: &paths,
+            lang: Lang::De,
+            env: &env,
+            reporter: Some(""),
+            message: "",
+            wish: false,
+            error_count: 0,
+        };
         let game = &collect(&request).blocks[1];
         let labels: Vec<&str> = game.entries.iter().map(|e| e.label.as_str()).collect();
         let kept = labels.iter().position(|l| *l == t(Lang::De, "b_sicherungen")).expect("kept logs");
@@ -1487,81 +1438,6 @@ mod tests {
         paths.set_setting(REPORTER_CLEARED, Value::Bool(true));
         assert_eq!(reporter_name(&paths), "");
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_anti_afk_line_says_state_count_sticks_and_the_last_stop_and_where_it_cannot_be_done() {
-        use anti_afk_key::Origin;
-        let alt_x = ("lalt+x".to_string(), Origin::Default);
-        let off = anti_afk::Snapshot::default();
-        assert_eq!(
-            anti_afk_line_with(&off, &alt_x, 2000, true, true, Lang::De),
-            "aus · an seit — · 0× gesendet · Taste lalt+x (standard) · Joystick-Blick aus (0 Sticks) · Grund — · \
-             letzte Eingabe — · letzter Abbruch —"
-        );
-        let stopped = anti_afk::Snapshot {
-            on: true,
-            sent: 12,
-            joystick: true,
-            failure: Some(("aafk_err_admin".into(), "2026-10-23 12:34".into())),
-            ..anti_afk::Snapshot::default()
-        };
-        let own = ("lalt+k".to_string(), Origin::Own);
-        assert_eq!(
-            anti_afk_line_with(&stopped, &own, 2000, true, true, Lang::De),
-            "an · an seit — · 12× gesendet · Taste lalt+k (eigene) · Joystick-Blick an (0 Sticks) · Grund — · \
-             letzte Eingabe — · letzter Abbruch aafk_err_admin (2026-10-23 12:34)",
-            "the raw key stands in the report, as in 4.12"
-        );
-        // The overlay is gone: the file of its run does not say it is on, but the stop stays.
-        assert_eq!(
-            anti_afk_line_with(&stopped, &own, 2000, true, false, Lang::En),
-            "off · on since — · sent 12× · key lalt+k (eigene) · joystick watch off (0 sticks) · reason — · \
-             last input — · last abort aafk_err_admin (2026-10-23 12:34)"
-        );
-        assert_eq!(anti_afk_line_with(&stopped, &own, 2000, false, true, Lang::De), "nur unter Windows");
-        assert_eq!(anti_afk_line_with(&stopped, &own, 2000, false, true, Lang::En), t(Lang::En, "b_aafk_nicht"));
-    }
-
-    /// While it is on, the line says why the last beat did not press, how long ago the last input came and from
-    /// what, since when it is on, which key it sends and how many sticks it sees.
-    #[test]
-    fn the_anti_afk_line_says_reason_last_input_with_its_source_the_time_on_the_key_and_the_sticks() {
-        use crate::stick_input::Source;
-        use anti_afk::Reason;
-        use anti_afk_key::Origin;
-        let waiting = anti_afk::Snapshot {
-            on: true,
-            sent: 2,
-            joystick: true,
-            reason: Some(Reason::Waiting),
-            input_at: Some(1_958),
-            input_source: Some(Source::KeyboardInjected),
-            on_since: Some(1_000),
-            key: Some(("lalt+k".into(), Origin::Own)),
-            sticks: 3,
-            ..anti_afk::Snapshot::default()
-        };
-        let key = ("lalt+k".to_string(), Origin::Own);
-        assert_eq!(
-            anti_afk_line_with(&waiting, &key, 2000, true, true, Lang::De),
-            "an · an seit 1000 s · 2× gesendet · Taste lalt+k (eigene) · Joystick-Blick an (3 Sticks) · \
-             Grund wartet · letzte Eingabe vor 42 s (Tastatur eingespeist) · letzter Abbruch —"
-        );
-        let en = anti_afk_line_with(&waiting, &key, 2000, true, true, Lang::En);
-        assert!(en.contains("on since 1000 s") && en.contains("last input 42 s ago (injected keyboard)"), "{en}");
-        for (source, word) in [(Source::Keyboard, "Tastatur"), (Source::Mouse, "Maus"), (Source::Stick, "Joystick")] {
-            let one = anti_afk::Snapshot { input_source: Some(source), ..waiting.clone() };
-            let line = anti_afk_line_with(&one, &key, 2000, true, true, Lang::De);
-            assert!(line.contains(&format!("letzte Eingabe vor 42 s ({word})")), "{line}");
-        }
-        let still = anti_afk::Snapshot { input_source: None, reason: Some(Reason::NotInFront), ..waiting.clone() };
-        let line = anti_afk_line_with(&still, &key, 2000, true, true, Lang::De);
-        assert!(line.contains("Grund nicht_vorne") && line.contains("letzte Eingabe keine seit 42 s"), "{line}");
-        // The overlay is gone: nothing of the run counts as now.
-        let gone = anti_afk_line_with(&waiting, &key, 2000, true, false, Lang::De);
-        assert!(gone.contains("an seit —") && gone.contains("Grund —") && gone.contains("letzte Eingabe —"), "{gone}");
-        assert!(gone.contains("(0 Sticks)"), "{gone}");
     }
 
     #[test]
@@ -1786,13 +1662,19 @@ mod tests {
             basetool: Some(basetool_value(Lang::De, false, &[], "", "")),
             ..Default::default()
         };
-        let request =
-            Request { paths: &paths, lang: Lang::De, env: &env, reporter: Some(""), message: "", error_count: 8 };
+        let request = Request {
+            paths: &paths,
+            lang: Lang::De,
+            env: &env,
+            reporter: Some(""),
+            message: "",
+            wish: false,
+            error_count: 8,
+        };
         let facts = collect(&request);
         let labels = |block: usize| facts.blocks[block].entries.iter().map(|e| e.label.clone()).collect::<Vec<_>>();
         let stock = labels(2);
-        let names =
-            ["Katalogstand", "Patch-Historie", "Mein Lager", "Rezepte", "Bergbaudaten", "Signatur-Scan", "Anti-AFK"];
+        let names = ["Katalogstand", "Patch-Historie", "Mein Lager", "Rezepte", "Bergbaudaten", "Signatur-Scan"];
         let at: Vec<Option<usize>> = names.iter().map(|n| stock.iter().position(|l| l == n)).collect();
         assert!(at.iter().all(Option::is_some), "{stock:?}");
         assert!(at.windows(2).all(|w| w[0] < w[1]), "the order of 4.12: {stock:?}");
@@ -1802,43 +1684,6 @@ mod tests {
         assert!(labels(0).contains(&"Overlay".to_string()));
         let text = crate::report::build(&facts, &crate::redact::Redactor::new(&paths));
         assert!(!text.contains("/home/spieler"), "every value goes through the redaction:\n{text}");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_anti_afk_line_reads_the_file_the_overlay_wrote() {
-        let (paths, dir) = paths_in("afk");
-        let fresh = anti_afk_line(&paths, Lang::De);
-        if anti_afk::supported() {
-            // The key is the one of the game this computer finds; without one Left Alt + X.
-            let key = anti_afk_key::resolve(&paths);
-            let expected = format!(
-                "aus · an seit — · 0× gesendet · Taste {} ({}) · Joystick-Blick aus (0 Sticks) · Grund — · \
-                 letzte Eingabe — · letzter Abbruch —",
-                key.input,
-                key.origin.key()
-            );
-            assert_eq!(fresh, expected);
-        } else {
-            assert_eq!(fresh, "nur unter Windows");
-        }
-        // What the overlay wrote is what the line reads (the sent count and the last stop do not depend on
-        // whether an overlay runs; the "on" does).
-        anti_afk::Snapshot {
-            on: true,
-            sent: 5,
-            joystick: true,
-            failure: Some(("aafk_err_send".into(), "2026-10-23 08:15".into())),
-            ..anti_afk::Snapshot::default()
-        }
-        .write(&paths)
-        .unwrap();
-        let line = anti_afk_line(&paths, Lang::De);
-        if anti_afk::supported() {
-            assert!(line.contains("5× gesendet") && line.contains("aafk_err_send (2026-10-23 08:15)"), "{line}");
-        } else {
-            assert_eq!(line, "nur unter Windows");
-        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -67,7 +67,9 @@ fn look(paths: &Paths) -> Option<Notice> {
     }
     let found = crate::joysticks_carry::look(paths);
     let memory_found = found.memory?;
-    let lost = found.sources.iter().map(versekit_core::joysticks_carry::Source::lost).max().unwrap_or(0);
+    // Another channel is a place to take from, never a loss of this one.
+    let lost = found.sources.iter().filter(|source| source.own).map(versekit_core::joysticks_carry::Source::lost).max();
+    let lost = lost.unwrap_or(0);
     let changed = memory_found.changes.len();
     let new = lost + changed > 0 && memory::untold(paths, &memory_found.channel, &memory_found.mark);
     new.then_some(Notice { lost, changed, channel: memory_found.channel, mark: memory_found.mark })

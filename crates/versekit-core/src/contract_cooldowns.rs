@@ -108,7 +108,8 @@ impl Waiting {
     pub fn line(&self, now: i64) -> Option<String> {
         let left = self.at - now;
         let title = without_emphasis(&self.title);
-        (left > 0).then(|| tf("ov_a_wartet", &[("0", Arg::from(title.as_str())), ("1", Arg::from(label(left, self.approx)))]))
+        (left > 0)
+            .then(|| tf("ov_a_wartet", &[("0", Arg::from(title.as_str())), ("1", Arg::from(label(left, self.approx)))]))
     }
 }
 
@@ -121,7 +122,9 @@ fn without_emphasis(title: &str) -> String {
         let end = tag.find('>').map(|e| e + 1);
         let name = end.map(|e| tag[1..e - 1].trim_start_matches('/'));
         match (end, name) {
-            (Some(end), Some(name)) if name.len() > 2 && name.starts_with("EM") && name[2..].bytes().all(|b| b.is_ascii_digit()) => {
+            (Some(end), Some(name))
+                if name.len() > 2 && name.starts_with("EM") && name[2..].bytes().all(|b| b.is_ascii_digit()) =>
+            {
                 out.push_str(&rest[..start]);
                 rest = &tag[end..];
             }
@@ -349,8 +352,11 @@ pub fn label(remaining: i64, approx: bool) -> String {
 
 /// What the line stands for, one sentence in the current language: the wait the game data state, with its spread.
 pub fn explanation(cooldown: &Cooldown) -> String {
-    let mut span =
-        if cooldown.least == cooldown.most { cooldown.least.to_string() } else { format!("{}–{}", cooldown.least, cooldown.most) };
+    let mut span = if cooldown.least == cooldown.most {
+        cooldown.least.to_string()
+    } else {
+        format!("{}–{}", cooldown.least, cooldown.most)
+    };
     if cooldown.spread > 0 {
         span = format!("{span} (±{})", cooldown.spread);
     }
@@ -462,7 +468,11 @@ mod tests {
         let failed = cooldowns.available_at(&mission("Silent Strike", "fehlgeschlagen", "2026-11-26T10:00:00"));
         assert_eq!(failed.map(|a| a.at), Some(ended + 2880 * 60));
         for state in ["laeuft", "abgebrochen", "verfallen", ""] {
-            assert_eq!(cooldowns.available_at(&mission("Silent Strike", state, "2026-11-26T10:00:00")), None, "{state}");
+            assert_eq!(
+                cooldowns.available_at(&mission("Silent Strike", state, "2026-11-26T10:00:00")),
+                None,
+                "{state}"
+            );
         }
         assert_eq!(cooldowns.available_at(&mission("Silent Strike", "abgeschlossen", "")), None, "no end");
     }
@@ -519,7 +529,10 @@ mod tests {
     /// least, the display says "about"; a list of one entry, of three and numbers with a fraction do the same.
     #[test]
     fn a_wait_stated_as_a_list_is_read_and_shown_as_a_span() {
-        let (_dir, files) = ini("cooldowns-list", &["Pair_Title=Pair Job", "Solo_Title=Solo Job", "Trio_Title=Trio Job", "Float_Title=Float Job"]);
+        let (_dir, files) = ini(
+            "cooldowns-list",
+            &["Pair_Title=Pair Job", "Solo_Title=Solo Job", "Trio_Title=Trio Job", "Float_Title=Float Job"],
+        );
         let cooldowns = Cooldowns::of(
             &table(
                 r#"{"angaben_quelle": "spieldaten", "angaben": {"pair_title": {"warte": [15, 30]},
@@ -559,14 +572,21 @@ mod tests {
         let now = at("2026-11-26T10:30:00");
         let waiting = cooldowns.waiting(&list, now);
         let titles: Vec<&str> = waiting.iter().map(|w| w.title.as_str()).collect();
-        assert_eq!(titles, ["Need a death at Asteroid Base <EM4>[300 REP]</EM4>"], "the last end of Silent Strike has no wait");
+        assert_eq!(
+            titles,
+            ["Need a death at Asteroid Base <EM4>[300 REP]</EM4>"],
+            "the last end of Silent Strike has no wait"
+        );
         assert_eq!(waiting[0].at, at("2026-11-26T10:45:00"));
         assert!(waiting[0].approx, "the wait varies");
         let silent = cooldowns.waiting(&list[..1], now);
         assert_eq!(silent[0].at, at("2026-11-26T09:00:00") + 2880 * 60);
         assert!(!silent[0].approx);
         let both = cooldowns.waiting(&[list[0].clone(), list[1].clone()], now);
-        assert_eq!(both.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), [list[1].title.as_str(), "Silent Strike"]);
+        assert_eq!(
+            both.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(),
+            [list[1].title.as_str(), "Silent Strike"]
+        );
         assert!(cooldowns.waiting(&list[1..2], at("2026-11-26T10:45:00")).is_empty(), "over at the second");
         assert!(cooldowns.waiting(&[], now).is_empty());
     }

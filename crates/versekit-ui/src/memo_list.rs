@@ -20,8 +20,8 @@
 //! a point opens a new one under it, Backspace in an empty one removes it. Where it does not answer (the lock of the
 //! window over the game is closed) the ticks and the points only show.
 
-use egui::{Color32, CornerRadius, CursorIcon, Frame, Id, Key, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2};
 use egui::WidgetInfo;
+use egui::{Color32, CornerRadius, CursorIcon, Frame, Id, Key, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2};
 use versekit_core::language::t;
 use versekit_core::memo::{MAX_POINT, MAX_POINTS, Memo, Point};
 use versekit_core::theme::Color as Ink;
@@ -144,9 +144,8 @@ pub(crate) fn checklist(ui: &mut Ui, ink: &ListInk, base: Id, memo: &mut Memo, i
                 image.paint_at(row, Rect::from_center_size(at.center(), Vec2::splat(14.0)));
             }
             let meaning = t("s_nz_punkt_neu");
-            let label = row.add(
-                egui::Label::new(egui::RichText::new(&meaning).small().color(ink.ink)).sense(Sense::click()),
-            );
+            let label =
+                row.add(egui::Label::new(egui::RichText::new(&meaning).small().color(ink.ink)).sense(Sense::click()));
             response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &meaning));
             let (response, label) = (
                 response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(&meaning),
@@ -186,15 +185,25 @@ mod tests {
 
     fn ink() -> ListInk {
         let dark = Color32::from_rgb(0x1F, 0x23, 0x28);
-        ListInk { ink: dark, icon: Ink { r: 0x1F, g: 0x23, b: 0x28 }, faint: Color32::GRAY, hover: Color32::from_black_alpha(40) }
+        ListInk {
+            ink: dark,
+            icon: Ink { r: 0x1F, g: 0x23, b: 0x28 },
+            faint: Color32::GRAY,
+            hover: Color32::from_black_alpha(40),
+        }
     }
 
     fn run(ctx: &egui::Context, memo: &mut Memo, interactive: bool, steps: Vec<Vec<egui::Event>>) -> Vec<ListShown> {
         let mut outs = Vec::new();
         for events in steps {
-            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)), events, ..Default::default() };
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+                events,
+                ..Default::default()
+            };
             let mut out = ListShown::default();
-            let mut output = ctx.run_ui(input, |ui| out = checklist(ui, &ink(), Id::unique("liste-test"), memo, interactive));
+            let mut output =
+                ctx.run_ui(input, |ui| out = checklist(ui, &ink(), Id::unique("liste-test"), memo, interactive));
             output.textures_delta.clear();
             outs.push(out);
         }
@@ -214,11 +223,23 @@ mod tests {
             pressed,
             modifiers: Default::default(),
         };
-        vec![vec![egui::Event::PointerMoved(at)], vec![egui::Event::PointerMoved(at)], vec![press(true)], vec![press(false)], vec![]]
+        vec![
+            vec![egui::Event::PointerMoved(at)],
+            vec![egui::Event::PointerMoved(at)],
+            vec![press(true)],
+            vec![press(false)],
+            vec![],
+        ]
     }
 
     fn key(key: Key) -> Vec<Vec<egui::Event>> {
-        let k = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+        let k = |pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        };
         vec![vec![k(true)], vec![k(false)], vec![]]
     }
 

@@ -121,7 +121,10 @@ fn main() {
 
     // The main window builds every page state at once; its threads go on after it.
     let page = step("Hauptfenster-Zustand (alle Seiten)", || {
-        versekit_ui::sample::SamplePage::with_settings_using(paths.working_copy(),Arc::new(versekit_gamedata::list::Offline))
+        versekit_ui::sample::SamplePage::with_settings_using(
+            paths.working_copy(),
+            Arc::new(versekit_gamedata::list::Offline),
+        )
     });
     for seconds in [5, 30] {
         std::thread::sleep(Duration::from_secs(seconds));

@@ -145,15 +145,25 @@ fn legend(ui: &mut Ui, scheme: &Scheme) {
 /// One line of the table: the name takes what the number columns leave and wraps.
 fn line(ui: &mut Ui, number: f32, name: impl FnOnce(&mut Ui), mut value: impl FnMut(&mut Ui, u32)) {
     let spacing = ui.spacing().item_spacing.x;
-    let rest = (ui.available_width() - (number + spacing) * CHUNKS as f32 - STRIPE - spacing * 2.0 - EDGE - crate::layout::SAFETY).max(60.0);
+    let rest = (ui.available_width()
+        - (number + spacing) * CHUNKS as f32
+        - STRIPE
+        - spacing * 2.0
+        - EDGE
+        - crate::layout::SAFETY)
+        .max(60.0);
     let height = ui.spacing().interact_size.y;
     ui.horizontal(|row| {
         row.add_space(STRIPE);
-        row.allocate_ui_with_layout(vec2(rest, height), Layout::left_to_right(Align::Center).with_main_wrap(true), |cell| {
-            cell.set_min_width(rest);
-            cell.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-            name(cell);
-        });
+        row.allocate_ui_with_layout(
+            vec2(rest, height),
+            Layout::left_to_right(Align::Center).with_main_wrap(true),
+            |cell| {
+                cell.set_min_width(rest);
+                cell.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                name(cell);
+            },
+        );
         for chunks in 1..=CHUNKS {
             row.allocate_ui_with_layout(vec2(number, height), Layout::right_to_left(Align::Center), |cell| {
                 cell.set_min_width(number);
@@ -196,7 +206,8 @@ fn table_row(ui: &mut Ui, scheme: &Scheme, stripe: bool, number: f32, shown: &st
                         let around = response.rect.expand2(vec2(4.0, 1.0));
                         let outline = Stroke::new(CELL_OUTLINE, color(scheme.accent));
                         let fill = color(scheme.accent_dark);
-                        cell.painter().set(behind, egui::epaint::RectShape::new(around, 0.0, fill, outline, StrokeKind::Outside));
+                        cell.painter()
+                            .set(behind, egui::epaint::RectShape::new(around, 0.0, fill, outline, StrokeKind::Outside));
                     }
                 },
             );

@@ -36,7 +36,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value as Json, json};
 
-use crate::equipment::{Equipment, Slot, Acquisition, port_path};
+use crate::equipment::{Acquisition, Equipment, Slot, port_path};
 
 /// The start of a code of the current form.
 pub const PREFIX: &str = "VK1-";
@@ -223,7 +223,8 @@ fn read_body(body: &str) -> Result<Shared, Refused> {
         return Err(Refused::Damaged);
     }
     let packed = URL_SAFE_NO_PAD.decode(body).map_err(|_| Refused::Damaged)?;
-    let unpacked = miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, MAX_UNPACKED).map_err(|_| Refused::Damaged)?;
+    let unpacked =
+        miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, MAX_UNPACKED).map_err(|_| Refused::Damaged)?;
     let value: Json = serde_json::from_slice(&unpacked).map_err(|_| Refused::Damaged)?;
     let object = value.as_object().ok_or(Refused::Damaged)?;
     let ship = object.get("s").and_then(field).filter(|s| !s.is_empty()).ok_or(Refused::Damaged)?;
@@ -369,7 +370,8 @@ mod tests {
         let sent = equipment();
         assert_eq!(landed.name, sent.name);
         assert_eq!(landed.paint_item_guid, sent.paint_item_guid);
-        let parts = |e: &Equipment| e.slots.iter().map(|s| (s.port_path.clone(), s.item_guid.clone())).collect::<Vec<_>>();
+        let parts =
+            |e: &Equipment| e.slots.iter().map(|s| (s.port_path.clone(), s.item_guid.clone())).collect::<Vec<_>>();
         assert_eq!(parts(&landed), parts(&sent), "the same parts in the same slots");
         // The way a part was got is the sender's own.
         assert!(landed.slots.iter().all(|s| s.acquisition == Acquisition::Unknown));
@@ -408,7 +410,9 @@ mod tests {
         assert!(decode(&changed).is_err() || decode(&changed) != decode(&code), "a changed code is not the same one");
         assert_eq!(decode("VK1-!!!"), Err(Refused::Damaged));
         assert_eq!(decode(&format!("VK1-{}", URL_SAFE_NO_PAD.encode(b"plain text"))), Err(Refused::Damaged));
-        let packed = |text: &str| format!("VK1-{}", URL_SAFE_NO_PAD.encode(miniz_oxide::deflate::compress_to_vec(text.as_bytes(), 6)));
+        let packed = |text: &str| {
+            format!("VK1-{}", URL_SAFE_NO_PAD.encode(miniz_oxide::deflate::compress_to_vec(text.as_bytes(), 6)))
+        };
         assert_eq!(decode(&packed("no json")), Err(Refused::Damaged));
         assert_eq!(decode(&packed(r#"[1, 2]"#)), Err(Refused::Damaged));
         assert_eq!(decode(&packed(r#"{"s": "", "t": []}"#)), Err(Refused::Damaged), "no ship");
@@ -528,12 +532,20 @@ mod tests {
             .map(|items| {
                 items
                     .values()
-                    .map(|i| (i["guid"].as_str().unwrap_or("").to_string(), i["class_name"].as_str().unwrap_or("").to_string()))
+                    .map(|i| {
+                        (
+                            i["guid"].as_str().unwrap_or("").to_string(),
+                            i["class_name"].as_str().unwrap_or("").to_string(),
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default();
         let ids = PartIds::new(pairs);
-        let raw: Json = std::fs::read(file("erkul-schiffe.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Json::Null);
+        let raw: Json = std::fs::read(file("erkul-schiffe.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or(Json::Null);
         let mut longest: Vec<(usize, String)> = Vec::new();
         for (key, ship) in raw["schiffe"].as_object().into_iter().flatten() {
             let name = ship["name"].as_str().unwrap_or(key).to_string();
@@ -567,18 +579,23 @@ mod tests {
     #[ignore]
     fn rundlauf_alle_schiffe() {
         use crate::erkul_slots::{ErkulParts, hardpoints};
-        use crate::ships::{ErkulShips, ShipId};
         use crate::erkul_slots::{GAME_PARTS_FILE, GAME_SHIPS_FILE};
+        use crate::ships::{ErkulShips, ShipId};
         let Ok(folder) = std::env::var("VERSEKIT_MESSORDNER") else { return };
         let file = |name: &str| format!("{folder}/{name}");
         // As the program reads them: the slots of the game data, erkul's where those have nothing.
-        let ships = ErkulShips::merged(ErkulShips::load(&file(GAME_SHIPS_FILE)), ErkulShips::load(&file("erkul-schiffe.json")));
-        let parts = ErkulParts::merged(ErkulParts::load(&file(GAME_PARTS_FILE)), ErkulParts::load(&file("erkul-teile.json")));
-        let listed = if std::path::Path::new(&file(GAME_SHIPS_FILE)).exists() { GAME_SHIPS_FILE } else { "erkul-schiffe.json" };
+        let ships =
+            ErkulShips::merged(ErkulShips::load(&file(GAME_SHIPS_FILE)), ErkulShips::load(&file("erkul-schiffe.json")));
+        let parts =
+            ErkulParts::merged(ErkulParts::load(&file(GAME_PARTS_FILE)), ErkulParts::load(&file("erkul-teile.json")));
+        let listed =
+            if std::path::Path::new(&file(GAME_SHIPS_FILE)).exists() { GAME_SHIPS_FILE } else { "erkul-schiffe.json" };
         println!("Schiffe aus {listed}");
-        let raw: Json = std::fs::read(file(listed)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Json::Null);
+        let raw: Json =
+            std::fs::read(file(listed)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Json::Null);
         let made_up = |kind: &str, size: Option<i64>| {
-            let seed: u64 = kind.bytes().fold(size.unwrap_or(0) as u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+            let seed: u64 =
+                kind.bytes().fold(size.unwrap_or(0) as u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
             format!("{:08x}-0000-4000-8000-{:012x}", seed & 0xffff_ffff, seed & 0xffff_ffff_ffff)
         };
         let (mut count, mut over, mut nested, mut longest) = (0, Vec::new(), 0, (0, String::new()));
@@ -610,7 +627,8 @@ mod tests {
             let back = decode(&code).unwrap_or_else(|why| panic!("{name}: {why:?}"));
             let came = equipment_of(&back, &PartIds::default(), &|_: &str| true);
             let pairs = |e: &Equipment| {
-                let mut all: Vec<(String, String)> = e.slots.iter().map(|s| (s.port_path.clone(), s.item_guid.clone())).collect();
+                let mut all: Vec<(String, String)> =
+                    e.slots.iter().map(|s| (s.port_path.clone(), s.item_guid.clone())).collect();
                 all.sort();
                 all
             };

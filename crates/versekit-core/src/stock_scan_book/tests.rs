@@ -63,7 +63,8 @@ fn a_booking_and_a_sync_that_saves_under_the_stock_lock_do_not_wait_for_each_oth
     for _ in 0..2 {
         // Both locks are ones for the whole process, which other checks take too: two minutes on a loaded computer,
         // while waiting for each other would last for ever.
-        let (who, good) = finished.recv_timeout(Duration::from_secs(120)).expect("neither waits for the other for ever");
+        let (who, good) =
+            finished.recv_timeout(Duration::from_secs(120)).expect("neither waits for the other for ever");
         assert!(good, "{who} went through");
     }
     assert_eq!(trade_amount(&paths_in(&dir), "Parallax", "Orison", true), Some(5.0));
@@ -212,7 +213,11 @@ fn a_refused_booking_names_the_reason_and_an_unknown_place_by_its_name() {
     let outcome = scan("LOCATION_UNKNOWN", "QV Logistics Station");
     assert_eq!(
         outcome,
-        Outcome::Refused { target: Target::Unit, place: "QV Logistics Station".into(), reasons: vec!["LOCATION_UNKNOWN".into()] }
+        Outcome::Refused {
+            target: Target::Unit,
+            place: "QV Logistics Station".into(),
+            reasons: vec!["LOCATION_UNKNOWN".into()]
+        }
     );
     assert_eq!(
         outcome.notice_in(Lang::De).detail,
@@ -235,7 +240,9 @@ fn a_refused_booking_names_the_reason_and_an_unknown_place_by_its_name() {
 fn a_scan_sets_the_amount_and_never_adds() {
     let dir = Dir::new("lagerscan-setzen");
     let paths = paths_in(&dir);
-    let again = |quantity: f64, now: i64| run(&context(&paths, Target::Own, None, now), Reading::Sure(pieces("Parallax", quantity)));
+    let again = |quantity: f64, now: i64| {
+        run(&context(&paths, Target::Own, None, now), Reading::Sure(pieces("Parallax", quantity)))
+    };
     assert!(matches!(again(5.0, 1), Outcome::Booked(ref s) if s.before.is_none()));
     assert_eq!(trade_amount(&paths, "Parallax", "Orison", true), Some(5.0));
     let Outcome::Booked(scan) = again(3.0, 2) else { panic!("set") };
@@ -399,8 +406,9 @@ fn the_unit_stock_takes_a_scan_and_the_own_stock_stays_as_it_is() {
     assert_eq!((scan.target, scan.before), (Target::Unit, None));
     assert_eq!(pool.held.borrow().as_slice(), [("Parallax".to_string(), "Orison".to_string(), 3.0)]);
     assert_eq!(trade_amount(&paths, "Parallax", "Orison", true), None, "the own stock is untouched");
-    let (none, caught) =
-        crate::errors::captured(|| run(&context(&paths, Target::Unit, None, 2), Reading::Sure(pieces("Parallax", 3.0))));
+    let (none, caught) = crate::errors::captured(|| {
+        run(&context(&paths, Target::Unit, None, 2), Reading::Sure(pieces("Parallax", 3.0)))
+    });
     assert_eq!(none, Outcome::NoRight);
     assert_eq!(Journal::load(&paths).scans.len(), 1, "a refused scan leaves no scan");
     assert!(
@@ -423,7 +431,14 @@ fn a_scan_over_a_fresh_connection_books_in_the_unit_stock() {
     let conn = Arc::new(demo.connection(system_clock()));
     assert!(conn.connected() && conn.granted().is_empty(), "linked, no token fetched yet");
     let link = org::OrgLink::new(conn, Some("PlayerOne".into()), &paths);
-    let ctx = Run { paths: &paths, target: Target::Unit, place: Some("Lorville".into()), place_since: None, unit: Some(&link), now: 1 };
+    let ctx = Run {
+        paths: &paths,
+        target: Target::Unit,
+        place: Some("Lorville".into()),
+        place_since: None,
+        unit: Some(&link),
+        now: 1,
+    };
     let (outcome, caught) = crate::errors::captured(|| run(&ctx, Reading::Sure(goods("Quantainium", 30.0, Some(880)))));
     let Outcome::Booked(scan) = &outcome else { panic!("{outcome:?}, {caught:?}") };
     assert_eq!((scan.before, scan.after), (Some(32.0), 30.0));
@@ -432,7 +447,8 @@ fn a_scan_over_a_fresh_connection_books_in_the_unit_stock() {
     paths.set_setting(crate::basetool::scopes::SETTING_ORGSTOCK_WRITE, Value::Bool(false));
     let link = org::OrgLink::new(Arc::new(demo.connection(system_clock())), Some("PlayerOne".into()), &paths);
     let seen = demo.seen().len();
-    let (refused, caught) = crate::errors::captured(|| link.set(&goods("Quantainium", 28.0, Some(880)), "Lorville", Some(28.0), false));
+    let (refused, caught) =
+        crate::errors::captured(|| link.set(&goods("Quantainium", 28.0, Some(880)), "Lorville", Some(28.0), false));
     assert_eq!(refused, Err(UnitError::NoRight(NoRightWhy::SwitchedOff)));
     assert_eq!(demo.seen().len(), seen, "nothing was asked");
     assert!(caught.is_empty(), "the link itself logs nothing: {caught:?}");
@@ -476,7 +492,8 @@ fn undo_in_the_unit_stock_is_a_booking_against_it() {
     paths.set_setting(keys::LOGISTICIAN, Value::Bool(true));
     let pool = Pool::default();
     pool.held.borrow_mut().push(("Parallax".into(), "Orison".into(), 5.0));
-    let Outcome::Booked(scan) = run(&context(&paths, Target::Unit, Some(&pool), 1), Reading::Sure(pieces("Parallax", 3.0)))
+    let Outcome::Booked(scan) =
+        run(&context(&paths, Target::Unit, Some(&pool), 1), Reading::Sure(pieces("Parallax", 3.0)))
     else {
         panic!("booked")
     };
@@ -533,9 +550,13 @@ fn a_question_keeps_the_lines_and_certainty_of_every_reading() {
         certainty: certainty.to_string(),
         name: name.to_string(),
     };
-    let passes = vec![pass("Pyro RYT \"Black Cherryn", "wahrscheinlich", "Pyro RYT Multi-Tool"), pass("Pyro RYT", "sicher", "")];
+    let passes =
+        vec![pass("Pyro RYT \"Black Cherryn", "wahrscheinlich", "Pyro RYT Multi-Tool"), pass("Pyro RYT", "sicher", "")];
     let item = ScannedItem { passes: passes.clone(), ..pieces("Parallx", 1.0) };
-    run(&context(&paths, Target::Own, None, 1), Reading::Unsure { item, candidates: vec!["Parallax".into()], picture: None });
+    run(
+        &context(&paths, Target::Own, None, 1),
+        Reading::Unsure { item, candidates: vec!["Parallax".into()], picture: None },
+    );
     let journal = Journal::load(&paths);
     assert_eq!(journal.questions[0].item.passes, passes, "stored and read back");
     // A file as an older version wrote it: no `lesungen` at all.
@@ -565,7 +586,8 @@ fn what_is_not_a_reading_is_not_booked() {
 #[test]
 fn every_reason_for_nothing_read_has_a_notice_of_its_own() {
     let target = Target::Own;
-    let reasons = [Outcome::Nothing(target), Outcome::NoGame(target), Outcome::Outside(target), Outcome::NoLanguage(target)];
+    let reasons =
+        [Outcome::Nothing(target), Outcome::NoGame(target), Outcome::Outside(target), Outcome::NoLanguage(target)];
     for lang in Lang::ALL {
         let details: Vec<String> = reasons.iter().map(|o| o.notice_in(lang).detail).collect();
         for (i, a) in details.iter().enumerate() {
@@ -629,7 +651,10 @@ fn six_single_tiles_count_six() {
     let dir = Dir::new("lagerscan-runde");
     let paths = paths_in(&dir);
     for column in 0..6 {
-        let outcome = run(&same_round(&paths, Target::Own, None, i64::from(column)), Reading::Sure(tile("FR-76", 1.0, column, 7)));
+        let outcome = run(
+            &same_round(&paths, Target::Own, None, i64::from(column)),
+            Reading::Sure(tile("FR-76", 1.0, column, 7)),
+        );
         if column == 0 {
             assert!(matches!(outcome, Outcome::Booked(_)), "the first one sets: {outcome:?}");
         } else {
@@ -713,7 +738,10 @@ fn a_round_ends_with_the_place_and_with_the_pause() {
     assert!(matches!(far, Outcome::Booked(_)), "{far:?}");
     assert_eq!(trade_amount(&paths, "FR-76", "Orison", true), Some(1.0));
     // Another place has rounds of its own.
-    assert!(matches!(run(&at("Lorville", Some(250), 300), Reading::Sure(tile("FR-76", 1.0, 0, 1))), Outcome::Booked(_)));
+    assert!(matches!(
+        run(&at("Lorville", Some(250), 300), Reading::Sure(tile("FR-76", 1.0, 0, 1))),
+        Outcome::Booked(_)
+    ));
     assert_eq!(trade_amount(&paths, "FR-76", "Lorville", true), Some(1.0));
 }
 
@@ -891,7 +919,6 @@ fn data(lots: Vec<Lot>, write: bool, logistician: bool) -> OrgStockData {
     }
 }
 
-
 fn op_all(plan: &Plan) -> Vec<(String, f64, String)> {
     plan.ops
         .iter()
@@ -916,7 +943,12 @@ fn plan_for(data: &OrgStockData, item: &ScannedItem, amount: Option<f64>, force:
 fn reserved_entry(holder: &str, amount: f64, held: f64) -> Entry {
     Entry {
         free_jobs: amount - held,
-        jobs: vec![crate::basetool::orgstock::JobLine { id: "job-1".into(), number: Some(1), amount: held, delivered: false }],
+        jobs: vec![crate::basetool::orgstock::JobLine {
+            id: "job-1".into(),
+            number: Some(1),
+            amount: held,
+            delivered: false,
+        }],
         ..entry(holder, amount)
     }
 }
@@ -940,8 +972,9 @@ fn the_scan_counts_against_the_lots_that_are_there() {
     let empty = data(Vec::new(), true, true);
     let fresh = plan_for(&empty, &pieces("CF-447 Rhino Repeater", 3.0), Some(3.0), false);
     assert_eq!(fresh, Err(UnitError::Unknown("CF-447 Rhino Repeater".into())), "the id of the item first");
-    let known = org::plan(&empty, "u1", "me", &pieces("CF-447 Rhino Repeater", 3.0), "Levski", Some(3.0), Some("bt-1"), false)
-        .expect("plan");
+    let known =
+        org::plan(&empty, "u1", "me", &pieces("CF-447 Rhino Repeater", 3.0), "Levski", Some(3.0), Some("bt-1"), false)
+            .expect("plan");
     assert_eq!((known.before, op_all(&known)), (None, vec![("book-in".to_string(), 3.0, String::new())]));
     assert_eq!(known.ops[0].get("holder").and_then(Value::as_str), Some("me"));
     // Several lots of several owners add up.
@@ -983,7 +1016,8 @@ fn fewer_tiles_than_lots_book_out_but_never_take_what_is_set_aside() {
     // After the confirmation it is booked, out of the reservation of the order.
     let forced = plan_for(&held, &item, Some(7.0), true).expect("plan");
     assert_eq!(op_all(&forced), [("book-out".to_string(), 2.0, "e-lenoro".to_string())]);
-    let jobs = forced.ops[0].get("fromJobOrders").and_then(|j| if let Value::Array(a) = j { Some(a.clone()) } else { None });
+    let jobs =
+        forced.ops[0].get("fromJobOrders").and_then(|j| if let Value::Array(a) = j { Some(a.clone()) } else { None });
     assert_eq!(jobs.map(|a| a.len()), Some(1), "the order gives the two pieces");
     // Part of it free: the free part goes without a word, the rest is the question.
     let some = data(
@@ -1049,7 +1083,10 @@ fn the_pool_books_only_with_the_right_and_by_quality() {
     }
     // A lot without its entries leaves a booking out unknown: no guess. Booking in needs no entry.
     let blind = data(vec![lot("Parallax", "Levski", 0, true, 5.0, None)], true, true);
-    assert_eq!(plan_for(&blind, &pieces("Parallax", 3.0), Some(3.0), false), Err(UnitError::NoRight(NoRightWhy::NoEntries)));
+    assert_eq!(
+        plan_for(&blind, &pieces("Parallax", 3.0), Some(3.0), false),
+        Err(UnitError::NoRight(NoRightWhy::NoEntries))
+    );
     assert_eq!(
         org::plan(&blind, "u1", "", &item, "Levski", Some(9.0), None, false),
         Err(UnitError::NoRight(NoRightWhy::NotInRoster)),

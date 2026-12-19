@@ -30,8 +30,18 @@ fn context() -> egui::Context {
 }
 
 fn texts() -> [String; 9] {
-    ["k_nadel_loesen", "s_ke_tausch", "s_ke_ecke", "s_ke_ausblenden", "s_ke_ausgeblendet", "s_kt_tasten", "s_ke_klein", "s_ke_breit", "s_ke_hoch"]
-        .map(t)
+    [
+        "k_nadel_loesen",
+        "s_ke_tausch",
+        "s_ke_ecke",
+        "s_ke_ausblenden",
+        "s_ke_ausgeblendet",
+        "s_kt_tasten",
+        "s_ke_klein",
+        "s_ke_breit",
+        "s_ke_hoch",
+    ]
+    .map(t)
 }
 
 /// One frame of tabs and board; the accesskit nodes with role, label and the middle of their place.
@@ -283,8 +293,7 @@ fn empty_tiles_are_left_out_while_the_switch_is_on_and_come_back_with_their_valu
     let ctx = context();
     // On real data in a throwaway folder: the sample would fill its values again every frame.
     let folder = versekit_core::testdir::Dir::new("telemetrie-leer");
-    let home = folder.path().to_string_lossy().into_owned();
-    let host = Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, home.as_str())], &home);
+    let host = made_up_host(&folder);
     let mut board = TelemetryBoard::with_files(&Paths::new(host));
     assert!(board.board.hide_empty, "on as shipped");
     let balance = t("tm_w_konto");
@@ -384,7 +393,10 @@ fn the_biometrics_card_stands_at_the_top_left_and_the_tiles_beside_it() {
     let (figure, beside, nodes) = places(&mut board);
     let figure = figure.expect("the figure on the card");
     assert!(beside.x > figure.x, "the first tile stands right of the card: {figure:?} {beside:?}");
-    assert!((beside.y - figure.y).abs() < tiles::TILE_ROW_HEIGHT * 2.0, "in the rows of the card: {figure:?} {beside:?}");
+    assert!(
+        (beside.y - figure.y).abs() < tiles::TILE_ROW_HEIGHT * 2.0,
+        "in the rows of the card: {figure:?} {beside:?}"
+    );
     let hurt = tf("tm_bio_punkt", &[("0", Arg::from(t("tm_bio_linker_arm"))), ("1", Arg::from(3))]);
     assert!(has_text(&nodes, &hurt), "a large card names each piece");
     // Half a cell wide and high: the figure alone, the tiles move left.
@@ -524,12 +536,18 @@ fn a_value_too_wide_for_its_tile_falls_back_to_the_short_one_and_is_never_cut() 
             let mut drawn: Vec<(String, egui::Rect)> = Vec::new();
             for clipped in &output.shapes {
                 if let egui::Shape::Text(text) = &clipped.shape {
-                    drawn.push((text.galley.text().to_string(), egui::Rect::from_min_size(text.pos, text.galley.size())));
+                    drawn.push((
+                        text.galley.text().to_string(),
+                        egui::Rect::from_min_size(text.pos, text.galley.size()),
+                    ));
                 }
             }
             let value = drawn.iter().find(|(text, _)| *text == whole || *text == short);
             let (text, place) = value.unwrap_or_else(|| panic!("{choice:?} {width}: no value: {drawn:?}"));
-            assert!(room.expand(0.5).contains_rect(*place), "{choice:?} {width}: {text} stands out of {room:?}: {place:?}");
+            assert!(
+                room.expand(0.5).contains_rect(*place),
+                "{choice:?} {width}: {text} stands out of {room:?}: {place:?}"
+            );
             assert!(drawn.iter().all(|(text, _)| !text.contains('…')), "{choice:?} {width}: cut: {drawn:?}");
         }
     }
@@ -584,8 +602,7 @@ fn with_the_telemetry_off_nothing_is_drawn_and_the_presets_are_saved_from_real_d
     let _guard = crate::language_lock();
     set_thread_language(Choice::De);
     let folder = versekit_core::testdir::Dir::new("telemetrie-uebersicht");
-    let home = folder.path().to_string_lossy().into_owned();
-    let host = Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, home.as_str())], &home);
+    let host = made_up_host(&folder);
     let paths = Paths::new(host);
     let mut board = TelemetryBoard::with_files(&paths);
     let ctx = context();
@@ -623,7 +640,8 @@ fn rectangles(size: egui::Vec2, add: impl FnOnce(&mut Ui)) -> Vec<(egui::Rect, e
         }
     }
     let ctx = context();
-    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
+    let input =
+        egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
     let mut add = Some(add);
     let mut output = ctx.run_ui(input, |ui| {
         if let Some(add) = add.take() {
@@ -641,6 +659,8 @@ fn rectangles(size: egui::Vec2, add: impl FnOnce(&mut Ui)) -> Vec<(egui::Rect, e
 /// out the faint one; blinking ones change with the time, steady ones do not.
 #[test]
 fn the_warning_lamps_stand_in_one_grid_and_take_the_colours_of_their_states() {
+    // Other tests switch the colour scheme under this lock: the scheme read here stays the one drawn.
+    let _guard = crate::language_lock();
     let scheme = versekit_core::theme::current();
     let states = [1, 2, 3, 4, 5, 6, 0, 1, 4, 6];
     let draw = |size: egui::Vec2, time: f64| {
@@ -700,8 +720,17 @@ fn the_hidden_values_stand_as_compact_tiles_with_an_example_and_a_hover_sentence
         hidden_values(ui, scheme, &mut preset);
         buttons.push(ui.min_rect().max.y - before.y);
     });
-    let tiles: Vec<egui::Rect> = drawn.iter().map(|(rect, _)| *rect).filter(|r| r.width() > 30.0 && r.height() > 30.0 && r.height() < 50.0).collect();
-    assert!(tiles.len() >= catalog::CATALOG.len(), "one tile for each of the {} values: {}", catalog::CATALOG.len(), tiles.len());
+    let tiles: Vec<egui::Rect> = drawn
+        .iter()
+        .map(|(rect, _)| *rect)
+        .filter(|r| r.width() > 30.0 && r.height() > 30.0 && r.height() < 50.0)
+        .collect();
+    assert!(
+        tiles.len() >= catalog::CATALOG.len(),
+        "one tile for each of the {} values: {}",
+        catalog::CATALOG.len(),
+        tiles.len()
+    );
     let first = tiles[0];
     assert!(tiles.iter().all(|t| (t.height() - first.height()).abs() < 0.5), "one height");
     assert!(tiles.iter().any(|t| (t.width() - first.width()).abs() > 8.0), "each as wide as its text asks");
@@ -729,7 +758,9 @@ fn the_hidden_values_stand_as_compact_tiles_with_an_example_and_a_hover_sentence
 fn opacities(ctx: &egui::Context, board: &mut TelemetryBoard) -> Vec<(String, f32)> {
     fn collect(shape: &egui::Shape, into: &mut Vec<(String, f32)>) {
         match shape {
-            egui::Shape::Text(text) => into.push((text.galley.text().to_string(), f32::from(text.fallback_color.a()) / 255.0)),
+            egui::Shape::Text(text) => {
+                into.push((text.galley.text().to_string(), f32::from(text.fallback_color.a()) / 255.0))
+            }
             egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, into)),
             _ => {}
         }
@@ -757,11 +788,30 @@ fn opacities(ctx: &egui::Context, board: &mut TelemetryBoard) -> Vec<(String, f3
     drawn
 }
 
+/// The host of a throwaway folder with a made-up game folder in it (no profile, no user.cfg): without one the game of
+/// this machine is found and its passphrase read. The processes of the machine are not asked either.
+fn made_up_host(folder: &versekit_core::testdir::Dir) -> Host {
+    let home = folder.path().to_string_lossy().into_owned();
+    let game = folder.path().join("StarCitizen").join("LIVE");
+    std::fs::create_dir_all(&game).expect("game folder");
+    std::fs::write(game.join("Game.log"), "").expect("log");
+    std::fs::write(game.join("Data.p4k"), "").expect("archive");
+    let game_text = game.to_string_lossy().into_owned();
+    Host::new(
+        Flavor::native(),
+        &[
+            (versekit_core::envvars::ENV_HOME, home.as_str()),
+            (versekit_core::paths::ENV_INSTALL_DIR, game_text.as_str()),
+            (versekit_core::game_start::ENV_NO_PROCESS, "1"),
+        ],
+        &home,
+    )
+}
+
 /// A board of real data in a throwaway folder whose reader holds `link` and no value.
 fn quiet_board(name: &str, link: Link) -> (TelemetryBoard, versekit_core::testdir::Dir) {
     let folder = versekit_core::testdir::Dir::new(name);
-    let home = folder.path().to_string_lossy().into_owned();
-    let host = Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, home.as_str())], &home);
+    let host = made_up_host(&folder);
     let mut board = TelemetryBoard::with_files(&Paths::new(host));
     board.reader = Some(Reader::quiet(link));
     (board, folder)
@@ -779,7 +829,8 @@ fn while_the_game_is_silent_the_tiles_stand_dimmed_with_a_dash() {
     for _ in 0..3 {
         frame(&ctx, &mut board, Vec::new());
     }
-    let dashes: Vec<f32> = opacities(&ctx, &mut board).into_iter().filter(|(text, _)| text == "–").map(|(_, o)| o).collect();
+    let dashes: Vec<f32> =
+        opacities(&ctx, &mut board).into_iter().filter(|(text, _)| text == "–").map(|(_, o)| o).collect();
     assert!(!dashes.is_empty() && dashes.iter().all(|o| *o < 0.6), "dimmed dashes: {dashes:?}");
     // Counter check: with the game the texts stand at full strength.
     board.reader = Some(Reader::sample());

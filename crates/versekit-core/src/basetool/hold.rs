@@ -228,8 +228,7 @@ pub fn may_send(
     // None of the held operations is wanted any more: the held change set went through (or is outdated as a whole).
     let held_ops = texts(entry.get("ops"));
     if route != ROUTE_STOCK && !held_ops.is_empty() {
-        let planned: HashSet<String> =
-            change_sets.iter().flat_map(|(set, _)| ops(set).iter().map(op_hash)).collect();
+        let planned: HashSet<String> = change_sets.iter().flat_map(|(set, _)| ops(set).iter().map(op_hash)).collect();
         if !held_ops.iter().any(|h| planned.contains(h)) {
             clear_hold(state, confirmations, route);
             return true;

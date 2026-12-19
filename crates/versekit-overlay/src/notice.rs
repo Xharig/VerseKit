@@ -155,7 +155,12 @@ mod tests {
                         for action in &actions {
                             let notice = notice_in(lang, action);
                             let now = Instant::now();
-                            assert!(notices.show(&notice, area, versekit_core::theme::by_id(scheme).expect("scheme"), now));
+                            assert!(notices.show(
+                                &notice,
+                                area,
+                                versekit_core::theme::by_id(scheme).expect("scheme"),
+                                now
+                            ));
                             let hwnd = notices.window.as_ref().expect("window").hwnd() as _;
                             // SAFETY: our own window; its messages are handled here, on its thread.
                             unsafe {

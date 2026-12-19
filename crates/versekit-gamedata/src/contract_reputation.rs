@@ -106,7 +106,12 @@ pub fn parse_region(region: &str) -> std::collections::BTreeMap<String, BTreeSet
         let (system, planets) = match part.split_once('(') {
             Some((system, planets)) => (
                 system.trim(),
-                planets.trim_end_matches(')').split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect(),
+                planets
+                    .trim_end_matches(')')
+                    .split(',')
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect(),
             ),
             None => (part.trim(), BTreeSet::new()),
         };
@@ -250,7 +255,11 @@ fn rank_gone(contract: &Json, standings: &HashMap<String, (String, i64)>, scales
 
 /// [`Contracts::unreachable`] of a contract catalog. A name with one entry that can still be got is left out: the
 /// blueprint sources name a contract by it.
-fn unreachable(contracts: &Json, standings: &HashMap<String, (String, i64)>, scales: &Scales) -> HashMap<String, String> {
+fn unreachable(
+    contracts: &Json,
+    standings: &HashMap<String, (String, i64)>,
+    scales: &Scales,
+) -> HashMap<String, String> {
     let mut found: HashMap<&str, Option<String>> = HashMap::new();
     for contract in entries(contracts) {
         let Some(name) = contract.get("debugName").and_then(Json::as_str) else { continue };
@@ -342,7 +351,8 @@ fn party_rows(
         let own = giver(contract).unwrap_or_default().to_ascii_lowercase();
         let wrong = fix.filter(|(meant, _)| own != meant.to_ascii_lowercase()).map(|_| own);
         let mut rows = Vec::new();
-        let gains: Vec<&Json> = contract.get("reputationGains").and_then(Json::as_array).into_iter().flatten().collect();
+        let gains: Vec<&Json> =
+            contract.get("reputationGains").and_then(Json::as_array).into_iter().flatten().collect();
         // The amounts read from the reward records, where the catalog has none (p4kx reads only some folders).
         let read = contract
             .get("guid")
@@ -463,7 +473,8 @@ fn fixed_reward(contract: &Json) -> Option<i64> {
 /// no giver or the giver has no English name.
 fn giver_name(contract: &Json, factions: &HashMap<String, String>) -> Option<String> {
     let faction = contract.get("giverFaction").filter(|giver| !giver.is_null())?.get("faction")?;
-    let by_record = faction.get("guid").and_then(Json::as_str).and_then(|guid| factions.get(&guid.to_ascii_lowercase()));
+    let by_record =
+        faction.get("guid").and_then(Json::as_str).and_then(|guid| factions.get(&guid.to_ascii_lowercase()));
     let shown = || faction.get("displayName")?.get("en")?.as_str().filter(|name| !name.is_empty()).map(str::to_string);
     by_record.cloned().or_else(shown)
 }
@@ -555,9 +566,7 @@ mod tests {
     #[test]
     fn a_gain_without_an_amount_takes_the_one_of_its_reward_record_or_stays_unknown() {
         let (factions, scopes) = tables();
-        let unset = |faction: &str| {
-            json!({"factionReputationGuid": faction, "factionReputationName": "x", "scopeGuid": "s1", "scopeName": "y", "amount": null})
-        };
+        let unset = |faction: &str| json!({"factionReputationGuid": faction, "factionReputationName": "x", "scopeGuid": "s1", "scopeName": "y", "amount": null});
         let mut read = entry("A", "@read", json!([unset("f1"), gain("f2", "s1", 7)]));
         read["guid"] = json!("AAAA");
         let mut unread = entry("B", "@unread", json!([unset("f1")]));
@@ -591,8 +600,12 @@ mod tests {
         let mut stated = entry("E", "@stated", json!([gain("f1", "s1", 50)]));
         stated["guid"] = json!("FFFF");
         let wrong: Amounts = [(entry_key("ffff", None), vec![Some(999)])].into_iter().collect();
-        let found = parties(&catalog(json!([stated])), &HashMap::new(), &factions, &scopes, &Fixes::new(&[], "t"), &wrong);
-        assert_eq!(jsonio::dumps(&Value::Object(found), None, false), r#"{"stated": [{"wer": "Alpha", "was": "Standing", "wieviel": 50}]}"#);
+        let found =
+            parties(&catalog(json!([stated])), &HashMap::new(), &factions, &scopes, &Fixes::new(&[], "t"), &wrong);
+        assert_eq!(
+            jsonio::dumps(&Value::Object(found), None, false),
+            r#"{"stated": [{"wer": "Alpha", "was": "Standing", "wieviel": 50}]}"#
+        );
     }
 
     /// A fixed payout in aUEC is the reward; one in another currency, or none (a computed payout), is no reward.
@@ -604,7 +617,13 @@ mod tests {
         merits["fixedRewards"] = json!([{"currency": "MER", "amount": 3000, "max": 5000, "plusBonuses": false}]);
         let mut computed = entry("C", "@computed", json!([]));
         computed["fixedRewards"] = json!([]);
-        let found = terms(&catalog(json!([fixed, merits, computed])), &HashMap::new(), &HashMap::new(), &Scales::new(), &HashMap::new());
+        let found = terms(
+            &catalog(json!([fixed, merits, computed])),
+            &HashMap::new(),
+            &HashMap::new(),
+            &Scales::new(),
+            &HashMap::new(),
+        );
         let rewards: Vec<(&str, Option<i64>)> = found.iter().map(|(title, t)| (title.as_str(), t.reward)).collect();
         assert_eq!(rewards, [("@fixed", Some(134_500)), ("@merits", None), ("@computed", None)]);
     }
@@ -620,21 +639,36 @@ mod tests {
             one
         };
         let all = catalog(json!([
-            given("A", "@by_record", json!({"source": "handler", "faction": {"guid": "F2", "name": "b", "displayName": null}})),
+            given(
+                "A",
+                "@by_record",
+                json!({"source": "handler", "faction": {"guid": "F2", "name": "b", "displayName": null}})
+            ),
             given(
                 "B",
                 "@by_name",
                 json!({"source": "reputationResult", "faction": {"guid": "f9", "name": "z", "displayName": {"key": "@z", "en": "Zulu", "de": null}}})
             ),
-            given("C", "@nameless", json!({"source": "handler", "faction": {"guid": "f3", "name": "c", "displayName": null}})),
+            given(
+                "C",
+                "@nameless",
+                json!({"source": "handler", "faction": {"guid": "f3", "name": "c", "displayName": null}})
+            ),
             given("D", "@none", Json::Null),
             entry("E", "@missing", json!([])),
         ]));
         let found = terms(&all, &HashMap::new(), &HashMap::new(), &Scales::new(), &factions);
-        let givers: Vec<(&str, Option<&str>)> = found.iter().map(|(title, t)| (title.as_str(), t.giver.as_deref())).collect();
+        let givers: Vec<(&str, Option<&str>)> =
+            found.iter().map(|(title, t)| (title.as_str(), t.giver.as_deref())).collect();
         assert_eq!(
             givers,
-            [("@by_record", Some("Beta")), ("@by_name", Some("Zulu")), ("@nameless", None), ("@none", None), ("@missing", None)]
+            [
+                ("@by_record", Some("Beta")),
+                ("@by_name", Some("Zulu")),
+                ("@nameless", None),
+                ("@none", None),
+                ("@missing", None)
+            ]
         );
     }
 
@@ -815,9 +849,7 @@ mod tests {
                 {"guid": "head", "displayName": {"en": "Head Contractor"}, "minReputation": 5050}],
         });
         let (standings, scales) = (standings(&reputation), scales(&reputation));
-        let requires = |scope: &str, rank: &str, exclude: bool| {
-            json!({"standingRequirements": [{"scopeGuid": scope, "minStandingGuid": rank, "exclude": exclude}]})
-        };
+        let requires = |scope: &str, rank: &str, exclude: bool| json!({"standingRequirements": [{"scopeGuid": scope, "minStandingGuid": rank, "exclude": exclude}]});
         let gone = |contract: Json| rank_gone(&contract, &standings, &scales);
         let named = |name: &str, rank: &str| {
             let mut contract = requires("guild", rank, false);
@@ -845,12 +877,17 @@ mod tests {
         let contracts = game.contract_catalog().expect("contracts");
         let locations = game.location_catalog().unwrap_or_default();
         let (catalog, _, _) = game.blueprints_and_stats(&texts, &[], &contracts, &locations).expect("catalog");
-        let factions = names(&serde_json::from_slice(&game.catalog_of(FACTION_RECORDS).expect("factions")).unwrap(), "factionReputations");
+        let factions = names(
+            &serde_json::from_slice(&game.catalog_of(FACTION_RECORDS).expect("factions")).unwrap(),
+            "factionReputations",
+        );
         let reputation: Json =
-            serde_json::from_slice(&game.catalog_of(crate::reputation_ranks::REPUTATION_RECORDS).expect("ranks")).unwrap();
+            serde_json::from_slice(&game.catalog_of(crate::reputation_ranks::REPUTATION_RECORDS).expect("ranks"))
+                .unwrap();
         let scopes = names(&reputation, "reputationScopes");
         let json: Json = serde_json::from_slice(&contracts).unwrap();
-        let rows = party_rows(&json, &catalog.shown_keys, &factions, &scopes, &Fixes::new(&[], ""), &catalog.reward_amounts);
+        let rows =
+            party_rows(&json, &catalog.shown_keys, &factions, &scopes, &Fixes::new(&[], ""), &catalog.reward_amounts);
         let tiers = tiers_of(&rows);
         let joined = merge_parties(&rows);
         let mut shared = 0;
@@ -869,7 +906,12 @@ mod tests {
                 own_title_per_tier += 1;
             }
         }
-        println!("titles {} / with {} distinct amounts: {counts:?} / of {} entries sharing a title, the same amount {own_title_per_tier}", joined.len(), shared, rows.len());
+        println!(
+            "titles {} / with {} distinct amounts: {counts:?} / of {} entries sharing a title, the same amount {own_title_per_tier}",
+            joined.len(),
+            shared,
+            rows.len()
+        );
         assert!(!tiers.is_empty());
     }
 }

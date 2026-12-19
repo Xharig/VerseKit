@@ -221,7 +221,8 @@ impl RockBox {
 
 /// A drop-down of `choices` (value, label) with a name for screen readers; the value picked anew.
 fn choose(ui: &mut Ui, salt: (&str, usize), name: &str, current: &str, choices: &[(String, String)]) -> Option<String> {
-    let shown = choices.iter().find(|(value, _)| value == current).map_or_else(|| t("s_stein_keins"), |(_, l)| l.clone());
+    let shown =
+        choices.iter().find(|(value, _)| value == current).map_or_else(|| t("s_stein_keins"), |(_, l)| l.clone());
     let mut picked = current.to_string();
     let combo = egui::ComboBox::from_id_salt(salt).selected_text(&shown).show_ui(ui, |list| {
         for (value, label) in choices {
@@ -243,7 +244,14 @@ fn labelled(ui: &mut Ui, scheme: &Scheme, label: &str, add: impl FnOnce(&mut Ui)
 /// fitted (changed in its card above), the gadget and the active module in use.
 ///
 /// Gives whether the link to the tab Signatur was clicked (shown while the scanner is off).
-pub fn show_box(ui: &mut Ui, scheme: &Scheme, state: &mut RockBox, ships: &[HangarShip], scanner_on: bool, now: f64) -> bool {
+pub fn show_box(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &mut RockBox,
+    ships: &[HangarShip],
+    scanner_on: bool,
+    now: f64,
+) -> bool {
     state.follow(now);
     state.follow_ships(ships);
     state.follow_seat(ships, unix_now());
@@ -266,7 +274,8 @@ pub fn show_box(ui: &mut Ui, scheme: &Scheme, state: &mut RockBox, ships: &[Hang
         if ships.len() > 1 {
             let choices: Vec<(String, String)> = ships.iter().map(|s| (s.key.clone(), s.name.clone())).collect();
             labelled(ui, scheme, &t("s_stein_schiff"), |row| {
-                if let Some(key) = choose(row, ("stein-schiff", 0), &t("s_stein_schiff"), &state.choice.ship, &choices) {
+                if let Some(key) = choose(row, ("stein-schiff", 0), &t("s_stein_schiff"), &state.choice.ship, &choices)
+                {
                     state.choice.ship = key;
                     state.follow_ships(ships);
                     state.by_telemetry = false;
@@ -278,7 +287,13 @@ pub fn show_box(ui: &mut Ui, scheme: &Scheme, state: &mut RockBox, ships: &[Hang
             }
         } else if let Some(ship) = ships.first() {
             labelled(ui, scheme, &t("s_stein_schiff"), |row| {
-                crate::links::name_link_text(row, &[crate::links::Kind::Ship], &ship.name, RichText::new(&ship.name).strong(), None);
+                crate::links::name_link_text(
+                    row,
+                    &[crate::links::Kind::Ship],
+                    &ship.name,
+                    RichText::new(&ship.name).strong(),
+                    None,
+                );
             });
         }
         let fitted = state.fitted();
@@ -296,7 +311,8 @@ pub fn show_box(ui: &mut Ui, scheme: &Scheme, state: &mut RockBox, ships: &[Hang
             .chain(state.gear.gadgets.iter().map(|g| (g.reference.clone(), g.name.clone())))
             .collect();
         labelled(ui, scheme, &t("s_stein_gadget"), |row| {
-            if let Some(gadget) = choose(row, ("stein-gadget", 0), &t("s_stein_gadget"), &state.choice.gadget, &gadgets) {
+            if let Some(gadget) = choose(row, ("stein-gadget", 0), &t("s_stein_gadget"), &state.choice.gadget, &gadgets)
+            {
                 state.choice.gadget = gadget;
                 changed = true;
             }

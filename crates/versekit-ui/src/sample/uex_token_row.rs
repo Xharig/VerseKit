@@ -128,7 +128,9 @@ impl UexTokenRow {
             }
             let get = t("s_uex_holen");
             let button = widgets::Button::new(&get, ButtonKind::Normal, scheme).icon("external-link");
-            if column.add(button).on_hover_text(APPS_URL).clicked() && !versekit_core::browser::open_in_browser(APPS_URL) {
+            if column.add(button).on_hover_text(APPS_URL).clicked()
+                && !versekit_core::browser::open_in_browser(APPS_URL)
+            {
                 self.said = Some((tf("s_uex_holen_nein", &[("0", Arg::from(APPS_URL))]), true));
             }
             if let Some((text, bad)) = self.status() {

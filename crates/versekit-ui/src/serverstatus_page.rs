@@ -23,9 +23,9 @@
 //! ⚠ Names, conditions, titles and texts are the words of CIG and stay as they are; the colours of the lights
 //! come from the colour scheme, so they read in every scheme.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, Role, Ui, WidgetInfo};
 use versekit_core::browser;
@@ -220,11 +220,12 @@ impl ServerStatusState {
         let net = Arc::clone(net);
         let lock = versekit_core::writeguard::state();
         let wake = ctx.clone();
-        let started = std::thread::Builder::new().name("serverstatus-meldungen".into()).spawn_with_language(move || {
-            versekit_core::writeguard::adopt(&lock);
-            let _ = sender.send(serverstatus::messages(&own, net.as_ref(), now(), MONTHS, NOTICES));
-            wake.request_repaint();
-        });
+        let started =
+            std::thread::Builder::new().name("serverstatus-meldungen".into()).spawn_with_language(move || {
+                versekit_core::writeguard::adopt(&lock);
+                let _ = sender.send(serverstatus::messages(&own, net.as_ref(), now(), MONTHS, NOTICES));
+                wake.request_repaint();
+            });
         if started.is_ok() {
             self.notices = None;
             self.notices_job = Some(receiver);

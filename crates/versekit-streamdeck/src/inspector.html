@@ -37,6 +37,11 @@
   <label for="seiten" id="seiten_titel"></label>
   <select id="seiten"></select>
 </div>
+<div id="reiter_feld" hidden>
+  <label for="startreiter" id="startreiter_titel"></label>
+  <select id="startreiter" aria-describedby="startreiter_hinweis"></select>
+  <div id="startreiter_hinweis" class="hint"></div>
+</div>
 <div id="telemetrie" hidden>
   <div id="wert_feld">
     <label for="wert" id="wert_titel"></label>
@@ -64,6 +69,10 @@
     <label class="check"><input id="taste_zeigen" type="checkbox" aria-describedby="taste_zeigen_hinweis"> <span id="taste_zeigen_titel"></span></label>
     <div id="taste_zeigen_hinweis" class="hint"></div>
     <button id="taste_zeigen_alle" type="button" hidden></button>
+  </div>
+  <div id="eigenes_bild_feld" hidden>
+    <label class="check"><input id="eigenes_bild" type="checkbox" aria-describedby="eigenes_bild_hinweis"> <span id="eigenes_bild_titel"></span></label>
+    <div id="eigenes_bild_hinweis" class="hint"></div>
   </div>
   <div id="anzeige_feld" hidden>
     <label for="anzeige" id="anzeige_titel"></label>
@@ -337,6 +346,10 @@ function show() {
   $("taste_zeigen_alle").textContent = text("sd_pi_farbe_wie_alle");
   $("taste_zeigen_alle").setAttribute("aria-label", text("sd_pi_taste_zeigen") + ": " + text("sd_pi_farbe_wie_alle"));
   showKeyChoice();
+  $("eigenes_bild_feld").hidden = data.regler;
+  $("eigenes_bild_titel").textContent = text("sd_pi_eigenes_bild");
+  $("eigenes_bild_hinweis").textContent = text("sd_pi_eigenes_bild_h");
+  $("eigenes_bild").checked = settings.eigenes_bild === true;
   $("nur_sendbar_titel").textContent = text("sd_pi_nur_sendbar");
   $("nur_sendbar_hinweis").textContent = text("sd_pi_nur_sendbar_h");
   $("anzeige_feld").hidden = !(data.aktion === "spielaktion" && data.regler);
@@ -349,7 +362,26 @@ function show() {
   if (data.aktion === "seite") fillPages();
   if (data.aktion === "telemetriewert") fillTelemetry();
   if (game) fillGame();
+  fillStartTab();
 }
+
+// A dial with tabs: the tab it starts at. The first tab is the factory choice and is kept as no setting.
+function fillStartTab() {
+  const tabs = data.reiter || [];
+  $("reiter_feld").hidden = !tabs.length;
+  if (!tabs.length) return;
+  $("startreiter_titel").textContent = text("sd_pi_startreiter");
+  $("startreiter_hinweis").textContent = text("sd_pi_startreiter_h");
+  const select = $("startreiter");
+  select.replaceChildren();
+  for (const t of tabs) select.appendChild(option(t.id, t.name));
+  select.value = tabs.some((t) => t.id === settings.startreiter) ? settings.startreiter : tabs[0].id;
+}
+
+$("startreiter").addEventListener("change", () => {
+  if ($("startreiter").value === (data.reiter || [{}])[0].id) delete settings.startreiter; else settings.startreiter = $("startreiter").value;
+  save();
+});
 
 $("seiten").addEventListener("change", () => { settings.seite = $("seiten").value; save(); });
 $("wert").addEventListener("change", () => { settings.wert = $("wert").value; save(); });
@@ -368,6 +400,11 @@ $("anzeige").addEventListener("change", () => {
 });
 $("umschalter").addEventListener("change", () => { settings.umschalter = $("umschalter").checked; save(); });
 $("taste_zeigen").addEventListener("change", () => { settings.taste_anzeigen = $("taste_zeigen").checked; save(); showKeyChoice(); });
+// Kept as no setting when off, so a key stays painted by VerseKit unless the player asks otherwise.
+$("eigenes_bild").addEventListener("change", () => {
+  if ($("eigenes_bild").checked) settings.eigenes_bild = true; else delete settings.eigenes_bild;
+  save();
+});
 $("taste_zeigen_alle").addEventListener("click", () => { delete settings.taste_anzeigen; save(); showKeyChoice(); });
 $("zurueck").addEventListener("change", () => {
   // Empty keeps the page; a number outside 1 to 99 is set to the nearest one the field shows.

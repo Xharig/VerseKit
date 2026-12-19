@@ -56,7 +56,8 @@ fn main() -> ExitCode {
 }
 
 fn new_codes(args: &[String]) -> Result<(), String> {
-    let count: usize = args.first().and_then(|n| n.parse().ok()).filter(|n| (1..=500).contains(n)).ok_or("a count of 1 to 500")?;
+    let count: usize =
+        args.first().and_then(|n| n.parse().ok()).filter(|n| (1..=500).contains(n)).ok_or("a count of 1 to 500")?;
     let mut ids = Vec::new();
     while ids.len() < count {
         let code = Code::generate()?;
@@ -78,7 +79,8 @@ fn derived_key(tag: &str) -> Result<RoundKey, String> {
     if text.len() < 64 || text.len() % 2 != 0 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("{SECRET_ENV} is no hexadecimal secret of at least 32 bytes"));
     }
-    let bytes: Vec<u8> = (0..text.len()).step_by(2).filter_map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect();
+    let bytes: Vec<u8> =
+        (0..text.len()).step_by(2).filter_map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect();
     RoundKey::derive(&bytes, tag)
 }
 
@@ -111,7 +113,9 @@ fn encrypt(args: &[String]) -> Result<(), String> {
         return Err("--nur-dateien and --nur-schluesselbund exclude each other".into());
     }
     if (only_files || only_ring) && !flag("--schluessel-aus-env") {
-        return Err("the split modes need --schluessel-aus-env: two runs only agree on a key drawn from the secret".into());
+        return Err(
+            "the split modes need --schluessel-aus-env: two runs only agree on a key drawn from the secret".into()
+        );
     }
     let tag = tag.filter(|t| is_beta_tag(t)).ok_or("--tag beta-v<version>, e.g. beta-v5.7.0-beta.1")?;
     let out = out.ok_or("--aus <folder>")?;
@@ -157,7 +161,11 @@ fn read_list(path: &Path) -> Result<Vec<Code>, String> {
     let mut codes: Vec<Code> = Vec::new();
     for (i, entry) in entries.iter().enumerate() {
         // ⚠ The error names the place in the list, never the tester or the code.
-        let code = entry.get("code").and_then(|c| c.as_str()).and_then(Code::parse).ok_or(format!("entry {}: no code", i + 1))?;
+        let code = entry
+            .get("code")
+            .and_then(|c| c.as_str())
+            .and_then(Code::parse)
+            .ok_or(format!("entry {}: no code", i + 1))?;
         if codes.iter().any(|c| c.id() == code.id()) {
             return Err(format!("entry {}: the first four characters are taken already", i + 1));
         }

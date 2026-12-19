@@ -27,10 +27,10 @@
 //! What is shown: the binding the game uses (`actionmaps.xml`), the factory setting of the game, or a saved
 //! file of the folder of the profiles (only to look at).
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, Ui};
 use versekit_core::controls::{self, Column, Label, Profile, Source, View};
@@ -224,9 +224,8 @@ fn load_names(paths: &Paths, lang: Lang, key: String) -> Names {
 }
 
 impl Names {
-    /// Names given as they are (the tests: no archive of the game).
-    #[cfg(test)]
-    pub(crate) fn fixed(profile: Profile, labels: OrderedMap<Label>, groups: OrderedMap<Label>) -> Names {
+    /// Names given as they are (the tests and the pictures of the examples: no archive of the game).
+    pub fn fixed(profile: Profile, labels: OrderedMap<Label>, groups: OrderedMap<Label>) -> Names {
         Names { key: "fixed".into(), profile, labels, groups }
     }
 

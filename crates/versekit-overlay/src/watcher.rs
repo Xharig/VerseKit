@@ -21,10 +21,10 @@
 //! interval of the settings. Only this thread writes the collection; a
 //! request to read everything again is handed to it.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use versekit_core::account_stock::AccountStock;
 use versekit_core::armistice;
@@ -921,7 +921,8 @@ impl Periodic {
                 kind: versekit_core::blueprints::kind_readable(&b.kind),
             })
             .collect();
-        if let Some(news) = catalog_news(self.watch.look(run.paths, &catalog.version, &items, &collection::now_text())) {
+        if let Some(news) = catalog_news(self.watch.look(run.paths, &catalog.version, &items, &collection::now_text()))
+        {
             run.tell(news);
             run.tell(News::Opens(Event::Catalog));
         }
@@ -1050,6 +1051,8 @@ pub(crate) fn texts_phrase(notice: &versekit_core::game_texts::Notice) -> Phrase
     match notice {
         Notice::TranslationUpdated(what) => Phrase::new("texte_erneuert").with("0", what.as_str()),
         Notice::GapsFilled(lines) => Phrase::new("texte_ergaenzt").with("0", *lines),
+        Notice::TranslationUpdatedRunning(what) => Phrase::new("texte_erneuert_neustart").with("0", what.as_str()),
+        Notice::GapsFilledRunning(lines) => Phrase::new("texte_ergaenzt_neustart").with("0", *lines),
         Notice::LanguageRepaired(folder) => Phrase::new("spielsprache_repariert").with("0", folder.as_str()),
         Notice::FileRestored(channel) => Phrase::new("texte_wieder_eingesetzt").with("0", channel.as_str()),
         Notice::Applied(count) => Phrase::new("inj_aktiv").with("0", *count),
@@ -1121,15 +1124,23 @@ pub fn keep_texts(paths: Paths, guard: writeguard::State, news: Sender<News>, wa
 pub fn keep_texts_alone(window: &Paths, guard: writeguard::State, overlay_runs: impl Fn() -> bool + Send + 'static) {
     let (news, told) = std::sync::mpsc::channel::<News>();
     // The receiver lives as long as the program: the thread of the texts ends when nobody takes its news.
-    let drained = std::thread::Builder::new().name("spieltexte-fenster-meldungen".into()).spawn_with_language(move || {
-        for _ in told {}
-    });
+    let drained = std::thread::Builder::new().name("spieltexte-fenster-meldungen".into()).spawn_with_language(
+        move || {
+            for _ in told {}
+        },
+    );
     if let Err(error) = drained {
         errors::record("watcher.spieltexte", &error);
         return;
     }
     let mut gate = AloneGate::default();
-    keep_texts_while(thread_paths(window, None), guard, news, || {}, move || gate.active(overlay_runs(), Instant::now()));
+    keep_texts_while(
+        thread_paths(window, None),
+        guard,
+        news,
+        || {},
+        move || gate.active(overlay_runs(), Instant::now()),
+    );
 }
 
 /// How long no overlay must have run before the main window keeps the texts: an overlay that is just starting has no
@@ -1227,6 +1238,21 @@ pub fn start(start: Start, news: Sender<News>, asks: Receiver<Ask>, wake: impl F
         .expect("watcher thread");
 }
 
+/// How long the start block waited for the write lock and held it, from this long on.
+const START_LOCK_NOTED: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The line of the start trail for a start block that waited for the write lock or held it for [`START_LOCK_NOTED`]
+/// or longer; `None` for a quick one. Only times, nothing of the data.
+fn start_lock_line(waited: std::time::Duration, held: std::time::Duration) -> Option<String> {
+    (waited >= START_LOCK_NOTED || held >= START_LOCK_NOTED).then(|| {
+        format!(
+            "Startblock des Overlays: Schreibsperre {} ms gewartet, {} ms gehalten",
+            waited.as_millis(),
+            held.as_millis()
+        )
+    })
+}
+
 /// The line of the start trail when `data` holds fewer blueprints than ever before; `None` otherwise. A count as
 /// high as the mark or higher becomes the new mark, with the data folder (`check_shrinkage`).
 fn shrinkage_line(collection: &Collection<'_>, data: &Map) -> Option<String> {
@@ -1263,7 +1289,9 @@ fn run(
     let source = LogSource::new(paths, sources);
     // Load, match and add under the write lock: the main window may be writing the same file (it may have
     // been open before the overlay), and the lock holds against it as a process.
+    let asked_at = std::time::Instant::now();
     let start_lock = versekit_core::jsonio::lock_saves();
+    let held_since = std::time::Instant::now();
     let data = collection.load();
     let mut run = Run {
         paths,
@@ -1305,6 +1333,10 @@ fn run(
         run.tell(News::Status(Phrase::new("ov_start_eingetragen").with("0", added_starters).into()));
     }
     drop(start_lock);
+    // A long wait for the lock or a long hold of it is written down, so a report of a start that hung shows how long the lock took.
+    if let Some(line) = start_lock_line(held_since.duration_since(asked_at), held_since.elapsed()) {
+        versekit_core::trail::step(&line);
+    }
 
     // Read back what came while nothing ran: quietly, the number in the status.
     let mut state = ReadState::open(paths);
@@ -2046,6 +2078,21 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_start_block_leaves_a_line_with_both_times_and_a_quick_one_none() {
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        assert_eq!(start_lock_line(ms(0), ms(999)), None);
+        assert_eq!(
+            start_lock_line(ms(0), ms(1200)).as_deref(),
+            Some("Startblock des Overlays: Schreibsperre 0 ms gewartet, 1200 ms gehalten")
+        );
+        assert_eq!(
+            start_lock_line(ms(15000), ms(5)).as_deref(),
+            Some("Startblock des Overlays: Schreibsperre 15000 ms gewartet, 5 ms gehalten")
+        );
+    }
+
+    #[test]
     fn the_start_of_the_thread_checks_the_collection_against_its_mark() {
         let (home, paths) = home("schwund-start");
         let names = BackRoute { paths: &paths, archive: &NoArchive };
@@ -2250,7 +2297,8 @@ mod tests {
         let write_catalog = |version: &str, names: &[&str]| {
             let entries: Vec<String> =
                 names.iter().map(|n| format!(r#""{}": {{"n": "{n}", "a": "Cooler"}}"#, n.to_lowercase())).collect();
-            let text = format!(r#"{{"version": "{version}", "bauplaene": {{{}}}, "missionen": {{}}}}"#, entries.join(", "));
+            let text =
+                format!(r#"{{"version": "{version}", "bauplaene": {{{}}}, "missionen": {{}}}}"#, entries.join(", "));
             std::fs::create_dir_all(std::path::Path::new(&file).parent().expect("folder")).expect("folder made");
             std::fs::write(&file, text).expect("catalog written");
         };
@@ -2513,10 +2561,16 @@ mod tests {
         let now = now_unix();
         let stamp = |ago: i64| versekit_core::export::utc_text(now - ago, true);
         let accepted = |ago: i64, title: &str, id: &str| {
-            format!("<{}> [Notice] <SHUDEvent_OnNotification> Added notification \"Contract Accepted: {title}: \" [1] to queue. New queue size: 1, MissionId: [{id}], ObjectiveId: []\n", stamp(ago))
+            format!(
+                "<{}> [Notice] <SHUDEvent_OnNotification> Added notification \"Contract Accepted: {title}: \" [1] to queue. New queue size: 1, MissionId: [{id}], ObjectiveId: []\n",
+                stamp(ago)
+            )
         };
         let ended = |ago: i64, id: &str, kind: &str| {
-            format!("<{}> [Notice] <EndMission> Ending mission MissionId[{id}] Player[Xharig] CompletionType[{kind}]\n", stamp(ago))
+            format!(
+                "<{}> [Notice] <EndMission> Ending mission MissionId[{id}] Player[Xharig] CompletionType[{kind}]\n",
+                stamp(ago)
+            )
         };
         let (one, two, three, four) = ("a1", "b2", "c3", "d4");
         std::fs::write(
@@ -2575,7 +2629,11 @@ mod tests {
         ]
         .concat();
         contracts.report(&run, &section);
-        assert_eq!(said(&told), [vec![("Silent Strike".to_string(), now - 60 + 30 * 60)]], "the latest end of a title counts");
+        assert_eq!(
+            said(&told),
+            [vec![("Silent Strike".to_string(), now - 60 + 30 * 60)]],
+            "the latest end of a title counts"
+        );
         // The same section read again changes nothing.
         contracts.report(&run, &section);
         assert!(said(&told).is_empty());
@@ -3096,7 +3154,10 @@ mod tests {
             assert!(said.contains("EPTU") && said.contains("Verschwiegenheit"), "{said}");
             assert!(channel_hint(&mut told, Some("C:\\RSI\\StarCitizen\\EPTU")).is_none(), "said once");
             assert!(channel_hint(&mut told, Some("C:\\RSI\\StarCitizen\\LIVE")).is_none());
-            assert!(channel_hint(&mut told, Some("C:\\RSI\\StarCitizen\\TECH-PREVIEW")).is_some(), "another channel: said again");
+            assert!(
+                channel_hint(&mut told, Some("C:\\RSI\\StarCitizen\\TECH-PREVIEW")).is_some(),
+                "another channel: said again"
+            );
         }
     }
 

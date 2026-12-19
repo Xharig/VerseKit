@@ -654,12 +654,12 @@ const LATER_POLL: std::time::Duration = versekit_core::archive_lock::POLL;
 /// [`places_or_fetch`]); else nothing is read, the saved names stay as they are, and a thread of its own fetches
 /// them once the archive may be read, once per run of the program. Returns at once while the game runs.
 pub fn fetch_without_waiting(paths: &Paths, game_folder: Option<&str>, names: bool) -> Fetched {
-    fetch_without_waiting_with(paths, game_folder, names, &Later {
-        readable: archive_readable,
-        fetch: fetch_both,
-        started: &LATER,
-        poll: LATER_POLL,
-    })
+    fetch_without_waiting_with(
+        paths,
+        game_folder,
+        names,
+        &Later { readable: archive_readable, fetch: fetch_both, started: &LATER, poll: LATER_POLL },
+    )
 }
 
 /// What [`fetch_without_waiting`] asks and does; replaceable for the tests.
@@ -1199,7 +1199,7 @@ mod tests {
             let mut names: Vec<String> = fs::read_dir(folder)
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                .filter(|name| name.starts_with(&prefix))
+                .filter(|name| name.starts_with(&prefix) && !name.ends_with("-vorher"))
                 .collect();
             names.sort();
             names
@@ -1984,7 +1984,7 @@ mod tests {
         let copies: Vec<String> = fs::read_dir(format!("{copy}/data/Localization/english"))
             .unwrap()
             .map(|entry| entry.unwrap().path().to_string_lossy().into_owned())
-            .filter(|name| name.contains("global.ini.versekit-"))
+            .filter(|name| name.contains("global.ini.versekit-") && !name.ends_with("-vorher"))
             .collect();
         assert!(copies.iter().any(|c| fs::read(c).unwrap() == before), "the old file stays as a copy: {copies:?}");
         let cfg = fs::read_to_string(format!("{copy}/user.cfg")).unwrap();

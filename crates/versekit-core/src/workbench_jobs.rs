@@ -279,7 +279,8 @@ pub fn label(job: &Job) -> String {
 
 /// The clock time of a moment, `14:30`.
 fn clock(at: f64) -> String {
-    crate::formats::local_time(at as i64).map_or_else(String::new, |time| crate::formats::strftime_shown("%H:%M", &time))
+    crate::formats::local_time(at as i64)
+        .map_or_else(String::new, |time| crate::formats::strftime_shown("%H:%M", &time))
 }
 
 /// What a job does at `now`, in words: the time left and the end, waiting with its end, or done.

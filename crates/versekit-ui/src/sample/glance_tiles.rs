@@ -21,10 +21,10 @@
 //! the overview says it comes later. The files are read anew for every count,
 //! as 4.12 reads them whenever the page is shown.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use versekit_core::jsonio::{self, Value};
 use versekit_core::language::{Arg, Lang, relative_age_in, t_in, tf_in};
@@ -165,11 +165,12 @@ impl<T: Clone + Send + 'static> LogLook<T> {
         };
         if due && !self.busy.swap(true, Ordering::AcqRel) {
             let (found, busy, own) = (self.found.clone(), self.busy.clone(), paths.working_copy());
-            let started = std::thread::Builder::new().name("uebersicht-spielprotokoll".into()).spawn_with_language(move || {
-                let answer = read(&own);
-                *found.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(answer);
-                busy.store(false, Ordering::Release);
-            });
+            let started =
+                std::thread::Builder::new().name("uebersicht-spielprotokoll".into()).spawn_with_language(move || {
+                    let answer = read(&own);
+                    *found.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(answer);
+                    busy.store(false, Ordering::Release);
+                });
             if started.is_err() {
                 self.busy.store(false, Ordering::Release);
             }
@@ -229,13 +230,15 @@ impl<K: PartialEq + Clone + Send + 'static, T: Clone + Send + 'static> TileMemo<
                 && *known == key
             {
                 if at.elapsed() >= fresh && !self.busy.swap(true, Ordering::AcqRel) {
-                    let (store, busy, own, key) = (self.kept.clone(), self.busy.clone(), paths.working_copy(), key.clone());
-                    let started = std::thread::Builder::new().name("uebersicht-kachel".into()).spawn_with_language(move || {
-                        let answer = work(&own);
-                        *store.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                            Some((key, std::time::Instant::now(), answer));
-                        busy.store(false, Ordering::Release);
-                    });
+                    let (store, busy, own, key) =
+                        (self.kept.clone(), self.busy.clone(), paths.working_copy(), key.clone());
+                    let started =
+                        std::thread::Builder::new().name("uebersicht-kachel".into()).spawn_with_language(move || {
+                            let answer = work(&own);
+                            *store.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                Some((key, std::time::Instant::now(), answer));
+                            busy.store(false, Ordering::Release);
+                        });
                     if started.is_err() {
                         self.busy.store(false, Ordering::Release);
                     }
@@ -317,11 +320,12 @@ impl StatusLook {
         if due && !self.busy.swap(true, Ordering::AcqRel) {
             let (busy, own) = (self.busy.clone(), paths.working_copy());
             let agent = versekit_core::basetool::config::user_agent(versekit_core::edition::VERSION);
-            let started = std::thread::Builder::new().name("uebersicht-serverstatus".into()).spawn_with_language(move || {
-                let web = net::Web::new(&agent, std::time::Duration::from_secs(15), 1 << 20);
-                serverstatus::refresh(&own, &web, now);
-                busy.store(false, Ordering::Release);
-            });
+            let started =
+                std::thread::Builder::new().name("uebersicht-serverstatus".into()).spawn_with_language(move || {
+                    let web = net::Web::new(&agent, std::time::Duration::from_secs(15), 1 << 20);
+                    serverstatus::refresh(&own, &web, now);
+                    busy.store(false, Ordering::Release);
+                });
             if started.is_err() {
                 self.busy.store(false, Ordering::Release);
             }
@@ -428,12 +432,7 @@ pub(super) fn place_tile(
 
 /// The places of this session of the game, each once and the latest first, from the stays the flight log shows. Only
 /// while the game runs: a closed game has no session.
-pub(super) fn visited_tile(
-    places: Option<Vec<(Option<String>, i64)>>,
-    running: bool,
-    lang: Lang,
-    now: i64,
-) -> Glance {
+pub(super) fn visited_tile(places: Option<Vec<(Option<String>, i64)>>, running: bool, lang: Lang, now: i64) -> Glance {
     if !running {
         return glance(t_in(lang, "s_uv_laeuft_nicht"), Vec::new());
     }
@@ -508,15 +507,16 @@ fn history_line(day: &machine_info::history::Day, lang: Lang) -> String {
 /// explanation that the hotkey at the terminal starts the time: the combination as the overlay registers it (a spare
 /// where an earlier shortcut holds the default), none where it is off or taken.
 pub(super) fn refinery_tile_with_scan(paths: &Paths, lang: Lang, now: i64) -> Glance {
-    let tile = refinery_tile(paths, lang, now).unwrap_or_else(|| {
-        match versekit_core::overlay::HotkeyChoice::read_scan(paths).hotkey() {
-            Some(hotkey) => {
-                let shown = hotkey_in(lang, &hotkey.text());
-                glance(tf_in(lang, "s_uv_raff_leer", &[("0", Arg::from(shown))]), Vec::new())
+    let tile =
+        refinery_tile(paths, lang, now).unwrap_or_else(|| {
+            match versekit_core::overlay::HotkeyChoice::read_scan(paths).hotkey() {
+                Some(hotkey) => {
+                    let shown = hotkey_in(lang, &hotkey.text());
+                    glance(tf_in(lang, "s_uv_raff_leer", &[("0", Arg::from(shown))]), Vec::new())
+                }
+                None => glance(t_in(lang, "s_uv_raff_leer_ohne"), Vec::new()),
             }
-            None => glance(t_in(lang, "s_uv_raff_leer_ohne"), Vec::new()),
-        }
-    });
+        });
     let action = versekit_core::refinery_scan::screen::supported().then_some(TileAction::RefineryScan);
     Glance { action, ..tile }
 }
@@ -714,7 +714,8 @@ impl SamplePage {
         // notes of the translation changed, else beside the window once a minute.
         let files = [paths.settings_file(), paths.app_file(translation::NOTE_FILE)];
         let key = (stamps(&files), lang);
-        let tile = self.translation_memo.get_fresh(paths, key, TRANSLATION_FRESH, move |own| translation_tile(own, lang));
+        let tile =
+            self.translation_memo.get_fresh(paths, key, TRANSLATION_FRESH, move |own| translation_tile(own, lang));
         out.insert("uebersetzung", tile);
         lap.lap("uebersetzung");
 
@@ -1203,7 +1204,10 @@ mod tests {
         assert_eq!(tile.line, "2 Orte");
         assert_eq!(
             tile.details,
-            [format!("Levski · {}", clock(Lang::De, now - 60, now)), format!("Unbekannter Ort · {}", clock(Lang::De, now - 600, now))]
+            [
+                format!("Levski · {}", clock(Lang::De, now - 60, now)),
+                format!("Unbekannter Ort · {}", clock(Lang::De, now - 600, now))
+            ]
         );
         assert_eq!(visited_tile(Some(places[..1].to_vec()), true, Lang::En, now).line, "1 place");
         assert_eq!(visited_tile(Some(Vec::new()), true, Lang::De, now).line, "Noch kein Ort in dieser Sitzung.");
@@ -1228,9 +1232,7 @@ mod tests {
         let look: LogLook<usize> = LogLook::default();
         let read: fn(&Paths) -> usize = |_| READS.fetch_add(1, Ordering::SeqCst) + 1;
         let settled = |look: &LogLook<usize>, pause, want: usize| {
-            crate::wait_for(|| {
-                look.poll_every(&paths, read, pause) == Some(want) && !look.busy.load(Ordering::Acquire)
-            })
+            crate::wait_for(|| look.poll_every(&paths, read, pause) == Some(want) && !look.busy.load(Ordering::Acquire))
         };
         assert!(settled(&look, LOOK_EVERY, 1), "the first reading starts at once");
         // The game writes on: within the pause nothing is read again.
@@ -1579,8 +1581,16 @@ mod tests {
         let renewed = Arc::new(AtomicUsize::new(0));
         let work = |renewed: Arc<AtomicUsize>| move |_: &Paths| renewed.fetch_add(1, Ordering::SeqCst) + 10;
         assert_eq!(fresh.get_fresh(&paths, 0, std::time::Duration::from_secs(3600), work(renewed.clone())), 10);
-        assert_eq!(fresh.get_fresh(&paths, 0, std::time::Duration::from_secs(3600), work(renewed.clone())), 10, "fresh");
-        assert_eq!(fresh.get_fresh(&paths, 0, std::time::Duration::ZERO, work(renewed.clone())), 10, "the kept one stands");
+        assert_eq!(
+            fresh.get_fresh(&paths, 0, std::time::Duration::from_secs(3600), work(renewed.clone())),
+            10,
+            "fresh"
+        );
+        assert_eq!(
+            fresh.get_fresh(&paths, 0, std::time::Duration::ZERO, work(renewed.clone())),
+            10,
+            "the kept one stands"
+        );
         let start = std::time::Instant::now();
         while fresh.get_fresh(&paths, 0, std::time::Duration::from_secs(3600), work(renewed.clone())) == 10 {
             assert!(start.elapsed() < std::time::Duration::from_secs(10), "renewed in its thread");
@@ -1594,7 +1604,8 @@ mod tests {
     #[test]
     fn the_translation_tile_is_kept_until_its_settings_change() {
         use versekit_core::jsonio::Value;
-        let dir = std::env::temp_dir().join(format!("versekit-kachel-uebersetzung-merken-{}", versekit_core::testdir::run_tag()));
+        let dir = std::env::temp_dir()
+            .join(format!("versekit-kachel-uebersetzung-merken-{}", versekit_core::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let host = super::super::real_data::host_apart(&dir);

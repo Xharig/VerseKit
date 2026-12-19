@@ -31,12 +31,12 @@ use versekit_core::archive_lock;
 use versekit_core::jsonio::{self, Value};
 use versekit_core::language::{Arg, fill, t, tf};
 use versekit_core::mining_data::{self, MiningData, Ore, OrePlace, Place};
-use versekit_gamedata::farm;
 use versekit_core::paths::{Paths, name_key};
 use versekit_core::refining;
 use versekit_core::stock_data::lower;
 use versekit_core::stock_fetch::{self, Outcome, Reason};
 use versekit_core::theme::{IconTint, Scheme};
+use versekit_gamedata::farm;
 use versekit_gamedata::values_store;
 
 use crate::color;
@@ -579,7 +579,12 @@ impl Tab {
 pub type Equipment<'a> = &'a mut dyn FnMut(&mut Ui) -> Vec<versekit_core::mining_gear::HangarShip>;
 
 /// The page; with `equipment` (the program with its data) it has the tab of the mining ships' equipment.
-pub fn show_page_with(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState, equipment: Option<Equipment<'_>>) -> Option<Action> {
+pub fn show_page_with(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &mut MiningState,
+    equipment: Option<Equipment<'_>>,
+) -> Option<Action> {
     state.follow(ui);
     state.poll_fetch();
     let mut equipment = equipment;
@@ -831,7 +836,13 @@ fn signature_body(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) {
                 |left| {
                     let shown = versekit_core::signature_window::display_name(name);
                     let text = RichText::new(shown.to_string());
-                    crate::links::name_link_text(left, &[crate::links::Kind::Ore], &shown, text, Some(color(scheme.accent)));
+                    crate::links::name_link_text(
+                        left,
+                        &[crate::links::Kind::Ore],
+                        &shown,
+                        text,
+                        Some(color(scheme.accent)),
+                    );
                 },
                 |right| {
                     right.label(sub(scheme, counts));
@@ -980,9 +991,7 @@ fn places_of_several<'a>(mining: &'a MiningData, asked: &Several, tool: Option<&
                 .filter(|name| {
                     tool.is_none_or(|t| {
                         mining.ores().iter().filter(|o| o.name == **name).any(|o| {
-                            o.places.iter().any(|at| {
-                                at.name == place.name && at.per_tool.iter().any(|s| s.tool == t)
-                            })
+                            o.places.iter().any(|at| at.name == place.name && at.per_tool.iter().any(|s| s.tool == t))
                         })
                     })
                 })
@@ -1088,9 +1097,7 @@ fn list(ui: &mut Ui, scheme: &Scheme, state: &mut MiningState) -> bool {
             let key = format!("ort:{}", place.name);
             let open = state.open.as_deref() == Some(key.as_str());
             let count = match held.get(n) {
-                Some(count) if wanted > 1 => {
-                    tf("s_bg_treffer", &[("0", Arg::from(*count)), ("1", Arg::from(wanted))])
-                }
+                Some(count) if wanted > 1 => tf("s_bg_treffer", &[("0", Arg::from(*count)), ("1", Arg::from(wanted))]),
                 _ => String::new(),
             };
             let right = [place.system.clone(), kind_word(&place.kind), count]
@@ -1174,7 +1181,8 @@ fn striped_line(ui: &mut Ui, scheme: &Scheme, stripe: bool, add: impl FnOnce(&mu
     let background = ui.painter().add(egui::Shape::Noop);
     let rect = ui.scope(add).response.rect;
     if stripe {
-        ui.painter().set(background, egui::Shape::rect_filled(rect.expand2(egui::vec2(4.0, 1.0)), 0.0, color(scheme.bar)));
+        ui.painter()
+            .set(background, egui::Shape::rect_filled(rect.expand2(egui::vec2(4.0, 1.0)), 0.0, color(scheme.bar)));
     }
 }
 

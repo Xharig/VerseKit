@@ -64,13 +64,16 @@ fn record(guid: u128, type_name: &str, name: &str) -> TestRecord {
 }
 
 fn quantization(guid: u128, stem: &str) -> TestRecord {
-    record(guid, "CraftingQualityQuantizationRecord", &format!("Quantization_{stem}")).value("steps", TestValue::Int32(4))
+    record(guid, "CraftingQualityQuantizationRecord", &format!("Quantization_{stem}"))
+        .value("steps", TestValue::Int32(4))
 }
 
 fn resource(guid: u128, name: &str, key: &str, refined: Option<u128>, links: &[u128]) -> TestRecord {
     let links = links
         .iter()
-        .map(|guid| TestValue::Struct(TestInstance::new("QualityLink").value("quantization", TestValue::Reference(*guid))))
+        .map(|guid| {
+            TestValue::Struct(TestInstance::new("QualityLink").value("quantization", TestValue::Reference(*guid)))
+        })
         .collect();
     record(guid, "ResourceType", name)
         .value("displayName", TestValue::text(key))
@@ -81,7 +84,8 @@ fn resource(guid: u128, name: &str, key: &str, refined: Option<u128>, links: &[u
 fn harvestable(guid: u128, name: &str, micro: i32) -> TestRecord {
     let container = TestInstance::new("ResourceContainer")
         .value("capacity", TestValue::Struct(TestInstance::new("Capacity").value("microSCU", TestValue::Int32(micro))));
-    record(guid, "EntityClassDefinition", name).value("Components", TestValue::Array(vec![TestValue::Struct(container)]))
+    record(guid, "EntityClassDefinition", name)
+        .value("Components", TestValue::Array(vec![TestValue::Struct(container)]))
 }
 
 fn forge() -> Vec<u8> {
@@ -180,7 +184,11 @@ fn the_file_is_written_once_per_state_of_the_archive() {
 
     let text = std::fs::read_to_string(&file).expect("file");
     std::fs::write(&file, text.replace("\"format\": 4", "\"format\": 3")).expect("old layout");
-    assert_eq!(keep_current_with(&archive, &file, || Ok(many(MINIMUM))), Keep::Written, "an older layout is read again");
+    assert_eq!(
+        keep_current_with(&archive, &file, || Ok(many(MINIMUM))),
+        Keep::Written,
+        "an older layout is read again"
+    );
     assert_eq!(
         keep_current_with(&archive, &file, || Err(Error::MissingEntry { entry: "Data\\Game2.dcb".into() })),
         Keep::Current
@@ -192,6 +200,24 @@ fn the_file_is_written_once_per_state_of_the_archive() {
     ));
     assert!(std::fs::read_to_string(&file).expect("kept").contains("G19"), "a failed read keeps the list");
     assert_eq!(keep_current_with(&dir.join("none.p4k"), &file, || Ok(many(MINIMUM))), Keep::NoArchive);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn far_fewer_goods_than_the_file_holds_leave_the_file_as_it_is() {
+    let dir = std::env::temp_dir().join(format!("versekit-waren-fewer-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let archive = dir.join("Data.p4k");
+    std::fs::write(&archive, b"archive").expect("archive");
+    let file = dir.join(FILE).to_string_lossy().to_string();
+    let many = |n: usize| (0..n).map(|i| Good { name: format!("G{i:02}"), unit: Unit::Scu, piece_scu: None }).collect();
+    assert_eq!(keep_current_with(&archive, &file, || Ok(many(62))), Keep::Written);
+    // Another state of the archive, read with texts that name only 37 of the 62 goods.
+    std::fs::write(&archive, b"patched archive").expect("patch");
+    assert_eq!(keep_current_with(&archive, &file, || Ok(many(37))), Keep::Fewer { found: 37, before: 62 });
+    assert!(std::fs::read_to_string(&file).expect("file").contains("G61"), "the list of 62 stays");
+    // Two thirds of the goods are a patch that took some away: the list follows.
+    assert_eq!(keep_current_with(&archive, &file, || Ok(many(42))), Keep::Written);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

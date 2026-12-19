@@ -25,9 +25,9 @@
 use std::fs;
 
 use crate::jsonio::{self, Map, Value};
-use crate::{envvars, errors};
 use crate::paths::Paths;
 use crate::pypath::Flavor;
+use crate::{envvars, errors};
 
 /// The data folder under Documents, as older installations created it. If it
 /// exists, it stays the default folder (including the pointer file).

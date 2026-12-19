@@ -24,21 +24,21 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use egui::{RichText, Sense, Stroke, Ui, pos2, vec2};
-use versekit_core::jsonio::Value;
-use versekit_core::language::{Arg, t, tf};
-use versekit_core::paths::Paths;
 #[cfg(not(test))]
 use versekit_core::injuries::Phrases;
+use versekit_core::jsonio::Value;
+use versekit_core::language::{Arg, t, tf};
 #[cfg(not(test))]
 use versekit_core::logsource::LogSource;
-use versekit_core::telemetry::biometrics::{self, Body, Card};
-#[cfg(not(test))]
-use versekit_core::telemetry::biometrics::Tail;
+use versekit_core::paths::Paths;
 use versekit_core::streamdeck::{Seat, SeatWatch};
-use versekit_core::telemetry::board::{self, Board, Kind};
-use versekit_core::telemetry::catalog::{self, Entry, Group, Reading};
 #[cfg(not(test))]
 use versekit_core::telemetry;
+#[cfg(not(test))]
+use versekit_core::telemetry::biometrics::Tail;
+use versekit_core::telemetry::biometrics::{self, Body, Card};
+use versekit_core::telemetry::board::{self, Board, Kind};
+use versekit_core::telemetry::catalog::{self, Entry, Group, Reading};
 use versekit_core::telemetry::look::{self, Gauge, Tone};
 use versekit_core::telemetry::warnings::Limits;
 use versekit_core::telemetry::{Link, Reader, State};
@@ -86,7 +86,15 @@ pub struct TelemetryBoard {
     seat: SeatWatch,
     /// The passphrase of the telemetry: the field to paste it and which one counts.
     key: passphrase_card::PassphraseCard,
+    /// The debug switch of the game profile as last read and when: read at most every [`DEBUG_SWITCH_EVERY`].
+    debug_switch: Option<(Instant, Option<bool>)>,
 }
+
+/// The time between two looks at the debug switch of the game profile.
+const DEBUG_SWITCH_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The text key of the hint that the game sends no debug values: its switch is off.
+pub const DEBUG_OFF_HINT: &str = "tm_hinweis_debug_aus";
 
 /// What can be taken back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +120,7 @@ impl TelemetryBoard {
             body_read: true,
             seat: SeatWatch::default(),
             key: Default::default(),
+            debug_switch: None,
         }
     }
 
@@ -139,6 +148,7 @@ impl TelemetryBoard {
             body_read: false,
             seat: SeatWatch::default(),
             key: Default::default(),
+            debug_switch: None,
         }
     }
 
@@ -182,6 +192,29 @@ impl TelemetryBoard {
 
     fn snapshot(&self) -> (State, Link) {
         self.reader.as_ref().map(Reader::snapshot).unwrap_or((State::default(), Link::Waiting))
+    }
+
+    /// Whether to say that the game's debug switch is off: the stream is live, the chosen preset shows debug values,
+    /// none of them is in the stream, and the profile does not say the switch is on.
+    fn debug_hint_due(&mut self, state: &State, now: Instant) -> bool {
+        let wants_debug = self
+            .board
+            .presets
+            .get(self.chosen)
+            .is_some_and(|preset| preset.tiles.iter().filter_map(board::Tile::entry).any(Entry::is_debug));
+        if !wants_debug || state.has_debug(now) {
+            return false;
+        }
+        let Some(paths) = self.paths.as_ref() else { return false };
+        let switch = match self.debug_switch {
+            Some((at, switch)) if at.elapsed() < DEBUG_SWITCH_EVERY => switch,
+            _ => {
+                let switch = versekit_core::telemetry::game_switch::debug_read(paths, None);
+                self.debug_switch = Some((Instant::now(), switch));
+                switch
+            }
+        };
+        switch != Some(true)
     }
 
     /// The settings as the board holds them; nothing on the sample.
@@ -228,6 +261,8 @@ impl TelemetryBoard {
         crate::settings::setting_group(ui, scheme, &t("tm_titel"));
         if !live {
             widgets::hint(ui, scheme, &t(link.text_key()));
+        } else if self.debug_hint_due(&state, now) {
+            widgets::hint(ui, scheme, &t(DEBUG_OFF_HINT));
         }
         // Where the game asks or refuses, the field to paste into stands right here.
         if matches!(link, Link::NoPassphrase | Link::WrongPassphrase) {
@@ -262,7 +297,16 @@ impl TelemetryBoard {
 
     /// The tiles of the chosen preset, and the biometrics card at their top left while it is shown.
     #[allow(clippy::too_many_arguments)]
-    fn body(&mut self, ui: &mut Ui, scheme: &Scheme, texts: &TileTexts, state: &State, body: &Body, now: Instant, live: bool) {
+    fn body(
+        &mut self,
+        ui: &mut Ui,
+        scheme: &Scheme,
+        texts: &TileTexts,
+        state: &State,
+        body: &Body,
+        now: Instant,
+        live: bool,
+    ) {
         let chosen = self.chosen.min(self.board.presets.len().saturating_sub(1));
         // The card stands at the top left of the board; the board keeps that corner free.
         let origin = ui.cursor().min;
@@ -276,13 +320,8 @@ impl TelemetryBoard {
             .iter()
             .map(|tile| !hide_empty || tile.entry().is_some_and(|entry| state.read(entry, now).is_some()))
             .collect();
-        let mut list: Vec<tiles::Tile> = preset
-            .tiles
-            .iter()
-            .zip(&shown)
-            .filter(|(_, shown)| **shown)
-            .map(|(tile, _)| board_tile(tile))
-            .collect();
+        let mut list: Vec<tiles::Tile> =
+            preset.tiles.iter().zip(&shown).filter(|(_, shown)| **shown).map(|(tile, _)| board_tile(tile)).collect();
         let empty = if preset.tiles.is_empty() {
             Some("tm_leer")
         } else if list.is_empty() {
@@ -309,10 +348,7 @@ impl TelemetryBoard {
         }
         // What the board changed: order, sizes, hidden values. The values left out keep their places; the shown ones
         // fill the places of the shown ones in their new order.
-        let mut changed = list
-            .iter()
-            .filter(|tile| !tile.hidden)
-            .map(preset_tile);
+        let mut changed = list.iter().filter(|tile| !tile.hidden).map(preset_tile);
         let merged: Vec<board::Tile> = preset
             .tiles
             .iter()
@@ -392,10 +428,9 @@ impl TelemetryBoard {
             return false;
         }
         let chosen = self.chosen.min(self.board.presets.len().saturating_sub(1));
-        self.board
-            .presets
-            .get(chosen)
-            .is_some_and(|preset| Group::ALL.into_iter().any(|group| catalog::of_group(group).any(|e| !preset.contains(e.key))))
+        self.board.presets.get(chosen).is_some_and(|preset| {
+            Group::ALL.into_iter().any(|group| catalog::of_group(group).any(|e| !preset.contains(e.key)))
+        })
     }
 
     /// The values the chosen preset does not show, by group below the name of the preset, each a button that adds it;
@@ -486,8 +521,7 @@ impl TelemetryBoard {
             if preset.kind == Kind::Own {
                 let name = t("tm_preset_eigen");
                 let width = row.text_style_height(&egui::TextStyle::Body) * 12.0;
-                row.add(widgets::text_field(&mut preset.name, &name, scheme).desired_width(width))
-                    .on_hover_text(&name);
+                row.add(widgets::text_field(&mut preset.name, &name, scheme).desired_width(width)).on_hover_text(&name);
             }
             let mut overlay = preset.overlay;
             let label = t("tm_im_overlay");
@@ -687,7 +721,9 @@ pub(crate) fn ring(ui: &Ui, scheme: &Scheme, center: egui::Pos2, radius: f32, ga
         fill => {
             let track = Stroke::new(4.0, color(tiles::bar_track(scheme)));
             ui.painter().add(egui::Shape::line(arc(0.0, 1.0), track));
-            if let Some(Gauge::Fill { share, tone }) = fill.filter(|g| matches!(g, Gauge::Fill { share, .. } if *share > 0.0)) {
+            if let Some(Gauge::Fill { share, tone }) =
+                fill.filter(|g| matches!(g, Gauge::Fill { share, .. } if *share > 0.0))
+            {
                 let lit = Stroke::new(4.0, color(tone_colour(scheme, tone)));
                 ui.painter().add(egui::Shape::line(arc(0.0, share), lit));
             }
@@ -784,7 +820,10 @@ pub(crate) fn lamp_help(name: &str, whole: &str, states: &[u8; 10]) -> String {
     let mut said = format!("{name}: {whole}");
     for (key, state) in catalog::LAMPS.iter().zip(states) {
         let lamp = catalog::entry(key).map(Entry::name).unwrap_or_default();
-        let word = catalog::ANNUNCIATOR.get(usize::from(*state)).filter(|k| !k.is_empty()).map_or_else(|| "–".to_string(), |k| t(k));
+        let word = catalog::ANNUNCIATOR
+            .get(usize::from(*state))
+            .filter(|k| !k.is_empty())
+            .map_or_else(|| "–".to_string(), |k| t(k));
         said.push_str(&format!("\n{lamp}: {word}"));
     }
     said
@@ -800,16 +839,22 @@ fn lamp_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, reading: Option<Readin
     let mut room = rect.shrink(TILE_GAP * 2.0);
     let line = ui.text_style_height(&egui::TextStyle::Small);
     if room.height() >= 60.0 {
-        let named = ui.painter().layout_no_wrap(name.clone(), egui::TextStyle::Small.resolve(ui.style()), color(scheme.sub));
+        let named =
+            ui.painter().layout_no_wrap(name.clone(), egui::TextStyle::Small.resolve(ui.style()), color(scheme.sub));
         if named.size().x <= room.width() {
             ui.painter().galley(pos2(room.center().x - named.size().x / 2.0, room.top()), named, color(scheme.sub));
             room.min.y += line + TILE_GAP;
         }
     }
-    let valued = ui.painter().layout_no_wrap(whole.clone(), egui::TextStyle::Small.resolve(ui.style()), color(scheme.fg));
+    let valued =
+        ui.painter().layout_no_wrap(whole.clone(), egui::TextStyle::Small.resolve(ui.style()), color(scheme.fg));
     if room.height() >= 60.0 && valued.size().x <= room.width() {
         room.max.y -= line + TILE_GAP;
-        ui.painter().galley(pos2(room.center().x - valued.size().x / 2.0, room.max.y + TILE_GAP), valued, color(scheme.fg));
+        ui.painter().galley(
+            pos2(room.center().x - valued.size().x / 2.0, room.max.y + TILE_GAP),
+            valued,
+            color(scheme.fg),
+        );
     }
     let time = ui.input(|i| i.time);
     lamp_board(ui, scheme, room, states, time, true);
@@ -872,7 +917,7 @@ pub fn reading_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, reading: Option
         let radius = (across / 2.0 - RING_REACH).max(4.0);
         ring_or_rose(ui, scheme, entry, reading.as_ref(), center, radius, gauge);
         let symbol = (across * 0.42).clamp(12.0, 32.0);
-        if let Some(icon) = icons::image(catalog::icon(entry), scheme.accent, symbol) {
+        if let Some(icon) = icons::image(catalog::icon_of(entry, reading.as_ref()), scheme.accent, symbol) {
             icon.paint_at(ui, egui::Rect::from_center_size(center, vec2(symbol, symbol)));
         }
     };
@@ -907,6 +952,9 @@ pub fn reading_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, reading: Option
         }
     }
     let mut said = format!("{name}: {whole}");
+    if let Some(full) = reading.as_ref().and_then(|r| catalog::whole_text(entry, r)) {
+        said = format!("{said}\n{full}");
+    }
     if unchecked.is_some() {
         said = format!("{said}\n{}", t("tm_ungeprueft"));
     }
@@ -948,7 +996,8 @@ fn snapped_card(min: egui::Pos2, pointer: egui::Pos2, width: f32) -> (u8, u8) {
 fn card_size_name(card: &Card) -> String {
     let tiles = f32::from(card.width_halves) / 2.0;
     let rows = f32::from(card.height_halves) / 2.0;
-    let shown = |n: f32| if n.fract() == 0.0 { format!("{n:.0}") } else { format!("{n:.2}").trim_end_matches('0').to_string() };
+    let shown =
+        |n: f32| if n.fract() == 0.0 { format!("{n:.0}") } else { format!("{n:.2}").trim_end_matches('0').to_string() };
     format!("{} × {}", shown(tiles), shown(rows))
 }
 
@@ -1017,7 +1066,8 @@ fn mini_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, height: f32) -> egui::
     ui.painter().rect(rect, radius, color(fill), Stroke::new(1.0, color(edge)), egui::StrokeKind::Inside);
     let tint = |own: Color| if waits { own.mix(fill, 0.45) } else { own };
     let inner = rect.shrink(MINI_PAD);
-    if let Some(icon) = icons::image(catalog::icon(entry), tint(scheme.accent), MINI_ICON) {
+    let usual = catalog::usual(entry);
+    if let Some(icon) = icons::image(catalog::icon_of(entry, Some(&usual)), tint(scheme.accent), MINI_ICON) {
         icon.paint_at(ui, egui::Rect::from_min_size(inner.min, vec2(MINI_ICON, MINI_ICON)));
     }
     let left = inner.min.x + MINI_ICON + MINI_PAD;
@@ -1055,11 +1105,12 @@ pub fn dashboard_of(
                     return None;
                 }
                 Some(crate::overlay::DashTile {
-                    icon: catalog::icon(entry),
+                    icon: catalog::icon_of(entry, reading.as_ref()),
                     name: entry.name(),
                     value: reading.as_ref().map_or_else(|| "–".to_string(), |r| short_value(entry, r)),
                     gauge: gauge_of(entry, reading.as_ref(), limits),
                     lamps: (entry.source == catalog::Source::Lamps).then(|| lamp_states_of(reading.as_ref())),
+                    whole: reading.as_ref().and_then(|r| catalog::whole_text(entry, r)),
                 })
             })
             .collect(),

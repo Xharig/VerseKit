@@ -61,7 +61,14 @@ fn channels(color: egui::Color32) -> [f32; 4] {
 }
 
 /// The picture of `output`, `size` points large at `scale` pixels to the point, on `ground`.
-pub fn picture(ctx: &egui::Context, output: &egui::FullOutput, atlas: &Atlas, size: egui::Vec2, scale: f32, ground: egui::Color32) -> image::RgbaImage {
+pub fn picture(
+    ctx: &egui::Context,
+    output: &egui::FullOutput,
+    atlas: &Atlas,
+    size: egui::Vec2,
+    scale: f32,
+    ground: egui::Color32,
+) -> image::RgbaImage {
     let (width, height) = ((size.x * scale).ceil() as usize, (size.y * scale).ceil() as usize);
     let mut buffer = vec![channels(ground); width * height];
     let textures = atlas.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -81,7 +88,8 @@ pub fn picture(ctx: &egui::Context, output: &egui::FullOutput, atlas: &Atlas, si
                 for x in low.x.floor() as usize..high.x.ceil() as usize {
                     let at = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
                     let edge = |p: egui::Pos2, q: egui::Pos2| (q.x - p.x) * (at.y - p.y) - (q.y - p.y) * (at.x - p.x);
-                    let (w0, w1, w2) = (edge(b.pos, c.pos) / area, edge(c.pos, a.pos) / area, edge(a.pos, b.pos) / area);
+                    let (w0, w1, w2) =
+                        (edge(b.pos, c.pos) / area, edge(c.pos, a.pos) / area, edge(a.pos, b.pos) / area);
                     if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
                         continue;
                     }
@@ -108,7 +116,15 @@ pub fn picture(ctx: &egui::Context, output: &egui::FullOutput, atlas: &Atlas, si
     }
     let mut image = image::RgbaImage::new(width as u32, height as u32);
     for (pixel, value) in image.pixels_mut().zip(buffer) {
-        *pixel = image::Rgba([0, 1, 2].map(|k| (value[k] * 255.0).round() as u8).into_iter().chain([255]).collect::<Vec<_>>().try_into().unwrap_or([0, 0, 0, 255]));
+        *pixel = image::Rgba(
+            [0, 1, 2]
+                .map(|k| (value[k] * 255.0).round() as u8)
+                .into_iter()
+                .chain([255])
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap_or([0, 0, 0, 255]),
+        );
     }
     image
 }
@@ -126,7 +142,10 @@ pub fn frame(
     ctx.set_pixels_per_point(scale);
     let mut last = None;
     for _ in 0..4 {
-        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        };
         let mut output = ctx.run_ui(input, |ui| {
             egui::Frame::new().fill(crate::color(scheme.bg)).show(ui, |ui| {
                 ui.set_min_size(size);

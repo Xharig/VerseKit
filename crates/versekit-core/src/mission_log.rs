@@ -475,7 +475,8 @@ impl ContractIndex {
             let text = decode_ignore(&bytes);
             for line in lines_universal(&text) {
                 let Some(sep) = line.find('=').filter(|&s| s >= 1) else { continue };
-                let folded = if strict { line[..sep].trim_start_matches('\u{feff}').to_lowercase() } else { String::new() };
+                let folded =
+                    if strict { line[..sep].trim_start_matches('\u{feff}').to_lowercase() } else { String::new() };
                 let mut key = if strict { folded.as_str() } else { &line[..sep] };
                 if strict {
                     key = VARIANT.find(key).map_or(key, |m| &key[..m.start()]);

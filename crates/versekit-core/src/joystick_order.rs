@@ -195,8 +195,10 @@ fn split_unique(stored: &[Assigned]) -> (Vec<&Assigned>, BTreeSet<String>) {
 pub fn capture_text(text: &str) -> Remembered {
     let stored = joysticks::assignment_from_text(text);
     let (unique, _) = split_unique(&stored);
-    let slots =
-        unique.iter().map(|entry| Slot { id: entry.id.clone(), name: entry.name.clone(), number: entry.number }).collect();
+    let slots = unique
+        .iter()
+        .map(|entry| Slot { id: entry.id.clone(), name: entry.name.clone(), number: entry.number })
+        .collect();
     Remembered { stand: now_stamp(), slots }
 }
 

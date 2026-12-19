@@ -228,9 +228,7 @@ pub fn plan_window(
 #[cfg(windows)]
 pub fn place_window(hwnd: isize, area: Area, size: bool) -> bool {
     use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos};
     let (x, y, w, h) = area;
     let flags = SWP_NOZORDER | SWP_NOACTIVATE | if size { 0 } else { SWP_NOSIZE };
     // SAFETY: a window handle of this process and plain numbers; Windows checks the handle.

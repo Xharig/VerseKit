@@ -141,6 +141,8 @@ struct Lists {
     numbers: Vec<(String, i64)>,
     /// Whether the receiver knows the fields of 5.9; one of before refuses them as unknown fields.
     new_fields: bool,
+    /// Whether the receiver knows the fields about the plugins; one of before refuses them as unknown fields.
+    plugins: bool,
 }
 
 /// The keys of `export const NAME = { … };` in `pages.js`, comments left out: a word or a quoted word right before
@@ -203,7 +205,13 @@ fn worker_lists() -> Lists {
         window_steps: block("WINDOW_STEPS"),
         numbers,
         new_fields: true,
+        plugins: true,
     }
+}
+
+/// A receiver of 5.9 up to the fields about the plugins.
+fn worker_lists_before_plugins() -> Lists {
+    Lists { plugins: false, ..worker_lists() }
 }
 
 /// The lists of a receiver of before 5.9, which knows none of the new fields.
@@ -233,6 +241,8 @@ const WORKER_FIELDS: [&str; 18] = [
 ];
 /// The fields new with 5.9; a receiver of before refuses them.
 const NEW_WORKER_FIELDS: [&str; 4] = ["einrichtung", "fenster", "funktionen", "pause"];
+/// The fields about the plugins; a receiver of before refuses them.
+const PLUGIN_WORKER_FIELDS: [&str; 3] = ["sd_verbunden", "sd_version", "tp_verbunden"];
 const MAX_BYTES: usize = 24576;
 
 /// `VERSION_RE` of `worker.js`, `^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-rc\d{1,4})?$`, written out on its own
@@ -256,7 +266,11 @@ fn check(text: &str, lists: &Lists) -> Result<(), (u16, String)> {
     }
     let Ok(Value::Object(d)) = jsonio::loads(text) else { return bad("Form") };
     let get = |key: &str| d.iter().find(|(k, _)| k == key).map(|(_, v)| v);
-    let known = |k: &str| WORKER_FIELDS.contains(&k) || (lists.new_fields && NEW_WORKER_FIELDS.contains(&k));
+    let known = |k: &str| {
+        WORKER_FIELDS.contains(&k)
+            || (lists.new_fields && NEW_WORKER_FIELDS.contains(&k))
+            || (lists.plugins && PLUGIN_WORKER_FIELDS.contains(&k))
+    };
     if d.iter().any(|(k, _)| !known(k)) {
         return bad("Felder");
     }
@@ -272,7 +286,19 @@ fn check(text: &str, lists: &Lists) -> Result<(), (u16, String)> {
             return bad(key);
         }
     }
-    for key in ["rc", "autostart", "update"] {
+    // `sd_version`: `^\d{1,3}\.\d{1,3}\.\d{1,3}(\.\d{1,5})?$`.
+    if get("sd_version").is_some_and(|v| {
+        !v.as_str().is_some_and(|s| {
+            let parts: Vec<&str> = s.split('.').collect();
+            (3..=4).contains(&parts.len())
+                && parts.iter().enumerate().all(|(i, p)| {
+                    (1..=if i == 3 { 5 } else { 3 }).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit())
+                })
+        })
+    }) {
+        return bad("sd_version");
+    }
+    for key in ["rc", "autostart", "update", "sd_verbunden", "tp_verbunden"] {
         if get(key).is_some_and(|v| !matches!(v, Value::Bool(_))) {
             return bad(key);
         }
@@ -303,7 +329,9 @@ fn check(text: &str, lists: &Lists) -> Result<(), (u16, String)> {
     if get("tiles_off").is_some_and(|v| !unique_strings(v, lists.tiles.len(), &|s| lists.tiles.contains(s))) {
         return bad("tiles_off");
     }
-    if get("alter").is_some_and(|v| !matches!(v, Value::Int(n) if n.parse::<i64>().is_ok_and(|n| (0..=60).contains(&n)))) {
+    if get("alter")
+        .is_some_and(|v| !matches!(v, Value::Int(n) if n.parse::<i64>().is_ok_and(|n| (0..=60).contains(&n))))
+    {
         return bad("alter");
     }
     let is_count = |v: &Value| matches!(v, Value::Int(n) if n.parse::<i64>().is_ok_and(|n| (1..=9999).contains(&n)));
@@ -350,7 +378,8 @@ fn check(text: &str, lists: &Lists) -> Result<(), (u16, String)> {
     }
     // The fields of 5.9, as the section "ab VerseKit 5.9" of `pages.js` describes them.
     let max_pause = lists.numbers.iter().find(|(name, _)| name == "MAX_PAUSE").map(|(_, n)| *n).unwrap();
-    let pause_ok = |v: &Value| matches!(v, Value::Int(n) if n.parse::<i64>().is_ok_and(|n| (0..=max_pause).contains(&n)));
+    let pause_ok =
+        |v: &Value| matches!(v, Value::Int(n) if n.parse::<i64>().is_ok_and(|n| (0..=max_pause).contains(&n)));
     if get("pause").is_some_and(|v| !pause_ok(v)) {
         return bad("pause");
     }
@@ -620,10 +649,7 @@ fn the_game_language_becomes_a_code() {
 fn the_facts_come_from_the_settings() {
     let s = Setup::new("facts", &[], "5.0.0");
     let f = facts(s.paths(), "DE-de");
-    assert_eq!(
-        (f.ui.as_str(), f.rc, f.overlay.as_str(), f.update),
-        ("de", false, "immer", true)
-    );
+    assert_eq!((f.ui.as_str(), f.rc, f.overlay.as_str(), f.update), ("de", false, "immer", true));
     assert_eq!(
         f.mods,
         vec!["basetool", "bergbau", "bergung", "beschaffung", "handel", "schiffe", "statistiken", "werkstatt"]
@@ -637,10 +663,7 @@ fn the_facts_come_from_the_settings() {
     )
     .unwrap();
     let f = facts(s.paths(), "1x");
-    assert_eq!(
-        (f.ui.as_str(), f.rc, f.overlay.as_str(), f.update),
-        ("xx", true, "popup", false)
-    );
+    assert_eq!((f.ui.as_str(), f.rc, f.overlay.as_str(), f.update), ("xx", true, "popup", false));
     assert!(!f.mods.contains(&"schiffe".to_string()), "a switched-off module is not named: {:?}", f.mods);
     assert_eq!(f.tiles_off, vec!["funde", "rechner"]);
     let sent = payload("5.0.0", &f, &Map::new());
@@ -1411,4 +1434,214 @@ fn the_date_is_kept_only_where_a_report_goes_out() {
     let on = send_setup("alter-an", &receiver, "5.1.4", &[]);
     assert_eq!(send_if_due(&t, &on.usage, &plain_facts(), "2026-10-23"), Sent::Sent);
     assert!(on.paths().setting(INSTALLED_SETTING).is_some(), "the date is kept with the first report");
+}
+
+#[test]
+fn the_report_says_which_plugins_were_connected_and_the_version_of_the_stream_deck_plugin_and_nothing_else() {
+    let seen = |sd: bool, version: Option<&str>, tp: bool| PluginsSeen {
+        stream_deck: sd,
+        stream_deck_version: version.map(String::from),
+        touch_portal: tp,
+    };
+    fn keys(m: &Map) -> Vec<&str> {
+        m.iter().map(|(k, _)| k.as_str()).collect()
+    }
+    let early = Duration::from_secs(5);
+    let late = PLUGIN_SETTLE;
+    // Early and nobody asked yet: unknown, nothing is said (not "no").
+    assert!(plugin_fields(&seen(false, None, false), early).is_empty());
+    // Early, but one asked: that one is yes; the other stays unknown.
+    assert_eq!(keys(&plugin_fields(&seen(true, Some("5.11.0.100"), false), early)), ["sd_verbunden", "sd_version"]);
+    assert_eq!(keys(&plugin_fields(&seen(false, None, true), early)), ["tp_verbunden"]);
+    // Settled and nobody asked: no, twice; no version where the plugin was not there.
+    let none = plugin_fields(&seen(false, Some("5.11.0.100"), false), late);
+    assert_eq!(keys(&none), ["sd_verbunden", "tp_verbunden"]);
+    assert!(none.iter().all(|(_, v)| *v == Value::Bool(false)));
+    // The version only with the connection, and only these three fields ever.
+    let both = plugin_fields(&seen(true, Some("5.11.0.100"), true), late);
+    assert_eq!(keys(&both), ["sd_verbunden", "sd_version", "tp_verbunden"]);
+    assert_eq!(both[1].1, Value::str("5.11.0.100"));
+    // The receiver takes it all, a receiver of before the fields refuses it.
+    let mut report = payload("5.11.0", &plain_facts(), &Map::new());
+    report.extend(both);
+    assert_eq!(check(&payload_text(&report), &worker_lists()), Ok(()));
+    assert_eq!(check(&payload_text(&report), &worker_lists_before_plugins()).unwrap_err().1, "Felder");
+    // A version the receiver would refuse is never kept, and a field of the wrong kind is refused.
+    for bad in ["", "5.11", "5.11.0.1.2", "5.11.x", "5.1111.0", "5.11.0.123456", "5.11.0-rc1", "deck"] {
+        assert!(!plugin_version_ok(bad), "{bad:?}");
+    }
+    assert!(plugin_version_ok("5.11.0") && plugin_version_ok("5.7.0.12345"));
+    let text = |extra: &str| {
+        payload_text(&{
+            let mut r = payload("5.11.0", &plain_facts(), &Map::new());
+            r.push((extra.split_once('=').unwrap().0.into(), jsonio::loads(extra.split_once('=').unwrap().1).unwrap()));
+            r
+        })
+    };
+    assert_eq!(check(&text("sd_verbunden=\"ja\""), &worker_lists()).unwrap_err().1, "sd_verbunden");
+    assert_eq!(check(&text("sd_version=\"5.11\""), &worker_lists()).unwrap_err().1, "sd_version");
+}
+
+// ------------------------------------------------------------ the worker of counting
+
+/// The same counting as `s.usage`, in an `Arc` so that steps can be handed to the worker.
+fn queued(s: &Setup) -> Arc<PageUsage> {
+    Arc::new(PageUsage::new(Paths::new(s.paths().host.clone()), "5.0.0"))
+}
+
+/// The write lock held in a thread of its own until [`Holder::release`] (or 60 seconds), once it holds it.
+struct Holder {
+    free: std::sync::mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Holder {
+    fn release(self) {
+        let _ = self.free.send(());
+        self.thread.join().unwrap();
+    }
+}
+
+fn hold_saves() -> Holder {
+    let (ready, taken) = std::sync::mpsc::channel();
+    let (free, wait) = std::sync::mpsc::channel::<()>();
+    let thread = std::thread::spawn(move || {
+        let _saves = jsonio::lock_saves();
+        ready.send(()).unwrap();
+        let _ = wait.recv_timeout(Duration::from_secs(60));
+    });
+    taken.recv().unwrap();
+    Holder { free, thread }
+}
+
+fn counted(s: &Setup, field: &str) -> Map {
+    block(&obj(&s.file_text().expect("the counter file stands")), field).clone()
+}
+
+/// ⚠ The first frame of the window counted its start under the write lock, which the overlay may hold for many
+/// seconds at the first start: the window stood. The steps are handed over and the caller goes on.
+#[test]
+fn queued_steps_return_at_once_while_the_write_lock_is_held_and_count_afterwards() {
+    let s = Setup::new("queue-sperre", &[], "5.0.0");
+    let usage = queued(&s);
+    let holder = hold_saves();
+    let start = Instant::now();
+    usage.queue_window_opened();
+    usage.queue_page_opened("uebersicht", Some("start"), None);
+    usage.queue_group_toggled();
+    usage.queue_action("lager_hand");
+    usage.queue_event("bauplan_erkannt");
+    usage.queue_setup_reached("spiel_gelesen");
+    let handing_over = start.elapsed();
+    assert!(handing_over < Duration::from_millis(1000), "the caller waited for the lock: {handing_over:?}");
+    assert!(!usage.drain(Duration::from_millis(100)), "the steps wait for the lock");
+    assert!(s.file_text().is_none(), "nothing is written while the lock is held");
+    holder.release();
+    assert!(usage.drain(Duration::from_secs(30)), "the steps are done after the lock is free");
+    assert_eq!(counted(&s, "pages"), obj("{\"uebersicht\": 1}"));
+    assert_eq!(counted(&s, "entry"), obj("{\"uebersicht\": {\"start\": 1}}"));
+    assert_eq!(counted(&s, "actions"), obj("{\"lager_hand\": 1}"));
+    assert_eq!(counted(&s, "funktionen"), obj("{\"bauplan_erkannt\": 1}"));
+}
+
+/// The steps run one after the other as they were handed over, with the time of the call: the same result as the
+/// steps taken by the caller (the test of misses and targets by the seconds above).
+#[test]
+fn queued_steps_count_in_order_and_by_the_time_of_the_call() {
+    let s = Setup::new("queue-reihenfolge", &[], "5.0.0");
+    let usage = queued(&s);
+    let holder = hold_saves();
+    usage.queue_window_opened();
+    usage.queue_page_opened("liste", Some("seitenleiste"), Some(0.1));
+    usage.queue_group_toggled();
+    usage.queue_page_opened("hangar", Some("seitenleiste"), Some(3.0));
+    usage.queue_group_toggled();
+    usage.queue_page_opened("laeden", Some("seitenleiste"), Some(6.0));
+    usage.queue_window_closed(Some(100.0));
+    holder.release();
+    let stored = usage.stored();
+    assert_eq!(file_text(block(&stored, "misses")), "{\"liste>hangar\":1}", "2.9 s is a miss");
+    // The same steps taken by the caller give the same counters, so the clicks stand in their order.
+    let direct = Setup::new("queue-reihenfolge-direkt", &[], "5.0.0");
+    let u = &direct.usage;
+    u.window_opened();
+    u.page_opened("liste", Some("seitenleiste"), Some(0.1));
+    u.group_toggled();
+    u.page_opened("hangar", Some("seitenleiste"), Some(3.0));
+    u.group_toggled();
+    u.page_opened("laeden", Some("seitenleiste"), Some(6.0));
+    u.window_closed(Some(100.0));
+    let expected = u.stored();
+    for field in ["pages", "entry", "clicks", "misses"] {
+        assert_eq!(file_text(block(&stored, field)), file_text(block(&expected, field)), "{field}");
+    }
+    assert_ne!(file_text(block(&stored, "clicks")), "{}", "something was counted");
+}
+
+/// The end of the program waits for what was handed over, no longer than asked: nothing is lost, and the end never
+/// hangs on a lock that stays held.
+#[test]
+fn finish_waits_for_the_pending_steps_but_never_longer_than_asked() {
+    let s = Setup::new("queue-beenden", &[], "5.0.0");
+    let usage = queued(&s);
+    // Held long: the end gives up after its limit and the steps are still pending.
+    let holder = hold_saves();
+    for _ in 0..20 {
+        usage.queue_action("lager_hand");
+    }
+    let start = Instant::now();
+    finish(Duration::from_millis(150));
+    let waited = start.elapsed();
+    assert!(waited < Duration::from_millis(1500), "the end hung on the lock: {waited:?}");
+    assert!(!usage.drain(Duration::ZERO), "the steps are still pending");
+    holder.release();
+    assert!(usage.drain(Duration::from_secs(30)));
+    assert_eq!(counted(&s, "actions"), obj("{\"lager_hand\": 20}"), "no step is lost");
+    // Held shortly: the end waits for the lock and for the steps, and they stand in the file when it returns.
+    let holder = hold_saves();
+    for _ in 0..5 {
+        usage.queue_action("galerie_offen");
+    }
+    let letting_go = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        holder.release();
+    });
+    finish(Duration::from_secs(60));
+    assert_eq!(counted(&s, "actions"), obj("{\"lager_hand\": 20, \"galerie_offen\": 5}"));
+    letting_go.join().unwrap();
+}
+
+/// A step handed over writes nothing where nothing may be counted, as the step taken by the caller: no agreement,
+/// no network, a build of the source. A counter file of before goes, once.
+#[test]
+fn queued_steps_write_nothing_while_counting_is_off() {
+    let undecided = Setup::undecided("queue-ungefragt", &[], "5.0.0");
+    let usage = queued(&undecided);
+    usage.queue_window_opened();
+    usage.queue_page_opened("liste", Some("seitenleiste"), Some(0.0));
+    usage.queue_action("lager_hand");
+    usage.queue_event("bauplan_erkannt");
+    usage.queue_setup_reached("spiel_gelesen");
+    assert!(usage.drain(Duration::from_secs(30)));
+    assert!(undecided.file_text().is_none(), "no agreement, no counter file");
+    assert!(undecided.paths().settings_value(SETUP_SETTING).is_none(), "no setup step is noted");
+
+    let off = Setup::new("queue-aus", &[("VERSEKIT_NO_NET", "1")], "5.0.0");
+    std::fs::write(off.file(), "{\"pages\":{\"liste\":4}}").unwrap();
+    let usage = queued(&off);
+    usage.queue_window_opened();
+    usage.queue_page_opened("liste", Some("seitenleiste"), Some(0.0));
+    usage.queue_action("lager_hand");
+    assert!(usage.drain(Duration::from_secs(30)));
+    assert!(off.file_text().is_none(), "a counter file of before is dropped, nothing is written");
+    std::fs::write(off.file(), "{}").unwrap();
+    usage.queue_action("lager_hand");
+    assert!(usage.drain(Duration::from_secs(30)));
+    assert_eq!(off.file_text().as_deref(), Some("{}"), "dropped once, not again");
+
+    let dev = Setup::new("queue-dev", &[], "5.0.0-dev");
+    let usage = Arc::new(PageUsage::new(Paths::new(dev.paths().host.clone()), "5.0.0-dev"));
+    usage.queue_action("lager_hand");
+    assert!(usage.drain(Duration::from_secs(30)));
+    assert!(dev.file_text().is_none(), "a build of the source counts nothing");
 }

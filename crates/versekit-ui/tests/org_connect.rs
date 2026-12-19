@@ -108,7 +108,9 @@ fn a_member_connects_an_org_by_its_address_checks_and_disconnects_it() {
 
     // Each right granted has the switch of its area, off from the start; the right not granted has none.
     let link = harness.state().link();
-    let switch = |harness: &Harness<'_, OrgConnectState>, key: &str| harness.query_by_role_and_label(Role::CheckBox, &t(key)).is_some();
+    let switch = |harness: &Harness<'_, OrgConnectState>, key: &str| {
+        harness.query_by_role_and_label(Role::CheckBox, &t(key)).is_some()
+    };
     assert!(switch(&harness, "s_ob_lager") && switch(&harness, "s_ob_auftraege"));
     assert!(!switch(&harness, "s_ob_bauplaene"), "no right for blueprints, no switch");
     assert!(!link.visible(Kind::Stock) && !link.visible(Kind::Orders), "off from the start");
@@ -141,7 +143,13 @@ fn confirm_on_panel(url: &str, user_code: &str, key: &str) {
     let address = url.strip_prefix("http://").expect("plain http, only on 127.0.0.1");
     let encode = |text: &str| -> String {
         text.bytes()
-            .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
             .collect()
     };
     let body = format!(
@@ -248,10 +256,9 @@ fn outside_the_connect_page_the_org_standard_shows_only_when_connected() {
 #[test]
 fn the_preview_shows_a_made_up_org_in_both_languages() {
     theme::set_thread_current("krt");
-    for (choice, connected, rights) in [
-        (Choice::De, "Verbundene Orgas", "Orga-Bestand lesen"),
-        (Choice::En, "Connected orgs", "Read the org's stock"),
-    ] {
+    for (choice, connected, rights) in
+        [(Choice::De, "Verbundene Orgas", "Orga-Bestand lesen"), (Choice::En, "Connected orgs", "Read the org's stock")]
+    {
         set_thread_language(choice);
         let mut harness = harness(OrgConnectState::sample());
         harness.step();

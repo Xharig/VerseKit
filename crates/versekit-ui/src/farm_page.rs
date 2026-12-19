@@ -180,7 +180,6 @@ impl FarmState {
             self.reload_erkul();
         }
     }
-
 }
 
 /// A quantity readable: whole numbers without a comma, small ones more exactly
@@ -352,7 +351,8 @@ fn missing(
         need_row(ui, scheme, need, k, true, data, action);
         // Next to where it is found, never taken from what is missing: the stock of an org is not the member's.
         if let Some(has) = org.of(&need.material) {
-            let text = tf("s_od_orga_hat", &[("menge", Arg::from(crate::org_data::amount_text(has.quantity, has.unit)))]);
+            let text =
+                tf("s_od_orga_hat", &[("menge", Arg::from(crate::org_data::amount_text(has.quantity, has.unit)))]);
             indented(ui, |ui| {
                 ui.label(sub(scheme, text));
             });
@@ -481,7 +481,6 @@ pub(crate) fn kind_and_size(
     };
     Some((title, size))
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -641,10 +640,7 @@ mod tests {
         let (shown, _) = draw(&context(), &mut state, &mut crafting, 900.0);
         assert!(shown.contains(&t("s_fl_nichts_geplant")), "{shown:?}");
         assert!(!shown.contains(&t("s_mz_leer")), "the old instruction of the notes is gone");
-        assert!(
-            !shown.iter().any(|s| s.contains("geplant.")),
-            "one message on an empty page, not two: {shown:?}"
-        );
+        assert!(!shown.iter().any(|s| s.contains("geplant.")), "one message on an empty page, not two: {shown:?}");
     }
 
     #[test]

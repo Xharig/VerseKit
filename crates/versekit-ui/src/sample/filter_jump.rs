@@ -109,7 +109,9 @@ fn text_rect(shapes: &[ClippedShape], text: &str, left: f32) -> Option<Rect> {
     probe::texts(shapes)
         .into_iter()
         // A long hint stands in one line: its first sentence or its beginning with „…“.
-        .find(|(shown, rect)| rect.min.x >= left && crate::widgets::shown_as_hint(&shown.to_lowercase(), &text.to_lowercase()))
+        .find(|(shown, rect)| {
+            rect.min.x >= left && crate::widgets::shown_as_hint(&shown.to_lowercase(), &text.to_lowercase())
+        })
         .map(|(_, rect)| rect)
 }
 
@@ -153,14 +155,6 @@ impl Case {
         }
     }
 
-    /// The text found stands on hover only: `name`, the name of its row, stands on the page and in the frame.
-    fn on_hover_of(mut self, name: &str) -> Case {
-        self.inside.retain(|text| *text != self.found);
-        self.inside.push(name.to_string());
-        self.seen = name.to_string();
-        self
-    }
-
     fn typing(mut self, filter: &str) -> Case {
         self.filter = filter.to_string();
         self
@@ -168,11 +162,6 @@ impl Case {
 
     fn beside(mut self, texts: &[String]) -> Case {
         self.neighbours = texts.to_vec();
-        self
-    }
-
-    fn with(mut self, texts: &[String]) -> Case {
-        self.inside.extend_from_slice(texts);
         self
     }
 
@@ -250,48 +239,17 @@ fn check(case: &Case, name: &str) {
 fn a_jump_to_a_switch_frames_the_switch_with_its_help_and_nothing_else() {
     let _language = crate::language_lock();
     // Its help on hover: the frame holds the switch with its state line.
-    let case =
-        Case::new(true, "hf_spiel", &t("aafk_titel")).typing("afk").beside(&[t("aafk_warten"), t("aafk_hinweis")]).below();
+    let case = Case::new(true, "hf_spiel", &t("s_sp_telemetrie"))
+        .typing(&start_of(&t("s_sp_telemetrie")))
+        .beside(&[t("s_uc_titel")])
+        .below();
     check(&case, "filter-jump-switch");
-}
-
-#[test]
-fn a_jump_to_the_help_of_a_switch_frames_the_same_switch() {
-    let _language = crate::language_lock();
-    let case = Case::new(true, "hf_spiel", &t("aafk_h"))
-        .typing(&start_of(&t("aafk_h")))
-        .on_hover_of(&t("aafk_titel"))
-        .beside(&[t("aafk_warten"), t("aafk_hinweis")])
-        .below();
-    check(&case, "filter-jump-switch-help");
-}
-
-#[test]
-fn a_jump_to_the_note_of_risk_frames_the_box_of_the_note() {
-    let _language = crate::language_lock();
-    let case = Case::new(true, "hf_spiel", &t("aafk_hinweis"))
-        .typing(&start_of(&t("aafk_hinweis")))
-        .with(&[t("aafk_hinweis_h")])
-        .beside(&[t("aafk_warten_h"), t("s_uc_titel")])
-        .below();
-    check(&case, "filter-jump-note");
-}
-
-#[test]
-fn a_jump_to_the_line_of_the_note_of_risk_frames_the_same_box() {
-    let _language = crate::language_lock();
-    let case = Case::new(true, "hf_spiel", &t("aafk_hinweis_h"))
-        .typing("afk")
-        .with(&[t("aafk_hinweis")])
-        .beside(&[t("aafk_warten_h"), t("s_uc_titel")])
-        .below();
-    check(&case, "filter-jump-note-line");
 }
 
 #[test]
 fn a_jump_to_a_heading_frames_the_heading() {
     let _language = crate::language_lock();
-    let case = Case::new(true, "hf_spiel", &t("s_uc_titel")).beside(&[t("s_uc_lead"), t("aafk_hinweis")]).below();
+    let case = Case::new(true, "hf_spiel", &t("s_uc_titel")).beside(&[t("s_uc_lead"), t("s_sp_telemetrie")]).below();
     check(&case, "filter-jump-heading");
 }
 

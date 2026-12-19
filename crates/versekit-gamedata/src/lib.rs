@@ -47,15 +47,14 @@ mod localization;
 mod location_targets;
 pub mod mineables;
 pub mod name_needs;
-#[cfg(test)]
-mod real_names;
 pub mod place_names;
 pub mod places;
 pub mod product_table;
 pub mod quality;
 pub mod quality_goods;
+#[cfg(test)]
+mod real_names;
 mod recipes;
-pub mod storage_places;
 pub mod refining_processes;
 pub mod reputation_ranks;
 pub mod scmdb;
@@ -64,6 +63,7 @@ pub mod ship_slots;
 pub mod ship_values;
 mod sources;
 pub mod stand_read;
+pub mod storage_places;
 mod tech_values;
 pub mod texts_watch;
 pub mod value_source;
@@ -557,10 +557,10 @@ impl GameData {
                 filter: Some(&filter),
                 ..p4kx_export::CatalogOptions::new(std::time::SystemTime::UNIX_EPOCH)
             };
-            let built =
-                p4kx_export::build_catalog(&self.archive, &options).map_err(|source| Error::Slots { source: Box::new(source) })?;
-            let catalog: serde_json::Value =
-                serde_json::from_slice(&built.into_parts().0).map_err(|source| Error::Slots { source: Box::new(source) })?;
+            let built = p4kx_export::build_catalog(&self.archive, &options)
+                .map_err(|source| Error::Slots { source: Box::new(source) })?;
+            let catalog: serde_json::Value = serde_json::from_slice(&built.into_parts().0)
+                .map_err(|source| Error::Slots { source: Box::new(source) })?;
             catalogs.add(&catalog);
         }
         Ok(())

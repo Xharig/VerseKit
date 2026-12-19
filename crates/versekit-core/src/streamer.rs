@@ -55,8 +55,20 @@ const MIN_LEN: usize = 3;
 
 /// Values that are no secret even if a path or a name contains them.
 const HARMLESS: [&str; 14] = [
-    "users", "user", "benutzer", "home", "windows", "program files", "programme", "documents", "dokumente",
-    "appdata", "roaming", "local", "temp", "star citizen",
+    "users",
+    "user",
+    "benutzer",
+    "home",
+    "windows",
+    "program files",
+    "programme",
+    "documents",
+    "dokumente",
+    "appdata",
+    "roaming",
+    "local",
+    "temp",
+    "star citizen",
 ];
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);

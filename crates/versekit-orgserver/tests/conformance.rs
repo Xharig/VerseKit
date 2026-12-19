@@ -50,9 +50,9 @@ fn honest(_: &str, _: &str, _: &[u8], forward: &dyn Fn() -> Response) -> Option<
 }
 
 fn server() -> Server {
-    let mut config = Config::new(BASE, "Prüforga", "PRF")
-        .with_member("tester", "Testpilot", KEY)
-        .with_order(json!({"id": "a1", "title": "Erz", "items": [{"item": "Quantanium", "quantity": 4, "unit": "scu"}]}));
+    let mut config = Config::new(BASE, "Prüforga", "PRF").with_member("tester", "Testpilot", KEY).with_order(
+        json!({"id": "a1", "title": "Erz", "items": [{"item": "Quantanium", "quantity": 4, "unit": "scu"}]}),
+    );
     config.poll_interval = 0;
     config.rate_limit = 30;
     Server::new(config)
@@ -61,7 +61,8 @@ fn server() -> Server {
 fn check(tamper: Tamper) -> Report {
     let server = server();
     let exchange = Local { server: &server, tamper };
-    let mut confirm = |prompt: &Prompt| assert!(server.approve(&prompt.user_code, "tester", None), "the code {prompt:?}");
+    let mut confirm =
+        |prompt: &Prompt| assert!(server.approve(&prompt.user_code, "tester", None), "the code {prompt:?}");
     let options = Options { write: true, burst: 60, german: false, max_wait: 5 };
     run(BASE, &exchange, &mut confirm, &|_| {}, &options)
 }
@@ -119,7 +120,9 @@ fn a_server_that_offers_only_the_stock_passes_and_new_rights_are_passed_over() {
         })
     });
     assert!(report.passed(), "{}", report.render(false));
-    for id in ["discovery", "tokens", "tokens_full", "stock_read", "stock_write", "refresh_rotation", "rate_limit", "revoke"] {
+    for id in
+        ["discovery", "tokens", "tokens_full", "stock_read", "stock_write", "refresh_rotation", "rate_limit", "revoke"]
+    {
         assert_eq!(report.outcome(id), Some(&Outcome::Green), "{id}\n{}", report.render(false));
     }
     for id in ["blueprints_read", "orders_read", "blueprints_write", "deliveries_errors", "scope_limit"] {
@@ -131,7 +134,11 @@ fn a_server_that_offers_only_the_stock_passes_and_new_rights_are_passed_over() {
 fn a_server_that_lets_anyone_in_is_red() {
     let report = check(|_, _, _, forward| {
         let answer = forward();
-        Some(if answer.status == 401 { json_answer(200, json!({"member": {"id": "x", "name": "x"}, "scopes": []})) } else { answer })
+        Some(if answer.status == 401 {
+            json_answer(200, json!({"member": {"id": "x", "name": "x"}, "scopes": []}))
+        } else {
+            answer
+        })
     });
     assert!(matches!(report.outcome("unauthorized"), Some(Outcome::Red(_))), "{}", report.render(false));
     assert!(!report.passed());
@@ -150,13 +157,23 @@ fn a_refresh_without_rotation_is_red() {
         }
         Some(answer)
     });
-    assert!(matches!(report.outcome("refresh_rotation"), Some(Outcome::Red(why)) if why.contains("rotate")), "{}", report.render(false));
+    assert!(
+        matches!(report.outcome("refresh_rotation"), Some(Outcome::Red(why)) if why.contains("rotate")),
+        "{}",
+        report.render(false)
+    );
 }
 
 #[test]
 fn a_revocation_that_does_nothing_is_red() {
-    let report = check(|_, url, _, forward| Some(if url.ends_with("/revoke") { json_answer(200, json!({})) } else { forward() }));
-    assert!(matches!(report.outcome("revoke"), Some(Outcome::Red(why)) if why.contains("still works")), "{}", report.render(false));
+    let report = check(|_, url, _, forward| {
+        Some(if url.ends_with("/revoke") { json_answer(200, json!({})) } else { forward() })
+    });
+    assert!(
+        matches!(report.outcome("revoke"), Some(Outcome::Red(why)) if why.contains("still works")),
+        "{}",
+        report.render(false)
+    );
 }
 
 #[test]
@@ -165,7 +182,11 @@ fn a_server_without_a_rate_limit_is_red() {
         let answer = forward();
         Some(if answer.status == 429 { json_answer(200, json!({})) } else { answer })
     });
-    assert!(matches!(report.outcome("rate_limit"), Some(Outcome::Red(why)) if why.contains("no 429")), "{}", report.render(false));
+    assert!(
+        matches!(report.outcome("rate_limit"), Some(Outcome::Red(why)) if why.contains("no 429")),
+        "{}",
+        report.render(false)
+    );
 }
 
 #[test]
@@ -180,15 +201,27 @@ fn a_wrong_error_code_for_a_missing_right_is_red() {
             answer
         })
     });
-    assert!(matches!(report.outcome("scope_limit"), Some(Outcome::Red(why)) if why.contains("FORBIDDEN")), "{}", report.render(false));
+    assert!(
+        matches!(report.outcome("scope_limit"), Some(Outcome::Red(why)) if why.contains("FORBIDDEN")),
+        "{}",
+        report.render(false)
+    );
 }
 
 #[test]
 fn a_made_up_cursor_that_is_taken_is_red() {
     let report = check(|_, url, _, forward| {
-        Some(if url.contains("cursor=versekit-orgcheck-made-up") { json_answer(200, json!({"items": [], "next_cursor": null})) } else { forward() })
+        Some(if url.contains("cursor=versekit-orgcheck-made-up") {
+            json_answer(200, json!({"items": [], "next_cursor": null}))
+        } else {
+            forward()
+        })
     });
-    assert!(matches!(report.outcome("stock_read"), Some(Outcome::Red(why)) if why.contains("INVALID_CURSOR") || why.contains("400")), "{}", report.render(false));
+    assert!(
+        matches!(report.outcome("stock_read"), Some(Outcome::Red(why)) if why.contains("INVALID_CURSOR") || why.contains("400")),
+        "{}",
+        report.render(false)
+    );
 }
 
 #[test]
@@ -203,7 +236,11 @@ fn an_address_of_the_discovery_on_another_host_stops_the_run() {
             answer
         })
     });
-    assert!(matches!(report.outcome("discovery"), Some(Outcome::Red(why)) if why.contains("api_base")), "{}", report.render(false));
+    assert!(
+        matches!(report.outcome("discovery"), Some(Outcome::Red(why)) if why.contains("api_base")),
+        "{}",
+        report.render(false)
+    );
     assert_eq!(report.checks.len(), 1, "nothing goes to a server the discovery does not vouch for");
 }
 

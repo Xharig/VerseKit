@@ -354,8 +354,7 @@ pub(crate) fn read(forge: &DataForge<'_>, texts: &Localization, fixes: CatalogFi
     catalog.blueprints.sort_by_cached_key(|blueprint| blueprint.class_name.to_ascii_lowercase());
     catalog.shown_keys = sources::shown_keys(&mut trees, &inputs.generators, texts);
     catalog.reward_amounts = sources::reward_amounts(&mut trees, &inputs.generators);
-    (catalog.offered, catalog.offered_at) =
-        sources::offered(&mut trees, &inputs.stars, &inputs.star_map, facts, texts);
+    (catalog.offered, catalog.offered_at) = sources::offered(&mut trees, &inputs.stars, &inputs.star_map, facts, texts);
     catalog.entries = found.entries;
     catalog.failed = trees.into_failed();
     catalog.corrections = fixes.into_report();

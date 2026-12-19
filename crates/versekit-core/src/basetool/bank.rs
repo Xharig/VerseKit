@@ -761,10 +761,8 @@ pub fn check(raise: &Raise) -> Option<&'static str> {
 /// The body of a raise.
 pub fn raise_body(raise: &Raise) -> Value {
     // The account of every kind is `sourceAccountId`, also the one a deposit goes to.
-    let mut pairs: Map = vec![
-        ("type".into(), Value::str(raise.kind.code())),
-        ("sourceAccountId".into(), Value::str(&raise.account)),
-    ];
+    let mut pairs: Map =
+        vec![("type".into(), Value::str(raise.kind.code())), ("sourceAccountId".into(), Value::str(&raise.account))];
     if raise.kind == Kind::Transfer
         && let Some(target) = &raise.target
     {
@@ -837,7 +835,11 @@ pub struct Written {
 
 fn written(answer: &Map) -> Written {
     let value = Value::Object(answer.clone());
-    Written { id: text(&value, "id"), status: text(&value, "status"), version: money(get(answer, "version")).unwrap_or(0) }
+    Written {
+        id: text(&value, "id"),
+        status: text(&value, "status"),
+        version: money(get(answer, "version")).unwrap_or(0),
+    }
 }
 
 /// A correction of an own pending request: every field replaces the stored one.

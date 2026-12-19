@@ -521,7 +521,11 @@ fn one_version_from_two_sources_is_one_row() {
     let (paths, dir) = paths_in("two-sources");
     put_own(&paths, "4.10.0-live.12519617", "LIVE");
     let new = sync(&paths, &feed(&ASKED, true)).expect("reachable");
-    assert_eq!(new, ["4.10.0-LIVE.12519617", "4.9.0-LIVE.12232306"], "an own file does not keep erkul's from being kept");
+    assert_eq!(
+        new,
+        ["4.10.0-LIVE.12519617", "4.9.0-LIVE.12232306"],
+        "an own file does not keep erkul's from being kept"
+    );
     assert_eq!(stored(&paths), ["4.10.0-LIVE.12519617", "4.9.0-LIVE.12232306"], "listed once, not three times");
     let list = overview(&paths, &[]);
     assert_eq!(list.len(), 2);
@@ -539,7 +543,11 @@ fn one_version_from_two_sources_is_one_row() {
         summary: Summary { added: 17, removed: 1, modified: 352 },
         path: String::new(),
     }];
-    assert_eq!(overview(&paths, &offered).len(), 2, "the offered one and the kept one of another spelling are one patch");
+    assert_eq!(
+        overview(&paths, &offered).len(),
+        2,
+        "the offered one and the kept one of another spelling are one patch"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -570,7 +578,11 @@ fn an_own_file_of_a_channel_the_program_is_not_built_for_is_not_listed() {
 #[test]
 fn a_file_that_is_not_an_own_comparison_is_not_one() {
     let (paths, dir) = paths_in("not-own");
-    std::fs::write(own_file(&paths, "4.10.0-LIVE.1"), r#"{"version": "4.10.0-LIVE.1", "kanal": "LIVE", "quelle": "erkul.games"}"#).unwrap();
+    std::fs::write(
+        own_file(&paths, "4.10.0-LIVE.1"),
+        r#"{"version": "4.10.0-LIVE.1", "kanal": "LIVE", "quelle": "erkul.games"}"#,
+    )
+    .unwrap();
     assert!(stored(&paths).is_empty(), "a name that looks like ours is not enough");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -628,7 +640,12 @@ fn an_own_comparison_gives_its_counts_scales_gaps_and_the_rows_that_many_entries
     assert_eq!((ships.old, ships.new, ships.added, ships.changed), (3, 5, 2, 3));
     assert_eq!(extras.scales[0].old, Some((51, Some(5000))));
     assert_eq!(extras.scales[0].new, Some((5, Some(400))), "a scale rebuilt has a line of its own");
-    assert!(extras.warnings.iter().any(|w| w.name == "platzhalter" && (w.old, w.new) == (0, 2) && w.class == "sieht_anders_aus"));
+    assert!(
+        extras
+            .warnings
+            .iter()
+            .any(|w| w.name == "platzhalter" && (w.old, w.new) == (0, 2) && w.class == "sieht_anders_aus")
+    );
     let row = extras.rows.get(&("schiffe.schiffe".to_string(), '~', "a".to_string())).expect("one row for the three");
     assert_eq!(row.count, 3);
     assert_eq!(row.examples, ["a", "b", "c"]);

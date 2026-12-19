@@ -131,7 +131,11 @@ fn an_image_nearly_like_one_kept_for_the_same_number_is_not_taught_again() {
     );
     assert_eq!(samples(&samples_folder).len(), 1);
     // Another number is another picture, even where the crop is the same.
-    let other = if typed.ends_with('0') { format!("{}5", &typed[..typed.len() - 1]) } else { format!("{}0", &typed[..typed.len() - 1]) };
+    let other = if typed.ends_with('0') {
+        format!("{}5", &typed[..typed.len() - 1])
+    } else {
+        format!("{}0", &typed[..typed.len() - 1])
+    };
     let _ = learn_variants(&images, &other, Some(Variant::Green), &by_variant, &files, &samples_folder);
     assert!(known.learned_digits() > 0);
 }

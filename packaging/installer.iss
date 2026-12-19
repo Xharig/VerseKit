@@ -10,7 +10,8 @@
 ; The installer puts the program into the user's own program folder (no administrator, also not for the
 ; silent update) and never touches the player's data when installing. Uninstalling by hand asks whether the
 ; player's data go too (default: no); the program removes them itself (`data_removal::SWITCH`), only its own
-; files. A silent uninstall never removes them.
+; files. A silent uninstall never removes them. Before they go the player is asked whether to make a backup
+; first (default: yes, `data_removal::BACKUP_SWITCH`); if it was wanted and fails, nothing is removed.
 ;
 ; The values below are defaults; a check of the installer on a working computer gives each of them its own
 ; value (/DTestRun=1 and the others), so that it never meets the real installation, its start menu entries,
@@ -140,6 +141,11 @@ WizardStyle=modern
 Name: "deutsch"; MessagesFile: "compiler:Languages\German.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+; What the program does, its limits, its data and where to get help, before anything is installed (welcome page).
+[Messages]
+deutsch.WelcomeLabel2=Dieser Assistent installiert [name/ver].%n%nVerseKit ist ein inoffizieller, unabhängiger Begleiter für Star Citizen. Es liest die Dateien und Protokolle des Spiels auf diesem PC (Game.log, Spieldaten, Telemetrie) und zeigt daraus Baupläne, Lager und Werte. Es greift nicht in den Spielprozess ein. Eine Taste geht nur ans Spiel, wenn du selbst eine Taste am Stream Deck oder in Touch Portal drückst. Die Telemetrie des Spiels bleibt auf diesem PC. Was VerseKit sonst abruft oder sendet, steht in PRIVACY.md im Repository.%n%nHilfe und Fragen zum Datenschutz: Discord (xharig.com/discord) oder die GitHub-Issues (github.com/Xharig/VerseKit/issues).
+english.WelcomeLabel2=This wizard installs [name/ver].%n%nVerseKit is an unofficial, independent companion for Star Citizen. It reads the files and logs of the game on this PC (Game.log, game data, telemetry) and shows blueprints, stock and values from them. It does not interfere with the game process. A key only goes to the game when you press a key on the Stream Deck or in Touch Portal yourself. The telemetry of the game stays on this PC. What else VerseKit fetches or sends is in PRIVACY.md in the repository.%n%nHelp and privacy questions: Discord (xharig.com/discord) or the GitHub issues (github.com/Xharig/VerseKit/issues).
+
 [CustomMessages]
 deutsch.AutostartTask=Mit Windows starten
 deutsch.AfterInstallGroup=Nach der Installation:
@@ -167,6 +173,14 @@ deutsch.MissingUninstall=• Der Eintrag unter „Apps & Features“ fehlt. Dein
 english.MissingUninstall=• The entry in "Apps & Features" is missing. You can still uninstall VerseKit with this file:%n    %1
 deutsch.MissingFix=Nachholen: VerseKit im Virenschutz als Ausnahme eintragen und Setup noch einmal starten. Deine Daten bleiben dabei, wie sie sind.
 english.MissingFix=To catch up: add VerseKit as an exception in your antivirus and run Setup once more. Your data stay as they are.
+deutsch.BackupQuestion=Soll vorher eine Sicherung deiner VerseKit-Daten angelegt werden?%n%nSie liegt als Datei neben dem Datenordner und bleibt erhalten, auch wenn die Daten gelöscht werden. Mit ihr lässt sich später alles wieder einspielen.
+english.BackupQuestion=Make a backup of your VerseKit data first?%n%nIt is a file next to the data folder and stays even when the data are deleted. With it everything can be put back later.
+deutsch.BackingUp=Sicherung wird angelegt …
+english.BackingUp=Making the backup…
+deutsch.BackupMade=Deine Sicherung liegt hier:%n%n%1%n%nSie bleibt liegen, auch wenn VerseKit und die Daten gelöscht werden.
+english.BackupMade=Your backup is here:%n%n%1%n%nIt stays, also when VerseKit and the data are deleted.
+deutsch.BackupFailed=Die Sicherung konnte nicht angelegt werden. Deine Daten wurden deshalb nicht gelöscht und liegen noch an ihrem Platz. Du kannst die Sicherung in VerseKit selbst anlegen und danach noch einmal deinstallieren.
+english.BackupFailed=The backup could not be made. Your data were therefore not deleted and are still where they were. You can make the backup in VerseKit itself and uninstall again afterwards.
 deutsch.DeleteDataFailed=Ein Teil deiner VerseKit-Daten konnte nicht gelöscht werden (vielleicht ist eine Datei noch geöffnet). Er liegt noch an den genannten Orten und kann von Hand gelöscht werden.
 english.DeleteDataFailed=Part of your VerseKit data could not be deleted (perhaps a file is still open). It is still at the places shown and can be deleted by hand.
 
@@ -895,6 +909,38 @@ begin
   end;
 end;
 
+{ The backup before the own data go: the player is asked (the default answer is "yes"), the program makes it next
+  to the data folder (`data_removal::BACKUP_SWITCH`) and reads it back, and the player is told where it lies. A
+  check setup makes it only with /VKDATENSICHERN. Returns False when the data must NOT go: the backup was wanted
+  and could not be made, so the data stay where they are and the player is told. No data to save is no reason to
+  stop. }
+function BackupBeforeRemoval(): Boolean;
+var
+  Wanted: Boolean;
+  Answer: String;
+  Lines: TArrayOfString;
+  Code: Integer;
+begin
+  Result := True;
+#ifdef TestRun
+  Wanted := HasSwitch('/VKDATENSICHERN');
+#else
+  Wanted := MsgBox(CustomMessage('BackupQuestion'), mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES;
+#endif
+  if not Wanted then
+    Exit;
+  UninstallProgressForm.StatusLabel.Caption := CustomMessage('BackingUp');
+  Answer := ExpandConstant('{tmp}\backup.txt');
+  Code := RunOnData('--eigene-daten-sichern ' + AddQuotes(Answer));
+  if (Code = 0) and LoadStringsFromFile(Answer, Lines) and (GetArrayLength(Lines) > 0) then
+    SuppressibleMsgBox(FmtMessage(CustomMessage('BackupMade'), [Trim(Lines[0])]), mbInformation, MB_OK, IDOK)
+  else if Code <> 3 then
+  begin
+    SuppressibleMsgBox(CustomMessage('BackupFailed'), mbError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
+
 { The question whether the player's own data go too, with their places; asked only when uninstalling by hand,
   "No" is the default. A silent uninstall never removes them. A check setup takes the answer "yes" from
   /VKDATENLOESCHEN, without a question. Then the program removes them itself, only its own files
@@ -926,6 +972,8 @@ begin
     Chosen := MsgBox(FmtMessage(CustomMessage('DeleteDataQuestion'), [Clear, Note]), mbConfirmation,
       MB_YESNO or MB_DEFBUTTON2) = IDYES;
   if not Chosen then
+    Exit;
+  if not BackupBeforeRemoval() then
     Exit;
   UninstallProgressForm.StatusLabel.Caption := CustomMessage('DeletingData');
   if RunOnData('--eigene-daten-loeschen') <> 0 then

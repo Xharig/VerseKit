@@ -288,7 +288,8 @@ mod tests {
     fn the_handle_is_read_from_the_login_of_star_citizen_5_and_the_older_lines_keep_their_place() {
         assert_eq!(account_from_text(LOGIN_5), s("Xharig"));
         // The character line of the new game (state unspecified) says nothing of the player.
-        let new_character = "<AccountLoginCharacterStatus_Character> Character: x - name Xharig - state STATE_UNSPECIFIED";
+        let new_character =
+            "<AccountLoginCharacterStatus_Character> Character: x - name Xharig - state STATE_UNSPECIFIED";
         assert_eq!(account_from_text(new_character), None);
         assert_eq!(account_from_text(&format!("{new_character}\n{LOGIN_5}")), s("Xharig"));
         // A log that has the old lines is read as before, the new line comes last.

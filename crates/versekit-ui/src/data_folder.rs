@@ -26,8 +26,8 @@
 //! another part of the program) is shown with who decided, and can be neither chosen
 //! nor moved: a move must never land in a copy of the data or in real data.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::{Arc, Mutex, PoisonError};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, Ui};
 use versekit_core::browser;
@@ -891,7 +891,11 @@ mod tests {
         assert!(!nodes.iter().any(|(role, ..)| *role == Role::ProgressIndicator), "no bar before the first file");
         *state.steps.lock().unwrap() = Some(Progress { stage: Stage::Copy, done: 3, total: 8 });
         let nodes = frame(&ctx, &mut state, Some(&paths), Vec::new());
-        assert!(has(&nodes, "Kopiert und geprüft: 3 von 8 Dateien"), "{:?}", nodes.iter().map(|n| &n.1).collect::<Vec<_>>());
+        assert!(
+            has(&nodes, "Kopiert und geprüft: 3 von 8 Dateien"),
+            "{:?}",
+            nodes.iter().map(|n| &n.1).collect::<Vec<_>>()
+        );
         let bar = nodes.iter().find(|(role, ..)| *role == Role::ProgressIndicator);
         assert!(bar.is_some_and(|(_, name, _)| name.contains("3 von 8")), "the bar names what it counts: {bar:?}");
         assert!(!has(&nodes, "Zieht um …"), "the spinner gives way to the bar");
@@ -923,7 +927,8 @@ mod tests {
                     state.work = Some(Arc::new(Mutex::new(None)));
                     *state.steps.lock().unwrap() = Some(Progress { stage: Stage::Copy, done: 1234, total: 5678 });
                     state.report = Some(Report { good: false, text: t("s_pf_verschachtelt") });
-                    let image = frame(&ctx, scheme, egui::vec2(520.0, 260.0), 2.0, |ui| state.show(ui, scheme, Some(&paths)));
+                    let image =
+                        frame(&ctx, scheme, egui::vec2(520.0, 260.0), 2.0, |ui| state.show(ui, scheme, Some(&paths)));
                     let differ = image.pixels().filter(|p| p.0[..3] != image.get_pixel(0, 0).0[..3]).count();
                     assert!(differ > 2_000, "the row is drawn ({differ} pixels)");
                     let name = format!("umzug-{word}-{id}-{}.png", if strong { "kontrast" } else { "normal" });
@@ -951,7 +956,10 @@ mod tests {
             }
         }
         set_thread_language(LangChoice::De);
-        assert_eq!(step_text(Progress { stage: Stage::Copy, done: 9, total: 5 }), "Kopiert und geprüft: 5 von 5 Dateien");
+        assert_eq!(
+            step_text(Progress { stage: Stage::Copy, done: 9, total: 5 }),
+            "Kopiert und geprüft: 5 von 5 Dateien"
+        );
     }
 
     /// The move started by the page tells its steps to the row: after the end the last one is the clearing.

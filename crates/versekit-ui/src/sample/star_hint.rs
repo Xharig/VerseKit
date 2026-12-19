@@ -48,6 +48,7 @@ impl SamplePage {
             || self.first_backup_hint_open()
             || self.crash_hint_open()
             || self.usage_question_open()
+            || self.retired_notice_open()
         {
             return;
         }

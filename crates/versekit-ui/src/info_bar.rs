@@ -61,6 +61,8 @@ pub struct View<'a> {
     pub players: Option<&'a str>,
     /// The shard in short; `None` while there is none (no game, no join yet).
     pub shard: Option<&'a str>,
+    /// Where the values come from, one per line: it stands below the bar while the pointer is on the bar.
+    pub hint: Option<&'a str>,
     /// The scanned material, only while the scanner is on and reads one.
     pub mining: Option<Mining<'a>>,
     /// Background opacity, 0.3 … 1.0.
@@ -235,11 +237,12 @@ pub fn show_with(ui: &mut Ui, view: &View, mut search: Option<&mut HandleSearch>
     let name = out.drawn.join(" · ");
     area.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
     let drag_help = view.movable && area.hovered();
+    let hint = view.hint.filter(|_| area.hovered());
     if view.movable {
         out.drag = area.drag_started();
         area.on_hover_cursor(CursorIcon::Grab);
     }
-    below(ui, view, search.as_deref_mut(), rect, drag_help, &mut out);
+    below(ui, view, search.as_deref_mut(), rect, (hint, drag_help), &mut out);
     if let Some(search) = search {
         out.typing = search.typing(ui.ctx());
     }
@@ -253,7 +256,7 @@ fn below(
     view: &View,
     mut search: Option<&mut HandleSearch>,
     bar: Rect,
-    drag_help: bool,
+    (hint, drag_help): (Option<&str>, bool),
     out: &mut Output,
 ) {
     let s = view.scheme;
@@ -266,6 +269,8 @@ fn below(
         None
     } else if search.as_deref().is_some_and(|search| search.field_hovered()) {
         Some(t("s_hq_feld_tipp"))
+    } else if let Some(hint) = hint {
+        Some(if drag_help { format!("{hint}\n{}", t("hinweis_ziehen")) } else { hint.to_string() })
     } else if drag_help {
         Some(t("hinweis_ziehen"))
     } else {
@@ -360,7 +365,7 @@ mod tests {
     }
 
     fn view<'a>(scheme: &'a Scheme, shard: Option<&'a str>, mining: Option<Mining<'a>>) -> View<'a> {
-        View { scheme, fps: None, players: None, shard, mining, opacity: 0.93, movable: false }
+        View { scheme, fps: None, players: None, shard, hint: None, mining, opacity: 0.93, movable: false }
     }
 
     /// The frame rates stand left of the shard while they are read, inside the width; without them the bar is

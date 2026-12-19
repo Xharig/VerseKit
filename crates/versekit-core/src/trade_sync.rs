@@ -39,6 +39,8 @@ pub struct Pass {
     pub places: bool,
     pub selling: Update,
     pub ships: bool,
+    /// The data of the fleet analysis are fresh (fetched from the Fleetmanifest within a day).
+    pub fleet: bool,
 }
 
 /// One pass over the lists at the time `now` (seconds since 1970).
@@ -51,6 +53,7 @@ pub fn pass(paths: &Paths, now: f64, fetch: Fetch<'_>) -> Pass {
         places: places::update(paths, now, fetch),
         selling: selling::update(paths, now, false, fetch),
         ships: ship_market::update(paths, now, fetch),
+        fleet: crate::fleet_analysis::remote::refresh(paths, now, fetch),
     }
 }
 
@@ -65,7 +68,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let home = folder.to_string_lossy().into_owned();
-        let host = crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &home)], &home);
+        let host =
+            crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &home)], &home);
         let paths = Paths::new(host);
         let asked = std::sync::atomic::AtomicUsize::new(0);
         let fetch = |_: &str| -> Result<Vec<u8>, FetchError> {

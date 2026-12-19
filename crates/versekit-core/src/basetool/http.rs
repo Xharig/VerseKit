@@ -202,7 +202,10 @@ mod tests {
         let transport = HttpTransport::new("", &host).unwrap();
         let request = |url: &str| Request { method: "GET".into(), url: url.into(), headers: vec![], body: None };
         let refused = transport.send(&request("https://ingest.profit-base.online/exchange/v1")).unwrap_err();
-        assert_eq!((refused.code.as_str(), refused.problem_text("detail")), ("NETWORK", Some(crate::envvars::ENV_NO_NET)));
+        assert_eq!(
+            (refused.code.as_str(), refused.problem_text("detail")),
+            ("NETWORK", Some(crate::envvars::ENV_NO_NET))
+        );
         let online = HttpTransport::new("", &Host::new(Flavor::Posix, &[], "/")).unwrap();
         let insecure = online.send(&request("http://example.org/")).unwrap_err();
         assert_eq!(insecure.problem_text("detail"), Some("InsecureAddress"));

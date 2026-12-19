@@ -24,6 +24,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
+use versekit_core::game_rates::Rates;
 use versekit_core::telemetry::board::Board;
 use versekit_core::telemetry::catalog::Reading;
 use versekit_core::telemetry::look::Gauge;
@@ -63,6 +64,8 @@ pub struct Shown {
     pub balance: bool,
     /// Something outside the overlay wants every message (the Stream Deck).
     pub every: bool,
+    /// The parts of the info line switched on, while the telemetry is read for them.
+    pub rates: Option<versekit_core::shard::Show>,
 }
 
 /// The pace of the pictures the telemetry asks for.
@@ -130,6 +133,13 @@ fn picture(shown: &Shown, state: &State, now: Instant) -> u64 {
     }
     if shown.every {
         state.messages().hash(&mut h);
+    }
+    if let Some(show) = shown.rates {
+        // As the line writes them: a change below what it shows draws nothing.
+        let rates = Rates::of_telemetry(state, now);
+        let lang = versekit_core::language::Lang::De;
+        versekit_core::game_rates::fps_part(&rates, show, lang).hash(&mut h);
+        rates.shard.map(|(name, _)| name).hash(&mut h);
     }
     h.finish()
 }
@@ -229,7 +239,9 @@ mod tests {
     fn values_that_change_with_every_message_draw_at_most_ten_pictures_a_second() {
         let (before, shortest_before) = pictures(10, TICK, TWENTY_A_SECOND, true, |n| (n, 0));
         let (after, shortest_after) = pictures(10, TICK, TWENTY_A_SECOND, false, |n| (n, 0));
-        eprintln!("pictures in 10 s at 20 messages/s, values changing: before {before} (shortest gap {shortest_before:?}), after {after} (shortest gap {shortest_after:?})");
+        eprintln!(
+            "pictures in 10 s at 20 messages/s, values changing: before {before} (shortest gap {shortest_before:?}), after {after} (shortest gap {shortest_after:?})"
+        );
         assert!(after <= 10 * 10 + 1, "{after} pictures in 10 s");
         assert!(shortest_after >= GAP, "two pictures {shortest_after:?} apart");
         assert!(after < before, "{after} pictures after, {before} before");

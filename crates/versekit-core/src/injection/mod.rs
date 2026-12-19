@@ -311,7 +311,11 @@ fn side_channel_of(paths: &Paths, ini: &str) -> Option<(String, String)> {
     if paths.game_folder().is_some_and(|main| same(&main, &root)) {
         return None;
     }
-    paths.installed_channels().into_iter().find(|(_, folder, _)| same(folder, &root)).map(|(name, folder, _)| (name, folder))
+    paths
+        .installed_channels()
+        .into_iter()
+        .find(|(_, folder, _)| same(folder, &root))
+        .map(|(name, folder, _)| (name, folder))
 }
 
 /// The note of original texts that belongs to the text file `ini`: `injektion-urtext@<CHANNEL>.json` for a file of
@@ -607,8 +611,7 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
     // Original texts of another file that is still there would put that
     // file's wording (maybe another language) into this one: not used here.
     // On purpose unlike 4.12, which takes the note whatever file it names.
-    let mut origtext_old =
-        if origtext_held_for_other(paths, ini) { Map::new() } else { load_origtext_for(paths, ini) };
+    let mut origtext_old = if origtext_held_for_other(paths, ini) { Map::new() } else { load_origtext_for(paths, ini) };
     let mut origtext_new = Map::new();
     let fallback = fallback_form(paths, &origtext_old, ini);
     // A line we added for a crafted item that now holds another text is the
@@ -644,7 +647,8 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
             .iter()
             .filter_map(|line| form::split_line(line))
             .filter(|(key, _, text)| {
-                key.starts_with(asop::PREFIX) && asop::original_lost(key, text, &origtext_old, &asop::entry(&names, key).0)
+                key.starts_with(asop::PREFIX)
+                    && asop::original_lost(key, text, &origtext_old, &asop::entry(&names, key).0)
             })
             .map(|(key, _, _)| key)
             .collect();
@@ -762,7 +766,7 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
     // whose amounts the table does not know).
     let tiers_on = !remove_only && paths.setting_bool(SETTING_TITLE_REWARD, true);
     let tiers_of = |key: &str| -> String { if tiers_on { reputation::tiers_text(table, key) } else { String::new() } };
-    let terms_of =|title: &str, skip_known: bool| {
+    let terms_of = |title: &str, skip_known: bool| {
         terms::entry_for(&table.terms, title).map(|e| terms::lines(e, &words, skip_known)).unwrap_or_default()
     };
     // Every other contract whose terms are known gets a short block of its own, found by its description key.
@@ -776,7 +780,8 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
     };
     // The titles a description belongs to: those the terms name for it; what they say counts only where they agree.
     let titles_of = |description: &str| contract_desc.get(&description.to_lowercase()).cloned().unwrap_or_default();
-    let reputation_of = |titles: &[String]| terms::agreed(titles, |t| reputation::line(table, t, words.gain_at, words.gain_unknown));
+    let reputation_of =
+        |titles: &[String]| terms::agreed(titles, |t| reputation::line(table, t, words.gain_at, words.gain_unknown));
     let region_of = |titles: &[String]| terms::agreed(titles, |t| reputation::region_line(table, t, words.region));
     let contract_block_for = |description: &str| {
         let titles = titles_of(description);
@@ -796,7 +801,8 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
     let block_for = |entry: &Map, description: &str| {
         let title = field(entry, "titel_key").filter(|v| truthy(Some(v))).map(py_str).unwrap_or_default();
         let known = !title.is_empty()
-            && (terms::entry_for(&table.terms, &title).is_some() || !reputation::line(table, &title, "x", "x").is_empty());
+            && (terms::entry_for(&table.terms, &title).is_some()
+                || !reputation::line(table, &title, "x", "x").is_empty());
         let titles = if known { vec![title] } else { titles_of(description) };
         let ctx = BlockContext {
             words: &words,
@@ -940,9 +946,8 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
         .iter()
         .filter_map(|gap| match &gap.name {
             Some(name) => {
-                let tag = (!name_suffix.is_empty())
-                    .then(|| inputs.original_specs.get(&gap.key.to_lowercase()))
-                    .flatten();
+                let tag =
+                    (!name_suffix.is_empty()).then(|| inputs.original_specs.get(&gap.key.to_lowercase())).flatten();
                 Some((gap.key.as_str(), tag.map_or_else(|| name.clone(), |tag| form::name_with_detail(name, tag))))
             }
             None => {
@@ -1054,9 +1059,10 @@ fn covered_frames(
         .keys()
         .filter(|key| {
             let key: &str = key;
-            let entry = notes.titles.get(key).or_else(|| notes.texts.get(key)).or_else(|| {
-                key.to_lowercase().contains("_desc").then(|| notes.stems.get(&form::stem(key))).flatten()
-            });
+            let entry =
+                notes.titles.get(key).or_else(|| notes.texts.get(key)).or_else(|| {
+                    key.to_lowercase().contains("_desc").then(|| notes.stems.get(&form::stem(key))).flatten()
+                });
             match entry {
                 Some(entry) => family_noted(entry),
                 None => described_elsewhere(key),
@@ -1122,7 +1128,8 @@ fn formed_names(
             (shown != name.text && Some(shown.as_str()) != now).then(|| (*key).to_string())
         })
         .collect();
-    let skip: HashSet<String> = ours.keys().filter(|lower| !held.get(*lower).is_some_and(|(key, _)| foreign.contains(*key))).cloned().collect();
+    let skip: HashSet<String> =
+        ours.keys().filter(|lower| !held.get(*lower).is_some_and(|(key, _)| foreign.contains(*key))).cloned().collect();
     (derive(&skip), foreign)
 }
 

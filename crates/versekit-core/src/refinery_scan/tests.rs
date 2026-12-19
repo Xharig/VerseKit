@@ -468,7 +468,10 @@ fn the_german_head_cut_to_ausbeu_still_finds_the_table_and_its_lines() {
         let mut ocr = FakeOcr { words, calls: 0 };
         let (jobs, _) = read_image((5120, 1440), None, &mut ocr, &index, &Digits::default(), None).expect("read");
         // The number below `ANZ.` slips neither into the quality nor into the yield.
-        assert_eq!(jobs.iter().map(|j| j.text.as_str()).collect::<Vec<_>>(), ["Gold 553 122 cSCU\nTungsten 531 234 cSCU"]);
+        assert_eq!(
+            jobs.iter().map(|j| j.text.as_str()).collect::<Vec<_>>(),
+            ["Gold 553 122 cSCU\nTungsten 531 234 cSCU"]
+        );
     }
 }
 
@@ -505,7 +508,10 @@ fn a_head_missed_in_one_reading_leaves_its_numbers_in_their_own_column() {
         sized("87", 1442.0, 180.0, 12.0, 12.0),
     ]);
     let parsed = parse_rows(&table, &index);
-    assert_eq!(parsed.iter().map(|r| (r.quality, r.amount)).collect::<Vec<_>>(), [(Some(664), None), (Some(907), Some(192))]);
+    assert_eq!(
+        parsed.iter().map(|r| (r.quality, r.amount)).collect::<Vec<_>>(),
+        [(Some(664), None), (Some(907), Some(192))]
+    );
 }
 
 #[test]
@@ -516,7 +522,8 @@ fn heads_read_into_one_word_are_cut_apart_and_the_table_is_found() {
         .filter(|w| !(w.t == "(CSCU)" || w.t == "OUAUTiT" || (w.t == "AUSBEUTE" && w.x > 2200.0 && w.y < 900.0)))
         .chain([sized("(CSCWALlTäAUSBEU", 2140.0, 560.0, 200.0, 9.0)])
         .collect();
-    let split = split_heads(&[sized("(CSCWALlTäAUSBEU", 2140.0, 560.0, 200.0, 9.0), sized("AUSBEUTE", 0.0, 0.0, 50.0, 9.0)]);
+    let split =
+        split_heads(&[sized("(CSCWALlTäAUSBEU", 2140.0, 560.0, 200.0, 9.0), sized("AUSBEUTE", 0.0, 0.0, 50.0, 9.0)]);
     assert_eq!(split.iter().map(|w| w.t.as_str()).collect::<Vec<_>>(), ["(CSCWALlTä", "AUSBEU", "AUSBEUTE"]);
     assert_eq!(find_tables(&words, 5120, 1440).len(), 1);
     let index = index_of(&["Gold", "Tungsten", "Iron", "Torite"]);
@@ -650,8 +657,9 @@ fn a_terminal_seen_without_a_table_is_said_to_be_covered() {
     assert!(jobs.is_empty());
     // A table read is never covered.
     let mut sure = FakeOcr { words: wide_screen(true), calls: 0 };
-    let (jobs, _) = read_image((5120, 1440), None, &mut sure, &index_of(&["Gold", "Tungsten"]), &Digits::default(), None)
-        .expect("read");
+    let (jobs, _) =
+        read_image((5120, 1440), None, &mut sure, &index_of(&["Gold", "Tungsten"]), &Digits::default(), None)
+            .expect("read");
     assert!(!jobs[0].covered);
 }
 
@@ -1055,7 +1063,8 @@ fn places(names: &[&str]) -> Vec<String> {
     names.iter().map(|s| s.to_string()).collect()
 }
 
-const PLACES: [&str; 5] = ["Area18", "ARC-L1 Wide Forest Station", "HUR-L1 Green Glade Station", "Levski", "Seraphim Station"];
+const PLACES: [&str; 5] =
+    ["Area18", "ARC-L1 Wide Forest Station", "HUR-L1 Green Glade Station", "Levski", "Seraphim Station"];
 
 /// The top of the terminal as the recognition reads it: the small system line, the name of the station in big
 /// letters (`name`, one word per entry), the head of the profile under it and the list of materials below.
@@ -1095,8 +1104,10 @@ fn the_name_over_the_station_profile_is_the_place_from_the_list() {
 fn without_a_sure_hit_there_is_no_station() {
     let list = places(&PLACES);
     // No head of the profile read: the name alone is not enough.
-    let no_head: Vec<Word> =
-        terminal_top(&["ARC-L1", "WIDE", "FOREST", "STATION"], "PROFIL").into_iter().filter(|w| w.t != "PROFIL").collect();
+    let no_head: Vec<Word> = terminal_top(&["ARC-L1", "WIDE", "FOREST", "STATION"], "PROFIL")
+        .into_iter()
+        .filter(|w| w.t != "PROFIL")
+        .collect();
     assert_eq!(station(&no_head, &list), None);
     // A station the list does not know, part of a name, or a misread letter that is no lookalike.
     assert_eq!(station(&terminal_top(&["CRU-L1", "AMBITIOUS", "DREAM", "STATION"], "PROFIL"), &list), None);
@@ -1108,9 +1119,7 @@ fn without_a_sure_hit_there_is_no_station() {
     assert_eq!(station(&two, &list), None);
     // Two heads with another place over each: not sure either.
     let mut twice = terminal_top(&["ARC-L1", "WIDE", "FOREST", "STATION"], "PROFIL");
-    twice.extend(
-        terminal_top(&["SERAPHIM", "STATION"], "PROFILE").into_iter().map(|w| Word { y: w.y + 500.0, ..w }),
-    );
+    twice.extend(terminal_top(&["SERAPHIM", "STATION"], "PROFILE").into_iter().map(|w| Word { y: w.y + 500.0, ..w }));
     assert_eq!(station(&twice, &list), None);
     // The same row far above the head counts not: ten heights of the head at most.
     let far: Vec<Word> = terminal_top(&["ARC-L1", "WIDE", "FOREST", "STATION"], "PROFIL")
@@ -1150,7 +1159,10 @@ fn a_spot_read_twice_and_stray_strokes_still_give_the_name() {
     assert_eq!(station(&strokes, &list).as_deref(), Some("ARC-L1 Wide Forest Station"));
     // A 5 read as S, a | at the front of a word as I.
     let lagrange = places(&["CRU-L5 Wide Station"]);
-    assert_eq!(station(&terminal_top(&["CRU-LS", "W|DE", "STATI0N"], "PROFIL"), &lagrange).as_deref(), Some("CRU-L5 Wide Station"));
+    assert_eq!(
+        station(&terminal_top(&["CRU-LS", "W|DE", "STATI0N"], "PROFIL"), &lagrange).as_deref(),
+        Some("CRU-L5 Wide Station")
+    );
 }
 
 #[test]
@@ -1175,9 +1187,15 @@ fn every_job_of_a_reading_carries_the_station_above_it() {
     assert_eq!(jobs[0].text, "Gold 553 122 cSCU\nTungsten 531 234 cSCU", "the lines stay as they were");
     // Counter-check: an index without places reads no station.
     let mut ocr = FakeOcr { words, calls: 0 };
-    let (jobs, _) =
-        read_image((5120, 1440), None, &mut ocr, &index_of(&["Gold", "Tungsten", "Iron", "Torite"]), &Digits::default(), None)
-            .expect("read");
+    let (jobs, _) = read_image(
+        (5120, 1440),
+        None,
+        &mut ocr,
+        &index_of(&["Gold", "Tungsten", "Iron", "Torite"]),
+        &Digits::default(),
+        None,
+    )
+    .expect("read");
     assert!(jobs.iter().all(|j| j.station.is_empty()));
 }
 
@@ -1438,8 +1456,23 @@ fn a_name_cut_short_is_the_one_material_it_begins() {
 #[test]
 fn a_name_read_with_mistaken_characters_is_its_material_when_one_leads_clearly() {
     let ores = [
-        "Agricium", "Aluminum", "Beryl", "Bexalite", "Borase", "Copper", "Corundum", "Gold", "Hephaestanite", "Iron",
-        "Laranite", "Quantainium", "Quartz", "Taranite", "Tin", "Titanium", "Tungsten",
+        "Agricium",
+        "Aluminum",
+        "Beryl",
+        "Bexalite",
+        "Borase",
+        "Copper",
+        "Corundum",
+        "Gold",
+        "Hephaestanite",
+        "Iron",
+        "Laranite",
+        "Quantainium",
+        "Quartz",
+        "Taranite",
+        "Tin",
+        "Titanium",
+        "Tungsten",
     ];
     let index = index_of(&ores);
     // Letters and digits the recognition mistakes for one another, and `rn` read for `m`.

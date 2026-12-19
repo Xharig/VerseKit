@@ -37,7 +37,8 @@
 //! window stayed open, as counts per step of [`WINDOW_STEPS`]). A receiver of before 5.9 refuses unknown fields with
 //! 400: then the same report goes out once more without the four, and their counters wait for the next one.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use crate::basetool::http::{Request, Transport};
@@ -740,6 +741,102 @@ fn merge_aliases(state: Map) -> Map {
     out
 }
 
+// ------------------------------------------------------------ the plugins
+
+/// What the plugins of the Stream Deck and of Touch Portal did since this program started.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginsSeen {
+    pub stream_deck: bool,
+    /// The version the Stream Deck plugin named itself with (digits and dots only).
+    pub stream_deck_version: Option<String>,
+    pub touch_portal: bool,
+}
+
+const NOTHING_SEEN: PluginsSeen = PluginsSeen { stream_deck: false, stream_deck_version: None, touch_portal: false };
+#[cfg(not(test))]
+static PLUGINS_SEEN: Mutex<PluginsSeen> = Mutex::new(NOTHING_SEEN);
+// In tests every thread keeps its own record: a test that talks to the plugin server does not change the report
+// another test sends at the same time.
+#[cfg(test)]
+thread_local! {
+    static PLUGINS_SEEN: std::cell::RefCell<PluginsSeen> = const { std::cell::RefCell::new(NOTHING_SEEN) };
+}
+static STARTED: OnceLock<Instant> = OnceLock::new();
+
+/// How long the program runs before "no plugin asked yet" counts as "no plugin": the plugin of a running Stream
+/// Deck or Touch Portal asks within moments, but the first report goes out at the start.
+pub const PLUGIN_SETTLE: Duration = Duration::from_secs(180);
+
+fn started() -> Instant {
+    *STARTED.get_or_init(Instant::now)
+}
+
+/// Runs `change` on the record of what the plugins did.
+fn with_seen<R>(change: impl FnOnce(&mut PluginsSeen) -> R) -> R {
+    #[cfg(not(test))]
+    {
+        change(&mut PLUGINS_SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+    #[cfg(test)]
+    {
+        PLUGINS_SEEN.with_borrow_mut(change)
+    }
+}
+
+/// A plugin asked for the state: the Stream Deck plugin, or the one of Touch Portal.
+pub fn note_plugin_contact(touch_portal: bool) {
+    started();
+    with_seen(|seen| {
+        if touch_portal {
+            seen.touch_portal = true;
+        } else {
+            seen.stream_deck = true;
+        }
+    });
+}
+
+/// The Stream Deck plugin told its version; kept only as digits and dots (at most four numbers).
+pub fn note_plugin_version(version: &str) {
+    if plugin_version_ok(version) {
+        with_seen(|seen| seen.stream_deck_version = Some(version.to_string()));
+    }
+}
+
+/// Three or four numbers with dots (`5.11.0` or `5.11.0.12345`), as the receiver takes them: the first three up to
+/// three digits, the fourth up to five.
+pub fn plugin_version_ok(version: &str) -> bool {
+    let parts: Vec<&str> = version.split('.').collect();
+    (3..=4).contains(&parts.len())
+        && parts
+            .iter()
+            .enumerate()
+            .all(|(i, p)| (1..=if i == 3 { 5 } else { 3 }).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The fields of the report about the plugins: whether each was connected while the program ran, and the version
+/// of the Stream Deck plugin. Nothing else about them: no device, no key, no identifier. A plugin that did not
+/// ask yet says nothing before [`PLUGIN_SETTLE`] has passed (unknown, not "no").
+pub fn plugin_fields(seen: &PluginsSeen, uptime: Duration) -> Map {
+    let settled = uptime >= PLUGIN_SETTLE;
+    let mut out = Map::new();
+    if seen.stream_deck || settled {
+        out.push(("sd_verbunden".into(), Value::Bool(seen.stream_deck)));
+    }
+    if let (true, Some(version)) = (seen.stream_deck, &seen.stream_deck_version) {
+        out.push(("sd_version".into(), Value::str(version)));
+    }
+    if seen.touch_portal || settled {
+        out.push(("tp_verbunden".into(), Value::Bool(seen.touch_portal)));
+    }
+    out
+}
+
+/// [`plugin_fields`] for now.
+pub fn plugin_fields_now() -> Map {
+    let uptime = started().elapsed();
+    with_seen(|seen| plugin_fields(seen, uptime))
+}
+
 /// The fields of the report: pairs cut to the most frequent ones, every
 /// counter at most [`MAX_COUNT`], sorted as 4.12 sorts (`page_usage.outgoing`).
 pub fn outgoing(state: &Value) -> Map {
@@ -863,11 +960,160 @@ pub struct PageUsage {
     version: String,
     started: Instant,
     state: Mutex<State>,
+    queue: Queue,
+}
+
+/// One step of counting waiting for the worker of [`PageUsage::submit`]; `at` is the time of the call on the clock of
+/// [`PageUsage::now`], so a step that waits for the write lock counts as when it happened.
+enum Step {
+    WindowOpened { at: f64 },
+    GroupToggled,
+    PageOpened { page: String, route: Option<String>, at: f64 },
+    Action(String),
+    Event(String),
+    WindowClosed { at: f64 },
+    SetupReached(String),
+}
+
+/// The steps of counting that wait for the worker thread, in the order they were handed over.
+#[derive(Default)]
+struct Queue {
+    /// The way to the worker, started with the first step.
+    sender: Mutex<Option<mpsc::Sender<Step>>>,
+    /// Steps handed over and not done yet.
+    pending: Mutex<usize>,
+    done: Condvar,
+}
+
+/// Every counting that started a worker, so the end of the program can wait for the steps still pending ([`finish`]).
+static WORKING: Mutex<Vec<Weak<PageUsage>>> = Mutex::new(Vec::new());
+
+/// Marks one step done, also when it panicked.
+struct StepDone<'a>(&'a PageUsage);
+
+impl Drop for StepDone<'_> {
+    fn drop(&mut self) {
+        let mut pending = self.0.queue.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *pending = pending.saturating_sub(1);
+        self.0.queue.done.notify_all();
+    }
 }
 
 impl PageUsage {
     pub fn new(paths: Paths, version: &str) -> PageUsage {
-        PageUsage { paths, version: version.to_string(), started: Instant::now(), state: Mutex::new(State::default()) }
+        PageUsage {
+            paths,
+            version: version.to_string(),
+            started: Instant::now(),
+            state: Mutex::new(State::default()),
+            queue: Queue::default(),
+        }
+    }
+
+    /// Hands a step to the worker thread and returns at once: every step takes [`jsonio::lock_saves`], which waits
+    /// up to 15 seconds for the other process, and the window must never stand for that. The steps run one after
+    /// the other in the order they came. Only where no worker can be started (or its way is gone) the step runs
+    /// here.
+    fn submit(self: &Arc<Self>, step: Step) {
+        *self.queue.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+        let rejected = {
+            let mut sender = self.queue.sender.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if sender.is_none() {
+                *sender = self.start_worker();
+            }
+            match sender.as_ref() {
+                Some(way) => way.send(step).err().map(|failed| failed.0),
+                None => Some(step),
+            }
+        };
+        if let Some(step) = rejected {
+            let _done = StepDone(self);
+            self.apply(step);
+        }
+    }
+
+    /// The thread that does the steps; it ends with the counting (it holds no more than a weak hold on it).
+    fn start_worker(self: &Arc<Self>) -> Option<mpsc::Sender<Step>> {
+        let (way, steps) = mpsc::channel::<Step>();
+        let counting = Arc::downgrade(self);
+        std::thread::Builder::new()
+            .name("nutzung-zaehlen".into())
+            .spawn(move || {
+                while let Ok(step) = steps.recv() {
+                    let Some(usage) = counting.upgrade() else { break };
+                    let _done = StepDone(&usage);
+                    // A step that panics must not end the worker: the steps after it would be lost.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| usage.apply(step)));
+                }
+            })
+            .ok()?;
+        let mut working = WORKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        working.retain(|other| other.strong_count() > 0);
+        working.push(Arc::downgrade(self));
+        Some(way)
+    }
+
+    fn apply(&self, step: Step) {
+        match step {
+            Step::WindowOpened { at } => self.window_opened_at(at),
+            Step::GroupToggled => self.group_toggled(),
+            Step::PageOpened { page, route, at } => self.page_opened(&page, route.as_deref(), Some(at)),
+            Step::Action(key) => self.action(&key),
+            Step::Event(key) => self.event(&key),
+            Step::WindowClosed { at } => self.window_closed(Some(at)),
+            Step::SetupReached(step) => self.setup_reached(&step),
+        }
+    }
+
+    /// Waits until every step handed over so far is done, but no longer than `limit`. `false` when steps are left.
+    pub fn drain(&self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        let mut pending = self.queue.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *pending > 0 {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else { return false };
+            pending = self.queue.done.wait_timeout(pending, left).unwrap_or_else(std::sync::PoisonError::into_inner).0;
+        }
+        true
+    }
+
+    /// [`Self::window_opened`], without waiting for the write lock.
+    pub fn queue_window_opened(self: &Arc<Self>) {
+        let at = self.now(None);
+        self.submit(Step::WindowOpened { at });
+    }
+
+    /// [`Self::group_toggled`], without waiting.
+    pub fn queue_group_toggled(self: &Arc<Self>) {
+        self.submit(Step::GroupToggled);
+    }
+
+    /// [`Self::page_opened`], without waiting for the write lock; a call without a route counts nothing and is not
+    /// handed over.
+    pub fn queue_page_opened(self: &Arc<Self>, page: &str, route: Option<&str>, clock: Option<f64>) {
+        let Some(route) = route else { return };
+        let at = self.now(clock);
+        self.submit(Step::PageOpened { page: page.to_string(), route: Some(route.to_string()), at });
+    }
+
+    /// [`Self::action`], without waiting for the write lock.
+    pub fn queue_action(self: &Arc<Self>, key: &str) {
+        self.submit(Step::Action(key.to_string()));
+    }
+
+    /// [`Self::event`], without waiting for the write lock.
+    pub fn queue_event(self: &Arc<Self>, key: &str) {
+        self.submit(Step::Event(key.to_string()));
+    }
+
+    /// [`Self::window_closed`], without waiting for the write lock.
+    pub fn queue_window_closed(self: &Arc<Self>, clock: Option<f64>) {
+        let at = self.now(clock);
+        self.submit(Step::WindowClosed { at });
+    }
+
+    /// [`Self::setup_reached`], without waiting for the write lock.
+    pub fn queue_setup_reached(self: &Arc<Self>, step: &str) {
+        self.submit(Step::SetupReached(step.to_string()));
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -937,13 +1183,18 @@ impl PageUsage {
 
     /// A new main window: the way starts at no clicks (`page_usage.window_opened`).
     pub fn window_opened(&self) {
+        self.window_opened_at(self.now(None));
+    }
+
+    /// [`Self::window_opened`] for a window that opened at `at` on the clock of [`Self::now`].
+    fn window_opened_at(&self, at: f64) {
         let _saves = jsonio::lock_saves();
         let mut state = self.lock();
         if !self.active() {
             self.drop_all(&mut state);
             return;
         }
-        state.session = Some(Session { opened: self.now(None), ..Session::default() });
+        state.session = Some(Session { opened: at, ..Session::default() });
     }
 
     /// A group of the side bar was opened or closed by a click (`page_usage.group_toggled`).
@@ -1091,6 +1342,8 @@ impl PageUsage {
 
     /// A copy of the kept counters, not yet cut (`page_usage.stored`).
     pub fn stored(&self) -> Map {
+        // What was handed over to the worker counts too, as far as it is done soon.
+        self.drain(DRAIN_BEFORE_REPORT);
         let _saves = jsonio::lock_saves();
         let mut state = self.lock();
         if !self.active() || !self.refresh(&mut state) {
@@ -1187,6 +1440,7 @@ pub fn spawn_ping(paths: Paths, usage: std::sync::Arc<PageUsage>) {
         return;
     }
     register(&usage);
+    started();
     let _ = std::thread::Builder::new().name("nutzung".into()).spawn(move || {
         let Ok(transport) = crate::basetool::http::HttpTransport::new("", &paths.host) else { return };
         loop {
@@ -1226,6 +1480,7 @@ pub fn send_if_due(transport: &dyn Transport, usage: &PageUsage, facts: &Facts, 
     let base = payload(&usage.version, facts, &state);
     let mut full = base.clone();
     full.extend(new_fields(pause(paths, day), &setup_steps(paths), &state));
+    full.extend(plugin_fields_now());
     let post = |report: &Map| -> Option<u16> {
         let request = Request {
             method: "POST".into(),
@@ -1274,14 +1529,34 @@ pub fn register(usage: &Arc<PageUsage>) {
 /// tools, a copy of the data) or while counting is off.
 pub fn count_event(key: &str) {
     if let Some(usage) = COUNTING.get() {
-        usage.event(key);
+        usage.queue_event(key);
     }
 }
 
 /// This installation reached `step` of [`SETUP_STEPS`] ([`PageUsage::setup_reached`]); as [`count_event`].
 pub fn count_setup(step: &str) {
     if let Some(usage) = COUNTING.get() {
-        usage.setup_reached(step);
+        usage.queue_setup_reached(step);
+    }
+}
+
+/// How long the end of the program waits for the steps of counting still pending, all countings together.
+pub const FINISH_WAIT: Duration = Duration::from_secs(2);
+
+/// How long a report waits for the steps of counting handed over before it reads the counters.
+const DRAIN_BEFORE_REPORT: Duration = Duration::from_secs(5);
+
+/// At the end of the program: waits for the steps of counting still pending, no longer than `limit` in all, so
+/// nothing counted is lost and the end never hangs on the write lock of the other process.
+pub fn finish(limit: Duration) {
+    let deadline = Instant::now() + limit;
+    let all: Vec<Arc<PageUsage>> =
+        WORKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().filter_map(Weak::upgrade).collect();
+    for usage in all {
+        if !usage.drain(deadline.saturating_duration_since(Instant::now())) {
+            let left = *usage.queue.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            crate::trail::step(&format!("Zaehlung: {left} Schritte beim Beenden noch offen (Schreibsperre gehalten)"));
+        }
     }
 }
 

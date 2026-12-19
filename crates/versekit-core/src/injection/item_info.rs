@@ -1000,8 +1000,20 @@ mod tests {
 
     fn module_texts() -> ItemTexts {
         [
-            ("d1", keys("item_Mining_Modules_Passive_THCN_Power_BTGL_Name", "item_Mining_Modules_Passive_THCN_Power_BTGL_Name")),
-            ("c1", keys("item_Mining_Modules_Active_GRIN_Charge_BTGL_Name", "item_Mining_Modules_Active_GRIN_Charge_BTGL_Name")),
+            (
+                "d1",
+                keys(
+                    "item_Mining_Modules_Passive_THCN_Power_BTGL_Name",
+                    "item_Mining_Modules_Passive_THCN_Power_BTGL_Name",
+                ),
+            ),
+            (
+                "c1",
+                keys(
+                    "item_Mining_Modules_Active_GRIN_Charge_BTGL_Name",
+                    "item_Mining_Modules_Active_GRIN_Charge_BTGL_Name",
+                ),
+            ),
         ]
         .into_iter()
         .map(|(guid, keys)| (guid.to_string(), keys))

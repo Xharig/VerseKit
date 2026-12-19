@@ -59,7 +59,9 @@ pub struct ErkulCheck {
 impl ErkulCheck {
     /// Everything erkul says is found.
     pub fn equal(&self) -> bool {
-        self.new_found == self.new_total && self.gone_found == self.gone_total && self.changed_found + self.changed_unknown == self.changed_total
+        self.new_found == self.new_total
+            && self.gone_found == self.gone_total
+            && self.changed_found + self.changed_unknown == self.changed_total
     }
 }
 
@@ -150,7 +152,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let started = std::time::Instant::now();
     let before = read(old)?;
     let after = read(new)?;
-    println!("gelesen in {:.1} s; Eintraege alt {}, neu {}", started.elapsed().as_secs_f64(), before.entry_count(), after.entry_count());
+    println!(
+        "gelesen in {:.1} s; Eintraege alt {}, neu {}",
+        started.elapsed().as_secs_f64(),
+        before.entry_count(),
+        after.entry_count()
+    );
     let cmp = stand_diff::compare(&before, &after);
     print_numbers(&cmp);
     if old == new {
@@ -168,7 +175,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let check = check_erkul(&cmp, &erkul);
         println!(
             "Erkul: neu {}/{}, weg {}/{}, geaendert {}/{} (nicht entscheidbar {})",
-            check.new_found, check.new_total, check.gone_found, check.gone_total, check.changed_found, check.changed_total, check.changed_unknown
+            check.new_found,
+            check.new_total,
+            check.gone_found,
+            check.gone_total,
+            check.changed_found,
+            check.changed_total,
+            check.changed_unknown
         );
         if check.equal() {
             println!("ERGEBNIS gleich");
@@ -202,8 +215,13 @@ mod tests {
 
     #[test]
     fn erkul_and_the_own_comparison_agree_when_what_erkul_names_is_found() {
-        let cmp = stand_diff::compare(&stand("a", &[("x", 1), ("y", 2), ("z", 3)]), &stand("b", &[("x", 5), ("y", 2), ("w", 9)]));
-        let patch = erkul(r#"{"categories": [{"kind": "ships", "added": [{"id": "W"}], "removed": [{"name": "z"}], "modified": [{"className": "x"}]}]}"#);
+        let cmp = stand_diff::compare(
+            &stand("a", &[("x", 1), ("y", 2), ("z", 3)]),
+            &stand("b", &[("x", 5), ("y", 2), ("w", 9)]),
+        );
+        let patch = erkul(
+            r#"{"categories": [{"kind": "ships", "added": [{"id": "W"}], "removed": [{"name": "z"}], "modified": [{"className": "x"}]}]}"#,
+        );
         let check = check_erkul(&cmp, &patch);
         assert_eq!((check.new_found, check.new_total, check.gone_found, check.changed_found), (1, 1, 1, 1));
         assert!(check.equal());
@@ -212,7 +230,8 @@ mod tests {
     #[test]
     fn an_item_erkul_names_that_the_own_comparison_missed_is_a_difference() {
         let cmp = stand_diff::compare(&stand("a", &[("x", 1)]), &stand("b", &[("x", 1)]));
-        let patch = erkul(r#"{"categories": [{"kind": "ships", "added": [{"id": "ghost"}], "removed": [], "modified": []}]}"#);
+        let patch =
+            erkul(r#"{"categories": [{"kind": "ships", "added": [{"id": "ghost"}], "removed": [], "modified": []}]}"#);
         let check = check_erkul(&cmp, &patch);
         assert_eq!((check.new_found, check.new_total), (0, 1));
         assert!(!check.equal());

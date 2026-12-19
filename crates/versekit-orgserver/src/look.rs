@@ -268,7 +268,8 @@ pub(crate) fn page(german: bool, org: &str, tag: &str, title: &str, body: &str) 
 /// A whole page as [`page`] with `head` (markup of this server only) at the end of the head.
 pub(crate) fn page_with_head(german: bool, org: &str, tag: &str, title: &str, body: &str, head: &str) -> String {
     let lang = pick(german, "de", "en");
-    let tag = if tag.is_empty() { String::new() } else { format!("<span class=\"etikett\">{}</span>", escape_html(tag)) };
+    let tag =
+        if tag.is_empty() { String::new() } else { format!("<span class=\"etikett\">{}</span>", escape_html(tag)) };
     let runs = pick(
         german,
         "Läuft mit dem offenen <a href=\"{p}\">VerseKit</a>-Orga-Standard <span class=\"ganz\">(versekit-org v1)</span>.",

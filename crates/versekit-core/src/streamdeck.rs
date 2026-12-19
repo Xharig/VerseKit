@@ -65,7 +65,6 @@ pub const STATE_FIELDS: &[&str] = &[
     "farben",
     "overlay",
     "hauptfenster",
-    "anti_afk",
     "raffinerie",
     "contested",
     "konto",
@@ -229,6 +228,8 @@ pub fn telemetry_field(
         _ => Value::Null,
     };
     json!({
+        "symbol": catalog::icon_of(entry, Some(reading)),
+        "zahl": reading.number().filter(|n| n.is_finite()),
         "wert": catalog::shown_in(lang, entry, reading),
         "kurz": catalog::short_in(lang, entry, reading),
         "anteil": share,
@@ -243,6 +244,18 @@ pub fn telemetry_field(
 pub fn telemetry_of(state: &State, key: &str) -> Option<(String, Option<f64>)> {
     let field = state.get(FIELD_TELEMETRY)?.get(key)?;
     Some((field["kurz"].as_str()?.to_string(), field["anteil"].as_f64()))
+}
+
+/// The number behind the value `key` of the telemetry a state carries (seconds, metres, a level), where it is one.
+pub fn telemetry_number(state: &State, key: &str) -> Option<f64> {
+    state.get(FIELD_TELEMETRY)?.get(key)?.get("zahl")?.as_f64()
+}
+
+/// The symbol of the value `key` of the telemetry a state carries, as its reading calls for ([`catalog::icon_of`]).
+///
+/// [`catalog::icon_of`]: crate::telemetry::catalog::icon_of
+pub fn telemetry_symbol(state: &State, key: &str) -> Option<String> {
+    Some(state.get(FIELD_TELEMETRY)?.get(key)?.get("symbol")?.as_str()?.to_string())
 }
 
 /// The direction of a heading `key` of the telemetry a state carries (`NW`), for the line of a dial.
@@ -429,12 +442,27 @@ pub fn game_action_name(action: &str, game_name: &str, own_text: bool, lang: cra
 
 /// Words after the first that stay small in a short name.
 const SMALL_WORDS: [&str; 17] = [
-    "scannen", "sperren", "an/aus", "wischen", "anfordern", "zurück", "wechseln", "laden", "bündeln", "anpassen", "brechen",
-    "zerlegen", "links", "rechts", "mitte", "reset", "euch",
+    "scannen",
+    "sperren",
+    "an/aus",
+    "wischen",
+    "anfordern",
+    "zurück",
+    "wechseln",
+    "laden",
+    "bündeln",
+    "anpassen",
+    "brechen",
+    "zerlegen",
+    "links",
+    "rechts",
+    "mitte",
+    "reset",
+    "euch",
 ];
 
 /// Short names and words written as they are.
-const FIXED_WORDS: [(&str, &str); 17] = [
+const FIXED_WORDS: [(&str, &str); 16] = [
     ("GRÜSSEN", "Grüßen"),
     ("VTOL", "VTOL"),
     ("NAV", "NAV"),
@@ -445,7 +473,6 @@ const FIXED_WORDS: [(&str, &str); 17] = [
     ("MOBIGLAS", "mobiGlas"),
     ("3RD", "3rd"),
     ("ON/OFF", "on/off"),
-    ("ANTI-AFK", "Anti-AFK"),
     ("CRUISE", "Cruise"),
     ("AUEC", "aUEC"),
     ("FAQ", "FAQ"),
@@ -471,7 +498,10 @@ pub fn written(text: &str, lang: crate::language::Lang) -> String {
                 return kept;
             }
             let low = word.to_lowercase();
-            if i > 0 && (SMALL_WORDS.contains(&low.as_str()) || (english && matches!(low.as_str(), "on/off" | "left" | "right"))) {
+            if i > 0
+                && (SMALL_WORDS.contains(&low.as_str())
+                    || (english && matches!(low.as_str(), "on/off" | "left" | "right")))
+            {
                 return low;
             }
             low.split('-')
@@ -809,7 +839,8 @@ pub fn write_game_keys(paths: &Paths, profile: &crate::controls::Profile, mark: 
     if crate::list_guard::refuses("streamdeck.game_keys", "Stream Deck", keys.len(), before) {
         return false;
     }
-    let text = serde_json::to_string_pretty(&json!({"fassung": 1, "stand": mark, "aktionen": keys})).unwrap_or_default();
+    let text =
+        serde_json::to_string_pretty(&json!({"fassung": 1, "stand": mark, "aktionen": keys})).unwrap_or_default();
     match crate::jsonio::write_text_atomic(&target, &text, crate::jsonio::Newline::Keep) {
         Ok(()) => true,
         Err(error) => {
@@ -849,7 +880,8 @@ pub fn remove_key_file(paths: &Paths, pid: u32) {
 
 /// Removes the key file `target`, if it is the one of `pid`.
 pub fn remove_key_file_at(target: &str, pid: u32) {
-    let ours = std::fs::read_to_string(target).ok().and_then(|text| KeyFile::parse(&text)).is_some_and(|f| f.pid == pid);
+    let ours =
+        std::fs::read_to_string(target).ok().and_then(|text| KeyFile::parse(&text)).is_some_and(|f| f.pid == pid);
     if ours {
         let _ = crate::jsonio::remove_file(target);
     }
@@ -883,7 +915,9 @@ pub fn test_key_file() -> Option<String> {
     }
     #[cfg(not(windows))]
     {
-        std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()).map(|dir| test_key_file_in(std::path::Path::new(&dir)))
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map(|dir| test_key_file_in(std::path::Path::new(&dir)))
     }
 }
 
@@ -952,7 +986,11 @@ pub struct AppHints {
 /// The Stream Deck program by the hints, the first that holds: the folder under the programs, the registry, a
 /// running process, then its data folder (installed elsewhere, where the program file is not known). The plugin is
 /// installed by opening its file, which works wherever the program lies.
-pub fn app_from(hints: &AppHints, is_file: impl Fn(&std::path::Path) -> bool, is_dir: impl Fn(&std::path::Path) -> bool) -> Option<AppFound> {
+pub fn app_from(
+    hints: &AppHints,
+    is_file: impl Fn(&std::path::Path) -> bool,
+    is_dir: impl Fn(&std::path::Path) -> bool,
+) -> Option<AppFound> {
     use std::path::Path;
     let exe = "StreamDeck.exe";
     let found = |path: std::path::PathBuf, by| Some(AppFound { path: path.to_string_lossy().into_owned(), by });
@@ -977,15 +1015,24 @@ pub fn app_from(hints: &AppHints, is_file: impl Fn(&std::path::Path) -> bool, is
     if let Some(running) = &hints.running {
         return found(Path::new(running).to_path_buf(), "prozess");
     }
-    hints.data_folder.as_deref().filter(|f| is_dir(Path::new(f))).and_then(|f| found(Path::new(f).to_path_buf(), "daten"))
+    hints
+        .data_folder
+        .as_deref()
+        .filter(|f| is_dir(Path::new(f)))
+        .and_then(|f| found(Path::new(f).to_path_buf(), "daten"))
 }
 
 /// Looks for the Stream Deck program: under the programs, in the registry (`App Paths`, the uninstall entries), as
 /// a running process and by its data folder ([`app_from`]).
 pub fn app_found(host: &crate::paths::Host) -> Option<AppFound> {
     let mut hints = AppHints {
-        program_folders: ["ProgramFiles", "ProgramW6432"].iter().filter_map(|n| host.var_set(n).map(String::from)).collect(),
-        data_folder: host.var_set("APPDATA").map(|a| std::path::Path::new(a).join("Elgato").join("StreamDeck").to_string_lossy().into_owned()),
+        program_folders: ["ProgramFiles", "ProgramW6432"]
+            .iter()
+            .filter_map(|n| host.var_set(n).map(String::from))
+            .collect(),
+        data_folder: host
+            .var_set("APPDATA")
+            .map(|a| std::path::Path::new(a).join("Elgato").join("StreamDeck").to_string_lossy().into_owned()),
         ..AppHints::default()
     };
     #[cfg(windows)]
@@ -995,7 +1042,10 @@ pub fn app_found(host: &crate::paths::Host) -> Option<AppFound> {
             if let Some(key) = open(root, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\StreamDeck.exe") {
                 hints.app_paths.extend(key.value(""));
             }
-            for list in [r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"] {
+            for list in [
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            ] {
                 let Some(key) = open(root, list) else { continue };
                 for index in 0..key.subkey_count().unwrap_or(0) {
                     let Some(entry) = key.enum_key(index).and_then(|name| key.sub(&name)) else { continue };
@@ -1083,7 +1133,9 @@ pub(crate) fn running_program(name: &str) -> Option<String> {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
     // SAFETY: a snapshot handle that is closed below.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snapshot == INVALID_HANDLE_VALUE {
@@ -1239,7 +1291,6 @@ pub enum Action {
     UnitStock,
     Search,
     Picture,
-    AntiAfk,
     Refinery,
     Page,
     Contested,
@@ -1274,10 +1325,27 @@ pub enum Action {
     /// A key that switches the deck to another page of the profile it stands in (`seite_nr`, counted from 0), also
     /// without VerseKit; drawn by the plugin, so it takes the colours the player chose.
     PageSwitch,
+    /// A key that shows the CrimeStat from the telemetry of the game: the shield of the game with its stars and,
+    /// from level 1 on, "WANTED"; a press does nothing.
+    CrimeStat,
+    /// A dial with tabs on its field: the player (name, CrimeStat, law, seat). Turning changes the tab, a tap on the
+    /// field picks one, a press changes the view; it never sends a game action.
+    Pilot,
+    /// A dial with tabs on its field: the tracked contract (title, client, objective, time left).
+    ContractCard,
+    /// A dial with tabs on its field: the place and the quantum travel (destination, arrival, distance).
+    Navigation,
+    /// A dial with tabs on its field: the flight instruments (all, heading, speed, altitude, atmosphere, g-force).
+    Instruments,
 }
 
 impl Action {
-    pub const ALL: [Action; 27] = [
+    /// Whether the action is one of the four dials with tabs ([`crate::streamdeck_panel`]).
+    pub fn is_panel(self) -> bool {
+        matches!(self, Action::Pilot | Action::ContractCard | Action::Navigation | Action::Instruments)
+    }
+
+    pub const ALL: [Action; 31] = [
         Action::Overlay,
         Action::Main,
         Action::RefineryScan,
@@ -1286,7 +1354,6 @@ impl Action {
         Action::UnitStock,
         Action::Search,
         Action::Picture,
-        Action::AntiAfk,
         Action::Refinery,
         Action::Page,
         Action::Contested,
@@ -1305,6 +1372,11 @@ impl Action {
         Action::Version,
         Action::Telemetry,
         Action::PageSwitch,
+        Action::CrimeStat,
+        Action::Pilot,
+        Action::ContractCard,
+        Action::Navigation,
+        Action::Instruments,
     ];
 
     /// The id in the commands and in the manifest.
@@ -1318,7 +1390,6 @@ impl Action {
             Action::UnitStock => "staffellager",
             Action::Search => "suche",
             Action::Picture => "bild",
-            Action::AntiAfk => "anti_afk",
             Action::Refinery => "raffinerie",
             Action::Page => "seite",
             Action::Contested => "contested",
@@ -1337,6 +1408,11 @@ impl Action {
             Action::Version => "version",
             Action::Telemetry => "telemetriewert",
             Action::PageSwitch => "seitenwechsel",
+            Action::CrimeStat => "crimestat",
+            Action::Pilot => "pilot",
+            Action::ContractCard => "auftragskarte",
+            Action::Navigation => "navigation",
+            Action::Instruments => "instrumente",
         }
     }
 
@@ -1365,7 +1441,6 @@ impl Action {
             Action::UnitStock => "boxes",
             Action::Search => "user-round-search",
             Action::Picture => "camera",
-            Action::AntiAfk => "coffee",
             Action::Refinery => "flask-conical",
             Action::Page => "panel-left",
             Action::Contested => "timer",
@@ -1384,6 +1459,11 @@ impl Action {
             Action::Version => "info",
             Action::Telemetry => "gauge",
             Action::PageSwitch => "arrow-right-left",
+            Action::CrimeStat => "cig-crimestat-0",
+            Action::Pilot => "user-round",
+            Action::ContractCard => "scroll-text",
+            Action::Navigation => "compass",
+            Action::Instruments => "gauge",
         }
     }
 
@@ -1406,10 +1486,6 @@ pub const PAGES: &[&str] = &[
     "hf_notizen",
     "hf_liste",
     "hf_auftragslog",
-    "hf_hangar",
-    "hf_meinlager",
-    "hf_staffellager",
-    "s_ol_seite",
     "hf_herstellung",
     "hf_bergbau",
     "hf_bergung",
@@ -1417,10 +1493,14 @@ pub const PAGES: &[&str] = &[
     "hf_verkauf",
     "hf_finanzen",
     "hf_bank",
-    "hf_bedarf",
+    "hf_hangar",
+    "hf_meinlager",
+    "hf_staffellager",
+    "s_ol_seite",
     "hf_wikelo",
     "hf_auftraege_bt",
     "s_oa_seite",
+    "hf_bedarf",
     "hf_einkaufsliste",
     "hf_contested",
     // The statistics are one page; a key made for one of its former pages still opens that tab (`page_allowed`).
@@ -1656,8 +1736,6 @@ pub enum Command {
     UnitStock,
     Search,
     Picture,
-    /// Anti-AFK switched over.
-    AntiAfk,
     /// The mining scanner switched over, the way of its hotkey.
     MiningScanner,
     /// Clicking through the overlay switched over, as the lock of the bar.
@@ -1669,7 +1747,10 @@ pub enum Command {
     /// A page of the main window.
     Page(String),
     /// A game action pressed or released, by its name in the `actionmaps.xml`.
-    GameAction { action: String, phase: Phase },
+    GameAction {
+        action: String,
+        phase: Phase,
+    },
     /// The game actions on the keys of the plugin, for the page that adds missing keys.
     GameActionsInUse(Vec<String>),
     /// The plugin says that the device has no profile of its own.
@@ -1692,7 +1773,6 @@ impl Command {
             Command::UnitStock => "staffellager".into(),
             Command::Search => "suche".into(),
             Command::Picture => "bild".into(),
-            Command::AntiAfk => "anti_afk".into(),
             Command::MiningScanner => "mining_scanner".into(),
             Command::ClickThrough => "durchklick".into(),
             Command::Sounds => "toene".into(),
@@ -1768,7 +1848,6 @@ pub fn parse_command(body: &[u8]) -> Result<Command, Refusal> {
         "staffellager" => Command::UnitStock,
         "suche" => Command::Search,
         "bild" => Command::Picture,
-        "anti_afk" => Command::AntiAfk,
         "mining_scanner" => Command::MiningScanner,
         "durchklick" => Command::ClickThrough,
         "toene" => Command::Sounds,
@@ -1810,7 +1889,8 @@ pub fn parse_command(body: &[u8]) -> Result<Command, Refusal> {
             Command::GameActionsInUse(names)
         }
         "plugin_version" => {
-            let version = map.get("version").and_then(Value::as_str).filter(|v| plausible_version(v)).ok_or(Refusal::Json)?;
+            let version =
+                map.get("version").and_then(Value::as_str).filter(|v| plausible_version(v)).ok_or(Refusal::Json)?;
             Command::PluginVersion(version.to_string())
         }
         "geraet" => {
@@ -1875,7 +1955,10 @@ impl State {
 
     /// The language of VerseKit (`de` or `en`); German where it is missing.
     pub fn language(&self) -> crate::language::Lang {
-        self.get("sprache").and_then(Value::as_str).and_then(crate::language::Lang::from_code).unwrap_or(crate::language::Lang::De)
+        self.get("sprache")
+            .and_then(Value::as_str)
+            .and_then(crate::language::Lang::from_code)
+            .unwrap_or(crate::language::Lang::De)
     }
 
     pub fn flag(&self, field: &str) -> Option<bool> {
@@ -1909,7 +1992,9 @@ mod tests {
             let dir = v3.join(format!("{folder}.sdProfile"));
             std::fs::create_dir_all(&dir).expect("folder");
             let app = if app.is_empty() { String::new() } else { format!(r#""AppIdentifier":"{app}","#) };
-            let text = format!(r#"{{{app}"Device":{{"Model":"20GBX9901","UUID":"{device}"}},"Name":"{name}","Version":"3.0"}}"#);
+            let text = format!(
+                r#"{{{app}"Device":{{"Model":"20GBX9901","UUID":"{device}"}},"Name":"{name}","Version":"3.0"}}"#
+            );
             std::fs::write(dir.join("manifest.json"), text).expect("manifest");
         }
         std::fs::create_dir_all(v3.join("G.sdProfile")).expect("folder");
@@ -1919,7 +2004,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(spare, ["VerseKit Plus XL", "VerseKit Plus XL alt (26.11.)", "VerseKit Plus XL alt 2 (26.11.)"]);
         // Without a binding to the game the newest stays.
-        let plain = |name: &str, changed| ElgatoProfile { name: name.into(), device: "d".into(), app: String::new(), changed };
+        let plain =
+            |name: &str, changed| ElgatoProfile { name: name.into(), device: "d".into(), app: String::new(), changed };
         assert_eq!(spare_profiles(&[plain("VerseKit Neo", 2), plain("VerseKit Neo", 5)]), ["VerseKit Neo"]);
         assert_eq!(spare_profiles(&[plain("VerseKit Neo", 2)]), Vec::<String>::new(), "alone: nothing");
         assert_eq!(spare_profiles(&[plain("Main", 2), plain("Main", 5)]), Vec::<String>::new(), "not of VerseKit");
@@ -1932,11 +2018,17 @@ mod tests {
         assert_eq!(stock_value(&paths), json!({"posten": []}), "no files: empty");
         let raw = paths.app_file(crate::stock::RAW_FILE);
         std::fs::create_dir_all(std::path::Path::new(&raw).parent().expect("folder")).expect("folder");
-        std::fs::write(&raw, r#"{"format": 1, "posten": [{"material": "Gold", "menge": 3.5, "qualitaet": 700, "ort": "Area18"}]}"#)
-            .expect("raw");
+        std::fs::write(
+            &raw,
+            r#"{"format": 1, "posten": [{"material": "Gold", "menge": 3.5, "qualitaet": 700, "ort": "Area18"}]}"#,
+        )
+        .expect("raw");
         let trade = paths.app_file(crate::stock::TRADE_FILE);
-        std::fs::write(&trade, r#"{"format": 1, "posten": [{"name": "Medpen", "menge": 4, "stueck": true, "ort": "Levski"}]}"#)
-            .expect("trade");
+        std::fs::write(
+            &trade,
+            r#"{"format": 1, "posten": [{"name": "Medpen", "menge": 4, "stueck": true, "ort": "Levski"}]}"#,
+        )
+        .expect("trade");
         assert_eq!(
             stock_value(&paths)["posten"],
             json!([
@@ -1979,7 +2071,8 @@ mod tests {
         let test = test_key_file_in(&dir.path().join("temp"));
         let key = |port: u16, pid: u32| KeyFile { port, key: KEY.into(), pid };
         let (real, copy) = (key(40001, 1), key(40002, 2));
-        let found = |answering: &[u16]| find_key_file(&paths, Some(&test), |k| answering.contains(&k.port)).map(|k| k.port);
+        let found =
+            |answering: &[u16]| find_key_file(&paths, Some(&test), |k| answering.contains(&k.port)).map(|k| k.port);
         assert_eq!(found(&[]), None, "no file at all");
         write_key_file_at(&test, &copy).expect("copy");
         assert_eq!(found(&[40002]), Some(40002), "only the copy runs: the plugin finds it");
@@ -1988,7 +2081,11 @@ mod tests {
         assert_eq!(found(&[40001, 40002]), Some(40001), "both run: the real data first");
         assert_eq!(found(&[40002]), Some(40002), "the real file is stale: the copy that answers");
         assert_eq!(found(&[]), Some(40001), "neither answers: the real one is told");
-        assert_eq!(find_key_file(&paths, None, |_| true).map(|k| k.port), Some(40001), "no place for a copy: as before");
+        assert_eq!(
+            find_key_file(&paths, None, |_| true).map(|k| k.port),
+            Some(40001),
+            "no place for a copy: as before"
+        );
         // The copy never touches the folder of the real data: its file lies in a folder of its own.
         assert!(!test.starts_with(&home), "{test}");
         assert!(read_key_file_at(&key_file_path(&paths)) == Some(real), "the real file is what it was");
@@ -2038,7 +2135,15 @@ mod tests {
         for action in Action::ALL {
             assert_eq!(Action::from_id(action.id()), Some(action));
             assert_eq!(Action::from_uuid(&action.uuid()), Some(action));
-            assert!(action.uuid().bytes().all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'), "{}", action.uuid());
+            assert!(
+                action.uuid().bytes().all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
+                "{}",
+                action.uuid()
+            );
+            // A symbol of the game from CIG, or a Lucide symbol of the repository.
+            if crate::cig_icons::is_cig(action.icon()) {
+                continue;
+            }
             let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../tools/symbol-vorlagen")
                 .join(format!("{}.svg", action.icon()));
@@ -2084,7 +2189,6 @@ mod tests {
             Command::UnitStock,
             Command::Search,
             Command::Picture,
-            Command::AntiAfk,
             Command::MiningScanner,
             Command::ClickThrough,
             Command::Sounds,
@@ -2119,7 +2223,11 @@ mod tests {
     #[test]
     fn the_stream_deck_program_is_found_wherever_it_was_installed() {
         use std::path::Path;
-        let files = ["D:/Apps/Elgato/StreamDeck/StreamDeck.exe", "E:/Tools/SD/StreamDeck.exe", "C:/Program Files/Elgato/StreamDeck/StreamDeck.exe"];
+        let files = [
+            "D:/Apps/Elgato/StreamDeck/StreamDeck.exe",
+            "E:/Tools/SD/StreamDeck.exe",
+            "C:/Program Files/Elgato/StreamDeck/StreamDeck.exe",
+        ];
         let is_file = |p: &Path| files.iter().any(|f| Path::new(f) == p);
         let is_dir = |p: &Path| p == Path::new("C:/Users/x/AppData/Roaming/Elgato/StreamDeck");
         let by = |hints: &AppHints| app_from(hints, is_file, is_dir).map(|f| f.by);
@@ -2243,7 +2351,10 @@ mod tests {
 
     #[test]
     fn leaving_the_seat_asks_for_the_page_on_foot_and_other_lines_ask_for_nothing() {
-        assert_eq!(device_page_in(RELEASED), Some((DevicePage::OnFoot, crate::logtime::seconds("2026-11-25T20:26:33.338Z"))));
+        assert_eq!(
+            device_page_in(RELEASED),
+            Some((DevicePage::OnFoot, crate::logtime::seconds("2026-11-25T20:26:33.338Z")))
+        );
         assert!(device_page_in(RELEASED).is_some_and(|(_, at)| at.is_some()), "the stamp of the line");
         for other in [TARGET, NOT_GRANTED, "", "<Vehicle Control Flow> something else"] {
             assert_eq!(device_page_in(other), None, "{other}");
@@ -2330,10 +2441,13 @@ mod tests {
         assert_eq!(kinds.get("rsi_meteor"), Some(&ShieldKind::Bubble));
         assert_eq!(kinds.get("anvl_hornet_f7c_mk2"), Some(&ShieldKind::Quadrant), "any case");
         assert_eq!(kinds.len(), 2, "no kind for a ship without one or with an unknown word: {kinds:?}");
-        std::fs::write(&file, r#"{"format": 1, "schiffe": {"a": {"id": "A", "werte": {"schild": "bubble"}}}}"#).expect("write");
+        std::fs::write(&file, r#"{"format": 1, "schiffe": {"a": {"id": "A", "werte": {"schild": "bubble"}}}}"#)
+            .expect("write");
         assert!(shield_kinds_in(&file.to_string_lossy()).is_empty(), "another format");
         let _ = std::fs::remove_dir_all(&folder);
-        let state = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_SHIELD: shield_value(Some(ShieldKind::Bubble))}).to_string());
+        let state = State::parse(
+            &json!({"version": PROTOCOL, "rev": 1, FIELD_SHIELD: shield_value(Some(ShieldKind::Bubble))}).to_string(),
+        );
         assert_eq!(shield_of(&state.expect("state")), Some(ShieldKind::Bubble));
         let state = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_SHIELD: shield_value(None)}).to_string());
         assert_eq!(shield_of(&state.expect("state")), None);
@@ -2352,9 +2466,16 @@ mod tests {
         };
         let live = state_with(sample::flying_live());
         assert!(live.get(FIELD_TELEMETRY).and_then(|t| t.get("zustand")).is_none(), "no health of 0 % in the state");
-        assert_eq!(dial_values_shown(&json!({}), Some("Flug"), Some(&live)), ["tempo", "wasserstoff", "kompass"], "no quantum either");
+        assert_eq!(
+            dial_values_shown(&json!({}), Some("Flug"), Some(&live)),
+            ["tempo", "wasserstoff", "kompass"],
+            "no quantum either"
+        );
         let ptu = state_with(sample::flying());
-        assert_eq!(dial_values_shown(&json!({}), Some("Flug"), Some(&ptu)), page_dial_values("Flug").unwrap_or_default());
+        assert_eq!(
+            dial_values_shown(&json!({}), Some("Flug"), Some(&ptu)),
+            page_dial_values("Flug").unwrap_or_default()
+        );
         let own = json!({"werte": ["zustand", "tempo"]});
         assert_eq!(dial_values_shown(&own, Some("Flug"), Some(&live)), ["zustand", "tempo"], "the list of the player");
         let on_foot = state_with(sample::on_foot());
@@ -2386,7 +2507,11 @@ mod tests {
         assert!(page_dial_values("Zu Fuß 1").is_some_and(|v| v.contains(&"sauerstoff")));
         assert_eq!(page_dial_values("Info"), None);
         assert_eq!(dial_values_on(&json!({}), Some("Bergbau")), page_dial_values("Bergbau").unwrap_or_default());
-        assert_eq!(dial_values_on(&json!({"werte": ["konto"]}), Some("Bergbau")), ["konto"], "the list of the player wins");
+        assert_eq!(
+            dial_values_on(&json!({"werte": ["konto"]}), Some("Bergbau")),
+            ["konto"],
+            "the list of the player wins"
+        );
         assert_eq!(dial_values_on(&json!({}), Some("Emotes")), SUGGESTED_DIAL);
         assert_eq!(dial_values_on(&json!({}), None), SUGGESTED_DIAL);
     }
@@ -2422,10 +2547,17 @@ mod tests {
 
     #[test]
     fn the_game_actions_of_the_faces_of_the_shield_are_known() {
-        for action in ["v_shield_raise_level_back", "spaceship_shields.v_shield_raise_level_forward", "v_shield_reset_level", "v_shield_raise_level_left"] {
+        for action in [
+            "v_shield_raise_level_back",
+            "spaceship_shields.v_shield_raise_level_forward",
+            "v_shield_reset_level",
+            "v_shield_raise_level_left",
+        ] {
             assert!(moves_shield_faces(action), "{action}");
         }
-        for action in ["v_power_toggle_shields", "v_engineering_assignment_shields_increase", "v_shield_reset_level_x", ""] {
+        for action in
+            ["v_power_toggle_shields", "v_engineering_assignment_shields_increase", "v_shield_reset_level_x", ""]
+        {
             assert!(!moves_shield_faces(action), "{action}");
         }
     }
@@ -2463,11 +2595,16 @@ mod tests {
     #[test]
     fn the_wish_for_a_page_goes_into_the_state_and_comes_back() {
         let value = device_page_value(Some((3, DevicePage::OnFoot)));
-        let state = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_DEVICE_PAGE: value}).to_string()).expect("state");
+        let state =
+            State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_DEVICE_PAGE: value}).to_string()).expect("state");
         assert_eq!(device_page_of(&state), Some((3, DevicePage::OnFoot)));
-        let none = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_DEVICE_PAGE: device_page_value(None)}).to_string());
+        let none = State::parse(
+            &json!({"version": PROTOCOL, "rev": 1, FIELD_DEVICE_PAGE: device_page_value(None)}).to_string(),
+        );
         assert_eq!(device_page_of(&none.expect("state")), None);
-        let unknown = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_DEVICE_PAGE: {"nr": 1, "seite": "mond"}}).to_string());
+        let unknown = State::parse(
+            &json!({"version": PROTOCOL, "rev": 1, FIELD_DEVICE_PAGE: {"nr": 1, "seite": "mond"}}).to_string(),
+        );
         assert_eq!(device_page_of(&unknown.expect("state")), None, "a page this side does not know");
         for page in DevicePage::ALL {
             assert_eq!(DevicePage::from_id(page.id()), Some(page));
@@ -2490,13 +2627,26 @@ mod tests {
             line("Fracht", &["Fracht abholen bei Everus Harbour", "Abliefern"], Some((1, 3))),
             line("Jagd", &[], None),
         ]);
-        let state = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_CONTRACTS: value}).to_string()).expect("state");
+        let state =
+            State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_CONTRACTS: value}).to_string()).expect("state");
         let cards = contracts_of(&state);
         assert_eq!(cards.len(), 2);
-        assert_eq!(cards[0].objective.as_deref(), Some("Fracht abholen bei Everus Harbour"), "the first open objective");
+        assert_eq!(
+            cards[0].objective.as_deref(),
+            Some("Fracht abholen bei Everus Harbour"),
+            "the first open objective"
+        );
         assert_eq!(cards[0].step_now(), Some((2, 3)), "one done: the second of three");
-        assert_eq!((cards[1].objective.as_deref(), cards[1].step_now()), (None, None), "nothing known, nothing made up");
-        assert_eq!(ContractCard { title: "x".into(), objective: None, steps: Some((3, 3)) }.step_now(), Some((3, 3)), "all done");
+        assert_eq!(
+            (cards[1].objective.as_deref(), cards[1].step_now()),
+            (None, None),
+            "nothing known, nothing made up"
+        );
+        assert_eq!(
+            ContractCard { title: "x".into(), objective: None, steps: Some((3, 3)) }.step_now(),
+            Some((3, 3)),
+            "all done"
+        );
         let none = State::parse(&json!({"version": PROTOCOL, "rev": 1}).to_string()).expect("state");
         assert!(contracts_of(&none).is_empty());
     }
@@ -2504,10 +2654,12 @@ mod tests {
     #[test]
     fn the_readiness_goes_into_the_state_and_comes_back_and_a_clock_reads_minutes_and_seconds() {
         let ready = Readiness { game_runs: true, log_found: Some(true), keys_missing: 3 };
-        let state = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_STATUS: ready.value()}).to_string()).expect("state");
+        let state = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_STATUS: ready.value()}).to_string())
+            .expect("state");
         assert_eq!(Readiness::of(&state), Some(ready));
         let unsure = Readiness { log_found: None, ..ready };
-        let state = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_STATUS: unsure.value()}).to_string()).expect("state");
+        let state = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_STATUS: unsure.value()}).to_string())
+            .expect("state");
         assert_eq!(Readiness::of(&state).and_then(|r| r.log_found), None, "nobody looked yet");
         assert_eq!(clock(725), "12:05");
         assert_eq!(clock(59), "00:59");
@@ -2522,7 +2674,10 @@ mod tests {
         assert_eq!(short_name("v_nothing_known", Lang::De), None);
         // No German text: the short name before the English one; a German text of the game stays.
         assert_eq!(game_action_name("v_toggle_jump_request", "Toggle Jump Request", false, Lang::De), "Sprung");
-        assert_eq!(game_action_name("v_ifcs_vector_decoupling_toggle", "Ifcs Vector Decoupling Toggle", false, Lang::De), "Entkoppelt");
+        assert_eq!(
+            game_action_name("v_ifcs_vector_decoupling_toggle", "Ifcs Vector Decoupling Toggle", false, Lang::De),
+            "Entkoppelt"
+        );
         // As the key pictures of the profiles write the short names.
         assert_eq!(written("MUNITION BÜNDELN", Lang::De), "Munition bündeln");
         assert_eq!(written("WAFFEN-MODUS", Lang::De), "Waffen-Modus");
@@ -2573,7 +2728,9 @@ mod tests {
 
     #[test]
     fn the_health_goes_into_the_state_as_current_and_maximum_and_comes_back_in_per_cent() {
-        let state = |value: Value| State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_HEALTH: value}).to_string()).expect("state");
+        let state = |value: Value| {
+            State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_HEALTH: value}).to_string()).expect("state")
+        };
         assert_eq!(health_of(&state(health_value(Some((87.0, 100.0))))), Some(87));
         assert_eq!(health_of(&state(health_value(Some((45.0, 150.0))))), Some(30));
         assert_eq!(health_of(&state(health_value(Some((120.0, 100.0))))), Some(100), "never above all");
@@ -2584,9 +2741,13 @@ mod tests {
 
     #[test]
     fn the_ship_goes_into_the_state_and_comes_back_and_none_stays_none() {
-        let state = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_SHIP: ship_value(Some("Aegis Sabre"))}).to_string()).expect("state");
+        let state = State::parse(
+            &json!({"version": PROTOCOL, "rev": 1, FIELD_SHIP: ship_value(Some("Aegis Sabre"))}).to_string(),
+        )
+        .expect("state");
         assert_eq!(ship_of(&state).as_deref(), Some("Aegis Sabre"));
-        let none = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_SHIP: ship_value(None)}).to_string()).expect("state");
+        let none = State::parse(&json!({"version": PROTOCOL, "rev": 1, FIELD_SHIP: ship_value(None)}).to_string())
+            .expect("state");
         assert_eq!(ship_of(&none), None);
         assert!(page_allowed(PAGE_SHIPS));
     }

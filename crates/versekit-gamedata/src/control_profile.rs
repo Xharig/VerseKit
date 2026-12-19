@@ -106,7 +106,12 @@ fn to_value(profile: &Profile, mark: &str) -> Value {
         ),
         ("karten".into(), Value::Object(maps)),
         // How the game takes the key of an action, where it does not simply follow it.
-        ("halten".into(), Value::Object(profile.timings.iter().map(|(k, t)| (k.to_string(), Value::str(t.word().as_str()))).collect())),
+        (
+            "halten".into(),
+            Value::Object(
+                profile.timings.iter().map(|(k, t)| (k.to_string(), Value::str(t.word().as_str()))).collect(),
+            ),
+        ),
         // The actions the game takes no keyboard line for.
         ("ohne_tastatur".into(), Value::Array(profile.no_keyboard.iter().map(|a| Value::str(a.as_str())).collect())),
     ])
@@ -267,7 +272,11 @@ mod tests {
         let value = to_value(&profile, "mark:1:2");
         let text = jsonio::dumps(&value, Some(2), false);
         let back = from_value(&jsonio::loads(&text).expect("json"), "mark:1:2").expect("kept");
-        assert_eq!(back.timing_of("a"), versekit_core::controls::Timing::AtLeast(250), "how the game takes the key comes back");
+        assert_eq!(
+            back.timing_of("a"),
+            versekit_core::controls::Timing::AtLeast(250),
+            "how the game takes the key comes back"
+        );
         // A file of before without it is read anew from the archive.
         let mut old = jsonio::loads(&text).expect("json");
         if let Value::Object(fields) = &mut old {
@@ -316,7 +325,11 @@ mod tests {
         let back = from_value(&jsonio::loads(&text).expect("json"), "mark:1:2").expect("kept");
         assert_eq!(versekit_core::game_binding::qualified("player.zoom_in", &back), (Some("player"), "zoom_in"));
         assert!(versekit_core::game_binding::known("player.zoom_in", &[], &back));
-        assert_eq!(back.maps.get("player"), Some(&("@ui_CGFPS".to_string(), "@ui_CCFPS".to_string())), "the name of the group");
+        assert_eq!(
+            back.maps.get("player"),
+            Some(&("@ui_CGFPS".to_string(), "@ui_CCFPS".to_string())),
+            "the name of the group"
+        );
         // A file of before without the actionmaps is read anew from the archive.
         let mut old = jsonio::loads(&text).expect("json");
         if let Value::Object(fields) = &mut old {

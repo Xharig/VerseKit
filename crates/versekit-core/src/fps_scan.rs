@@ -246,10 +246,7 @@ pub fn parse(lines: &[String]) -> Option<Reading> {
             // The line with the name of the server and the players has no rate: its numbers are the build of the
             // server and the shards.
             if server.is_none() && !names_server(&lower) {
-                server = SERVER
-                    .captures(line)
-                    .and_then(|c| number(&c[1]))
-                    .filter(|v| *v > 0.0 && *v <= SERVER_FPS_MAX);
+                server = SERVER.captures(line).and_then(|c| number(&c[1])).filter(|v| *v > 0.0 && *v <= SERVER_FPS_MAX);
             }
         } else if fps.is_none() {
             fps = OWN.captures(line).and_then(|c| number(&c[1])).filter(|v| *v >= 1.0 && *v < 1000.0);
@@ -328,10 +325,9 @@ impl Kept {
         let read = reading.players;
         reading.players = match (read, before) {
             // The count of the server read before stays with the count of the shard read now.
-            (Some(now_read), Some(before)) if now_read.server.is_none() => Some(Players {
-                server: before.server.filter(|on_server| *on_server <= now_read.shard),
-                ..now_read
-            }),
+            (Some(now_read), Some(before)) if now_read.server.is_none() => {
+                Some(Players { server: before.server.filter(|on_server| *on_server <= now_read.shard), ..now_read })
+            }
             (Some(now_read), _) => Some(now_read),
             (None, before) => before,
         };

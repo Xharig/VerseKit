@@ -22,7 +22,9 @@
 //!
 //! The overlay sees a change by the time of the files and reads the digits again at its next beat.
 
-use egui::{Align2, Color32, Rect, RichText, Role, Sense, Stroke, StrokeKind, TextureOptions, Ui, Vec2, WidgetInfo, pos2, vec2};
+use egui::{
+    Align2, Color32, Rect, RichText, Role, Sense, Stroke, StrokeKind, TextureOptions, Ui, Vec2, WidgetInfo, pos2, vec2,
+};
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::signature_scan::own::{self, FileError, Problem, TaughtDigit};
 use versekit_core::signature_scan::{self, NORM_H, NORM_W, OwnFiles, Pattern, Templates};
@@ -117,7 +119,6 @@ impl OwnView {
         });
         self.fresh = false;
     }
-
 }
 
 #[cfg(test)]
@@ -273,7 +274,8 @@ fn tile(ui: &mut Ui, scheme: &Scheme, card: &Card) -> bool {
     let caption_height = if caption.is_some() { CAPTION_HEIGHT } else { 0.0 };
     let size = vec2(content.x + 2.0 * TILE_PAD, content.y + caption_height + 2.0 * TILE_PAD);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let delete_rect = Rect::from_min_size(pos2(rect.right() - DELETE_SIDE - 2.0, rect.top() + 2.0), Vec2::splat(DELETE_SIDE));
+    let delete_rect =
+        Rect::from_min_size(pos2(rect.right() - DELETE_SIDE - 2.0, rect.top() + 2.0), Vec2::splat(DELETE_SIDE));
     let delete = ui.interact(delete_rect, response.id.with("loeschen"), Sense::click());
     delete.widget_info(|| WidgetInfo::labeled(Role::Button, true, meaning));
     let hot = ui.rect_contains_pointer(rect) || delete.has_focus();

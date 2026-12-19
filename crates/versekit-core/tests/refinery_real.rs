@@ -40,13 +40,24 @@ fn size_of(name: &str) -> Option<(i64, i64)> {
 #[ignore = "reads pictures kept from the game"]
 fn every_kept_picture_of_the_terminal_gives_its_lines() {
     let Some(folder) = std::env::var_os("VERSEKIT_REFINERY_RAW") else { return };
-    let materials: Vec<String> =
-        [
-            "Iron", "Quantainium", "Laranite", "Tungsten", "Corundum", "Titanium", "Quartz", "Ouratite", "Agricium",
-            "Bexalite", "Gold", "Borase", "Torite", "Lindinium",
-        ]
-        .map(String::from)
-        .to_vec();
+    let materials: Vec<String> = [
+        "Iron",
+        "Quantainium",
+        "Laranite",
+        "Tungsten",
+        "Corundum",
+        "Titanium",
+        "Quartz",
+        "Ouratite",
+        "Agricium",
+        "Bexalite",
+        "Gold",
+        "Borase",
+        "Torite",
+        "Lindinium",
+    ]
+    .map(String::from)
+    .to_vec();
     let places: Vec<String> =
         ["ARC-L1 Wide Forest Station", "CRU-L1 Ambitious Dream Station", "HUR-L1 Green Glade Station", "Levski"]
             .map(String::from)
@@ -82,7 +93,8 @@ fn every_kept_picture_of_the_terminal_gives_its_lines() {
             let search = merge_words(&ocr.read(&search_jobs(width, height)).expect("search"));
             // The rows around the head of the station's profile, where the name of the station stands.
             for row in rows(&search) {
-                let line: Vec<String> = row.iter().map(|w| format!("{}@{:.0},{:.0}h{:.0}", w.t, w.x, w.y, w.h)).collect();
+                let line: Vec<String> =
+                    row.iter().map(|w| format!("{}@{:.0},{:.0}h{:.0}", w.t, w.x, w.y, w.h)).collect();
                 let text = line.join(" ").to_uppercase();
                 if ["PROF", "STATION", "RAFFINERIESYS", "REFINERY"].iter().any(|k| text.contains(k)) {
                     println!("  top: {}", line.join("  "));
@@ -91,12 +103,16 @@ fn every_kept_picture_of_the_terminal_gives_its_lines() {
             for table in find_tables(&search, width, height) {
                 println!("  table {:?} total {:?}", table.area, table.total);
                 let (x, _, w, _) = table.area;
-                let column: Vec<Word> =
-                    search.iter().filter(|s| (x as f64) <= s.x + s.w / 2.0 && s.x + s.w / 2.0 <= (x + w) as f64).cloned().collect();
+                let column: Vec<Word> = search
+                    .iter()
+                    .filter(|s| (x as f64) <= s.x + s.w / 2.0 && s.x + s.w / 2.0 <= (x + w) as f64)
+                    .cloned()
+                    .collect();
                 for row in rows(&column) {
                     println!("    search: {}", row.iter().map(|w| w.t.as_str()).collect::<Vec<_>>().join(" | "));
                 }
-                let jobs: Vec<Job> = PASSES.iter().map(|(scale, mode)| Job { area: table.area, scale: *scale, mode: *mode }).collect();
+                let jobs: Vec<Job> =
+                    PASSES.iter().map(|(scale, mode)| Job { area: table.area, scale: *scale, mode: *mode }).collect();
                 for (n, pass) in ocr.read(&jobs).expect("passes").iter().enumerate() {
                     for row in rows(pass) {
                         let line: Vec<String> = row.iter().map(|w| format!("{}@{:.0}", w.t, w.x + w.w / 2.0)).collect();
@@ -111,7 +127,8 @@ fn every_kept_picture_of_the_terminal_gives_its_lines() {
             let search = ocr.read(&search_jobs(width, height)).expect("search");
             let words = merge_words(&search);
             for row in rows(&words) {
-                let line: Vec<String> = row.iter().map(|w| format!("{}@{:.0},{:.0}h{:.0}", w.t, w.x, w.y, w.h)).collect();
+                let line: Vec<String> =
+                    row.iter().map(|w| format!("{}@{:.0},{:.0}h{:.0}", w.t, w.x, w.y, w.h)).collect();
                 let text = line.join(" ").to_uppercase();
                 if ["QUAL", "UALI", "AUSB", "GEWONN", "MATERIA", "AUSGEW"].iter().any(|k| text.contains(k)) {
                     println!("  {}", line.join("  "));

@@ -285,9 +285,9 @@ fn gallery_pictures(dir: &str, english: bool) {
     const PAGE_TOP: f32 = 92.0;
     // The group of each page in the menu, and the text the picture scrolls to.
     let places: [(&str, &str, Option<&str>); 5] = [
-        ("hf_einkaufsliste", "hf_gruppe_beschaffung", None),
-        ("hf_meinlager", "hf_gruppe_logistik", None),
-        ("hf_liste", "hf_gruppe_bp", None),
+        ("hf_einkaufsliste", "hf_gruppe_npcs", None),
+        ("hf_meinlager", "hf_gruppe_flotte", None),
+        ("hf_liste", "hf_gruppe_industrie", None),
         ("hf_allgemein", "hf_gruppe_einst", Some("s_ei_datenschutz")),
         ("hf_overlay", "hf_gruppe_einst", Some("s_ov_ereignisse")),
     ];
@@ -366,13 +366,15 @@ fn gallery_pictures(dir: &str, english: bool) {
 fn website_pictures(dir: &str, english: bool, only: Option<&str>) {
     // The pictures of the start page and of every stop of the tour (`assets/seite.js`). The hangar is drawn by
     // `echt`: its slots come from the game data of the made-up installation.
-    let pages: [(&str, Option<&str>); 57] = [
+    let pages: [(&str, Option<&str>); 58] = [
         // The pages of an org's data, on the made-up org of the preview.
         ("orga-lager", Some("s_ol_seite")),
         ("orga-auftraege", Some("s_oa_seite")),
         ("uebersicht", None),
         ("notizen", Some("hf_notizen")),
         ("liste", Some("hf_liste")),
+        // The tab "Scans" of the same page, on the made-up scans of the sample page.
+        ("liste-scans", Some("hf_liste")),
         ("fortschritt", Some("hf_fortschritt")),
         ("auftragslog", Some("hf_auftragslog")),
         // The offers of the trader Wikelo against the made-up stock of the sample page.
@@ -529,6 +531,18 @@ fn touch(name: &str, english: bool, s: &mut Shots) {
             let tab = tab.expect("Umschalter des zweiten Accounts");
             s.click(tab.center());
             s.steps(12);
+        }
+        return;
+    }
+    if name == "liste-scans" {
+        // The tab names how many questions are open: "Scans (2)".
+        let tab = s.harness.query_all_by_label_contains("Scans (").next().map(|n| n.rect());
+        match tab {
+            Some(tab) => {
+                s.click(tab.center());
+                s.steps(12);
+            }
+            None => println!("{name}: Reiter „Scans“ nicht gefunden"),
         }
         return;
     }
@@ -1555,7 +1569,6 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
     let status = Message::Phrase(Phrase::new("ov_status").with("0", 442).with("1", "20:44:52"));
     let extras: Vec<Extra> = [
         ("bell", "hinweis_versionen", Tone::Normal),
-        ("timer-off", "hinweis_aafk_aus", Tone::Normal),
         ("eye", "hinweis_scanner_an", Tone::Lit),
         ("graduation-cap", "hinweis_anlernen", Tone::Normal),
     ]
@@ -1579,11 +1592,18 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
             value: catalog::short_in(versekit_core::language::current(), entry, &reading),
             gauge: look::gauge(entry, &reading, &Limits::default()),
             lamps: None,
+            whole: None,
         }
     };
     let amount = if english { "1.28M" } else { "1,28M" };
-    let balance =
-        overlay::DashTile { icon: "wallet", name: t("tm_w_konto"), value: amount.into(), gauge: None, lamps: None };
+    let balance = overlay::DashTile {
+        icon: "wallet",
+        name: t("tm_w_konto"),
+        value: amount.into(),
+        gauge: None,
+        lamps: None,
+        whole: None,
+    };
     let mut tiles = vec![tile("gesundheit", 0.86), tile("durst", 0.18), tile("hunger", 0.58), tile("sauerstoff", 0.94)];
     if compass {
         tiles.extend([tile("puls", 92.0), tile("schilde", 0.74), tile("druck", 1.0), tile("schwerkraft", 0.3)]);

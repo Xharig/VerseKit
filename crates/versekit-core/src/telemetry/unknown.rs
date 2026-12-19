@@ -141,11 +141,7 @@ mod tests {
         let found: Vec<(&str, &str)> = found.iter().map(|(p, v)| (p.as_str(), v.as_str())).collect();
         assert_eq!(
             found,
-            [
-                ("6.2.70", "varint 3"),
-                ("6.2.80", "text \"Lorville\""),
-                ("90.2.1", "fixed32 1114505216 (float 59.5)"),
-            ]
+            [("6.2.70", "varint 3"), ("6.2.80", "text \"Lorville\""), ("90.2.1", "fixed32 1114505216 (float 59.5)"),]
         );
         assert!(fields_of(&Writer::new().message(6, Writer::new()).finish()).is_empty());
     }

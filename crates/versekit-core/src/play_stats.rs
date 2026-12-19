@@ -662,7 +662,9 @@ mod tests {
     #[test]
     fn the_injuries_of_a_session_count_by_their_severity() {
         let note = |stamp: &str, text: &str| {
-            format!("<2026-10-01T10:{stamp}.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"{text}: \" [3]\n")
+            format!(
+                "<2026-10-01T10:{stamp}.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"{text}: \" [3]\n"
+            )
         };
         let mut text = String::from("<2026-10-01T10:00:00.000Z> Start OnClientSpawned\n");
         for (stamp, phrase) in [

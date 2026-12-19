@@ -289,7 +289,8 @@ impl Profile {
             if attribute(node, "keyboard") == Some("") {
                 profile.no_keyboard.insert(name.to_string());
             }
-            let timing = attribute(node, "activationMode").and_then(|mode| modes.get(mode.trim())).copied().unwrap_or_default();
+            let timing =
+                attribute(node, "activationMode").and_then(|mode| modes.get(mode.trim())).copied().unwrap_or_default();
             if timing != Timing::Follow {
                 profile.timings.set(name, timing);
             }
@@ -802,7 +803,12 @@ pub fn ini_stamp(game_folder: &str, lang: crate::language::Lang) -> String {
 /// A name of the game on one line: the line breaks some texts of the `global.ini` hold (written `\n`) become
 /// spaces.
 pub fn one_line(name: &str) -> String {
-    name.replace("\\n", " ").replace(['\n', '\r'], " ").split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+    name.replace("\\n", " ")
+        .replace(['\n', '\r'], " ")
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The actions whose name has no text of the game in `lang` (an English or a technical name stands instead), from
@@ -1166,7 +1172,7 @@ mod tests {
 
     /// The signs of a German layout by scan code; every other key of the table makes its US sign.
     fn german_layout(scan: u16) -> Option<char> {
-        let name = crate::anti_afk_key::name_of(crate::anti_afk_key::Key { scan, extended: false })?;
+        let name = crate::game_keys::name_of(crate::game_keys::Key { scan, extended: false })?;
         match name {
             "y" => Some('Z'),
             "z" => Some('Y'),
@@ -1201,15 +1207,11 @@ mod tests {
         assert_eq!(input_readable_with("y", Some(Kind::Joystick), &german_layout), "Y-Achse", "an axis, no key");
         // The US layout and no table leave everything as it was.
         let us = |scan: u16| {
-            crate::anti_afk_key::name_of(crate::anti_afk_key::Key { scan, extended: false })
+            crate::game_keys::name_of(crate::game_keys::Key { scan, extended: false })
                 .and_then(crate::keyboard_layout::us_sign)
         };
         for input in ["y", "z", "semicolon", "minus", "ralt+y"] {
-            assert_eq!(
-                input_readable_with(input, key, &us),
-                input_readable_with(input, key, &|_| None),
-                "{input}"
-            );
+            assert_eq!(input_readable_with(input, key, &us), input_readable_with(input, key, &|_| None), "{input}");
         }
         assert_eq!(input_readable_with("semicolon", key, &|_| None), "SEMICOLON");
     }
@@ -1340,7 +1342,8 @@ mod tests {
         let game = std::env::temp_dir().join(format!("versekit-controls-own-text-{}", crate::testdir::run_tag()));
         let german = game.join("data").join("Localization").join("german_(germany)");
         std::fs::create_dir_all(&german).expect("folder");
-        std::fs::write(german.join("global.ini"), "ui_CIEject=Aussteigen\r\nui_CIUse=\r\nui_CIRespawn=respawn\r\n").expect("ini");
+        std::fs::write(german.join("global.ini"), "ui_CIEject=Aussteigen\r\nui_CIUse=\r\nui_CIRespawn=respawn\r\n")
+            .expect("ini");
         let english = game.join("data").join("Localization").join("english");
         std::fs::create_dir_all(&english).expect("folder");
         std::fs::write(english.join("global.ini"), "ui_CIEject=Eject\r\nui_CIRespawn=Respawn\r\n").expect("ini");
@@ -1353,7 +1356,11 @@ mod tests {
         }
         let in_english = without_own_text(&profile, Some(&folder), crate::language::Lang::En);
         assert!(!in_english.contains("v_eject") && !in_english.contains("v_respawn"), "{in_english:?}");
-        assert_eq!(without_own_text(&profile, None, crate::language::Lang::De).len(), profile.labels.len(), "no game folder");
+        assert_eq!(
+            without_own_text(&profile, None, crate::language::Lang::De).len(),
+            profile.labels.len(),
+            "no game folder"
+        );
         let _ = std::fs::remove_dir_all(game);
         assert_eq!(one_line("Andocken\\n(Einleiten)"), "Andocken (Einleiten)");
         assert_eq!(one_line("Zwei\nZeilen  hier"), "Zwei Zeilen hier");

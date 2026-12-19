@@ -210,23 +210,24 @@ const FIELDS: &[&str] = &[
 
 /// The path without the places of the lists: `deltas[2]` and `deltas[0]` are the same field.
 fn generic(path: &str) -> String {
-    path.chars().fold((String::new(), false), |(mut out, inside), c| match c {
-        '[' => {
-            out.push(c);
-            (out, true)
-        }
-        ']' => {
-            out.push(c);
-            (out, false)
-        }
-        _ => {
-            if !inside {
+    path.chars()
+        .fold((String::new(), false), |(mut out, inside), c| match c {
+            '[' => {
                 out.push(c);
+                (out, true)
             }
-            (out, inside)
-        }
-    })
-    .0
+            ']' => {
+                out.push(c);
+                (out, false)
+            }
+            _ => {
+                if !inside {
+                    out.push(c);
+                }
+                (out, inside)
+            }
+        })
+        .0
 }
 
 /// The damage kinds under the names erkul gives them, and only the paths of [`FIELDS`].
@@ -391,8 +392,8 @@ fn part_of(tree: &RecordTree<'_>) -> Part {
     let mut part = Part { flight: flight_of(tree), ..Part::default() };
     if let Some(thruster) = component(tree, "SCItemThrusterParams") {
         let thrust = number(Some(thruster), "thrustCapacity").unwrap_or(0.0);
-        let burn = number(structure(Some(thruster), "fuelBurnRatePer10KNewtonRN"), "standardResourceUnits")
-            .unwrap_or(0.0);
+        let burn =
+            number(structure(Some(thruster), "fuelBurnRatePer10KNewtonRN"), "standardResourceUnits").unwrap_or(0.0);
         let kind = text(Some(thruster), "thrusterType").unwrap_or_default().to_ascii_lowercase();
         let kind = match kind.as_str() {
             "main" | "retro" | "maneuver" | "vtol" => kind,
@@ -544,7 +545,8 @@ fn item_entry<'f>(
         BLADES => {
             let ifcs = component(tree, "IFCSParams");
             let data = structure(ifcs, "accelerationData");
-            for block in ["positiveLinearScale", "negativeLinearScale", "positiveAngularScale", "negativeAngularScale"] {
+            for block in ["positiveLinearScale", "negativeLinearScale", "positiveAngularScale", "negativeAngularScale"]
+            {
                 take_all(structure(data, block), &format!("params.{block}"), &mut entry);
             }
             take_all(structure(ifcs, "afterburnerNew"), "params.afterburner", &mut entry);
@@ -640,10 +642,11 @@ mod tests {
 
     #[test]
     fn only_listed_paths_stay_and_the_damage_kinds_take_the_names_of_erkul() {
-        let entry: Entry = ["mining.beams[0].damagePerSecond.DamageEnergy", "weapon.fireActions[2].fireRate", "qdrive.params.new"]
-            .iter()
-            .map(|path| ((*path).to_string(), Leaf::Int(1)))
-            .collect();
+        let entry: Entry =
+            ["mining.beams[0].damagePerSecond.DamageEnergy", "weapon.fireActions[2].fireRate", "qdrive.params.new"]
+                .iter()
+                .map(|path| ((*path).to_string(), Leaf::Int(1)))
+                .collect();
         let kept: Vec<String> = listed(entry).into_keys().collect();
         assert_eq!(kept, ["mining.beams[0].damagePerSecond.energy", "weapon.fireActions[2].fireRate"]);
     }
@@ -655,10 +658,8 @@ mod tests {
             ("en", include_str!("../../versekit-core/lang/en.json")),
         ] {
             let root: serde_json::Value = serde_json::from_str(file).unwrap();
-            let missing: Vec<&&str> = FIELDS
-                .iter()
-                .filter(|path| root["feldnamen"][**path].as_str().is_none_or(str::is_empty))
-                .collect();
+            let missing: Vec<&&str> =
+                FIELDS.iter().filter(|path| root["feldnamen"][**path].as_str().is_none_or(str::is_empty)).collect();
             assert!(missing.is_empty(), "no field name in {language}.json: {missing:?}");
         }
     }

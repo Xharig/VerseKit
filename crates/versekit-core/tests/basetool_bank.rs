@@ -33,8 +33,13 @@ use versekit_core::jsonio::{Map, Value};
 use versekit_core::paths::{Host, Paths};
 use versekit_core::pypath::Flavor;
 
-const RIGHTS: [&str; 5] =
-    ["exchange.bank.read", "exchange.bank.request", "exchange.bank.queue", "exchange.stock.read", "exchange.stock.write"];
+const RIGHTS: [&str; 5] = [
+    "exchange.bank.read",
+    "exchange.bank.request",
+    "exchange.bank.queue",
+    "exchange.stock.read",
+    "exchange.stock.write",
+];
 
 /// Every line the error log got, for all tests of this file.
 static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());

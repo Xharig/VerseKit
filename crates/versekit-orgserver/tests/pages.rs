@@ -26,7 +26,11 @@ const KEY: &str = "geheimer-schluessel-der-pilotin-7";
 const MEMBER: &str = "Pilotin Vega Geheimname";
 
 fn server() -> Server {
-    Server::new(Config::new("https://orga.example.org", "Nebelorga", "NBL").with_member("mitglied-id-geheim", MEMBER, KEY))
+    Server::new(Config::new("https://orga.example.org", "Nebelorga", "NBL").with_member(
+        "mitglied-id-geheim",
+        MEMBER,
+        KEY,
+    ))
 }
 
 fn get(server: &Server, path: &str, language: Option<&str>) -> Response {
@@ -54,7 +58,9 @@ fn log_in(server: &Server) -> Vec<String> {
 /// Nothing from another server: no script, no stylesheet, font or picture from elsewhere.
 fn loads_nothing_from_elsewhere(page: &str) -> bool {
     let own = page.replacen("<link rel=\"stylesheet\" href=\"/assets/look.css?v=", "", 1);
-    !["<script", "src=\"http", "src='http", "url(http", "url(//", "@import", "<link ", "<style", " style="].iter().any(|p| own.contains(p))
+    !["<script", "src=\"http", "src='http", "url(http", "url(//", "@import", "<link ", "<style", " style="]
+        .iter()
+        .any(|p| own.contains(p))
 }
 
 #[test]
@@ -96,7 +102,10 @@ fn no_page_loads_anything_from_elsewhere_and_the_font_comes_from_the_server() {
         let answer = get(&server, path, Some(language));
         let page = text(&answer);
         assert!(loads_nothing_from_elsewhere(&page), "{path} {language}");
-        assert!(page.contains("<link rel=\"stylesheet\" href=\"/assets/look.css?v="), "{path}: the stylesheet of the server");
+        assert!(
+            page.contains("<link rel=\"stylesheet\" href=\"/assets/look.css?v="),
+            "{path}: the stylesheet of the server"
+        );
         assert!(page.contains("<svg class=\"ic\""), "{path}: the icons are in the page");
         assert!(page.contains("versekit-org v1"), "{path}: the quiet line about the standard");
         let policy = answer.headers.iter().find(|(n, _)| n == "Content-Security-Policy").map(|(_, v)| v.as_str());
@@ -136,7 +145,13 @@ fn the_environment_sets_address_name_tag_and_limit_and_a_wrong_value_is_refused(
         ]))
         .unwrap();
     assert_eq!(
-        (config.public_url.as_str(), config.name.as_str(), config.tag.as_str(), config.rate_limit, config.poll_interval),
+        (
+            config.public_url.as_str(),
+            config.name.as_str(),
+            config.tag.as_str(),
+            config.rate_limit,
+            config.poll_interval
+        ),
         ("https://panel.example.net", "Aus der Umgebung", "UMG", 30, 2)
     );
     let untouched = base().with_env(env(&[("VERSEKIT_ORG_NAME", "  ")])).unwrap();

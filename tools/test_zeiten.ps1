@@ -38,7 +38,7 @@ if ($spiel) {
 $env:RUSTC_BOOTSTRAP = '1'
 "Star Citizen läuft: $spiel; Jobs=$($env:CARGO_BUILD_JOBS); Test-Threads=$threads" | Tee-Object (Join-Path $Ausgabe 'lauf.txt')
 
-# Pflichtlauf: alles im Release-Profil (wie die Oberflächen-Tests der Regel in CLAUDE.md), ohne `#[ignore]`.
+# Pflichtlauf: alles im Release-Profil, ohne `#[ignore]`.
 $stoppuhr = [Diagnostics.Stopwatch]::StartNew()
 $bauzeit = $null
 if (-not $NurLauf) {

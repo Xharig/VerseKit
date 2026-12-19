@@ -139,6 +139,18 @@ impl HeadSync {
             Verdict::Failed => scheme.red_text(),
         };
         ui.add(egui::Label::new(RichText::new(text).small().color(color(tone))).wrap());
+        // After a patch the home location is chosen on the website of the Basetool.
+        let relocation = overview::refusal(status, overview::area_of(setting), setting)
+            .is_some_and(|code| code == versekit_core::basetool::error::RELOCATION_PENDING);
+        if relocation {
+            crate::basetool_page::website_button_for(
+                ui,
+                scheme,
+                &wire.sync,
+                wire.demo.is_some(),
+                versekit_core::basetool::error::RELOCATION_PENDING,
+            );
+        }
     }
 }
 

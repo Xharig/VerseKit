@@ -83,8 +83,11 @@ fn the_slots_of_the_game_data_are_written_in_the_form_of_the_erkul_files() {
         _ => 0,
     };
     println!("{} ships, {} parts in {:?}", count(&ships, "schiffe"), count(&parts, "teile"), started.elapsed());
-    for (name, value) in [(versekit_gamedata::ship_slots::SHIPS_FILE, &ships), (versekit_gamedata::ship_slots::PARTS_FILE, &parts)] {
-        std::fs::write(std::path::Path::new(&out).join(name), versekit_core::jsonio::dumps(value, None, false)).expect("written");
+    for (name, value) in
+        [(versekit_gamedata::ship_slots::SHIPS_FILE, &ships), (versekit_gamedata::ship_slots::PARTS_FILE, &parts)]
+    {
+        std::fs::write(std::path::Path::new(&out).join(name), versekit_core::jsonio::dumps(value, None, false))
+            .expect("written");
     }
     assert!(count(&ships, "schiffe") > 100, "the player ships");
 }

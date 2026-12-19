@@ -567,9 +567,16 @@ mod tests {
     fn windows_that_come_and_go_pass_and_the_ones_the_player_opens_do_not() {
         assert!(is_passing(None), "no window: the front changes hands");
         assert!(is_passing(Some(&front("versekit-overlay.exe", "x", true))), "the overlay");
-        assert!(is_passing(Some(&front("ShellExperienceHost.exe", "Windows.UI.Core.CoreWindow", false))), "a notification");
+        assert!(
+            is_passing(Some(&front("ShellExperienceHost.exe", "Windows.UI.Core.CoreWindow", false))),
+            "a notification"
+        );
         assert!(is_passing(Some(&front("explorer.exe", "Shell_TrayWnd", false))), "the task bar");
-        for stays in [("firefox.exe", "MozillaWindowClass"), ("explorer.exe", "CabinetWClass"), ("RSI Launcher.exe", "Chrome_WidgetWin_1")] {
+        for stays in [
+            ("firefox.exe", "MozillaWindowClass"),
+            ("explorer.exe", "CabinetWClass"),
+            ("RSI Launcher.exe", "Chrome_WidgetWin_1"),
+        ] {
             assert!(!is_passing(Some(&front(stays.0, stays.1, false))), "{stays:?}");
         }
     }

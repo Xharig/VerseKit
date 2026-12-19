@@ -48,7 +48,14 @@ fn deal(time: i64, price: f64, proof: Proof, goods: bool) -> Deal {
 }
 
 fn session(start: i64) -> Session {
-    Session { start, purchases: Vec::new(), sales: Vec::new(), movements: Vec::new(), transfers: Vec::new(), awards: Vec::new() }
+    Session {
+        start,
+        purchases: Vec::new(),
+        sales: Vec::new(),
+        movements: Vec::new(),
+        transfers: Vec::new(),
+        awards: Vec::new(),
+    }
 }
 
 fn ask(period: Period) -> Ask<'static> {
@@ -599,7 +606,8 @@ fn taking_the_last_count_back_returns_to_the_account_before() {
 fn goods_bought_at_a_terminal_are_a_requested_spending_of_the_trade() {
     let mut one = session(0);
     one.purchases = vec![deal(200, 115_710.0, Proof::Requested, true)];
-    let namer = Namer { item: &|class, guid| (class.is_empty() && guid == "g").then(|| "Gold".to_string()), place: &|_| None };
+    let namer =
+        Namer { item: &|class, guid| (class.is_empty() && guid == "g").then(|| "Gold".to_string()), place: &|_| None };
     let lines = bookings(std::slice::from_ref(&one), &[], &namer, 100);
     assert_eq!(lines.len(), 1);
     let line = &lines[0];

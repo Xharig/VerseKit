@@ -35,10 +35,10 @@ mod history;
 mod list;
 mod plan;
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::SystemTime;
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::accesskit::Role;
 use egui::{RichText, Ui, WidgetInfo};
@@ -1259,6 +1259,12 @@ fn has_source(catalog: &CatalogCache, item: &CraftItem) -> bool {
     catalog.blueprints.iter().any(|b| b.key == name_key(&item.basis) && !b.ways.is_empty())
 }
 
+/// Whether the catalog lists the blueprint with neither a contract way nor a special source (a reward pool).
+fn lacks_source(catalog: &CatalogCache, item: &CraftItem) -> bool {
+    let key = name_key(&item.basis);
+    catalog.blueprints.iter().any(|b| b.key == key && b.ways.is_empty() && b.pool.is_none() && !b.start)
+}
+
 // ------------------------------------------------------------ the chosen item
 
 fn unique_materials(ingredients: &[Ingredient]) -> Vec<String> {
@@ -1530,6 +1536,9 @@ fn item_head(
             if ui.add(widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("info")).clicked() {
                 action = Some(Action::ToBlueprint(item.basis.clone()));
             }
+        }
+        if mark != Have::Yes && lacks_source(shared.catalog, &item) {
+            ui.label(sub(scheme, t("s_he_woher_nichts")));
         }
         // The blueprint is missing: say who in the orgs has it, never anything when nobody is known to.
         if mark == Have::No
@@ -2574,11 +2583,31 @@ mod tests {
     fn the_planned_parts_have_one_word_in_each_language() {
         use versekit_core::language::{Lang, text_in};
         let keys = [
-            "s_fg_pl_titel", "s_fg_pl_titel_eins", "s_fg_pl_titel_leer", "s_fg_pl_weniger_null", "s_fg_pl_farm_zeile",
-            "s_fg_pl_farm_zeile_eins", "s_fg_pl_leer", "s_fg_pl_geplant", "s_fg_pl_zahl", "s_fg_pl_zahl_schiffe",
-            "s_fg_pl_filter", "s_fg_pl_filter_tip", "s_fg_pl_vorgemerkt_n", "s_mz_knopf", "s_mz_drauf", "s_mz_titel",
-            "s_mz_leer", "s_bp_farm_merken", "s_bp_farm_drauf", "s_fl_kopf", "s_fl_nichts_geplant", "s_kt_plan_zahl",
-            "s_kt_plan_leer", "s_p9_vorgemerkt", "s_p9_kopf_eins",
+            "s_fg_pl_titel",
+            "s_fg_pl_titel_eins",
+            "s_fg_pl_titel_leer",
+            "s_fg_pl_weniger_null",
+            "s_fg_pl_farm_zeile",
+            "s_fg_pl_farm_zeile_eins",
+            "s_fg_pl_leer",
+            "s_fg_pl_geplant",
+            "s_fg_pl_zahl",
+            "s_fg_pl_zahl_schiffe",
+            "s_fg_pl_filter",
+            "s_fg_pl_filter_tip",
+            "s_fg_pl_vorgemerkt_n",
+            "s_mz_knopf",
+            "s_mz_drauf",
+            "s_mz_titel",
+            "s_mz_leer",
+            "s_bp_farm_merken",
+            "s_bp_farm_drauf",
+            "s_fl_kopf",
+            "s_fl_nichts_geplant",
+            "s_kt_plan_zahl",
+            "s_kt_plan_leer",
+            "s_p9_vorgemerkt",
+            "s_p9_kopf_eins",
         ];
         for key in keys {
             let german = text_in(Lang::De, key).expect(key).to_lowercase();
@@ -2894,7 +2923,10 @@ mod tests {
         let _language = crate::language_lock();
         let both = CrafterLimits { in_progress: 2, waiting: 4, history: 10, dismantle: Some((4, 4)) };
         let lines = [
-            (Choice::De, "Fabrikator fasst höchstens: 2 gleichzeitig, 4 in der Warteschlange, 10 im Verlauf  ·  Zerlegen 4/4"),
+            (
+                Choice::De,
+                "Fabrikator fasst höchstens: 2 gleichzeitig, 4 in der Warteschlange, 10 im Verlauf  ·  Zerlegen 4/4",
+            ),
             (Choice::En, "Fabricator holds at most: 2 at once, 4 in the queue, 10 in the history  ·  Dismantling 4/4"),
         ];
         for (language, line) in lines {
@@ -2929,7 +2961,9 @@ mod tests {
             assert!(!shown.is_empty(), "the page is there");
             assert!(
                 // The line of the limits begins with the name and a colon; the jobs of the fabricator are another part.
-                shown.iter().all(|(text, _)| !text.starts_with("Fabrikator fasst") && !text.starts_with("Fabricator holds")),
+                shown
+                    .iter()
+                    .all(|(text, _)| !text.starts_with("Fabrikator fasst") && !text.starts_with("Fabricator holds")),
                 "{shown:?}"
             );
         }
@@ -3025,6 +3059,28 @@ mod tests {
         assert_eq!(hits(&format!("{second} size 3")), [1]);
         assert!(hits(&format!("S3 {first}")).is_empty());
         assert!(hits("S3 xyz").is_empty());
+    }
+
+    /// A blueprint the catalog lists without a way, a special source or a start gets the "no source known" hint;
+    /// one with a special source, one the player starts with and one the catalog does not list do not.
+    #[test]
+    fn the_no_source_hint_needs_a_listed_blueprint_with_nothing_to_get_it_by() {
+        let page = state("no-source", STOCK);
+        let item = page.book.items[0].clone();
+        let listed = |pool: Option<&str>, start: bool| {
+            let mut catalog = CatalogCache::default();
+            catalog.blueprints.push(versekit_core::catalog_cache::Blueprint {
+                key: name_key(&item.basis),
+                pool: pool.map(str::to_string),
+                start,
+                ..Default::default()
+            });
+            catalog
+        };
+        assert!(lacks_source(&listed(None, false), &item));
+        assert!(!lacks_source(&listed(Some("Event"), false), &item), "a special source is a source");
+        assert!(!lacks_source(&listed(None, true), &item), "the starters have it");
+        assert!(!lacks_source(&CatalogCache::default(), &item), "not listed: nothing is known, nothing is said");
     }
 
     #[test]
@@ -3601,7 +3657,12 @@ mod tests {
                 let input =
                     egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
                 let mut drawn = fresh.run_ui(input, |ui| {
-                    show_page(ui, versekit_core::theme::current(), &mut page, &Shared { have: &have, catalog: &catalog });
+                    show_page(
+                        ui,
+                        versekit_core::theme::current(),
+                        &mut page,
+                        &Shared { have: &have, catalog: &catalog },
+                    );
                 });
                 atlas.handle_delta(&mut drawn.textures_delta);
                 output = Some(drawn);
@@ -3764,7 +3825,7 @@ mod tests {
             for (index, item) in page.book.items.iter().enumerate() {
                 let blueprint = catalog.blueprints.iter().find(|b| b.key == name_key(&item.basis)).unwrap();
                 let part = (blueprint.maker.as_deref(), blueprint.name.as_str());
-                let answer = erkul_slots::fit_answer(&page.erkul.ships,&blueprint.kind, blueprint.size, part, &[ship]);
+                let answer = erkul_slots::fit_answer(&page.erkul.ships, &blueprint.kind, blueprint.size, part, &[ship]);
                 assert_eq!(
                     parts.contains_key(&index),
                     matches!(answer, FitAnswer::In(_)),
@@ -4297,16 +4358,19 @@ mod tests {
         for text in [t("s_fg_pl_merkzettel"), ship, t("s_fg_pl_zur_farm"), t("s_fg_pl_im_hangar_oeffnen")] {
             // The link of the hangar is named for a screen reader by its part: "Frostline: Im Hangar öffnen".
             if text == t("s_fg_pl_im_hangar_oeffnen") {
-                assert!(bench.nodes.iter().any(|(_, name, _)| *name == format!("Frostline: {text}")), "{:?}", bench.nodes);
+                assert!(
+                    bench.nodes.iter().any(|(_, name, _)| *name == format!("Frostline: {text}")),
+                    "{:?}",
+                    bench.nodes
+                );
                 continue;
             }
             assert!(has(&shown, &text), "{text}: {shown:?}");
         }
         // The farm notes can be changed in the row, the parts of a ship cannot: they belong to the hangar.
         let named = |item: &str, meaning: &str| format!("{item}: {}", t(meaning));
-        let buttons = |label: &str| {
-            bench.nodes.iter().filter(|(role, name, _)| *role == Role::Button && name == label).count()
-        };
+        let buttons =
+            |label: &str| bench.nodes.iter().filter(|(role, name, _)| *role == Role::Button && name == label).count();
         assert_eq!(buttons(&named("Frostline", "s_fg_pl_mehr")), 1, "only the note has a plus");
         assert_eq!(buttons(&named("Frostline", "s_mz_weg")), 1);
         assert_eq!(buttons(&named("Grand Core", "s_fg_pl_mehr")), 0, "a part of the ship has none");
@@ -4329,12 +4393,16 @@ mod tests {
                 )
             })
             .collect();
-        let erkul = format!(r#"{{"format": 4, "spielversion": "4.0", "hersteller": {{}}, "schiffe": {{{}}}}}"#, ships.join(", "));
+        let erkul = format!(
+            r#"{{"format": 4, "spielversion": "4.0", "hersteller": {{}}, "schiffe": {{{}}}}}"#,
+            ships.join(", ")
+        );
         let fleet: Vec<String> = (1..=20)
             .map(|n| format!(r#"{{"name": "Ship {n:02}", "belegung": {{"c1": {{"ref": "a", "name": "Frostline", "weg": "bauen"}}}}}}"#))
             .collect();
         std::fs::write(paths.app_file(ERKUL_FILE), erkul).unwrap();
-        std::fs::write(paths.app_file(NOTES_FILE), format!(r#"{{"format": 1, "schiffe": [{}]}}"#, fleet.join(", "))).unwrap();
+        std::fs::write(paths.app_file(NOTES_FILE), format!(r#"{{"format": 1, "schiffe": [{}]}}"#, fleet.join(", ")))
+            .unwrap();
         bench.page.reload_notes();
         bench.page.reload_erkul();
         bench.click_text(&plan_title(20));
@@ -4342,7 +4410,11 @@ mod tests {
         let at = |text: &str| bench.texts.iter().find(|(shown, _)| shown == text).map(|(_, rect)| *rect);
         let title = at(&plan_title(20)).expect("the title");
         let foot = at(&t("s_fg_pl_zur_farm")).expect("the way to the farm list stays in reach");
-        assert!(foot.bottom() - title.top() < 420.0, "the card is {:.0} points high: it grew with the plan", foot.bottom() - title.top());
+        assert!(
+            foot.bottom() - title.top() < 420.0,
+            "the card is {:.0} points high: it grew with the plan",
+            foot.bottom() - title.top()
+        );
     }
 
     #[test]
@@ -4477,5 +4549,4 @@ mod tests {
         assert!(has(&shown, &tf("s_fl_kopf", &[("n", Arg::from(n))])), "the head of the farm page: {shown:?}");
         assert!(has(&bench.frame(), &plan_title(n)), "the title of the card");
     }
-
 }

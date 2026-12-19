@@ -29,9 +29,7 @@ use std::path::Path;
 
 use std::collections::HashMap;
 
-use versekit_gamedata::{
-    ContractFacts, GameData, Language, Localization, ShownKeys, blueprints_from_dataforge,
-};
+use versekit_gamedata::{ContractFacts, GameData, Language, Localization, ShownKeys, blueprints_from_dataforge};
 
 /// The file of an extract that holds the p4kx catalog of the contracts.
 pub const CONTRACTS_FILE: &str = "contracts.json";
@@ -52,7 +50,8 @@ pub fn shown_keys(folder: &Path) -> Result<HashMap<String, ShownKeys>, String> {
     let read = |name: &str| std::fs::read(folder.join(name)).map_err(|e| format!("{name}: {e}"));
     let texts = Localization::from_files(Language::English, &read("global.ini")?, None).map_err(|e| e.to_string())?;
     let facts = contract_facts(folder)?;
-    let catalog = blueprints_from_dataforge(&read("Game2.dcb")?, &facts, &texts, &[], None).map_err(|e| e.to_string())?;
+    let catalog =
+        blueprints_from_dataforge(&read("Game2.dcb")?, &facts, &texts, &[], None).map_err(|e| e.to_string())?;
     Ok(catalog.shown_keys)
 }
 
@@ -83,7 +82,9 @@ fn open(source: &str) -> Result<GameData, String> {
     let file = canonical(path);
     let game_folder = versekit_core::paths::global().game_folder();
     if game_folder.is_some_and(|folder| file.starts_with(canonical(Path::new(&folder)))) {
-        return Err(format!("{source} liegt im Spielordner: Kanalordner angeben, dann wird auf das Spielende gewartet"));
+        return Err(format!(
+            "{source} liegt im Spielordner: Kanalordner angeben, dann wird auf das Spielende gewartet"
+        ));
     }
     GameData::open_file_after(&file, &|| true, versekit_core::archive_lock::POLL).map_err(|e| e.to_string())
 }

@@ -69,15 +69,15 @@ use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, 
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CURSOR_SHOWING, CURSORINFO, CreateWindowExW, DestroyWindow, GWL_EXSTYLE, GetClientRect, GetCursorInfo,
+    CURSOR_SHOWING, CURSORINFO, CreateWindowExW, DestroyWindow, GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetCursorInfo,
     GetForegroundWindow, GetLayeredWindowAttributes, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
     HTCLIENT, HWND_TOPMOST, LAYERED_WINDOW_ATTRIBUTES_FLAGS, MA_NOACTIVATE, MB_ICONEXCLAMATION, MB_OK,
-    MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW, PostMessageW, RI_KEY_BREAK, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes,
-    SetWindowLongPtrW, SetWindowPos, WM_ACTIVATE, WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_STYLECHANGED, WM_STYLECHANGING, WS_EX_LAYERED,
-    GWL_STYLE, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
-    WS_SYSMENU, WS_THICKFRAME, WindowFromPoint,
+    MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW, PostMessageW, RI_KEY_BREAK, STYLESTRUCT, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, WM_ACTIVATE, WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND,
+    WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_STYLECHANGED,
+    WM_STYLECHANGING, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
+    WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WindowFromPoint,
 };
 
 const SUBCLASS_ID: usize = 0x5645_4B4F;
@@ -529,7 +529,9 @@ pub fn window_rect(hwnd: isize) -> Rect {
 /// Moves the window to `x`, `y` (screen pixels), its size and place in the stack kept, without activating it.
 pub fn move_to(hwnd: isize, x: i32, y: i32) -> bool {
     // SAFETY: plain numbers for our own window.
-    unsafe { SetWindowPos(hwnd as HWND, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != 0 }
+    unsafe {
+        SetWindowPos(hwnd as HWND, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != 0
+    }
 }
 
 /// Moves and sizes the window at once, without activating it.
@@ -759,9 +761,7 @@ const TELL_STYLE: u32 = MB_OK | MB_ICONEXCLAMATION | MB_SETFOREGROUND | MB_TOPMO
 pub fn message_box(title: &str, text: &str) {
     let (title, text) = (wide(title), wide(text));
     // SAFETY: both texts are NUL-terminated and live for the call; no owner window.
-    unsafe {
-        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), TELL_STYLE)
-    };
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), TELL_STYLE) };
 }
 
 /// The window as Windows draws it: width, height and the pixels (BGRA as
@@ -904,14 +904,14 @@ fn wide(text: &str) -> Vec<u16> {
 /// same keys.
 ///
 /// ⚠ The keys come from the one Raw Input listener of the process
-/// (`versekit_core::stick_input::on_keys`), which anti-AFK shares: a window
+/// (`versekit_core::key_listener::on_keys`), which all hotkeys share: a window
 /// of its own that registered the keyboard would take it from the listener,
 /// or the listener from it.
 ///
 /// Returns `false` if Windows refused the registration.
 pub fn start_hotkeys(hotkey: Arc<Mutex<Option<Hotkey>>>, sender: Sender<()>, wake: impl Fn() + Send + 'static) -> bool {
     let state = Mutex::new((Keys::default(), sender, wake));
-    versekit_core::stick_input::on_keys(move |key| {
+    versekit_core::key_listener::on_keys(move |key| {
         let combo = *hotkey.lock().unwrap_or_else(|e| e.into_inner());
         let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
         let (keys, sender, wake) = &mut *state;

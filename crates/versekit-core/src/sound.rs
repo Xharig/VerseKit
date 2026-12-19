@@ -410,8 +410,9 @@ mod tests {
             }
             samples
         };
-        let samples =
-            |wav: Vec<u8>| -> Vec<i16> { wav[44..].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect() };
+        let samples = |wav: Vec<u8>| -> Vec<i16> {
+            wav[44..].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect()
+        };
         for percent in [100, 70, 35] {
             assert_eq!(samples(tone(false, percent)), before(&[(880.0, 0.18)], percent));
             assert_eq!(samples(tone(true, percent)), before(&[(988.0, 0.14), (1319.0, 0.22)], percent));
@@ -478,7 +479,10 @@ mod tests {
     #[test]
     fn a_sound_of_a_scan_is_played_from_its_file_and_canberra_takes_it_as_a_file() {
         let file = Path::new("/tmp/versekit-ton-Done-70.wav");
-        assert_eq!(file_command("canberra-gtk-play", file), ["canberra-gtk-play", "-f", "/tmp/versekit-ton-Done-70.wav"]);
+        assert_eq!(
+            file_command("canberra-gtk-play", file),
+            ["canberra-gtk-play", "-f", "/tmp/versekit-ton-Done-70.wav"]
+        );
         assert_eq!(file_command("paplay", file), ["paplay", "/tmp/versekit-ton-Done-70.wav"]);
         assert_eq!(file_command("pw-play", file), ["pw-play", "/tmp/versekit-ton-Done-70.wav"]);
     }

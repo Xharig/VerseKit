@@ -174,9 +174,8 @@ pub fn show_touch_portal_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDe
             settings::setting_row(ui, scheme, &t("tp_s_einrichten"), &t("tp_s_einrichten_h"), false, |row| {
                 let word = t("tp_s_einrichten_knopf");
                 let reason = if !windows { Some(t("tp_s_nur_windows")) } else { copy.then(|| t("sd_s_kopie")) };
-                let button = widgets::Button::new(&word, ButtonKind::Strong, scheme)
-                    .icon("plug-zap")
-                    .blocked(reason.as_deref());
+                let button =
+                    widgets::Button::new(&word, ButtonKind::Strong, scheme).icon("plug-zap").blocked(reason.as_deref());
                 set_up = row.add(button).clicked() && reason.is_none();
             });
         }
@@ -229,8 +228,11 @@ mod tests {
         versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
         let dir = versekit_core::testdir::Dir::new("tp-reiter");
         let mut state = StreamDeckState::default();
-        for (source, data) in [(None, Some(dir.path())), (Some(dir.path().to_path_buf()), None), (Some(dir.path().to_path_buf()), Some(dir.path()))]
-        {
+        for (source, data) in [
+            (None, Some(dir.path())),
+            (Some(dir.path().to_path_buf()), None),
+            (Some(dir.path().to_path_buf()), Some(dir.path())),
+        ] {
             state.set_up_touch_portal(source, data);
             let (text, ok) = state.touch_portal.message.clone().expect("a message");
             assert!(!ok && !state.on, "{text}");

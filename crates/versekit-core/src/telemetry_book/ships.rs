@@ -31,7 +31,8 @@ fn sorted_words(text: &str) -> Vec<String> {
         if word.is_empty() {
             continue;
         }
-        if let Some(number) = word.strip_prefix("mk").filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) {
+        if let Some(number) = word.strip_prefix("mk").filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        {
             words.push("mk".to_string());
             words.push(number.to_string());
             continue;

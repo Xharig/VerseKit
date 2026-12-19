@@ -233,7 +233,8 @@ pub(crate) fn crafters(forge: &DataForge<'_>) -> Vec<Crafter> {
 /// The limits of the job queues the fabricator states: the first station that names a history length and a queue
 /// that is not the dismantling one, with the queue of dismantling beside it where it has one.
 pub fn crafter_limits(stations: &[Crafter]) -> Option<CrafterLimits> {
-    let is_dismantle = |queue: &Queue| queue.name.as_deref().is_some_and(|n| n.to_ascii_lowercase().contains("dismantle"));
+    let is_dismantle =
+        |queue: &Queue| queue.name.as_deref().is_some_and(|n| n.to_ascii_lowercase().contains("dismantle"));
     let limits = |queue: &Queue| Some((queue.max_jobs_in_progress?, queue.max_jobs_waiting?));
     stations.iter().find_map(|station| {
         let history = station.max_jobs_in_history?;
@@ -256,7 +257,10 @@ impl ArchiveStamp {
     pub fn of(path: &Path) -> Option<ArchiveStamp> {
         let meta = std::fs::metadata(path).ok()?;
         let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
-        Some(ArchiveStamp { size: i64::try_from(meta.len()).ok()?, modified: i64::try_from(modified.as_millis()).ok()? })
+        Some(ArchiveStamp {
+            size: i64::try_from(meta.len()).ok()?,
+            modified: i64::try_from(modified.as_millis()).ok()?,
+        })
     }
 
     fn json(self) -> Json {
@@ -332,10 +336,8 @@ pub fn signatures_text(rocks: &[Rock], build: Option<&str>, archive: Option<Arch
             ]))
         })
         .collect();
-    let mut fields = vec![
-        ("format".into(), Json::int(SIGNATURES_FORMAT)),
-        ("build".into(), build.map_or(Json::Null, Json::str)),
-    ];
+    let mut fields =
+        vec![("format".into(), Json::int(SIGNATURES_FORMAT)), ("build".into(), build.map_or(Json::Null, Json::str))];
     fields.extend(archive.map(|stamp| ("archiv".to_string(), stamp.json())));
     fields.push(("steine".into(), Json::Array(entries)));
     versekit_core::jsonio::dumps(&Json::Object(fields), None, false)

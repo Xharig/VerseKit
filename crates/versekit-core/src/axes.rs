@@ -212,6 +212,12 @@ impl DeviceBlock {
     fn has_values(&self) -> bool {
         self.axes.iter().any(|(_, v)| v.deadzone.is_some() || v.saturation.is_some())
     }
+
+    /// Does the block stand in the file? A device of the binding without a block of its own gets one that stands
+    /// nowhere ([`missing_blocks`]): it has no place in the text, and writing makes it.
+    pub fn in_file(&self) -> bool {
+        !self.range.is_empty()
+    }
 }
 
 /// What a game axis holds.
@@ -655,6 +661,56 @@ pub fn adoptable(blocks: &[DeviceBlock]) -> Vec<Adoptable> {
     out
 }
 
+/// The physical axes of the device with this number that the binding uses (`js2_y`), in the order of [`AXES`].
+pub fn bound_axes_from_text(text: &str, number: i64) -> Vec<&'static str> {
+    let Some(document) = parse(text) else { return Vec::new() };
+    let front = format!("js{number}_");
+    let mut used: HashSet<&str> = HashSet::new();
+    for rebind in document.descendants().filter(|n| is_element(*n, "rebind")) {
+        let Some(input) = rebind.attribute("input") else { continue };
+        if let Some(axis) = py_strip(input).strip_prefix(&front) {
+            used.extend(AXES.iter().copied().filter(|known| *known == axis));
+        }
+    }
+    AXES.iter().copied().filter(|axis| used.contains(axis)).collect()
+}
+
+/// A block for every live stick of the binding that has no live `<deviceoptions>` block: the game writes one only
+/// once a value is set, so a throttle or a pair of pedals with factory settings stands in no block at all. The block
+/// stands nowhere in the file ([`DeviceBlock::in_file`]); its axes are the ones the binding uses, without values.
+pub fn missing_blocks(text: &str, blocks: &[DeviceBlock], game: &[GameBlock]) -> Vec<DeviceBlock> {
+    let mut out: Vec<DeviceBlock> = Vec::new();
+    for device in game.iter().filter(|g| g.kind == "joystick" && g.active && !g.ident.is_empty()) {
+        let known = |list: &[DeviceBlock]| list.iter().any(|b| b.active && b.ident == device.ident);
+        if known(blocks) || known(&out) {
+            continue;
+        }
+        out.push(DeviceBlock {
+            name: device.name.clone(),
+            ident: device.ident.clone(),
+            active: true,
+            axes: bound_axes_from_text(text, device.number)
+                .into_iter()
+                .map(|axis| (axis.to_string(), Values::default()))
+                .collect(),
+            multiple: Vec::new(),
+            overtaken: false,
+            orphaned: false,
+            ident_alive: true,
+            range: 0..0,
+        });
+    }
+    out
+}
+
+/// The blocks of the text and, behind them, the [`missing_blocks`]: every live stick has one.
+pub fn blocks_with_missing(text: &str, alive: &HashSet<String>) -> Vec<DeviceBlock> {
+    let mut blocks = device_axes_from_text(text, alive);
+    let missing = missing_blocks(text, &blocks, &game_axes_from_text(text, alive));
+    blocks.extend(missing);
+    blocks
+}
+
 /// An overview from the text: read once, passed on.
 pub fn summary_from_text(text: &str, alive: &HashSet<String>) -> Summary {
     let blocks = device_axes_from_text(text, alive);
@@ -664,15 +720,11 @@ pub fn summary_from_text(text: &str, alive: &HashSet<String>) -> Summary {
             conflicts.push((block.name.clone(), axis.clone()));
         }
     }
+    let game = game_axes_from_text(text, alive);
     let mut sorted = blocks.clone();
+    sorted.extend(missing_blocks(text, &blocks, &game));
     sorted.sort_by(|a, b| (!a.active, &a.name).cmp(&(!b.active, &b.name)));
-    Summary {
-        orphans: orphans(&blocks),
-        adoptable: adoptable(&blocks),
-        game: game_axes_from_text(text, alive),
-        blocks: sorted,
-        conflicts,
-    }
+    Summary { orphans: orphans(&blocks), adoptable: adoptable(&blocks), game, blocks: sorted, conflicts }
 }
 
 /// [`summary_from_text`] for the file.
@@ -1046,5 +1098,57 @@ mod tests {
         ] {
             assert_eq!(two_decimals(value), expected, "{value:?}");
         }
+    }
+
+    /// A binding of the game with four sticks, of which only one has a `<deviceoptions>` block.
+    const FOUR_STICKS: &str = include_str!("../tests/data/actionmaps-x56-t-rudder.xml");
+
+    #[test]
+    fn every_live_stick_of_the_binding_has_a_block_also_without_deviceoptions() {
+        let alive: HashSet<String> =
+            joysticks::assignment_from_text(FOUR_STICKS).into_iter().map(|a| a.id).filter(|i| !i.is_empty()).collect();
+        let summary = summary_from_text(FOUR_STICKS, &alive);
+        let live: Vec<(&str, bool, Vec<&str>)> = summary
+            .blocks
+            .iter()
+            .filter(|b| b.active && !b.ident.is_empty())
+            .map(|b| (b.name.as_str(), b.in_file(), b.axes.iter().map(|(axis, _)| axis.as_str()).collect()))
+            .collect();
+        assert_eq!(
+            live,
+            [
+                ("Joystick (Razer Tartarus V2)", false, vec!["rotx", "slider2"]),
+                ("Saitek Pro Flight X-56 Rhino Stick", true, vec!["rotx", "roty", "rotz"]),
+                ("Saitek Pro Flight X-56 Rhino Throttle", false, vec!["y", "roty", "slider2"]),
+                ("T-Rudder", false, vec![]),
+            ],
+            "the throttle and the pedals are there, with the axes the binding uses"
+        );
+        assert!(summary.orphans.is_empty() && summary.adoptable.is_empty(), "a block of its own is no old entry");
+        let made = summary.blocks.iter().find(|b| b.name == "T-Rudder").expect("pedals");
+        assert_eq!(made.ident, "B679044F-0000-0000-0000-504944564944");
+        assert!(made.ident_alive && !made.overtaken && !made.orphaned);
+    }
+
+    #[test]
+    fn a_stick_that_has_a_live_block_gets_no_second_one_and_a_dead_stick_none() {
+        let text = format!(
+            r#"<ActionMaps><ActionProfiles>
+  <deviceoptions name="Stick  {{{LEFT}}}"><option input="x" deadzone="0.1"/></deviceoptions>
+  <options type="joystick" instance="1" Product="Stick  {{{LEFT}}}"/>
+  <options type="joystick" instance="2" Product="Gone  {{{OLD}}}"/>
+  <options type="joystick" instance="3" Product="Pedals  {{{RIGHT}}}"/>
+  <options type="joystick" instance="4" Product="Pedals  {{{RIGHT}}}"/>
+  <options type="keyboard" instance="1" Product="Keyboard  {{6F1D2B61-D5A0-11CF-BFC7-444553540000}}"/>
+  <actionmap name="a"><action name="v_yaw"><rebind input="js3_rotz"/></action>
+  <action name="v_roll"><rebind input=" js4_x "/></action></actionmap>
+</ActionProfiles></ActionMaps>"#
+        );
+        let blocks = blocks_with_missing(&text, &alive(&[LEFT, RIGHT]));
+        let line: Vec<(&str, bool, usize)> =
+            blocks.iter().map(|b| (b.name.as_str(), b.in_file(), b.axes.len())).collect();
+        assert_eq!(line, [("Stick", true, 1), ("Pedals", false, 1)], "one per id, the first number counts");
+        assert_eq!(bound_axes_from_text(&text, 4), ["x"], "the blanks around the input do not matter");
+        assert!(bound_axes_from_text("<not xml", 1).is_empty());
     }
 }

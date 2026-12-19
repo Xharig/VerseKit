@@ -678,7 +678,8 @@ mod tests {
         assert_eq!(preset_rows_for(true, 2).last(), Some(&("SysSpec_PlanetScatter", 2)));
         assert_eq!(preset_rows_for(false, 2), preset_rows(2), "before 5.0 as it was");
 
-        let changes = [change("Sharpening", Some(0.5)), change("SysSpec_PlanetScatter", Some(3.0)), change("VSync", None)];
+        let changes =
+            [change("Sharpening", Some(0.5)), change("SysSpec_PlanetScatter", Some(3.0)), change("VSync", None)];
         let names = |five: bool| -> Vec<String> { for_version(five, &changes).into_iter().map(|(n, _)| n).collect() };
         assert_eq!(names(true), ["SysSpec_PlanetScatter", "VSync"]);
         assert_eq!(names(false), ["Sharpening", "VSync"]);
@@ -698,7 +699,10 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(written.contains(" <Attr name=\"SysSpec_PlanetScatter\" value=\"4\"/>"), "{written}");
-        assert_eq!(change_text(&written, &[change("SysSpec_PlanetScatter", None)]).unwrap().unwrap(), "<Attributes>\n</Attributes>\n");
+        assert_eq!(
+            change_text(&written, &[change("SysSpec_PlanetScatter", None)]).unwrap().unwrap(),
+            "<Attributes>\n</Attributes>\n"
+        );
     }
 
     #[test]
@@ -737,7 +741,8 @@ mod tests {
         std::fs::create_dir_all(&folder).expect("folder");
         let file = format!("{folder}/attributes.xml");
         std::fs::write(&file, FILE).expect("file");
-        let mut vars = vec![("VERSEKIT_HOME", home.as_str()), ("HOME", home.as_str()), (game_start::ENV_NO_PROCESS, "1")];
+        let mut vars =
+            vec![("VERSEKIT_HOME", home.as_str()), ("HOME", home.as_str()), (game_start::ENV_NO_PROCESS, "1")];
         if let Some(age) = age {
             std::fs::write(format!("{game}/Game.log"), "x").expect("log");
             let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
@@ -829,8 +834,11 @@ mod tests {
         ));
         // No file at all.
         let empty = scratch("leer");
-        let paths3 =
-            Paths::new(Host::new(Flavor::Posix, &[("VERSEKIT_HOME", empty.as_str()), ("HOME", empty.as_str())], &empty));
+        let paths3 = Paths::new(Host::new(
+            Flavor::Posix,
+            &[("VERSEKIT_HOME", empty.as_str()), ("HOME", empty.as_str())],
+            &empty,
+        ));
         assert!(matches!(write(&paths3, None, &[]), Err(Failure::NoFile)));
         for dir in [home, home2, empty] {
             let _ = std::fs::remove_dir_all(dir);

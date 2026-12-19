@@ -276,14 +276,10 @@ pub fn line_of(book: &Book, row: &Row, lang: Lang) -> Option<Line> {
 pub fn sentence(line: &Line, lang: Lang) -> String {
     let place = line.place.clone().unwrap_or_else(|| t_in(lang, "s_uv_ort_unbekannt"));
     let mut text = match line.what {
-        What::Arrived | What::Target | What::Jump => {
-            tf_in(lang, line.what.text_key(), &[("0", place.as_str().into())])
+        What::Arrived | What::Target | What::Jump => tf_in(lang, line.what.text_key(), &[("0", place.as_str().into())]),
+        What::ContractAccepted | What::ContractEnded | What::BlueprintFound => {
+            tf_in(lang, line.what.text_key(), &[("0", line.title.as_deref().unwrap_or_default().into())])
         }
-        What::ContractAccepted | What::ContractEnded | What::BlueprintFound => tf_in(
-            lang,
-            line.what.text_key(),
-            &[("0", line.title.as_deref().unwrap_or_default().into())],
-        ),
         _ => t_in(lang, line.what.text_key()),
     };
     if line.what == What::Jump && line.place.is_none() {
@@ -328,8 +324,10 @@ pub fn render_text(sections: &[Section], session: &Session, lang: Lang) -> Strin
 }
 
 fn line_value(line: &Line) -> Value {
-    let mut map = vec![("at".to_string(), Value::str(utc_text(line.at, false))), ("type".into(), Value::str(line.what.stored()))];
-    for (key, value) in [("place", &line.place), ("ship", &line.ship), ("title", &line.title), ("result", &line.result)] {
+    let mut map =
+        vec![("at".to_string(), Value::str(utc_text(line.at, false))), ("type".into(), Value::str(line.what.stored()))];
+    for (key, value) in [("place", &line.place), ("ship", &line.ship), ("title", &line.title), ("result", &line.result)]
+    {
         if let Some(text) = value {
             map.push((key.into(), Value::str(text.as_str())));
         }

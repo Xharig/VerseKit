@@ -291,7 +291,9 @@ impl Cost {
     /// ⚠ Only within fixed bounds: a key ring that asks for gigabytes or a thousand passes would make the program
     /// hang, one that asks for nothing would make guessing cheap.
     pub fn allowed(&self) -> bool {
-        (8 * 1024..=256 * 1024).contains(&self.memory_kib) && (1..=10).contains(&self.passes) && (1..=4).contains(&self.lanes)
+        (8 * 1024..=256 * 1024).contains(&self.memory_kib)
+            && (1..=10).contains(&self.passes)
+            && (1..=4).contains(&self.lanes)
     }
 }
 
@@ -302,7 +304,9 @@ fn wrapping_key(code: &Code, salt: &[u8], cost: Cost) -> Option<[u8; KEY_LEN]> {
     }
     let params = Params::new(cost.memory_kib, cost.passes, cost.lanes, Some(KEY_LEN)).ok()?;
     let mut key = [0u8; KEY_LEN];
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, params).hash_password_into(code.0.as_bytes(), salt, &mut key).ok()?;
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(code.0.as_bytes(), salt, &mut key)
+        .ok()?;
     Some(key)
 }
 
@@ -335,7 +339,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) ||!text.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect()
@@ -433,8 +437,11 @@ impl Keyring {
             return Err(Problem::Damaged);
         }
         let cost = value.get("argon2id").ok_or(Problem::Damaged)?;
-        let cost =
-            Cost { memory_kib: number(cost, "speicher_kib")?, passes: number(cost, "durchlaeufe")?, lanes: number(cost, "spuren")? };
+        let cost = Cost {
+            memory_kib: number(cost, "speicher_kib")?,
+            passes: number(cost, "durchlaeufe")?,
+            lanes: number(cost, "spuren")?,
+        };
         if !cost.allowed() {
             return Err(Problem::Damaged);
         }

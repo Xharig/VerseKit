@@ -57,7 +57,10 @@ impl FakeDiscord {
     fn new() -> Arc<FakeDiscord> {
         Arc::new(FakeDiscord {
             calls: Mutex::new(Vec::new()),
-            token: Mutex::new((200, json!({ "access_token": "discord-zugang-123", "token_type": "Bearer", "expires_in": 604800, "scope": "identify guilds.members.read" }))),
+            token: Mutex::new((
+                200,
+                json!({ "access_token": "discord-zugang-123", "token_type": "Bearer", "expires_in": 604800, "scope": "identify guilds.members.read" }),
+            )),
             member: Mutex::new((404, json!({ "message": "Unknown Guild", "code": 10004 }))),
         })
     }
@@ -74,7 +77,12 @@ impl FakeDiscord {
 impl Exchange for FakeDiscord {
     fn exchange(&self, method: &str, url: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<Response, String> {
         let headers = headers.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
-        self.calls.lock().unwrap().push((method.into(), url.into(), headers, String::from_utf8_lossy(body).into_owned()));
+        self.calls.lock().unwrap().push((
+            method.into(),
+            url.into(),
+            headers,
+            String::from_utf8_lossy(body).into_owned(),
+        ));
         let (status, body) = if url == portal::TOKEN_URL {
             self.token.lock().unwrap().clone()
         } else if url == format!("{}/users/@me/guilds/{GUILD}/member", portal::API_URL) {
@@ -123,7 +131,13 @@ fn location(answer: &Response) -> String {
 fn urlencode(pairs: &[(&str, &str)]) -> String {
     let enc = |s: &str| {
         s.bytes()
-            .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
             .collect::<String>()
     };
     pairs.iter().map(|(n, v)| format!("{}={}", enc(n), enc(v))).collect::<Vec<_>>().join("&")
@@ -209,7 +223,8 @@ impl<'a> Browser<'a> {
         let answer = self.post("/admin/login", &[("csrf", token.as_str()), ("password", PASSWORD)]);
         assert_eq!(answer.status, 303, "the admin password lets in");
         let csrf = self.csrf("/admin");
-        let mut form = vec![("csrf", csrf.as_str()), ("lead", LEAD_ROLE), ("logistics", LOGISTICS_ROLE), ("member", MEMBER_ROLE)];
+        let mut form =
+            vec![("csrf", csrf.as_str()), ("lead", LEAD_ROLE), ("logistics", LOGISTICS_ROLE), ("member", MEMBER_ROLE)];
         if everyone {
             form.push(("everyone", "1"));
         }
@@ -221,7 +236,9 @@ impl<'a> Browser<'a> {
 /// Nothing from another server: no script, no stylesheet, font or picture from elsewhere, no style attribute.
 fn loads_nothing_from_elsewhere(page: &str) -> bool {
     let own = page.replacen("<link rel=\"stylesheet\" href=\"/assets/look.css?v=", "", 1);
-    !["<script", "src=\"http", "src='http", "url(http", "url(//", "@import", "<link ", "<style", " style="].iter().any(|p| own.contains(p))
+    !["<script", "src=\"http", "src='http", "url(http", "url(//", "@import", "<link ", "<style", " style="]
+        .iter()
+        .any(|p| own.contains(p))
 }
 
 /// A server whose roles are mapped, with a browser of the lead logged in.
@@ -245,13 +262,18 @@ fn without_the_discord_settings_the_portal_is_off() {
     }
     assert!(!text(&browser.get("/")).contains("/portal"), "the status page offers no portal");
     let (on, _) = self::server();
-    assert!(text(&Browser::new(&on).get("/")).contains("href=\"/portal\""), "with Discord the status page leads to the portal");
+    assert!(
+        text(&Browser::new(&on).get("/")).contains("href=\"/portal\""),
+        "with Discord the status page leads to the portal"
+    );
 
     let env = |pairs: &'static [(&'static str, &'static str)]| {
         move |name: &str| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string())
     };
     let base = Config::new("https://orga.example.org", "O", "O");
-    let half = base.clone().with_env(env(&[("VERSEKIT_ORG_DISCORD_CLIENT_ID", CLIENT), ("VERSEKIT_ORG_DISCORD_GUILD_ID", GUILD)]));
+    let half = base
+        .clone()
+        .with_env(env(&[("VERSEKIT_ORG_DISCORD_CLIENT_ID", CLIENT), ("VERSEKIT_ORG_DISCORD_GUILD_ID", GUILD)]));
     let why = half.unwrap_err();
     assert!(why.contains("VERSEKIT_ORG_DISCORD_CLIENT_SECRET") && !why.contains("CLIENT_ID,"), "{why}");
     let full = base
@@ -290,7 +312,10 @@ fn the_login_sends_state_pkce_and_the_exact_address_and_keeps_nothing_of_discord
     let state = value(&query, "state").unwrap().to_string();
     assert_eq!(state.len(), 64);
     let challenge = value(&query, "code_challenge").unwrap().to_string();
-    let login_cookie = headers(&go, "Set-Cookie").into_iter().find(|c| c.starts_with("__Host-vk_portal_login=")).expect("a login cookie");
+    let login_cookie = headers(&go, "Set-Cookie")
+        .into_iter()
+        .find(|c| c.starts_with("__Host-vk_portal_login="))
+        .expect("a login cookie");
     for part in ["HttpOnly", "Secure", "Path=/", "SameSite=Lax", "Max-Age=600"] {
         assert!(login_cookie.contains(part), "{login_cookie}: {part}");
     }
@@ -299,7 +324,10 @@ fn the_login_sends_state_pkce_and_the_exact_address_and_keeps_nothing_of_discord
     let back = browser.get(&format!("/portal/callback?code=abcDEF123&state={state}"));
     assert_eq!(back.status, 200, "{}", text(&back));
     assert!(text(&back).contains("http-equiv=\"refresh\" content=\"0;url=/portal\""), "a page of this server leads on");
-    let session = headers(&back, "Set-Cookie").into_iter().find(|c| c.starts_with("__Host-vk_portal=")).expect("a session cookie");
+    let session = headers(&back, "Set-Cookie")
+        .into_iter()
+        .find(|c| c.starts_with("__Host-vk_portal="))
+        .expect("a session cookie");
     for part in ["HttpOnly", "Secure", "Path=/", "SameSite=Strict", "Max-Age=28800"] {
         assert!(session.contains(part), "{session}: {part}");
     }
@@ -404,11 +432,23 @@ fn only_members_of_the_discord_server_get_in_and_failures_keep_them_out() {
     *fake.token.lock().unwrap() = (429, json!({ "retry_after": 2.0 }));
     assert_eq!(Browser::new(&server).through_discord(&fake, on_server(NOVA, "Nova", &[MEMBER_ROLE])).status, 503);
     *fake.token.lock().unwrap() = (200, json!({ "access_token": "x y", "token_type": "Bearer" }));
-    assert_eq!(Browser::new(&server).through_discord(&fake, on_server(NOVA, "Nova", &[MEMBER_ROLE])).status, 502, "a token that does not fit");
+    assert_eq!(
+        Browser::new(&server).through_discord(&fake, on_server(NOVA, "Nova", &[MEMBER_ROLE])).status,
+        502,
+        "a token that does not fit"
+    );
     let last = fake.calls().last().cloned().unwrap();
-    assert_eq!((last.1.as_str(), last.3.as_str()), (portal::REVOKE_URL, "token=x%20y&token_type_hint=access_token"), "is revoked all the same");
+    assert_eq!(
+        (last.1.as_str(), last.3.as_str()),
+        (portal::REVOKE_URL, "token=x%20y&token_type_hint=access_token"),
+        "is revoked all the same"
+    );
     *fake.token.lock().unwrap() = (200, json!({ "access_token": "discord-zugang-456", "token_type": "mac" }));
-    assert_eq!(Browser::new(&server).through_discord(&fake, on_server(NOVA, "Nova", &[MEMBER_ROLE])).status, 502, "no bearer token");
+    assert_eq!(
+        Browser::new(&server).through_discord(&fake, on_server(NOVA, "Nova", &[MEMBER_ROLE])).status,
+        502,
+        "no bearer token"
+    );
     let last = fake.calls().last().cloned().unwrap();
     assert!(last.1 == portal::REVOKE_URL && last.3.contains("discord-zugang-456"), "is revoked too");
 
@@ -454,16 +494,31 @@ fn every_page_asks_for_its_role() {
     let mut member = Browser::new(&server);
     assert_eq!(member.through_discord(&fake, on_server(ORION, "Orion", &[MEMBER_ROLE, GUEST_ROLE])).status, 200);
 
-    for path in ["/portal", "/portal/stock", "/portal/blueprints", "/portal/orders", "/portal/orders/view?id=a1", "/portal/deliveries"] {
+    for path in [
+        "/portal",
+        "/portal/stock",
+        "/portal/blueprints",
+        "/portal/orders",
+        "/portal/orders/view?id=a1",
+        "/portal/deliveries",
+    ] {
         assert_eq!(member.get(path).status, 200, "member: {path}");
     }
-    for path in ["/portal/orders/new", "/portal/orders/edit?id=a1", "/portal/members", "/portal/access", "/portal/settings"] {
+    for path in
+        ["/portal/orders/new", "/portal/orders/edit?id=a1", "/portal/members", "/portal/access", "/portal/settings"]
+    {
         assert_eq!(member.get(path).status, 403, "member: {path}");
     }
     let page = text(&member.get("/portal/orders/view?id=a1"));
-    assert!(!page.contains("/portal/orders/edit") && !page.contains("/portal/orders/close"), "no buttons beyond the role");
+    assert!(
+        !page.contains("/portal/orders/edit") && !page.contains("/portal/orders/close"),
+        "no buttons beyond the role"
+    );
     let tabs = text(&member.get("/portal"));
-    assert!(!tabs.contains("href=\"/portal/members\"") && !tabs.contains("href=\"/portal/settings\""), "no tabs beyond the role");
+    assert!(
+        !tabs.contains("href=\"/portal/members\"") && !tabs.contains("href=\"/portal/settings\""),
+        "no tabs beyond the role"
+    );
 
     let csrf = member.csrf("/portal");
     let made = member.post("/portal/orders/new", &[("csrf", &csrf), ("item", "Laranite"), ("quantity", "5")]);
@@ -495,14 +550,24 @@ fn every_page_asks_for_its_role() {
     assert_eq!(own.status, 409, "the lead does not change the own role");
     assert_eq!(lead.post("/portal/access/forget", &[("csrf", &csrf), ("user", VEGA)]).status, 409);
 
-    assert_eq!(lead.post("/portal/settings", &[("csrf", &csrf), ("lead", LEAD_ROLE), ("logistics", ""), ("member", MEMBER_ROLE)]).status, 303);
+    assert_eq!(
+        lead.post(
+            "/portal/settings",
+            &[("csrf", &csrf), ("lead", LEAD_ROLE), ("logistics", ""), ("member", MEMBER_ROLE)]
+        )
+        .status,
+        303
+    );
     let gone = logistics.get("/portal/orders/new");
     assert_eq!(gone.status, 403, "a changed map acts at once");
     assert!(text(&gone).contains("keinen Zugang mehr"));
     assert_eq!(logistics.get("/portal/orders").status, 303, "without a role left the session is gone");
     let bad = lead.post("/portal/settings", &[("csrf", &csrf), ("lead", "Leitung"), ("member", MEMBER_ROLE)]);
     assert_eq!(bad.status, 422);
-    assert!(text(&bad).contains("keine Rollen-ID") && text(&bad).contains("value=\"Leitung\""), "the typed value stays");
+    assert!(
+        text(&bad).contains("keine Rollen-ID") && text(&bad).contains("value=\"Leitung\""),
+        "the typed value stays"
+    );
 }
 
 #[test]
@@ -525,11 +590,27 @@ fn every_form_needs_the_csrf_token_of_its_session_and_the_own_origin() {
     assert_eq!(lead.post("/portal/orders/new", &with(leaked)).status, 403, "the token of another session");
     let good: &'static str = Box::leak(csrf.into_boxed_str());
     let body = urlencode(&with(good));
-    assert_eq!(lead.send("POST", "/portal/orders/new", &body, &[("Origin", "https://evil.example")]).status, 403, "another origin");
-    assert_eq!(lead.send("POST", "/portal/orders/new", &body, &[("Sec-Fetch-Site", "cross-site")]).status, 403, "another site");
-    assert_eq!(lead.send("POST", "/portal/orders/new", &body, &[("Sec-Fetch-Site", "same-site")]).status, 403, "a neighbour of the site");
+    assert_eq!(
+        lead.send("POST", "/portal/orders/new", &body, &[("Origin", "https://evil.example")]).status,
+        403,
+        "another origin"
+    );
+    assert_eq!(
+        lead.send("POST", "/portal/orders/new", &body, &[("Sec-Fetch-Site", "cross-site")]).status,
+        403,
+        "another site"
+    );
+    assert_eq!(
+        lead.send("POST", "/portal/orders/new", &body, &[("Sec-Fetch-Site", "same-site")]).status,
+        403,
+        "a neighbour of the site"
+    );
     assert!(text(&lead.get("/portal/orders?status=all")).matches("<li>").count() == 1, "no order was made");
-    assert_eq!(lead.send("POST", "/portal/orders/new", &body, &[("Origin", "https://orga.example.org")]).status, 303, "the own page");
+    assert_eq!(
+        lead.send("POST", "/portal/orders/new", &body, &[("Origin", "https://orga.example.org")]).status,
+        303,
+        "the own page"
+    );
     assert_eq!(lead.get("/portal/logout").status, 405, "log-out takes no GET");
     let mut nobody = Browser::new(&server);
     assert_eq!(nobody.post("/portal/orders/new", &with(good)).status, 403, "no session, no form");
@@ -572,10 +653,20 @@ fn logistics_confirms_deliveries_and_a_member_cannot() {
     let (server, fake) = server();
     let _lead = with_lead(&server, &fake);
     let body = urlencode(&[("scope", "orders:write")]);
-    let code = server.handle_at(&Request::new("POST", "/versekit/v1/device/code", &[("X-Forwarded-Proto", "https")], body.as_bytes()), T0).json_body();
+    let code = server
+        .handle_at(
+            &Request::new("POST", "/versekit/v1/device/code", &[("X-Forwarded-Proto", "https")], body.as_bytes()),
+            T0,
+        )
+        .json_body();
     assert!(server.approve(code["user_code"].as_str().unwrap(), "vega", None));
-    let form = urlencode(&[("grant_type", "urn:ietf:params:oauth:grant-type:device_code"), ("device_code", code["device_code"].as_str().unwrap())]);
-    let tokens = server.handle_at(&Request::new("POST", "/versekit/v1/token", &[("X-Forwarded-Proto", "https")], form.as_bytes()), T0).json_body();
+    let form = urlencode(&[
+        ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ("device_code", code["device_code"].as_str().unwrap()),
+    ]);
+    let tokens = server
+        .handle_at(&Request::new("POST", "/versekit/v1/token", &[("X-Forwarded-Proto", "https")], form.as_bytes()), T0)
+        .json_body();
     let bearer = format!("Bearer {}", tokens["access_token"].as_str().unwrap());
     let booked = server.handle_at(
         &Request::new(
@@ -592,7 +683,10 @@ fn logistics_confirms_deliveries_and_a_member_cannot() {
     let mut member = Browser::new(&server);
     assert_eq!(member.through_discord(&fake, on_server(ORION, "Orion", &[MEMBER_ROLE])).status, 200);
     let list = text(&member.get("/portal/deliveries"));
-    assert!(list.contains("Unbestätigt") && !list.contains("/portal/deliveries/confirm"), "a member sees, but has no button");
+    assert!(
+        list.contains("Unbestätigt") && !list.contains("/portal/deliveries/confirm"),
+        "a member sees, but has no button"
+    );
     let csrf = member.csrf("/portal");
     assert_eq!(member.post("/portal/deliveries/confirm", &[("csrf", &csrf), ("id", &id)]).status, 403);
 
@@ -604,9 +698,25 @@ fn logistics_confirms_deliveries_and_a_member_cannot() {
     assert_eq!((done.status, location(&done).as_str()), (303, "/portal/orders/view?id=a1&bestaetigt=1"));
     assert!(text(&member.get("/portal/deliveries")).contains("Bestätigt von Nova"));
     assert_eq!(logistics.post("/portal/deliveries/confirm", &[("csrf", &csrf), ("id", "gibt-es-nicht")]).status, 404);
-    let orders = server.handle_at(&Request::new("GET", "/versekit/v1/orders", &[("Authorization", bearer.as_str()), ("X-Forwarded-Proto", "https")], b""), T0);
+    let orders = server.handle_at(
+        &Request::new(
+            "GET",
+            "/versekit/v1/orders",
+            &[("Authorization", bearer.as_str()), ("X-Forwarded-Proto", "https")],
+            b"",
+        ),
+        T0,
+    );
     assert_eq!(orders.status, 403, "the token has orders:write only");
-    let api = serde_json::to_string(&server.handle_at(&Request::new("GET", "/.well-known/versekit-org.json", &[("X-Forwarded-Proto", "https")], b""), T0).json_body()).unwrap();
+    let api = serde_json::to_string(
+        &server
+            .handle_at(
+                &Request::new("GET", "/.well-known/versekit-org.json", &[("X-Forwarded-Proto", "https")], b""),
+                T0,
+            )
+            .json_body(),
+    )
+    .unwrap();
     assert!(!api.contains("portal"), "the standard's discovery stays as it was");
 }
 
@@ -675,9 +785,17 @@ fn the_admin_door_keeps_working_and_shows_access_and_settings() {
     let mut admin = Browser::new(&server);
     admin.map_roles(false);
     let overview = text(&admin.get("/admin"));
-    assert!(overview.contains("Notzugang") && overview.contains("href=\"/admin/access\"") && overview.contains("href=\"/admin/settings\""));
+    assert!(
+        overview.contains("Notzugang")
+            && overview.contains("href=\"/admin/access\"")
+            && overview.contains("href=\"/admin/settings\"")
+    );
     let settings = text(&admin.get("/admin/settings"));
-    assert!(settings.contains("https://orga.example.org/portal/callback") && settings.contains(GUILD) && !settings.contains(SECRET));
+    assert!(
+        settings.contains("https://orga.example.org/portal/callback")
+            && settings.contains(GUILD)
+            && !settings.contains(SECRET)
+    );
     assert!(loads_nothing_from_elsewhere(&settings));
     let _ = Browser::new(&server).through_discord(&fake, on_server(ORION, "Orion", &[MEMBER_ROLE]));
     let csrf = admin.csrf("/admin");
@@ -686,7 +804,15 @@ fn the_admin_door_keeps_working_and_shows_access_and_settings() {
     let forgot = admin.post("/admin/access/forget", &[("csrf", &csrf), ("user", ORION)]);
     assert_eq!(forgot.status, 303);
     assert!(!text(&admin.get("/admin/access")).contains(ORION));
-    assert_eq!(admin.post("/admin/access/role", &[("csrf", &csrf), ("user", ORION), ("manual", "lead")]).status, 404, "nobody to set");
+    assert_eq!(
+        admin.post("/admin/access/role", &[("csrf", &csrf), ("user", ORION), ("manual", "lead")]).status,
+        404,
+        "nobody to set"
+    );
     let _ = Browser::new(&server).through_discord(&fake, on_server(NOVA, "Nova", &[MEMBER_ROLE]));
-    assert_eq!(admin.post("/admin/access/role", &[("csrf", &csrf), ("user", NOVA), ("manual", "kaiser")]).status, 422, "no such role");
+    assert_eq!(
+        admin.post("/admin/access/role", &[("csrf", &csrf), ("user", NOVA), ("manual", "kaiser")]).status,
+        422,
+        "no such role"
+    );
 }

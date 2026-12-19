@@ -29,11 +29,11 @@ use std::process::Command;
 use versekit_core::error_log::ErrorLog;
 use versekit_core::paths::{Host, Paths};
 use versekit_core::pypath::Flavor;
-use versekit_gamedata::{Error, GameData, Language, record_encrypted};
+use versekit_gamedata::{Error, Language, record_encrypted};
 
 #[test]
 fn game_data_is_read_without_a_key() {
-    let game = GameData::open(common::channel("without_key")).unwrap();
+    let game = common::open(common::channel("without_key")).unwrap();
     let texts = game.localization(Language::German).unwrap();
     assert!(texts.has_own_texts());
     assert!(!game.blueprints(&texts).unwrap().blueprints.is_empty());
@@ -42,7 +42,7 @@ fn game_data_is_read_without_a_key() {
 
 #[test]
 fn an_encrypted_dataforge_is_noted_not_asked_for() {
-    let game = GameData::open(common::encrypted_channel("encrypted")).unwrap();
+    let game = common::open(common::encrypted_channel("encrypted")).unwrap();
     // The encrypted German texts count as missing: English stands in.
     let texts = game.localization(Language::German).unwrap();
     assert!(!texts.has_own_texts());

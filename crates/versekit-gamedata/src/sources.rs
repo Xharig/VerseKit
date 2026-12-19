@@ -39,8 +39,8 @@ use crate::catalog::ContractEntry;
 use crate::contract_facts::{ContractFacts, Facts};
 use crate::corrections::CatalogFixes;
 use crate::fields::{
-    Trees, as_struct, boolean, class_name, elements, integer, link, locale_key, number, reference, structs,
-    structure, text,
+    Trees, as_struct, boolean, class_name, elements, integer, link, locale_key, number, reference, structs, structure,
+    text,
 };
 use crate::location_targets::{Bodies, Place};
 use crate::{Localization, Source, SourceKind, Text};
@@ -110,6 +110,8 @@ pub(crate) fn collect(
     }
     let in_pools: HashSet<Guid> = pools.values().flat_map(|pool| pool.blueprints.iter().copied()).collect();
     let mut found = Found { pools: pools.len(), in_pools: in_pools.len(), pools_by_blueprint, ..Found::default() };
+    // The pools that, so far, only withheld contracts hand out.
+    let mut locked: HashSet<String> = HashSet::new();
     let count = versekit_core::build_progress::counter(inputs.generators.len());
     for (at, &guid) in inputs.generators.iter().enumerate() {
         count.at(at);
@@ -146,6 +148,10 @@ pub(crate) fn collect(
                     }
                     if !is_released(handler) || !is_released(contract) {
                         found.unreleased_contracts += 1;
+                        let held = entries.iter().flat_map(|(_, facts)| facts.rewards.iter().map(|(pool, _)| pool));
+                        let named =
+                            held.chain(uncertain.iter().map(|(pool, ..)| pool)).filter_map(|pool| pools.get(pool));
+                        locked.extend(named.map(|pool| pool.name.clone()));
                         continue;
                     }
                     found.contracts += 1;
@@ -171,6 +177,7 @@ pub(crate) fn collect(
         let Some(tree) = trees.get(guid) else { continue };
         scenario_sources(&tree, &pools, &mut found, trees, texts);
     }
+    drop_withheld_pools(&mut found, &locked);
     for sources in found.by_blueprint.values_mut() {
         sources.sort_by(|a, b| {
             (a.min_reputation.is_none(), a.min_reputation, a.min_points, &a.title, &a.id).cmp(&(
@@ -183,6 +190,25 @@ pub(crate) fn collect(
         });
     }
     found
+}
+
+/// Removes from `pools_by_blueprint` the pools that only withheld contracts (`locked`) hand out: no released source
+/// awards them, so they are no special source either. A pool without any contract (an event) stays.
+fn drop_withheld_pools(found: &mut Found, locked: &HashSet<String>) {
+    let awarded: HashSet<String> = found.by_blueprint.values().flatten().map(|source| source.pool.clone()).collect();
+    remove_withheld(&mut found.pools_by_blueprint, locked, &awarded);
+}
+
+/// Removes the names in `locked` that are not in `awarded` from every list, and the lists left empty.
+fn remove_withheld(
+    pools_by_blueprint: &mut HashMap<Guid, Vec<String>>,
+    locked: &HashSet<String>,
+    awarded: &HashSet<String>,
+) {
+    for names in pools_by_blueprint.values_mut() {
+        names.retain(|name| !locked.contains(name) || awarded.contains(name));
+    }
+    pools_by_blueprint.retain(|_, names| !names.is_empty());
 }
 
 /// Adds the contract and each of its sub contracts p4kx lists to `into` ([`ContractEntry`]); `unsure` are the pools
@@ -217,7 +243,8 @@ fn list_entries(
         };
         let Some(listed) = facts.get(id, sub_id) else { continue };
         let layers = layers(handler, contract, sub);
-        let named = layered_param(&layers, "Title").or_else(|| elements(display, "displayString").first().and_then(key_value));
+        let named =
+            layered_param(&layers, "Title").or_else(|| elements(display, "displayString").first().and_then(key_value));
         // A legacy contract takes its title from its entry of the mission broker.
         let from_broker = broker.as_deref().and_then(|entry| locale_key(Some(entry.root()), "title"));
         let Some(named) = named.or(from_broker) else { continue };
@@ -240,7 +267,8 @@ fn list_entries(
         blueprints.sort_unstable();
         blueprints.dedup();
         let sub_text = sub_id.map(|sub| sub.to_string());
-        let systems = places(listed, trees, texts).0.iter().map(|system| py_strip(system.shown()).to_string()).collect();
+        let systems =
+            places(listed, trees, texts).0.iter().map(|system| py_strip(system.shown()).to_string()).collect();
         // The standing of the sub contract, of the contract, of its reputation prerequisite, else the one its entry
         // of the mission broker asks for at least (a legacy contract names it only there).
         let broker_root = broker.as_deref().map(RecordTree::root);
@@ -455,7 +483,8 @@ fn shown_keys_of(
     texts: &Localization,
 ) -> Vec<String> {
     let Some(text) = Text::resolve(Some(key), texts).text else { return Vec::new() };
-    let Some(inner) = py_strip(&text).strip_prefix("~mission(").and_then(|rest| rest.strip_suffix(')')).map(String::from)
+    let Some(inner) =
+        py_strip(&text).strip_prefix("~mission(").and_then(|rest| rest.strip_suffix(')')).map(String::from)
     else {
         return Vec::new();
     };
@@ -1311,5 +1340,26 @@ mod tests {
         );
         assert_eq!(fill_placeholders("Broken ~mission(Location", fill), "Broken ~mission(Location");
         assert_eq!(fill_placeholders("", fill), "");
+    }
+
+    #[test]
+    fn a_pool_only_withheld_contracts_hand_out_is_no_special_source() {
+        use std::collections::{HashMap, HashSet};
+
+        let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        let set = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<HashSet<_>>();
+        let mut by_blueprint = HashMap::new();
+        by_blueprint.insert(guid(1), names(&["only_withheld"]));
+        by_blueprint.insert(guid(2), names(&["only_withheld", "event"]));
+        by_blueprint.insert(guid(3), names(&["withheld_and_released"]));
+        // `event` has no contract at all, `withheld_and_released` is also awarded by a released one.
+        super::remove_withheld(
+            &mut by_blueprint,
+            &set(&["only_withheld", "withheld_and_released"]),
+            &set(&["withheld_and_released"]),
+        );
+        assert_eq!(by_blueprint.get(&guid(1)), None, "no pool left: no special source");
+        assert_eq!(by_blueprint.get(&guid(2)), Some(&names(&["event"])), "an event pool stays");
+        assert_eq!(by_blueprint.get(&guid(3)), Some(&names(&["withheld_and_released"])));
     }
 }

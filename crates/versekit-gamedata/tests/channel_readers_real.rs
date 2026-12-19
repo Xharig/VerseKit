@@ -75,7 +75,9 @@ fn err(error: impl std::fmt::Display) -> String {
 #[test]
 #[ignore = "reads the Data.p4k of the installed game"]
 fn every_reader_of_a_channel_is_written_for_a_comparison() {
-    let (Some(folder), Some(out)) = (std::env::var_os("VERSEKIT_CHANNEL_FOLDER"), std::env::var_os("VERSEKIT_DUMP_OUT")) else {
+    let (Some(folder), Some(out)) =
+        (std::env::var_os("VERSEKIT_CHANNEL_FOLDER"), std::env::var_os("VERSEKIT_DUMP_OUT"))
+    else {
         return;
     };
     assert!(std::env::var_os("VERSEKIT_HOME").is_some(), "VERSEKIT_HOME keeps the error log out of the real data");
@@ -136,7 +138,8 @@ fn every_reader_of_a_channel_is_written_for_a_comparison() {
 
     run(&out, &mut log, "stand.json", || {
         let stand = stand_read::read_stand(&game, "2026-01-01").ok_or("no stand")?;
-        let areas: Vec<String> = stand.areas.iter().map(|(name, area)| format!("{name}={}", area.entries.len())).collect();
+        let areas: Vec<String> =
+            stand.areas.iter().map(|(name, area)| format!("{name}={}", area.entries.len())).collect();
         let summary = format!("probe {:?} | {}", stand.probe, areas.join(" "));
         Ok((versekit_core::patch_changes::compact(&stand.to_value()), summary))
     });
@@ -188,7 +191,10 @@ fn every_reader_of_a_channel_is_written_for_a_comparison() {
     run(&out, &mut log, "rock-signatures.txt", || {
         let rocks = mineables::rocks_from_dataforge(&forge, &texts).map_err(err)?;
         let signed = rocks.iter().filter(|r| r.scan_signature.is_some()).count();
-        Ok((mineables::signatures_text(&rocks, build.as_deref(), None), format!("{} rocks, {signed} with a signature", rocks.len())))
+        Ok((
+            mineables::signatures_text(&rocks, build.as_deref(), None),
+            format!("{} rocks, {signed} with a signature", rocks.len()),
+        ))
     });
     run(&out, &mut log, "crafters.txt", || {
         let crafters = mineables::crafters_from_dataforge(&forge).map_err(err)?;
@@ -210,19 +216,32 @@ fn every_reader_of_a_channel_is_written_for_a_comparison() {
             versekit_core::jsonio::Value::Array(list) => list.len(),
             other => other.as_object().map_or(0, Vec::len),
         };
-        let summary = format!("ships {} parts {} mining {:?}", count(&ships, "schiffe"), count(&parts, "teile"), mining.as_object().map(|m| m.iter().map(|(k, v)| format!("{k}:{}", items(v))).collect::<Vec<_>>()));
-        let all = versekit_core::jsonio::Value::Object(vec![("ships".into(), ships), ("parts".into(), parts), ("mining".into(), mining)]);
+        let summary = format!(
+            "ships {} parts {} mining {:?}",
+            count(&ships, "schiffe"),
+            count(&parts, "teile"),
+            mining.as_object().map(|m| m.iter().map(|(k, v)| format!("{k}:{}", items(v))).collect::<Vec<_>>())
+        );
+        let all = versekit_core::jsonio::Value::Object(vec![
+            ("ships".into(), ships),
+            ("parts".into(), parts),
+            ("mining".into(), mining),
+        ]);
         Ok((versekit_core::patch_changes::compact(&all), summary))
     });
     run(&out, &mut log, "places.txt", || {
         let catalog = game.catalog_all().map_err(err)?;
         let goods = places::goods_from_dataforge(&forge, &ini).map_err(err)?;
         let read = places::build(&catalog, &goods).map_err(err)?;
-        Ok((places::file_text("x", &read), format!("{} places, {} goods, catalog {} MB", read.places.len(), goods.len(), catalog.len() / 1_000_000)))
+        Ok((
+            places::file_text("x", &read),
+            format!("{} places, {} goods, catalog {} MB", read.places.len(), goods.len(), catalog.len() / 1_000_000),
+        ))
     });
     run(&out, &mut log, "controls.tsv", || {
         let xml = versekit_gamedata::control_profile::profile_xml(&game).map_err(err)?;
-        let profile = versekit_core::controls::Profile::from_xml(&xml).ok_or("the defaultProfile.xml is not well formed")?;
+        let profile =
+            versekit_core::controls::Profile::from_xml(&xml).ok_or("the defaultProfile.xml is not well formed")?;
         let mut text = String::new();
         for (action, (label, description)) in profile.labels.iter() {
             let group = profile.groups.get(action).map_or("", String::as_str);

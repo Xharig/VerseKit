@@ -54,7 +54,7 @@ joysticks_list.rs	RichText::new(&line.name).color(hue)
 joysticks_page.rs	&row.name
 joysticks_tools.rs	tf("s_js_profil_ersetzen", &[("0", Arg::from(name.as_str()))])
 key_map_page.rs	cap.name, iso
-news_page.rs	widgets::bold(text, &point.name, egui::TextStyle::Body).color(color(scheme.fg))
+news_page.rs	widgets::bold(text, &point.name, egui::TextStyle::Body).color(color(scheme.fg)),
 org_connect_page.rs	RichText::new(&name).small().color(color(scheme.sub))
 org_share.rs	name
 org_share.rs	tf("s_ot_orga", &[("name", Arg::from(org.name.as_str())), ("adresse", Arg::from(org.id.as_str()))])

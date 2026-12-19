@@ -61,7 +61,12 @@ impl Span {
 
 /// The window of `span` and the one of the same length directly before it; `None` for "all" and while the own
 /// period has no days (`custom`: the starts of the first and the last day, both included).
-pub fn windows(span: Span, now: i64, custom: Option<(i64, i64)>, offset: &dyn Fn(i64) -> i64) -> Option<(Window, Window)> {
+pub fn windows(
+    span: Span,
+    now: i64,
+    custom: Option<(i64, i64)>,
+    offset: &dyn Fn(i64) -> i64,
+) -> Option<(Window, Window)> {
     let window = match span {
         Span::All => return None,
         Span::Week => Window { from: now - 7 * DAY, to: now + 1 },
@@ -161,7 +166,8 @@ mod tests {
         let window = Window { from: 100, to: 200 };
         let sessions = [Session { from: 50, account: "Fremder".into(), ..Session::default() }];
         let own = OwnHandles::default();
-        let (all, running) = own_spans_in(&sessions, &[(50, 150), (90, 120), (180, 400), (10, 20)], Some((190, 300)), &own, window);
+        let (all, running) =
+            own_spans_in(&sessions, &[(50, 150), (90, 120), (180, 400), (10, 20)], Some((190, 300)), &own, window);
         // Without an own account everyone counts.
         assert_eq!(all, [(100, 150), (100, 120), (180, 200)]);
         assert_eq!(running, Some((190, 200)));

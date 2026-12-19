@@ -106,7 +106,16 @@ pub struct ShipLog {
 
 impl ShipLog {
     pub fn new(class: &str) -> ShipLog {
-        ShipLog { class: class.to_string(), seated: 0, flying: 0, starts: 0, landings: 0, boardings: 0, top_speed: 0.0, last: 0 }
+        ShipLog {
+            class: class.to_string(),
+            seated: 0,
+            flying: 0,
+            starts: 0,
+            landings: 0,
+            boardings: 0,
+            top_speed: 0.0,
+            last: 0,
+        }
     }
 }
 
@@ -188,11 +197,7 @@ impl Book {
 
     /// The seconds of the sessions in which a balance was read, within `from` (included) to `to` (excluded).
     pub fn active_seconds(&self, from: i64, to: i64) -> i64 {
-        self.sessions
-            .iter()
-            .flat_map(|s| &s.active)
-            .map(|(a, b)| (*b.min(&to) - *a.max(&from)).max(0))
-            .sum()
+        self.sessions.iter().flat_map(|s| &s.active).map(|(a, b)| (*b.min(&to) - *a.max(&from)).max(0)).sum()
     }
 
     pub fn to_map(&self) -> Map {
@@ -244,7 +249,10 @@ impl Book {
                     (
                         "verursacher".into(),
                         d.killer.as_ref().map_or(Value::Null, |k| {
-                            Value::Object(vec![("art".into(), Value::str(k.kind())), ("name".into(), Value::str(k.name()))])
+                            Value::Object(vec![
+                                ("art".into(), Value::str(k.kind())),
+                                ("name".into(), Value::str(k.name())),
+                            ])
                         }),
                     ),
                     ("geprueft".into(), Value::Bool(d.checked)),
@@ -253,7 +261,9 @@ impl Book {
             })
             .collect();
         let current = match &self.current {
-            Some(c) => Value::Object(vec![("klasse".into(), Value::str(c.class.as_str())), ("gesehen".into(), int(c.seen))]),
+            Some(c) => {
+                Value::Object(vec![("klasse".into(), Value::str(c.class.as_str())), ("gesehen".into(), int(c.seen))])
+            }
             None => Value::Null,
         };
         vec![

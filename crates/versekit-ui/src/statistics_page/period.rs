@@ -98,7 +98,14 @@ fn right_line(ui: &mut Ui, scheme: &Scheme, text: &str) {
 
 /// The bar, the fields of the own period and the line that names the period. `since` is the first moment recorded,
 /// for "all".
-pub(super) fn bar(ui: &mut Ui, scheme: &Scheme, choice: &mut Choice, host: Option<&Host>, now: i64, since: Option<i64>) {
+pub(super) fn bar(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    choice: &mut Choice,
+    host: Option<&Host>,
+    now: i64,
+    since: Option<i64>,
+) {
     let names = Span::ALL.map(name);
     let gap = ui.spacing().item_spacing.x;
     let wanted: f32 =
@@ -128,16 +135,16 @@ pub(super) fn bar(ui: &mut Ui, scheme: &Scheme, choice: &mut Choice, host: Optio
     }
     let lang = language::current();
     let spanned = |from: i64, to: i64| {
-        tf("s_zr_spanne", &[("0", Arg::from(report::local_day(lang, from))), ("1", Arg::from(report::local_day(lang, to)))])
+        tf(
+            "s_zr_spanne",
+            &[("0", Arg::from(report::local_day(lang, from))), ("1", Arg::from(report::local_day(lang, to)))],
+        )
     };
     match choice.windows(now) {
         Some((window, _)) => {
             let days = stats_period::days(window);
-            let compared = if days == 1 {
-                t("s_zr_vergleich_1")
-            } else {
-                tf("s_zr_vergleich", &[("0", Arg::from(days))])
-            };
+            let compared =
+                if days == 1 { t("s_zr_vergleich_1") } else { tf("s_zr_vergleich", &[("0", Arg::from(days))]) };
             right_line(ui, scheme, &format!("{} · {compared}", spanned(window.from, window.to - 1)));
         }
         None if choice.span == Span::All => {

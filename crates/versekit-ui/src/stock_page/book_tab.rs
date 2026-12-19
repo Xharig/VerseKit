@@ -195,19 +195,21 @@ impl BookTab {
 fn execute(paths: &Paths, unit: Option<&dyn UnitStock>, work: &Work) -> Done {
     let now = versekit_core::export::now_unix();
     match work {
-        Work::Answer(index, chosen, typed) => match stock_scan_book::answer_with(paths, unit, *index, chosen.as_deref(), *typed, now) {
-            Some(outcome) => {
-                let notice = outcome.notice_in(language::current());
-                let good = matches!(
-                    outcome,
-                    stock_scan_book::Outcome::Booked(_)
-                        | stock_scan_book::Outcome::Same(_)
-                        | stock_scan_book::Outcome::Added(_)
-                );
-                Done { text: format!("{}: {}", notice.title, notice.detail), good }
+        Work::Answer(index, chosen, typed) => {
+            match stock_scan_book::answer_with(paths, unit, *index, chosen.as_deref(), *typed, now) {
+                Some(outcome) => {
+                    let notice = outcome.notice_in(language::current());
+                    let good = matches!(
+                        outcome,
+                        stock_scan_book::Outcome::Booked(_)
+                            | stock_scan_book::Outcome::Same(_)
+                            | stock_scan_book::Outcome::Added(_)
+                    );
+                    Done { text: format!("{}: {}", notice.title, notice.detail), good }
+                }
+                None => Done { text: t("s_lsc_msg_verworfen"), good: true },
             }
-            None => Done { text: t("s_lsc_msg_verworfen"), good: true },
-        },
+        }
         Work::Confirm(index) => match stock_scan_book::confirm_reserved(paths, unit, *index, now) {
             Some(outcome) => {
                 let notice = outcome.notice_in(language::current());
@@ -388,7 +390,8 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, tab: &mut BookTab) {
                     grid.horizontal(|cell| {
                         let word = t("s_lsc_trotzdem");
                         let spoken = tf("s_lsc_trotzdem_n", &[("0", Arg::from(item.name.as_str()))]);
-                        let book = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("check").spoken(&spoken);
+                        let book =
+                            widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("check").spoken(&spoken);
                         if cell.add(book).clicked() {
                             work = Some(Work::Confirm(i));
                         }
@@ -412,8 +415,14 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, tab: &mut BookTab) {
             ui.add_space(4.0);
             let mut asking = tab.asking.take();
             egui::Grid::new("lager-fragen").num_columns(6).striped(true).spacing([14.0, 8.0]).show(ui, |grid| {
-                for key in ["s_lsc_sp_zeit", "s_lsc_sp_ziel", "s_lsc_sp_bild", "s_lsc_sp_gelesen", "s_lsc_sp_ort", "s_lsc_sp_wahl"]
-                {
+                for key in [
+                    "s_lsc_sp_zeit",
+                    "s_lsc_sp_ziel",
+                    "s_lsc_sp_bild",
+                    "s_lsc_sp_gelesen",
+                    "s_lsc_sp_ort",
+                    "s_lsc_sp_wahl",
+                ] {
                     column_head(grid, scheme, key);
                 }
                 grid.end_row();
@@ -440,14 +449,16 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, tab: &mut BookTab) {
                         } else {
                             "?".to_string()
                         };
-                        let text = if asked.item.name.is_empty() { read } else { format!("{read} {}", asked.item.name) };
+                        let text =
+                            if asked.item.name.is_empty() { read } else { format!("{read} {}", asked.item.name) };
                         words_cell(cell, &text, Some(color(scheme.sub)));
                     });
                     words_cell(grid, &asked.place, Some(color(scheme.sub)));
                     grid.vertical(|cell| {
                         if let Some(open) = asking.as_mut().filter(|a| a.index == i && a.at == asked.at) {
                             let label = cell.label(tf("s_lsc_menge_frage", &[("0", Arg::from(open.name.as_str()))]));
-                            cell.add(egui::TextEdit::singleline(&mut open.typed).desired_width(90.0)).labelled_by(label.id);
+                            cell.add(egui::TextEdit::singleline(&mut open.typed).desired_width(90.0))
+                                .labelled_by(label.id);
                             let amount = stock::parse_number(&open.typed)
                                 .filter(|a| stock_scan_book::usable_amount(asked.item.measure, *a));
                             let missing = t("s_lsc_menge_fehlt");
@@ -470,7 +481,12 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, tab: &mut BookTab) {
                                 if asked.item.quantity > 0.0 {
                                     work = Some(Work::Answer(i, Some(name.clone()), None));
                                 } else {
-                                    asking = Some(Asking { index: i, at: asked.at, name: name.clone(), typed: String::new() });
+                                    asking = Some(Asking {
+                                        index: i,
+                                        at: asked.at,
+                                        name: name.clone(),
+                                        typed: String::new(),
+                                    });
                                 }
                             }
                         }
@@ -525,7 +541,10 @@ pub(super) fn show(ui: &mut Ui, scheme: &Scheme, tab: &mut BookTab) {
                         .blocked(reason.as_deref());
                     let hover = tf(
                         "s_lsc_rueckgaengig_h",
-                        &[("0", Arg::from(scan.place.as_str())), ("1", Arg::from(t(stock_scan_book::target_title_key(scan.target))))],
+                        &[
+                            ("0", Arg::from(scan.place.as_str())),
+                            ("1", Arg::from(t(stock_scan_book::target_title_key(scan.target)))),
+                        ],
                     );
                     // A blocked button says why on hover by itself.
                     let response = grid.add(button);
@@ -614,7 +633,8 @@ mod tests {
     /// An open question about the own stock at Orison: read "Parallx", 4 pieces.
     fn ask(paths: &Paths) {
         let item = ScannedItem::new("Parallx", 4.0, Measure::Pieces, None);
-        let context = Run { paths, target: Target::Own, place: Some("Orison".into()), place_since: None, unit: None, now: 1 };
+        let context =
+            Run { paths, target: Target::Own, place: Some("Orison".into()), place_since: None, unit: None, now: 1 };
         let unsure = Reading::Unsure { item, candidates: vec!["Parallax".into(), "Parallel".into()], picture: None };
         stock_scan_book::run(&context, unsure);
     }
@@ -635,7 +655,8 @@ mod tests {
             let entries = stock::load(&paths.app_file(stock::TRADE_FILE), "test");
             let _ = done.send(entries.first().map(|entry| stock::number_of(entry, "menge")));
         });
-        let booked = finished.recv_timeout(std::time::Duration::from_secs(120)).expect("the frame does not wait for ever");
+        let booked =
+            finished.recv_timeout(std::time::Duration::from_secs(120)).expect("the frame does not wait for ever");
         assert_eq!(booked, Some(4.0));
     }
 
@@ -650,9 +671,7 @@ mod tests {
     }
 
     /// The buttons that take a scan back, newest row first (their name for a screen reader).
-    fn undo_buttons<'a>(
-        harness: &'a egui_kittest::Harness<'static, BookTab>,
-    ) -> Vec<egui_kittest::Node<'a>> {
+    fn undo_buttons<'a>(harness: &'a egui_kittest::Harness<'static, BookTab>) -> Vec<egui_kittest::Node<'a>> {
         harness.query_all_by_label_contains("rückgängig machen").collect()
     }
 
@@ -665,7 +684,14 @@ mod tests {
         language::set_thread_language(language::Choice::De);
         let place = "People's Service Station Alpha";
         let item = ScannedItem::new("Parallx", 4.0, Measure::Pieces, None);
-        let context = Run { paths: &paths, target: Target::Own, place: Some(place.into()), place_since: None, unit: None, now: 1 };
+        let context = Run {
+            paths: &paths,
+            target: Target::Own,
+            place: Some(place.into()),
+            place_since: None,
+            unit: None,
+            now: 1,
+        };
         let candidates = vec!["Parallax".into(), "Parallel".into()];
         stock_scan_book::run(&context, Reading::Unsure { item, candidates, picture: None });
         let mut harness = egui_kittest::Harness::builder()
@@ -772,7 +798,14 @@ mod tests {
         let paths = paths_in(&dir);
         language::set_thread_language(language::Choice::De);
         let item = ScannedItem::new("Parallx", 0.0, Measure::Pieces, None);
-        let context = Run { paths: &paths, target: Target::Own, place: Some("Orison".into()), place_since: None, unit: None, now: 1 };
+        let context = Run {
+            paths: &paths,
+            target: Target::Own,
+            place: Some("Orison".into()),
+            place_since: None,
+            unit: None,
+            now: 1,
+        };
         let unsure = Reading::Unsure { item, candidates: vec!["Parallax".into()], picture: None };
         stock_scan_book::run(&context, unsure);
         // The core keeps the question where no usable amount comes with the pick.
@@ -788,7 +821,10 @@ mod tests {
         assert!(harness.state().asking.as_ref().is_some_and(|a| a.typed.is_empty()), "the field starts empty");
         harness.get_by_label("Buchen").click();
         harness.run_steps(3);
-        assert!(harness.state().working.is_none() && harness.state().asking.is_some(), "nothing books without an amount");
+        assert!(
+            harness.state().working.is_none() && harness.state().asking.is_some(),
+            "nothing books without an amount"
+        );
         harness.get_by_label("Abbrechen").click();
         harness.run_steps(3);
         assert!(harness.state().asking.is_none());
@@ -825,15 +861,14 @@ mod tests {
         language::set_thread_language(language::Choice::De);
         paths.set_setting(overlay::keys::LOGISTICIAN, versekit_core::jsonio::Value::Bool(true));
         let item = ScannedItem::new("Parallax", 3.0, Measure::Pieces, None);
-        let context =
-            Run {
-                paths: &paths,
-                target: Target::Unit,
-                place: Some("Orison".into()),
-                place_since: None,
-                unit: Some(&Pool),
-                now: 1,
-            };
+        let context = Run {
+            paths: &paths,
+            target: Target::Unit,
+            place: Some("Orison".into()),
+            place_since: None,
+            unit: Some(&Pool),
+            now: 1,
+        };
         stock_scan_book::run(&context, Reading::Sure(item));
         let harness = harness(open_tab(&paths));
         assert!(has(&harness, "Staffellager"), "the row names the stock of the unit");

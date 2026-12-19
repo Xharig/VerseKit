@@ -30,9 +30,9 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::anti_afk::{KeyEvent, SendError, key_events};
-use crate::anti_afk_key::Key;
 use crate::controls::Timing;
+use crate::game_keys::Key;
+use crate::key_send::{KeyEvent, SendError, key_events};
 
 /// The longest a key is held.
 pub const MAX_HOLD: Duration = Duration::from_secs(60);
@@ -65,12 +65,11 @@ pub struct SystemKeys;
 
 impl KeySink for SystemKeys {
     fn game_in_front(&self) -> bool {
-        use crate::anti_afk::Platform;
-        crate::anti_afk::System.game_in_front()
+        crate::key_send::game_in_front()
     }
 
     fn send(&self, events: &[KeyEvent]) -> Result<(), SendError> {
-        crate::anti_afk::send_player_keys(events)
+        crate::key_send::send_player_keys(events)
     }
 }
 
@@ -127,7 +126,14 @@ impl GameKeys {
     /// # Errors
     ///
     /// [`NotSent`].
-    pub fn down(&self, action: &str, keys: &[Key], timing: Timing, sink: &dyn KeySink, now: Instant) -> Result<(), NotSent> {
+    pub fn down(
+        &self,
+        action: &str,
+        keys: &[Key],
+        timing: Timing,
+        sink: &dyn KeySink,
+        now: Instant,
+    ) -> Result<(), NotSent> {
         if !sink.game_in_front() {
             return Err(NotSent::NotInFront);
         }
@@ -258,7 +264,7 @@ mod tests {
     }
 
     fn keys() -> Vec<Key> {
-        crate::anti_afk_key::parse("lalt+x").expect("keys")
+        crate::game_keys::parse("lalt+x").expect("keys")
     }
 
     #[test]
@@ -405,7 +411,7 @@ mod tests {
     fn at_the_end_everything_held_comes_up() {
         let (fake, game) = (Fake::new(), GameKeys::default());
         game.down("a", &keys(), Timing::Follow, &fake, Instant::now()).expect("sent");
-        game.down("b", &crate::anti_afk_key::parse("f").expect("f"), Timing::Follow, &fake, Instant::now()).expect("sent");
+        game.down("b", &crate::game_keys::parse("f").expect("f"), Timing::Follow, &fake, Instant::now()).expect("sent");
         game.release_all(&fake);
         assert_eq!((game.count(), fake.ups()), (0, 3));
     }

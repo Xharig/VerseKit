@@ -566,8 +566,10 @@ mod tests {
         let text = folder.path().to_string_lossy().into_owned();
         let paths = Paths::new(Host::new(Flavor::native(), &[(crate::envvars::ENV_HOME, &text)], &text));
         let write = |names: &[&str]| {
-            let entries: Vec<String> =
-                names.iter().map(|n| format!(r#""{}": {{"n": "{n}", "a": "Cooler", "s": 1, "g": 1}}"#, n.to_lowercase())).collect();
+            let entries: Vec<String> = names
+                .iter()
+                .map(|n| format!(r#""{}": {{"n": "{n}", "a": "Cooler", "s": 1, "g": 1}}"#, n.to_lowercase()))
+                .collect();
             let body = format!(r#"{{"version": "4.3.1-live", "bauplaene": {{{}}}}}"#, entries.join(", "));
             std::fs::write(current_file(&paths), body).unwrap();
         };

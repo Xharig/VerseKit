@@ -81,7 +81,8 @@ pub fn spawn(paths: Paths, balance: Balance) {
 
 fn run(paths: &Arc<Paths>, mut balance: Balance) {
     let own = Arc::clone(paths);
-    let reader = Reader::start(telemetry::passphrase_of(Paths::new(own.host.clone())), move || telemetry::enabled(&own), || {});
+    let reader =
+        Reader::start(telemetry::passphrase_of(Paths::new(own.host.clone())), move || telemetry::enabled(&own), || {});
     let mut recorder = Recorder::new(load(paths));
     // Deaths the last run left open: the logs are complete by now.
     if causes::resolve(&mut recorder.book, paths, unix_now(), true) {

@@ -292,7 +292,11 @@ fn segment(ui: &mut Ui, scheme: &Scheme, name: &str, on: bool, waiting: bool, hi
 
 /// Colors of a segment: the channel followed in the colors of a chosen strong button, the others as unchosen tabs.
 pub fn segment_colors(scheme: &Scheme, on: bool, hovered: bool) -> widgets::ButtonColors {
-    if on { widgets::button_colors(scheme, ButtonKind::Strong, false) } else { widgets::tab_colors(scheme, false, hovered) }
+    if on {
+        widgets::button_colors(scheme, ButtonKind::Strong, false)
+    } else {
+        widgets::tab_colors(scheme, false, hovered)
+    }
 }
 
 #[cfg(test)]
@@ -308,7 +312,11 @@ mod tests {
                 assert_ne!(on.fill, off.fill, "scheme {n}: fill of the chosen channel");
                 assert_ne!(on.text, off.text, "scheme {n}: text of the chosen channel");
             }
-            assert_eq!(on, widgets::button_colors(scheme, ButtonKind::Strong, false), "scheme {n}: a chosen strong button");
+            assert_eq!(
+                on,
+                widgets::button_colors(scheme, ButtonKind::Strong, false),
+                "scheme {n}: a chosen strong button"
+            );
         }
     }
 
@@ -321,8 +329,10 @@ mod tests {
         use versekit_core::channel_watch::Installed;
         let _guard = crate::language_lock();
         versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
-        let installed: Vec<Installed> =
-            ["LIVE", "PTU", "TECH-PREVIEW"].iter().map(|n| Installed { name: n.to_string(), folder: String::new() }).collect();
+        let installed: Vec<Installed> = ["LIVE", "PTU", "TECH-PREVIEW"]
+            .iter()
+            .map(|n| Installed { name: n.to_string(), folder: String::new() })
+            .collect();
         for scheme in dark_and_light() {
             let mut halves = Vec::new();
             for current in ["LIVE", "PTU", "TECH-PREVIEW"] {
@@ -351,7 +361,11 @@ mod tests {
                     eprintln!("picture: {}", path.display());
                 }
             }
-            assert!(halves[0] < halves[1] && halves[1] < halves[2], "{}: the fill moves with the channel: {halves:?}", scheme.id);
+            assert!(
+                halves[0] < halves[1] && halves[1] < halves[2],
+                "{}: the fill moves with the channel: {halves:?}",
+                scheme.id
+            );
         }
     }
 }

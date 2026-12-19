@@ -175,9 +175,8 @@
      kein Zugriff auf den Spielspeicher (OpenProcess nur mit Abfragerecht),
      Bau durch GitHub Actions (release.yml), Updates nur mit passender
      Prüfsumme (SHA256SUMS.txt), Berichte nur auf Klick, VirusTotal je
-     Version (release.yml, .github/scripts/virustotal.py), Tasten nur
-     über den Anti-AFK (crates/versekit-core/src/anti_afk.rs, die Taste aus
-     anti_afk_key.rs). -->
+     Version (release.yml, .github/scripts/virustotal.py), Tasten ans Spiel
+     nur, wenn du selbst eine Stream-Deck- oder Touch-Portal-Taste drückst. -->
 <section id="sicher">
   <div class="mitte">
     <h2 data-de="Ist das sicher?" data-en="Is it safe?">Ist das sicher?</h2>
@@ -187,8 +186,8 @@
     <ul class="vertrauen">
       <li>
         <h3 data-de="Kein Eingriff ins Spiel" data-en="No hooks into the game">Kein Eingriff ins Spiel</h3>
-        <p data-de="Kein Zugriff auf den Speicher des Spiels, nichts wird eingeschleust. VerseKit liest die Protokolle, die Star Citizen selbst schreibt, und ändert nur Dateien, die du auch von Hand bearbeiten könntest. Einzige Ausnahme ist der Anti-AFK (nur Windows, standardmäßig aus): Eingeschaltet drückt er nach 5 Minuten ohne Eingabe (einstellbar) deine Taste für „Visier abwischen“, wie du es selbst tun würdest. Hast du sie nicht umgelegt, ist das Alt+X."
-           data-en="No access to the game's memory, nothing is injected. VerseKit reads the logs Star Citizen writes itself, and only changes files you could also edit by hand. The only exception is the anti-AFK (Windows only, off by default): when switched on, it presses your key for “Wipe visor” after 5 minutes without input (adjustable), just as you would yourself. Unless you rebound it, that is Alt+X.">Kein Zugriff auf den Speicher des Spiels, nichts wird eingeschleust. VerseKit liest die Protokolle, die Star Citizen selbst schreibt, und ändert nur Dateien, die du auch von Hand bearbeiten könntest. Einzige Ausnahme ist der Anti-AFK (nur Windows, standardmäßig aus): Eingeschaltet drückt er nach 5 Minuten ohne Eingabe (einstellbar) deine Taste für „Visier abwischen“, wie du es selbst tun würdest. Hast du sie nicht umgelegt, ist das Alt+X.</p>
+        <p data-de="Kein Zugriff auf den Speicher des Spiels, nichts wird eingeschleust. VerseKit liest die Protokolle, die Star Citizen selbst schreibt, und ändert nur Dateien, die du auch von Hand bearbeiten könntest. VerseKit drückt von selbst nie eine Taste im Spiel. Eine Taste geht nur dann ans Spiel, wenn du selbst eine Taste an deinem Stream Deck oder in Touch Portal drückst. Auf Wunsch gehen Licht, Türen, Landeanfrage und Fahrwerk stattdessen über die offizielle Telemetrie des Spiels, ebenfalls nur auf deinen Tastendruck. Bevor VerseKit eine Datei des Spiels ändert, liegt eine Kopie bereit; lässt sie sich nicht anlegen, schreibt VerseKit nichts."
+           data-en="No access to the game's memory, nothing is injected. VerseKit reads the logs Star Citizen writes itself, and only changes files you could also edit by hand. VerseKit never presses a key in the game on its own. A key only goes to the game when you yourself press a key on your Stream Deck or in Touch Portal. If you like, light, doors, landing request and landing gear go through the game's official telemetry instead, also only on your key press. Before VerseKit changes a game file, a copy is ready; if it cannot be made, VerseKit writes nothing.">Kein Zugriff auf den Speicher des Spiels, nichts wird eingeschleust. VerseKit liest die Protokolle, die Star Citizen selbst schreibt, und ändert nur Dateien, die du auch von Hand bearbeiten könntest. VerseKit drückt von selbst nie eine Taste im Spiel. Eine Taste geht nur dann ans Spiel, wenn du selbst eine Taste an deinem Stream Deck oder in Touch Portal drückst. Auf Wunsch gehen Licht, Türen, Landeanfrage und Fahrwerk stattdessen über die offizielle Telemetrie des Spiels, ebenfalls nur auf deinen Tastendruck. Bevor VerseKit eine Datei des Spiels ändert, liegt eine Kopie bereit; lässt sie sich nicht anlegen, schreibt VerseKit nichts.</p>
       </li>
       <li>
         <h3 data-de="Offener Quellcode" data-en="Open source">Offener Quellcode</h3>
@@ -216,8 +215,11 @@
        data-de="Jede Version lässt der Bau bei VirusTotal prüfen; den Bericht verlinkt „Echtheit prüfen“ oben. Einzelne Scanner melden bei neuen, noch wenig verbreiteten Programmen gelegentlich einen Treffer aus maschineller Heuristik. Das ist ein bekannter Fehlalarm."
        data-en="The build has every version checked on VirusTotal; “Check it is genuine” above links the report. Individual scanners occasionally flag new, not yet widespread programs through machine-learning heuristics. That is a known false positive.">Jede Version lässt der Bau bei VirusTotal prüfen; den Bericht verlinkt „Echtheit prüfen“ oben. Einzelne Scanner melden bei neuen, noch wenig verbreiteten Programmen gelegentlich einen Treffer aus maschineller Heuristik. Das ist ein bekannter Fehlalarm.</p>
     <p class="hinweis"
-       data-de="VerseKit ist ein inoffizielles Fanprojekt und steht in keiner Verbindung zu Cloud Imperium Games."
-       data-en="VerseKit is an unofficial fan project and is not affiliated with Cloud Imperium Games.">VerseKit ist ein inoffizielles Fanprojekt und steht in keiner Verbindung zu Cloud Imperium Games.</p>
+       data-de="Dieses Projekt ist inoffiziell und unabhängig. Es wird weder von Roberts Space Industries noch von Cloud Imperium Games unterstützt oder gebilligt."
+       data-en="This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games.">Dieses Projekt ist inoffiziell und unabhängig. Es wird weder von Roberts Space Industries noch von Cloud Imperium Games unterstützt oder gebilligt.</p>
+    <p class="hinweis"
+       data-de="Hilfe und Fragen zum Datenschutz: auf dem Discord-Server (xharig.com/discord) oder in den GitHub-Issues (github.com/Xharig/VerseKit/issues). Was mit deinen Daten passiert, steht in PRIVACY.md im Repository."
+       data-en="Help and privacy questions: on the Discord server (xharig.com/discord) or in the GitHub issues (github.com/Xharig/VerseKit/issues). What happens to your data is in PRIVACY.md in the repository.">Hilfe und Fragen zum Datenschutz: auf dem Discord-Server (xharig.com/discord) oder in den GitHub-Issues (github.com/Xharig/VerseKit/issues). Was mit deinen Daten passiert, steht in PRIVACY.md im Repository.</p>
   </div>
 </section>
 
@@ -246,8 +248,6 @@
         <p class="fuss-titel" data-de="Gemeinschaft" data-en="Community">Gemeinschaft</p>
         <a href="https://xharig.com/discord">Discord</a>
         <a href="https://ko-fi.com/xharig">Ko-fi</a>
-        <a href="https://robertsspaceindustries.com/enlist?referral=STAR-YC7L-S4W2"
-           data-de="Lust auf Star Citizen" data-en="Try Star Citizen">Lust auf Star Citizen</a>
       </div>
       <div>
         <p class="fuss-titel" data-de="Mehr von Xharig" data-en="More from Xharig">Mehr von Xharig</p>
@@ -262,9 +262,9 @@
       <img class="fankit" src="../assets/fankit/MadeByTheCommunity_White-240.png" width="120" height="120" loading="lazy"
            alt="Star Citizen: Made by the Community">
       <p class="fan">
-        This is an unofficial Star Citizen fan site, not affiliated with the Cloud Imperium group of
-        companies. All content on this site not authored by its host or users are property of their
-        respective owners.
+        <span data-de="Dieses Projekt ist inoffiziell und unabhängig. Es wird weder von Roberts Space Industries noch von Cloud Imperium Games unterstützt oder gebilligt. Alle Inhalte dieser Seite, die nicht von ihrem Betreiber oder ihren Nutzern stammen, gehören ihren jeweiligen Eigentümern." data-en="This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games. All content on this site not authored by its host or users is property of its respective owners.">Dieses Projekt ist inoffiziell und unabhängig. Es wird weder von Roberts Space Industries noch von Cloud Imperium Games unterstützt oder gebilligt. Alle Inhalte dieser Seite, die nicht von ihrem Betreiber oder ihren Nutzern stammen, gehören ihren jeweiligen Eigentümern.</span>
+        <br>
+        <span data-de="Spenden gehen an Xharig. RSI und CIG sammeln sie nicht ein und unterstützen sie nicht. Spender bekommen keine Vorteile." data-en="Donations go to Xharig. RSI and CIG neither collect nor endorse them. Donors get no benefits.">Spenden gehen an Xharig. RSI und CIG sammeln sie nicht ein und unterstützen sie nicht. Spender bekommen keine Vorteile.</span>
       </p>
     </div>
     <p class="recht">
@@ -274,7 +274,7 @@
   </div>
 </footer>
 
-<script src="../assets/seite.js?v=19"></script>
+<script src="../assets/seite.js?v=20"></script>
 <script src="../assets/besuch.js?v=1"></script>
 
 </body>

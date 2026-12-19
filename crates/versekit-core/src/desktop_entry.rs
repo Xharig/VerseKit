@@ -272,7 +272,12 @@ fn write_icon(data_home: &Path, source: Option<&Path>) -> String {
 
 /// Writes the entry for `program` with `arguments` ([`run_arguments`]) into the data folder; gives the file, or
 /// why it did not work.
-pub fn create_in(data_home: &Path, program: &Path, arguments: &[String], icon: Option<&Path>) -> Result<PathBuf, String> {
+pub fn create_in(
+    data_home: &Path,
+    program: &Path,
+    arguments: &[String],
+    icon: Option<&Path>,
+) -> Result<PathBuf, String> {
     if !program.exists() {
         return Err(program.to_string_lossy().into_owned());
     }

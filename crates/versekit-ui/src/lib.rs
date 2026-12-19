@@ -29,12 +29,9 @@
 
 pub mod axes_page;
 pub mod axes_plot;
+pub mod bank_page;
 pub mod basetool_page;
 pub mod biometrics_card;
-#[cfg(test)]
-mod test_picture;
-#[cfg(test)]
-mod question_check;
 pub mod blickwinkel_page;
 pub mod blueprint_list;
 pub mod blueprint_progress;
@@ -51,19 +48,17 @@ pub mod contract_log;
 pub mod crafting_page;
 pub mod crafting_shop;
 pub mod data_folder;
-pub mod earned_today;
-pub mod bank_page;
-pub mod job_orders_page;
-pub mod finance_page;
-pub mod finance_telemetry;
 pub mod demand_page;
 pub mod detection_page;
 pub mod diagnose_page;
 pub mod dismantle_view;
+pub mod earned_today;
 pub mod equipment_box;
 pub mod extension;
 pub mod farm_page;
 pub mod file_dialog;
+pub mod finance_page;
+pub mod finance_telemetry;
 pub mod first_backup;
 pub mod fleet_analysis_view;
 pub mod flugbuch_page;
@@ -71,7 +66,6 @@ pub mod fonts;
 pub mod gallery_page;
 pub mod game_texts_page;
 pub mod grafik_page;
-pub mod install_picker;
 pub mod handle_page;
 pub mod handle_pictures;
 pub mod handle_search;
@@ -82,16 +76,20 @@ pub mod highlight;
 pub mod icons;
 pub mod import_page;
 pub mod info_bar;
+pub mod install_picker;
+pub mod job_orders_page;
 pub mod joysticks_bind;
 pub mod joysticks_carry;
-pub mod joysticks_order;
-pub mod joysticks_remind;
 pub mod joysticks_list;
+pub mod joysticks_order;
 pub mod joysticks_page;
+pub mod joysticks_remind;
 pub mod joysticks_tools;
 pub mod key_map_page;
 pub mod layout;
 pub mod links;
+pub mod memo_list;
+pub mod memo_view;
 pub mod mining_page;
 pub mod modules_page;
 pub mod news_page;
@@ -103,6 +101,9 @@ pub mod org_data_stock_page;
 pub mod org_share;
 pub mod org_stock_page;
 pub mod overlay;
+pub mod patch_changes_page;
+#[cfg(test)]
+mod question_check;
 pub mod refineries_page;
 pub mod renderer;
 pub mod rock_box;
@@ -110,11 +111,10 @@ pub mod routes_page;
 pub mod salvage_page;
 pub mod sample;
 pub mod scanner_ui;
-pub mod patch_changes_page;
+pub mod selftest_bar;
 pub mod selling_page;
 mod selling_route;
 pub mod serverstatus_page;
-pub mod selftest_bar;
 pub mod settings;
 pub mod shader_page;
 pub mod ship_names;
@@ -123,14 +123,14 @@ pub mod shops_page;
 pub mod slot_sync;
 pub mod startprograms_page;
 pub mod statistics_page;
-pub mod memo_list;
-pub mod memo_view;
 pub mod stock_page;
 pub mod stock_share;
 pub mod streamdeck_page;
 pub mod streamer;
 pub mod suggest;
 pub mod telemetry_board;
+#[cfg(test)]
+mod test_picture;
 pub mod thanks_page;
 pub mod tiles;
 pub mod trade;
@@ -414,7 +414,11 @@ pub(crate) fn test_sizes() -> Vec<i64> {
     if full_run() {
         return (low..=high).collect();
     }
-    let name = std::thread::current().name().unwrap_or("").bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let name = std::thread::current()
+        .name()
+        .unwrap_or("")
+        .bytes()
+        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let between = low + 1 + (name % (high - low - 1).max(1) as u64) as i64;
     vec![low, between, high]
 }
@@ -428,7 +432,11 @@ pub(crate) fn test_pick<T: Copy>(all: &[T]) -> Vec<T> {
     if full_run() || all.len() <= 3 {
         return all.to_vec();
     }
-    let name = std::thread::current().name().unwrap_or("").bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
+    let name = std::thread::current()
+        .name()
+        .unwrap_or("")
+        .bytes()
+        .fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)));
     let between = 1 + (name % (all.len() as u64 - 2)) as usize;
     vec![all[0], all[between], all[all.len() - 1]]
 }
@@ -459,7 +467,8 @@ pub(crate) fn language_lock() -> LanguageGuard {
 /// its condition holds, so the limit only matters for a fault; `VERSEKIT_TESTS_WARTEN` shortens it for the counter-check.
 #[cfg(test)]
 fn wait_limit() -> std::time::Duration {
-    let seconds = std::env::var("VERSEKIT_TESTS_WARTEN").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(180);
+    let seconds =
+        std::env::var("VERSEKIT_TESTS_WARTEN").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(180);
     std::time::Duration::from_secs(seconds)
 }
 

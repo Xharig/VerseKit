@@ -162,7 +162,10 @@ fn the_german_panel_with_qualities_and_the_games_word_is_read_whole() {
     assert_eq!(sure.qualities, vec![Some(597.0), Some(302.0), Some(553.0), Some(584.0), Some(0.0)]);
     assert_eq!(sure.verdict.as_deref(), Some("UNMÖGLICH"));
     let unsure_quality = Sure::of(&merge(&[panel.clone(), panel]), |r| r.digits != "302");
-    assert!(unsure_quality.shares.is_empty() && unsure_quality.qualities.is_empty(), "one quality unsure: the list goes");
+    assert!(
+        unsure_quality.shares.is_empty() && unsure_quality.qualities.is_empty(),
+        "one quality unsure: the list goes"
+    );
 }
 
 #[test]
@@ -178,7 +181,8 @@ fn readings_that_differ_in_a_quality_give_no_shares() {
 
 #[test]
 fn the_games_word_counts_only_where_the_readings_agree() {
-    let with = |word: &str| parse(&words(&["SCAN RESULTS", "MASS: 5123", "INSTABILITY: 9.51", word, "COMPOSITION 2.15 SCU"]));
+    let with =
+        |word: &str| parse(&words(&["SCAN RESULTS", "MASS: 5123", "INSTABILITY: 9.51", word, "COMPOSITION 2.15 SCU"]));
     assert_eq!(merge(&[with("EASY"), with("EASY")]).verdict.as_deref(), Some("EASY"));
     assert_eq!(merge(&[with("EASY"), with("EAST")]).verdict, None);
     assert_eq!(with("12.5").verdict, None, "a row with digits is no word");
@@ -189,7 +193,8 @@ fn the_games_word_counts_only_where_the_readings_agree() {
 #[test]
 fn thousandths_of_an_scu_and_a_label_cut_short_are_read() {
     let read = |scu_row: &str| {
-        let panel = parse(&words(&["SCANERGEBNISSE", "MASSE: 763", "WIDERSTAND: 55%", scu_row, "50.51% BORASE (ORE) 584"]));
+        let panel =
+            parse(&words(&["SCANERGEBNISSE", "MASSE: 763", "WIDERSTAND: 55%", scu_row, "50.51% BORASE (ORE) 584"]));
         Sure::of(&merge(&[panel.clone(), panel]), |_| true)
     };
     let milli = read("ZUSAMMENSETZU 627.13m SCU");

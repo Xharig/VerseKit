@@ -243,7 +243,11 @@ mod tests {
         assert_eq!(facts.duration(), 61 * 60 + 54);
         // Without an arrival, or with an arrival without a stamp, nothing is measured.
         assert_eq!(Facts::of("<2026-11-06T08:11:17.443Z> a\n<2026-11-06T09:13:11.000Z> b\n").after_spawn(), 0);
-        assert_eq!(Facts::of("<2026-11-06T08:11:17.443Z> a\nOnClientSpawned ohne Stempel\n<2026-11-06T09:13:11.000Z> b\n").after_spawn(), 0);
+        assert_eq!(
+            Facts::of("<2026-11-06T08:11:17.443Z> a\nOnClientSpawned ohne Stempel\n<2026-11-06T09:13:11.000Z> b\n")
+                .after_spawn(),
+            0
+        );
     }
 
     #[test]

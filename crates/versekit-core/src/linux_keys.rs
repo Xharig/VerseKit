@@ -18,15 +18,15 @@
 //! Keys into the game on Linux: a keyboard and mouse of its own through the kernel (`/dev/uinput`), whose events go
 //! to the window in front like those of a real keyboard, under X11 and Wayland alike, also into Wine and Proton.
 //!
-//! The keys are those of [`crate::anti_afk_key`]: scan codes of set 1 with the extended flag, mouse buttons and wheel
+//! The keys are those of [`crate::game_keys`]: scan codes of set 1 with the extended flag, mouse buttons and wheel
 //! steps as codes no keyboard sends. [`events`] turns them into the events of the kernel; it is the same on every
 //! system, so it is checked everywhere. The device itself exists on Linux only ([`send`], [`writable`]).
 //!
 //! ⚠ Writing `/dev/uinput` needs a right most systems give only to root: a udev rule that gives the device to the
 //! group `input`, and the player in that group ([`BLOCK`], the hint of the Stream Deck says how).
 
-use crate::anti_afk::KeyEvent;
-use crate::anti_afk_key::Key;
+use crate::game_keys::Key;
+use crate::key_send::KeyEvent;
 
 /// The type of an event of a key or button (`EV_KEY`), of a relative axis (`EV_REL`) and of the end of one report
 /// (`EV_SYN`).
@@ -112,7 +112,7 @@ pub fn events(events: &[KeyEvent]) -> Option<Vec<Event>> {
 
 /// Every key code the device announces: those of every key and button VerseKit can press.
 pub fn announced_codes() -> Vec<u16> {
-    let mut codes: Vec<u16> = crate::anti_afk_key::known_keys().filter_map(key_code).collect();
+    let mut codes: Vec<u16> = crate::game_keys::known_keys().filter_map(key_code).collect();
     codes.sort_unstable();
     codes.dedup();
     codes
@@ -131,7 +131,7 @@ mod device {
     use std::time::Duration;
 
     use super::{EV_KEY, EV_REL, EV_SYN, REL_WHEEL, announced_codes, events};
-    use crate::anti_afk::{KeyEvent, SendError};
+    use crate::key_send::{KeyEvent, SendError};
 
     /// The device file of the kernel.
     const PATH: &str = "/dev/uinput";
@@ -232,8 +232,8 @@ mod device {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::anti_afk::key_events;
-    use crate::anti_afk_key::{parse, parse_with_mouse};
+    use crate::game_keys::{parse, parse_with_mouse};
+    use crate::key_send::key_events;
 
     /// Left Alt + X, the default of „wipe visor“: Alt down first, X down, then up the other way round, each event
     /// ending its report.
@@ -293,7 +293,7 @@ mod tests {
     /// does not know sends nothing at all.
     #[test]
     fn every_known_key_has_a_code_of_its_own() {
-        let keys: Vec<Key> = crate::anti_afk_key::known_keys().filter(|key| wheel_step(*key).is_none()).collect();
+        let keys: Vec<Key> = crate::game_keys::known_keys().filter(|key| wheel_step(*key).is_none()).collect();
         let codes: Vec<u16> = keys.iter().map(|key| key_code(*key).unwrap_or_else(|| panic!("{key:?}"))).collect();
         let mut unique = codes.clone();
         unique.sort_unstable();

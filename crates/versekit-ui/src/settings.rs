@@ -20,8 +20,8 @@
 //! bar for a new version and the block that places the overlay on the screen.
 
 use egui::{
-    Align, CornerRadius, CursorIcon, InnerResponse, Layout, Rect, Role, Sense, Stroke, StrokeKind, TextStyle,
-    Ui, Vec2, WidgetInfo, pos2, vec2,
+    Align, CornerRadius, CursorIcon, InnerResponse, Layout, Rect, Role, Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2,
+    WidgetInfo, pos2, vec2,
 };
 use versekit_core::theme::{IconTint, Scheme};
 
@@ -895,9 +895,12 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|clipped| match &clipped.shape {
-                    egui::Shape::Text(text) if text.galley.text() == "Info-Leiste" => {
-                        text.galley.job.sections.first().map(|section| (section.format.color, section.format.font_id.size))
-                    }
+                    egui::Shape::Text(text) if text.galley.text() == "Info-Leiste" => text
+                        .galley
+                        .job
+                        .sections
+                        .first()
+                        .map(|section| (section.format.color, section.format.font_id.size)),
                     _ => None,
                 })
                 .collect();

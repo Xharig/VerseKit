@@ -877,27 +877,38 @@ pub enum NotQuiet {
 }
 
 impl NotQuiet {
-    /// Whole minutes until a fresh log counts as quiet; `None` for the other reasons.
-    pub fn minutes_left(&self) -> Option<u64> {
+    /// Whole seconds until a fresh log counts as quiet; `None` for the other reasons.
+    pub fn seconds_left(&self) -> Option<u64> {
         match self {
-            NotQuiet::LogFresh { age, .. } => {
-                Some(((crate::mission_log::GAME_IDLE_SEC - age).max(0.0) / 60.0).ceil().max(1.0) as u64)
-            }
+            NotQuiet::LogFresh { age, listed } => Some((quiet_after(*listed) - age).max(0.0).ceil() as u64),
             _ => None,
         }
     }
+
+    /// Whole minutes until a fresh log counts as quiet, only where that takes a minute or more (the process list
+    /// could not be read: [`mission_log::GAME_IDLE_SEC`]); `None` for the other reasons and under a minute.
+    pub fn minutes_left(&self) -> Option<u64> {
+        self.seconds_left().filter(|seconds| *seconds >= 60).map(|seconds| seconds.div_ceil(60))
+    }
+}
+
+/// How long a game log must lie still before the game counts as ended: [`overlay::EXIT_QUIET_SECONDS`] where the
+/// process list says the game is gone (`listed`, the same time as the foot bar), [`mission_log::GAME_IDLE_SEC`] where
+/// the list cannot be read and the log is all there is to go by.
+pub fn quiet_after(listed: bool) -> f64 {
+    if listed { crate::overlay::EXIT_QUIET_SECONDS } else { crate::mission_log::GAME_IDLE_SEC }
 }
 
 /// Why the game counts as running, from the answer of the process list and the ages of the logs; `None` when it is
-/// quiet. In the process list, or a log written lately in any channel: it runs. Not in the list and no fresh log:
-/// quiet, also without any log. Without the list a log that lies quiet is the word, and no log at all is nothing to
-/// go by.
+/// quiet. In the process list, or a log written lately in any channel: it runs. Not in the list and no fresh log
+/// (written within [`quiet_after`]): quiet, also without any log. Without the list a log that lies quiet is the
+/// word, and no log at all is nothing to go by.
 pub fn not_quiet_with(process: Option<bool>, ages: &[f64]) -> Option<NotQuiet> {
     if process == Some(true) {
         return Some(NotQuiet::Process);
     }
     let youngest = ages.iter().copied().fold(f64::INFINITY, f64::min);
-    if youngest < crate::mission_log::GAME_IDLE_SEC {
+    if youngest < quiet_after(process == Some(false)) {
         return Some(NotQuiet::LogFresh { age: youngest, listed: process == Some(false) });
     }
     (process.is_none() && ages.is_empty()).then_some(NotQuiet::Unknown)
@@ -947,18 +958,18 @@ fn log_ages(paths: &Paths) -> Vec<f64> {
     ages
 }
 
-/// The game ended lately: not in the process list, but a Game.log written less than
-/// `mission_log::GAME_IDLE_SEC` ago. Gives the whole minutes until it counts as quiet ([`run_state`]); `None` while
-/// it runs or is quiet already, or where the process list cannot tell.
+/// The game ended lately: not in the process list, but a Game.log written less than [`quiet_after`] ago. Gives the
+/// whole seconds until it counts as quiet ([`run_state`]); `None` while it runs or is quiet already, or where the
+/// process list cannot tell.
 pub fn ended_lately(paths: &Paths) -> Option<u64> {
     let process = if paths.host.var(ENV_NO_PROCESS).is_some() { None } else { game_process() };
-    minutes_until_quiet(process, &log_ages(paths))
+    seconds_until_quiet(process, &log_ages(paths))
 }
 
 /// [`ended_lately`] with the answer of the process list and the ages of the logs given.
-pub fn minutes_until_quiet(process: Option<bool>, ages: &[f64]) -> Option<u64> {
+pub fn seconds_until_quiet(process: Option<bool>, ages: &[f64]) -> Option<u64> {
     match not_quiet_with(process, ages) {
-        Some(reason @ NotQuiet::LogFresh { listed: true, .. }) => reason.minutes_left(),
+        Some(reason @ NotQuiet::LogFresh { listed: true, .. }) => reason.seconds_left(),
         _ => None,
     }
 }
@@ -1076,31 +1087,43 @@ mod tests {
     #[test]
     fn the_reason_the_game_counts_as_running_is_told_and_a_log_from_the_future_says_nothing() {
         assert_eq!(not_quiet_with(Some(true), &[]), Some(NotQuiet::Process));
-        assert_eq!(not_quiet_with(Some(false), &[30.0]), Some(NotQuiet::LogFresh { age: 30.0, listed: true }));
+        assert_eq!(not_quiet_with(Some(false), &[20.0]), Some(NotQuiet::LogFresh { age: 20.0, listed: true }));
         assert_eq!(not_quiet_with(None, &[30.0]), Some(NotQuiet::LogFresh { age: 30.0, listed: false }));
         assert_eq!(not_quiet_with(None, &[]), Some(NotQuiet::Unknown));
         // The process list says the game is not there: no log is no reason to wait.
         assert_eq!(not_quiet_with(Some(false), &[]), None);
         assert_eq!(not_quiet_with(Some(false), &[400.0]), None);
         assert_eq!(not_quiet_with(None, &[400.0]), None);
+        // The game is gone from the process list: the log must lie still for 30 s only (the foot bar's time), where
+        // the list cannot be read it takes five minutes; a process in the list blocks whatever the log says.
+        assert_eq!(not_quiet_with(Some(false), &[29.0]), Some(NotQuiet::LogFresh { age: 29.0, listed: true }));
+        assert_eq!(not_quiet_with(Some(false), &[31.0]), None);
+        assert_eq!(not_quiet_with(None, &[299.0]), Some(NotQuiet::LogFresh { age: 299.0, listed: false }));
+        assert_eq!(not_quiet_with(None, &[301.0]), None);
+        assert_eq!(not_quiet_with(Some(true), &[4000.0]), Some(NotQuiet::Process));
+        assert_eq!(not_quiet_with(None, &[]), Some(NotQuiet::Unknown), "no list and no log: it counts as running");
         // A log written an hour ahead of the clock is no fresh log; a second ahead is.
         let (now, s) = (std::time::SystemTime::now(), std::time::Duration::from_secs);
         assert_eq!(age_since(now, now + s(3600)), None);
         assert_eq!(age_since(now, now + s(1)), Some(0.0));
         assert_eq!(age_since(now + s(90), now), Some(90.0));
         assert_eq!(NotQuiet::LogFresh { age: 30.0, listed: false }.minutes_left(), Some(5));
+        // Under a minute there is no minute to name.
+        assert_eq!(NotQuiet::LogFresh { age: 10.0, listed: true }.minutes_left(), None);
+        assert_eq!(NotQuiet::LogFresh { age: 200.0, listed: false }.minutes_left(), Some(2), "100 s left");
+        assert_eq!(NotQuiet::LogFresh { age: 250.0, listed: false }.minutes_left(), None, "50 s left");
     }
 
     #[test]
-    fn a_game_ended_lately_says_how_many_minutes_are_left_until_it_counts_as_quiet() {
-        // Not in the process list, the log written 10 s ago: 290 s left, five minutes.
-        assert_eq!(minutes_until_quiet(Some(false), &[10.0, 4000.0]), Some(5));
-        assert_eq!(minutes_until_quiet(Some(false), &[250.0]), Some(1), "50 s left: one minute");
-        assert_eq!(minutes_until_quiet(Some(false), &[299.5]), Some(1));
-        assert_eq!(minutes_until_quiet(Some(false), &[300.0]), None, "quiet already");
-        assert_eq!(minutes_until_quiet(Some(false), &[]), None, "no log");
-        assert_eq!(minutes_until_quiet(Some(true), &[10.0]), None, "it runs");
-        assert_eq!(minutes_until_quiet(None, &[10.0]), None, "the list cannot tell");
+    fn a_game_ended_lately_says_how_many_seconds_are_left_until_it_counts_as_quiet() {
+        // Not in the process list, the log written 10 s ago: 20 s left.
+        assert_eq!(seconds_until_quiet(Some(false), &[10.0, 4000.0]), Some(20));
+        assert_eq!(seconds_until_quiet(Some(false), &[29.5]), Some(1));
+        assert_eq!(seconds_until_quiet(Some(false), &[30.0]), None, "quiet already");
+        assert_eq!(seconds_until_quiet(Some(false), &[250.0]), None, "the five minutes are gone");
+        assert_eq!(seconds_until_quiet(Some(false), &[]), None, "no log");
+        assert_eq!(seconds_until_quiet(Some(true), &[10.0]), None, "it runs");
+        assert_eq!(seconds_until_quiet(None, &[10.0]), None, "the list cannot tell");
     }
     use crate::jsonio::Value;
     use crate::paths::{ENV_INSTALL_DIR, Host};

@@ -84,7 +84,9 @@ function zahlen() {
     d.tage_summe.push({ tag, n: 51 + i });
     for (const [merkmal, wert, n] of [['ui', 'de', 30], ['ui', 'en', 20], ['game', 'en', 35], ['game', 'de', 10], ['tr', 'dymerz_de', 12], ['tr', 'original', 8],
       ['mod', 'basetool', 9], ['mod', 'handel', 7], ['rc', 'ja', 2], ['autostart', 'ja', 11], ['update', 'ja', 30], ['overlay', 'immer', 6],
-      ['ansicht', 'karten', 25], ['kachel_aus', 'spiel', 3]]) d.merkmale.push({ tag, merkmal, wert, n });
+      ['ansicht', 'karten', 25], ['kachel_aus', 'spiel', 3],
+      ['sd_verbunden', 'ja', 12], ['sd_verbunden', 'nein', 18], ['tp_verbunden', 'ja', 3], ['tp_verbunden', 'nein', 27],
+      ['sd_version', '5.11.0.100', 8], ['sd_version', '5.10.0.90', 4]]) d.merkmale.push({ tag, merkmal, wert, n });
     d.alter.push({ tag, tage: 0, n: 6 }, { tag, tage: 1, n: 3 }, { tag, tage: 7, n: 2 }, { tag, tage: 30, n: 1 });
     d.rueckkehr.push({ start: tag, fenster: 'w1', n: 3 }, { start: tag, fenster: 'w1a', n: 4 }, { start: tag, fenster: 'w2', n: 2 }, { start: tag, fenster: 'w2a', n: 3 });
     d.kurzlinks.push({ tag, system: 'windows', land: 'DE', n: 5 }, { tag, system: 'linux', land: 'AT', n: 1 });
@@ -170,6 +172,7 @@ const AUFBAU = [
   ['nutzung-funktionen', ['features']],
   ['nutzung-sprache', ['who', 'languages']],
   ['nutzung-module', ['modules']],
+  ['nutzung-plugins', ['plugins']],
   ['nutzung-seiten', ['pages']],
   ['nutzung-handlungen', ['actions']],
   ['probleme-huerden', ['stumbling']],
@@ -225,7 +228,7 @@ test('die Startkacheln springen in ihren Bereich', async () => {
 
 test('Auf einen Blick: zwei Fragen, dann die Kurve je Woche mit Zahlen, dann die neuesten Downloads mit Vergleich', async () => {
   const s = await auf('start');
-  assert.deepEqual(s.finde((n) => n.attrs['data-key'] && n.attrs['data-key'].startsWith('start:')).map((n) => n.attrs['data-key']), ['start:wachsen', 'start:updates']);
+  assert.deepEqual(s.finde((n) => n.attrs['data-key'] && n.attrs['data-key'].startsWith('start:')).map((n) => n.attrs['data-key']), ['start:wachsen', 'start:updates', 'start:plugins']);
   const text = s.text();
   assert.ok(!text.includes('Was wird genutzt?') && !text.includes('Wo hakt es?'), 'die beiden anderen Fragen entfallen');
   // Kurve: dieselbe Karte wie im Bereich, nur zuerst „je Woche“.
@@ -246,6 +249,27 @@ test('Auf einen Blick: zwei Fragen, dann die Kurve je Woche mit Zahlen, dann die
   daten.downloads.find((r) => r.tag === 'v5.9.0').windows = 999;
   const doppelt = (await auf('start', { daten })).finde((n) => n.attrs.class === 'liste versionen')[0].kids.map((z) => z.textContent);
   assert.ok(doppelt[2].startsWith('Vergleich, stärkste bisher: v5.9.0'), doppelt[2]);
+});
+
+test('Plugins: Kachel und Karte zeigen Anteil und Fassungen, ohne die Angabe steht „unbekannt“ statt „nein“', async () => {
+  const s = await auf('start');
+  const kachel = s.finde((n) => n.attrs['data-key'] === 'start:plugins')[0].textContent;
+  // 12 von 30 Meldungen mit Angabe (Stream Deck), 3 von 30 (Touch Portal).
+  assert.ok(kachel.includes('SD 40 %') && kachel.includes('TP 10 %'), kachel);
+  const p = await auf('nutzung-plugins');
+  const text = p.text();
+  assert.ok(text.includes('Stream Deck verbunden') && text.includes('40 %'), text);
+  assert.ok(text.includes('5.11.0.100') && text.includes('67 %') && text.includes('5.10.0.90') && text.includes('33 %'), text);
+  assert.ok(text.includes('Ohne Angabe'), 'die Meldungen ohne das Feld stehen als unbekannt da');
+  // Ohne jede Zahl: keine erfundene Null, ein ruhiger Hinweis.
+  const leer = (await auf('nutzung-plugins', { daten: LEER() })).text();
+  assert.ok(leer.includes('Noch keine Meldung mit der Angabe') && !/NaN|undefined/.test(leer), leer);
+  // Alte Meldungen ohne das Feld zählen nicht als „nein“: der Anteil bleibt, wo nur die neuen mitzählen.
+  const gemischt = zahlen();
+  const letzter = vor(3);
+  gemischt.merkmale = gemischt.merkmale.filter((r) => !/^(sd|tp)_/.test(r.merkmal) || r.tag === letzter);
+  const g = (await auf('nutzung-plugins', { daten: gemischt })).text();
+  assert.ok(g.includes('40 %'), 'weniger Tage mit Angabe ändern den Anteil nicht: ' + g);
 });
 
 test('die Sätze der Startkacheln sind sauber, auch bei „seit TT.MM.“ und wenigen Tagen', async () => {

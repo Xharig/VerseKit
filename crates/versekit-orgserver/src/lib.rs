@@ -47,8 +47,8 @@ pub mod updates;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Map, Value, json};
@@ -268,7 +268,9 @@ impl Config {
                 ));
             }
             if EXAMPLE_KEYS.contains(&key) {
-                return Err(format!("member {id} still has the example key of an older template; give every member an own random key"));
+                return Err(format!(
+                    "member {id} still has the example key of an older template; give every member an own random key"
+                ));
             }
             config = config.with_member(id, name, key);
         }
@@ -288,7 +290,9 @@ impl Config {
     pub fn with_env(mut self, get: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
         let raw = |name: &str| get(name).filter(|v| !v.trim().is_empty());
         let get = |name: &str| get(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
-        let on = |value: Option<String>| value.is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "ja" | "yes" | "on"));
+        let on = |value: Option<String>| {
+            value.is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "ja" | "yes" | "on"))
+        };
         self.test_mode = on(get("VERSEKIT_ORG_TESTBETRIEB")) || on(get("TESTBETRIEB"));
         self.require_https = !self.test_mode;
         self.update_check = get("VERSEKIT_ORG_UPDATE_CHECK").is_none_or(|v| v != "0");
@@ -299,7 +303,8 @@ impl Config {
         } else if let Some(password) = raw("VERSEKIT_ORG_ADMIN_PASSWORD") {
             self = self.with_admin_password(&password).map_err(|e| format!("VERSEKIT_ORG_ADMIN_PASSWORD: {e}"))?;
         } else if let Some(file) = get("VERSEKIT_ORG_ADMIN_PASSWORD_FILE") {
-            let text = std::fs::read_to_string(&file).map_err(|e| format!("VERSEKIT_ORG_ADMIN_PASSWORD_FILE cannot be read: {e}"))?;
+            let text = std::fs::read_to_string(&file)
+                .map_err(|e| format!("VERSEKIT_ORG_ADMIN_PASSWORD_FILE cannot be read: {e}"))?;
             self = self
                 .with_admin_password(text.trim_end_matches(['\r', '\n']))
                 .map_err(|e| format!("VERSEKIT_ORG_ADMIN_PASSWORD_FILE: {e}"))?;
@@ -355,9 +360,11 @@ impl Config {
         }
         self.check()?;
         if self.public_url.starts_with("http://") && !self.test_mode {
-            return Err("public_url is http: only in the test mode (VERSEKIT_ORG_TESTBETRIEB=1), never for real members; \
+            return Err(
+                "public_url is http: only in the test mode (VERSEKIT_ORG_TESTBETRIEB=1), never for real members; \
                         use https://your-domain with a reverse proxy"
-                .into());
+                    .into(),
+            );
         }
         Ok(self)
     }
@@ -556,7 +563,9 @@ impl State {
         if let Some(rotated) = root.get("rotated").and_then(Value::as_object) {
             state.rotated = rotated
                 .iter()
-                .filter_map(|(k, v)| Some((k.clone(), (v.get("family")?.as_str()?.to_string(), v.get("at")?.as_u64()?))))
+                .filter_map(|(k, v)| {
+                    Some((k.clone(), (v.get("family")?.as_str()?.to_string(), v.get("at")?.as_u64()?)))
+                })
                 .collect();
         }
         state.portal = portal::PortalState::from_json(root.get("portal"));
@@ -695,7 +704,11 @@ impl Server {
 
     /// The way out to Discord.
     fn outbound(&self) -> Arc<dyn conformance::Exchange + Send + Sync> {
-        self.outbound.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(|| Arc::new(net::Client::new())).clone()
+        self.outbound
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_or_insert_with(|| Arc::new(net::Client::new()))
+            .clone()
     }
 
     /// What the start did, for the log.
@@ -772,7 +785,11 @@ impl Server {
             if request.method == "GET" { Response::json(200, &json!({ "status": "ok" })) } else { not_allowed() }
         } else if self.config.require_https && !setup::forwarded_https(request) {
             self.refused.fetch_add(1, Ordering::Relaxed);
-            Response::problem(403, "INVALID_REQUEST", "this server answers only over HTTPS, through the reverse proxy in front of it")
+            Response::problem(
+                403,
+                "INVALID_REQUEST",
+                "this server answers only over HTTPS, through the reverse proxy in front of it",
+            )
         } else {
             self.route(request, now)
         };
@@ -817,12 +834,18 @@ impl Server {
             ("POST", "/revoke") => self.revoke(request),
             ("GET", "/me") => self.api(request, now, None, |s, _, c| s.me(c)),
             ("GET", "/stock") => self.api(request, now, Some("stock:read"), |s, st, _| s.stock(st, request)),
-            ("PUT", "/stock/mine") => self.api(request, now, Some("stock:write"), |s, st, c| s.put_stock(st, c, request)),
-            ("GET", "/blueprints") => self.api(request, now, Some("blueprints:read"), |s, st, _| s.blueprints(st, request)),
+            ("PUT", "/stock/mine") => {
+                self.api(request, now, Some("stock:write"), |s, st, c| s.put_stock(st, c, request))
+            }
+            ("GET", "/blueprints") => {
+                self.api(request, now, Some("blueprints:read"), |s, st, _| s.blueprints(st, request))
+            }
             ("PUT", "/blueprints/mine") => {
                 self.api(request, now, Some("blueprints:write"), |s, st, c| s.put_blueprints(st, c, request))
             }
-            ("GET", "/orders") => self.api(request, now, Some("orders:read"), |_, st, _| page(&st.orders, request, "orders")),
+            ("GET", "/orders") => {
+                self.api(request, now, Some("orders:read"), |_, st, _| page(&st.orders, request, "orders"))
+            }
             ("POST", _) if delivery.is_some() => {
                 let id = delivery.unwrap_or_default();
                 self.api(request, now, Some("orders:write"), |s, st, c| s.deliver(st, c, &id, request, now))
@@ -944,7 +967,8 @@ impl Server {
     fn issue(&self, state: &mut State, member: &str, scopes: &[String], family: &str, now: u64) -> Response {
         let access = format!("vka_{}", self.random_hex(32));
         let refresh = format!("vkr_{}", self.random_hex(32));
-        let grant = |expires| Grant { member: member.to_string(), scopes: scopes.to_vec(), expires, family: family.into() };
+        let grant =
+            |expires| Grant { member: member.to_string(), scopes: scopes.to_vec(), expires, family: family.into() };
         state.access.retain(|_, g| g.expires > now);
         state.refresh.retain(|_, g| g.expires == 0 || g.expires > now);
         state.rotated.retain(|_, (_, at)| *at + REFRESH_IDLE > now);
@@ -1116,7 +1140,11 @@ impl Server {
             return Response::problem(400, "INVALID_BODY", "items must be a list of at most 5000 entries");
         };
         let Some(items) = list.iter().map(stock_item).collect::<Option<Vec<_>>>() else {
-            return Response::problem(400, "INVALID_BODY", "an item lacks item or quantity, or a value is out of range");
+            return Response::problem(
+                400,
+                "INVALID_BODY",
+                "an item lacks item or quantity, or a value is out of range",
+            );
         };
         let count = items.len();
         state.stock.insert(caller.member.clone(), items);
@@ -1139,14 +1167,13 @@ impl Server {
         let Ok(body) = serde_json::from_slice::<Value>(&request.body) else {
             return Response::problem(400, "INVALID_BODY", "body is not JSON");
         };
-        let names = body.get("blueprints").and_then(Value::as_array).filter(|l| l.len() <= MAX_BLUEPRINTS).and_then(
-            |list| {
+        let names =
+            body.get("blueprints").and_then(Value::as_array).filter(|l| l.len() <= MAX_BLUEPRINTS).and_then(|list| {
                 list.iter()
                     .map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty() && s.chars().count() <= MAX_TEXT))
                     .map(|s| s.map(str::to_string))
                     .collect::<Option<Vec<String>>>()
-            },
-        );
+            });
         let Some(mut names) = names else {
             return Response::problem(400, "INVALID_BODY", "blueprints must be a list of names");
         };
@@ -1213,7 +1240,8 @@ impl Server {
         let title = order.get("title").cloned().unwrap_or(Value::Null);
         let delivery_id = self.random_hex(8);
         let answer = json!({ "delivery_id": delivery_id, "order": order.clone() });
-        let items: Vec<Value> = wanted.iter().map(|(item, quantity)| json!({ "item": item, "quantity": quantity })).collect();
+        let items: Vec<Value> =
+            wanted.iter().map(|(item, quantity)| json!({ "item": item, "quantity": quantity })).collect();
         state.delivery_log.push(json!({
             "id": delivery_id,
             "order": id,
@@ -1359,7 +1387,8 @@ mod tests {
 
     #[test]
     fn only_https_origins_or_loopback_http_serve() {
-        for good in ["https://orga.example.org", "https://orga.example.org:8443", "http://127.0.0.1:8080", "http://localhost"]
+        for good in
+            ["https://orga.example.org", "https://orga.example.org:8443", "http://127.0.0.1:8080", "http://localhost"]
         {
             assert!(origin_ok(good), "{good}");
         }

@@ -598,7 +598,8 @@ mod tests {
 
     #[test]
     fn rows_follow_the_size_not_the_letters_of_a_roman_number() {
-        let names = [("Omnisky IX Cannon", 3), ("Omnisky III Cannon", 1), ("Omnisky XV Cannon", 5), ("Omnisky VI Cannon", 2)];
+        let names =
+            [("Omnisky IX Cannon", 3), ("Omnisky III Cannon", 1), ("Omnisky XV Cannon", 5), ("Omnisky VI Cannon", 2)];
         let mut blueprints: Vec<Blueprint> = names.iter().map(|(n, s)| blueprint(n, "WeaponGun", *s, 1)).collect();
         blueprints.push(Blueprint { size: None, ..blueprint("Aaron Cannon", "WeaponGun", 1, 1) });
         let catalog = CatalogCache { blueprints, ..CatalogCache::default() };

@@ -130,11 +130,21 @@ fn each_event_hangs_at_the_leg_it_happened_in() {
 #[test]
 fn the_same_place_again_and_a_way_back_without_a_jump_make_no_new_leg() {
     // Area18 under two numbers, out of the hangar and back in, then to Levski.
-    let s = session(vec![place(100, "11"), place(150, "12"), place(200, "0"), plain(250, Kind::Death), place(300, "12"), place(500, "22")]);
+    let s = session(vec![
+        place(100, "11"),
+        place(150, "12"),
+        place(200, "0"),
+        plain(250, Kind::Death),
+        place(300, "12"),
+        place(500, "22"),
+    ]);
     let b = book(vec![s.clone()]);
     assert_eq!(
         shorts(&b, &s),
-        [("bei Stanton Area18".to_string(), 100, 500, 0, vec!["tod"]), ("bei Nyx Levski".to_string(), 500, 1800, 0, vec![])],
+        [
+            ("bei Stanton Area18".to_string(), 100, 500, 0, vec!["tod"]),
+            ("bei Nyx Levski".to_string(), 500, 1800, 0, vec![])
+        ],
         "one stay at Area18 with what happened outside the door; the change to Levski without a way between is a new stay"
     );
     // With an own jump the way back is a journey of its own.
@@ -147,7 +157,8 @@ fn the_same_place_again_and_a_way_back_without_a_jump_make_no_new_leg() {
 
 #[test]
 fn a_session_begun_or_ended_on_the_way_says_so() {
-    let s = session(vec![plain(0, Kind::Start), place(50, "0"), place(300, "22"), place(600, "0"), plain(700, Kind::Jump)]);
+    let s =
+        session(vec![plain(0, Kind::Start), place(50, "0"), place(300, "22"), place(600, "0"), plain(700, Kind::Jump)]);
     let b = book(vec![s.clone()]);
     assert_eq!(
         shorts(&b, &s),
@@ -237,12 +248,28 @@ fn the_views_choose_the_lines_and_the_technical_ones_only_on_request() {
         assert!(!lens.shows(Topic::Place, true), "a change of place makes the legs and is no line");
         for topic in [Topic::Connection, Topic::Shard, Topic::Loading, Topic::Ship] {
             assert!(!lens.shows(topic, false), "{lens:?} {topic:?} off");
-            assert!(lens.shows(topic, true), "{lens:?} {topic:?} on request");
+            assert_eq!(lens.shows(topic, true), lens != Lens::Travel, "{lens:?} {topic:?} on request");
         }
     }
     assert!(Lens::All.shows(Topic::Contract, false) && Lens::All.shows(Topic::Death, false));
-    assert!(Lens::Travel.shows(Topic::Jump, false) && !Lens::Travel.shows(Topic::Contract, false));
     assert!(Lens::Contracts.shows(Topic::Find, false) && !Lens::Contracts.shows(Topic::Death, false));
     assert!(Lens::Danger.shows(Topic::Injury, false) && !Lens::Danger.shows(Topic::Jump, false));
+    // The travels show only the places: no line of any topic, not even on request.
+    for topic in [Topic::Jump, Topic::Session, Topic::Target, Topic::Contract, Topic::Death, Topic::Ship] {
+        assert!(!Lens::Travel.shows(topic, true), "{topic:?}: no line at all under the travels");
+    }
     assert_eq!(Lens::ALL.map(Lens::keeps_quiet_legs), [true, true, false, false]);
+    let travel = Stretch::Travel { from: None, to: None };
+    let stay = Stretch::Stay { at: Stop { key: "a".into(), name: None }, before: None };
+    assert!(!Lens::Travel.shows_leg(&travel) && Lens::Travel.shows_leg(&stay), "the travels show the stays only");
+    assert!(Lens::All.shows_leg(&travel) && Lens::Contracts.shows_leg(&travel) && Lens::Danger.shows_leg(&travel));
+}
+
+#[test]
+fn the_name_of_the_old_view_of_the_places_opens_the_travels_and_the_view_is_gone() {
+    assert_eq!(Lens::from_stored("stationen"), Some(Lens::Travel), "kept by the version before");
+    assert_eq!(Lens::from_stored("reisen"), Some(Lens::Travel));
+    assert_eq!(Lens::ALL.len(), 4, "no view of its own for the places");
+    assert!(Lens::ALL.into_iter().all(|lens| lens.stored() != "stationen"));
+    assert_eq!(Lens::from_stored("unsinn"), None);
 }

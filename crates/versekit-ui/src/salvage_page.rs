@@ -751,7 +751,13 @@ fn wreck(
                             open = Some(part.name.clone());
                         }
                     } else {
-                        crate::links::name_link_text(line, &[crate::links::Kind::Item], &part.name, RichText::new(&part.name), None);
+                        crate::links::name_link_text(
+                            line,
+                            &[crate::links::Kind::Item],
+                            &part.name,
+                            RichText::new(&part.name),
+                            None,
+                        );
                     }
                     line.label(sub(scheme, marks.join("  ·  ")));
                     line.with_layout(egui::Layout::right_to_left(egui::Align::Center), |right| match price {
@@ -1207,11 +1213,7 @@ mod tests {
         assert!(!drawn.has(&t("s_wr_werk_hinweis")), "{:?}", drawn.texts);
         // Before any result the page says what a player wreck is worth and what the fabricator keeps.
         assert!(drawn.has(&t("s_wr_npc_kopf")), "{:?}", drawn.texts);
-        assert!(
-            drawn.texts.iter().any(|(text, _)| text.starts_with("Fabricator: 50 % zurück")),
-            "{:?}",
-            drawn.texts
-        );
+        assert!(drawn.texts.iter().any(|(text, _)| text.starts_with("Fabricator: 50 % zurück")), "{:?}", drawn.texts);
     }
 
     #[test]

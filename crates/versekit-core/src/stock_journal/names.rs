@@ -344,8 +344,10 @@ pub fn classes_by_name(paths: &Paths) -> HashMap<String, String> {
         };
     // The parts of the game (`spiel-teile.json`) name classes the game values do not have.
     let mut values = values;
-    if let Some(Value::Object(parts)) =
-        jsonio::read_json(&paths.app_file(crate::erkul_slots::GAME_PARTS_FILE)).ok().as_ref().and_then(|d| d.get("teile"))
+    if let Some(Value::Object(parts)) = jsonio::read_json(&paths.app_file(crate::erkul_slots::GAME_PARTS_FILE))
+        .ok()
+        .as_ref()
+        .and_then(|d| d.get("teile"))
     {
         values.extend(parts.iter().map(|(_, part)| {
             let text = |key: &str| part.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -750,9 +752,17 @@ mod tests {
         let seen = [("Mining_Gadget_SHIN_Okunis", ""), ("TWIN_B", "g-two"), ("shld_godi_s02_coverall_scitem", "")]
             .map(|(c, g)| (c.to_string(), g.to_string()));
         let classes = classes_from(values, seen, &items);
-        assert_eq!(classes.get("coverall").map(String::as_str), Some("SHLD_GODI_S02_CoverAll_SCItem"), "case alone is no second class");
+        assert_eq!(
+            classes.get("coverall").map(String::as_str),
+            Some("SHLD_GODI_S02_CoverAll_SCItem"),
+            "case alone is no second class"
+        );
         assert_eq!(classes.get("ad6b ballistic gatling").map(String::as_str), Some("BEHR_BallisticGatling_S6"));
-        assert_eq!(classes.get("okunis").map(String::as_str), Some("Mining_Gadget_SHIN_Okunis"), "named through the journal");
+        assert_eq!(
+            classes.get("okunis").map(String::as_str),
+            Some("Mining_Gadget_SHIN_Okunis"),
+            "named through the journal"
+        );
         assert_eq!(classes.get("twin"), None, "two classes carry the name: none is guessed");
         assert!(!classes.values().any(|c| c == "PLACEHOLDER_X"));
     }

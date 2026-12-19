@@ -373,7 +373,12 @@ fn set_if(job: &mut Map, key: &str, value: Value) -> bool {
 /// The orders over there that are no own job become jobs here, with their end; a job of an order that is no
 /// longer open over there leaves. `own_keys` are the keys of the own jobs (an order with one of them is the job
 /// itself). A job taken over whose end lies behind `now` is marked as reported: it is no news.
-pub fn take_over(jobs: &mut Vec<Map>, server: &BTreeMap<String, Order>, own_keys: &BTreeSet<String>, now: f64) -> Taken {
+pub fn take_over(
+    jobs: &mut Vec<Map>,
+    server: &BTreeMap<String, Order>,
+    own_keys: &BTreeSet<String>,
+    now: f64,
+) -> Taken {
     let mut taken = Taken::default();
     let before = jobs.len();
     jobs.retain(|job| {
@@ -501,8 +506,15 @@ mod tests {
             })
             .collect();
         let (server, links, places, raw) = (BTreeMap::new(), BTreeMap::new(), places(), raw());
-        let made =
-            plan(&Inputs { jobs: &jobs, server: &server, links: &links, places: &places, raw: &raw, unit: Some("u1"), now: 0.0 });
+        let made = plan(&Inputs {
+            jobs: &jobs,
+            server: &server,
+            links: &links,
+            places: &places,
+            raw: &raw,
+            unit: Some("u1"),
+            now: 0.0,
+        });
         let keys: BTreeSet<&String> = made.new_keys.iter().map(|(_, k)| k).collect();
         assert_eq!(keys.len(), 3, "{keys:?}");
         assert!(keys.iter().all(|k| k.starts_with("vk-rf-") && k.len() <= 128));
@@ -538,8 +550,15 @@ mod tests {
         let jobs = vec![map(READ)];
         let (server, links) = (BTreeMap::new(), BTreeMap::new());
         let (places, raw) = (places(), raw());
-        let inputs =
-            Inputs { jobs: &jobs, server: &server, links: &links, places: &places, raw: &raw, unit: Some("u1"), now: 0.0 };
+        let inputs = Inputs {
+            jobs: &jobs,
+            server: &server,
+            links: &links,
+            places: &places,
+            raw: &raw,
+            unit: Some("u1"),
+            now: 0.0,
+        };
         let made = plan(&inputs);
         assert_eq!(made.creates, 1);
         let (key, op) = &made.ops[0];

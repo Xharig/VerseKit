@@ -142,10 +142,8 @@ fn a_good_goes_to_the_better_price_and_a_tie_to_the_lower_number() {
 
 #[test]
 fn only_the_chosen_system_counts() {
-    let selling = list(
-        &[("1", "Stanton", false), ("2", "Pyro", false)],
-        &[("Gold", &[("1", 10.0, 0), ("2", 99.0, 0)])],
-    );
+    let selling =
+        list(&[("1", "Stanton", false), ("2", "Pyro", false)], &[("Gold", &[("1", 10.0, 0), ("2", 99.0, 0)])]);
     let mut asked = query(&[("Gold", 1.0)]);
     asked.system = "Stanton".to_string();
     assert_eq!(ids(&plan(&selling, &asked, &nowhere())), ["1"]);
@@ -157,8 +155,7 @@ fn only_the_chosen_system_counts() {
 
 #[test]
 fn no_questions_asked_leaves_out_the_others() {
-    let selling =
-        list(&[("1", "S", false), ("2", "S", true)], &[("Gold", &[("1", 99.0, 0), ("2", 10.0, 0)])]);
+    let selling = list(&[("1", "S", false), ("2", "S", true)], &[("Gold", &[("1", 99.0, 0), ("2", 10.0, 0)])]);
     let mut asked = query(&[("Gold", 1.0)]);
     asked.nqa_only = true;
     assert_eq!(ids(&plan(&selling, &asked, &nowhere())), ["2"]);
@@ -246,10 +243,7 @@ fn without_the_network_the_route_is_still_calculated_and_nothing_is_asked() {
         asked.fetch_add(1, Ordering::Relaxed);
         Err(crate::scmdb::FetchError::Missing)
     };
-    let selling = list(
-        &[("1", "S", false), ("2", "S", false)],
-        &[("A", &[("1", 10.0, 0)]), ("B", &[("2", 30.0, 0)])],
-    );
+    let selling = list(&[("1", "S", false), ("2", "S", false)], &[("A", &[("1", 10.0, 0)]), ("B", &[("2", 30.0, 0)])]);
     let route = calculate(&paths, &selling, &query(&[("A", 1.0), ("B", 1.0)]), 0.0, &fetch);
     assert_eq!(route.stops.len(), 2);
     assert_eq!(asked.load(Ordering::Relaxed), 0, "no question with the network switched off");
@@ -271,10 +265,7 @@ fn the_trips_of_the_chosen_stations_are_fetched_when_the_network_is_on() {
         asked.fetch_add(1, Ordering::Relaxed);
         Err(crate::scmdb::FetchError::Missing)
     };
-    let selling = list(
-        &[("1", "S", false), ("2", "S", false)],
-        &[("A", &[("1", 10.0, 0)]), ("B", &[("2", 30.0, 0)])],
-    );
+    let selling = list(&[("1", "S", false), ("2", "S", false)], &[("A", &[("1", 10.0, 0)]), ("B", &[("2", 30.0, 0)])]);
     let route = calculate(&paths, &selling, &query(&[("A", 1.0), ("B", 1.0)]), 0.0, &fetch);
     assert_eq!(route.stops.len(), 2, "a failed fetch does not stop the route");
     assert_eq!(asked.load(Ordering::Relaxed), 2, "one question per chosen station");

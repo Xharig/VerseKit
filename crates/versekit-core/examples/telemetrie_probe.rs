@@ -24,12 +24,12 @@
 use std::time::{Duration, Instant};
 
 use versekit_core::paths::{Host, Paths};
-use versekit_core::telemetry::{catalog, passphrase, Reader};
+use versekit_core::telemetry::{Reader, catalog, passphrase};
 
 fn main() {
     let seconds: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(5);
     let reader = Reader::start(
-        || passphrase::Offer { passphrase: passphrase::read(&Paths::new(Host::current()), None) },
+        || passphrase::Offer { passphrase: passphrase::read(&Paths::new(Host::current()), None), port: None },
         || true,
         || {},
     );

@@ -274,8 +274,8 @@ mod tests {
             (left, bottom),
             (right, bottom),
         ];
-        let long = "Anti-AFK aus. Klicken zum Einschalten (drückt nach der Wartezeit die Taste für „Visier abwischen“, \
-                    solange das Spiel vorn ist und du nichts drückst)";
+        let long = "Scanner aus. Klicken zum Einschalten (liest die Signatur unter dem Fadenkreuz, \
+                    solange das Spiel vorn ist und das Fenster offen bleibt)";
         let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
             for ppp in [1.0, 1.25, 1.5, 2.0] {
                 for text in ["Logs neu lesen", long] {
@@ -336,7 +336,7 @@ mod tests {
             hint.window().expect("placed in this frame")
         };
         let short = run(&mut hint, "x");
-        let long = run(&mut hint, "Anti-AFK aus. Klicken zum Einschalten, drückt nach der Wartezeit eine Taste");
+        let long = run(&mut hint, "Scanner aus. Klicken zum Einschalten, liest dann die Signatur unter dem Fadenkreuz");
         let ppp = 1.0;
         assert!(long.w > short.w, "the long text has the wider window at once: {short:?} then {long:?}");
         assert!(long.w as f32 >= hint.size.x * ppp - 1.0, "the window is as wide as the text asked: {long:?}");

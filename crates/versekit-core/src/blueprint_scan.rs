@@ -899,13 +899,11 @@ pub fn combine(readings: &[Reading]) -> Outcome {
         };
         let backed_by_every_pass = sure >= 1
             && readings.len() >= PASSES.len()
-            && readings.iter().all(|r| (r.certainty == Certainty::Sure && r.name.as_deref() == Some(*name)) || unclear_but_naming_it(&r));
+            && readings.iter().all(|r| {
+                (r.certainty == Certainty::Sure && r.name.as_deref() == Some(*name)) || unclear_but_naming_it(&r)
+            });
         let accepted = whole_in_every_pass || grade_off_in_every_pass || backed_by_every_pass;
-        outcome.certainty = if sure >= MIN_AGREE || accepted {
-            Certainty::Sure
-        } else {
-            Certainty::Likely
-        };
+        outcome.certainty = if sure >= MIN_AGREE || accepted { Certainty::Sure } else { Certainty::Likely };
         outcome.candidates.retain(|c| c != name);
         outcome.candidates.insert(0, (*name).to_string());
         return outcome;
@@ -1150,7 +1148,8 @@ pub fn nearest_of_lines(words: &[Word], pointer: (f64, f64), names: &Names) -> R
     match other {
         Some(far) if *near <= NEAR_SHARE * far => {
             // The lines of the nearest blueprint alone decide, as one reading.
-            let own: Vec<String> = named.iter().filter(|(_, r)| r.name == first.name).map(|(_, r)| r.text.clone()).collect();
+            let own: Vec<String> =
+                named.iter().filter(|(_, r)| r.name == first.name).map(|(_, r)| r.text.clone()).collect();
             best_of_lines(&own, names)
         }
         _ => whole,
@@ -1294,11 +1293,7 @@ pub fn last_scans(paths: &crate::paths::Paths, most: usize) -> Vec<ScanEntry> {
     };
     let mut all: Vec<ScanEntry> = items
         .iter()
-        .map(|item| ScanEntry {
-            at: seconds_of(item.get("zeit")),
-            what: text(item, "was"),
-            name: text(item, "name"),
-        })
+        .map(|item| ScanEntry { at: seconds_of(item.get("zeit")), what: text(item, "was"), name: text(item, "name") })
         .collect();
     all.reverse();
     all.truncate(most);
@@ -1373,8 +1368,8 @@ impl Question {
     }
 
     fn from_value(value: &crate::jsonio::Value) -> Question {
-        use base64::Engine as _;
         use crate::jsonio::Value;
+        use base64::Engine as _;
         let Value::Object(map) = value else { return Question::default() };
         let field = |key: &str| map.iter().find(|(k, _)| k == key).map(|(_, v)| v);
         let candidates = match field("kandidaten") {
@@ -1399,8 +1394,8 @@ impl Question {
     }
 
     fn to_value(&self) -> crate::jsonio::Value {
-        use base64::Engine as _;
         use crate::jsonio::Value;
+        use base64::Engine as _;
         let mut fields = vec![
             ("kandidaten".to_string(), Value::Array(self.candidates.iter().map(Value::str).collect())),
             ("zeit".to_string(), Value::int(self.at)),

@@ -36,6 +36,8 @@ denselben Pfaden mehr stehen — Weiterleitungsregeln laufen vor Workern.
 | `tr` | gewählte Übersetzung von LIVE als Kennung der Quelle (`dymerz_de`, `original`, `eigene`, `ungewaehlt` = nie gewählt, `nicht_anfassen`; vor 5.6 `keine` für beides), nie eine Adresse | `merkmale` |
 | `rc`, `autostart`, `update` | Testversionen, Autostart, Auto-Update (ja/nein) | `merkmale` |
 | `mods`, `overlay` | eingeschaltete Bereiche, Overlay-Betrieb | `merkmale` |
+| `sd_verbunden`, `tp_verbunden` | war das Stream-Deck- bzw. Touch-Portal-Plugin seit dem Start des Programms verbunden (ja/nein); fehlt, solange es nach dem Start noch nicht gefragt hat und drei Minuten nicht um sind; ältere Meldungen ohne das Feld zählen als „unbekannt“, nie als „nein“ (ab VerseKit 5.12) | `merkmale` |
+| `sd_version` | Fassung des Stream-Deck-Plugins (drei oder vier Zahlen), nur bei verbundenem Plugin | `merkmale` |
 | `view` | Ansicht des Hauptfensters (`karten`, `reiter`) | `merkmale` (als `ansicht`) |
 | `tiles_off` | ausgeblendete Kacheln der Startseite, nur Kennungen aus `TILES` | `merkmale` (als `kachel_aus`) |
 | `pages` | Aufrufe je Seite, `{"liste": 12}` | `seiten` |
@@ -151,6 +153,11 @@ ab (unbekanntes Feld → 400), dann fehlen diese Installationen ganz.
 npx wrangler d1 execute versekit-nutzung --remote --file=schema.sql
 npx wrangler deploy
 ```
+
+Die Felder `sd_verbunden`, `sd_version` und `tp_verbunden` brauchen keine neue Tabelle und keine Änderung an
+`schema.sql`: Sie landen in `merkmale`. Es gilt trotzdem dieselbe Reihenfolge, nur ohne Schritt 1: **zuerst den Worker
+hochladen** (`npx wrangler deploy`), dann erscheint ein VerseKit mit den Feldern. Ein alter Worker lehnt sie als
+unbekanntes Feld ab; VerseKit schickt dann dieselbe Meldung ohne sie noch einmal, es geht also keine Installation verloren.
 
 Fehlen die Tabellen doch, zählt der Worker die Installation trotzdem; nur die
 Seitenzähler bzw. die Zahlen ab 5.8.2 dieser Meldung gehen verloren (Grund in

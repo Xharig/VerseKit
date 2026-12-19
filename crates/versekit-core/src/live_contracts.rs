@@ -276,13 +276,12 @@ impl StartText for WholeText<'_> {
 /// The lines of the running Game.log the start of the overlay keeps: the contract lines, the lines of the
 /// objectives and markers, and the joins of the shard. The handle is searched in every piece.
 static START_LINES: LazyLock<Regex> = LazyLock::new(|| {
-    let literals: Vec<String> =
-        TEXT_MARKERS
-            .iter()
-            .chain(&[crate::shard::JOIN_MARK])
-            .chain(&bounty::TEXT_MARKERS)
-            .map(|literal| regex::escape(literal))
-            .collect();
+    let literals: Vec<String> = TEXT_MARKERS
+        .iter()
+        .chain(&[crate::shard::JOIN_MARK])
+        .chain(&bounty::TEXT_MARKERS)
+        .map(|literal| regex::escape(literal))
+        .collect();
     Regex::new(&literals.join("|")).expect("aus maskierten Teilen gebaut")
 });
 
@@ -459,7 +458,8 @@ impl Live {
             [one] => tf("auftrag_fehlt", &[("0", have.into()), ("1", total.into()), ("2", one.as_str().into())]),
             _ => tf("auftrag_stand", &[("0", have.into()), ("1", total.into())]),
         };
-        let with = |head: &str| Message::Plain(tf("ov_a_zeile_mit", &[("0", head.into()), ("1", tail.as_str().into())]));
+        let with =
+            |head: &str| Message::Plain(tf("ov_a_zeile_mit", &[("0", head.into()), ("1", tail.as_str().into())]));
         Some(Built { bar: with(plain), hint: with(&head), complete: missing.is_empty() && total > 0 })
     }
 

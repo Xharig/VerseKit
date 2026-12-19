@@ -156,7 +156,9 @@ pub fn cap_label(name: &str) -> String {
 /// [`cap_label`] with the table of signs of the layout given (scan code to sign).
 pub fn cap_label_with(name: &str, layout: &dyn Fn(u16) -> Option<char>) -> String {
     if name == key_map::ISO_KEY {
-        return layout(key_map::ISO_SCAN).filter(|sign| !sign.is_control()).map_or_else(|| t("s_tk_k_iso"), String::from);
+        return layout(key_map::ISO_SCAN)
+            .filter(|sign| !sign.is_control())
+            .map_or_else(|| t("s_tk_k_iso"), String::from);
     }
     if let Some(sign) = keyboard_layout::label(name, layout) {
         return sign;
@@ -251,7 +253,7 @@ pub(crate) fn action_name(names: &Names, action: &str) -> String {
 
 /// A row of buttons with a name in front, one button for each choice, the chosen one filled and told as chosen;
 /// each with its hover text.
-fn choice_row<T: Copy + PartialEq>(
+pub(crate) fn choice_row<T: Copy + PartialEq>(
     ui: &mut Ui,
     scheme: &Scheme,
     title: &str,
@@ -290,49 +292,55 @@ pub fn show(
     widgets::hint(ui, scheme, &t("s_tk_lead"));
     ui.add_space(GAP);
     let mut act = None;
-    crate::layout::capped(ui, card_most(), |ui| widgets::card(ui, scheme, |ui| {
-        ui.set_min_width(ui.available_width());
-        if choice_row(ui, scheme, "s_tk_lage", &Scene::ALL, &mut state.scene) {
-            state.deck = None;
-        }
-        if choice_row(ui, scheme, "s_tk_zusatz", &Layer::ALL, &mut state.layer) {
-            state.deck = None;
-        }
-        ui.add_space(GAP);
-        let Some(names) = names else {
-            widgets::loading(ui, scheme, &t("s_tk_laedt"));
-            return;
-        };
-        if names.profile().is_empty() {
-            widgets::hint(ui, scheme, &tf("s_tk_ohne_spieldaten", &[("0", Arg::from(t("hf_spieldaten").as_str()))]));
-            ui.add_space(GAP);
-        }
-        let uses = state.uses(names, id, own);
-        let iso = key_map::is_iso(keyboard_layout::system_char);
-        let width = ui.available_width();
-        let beside = ((width - SIDE_WIDTH - GAP) / board_units()).min(MOST_KEY);
-        if beside >= SIDE_BY_SIDE_KEY {
-            ui.horizontal_top(|ui| {
-                board(ui, scheme, state, &uses, names, iso, beside);
-                ui.add_space(GAP);
-                ui.vertical(|ui| {
-                    ui.set_width(SIDE_WIDTH.min(ui.available_width()));
-                    act = detail(ui, scheme, state, &uses, names);
-                });
-            });
-        } else {
-            let unit = (width / board_units()).min(MOST_KEY);
-            if unit >= LEAST_KEY {
-                board(ui, scheme, state, &uses, names, iso, unit);
-            } else {
-                egui::ScrollArea::horizontal().id_salt("tastaturkarte").show(ui, |ui| {
-                    board(ui, scheme, state, &uses, names, iso, LEAST_KEY);
-                });
+    crate::layout::capped(ui, card_most(), |ui| {
+        widgets::card(ui, scheme, |ui| {
+            ui.set_min_width(ui.available_width());
+            if choice_row(ui, scheme, "s_tk_lage", &Scene::ALL, &mut state.scene) {
+                state.deck = None;
+            }
+            if choice_row(ui, scheme, "s_tk_zusatz", &Layer::ALL, &mut state.layer) {
+                state.deck = None;
             }
             ui.add_space(GAP);
-            act = detail(ui, scheme, state, &uses, names);
-        }
-    }));
+            let Some(names) = names else {
+                widgets::loading(ui, scheme, &t("s_tk_laedt"));
+                return;
+            };
+            if names.profile().is_empty() {
+                widgets::hint(
+                    ui,
+                    scheme,
+                    &tf("s_tk_ohne_spieldaten", &[("0", Arg::from(t("hf_spieldaten").as_str()))]),
+                );
+                ui.add_space(GAP);
+            }
+            let uses = state.uses(names, id, own);
+            let iso = key_map::is_iso(keyboard_layout::system_char);
+            let width = ui.available_width();
+            let beside = ((width - SIDE_WIDTH - GAP) / board_units()).min(MOST_KEY);
+            if beside >= SIDE_BY_SIDE_KEY {
+                ui.horizontal_top(|ui| {
+                    board(ui, scheme, state, &uses, names, iso, beside);
+                    ui.add_space(GAP);
+                    ui.vertical(|ui| {
+                        ui.set_width(SIDE_WIDTH.min(ui.available_width()));
+                        act = detail(ui, scheme, state, &uses, names);
+                    });
+                });
+            } else {
+                let unit = (width / board_units()).min(MOST_KEY);
+                if unit >= LEAST_KEY {
+                    board(ui, scheme, state, &uses, names, iso, unit);
+                } else {
+                    egui::ScrollArea::horizontal().id_salt("tastaturkarte").show(ui, |ui| {
+                        board(ui, scheme, state, &uses, names, iso, LEAST_KEY);
+                    });
+                }
+                ui.add_space(GAP);
+                act = detail(ui, scheme, state, &uses, names);
+            }
+        })
+    });
     act
 }
 
@@ -742,9 +750,7 @@ mod tests {
             let node = self
                 .harness
                 .query_all_by_role(egui::accesskit::Role::Button)
-                .find(|node| {
-                    node.accesskit_node().label().is_some_and(|label| label.starts_with(&format!("{start},")))
-                })
+                .find(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with(&format!("{start},"))))
                 .unwrap_or_else(|| panic!("no key {name}"));
             node.accesskit_node().label().unwrap_or_default()
         }

@@ -212,7 +212,8 @@ impl OwnFile {
             for (digit, list) in self.lists_mut(kind) {
                 let before = list.len();
                 list.retain(|e| {
-                    !(e.sources.is_empty() && patterns.iter().any(|(k, d, p)| *k == kind && d == digit && *p == e.pattern))
+                    !(e.sources.is_empty()
+                        && patterns.iter().any(|(k, d, p)| *k == kind && d == digit && *p == e.pattern))
                 });
                 gone += before - list.len();
             }
@@ -263,7 +264,9 @@ impl OwnFile {
         let pattern_value = |p: &Pattern| Value::Array(p.iter().map(|&v| Value::int(i64::from(v))).collect());
         for kind in [Kind::Taught, Kind::Derived] {
             let lists = self.lists(kind);
-            let patterns = lists.iter().map(|(d, list)| (d.to_string(), Value::Array(list.iter().map(|e| pattern_value(&e.pattern)).collect())));
+            let patterns = lists.iter().map(|(d, list)| {
+                (d.to_string(), Value::Array(list.iter().map(|e| pattern_value(&e.pattern)).collect()))
+            });
             fields.push((kind.fields().0.into(), Value::Object(patterns.collect())));
         }
         for kind in [Kind::Taught, Kind::Derived] {

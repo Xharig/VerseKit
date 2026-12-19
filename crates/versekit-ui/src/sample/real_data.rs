@@ -552,7 +552,11 @@ fn the_wikelo_page_holds_long_titles_at_every_size_scheme_and_language() {
     let long = "x".repeat(150);
     let words = "Sehr langer Titel mit vielen Wörtern ".repeat(5);
     let text = |en: &str| Text { en: en.to_string(), de: en.to_string() };
-    let thing = |name: &str, path: &str| Thing { class: format!("class_{}", name.len()), name: text(name), path: path.to_string() };
+    let thing = |name: &str, path: &str| Thing {
+        class: format!("class_{}", name.len()),
+        name: text(name),
+        path: path.to_string(),
+    };
     let offers: Vec<Offer> = (0..12)
         .map(|n| Offer {
             key: format!("lang-{n}"),
@@ -608,18 +612,27 @@ fn the_wikelo_page_holds_long_titles_at_every_size_scheme_and_language() {
                             shown = draw(&mut page, width, height);
                         }
                         let (overflow, texts) = shown;
-                        let which = format!("tab {tab} {:?} {} Größe {points} breit {wide} englisch {english}", chosen, scheme.id);
+                        let which = format!(
+                            "tab {tab} {:?} {} Größe {points} breit {wide} englisch {english}",
+                            chosen, scheme.id
+                        );
                         if overflow > 0.5 {
                             let right: Vec<_> = texts.iter().filter(|(_, at)| at.x > width * 0.4).collect();
                             findings.push(format!("{which}: {overflow:.0} zu breit, width {width}, right {right:?}"));
                         }
                         assert!(shows(&texts, &language::t("s_wik_lead")), "{which}: the lead is not drawn");
-                        assert!(shows(&texts, &drawn.chars().take(40).collect::<String>()), "{which}: {drawn} is not drawn: {texts:?}");
+                        assert!(
+                            shows(&texts, &drawn.chars().take(40).collect::<String>()),
+                            "{which}: {drawn} is not drawn: {texts:?}"
+                        );
                         // The title of the offer is unique (the names of reward, demand and blueprint start differently),
                         // and stands on the detail card and on the need page.
                         if *tab != 1 {
                             let title = format!("Titel {long}");
-                            assert!(shows(&texts, &title.chars().take(40).collect::<String>()), "{which}: the title is not drawn: {texts:?}");
+                            assert!(
+                                shows(&texts, &title.chars().take(40).collect::<String>()),
+                                "{which}: the title is not drawn: {texts:?}"
+                            );
                         }
                     }
                 }
@@ -817,12 +830,12 @@ fn the_two_models_of_the_signature_window_hold_at_every_size_scheme_and_language
     assert!(findings.is_empty(), "{} findings: {:#?}", findings.len(), &findings[..findings.len().min(12)]);
 }
 
-/// The block user.cfg and the block Anti-AFK on the page Spiel and the bubbles of the channels on the page
+/// The block user.cfg on the page Spiel and the bubbles of the channels on the page
 /// Installation & Pfade, with a user.cfg whose lines are far longer than any real one, two channels, in every size,
 /// scheme and language, at the smallest window of the size and at a wide one: nothing sticks out to the right, and
 /// the titles, the switch, the buttons and the bubbles are drawn.
 #[test]
-fn the_blocks_of_user_cfg_and_anti_afk_and_the_bubbles_of_the_channels_hold_long_texts_everywhere() {
+fn the_block_of_user_cfg_and_the_bubbles_of_the_channels_hold_long_texts_everywhere() {
     use versekit_core::usercfg::Status;
     let _language = crate::language_lock();
     let long = "x".repeat(150);
@@ -862,8 +875,6 @@ fn the_blocks_of_user_cfg_and_anti_afk_and_the_bubbles_of_the_channels_hold_long
                         (
                             "hf_spiel",
                             vec![
-                                language::t("aafk_titel"),
-                                language::t("aafk_hinweis"),
                                 language::t("s_uc_titel"),
                                 language::t("s_uc_eigene"),
                                 language::t("s_uc_speichern"),
@@ -912,7 +923,7 @@ fn a_module_that_is_off_takes_its_pages_and_its_group_from_the_menu_and_a_jump_t
         page.go_to(key);
         draw(page, 1280.0, 2600.0).1
     };
-    let (shops, trade) = (language::t("hf_laeden"), language::t("hf_gruppe_handel").to_uppercase());
+    let (shops, trade) = (language::t("hf_laeden"), language::t("hf_gruppe_handelgeld").to_uppercase());
     // A page without the list of the modules, whose switch of the module "Handel" bears the name of the page.
     let texts = tall(&mut page, "hf_toene");
     assert!(shows(&texts, &shops) && shows(&texts, &trade), "all is on at the start: {texts:?}");

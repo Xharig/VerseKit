@@ -478,7 +478,9 @@ fn way_rewards(catalog: &Value) -> HashMap<String, Vec<i64>> {
     let mut out: HashMap<String, Vec<i64>> = HashMap::new();
     for blueprint in &catalog_cache::parse(catalog).blueprints {
         for way in &blueprint.ways {
-            let (title, Some(reward)) = (mission_log::clean(&way.contract).to_lowercase(), way.reward) else { continue };
+            let (title, Some(reward)) = (mission_log::clean(&way.contract).to_lowercase(), way.reward) else {
+                continue;
+            };
             if title.is_empty() || reward < 1 {
                 continue;
             }
@@ -500,7 +502,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("versekit-belohnung-{}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         let text = dir.to_string_lossy().into_owned();
-        let host = crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &text)], &text);
+        let host =
+            crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &text)], &text);
         let paths = Paths::new(host);
         let table = paths.app_file(CACHE_FILE);
         std::fs::create_dir_all(std::path::Path::new(&table).parent().unwrap()).unwrap();
@@ -525,7 +528,8 @@ mod tests {
         ini: Vec<PathBuf>,
     }
 
-    const TITLES: [&str; 6] = ["Kill the Pirate", "Haul Gold to Orison", "Same Name", "Ranged Pay", "Free Job", "Unknown"];
+    const TITLES: [&str; 6] =
+        ["Kill the Pirate", "Haul Gold to Orison", "Same Name", "Ranged Pay", "Free Job", "Unknown"];
 
     fn setup(tag: &str) -> Setup {
         let (dir, ini) = ini(
@@ -540,7 +544,8 @@ mod tests {
             ],
         );
         let text = dir.path().to_string_lossy().into_owned();
-        let host = crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &text)], &text);
+        let host =
+            crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &text)], &text);
         let paths = Paths::new(host);
         let table = paths.app_file(CACHE_FILE);
         std::fs::create_dir_all(std::path::Path::new(&table).parent().unwrap()).unwrap();
@@ -638,7 +643,8 @@ mod tests {
     fn a_changed_language_file_discards_the_stored_answers() {
         let setup = setup("belohnung-sprachdatei");
         made(&setup);
-        std::fs::write(&setup.ini[0], "\u{feff}Bounty_Title=Kill the Pirate\r\nBounty_B_Title=Kill the Pirate\r\n").unwrap();
+        std::fs::write(&setup.ini[0], "\u{feff}Bounty_Title=Kill the Pirate\r\nBounty_B_Title=Kill the Pirate\r\n")
+            .unwrap();
         let changed = made(&setup);
         assert!(changed.index_built(), "a changed language file makes the answers again");
         assert_eq!(changed.reward_of_title("Kill the Pirate"), None, "a twin without an amount gives none now");
@@ -725,7 +731,11 @@ mod tests {
         assert_eq!(rewards.reward_of_title("Ranged Pay"), about(1000), "a range gives its lower end, marked");
         assert_eq!(rewards.reward_of_title("Computed Pay"), None, "without belohnung only the count");
         assert_eq!(rewards.reward_of_title("Unknown Contract"), None);
-        assert_eq!(rewards.reward_of_title("Recover the Black Box"), exact(9000), "variants of one text and one amount");
+        assert_eq!(
+            rewards.reward_of_title("Recover the Black Box"),
+            exact(9000),
+            "variants of one text and one amount"
+        );
         assert_eq!(rewards.reward_of_title("Mixed Pay"), None, "a fixed and a computed contract of one text give none");
         assert_eq!(rewards.reward_of_title("Lonely Pay"), None, "a twin the terms do not list gives none as well");
         assert_eq!(rewards.reward_of_title("Deliver Gold now"), None, "a pattern of a twin outside the terms ties");
@@ -765,17 +775,19 @@ mod tests {
         );
         let rewards = Rewards::of_sources(&terms, &catalog, &files);
         assert_eq!(rewards.reward_of_title("Hunt the Wolf"), exact(70_750), "the amount VerseKit writes into the text");
-        assert_eq!(rewards.reward_of_title("Escort the Convoy"), about(82_750), "variants that differ: the lowest, ca.");
+        assert_eq!(
+            rewards.reward_of_title("Escort the Convoy"),
+            about(82_750),
+            "variants that differ: the lowest, ca."
+        );
         assert_eq!(rewards.reward_of_title("Dig for Gold"), None, "a contract with no entry stays a count");
         assert_eq!(rewards.reward_of_title("Blank Job"), None, "an entry without uec stays a count");
     }
 
     #[test]
     fn a_base_value_of_scmdb_is_always_approximate_and_a_fixed_payout_beats_it() {
-        let (_dir, files) = ini(
-            "belohnung-ca",
-            &["Spread_Title=Silent Strike", "Fixed_Title=Fixed Job", "Bare_Title=Bare Job"],
-        );
+        let (_dir, files) =
+            ini("belohnung-ca", &["Spread_Title=Silent Strike", "Fixed_Title=Fixed Job", "Bare_Title=Bare Job"]);
         let terms = table(
             r#"{"format": 3, "angaben": {
                 "spread_title": {"belohnung_ca": 34000},
@@ -794,7 +806,12 @@ mod tests {
     fn a_buy_in_is_a_cost_and_never_a_reward() {
         let (_dir, files) = ini(
             "buyin",
-            &["Heist_Title=Goods for the Getting", "Salvage_Title_001=Salvage Job", "Salvage_Title_002=Salvage Job", "Free_Title=Free Job"],
+            &[
+                "Heist_Title=Goods for the Getting",
+                "Salvage_Title_001=Salvage Job",
+                "Salvage_Title_002=Salvage Job",
+                "Free_Title=Free Job",
+            ],
         );
         let terms = table(
             r#"{"format": 3, "angaben": {

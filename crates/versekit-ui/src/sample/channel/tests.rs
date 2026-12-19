@@ -340,10 +340,29 @@ fn every_text_of_the_switch_is_there_in_both_languages() {
     use versekit_core::language::{Choice, set_thread_language};
     let _language = crate::language_lock();
     let keys = [
-        "kopf_abgleich_aus", "kopf_abgleich_aus_h", "kw_kanal_h", "kw_kanal_aktiv_h", "kw_kanal_wartet_h", "kw_wechsel_laeuft", "kw_frage_laeuft",
-        "kw_frage_zurueck", "kw_umschalten", "kw_umschalten_h", "kw_zurueck", "kw_zurueck_h", "kw_nicht_fragen",
-        "kw_nicht_fragen_h", "kw_daten_titel", "kw_daten_text", "kw_daten_behalten", "kw_daten_behalten_h",
-        "kw_daten_weg", "kw_daten_weg_h", "s_btv_testkanal", "s_os_f_testkanal", "s_ov_zeige_kanalfrage",
+        "kopf_abgleich_aus",
+        "kopf_abgleich_aus_h",
+        "kw_kanal_h",
+        "kw_kanal_aktiv_h",
+        "kw_kanal_wartet_h",
+        "kw_wechsel_laeuft",
+        "kw_frage_laeuft",
+        "kw_frage_zurueck",
+        "kw_umschalten",
+        "kw_umschalten_h",
+        "kw_zurueck",
+        "kw_zurueck_h",
+        "kw_nicht_fragen",
+        "kw_nicht_fragen_h",
+        "kw_daten_titel",
+        "kw_daten_text",
+        "kw_daten_behalten",
+        "kw_daten_behalten_h",
+        "kw_daten_weg",
+        "kw_daten_weg_h",
+        "s_btv_testkanal",
+        "s_os_f_testkanal",
+        "s_ov_zeige_kanalfrage",
         "s_ov_zeige_kanalfrage_h",
     ];
     for lang in [Choice::De, Choice::En] {

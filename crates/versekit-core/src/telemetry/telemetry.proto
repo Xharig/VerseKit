@@ -71,10 +71,10 @@ message VehicleFlight {
 message VehicleFlightInstruments {
   float speed = 1;
   float hydrogen_fuel = 2;
-  float quantum_fuel = 3;
+  optional float quantum_fuel = 3;
   optional Gauge g_meter = 4;
   VehicleThrusterBoost boost = 5;
-  float altitude = 6;
+  optional float altitude = 6;
   float radar_altitude = 7;
   float vertical_speed_indicator = 8;
   float atmospheric_density = 9;
@@ -107,7 +107,7 @@ message VehicleState {
   optional VehicleFlight flight = 8;
   optional VehiclePowerState power = 9;
   optional VehicleShields shields = 10;
-  float health = 11;
+  optional float health = 11;
   optional VehicleMasterModeState master_mode = 12;
   optional VehicleQuantumTravel quantum_travel = 13;
 }

@@ -165,7 +165,13 @@ fn row(ui: &mut Ui, lot: &OrgLot) {
     columns_line(ui, &LEAST, &SHARES, |cell, at| {
         if at == 0 {
             let shown = widgets::bold(cell, cells[at].clone(), egui::TextStyle::Body);
-            crate::links::name_link_text(cell, &[crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good], &lot.item, shown, None);
+            crate::links::name_link_text(
+                cell,
+                &[crate::links::Kind::Ore, crate::links::Kind::Item, crate::links::Kind::Good],
+                &lot.item,
+                shown,
+                None,
+            );
         } else {
             cell.add(egui::Label::new(RichText::new(&cells[at])).wrap());
         }
@@ -286,7 +292,10 @@ fn pick_org(ui: &mut Ui, state: &mut OrgLotsState, orgs: &[ConnectionView]) -> O
     let org = orgs.get(at)?.clone();
     state.org = org.id.clone();
     if orgs.len() > 1 {
-        let names: Vec<String> = orgs.iter().map(|o| if o.tag.is_empty() { o.name.clone() } else { format!("{} [{}]", o.name, o.tag) }).collect();
+        let names: Vec<String> = orgs
+            .iter()
+            .map(|o| if o.tag.is_empty() { o.name.clone() } else { format!("{} [{}]", o.name, o.tag) })
+            .collect();
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let mut chosen = [at];
         if widgets::filter_bar(ui, "org-lager-orga", &[&refs], &mut chosen) {

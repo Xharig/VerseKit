@@ -171,7 +171,8 @@ fn put_back(entries: &mut Vec<Value>, data: &StockData, taken: &[Taken]) {
         let left = py_round(stock::number_of(&t.entry, "menge") - t.amount, 6);
         let piece = data.is_piece(text_of(t.entry.get("material")));
         let found = entries.iter().position(|e| {
-            same_but_amount(e, &t.entry) && (piece || (left > 1e-9 && (stock::number_of(e, "menge") - left).abs() < 1e-9))
+            same_but_amount(e, &t.entry)
+                && (piece || (left > 1e-9 && (stock::number_of(e, "menge") - left).abs() < 1e-9))
         });
         match found {
             Some(i) => {

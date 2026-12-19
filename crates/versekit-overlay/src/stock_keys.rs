@@ -163,7 +163,8 @@ mod tests {
         use versekit_core::stock_scan::{CardOutcome, Miss};
         let root = std::env::temp_dir().join(format!("vk-fehlgriff-{}", versekit_core::testdir::run_tag()));
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
-        let host = versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
+        let host =
+            versekit_core::paths::Host::new(versekit_core::pypath::Flavor::native(), &[], &root.to_string_lossy());
         let paths = Paths::for_copy(host, &root.to_string_lossy()).expect("a copy");
         let png = vec![137, 80, 78, 71, 1, 2, 3];
         let card = CardOutcome {
@@ -182,7 +183,10 @@ mod tests {
         // Without a reason or a picture: still a note, nothing written.
         let plain = CardOutcome::nothing();
         let ((), caught) = versekit_core::errors::captured(|| report_miss(&paths, &plain, "", 1_800_000_005));
-        assert!(caught.iter().all(|c| c.note) && !std::path::Path::new(&paths.app_file("lagerscan_fehlgriff_5.png")).exists());
+        assert!(
+            caught.iter().all(|c| c.note)
+                && !std::path::Path::new(&paths.app_file("lagerscan_fehlgriff_5.png")).exists()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

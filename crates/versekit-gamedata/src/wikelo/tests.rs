@@ -51,7 +51,8 @@ fn load() -> (Fixture, Localization, Localization) {
     let root: Json = serde_json::from_str(FIXTURE).expect("fixture");
     let records = root["records"].as_object().expect("records").iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     let english = Localization::from_files(Language::English, &ini(&root["ini_en"]), None).expect("english");
-    let german = Localization::from_files(Language::German, &ini(&root["ini_en"]), Some(&ini(&root["ini_de"]))).expect("german");
+    let german =
+        Localization::from_files(Language::German, &ini(&root["ini_en"]), Some(&ini(&root["ini_de"]))).expect("german");
     (Fixture { generator: root["generator"].clone(), records }, english, german)
 }
 
@@ -162,7 +163,11 @@ fn unreleased_and_unusable_offers_are_left_out() {
     assert_eq!(read.offers.len(), 8);
     assert_eq!(read.left_out.get("nicht_benutzen"), Some(&1));
     assert_eq!(read.left_out.get("nicht_veroeffentlicht"), Some(&1));
-    assert!(read.offers.iter().all(|o| !o.debug_name.contains("DO_NOT_USE") && o.debug_name != "CollectorBlueprintFlowTest"));
+    assert!(
+        read.offers
+            .iter()
+            .all(|o| !o.debug_name.contains("DO_NOT_USE") && o.debug_name != "CollectorBlueprintFlowTest")
+    );
     assert!(read.unknown.is_empty());
 }
 
@@ -217,10 +222,18 @@ fn real_game_data_give_the_offers() {
     assert!(read.offers.len() >= 60, "only {} offers", read.offers.len());
     assert!(read.unknown.is_empty());
     let scorpius = read.offers.iter().find(|o| o.debug_name.ends_with("Scorpius")).expect("Scorpius");
-    assert_eq!(scorpius.demands.iter().find(|d| d.thing.class.ends_with("banu_favour_Wikelo")).and_then(|d| d.amount), Some(15));
+    assert_eq!(
+        scorpius.demands.iter().find(|d| d.thing.class.ends_with("banu_favour_Wikelo")).and_then(|d| d.amount),
+        Some(15)
+    );
     let nameless = read.offers.iter().filter(|o| o.title.en.is_empty()).count();
     println!("without title {nameless}");
-    let unnamed: Vec<&str> =
-        read.offers.iter().flat_map(|o| o.demands.iter().map(|d| &d.thing)).filter(|t| t.name.en.is_empty()).map(|t| t.class.as_str()).collect();
+    let unnamed: Vec<&str> = read
+        .offers
+        .iter()
+        .flat_map(|o| o.demands.iter().map(|d| &d.thing))
+        .filter(|t| t.name.en.is_empty())
+        .map(|t| t.class.as_str())
+        .collect();
     println!("unnamed things {unnamed:?}");
 }

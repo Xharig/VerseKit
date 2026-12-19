@@ -191,12 +191,12 @@ fn the_old_page_of_the_wishlist_and_the_filter_lead_to_the_section_too() {
     assert!(!page.hangar.planned_pending());
     // The menu filter finds the section by its name and by the old name of the page.
     for word in [t("s_hg_geplant_titel"), t("hf_wunschliste")] {
-        let hits = super::nav_hits_in(&word, "hf_gruppe_logistik", "hf_hangar", false);
+        let hits = super::nav_hits_in(&word, "hf_gruppe_flotte", "hf_hangar", false);
         let hit = format!("{} › {}", t("hf_hangar"), t("s_hg_geplant_titel"));
         assert!(hits.contains(&hit), "{word}: {hits:?}");
     }
     // Counter-check: a word that belongs to the page only does not find the section.
-    let hits = super::nav_hits_in("zzz", "hf_gruppe_logistik", "hf_hangar", false);
+    let hits = super::nav_hits_in("zzz", "hf_gruppe_flotte", "hf_hangar", false);
     assert!(hits.is_empty(), "{hits:?}");
     let _ = std::fs::remove_dir_all(dir);
 }

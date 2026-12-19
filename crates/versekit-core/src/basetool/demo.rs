@@ -1240,7 +1240,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("versekit-orgstock-pass-{}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         let data = dir.to_string_lossy();
-        let host = crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &data)], &data);
+        let host =
+            crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &data)], &data);
         let paths = Arc::new(crate::paths::Paths::new(host));
         assert!(paths.set_setting(SETTING_ORGSTOCK, Value::Bool(true)));
         let demo = Arc::new(DemoBasetool::new());

@@ -34,12 +34,14 @@
 //! in the game can be neither melted nor upgraded and get none.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 use crate::errors;
 use crate::hangar;
 use crate::jsonio::{self, Map, Value};
 use crate::language::Lang;
+
+pub mod remote;
 
 /// The bundled data, trimmed by `tools/fleetmanifest_convert.py`.
 const BUNDLED: &str = include_str!("../../../daten/flottenanalyse-v5.json");
@@ -234,6 +236,11 @@ impl Data {
                 return Data::default();
             }
         };
+        Data::from_root(&root)
+    }
+
+    /// The data of a parsed root object (the form `tools/fleetmanifest_convert.py` writes).
+    pub fn from_root(root: &Map) -> Data {
         let get = |key: &str| root.iter().find(|(k, _)| k == key).map(|(_, v)| v);
         let mut data = Data::default();
         if let Some(Value::Object(src)) = get("source") {
@@ -382,9 +389,20 @@ impl Data {
 }
 
 /// The bundled data.
-pub fn data() -> &'static Data {
+pub fn bundled() -> &'static Data {
     static DATA: OnceLock<Data> = OnceLock::new();
     DATA.get_or_init(|| Data::parse(BUNDLED))
+}
+
+/// The data fetched from the Fleetmanifest, once installed ([`remote::install`]); each one stays for the rest of
+/// the run, so that what [`data`] gave out stays valid.
+static FETCHED: RwLock<Option<&'static Data>> = RwLock::new(None);
+
+/// The data in use: the ones fetched from the Fleetmanifest where there are newer ones than the bundled, else the
+/// bundled.
+pub fn data() -> &'static Data {
+    let fetched = FETCHED.read().unwrap_or_else(|e| e.into_inner());
+    fetched.unwrap_or_else(bundled)
 }
 
 /// The normalised names to try: the name, and without a manufacturer
@@ -431,6 +449,8 @@ impl Slot {
 pub struct Listed {
     pub name: String,
     pub included: bool,
+    /// Not in the data of the Fleetmanifest: placed by the game data until Maluh lists the ship.
+    pub provisional: bool,
     /// Not in the game yet (concept or in production).
     pub concept: bool,
 }
@@ -576,9 +596,75 @@ pub fn analyse(entries: &[&Map]) -> Analysis {
     analyse_with(data(), entries)
 }
 
+/// What the game data say about a ship: its career and role as the Record writes them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Guess {
+    pub career: String,
+    pub role: String,
+}
+
+/// The loop a ship of the game data belongs to by its role, or `None` where the role says nothing sure. Career and
+/// role are the texts of the Record (`Combat`, `Interceptor`, or their text keys): letters and digits are compared,
+/// case and punctuation do not count. The career only keeps a role of another career (a "transport" of the
+/// military) from being taken for a cargo hauler.
+pub fn provisional_loop(career: &str, role: &str) -> Option<&'static str> {
+    let career = normalize(career);
+    let role = normalize(role);
+    // Text keys write a role as one word (`lightfighter`), so a word is looked for inside the role.
+    let has = |words: &[&str]| words.iter().any(|w| role.contains(w));
+    let combat = career.contains("combat");
+    let found = if has(&["interceptor", "fighter"]) {
+        "fighter"
+    } else if has(&["bomber", "torpedo"]) {
+        "bomber"
+    } else if has(&["gunship"]) {
+        "gunship"
+    } else if has(&["frigate", "destroyer", "corvette", "carrier", "capital"]) {
+        "capital"
+    } else if has(&["interdiction"]) {
+        "interdiction"
+    } else if has(&["mining", "miner"]) {
+        "mining"
+    } else if has(&["salvage"]) {
+        "salvage"
+    } else if has(&["refinery", "refining"]) {
+        "refining"
+    } else if has(&["construction"]) {
+        "construction"
+    } else if has(&["refuel", "tanker", "refueling"]) {
+        "refuel"
+    } else if has(&["medical", "rescue"]) {
+        "medical"
+    } else if has(&["repair", "rearm"]) {
+        "support"
+    } else if has(&["freight", "cargo", "hauler"]) && !combat {
+        "cargo"
+    } else if has(&["exploration", "pathfinder"]) {
+        "exploration"
+    } else if has(&["reconnaissance", "recon", "scout"]) {
+        "recon"
+    } else if has(&["passenger", "touring", "luxury"]) {
+        "touring"
+    } else if has(&["racing", "racer"]) {
+        "racing"
+    } else {
+        return None;
+    };
+    Some(found)
+}
+
 /// [`analyse`] on given data.
 pub fn analyse_with(data: &Data, entries: &[&Map]) -> Analysis {
+    analyse_guessing(data, entries, &|_| None)
+}
+
+/// [`analyse`] on given data, with a ship the data lack placed by what the game data say about it (`guess`):
+/// the loop of its role in the primary role, marked provisional. What the data name always wins: `guess` is asked
+/// only for a hangar name that matched nothing.
+pub fn analyse_guessing(data: &Data, entries: &[&Map], guess: &dyn Fn(&Map) -> Option<Guess>) -> Analysis {
     let mut result = Analysis::default();
+    // Name and loop of the ships placed by the game data.
+    let mut guessed: Vec<(String, &'static str)> = Vec::new();
     let mut owned: Vec<Owned> = Vec::new();
     let mut at: HashMap<usize, usize> = HashMap::new();
     // (entry, ship) of every hangar ship that matched
@@ -589,7 +675,19 @@ pub fn analyse_with(data: &Data, entries: &[&Map]) -> Analysis {
             continue;
         }
         match data.find_at(name, hangar::field_text(entry, "hersteller")) {
-            None => result.unknown.push(name.to_string()),
+            None => {
+                let loop_id = guess(entry)
+                    .and_then(|g| provisional_loop(&g.career, &g.role))
+                    .filter(|id| data.loops.iter().any(|l| l.id == *id && l.group.is_some()));
+                match loop_id {
+                    Some(id) => {
+                        if !guessed.iter().any(|(n, _)| n == name) {
+                            guessed.push((name.to_string(), id));
+                        }
+                    }
+                    None => result.unknown.push(name.to_string()),
+                }
+            }
             Some(ship) => matched.push((entry, ship)),
         }
     }
@@ -645,9 +743,28 @@ pub fn analyse_with(data: &Data, entries: &[&Map]) -> Analysis {
                 Role::Planned => &mut found.planned,
             };
             if o.only_included() {
-                list.push(Listed { name: data.ships[o.ship].name.clone(), included: true, concept });
+                list.push(Listed {
+                    name: data.ships[o.ship].name.clone(),
+                    included: true,
+                    provisional: false,
+                    concept,
+                });
             } else {
-                list.extend(o.names.iter().map(|n| Listed { name: n.clone(), included: false, concept }));
+                list.extend(o.names.iter().map(|n| Listed {
+                    name: n.clone(),
+                    included: false,
+                    provisional: false,
+                    concept,
+                }));
+            }
+        }
+        // A ship the data lack, placed by the game data: its loop in the primary role, marked provisional.
+        for (name, loop_id) in &guessed {
+            if let Some(at) = data.loops.iter().position(|l| l.id == *loop_id)
+                && slot.loop_at == at
+                && !slot.multi
+            {
+                found.primary.push(Listed { name: name.clone(), included: false, provisional: true, concept: false });
             }
         }
         for list in [&mut found.primary, &mut found.secondary, &mut found.planned] {
@@ -712,7 +829,7 @@ mod tests {
 
     #[test]
     fn the_bundled_data_is_the_new_state() {
-        let d = data();
+        let d = bundled();
         assert_eq!(d.ships.len(), 243);
         assert_eq!(d.loops.len(), 22);
         assert_eq!(d.loops.iter().filter(|l| l.group.is_none()).count(), 2);
@@ -725,9 +842,7 @@ mod tests {
 
     #[test]
     fn every_text_key_exists_in_both_languages() {
-        let keys = Archetype::ALL
-            .iter()
-            .map(|a| a.key());
+        let keys = Archetype::ALL.iter().map(|a| a.key());
         for key in keys {
             for lang in Lang::ALL {
                 assert!(crate::language::text_in(lang, key).is_some(), "{key} {lang:?}");
@@ -853,13 +968,74 @@ mod tests {
         assert!(place(&a, "ground", Archetype::Supply).empty());
     }
 
+    fn said(career: &str, role: &str) -> impl Fn(&Map) -> Option<Guess> {
+        let guess = Guess { career: career.to_string(), role: role.to_string() };
+        move |_| Some(guess.clone())
+    }
+
+    #[test]
+    fn a_ship_the_data_lack_is_placed_by_the_game_data_and_marked_provisional() {
+        let entries = [pledge("Origin M60")];
+        let refs: Vec<&Map> = entries.iter().collect();
+        let a = analyse_guessing(data(), &refs, &said("Combat", "Interceptor"));
+        let fighters = place(&a, "fighter", Archetype::Combat);
+        assert_eq!(
+            fighters.primary,
+            [Listed { name: "Origin M60".into(), included: false, provisional: true, concept: false }]
+        );
+        assert!(a.unknown.is_empty());
+        assert!(!fighters.gap());
+        // without game data the ship stays unknown and covers nothing
+        let plain = run(&entries);
+        assert_eq!(plain.unknown, ["Origin M60"]);
+        assert!(place(&plain, "fighter", Archetype::Combat).primary.is_empty());
+    }
+
+    #[test]
+    fn what_the_data_name_wins_over_what_the_game_data_say() {
+        let entries = [pledge("Sabre")];
+        let refs: Vec<&Map> = entries.iter().collect();
+        let a = analyse_guessing(data(), &refs, &said("Industrial", "Freight"));
+        assert_eq!(names(&place(&a, "fighter", Archetype::Combat).primary), ["Sabre"]);
+        assert!(!place(&a, "fighter", Archetype::Combat).primary[0].provisional);
+        assert!(place(&a, "cargo", Archetype::Supply).primary.iter().all(|l| l.name != "Sabre"));
+    }
+
+    #[test]
+    fn a_role_that_names_no_loop_leaves_the_ship_unknown() {
+        let entries = [pledge("Origin M60")];
+        let refs: Vec<&Map> = entries.iter().collect();
+        let a = analyse_guessing(data(), &refs, &said("Combat", "Something new"));
+        assert_eq!(a.unknown, ["Origin M60"]);
+        assert!(provisional_loop("Combat", "").is_none());
+    }
+
+    #[test]
+    fn roles_of_the_game_data_name_their_loop() {
+        for (career, role, wanted) in [
+            ("Combat", "Interceptor", Some("fighter")),
+            ("@vehicle_career_combat", "@vehicle_role_LightFighter", Some("fighter")),
+            ("Combat", "Heavy Bomber", Some("bomber")),
+            ("Industrial", "Heavy Freight", Some("cargo")),
+            ("Combat", "Freight", None),
+            ("Industrial", "Mining", Some("mining")),
+            ("Exploration", "Pathfinder", Some("exploration")),
+            ("Combat", "Gunship", Some("gunship")),
+            ("Ground", "Armored Transport", None),
+        ] {
+            assert_eq!(provisional_loop(career, role), wanted, "{career} / {role}");
+        }
+    }
+
     #[test]
     fn what_a_ship_brings_along_counts_once_and_is_marked() {
         let a = run(&[pledge("Carrack")]);
         let snub = place(&a, "snub", Archetype::Explore);
-        assert_eq!(snub.primary, [Listed { name: "C8 Pisces".into(), included: true, concept: false }]);
+        let listed =
+            |name: &str, included: bool| Listed { name: name.into(), included, provisional: false, concept: false };
+        assert_eq!(snub.primary, [listed("C8 Pisces", true)]);
         let ground = place(&a, "ground", Archetype::Explore);
-        assert_eq!(ground.primary, [Listed { name: "Ursa".into(), included: true, concept: false }]);
+        assert_eq!(ground.primary, [listed("Ursa", true)]);
         assert_eq!(a.included.len(), 2);
         assert_eq!(
             a.included[0],
@@ -876,7 +1052,8 @@ mod tests {
     fn an_own_copy_of_an_included_vessel_is_not_counted_twice() {
         let a = run(&[pledge("Carrack"), pledge("C8 Pisces")]);
         let snub = place(&a, "snub", Archetype::Explore);
-        assert_eq!(snub.primary, [Listed { name: "C8 Pisces".into(), included: false, concept: false }]);
+        let own = Listed { name: "C8 Pisces".into(), included: false, provisional: false, concept: false };
+        assert_eq!(snub.primary, [own]);
         assert!(a.orphan_snubs.is_empty());
     }
 
@@ -885,7 +1062,8 @@ mod tests {
         let catalog = entry(r#"{"name": "Ursa Rover", "herkunft": "katalog", "paket": "Carrack"}"#);
         let a = run(&[pledge("Carrack"), catalog]);
         let ground = place(&a, "ground", Archetype::Explore);
-        assert_eq!(ground.primary, [Listed { name: "Ursa".into(), included: true, concept: false }]);
+        let ursa = Listed { name: "Ursa".into(), included: true, provisional: false, concept: false };
+        assert_eq!(ground.primary, [ursa]);
         assert_eq!(a.included.iter().filter(|i| i.name == "Ursa").count(), 1);
         // The same vehicle bought on its own is an own ship.
         let own = run(&[pledge("Carrack"), pledge("Ursa Rover")]);

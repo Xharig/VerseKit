@@ -60,6 +60,54 @@ pub fn ident_from_ids(vendor: u64, product: u64) -> String {
     format!("{product:04X}{vendor:04X}{ID_PATTERN_TAIL}")
 }
 
+/// Vendor and product from an id of the game (`{A2210738-0000-0000-0000-504944564944}` gives `0x0738`,
+/// `0xA221`); `None` for an id of another form.
+pub fn ids_from_ident(id: &str) -> Option<(u16, u16)> {
+    let upper = id.trim().trim_start_matches('{').trim_end_matches('}').to_uppercase();
+    let head = upper.strip_suffix(ID_PATTERN_TAIL)?;
+    if head.len() != 8 || !head.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let product = u16::from_str_radix(&head[..4], 16).ok()?;
+    let vendor = u16::from_str_radix(&head[4..], 16).ok()?;
+    Some((vendor, product))
+}
+
+/// The usages of usage page 0x01 ("Generic Desktop") that count as a device for a game: joystick, game pad,
+/// multi-axis device.
+pub const GAME_USAGES: [u16; 3] = [0x04, 0x05, 0x08];
+
+/// Does a function block with this usage page and usage count as a stick, and so stand in [`devices`]?
+pub fn counts_as_stick(page: u16, usage: u16) -> bool {
+    page == 0x01 && GAME_USAGES.contains(&usage)
+}
+
+/// One function block of a HID device as the system lists it, whether it counts as a stick or not.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct HidBlock {
+    pub name: String,
+    pub vendor: u16,
+    pub product: u16,
+    pub page: u16,
+    pub usage: u16,
+}
+
+/// Every function block of every HID device connected now, sticks and others; `None` where the system tells no
+/// usages (every system but Windows).
+pub fn hid_blocks() -> Option<Vec<HidBlock>> {
+    platform_hid_blocks()
+}
+
+#[cfg(windows)]
+fn platform_hid_blocks() -> Option<Vec<HidBlock>> {
+    Some(raw::hid_blocks())
+}
+
+#[cfg(not(windows))]
+fn platform_hid_blocks() -> Option<Vec<HidBlock>> {
+    None
+}
+
 /// The joysticks that are connected now, on both systems the same. Empty on a system without a joystick, where
 /// the question cannot be asked (other systems) or fails.
 pub fn devices() -> Vec<SystemDevice> {
@@ -199,7 +247,7 @@ pub fn number_block_key(lparam: isize) -> Option<&'static str> {
     }
     let scan = u16::try_from((lparam >> 16) & 0xFF).unwrap_or(0);
     let extended = lparam & (1 << 24) != 0;
-    crate::anti_afk_key::name_of(crate::anti_afk_key::Key { scan, extended }).filter(|name| name.starts_with("np_"))
+    crate::game_keys::name_of(crate::game_keys::Key { scan, extended }).filter(|name| name.starts_with("np_"))
 }
 
 /// Notes the keys of the number block pressed in the window that is active on the calling thread, while it lives.
@@ -463,11 +511,8 @@ mod raw {
         RIDI_DEVICENAME, RIM_TYPEHID,
     };
 
-    use super::{SystemDevice, ident_from_ids};
+    use super::{HidBlock, SystemDevice, counts_as_stick, ident_from_ids};
 
-    /// HID usages that count as an input device for a game (usage page 0x01 "Generic Desktop"): joystick,
-    /// game pad, multi-axis device.
-    const GAME_USAGES: [u16; 3] = [0x04, 0x05, 0x08];
     /// The result of the functions when they fail.
     const FAIL: u32 = u32::MAX;
 
@@ -591,9 +636,25 @@ mod raw {
         super::slots_from_values(&pairs)
     }
 
-    pub(super) fn devices() -> Vec<SystemDevice> {
+    /// The name of the device at `path`: remembered, else read once.
+    fn name_of(path: &str) -> String {
+        if let Some(name) = names().lock().ok().and_then(|map| map.get(path).cloned()) {
+            return name;
+        }
+        let name = product_name(path);
+        // ⚠ An empty name is not kept (a device just plugged in may not be open yet): it is asked again at the
+        // next look. 4.12 kept it until the end of the program.
+        if !name.is_empty()
+            && let Ok(mut map) = names().lock()
+        {
+            map.insert(path.to_string(), name.clone());
+        }
+        name
+    }
+
+    /// Every HID function block of the system: handle, usage page, usage, vendor and product.
+    fn hid_list() -> Vec<(HANDLE, u16, u16, u16, u16)> {
         let Some(entries) = list() else { return Vec::new() };
-        let mut seen: Vec<String> = Vec::new();
         let mut out = Vec::new();
         for entry in entries {
             if entry.dwType != RIM_TYPEHID {
@@ -611,36 +672,42 @@ mod raw {
             }
             // SAFETY: the type is `RIM_TYPEHID`, so the `hid` part of the union was filled.
             let hid = unsafe { info.Anonymous.hid };
-            if hid.usUsagePage != 0x01 || !GAME_USAGES.contains(&hid.usUsage) {
+            let (vendor, product) = ((hid.dwVendorId & 0xFFFF) as u16, (hid.dwProductId & 0xFFFF) as u16);
+            out.push((entry.hDevice, hid.usUsagePage, hid.usUsage, vendor, product));
+        }
+        out
+    }
+
+    pub(super) fn hid_blocks() -> Vec<HidBlock> {
+        hid_list()
+            .into_iter()
+            .map(|(handle, page, usage, vendor, product)| HidBlock {
+                name: path_of(handle).map(|path| name_of(&path)).unwrap_or_default(),
+                vendor,
+                product,
+                page,
+                usage,
+            })
+            .collect()
+    }
+
+    pub(super) fn devices() -> Vec<SystemDevice> {
+        let mut seen: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for (handle, page, usage, vendor, product) in hid_list() {
+            if !counts_as_stick(page, usage) {
                 continue;
             }
-            let Some(path) = path_of(entry.hDevice) else { continue };
+            let Some(path) = path_of(handle) else { continue };
             let key = key_of(&path);
             if seen.contains(&key) {
                 continue;
             }
             seen.push(key);
-            let name = {
-                let known = names().lock().ok().and_then(|map| map.get(&path).cloned());
-                match known {
-                    Some(name) => name,
-                    None => {
-                        let name = product_name(&path);
-                        // ⚠ An empty name is not kept (a device just plugged in may not be open yet): it is
-                        // asked again at the next look. 4.12 kept it until the end of the program.
-                        if !name.is_empty()
-                            && let Ok(mut map) = names().lock()
-                        {
-                            map.insert(path.clone(), name.clone());
-                        }
-                        name
-                    }
-                }
-            };
             out.push(SystemDevice {
-                id: ident_from_ids(u64::from(hid.dwVendorId & 0xFFFF), u64::from(hid.dwProductId & 0xFFFF)),
+                id: ident_from_ids(u64::from(vendor), u64::from(product)),
+                name: name_of(&path),
                 path,
-                name,
             });
         }
         out

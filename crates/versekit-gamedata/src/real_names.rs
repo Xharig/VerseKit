@@ -45,7 +45,12 @@ fn the_real_archive_gets_its_missing_names_formed() {
     let catalog = Value::Object(vec![(names::FILE_KEY.to_string(), Value::Object(listed))]);
     let needs = names::needs_from_catalog(&catalog);
     for need in &needs {
-        println!("  fehlt: {} ({}){}", need.key, need.kind, need.short_of.as_deref().map(|o| format!(" kurz von {o}")).unwrap_or_default());
+        println!(
+            "  fehlt: {} ({}){}",
+            need.key,
+            need.kind,
+            need.short_of.as_deref().map(|o| format!(" kurz von {o}")).unwrap_or_default()
+        );
     }
     for (number, entry) in inis.split(';').enumerate() {
         let (language, ini) = entry.split_once('=').expect("language=path");
@@ -60,7 +65,11 @@ fn the_real_archive_gets_its_missing_names_formed() {
         let before = std::fs::read_to_string(&target).unwrap();
         let host = Host::new(
             Flavor::Posix,
-            &[("HOME", root_text.as_str()), ("VERSEKIT_HOME", &data), ("SC_INSTALL_DIR", &format!("{root_text}/StarCitizen/LIVE"))],
+            &[
+                ("HOME", root_text.as_str()),
+                ("VERSEKIT_HOME", &data),
+                ("SC_INSTALL_DIR", &format!("{root_text}/StarCitizen/LIVE")),
+            ],
             &root_text,
         );
         let paths = Paths::new(host);

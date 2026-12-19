@@ -191,7 +191,8 @@ fn own_entry(action: Action) -> Value {
         let choices: Vec<String> = versekit_core::streamdeck::PAGES.iter().map(|p| vk::page_choice(p)).collect();
         let field = format!("{{${}$}}", vk::page_data_id());
         entry["lines"] = json!({"action": lines(&format!("{english} {field}"), &format!("{german} {field}"))});
-        entry["data"] = json!([{"id": vk::page_data_id(), "type": "choice", "default": choices[0], "valueChoices": choices}]);
+        entry["data"] =
+            json!([{"id": vk::page_data_id(), "type": "choice", "default": choices[0], "valueChoices": choices}]);
     }
     entry
 }
@@ -199,10 +200,8 @@ fn own_entry(action: Action) -> Value {
 /// The content of `entry.tp` for these actions.
 pub fn entry(actions: &[GameAction]) -> Value {
     let icon = format!("%TP_PLUGIN_FOLDER%{FOLDER}/{ICON}");
-    let mut groups: Vec<Value> = Group::ALL
-        .iter()
-        .map(|g| json!({"id": sub_category_id(*g), "name": g.name(), "imagepath": icon}))
-        .collect();
+    let mut groups: Vec<Value> =
+        Group::ALL.iter().map(|g| json!({"id": sub_category_id(*g), "name": g.name(), "imagepath": icon})).collect();
     groups.insert(0, json!({"id": vk::group_id(), "name": "VerseKit", "imagepath": icon}));
     groups.push(json!({"id": stock_group_id(), "name": "My stock", "imagepath": icon}));
     let mut listed: Vec<Value> = actions.iter().map(action_entry).collect();
@@ -215,7 +214,7 @@ pub fn entry(actions: &[GameAction]) -> Value {
         "id": PLUGIN_ID,
         "configuration": {"colorDark": "#10141c", "colorLight": "#9ce430", "parentCategory": "games"},
         // Only the command for Windows: the package holds no program for another system, so Touch Portal on Linux or
-        // macOS starts nothing (VerseKit sends keys on Windows and Linux, `anti_afk::send_player_keys`).
+        // macOS starts nothing (VerseKit sends keys on Windows and Linux, `key_send::send_player_keys`).
         "plugin_start_cmd_windows": format!("\"%TP_PLUGIN_FOLDER%{FOLDER}/{PROGRAM}\""),
         "categories": [{
             "id": format!("{PLUGIN_ID}.category"),
@@ -263,7 +262,8 @@ pub fn icon_pack() -> std::io::Result<Vec<u8>> {
         zip.add(&format!("{}.png", action.id), &picture).map_err(|e| std::io::Error::other(e.0))?;
     }
     for action in vk::ACTIONS {
-        zip.add(&format!("{}.png", own_icon_name(action)), &own_picture(action)?).map_err(|e| std::io::Error::other(e.0))?;
+        zip.add(&format!("{}.png", own_icon_name(action)), &own_picture(action)?)
+            .map_err(|e| std::io::Error::other(e.0))?;
     }
     zip.finish().map_err(|e| std::io::Error::other(e.0))
 }
@@ -335,7 +335,8 @@ mod tests {
 
     /// The actions of `spielaktionen.json`, read here on its own so a loss on the way to `entry.tp` shows.
     fn source_actions() -> Vec<String> {
-        let source: Value = serde_json::from_str(include_str!("../../../streamdeck-plugin/spielaktionen.json")).expect("json");
+        let source: Value =
+            serde_json::from_str(include_str!("../../../streamdeck-plugin/spielaktionen.json")).expect("json");
         source["aktionen"].as_object().expect("aktionen").keys().cloned().collect()
     }
 
@@ -347,7 +348,8 @@ mod tests {
         let category = &entry["categories"][0];
         let events = category["events"].as_array().expect("events");
         assert_eq!(events.len(), crate::live::FLAGS.len());
-        let states: Vec<&str> = category["states"].as_array().expect("states").iter().filter_map(|s| s["id"].as_str()).collect();
+        let states: Vec<&str> =
+            category["states"].as_array().expect("states").iter().filter_map(|s| s["id"].as_str()).collect();
         let mut ids = std::collections::HashSet::new();
         for (event, (state, _, on, off)) in events.iter().zip(crate::live::FLAGS) {
             for field in ["id", "name", "format", "type", "valueType", "valueChoices", "valueStateId"] {
@@ -381,7 +383,8 @@ mod tests {
         for field in ["id", "type", "desc", "default"] {
             assert!(state[field].as_str().is_some_and(|v| !v.is_empty()), "state {field}");
         }
-        let groups: Vec<&str> = category["subCategories"].as_array().expect("groups").iter().filter_map(|g| g["id"].as_str()).collect();
+        let groups: Vec<&str> =
+            category["subCategories"].as_array().expect("groups").iter().filter_map(|g| g["id"].as_str()).collect();
         let listed = category["actions"].as_array().expect("actions");
         for action in listed {
             for field in ["id", "name", "name_de", "type"] {
@@ -409,9 +412,12 @@ mod tests {
     fn a_dangerous_action_is_offered_on_hold_only() {
         let entry = entry(&actions::all());
         let listed = entry["categories"][0]["actions"].as_array().expect("actions").clone();
-        let lines = |name: &str| listed.iter().find(|a| a["id"] == action_id(name).as_str()).expect("action")["lines"].clone();
+        let lines =
+            |name: &str| listed.iter().find(|a| a["id"] == action_id(name).as_str()).expect("action")["lines"].clone();
         assert!(lines("v_eject").get("action").is_none() && lines("v_eject").get("onhold").is_some());
-        assert!(lines("v_toggle_all_doors").get("action").is_some() && lines("v_toggle_all_doors").get("onhold").is_some());
+        assert!(
+            lines("v_toggle_all_doors").get("action").is_some() && lines("v_toggle_all_doors").get("onhold").is_some()
+        );
     }
 
     #[test]
@@ -419,9 +425,13 @@ mod tests {
         let folder = versekit_core::testdir::Dir::new("tp-paket");
         let file = write(folder.path(), b"program".to_vec()).expect("written");
         let bytes = std::fs::read(file).expect("file");
-        let mut names: Vec<String> = versekit_core::zip::entries(&bytes).expect("zip").into_iter().map(|e| e.name).collect();
+        let mut names: Vec<String> =
+            versekit_core::zip::entries(&bytes).expect("zip").into_iter().map(|e| e.name).collect();
         names.sort();
-        assert_eq!(names, ["VerseKit/LICENSE.txt", "VerseKit/entry.tp", "VerseKit/icon.png", "VerseKit/versekit-touchportal.exe"]);
+        assert_eq!(
+            names,
+            ["VerseKit/LICENSE.txt", "VerseKit/entry.tp", "VerseKit/icon.png", "VerseKit/versekit-touchportal.exe"]
+        );
         let picture = image::load_from_memory(&icon().expect("icon")).expect("png");
         assert_eq!((picture.width(), picture.height()), (24, 24));
         let pixels = picture.to_rgba8();

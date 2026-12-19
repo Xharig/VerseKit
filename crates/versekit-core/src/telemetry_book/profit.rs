@@ -45,7 +45,10 @@ pub fn explain(changes: &[Change], bookings: &[Entry]) -> Vec<Option<usize>> {
                 .enumerate()
                 .filter(|(i, b)| {
                     !used[*i]
-                        && !matches!(b.kind, Booking::Opening | Booking::Check | Booking::TelemetryOpening | Booking::TelemetryCheck)
+                        && !matches!(
+                            b.kind,
+                            Booking::Opening | Booking::Check | Booking::TelemetryOpening | Booking::TelemetryCheck
+                        )
                         && (b.amount - delta).abs() < 1.5
                         && (b.time - change.at).abs() <= TOLERANCE
                 })

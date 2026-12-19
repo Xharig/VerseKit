@@ -62,7 +62,8 @@ impl Table {
     pub fn from_bindings(value: &Value, lang: Lang) -> Table {
         let mut entries = HashMap::new();
         for item in value["aktionen"].as_array().into_iter().flatten() {
-            let (Some(id), Some(input)) = (item["id"].as_str(), item["eingabe"].as_str().filter(|i| !i.is_empty())) else {
+            let (Some(id), Some(input)) = (item["id"].as_str(), item["eingabe"].as_str().filter(|i| !i.is_empty()))
+            else {
                 continue;
             };
             let entry = Entry {
@@ -78,7 +79,12 @@ impl Table {
 
     /// The factory keys the plugin brings.
     pub fn factory() -> Table {
-        let mut table = Table::parse(FACTORY).unwrap_or(Table { lang: Lang::De, entries: HashMap::new(), from_verse: false, keys_shown: false });
+        let mut table = Table::parse(FACTORY).unwrap_or(Table {
+            lang: Lang::De,
+            entries: HashMap::new(),
+            from_verse: false,
+            keys_shown: false,
+        });
         table.from_verse = false;
         table
     }
@@ -118,7 +124,7 @@ impl Table {
             "tasten_anzeigen": self.keys_shown,
             "aktionen": entries
         }))
-            .unwrap_or_default()
+        .unwrap_or_default()
     }
 
     pub fn parse(text: &str) -> Option<Table> {
@@ -155,7 +161,11 @@ impl Table {
 
     /// Keeps the table in the file `path` (whole or not at all).
     pub fn save(&self, path: &std::path::Path) {
-        let _ = versekit_core::jsonio::write_text_atomic(&path.to_string_lossy(), &self.to_text(), versekit_core::jsonio::Newline::Keep);
+        let _ = versekit_core::jsonio::write_text_atomic(
+            &path.to_string_lossy(),
+            &self.to_text(),
+            versekit_core::jsonio::Newline::Keep,
+        );
     }
 
     /// The entry of a game action, also of a qualified name (`spaceship_view.v_view_zoom_in`) by its plain name.

@@ -49,8 +49,11 @@ pub fn id(name: &str) -> String {
 }
 
 /// The states of the stock search.
-pub const SEARCH: [(&str, &str); 3] =
-    [("stock.name", "Stock search: item"), ("stock.total", "Stock search: amount"), ("stock.places", "Stock search: places")];
+pub const SEARCH: [(&str, &str); 3] = [
+    ("stock.name", "Stock search: item"),
+    ("stock.total", "Stock search: amount"),
+    ("stock.places", "Stock search: places"),
+];
 
 /// The pictures that follow a value: (state, telemetry key, symbol on, symbol off, opacity off, name).
 const PICTURES: [(&str, &str, &str, &str, f32); 11] = [
@@ -101,7 +104,8 @@ pub const FLAGS: [(&str, &str, &str, &str); 12] = [
 
 /// Every state besides „connected“.
 pub fn definitions() -> Vec<Def> {
-    let def = |name: &str, desc: &str, group: &str| Def { id: id(name), desc: desc.to_string(), group: group.to_string() };
+    let def =
+        |name: &str, desc: &str, group: &str| Def { id: id(name), desc: desc.to_string(), group: group.to_string() };
     let mut out = vec![
         def("ship.name", "Ship", "Ship and contract"),
         def("contract.count", "Contracts running", "Ship and contract"),

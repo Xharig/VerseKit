@@ -118,11 +118,7 @@ pub(super) fn attribute(lines: &mut Vec<Entry>, steps: &[Step], after: i64) {
             [] => added.push(line(step.to, Booking::TelemetryOther, delta)),
             &[i] => {
                 let entry = &mut lines[i];
-                let fits = if entry.kind == Booking::ContractShared {
-                    delta > 0.0
-                } else {
-                    entry.amount * delta > 0.0
-                };
+                let fits = if entry.kind == Booking::ContractShared { delta > 0.0 } else { entry.amount * delta > 0.0 };
                 if !fits {
                     taken[i] = false;
                     added.push(line(step.to, Booking::TelemetryOther, delta));
@@ -210,8 +206,8 @@ pub fn adopt(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::finance::{Contract, account, account_with};
     use crate::contract_rewards::Reward;
+    use crate::finance::{Contract, account, account_with};
     use crate::jsonio::Value;
 
     fn typed(balance: i64, time: i64) -> Count {
@@ -219,7 +215,14 @@ mod tests {
     }
 
     fn paid(time: i64, amount: i64) -> Contract {
-        Contract { time, name: "Made up".into(), reward: Some(Reward { amount, approx: false }), taken: 0, cost: None, shared: false }
+        Contract {
+            time,
+            name: "Made up".into(),
+            reward: Some(Reward { amount, approx: false }),
+            taken: 0,
+            cost: None,
+            shared: false,
+        }
     }
 
     fn step(at: i64, before: i64, after: i64) -> Step {
@@ -227,7 +230,8 @@ mod tests {
     }
 
     fn lines_of(steps: &[Step], contracts: &[Contract]) -> Vec<(Booking, f64, f64)> {
-        let counts = [Count { time: 100, balance: 1_000, logged: None, unseen: None, requested: 0.0, telemetry: false }];
+        let counts =
+            [Count { time: 100, balance: 1_000, logged: None, unseen: None, requested: 0.0, telemetry: false }];
         let namer = Namer { item: &|_, _| None, place: &|_| None };
         let account = account_real(&counts, steps, &[], contracts, &namer);
         account.entries.iter().skip(1).map(|e| (e.kind, e.amount, e.balance)).collect()
@@ -261,7 +265,8 @@ mod tests {
             transfers: Vec::new(),
             awards: Vec::new(),
         };
-        let counts = [Count { time: 100, balance: 200_000, logged: None, unseen: None, requested: 0.0, telemetry: false }];
+        let counts =
+            [Count { time: 100, balance: 200_000, logged: None, unseen: None, requested: 0.0, telemetry: false }];
         let namer = Namer { item: &|_, _| None, place: &|_| None };
         let account = account_real(&counts, &[step(205, 200_000, 84_290)], &[session], &[], &namer);
         let lines: Vec<(Booking, f64)> = account.entries.iter().skip(1).map(|e| (e.kind, e.amount)).collect();
@@ -312,7 +317,10 @@ mod tests {
         counts.push(found);
         let namer = Namer { item: &|_, _| None, place: &|_| None };
         let lines = account(&counts, &[], &namer).entries;
-        assert_eq!((lines[1].kind, lines[1].amount, lines[1].balance), (Booking::TelemetryCheck, -2_800_000.0, 27_000_000.0));
+        assert_eq!(
+            (lines[1].kind, lines[1].amount, lines[1].balance),
+            (Booking::TelemetryCheck, -2_800_000.0, 27_000_000.0)
+        );
         assert_eq!(adopt(&counts, &[], 27_000_000, 300, &[], &[]), None, "now it is shown");
         let first = adopt(&[], &[], 5_000, 100, &[], &[]).expect("an opening");
         assert_eq!(account(&[first], &[], &namer).entries[0].kind, Booking::TelemetryOpening);

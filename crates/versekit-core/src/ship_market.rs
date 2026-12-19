@@ -178,12 +178,8 @@ impl Market {
     /// (`fracht_module`, or a module UEX lists for the ship), for a module itself, and where the ship of the game
     /// data the name leads to is another variant ([`same_variant`]).
     pub fn take_game_cargo(&mut self, game: &crate::ships::ErkulShips) {
-        let modules: Vec<String> = self
-            .ships
-            .values()
-            .map(|s| crate::stock_data::lower(&s.name))
-            .filter(|n| n.contains("module"))
-            .collect();
+        let modules: Vec<String> =
+            self.ships.values().map(|s| crate::stock_data::lower(&s.name)).filter(|n| n.contains("module")).collect();
         let counted: Vec<(String, i64)> = self
             .ships
             .iter()
@@ -527,7 +523,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let home = folder.to_string_lossy().into_owned();
-        let host = crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &home)], &home);
+        let host =
+            crate::paths::Host::new(crate::pypath::Flavor::native(), &[(crate::envvars::ENV_HOME, &home)], &home);
         let paths = Paths::new(host);
         let build = |live: &str| {
             std::fs::write(

@@ -90,7 +90,9 @@ fn the_blueprint_kind_keeps_every_offer_with_a_blueprint() {
     assert!(keys(&state).is_empty(), "no offer of the sample gives a blueprint");
     let at = state.offers.iter().position(|offer| offer.key == "sample-trade").unwrap();
     assert_ne!(state.offers[at].kind, "bauplan");
-    state.offers[at].blueprints.push(wikelo::Blueprint { class: "bp_craft_vgl_flightsuit_01_02_01".into(), ..wikelo::Blueprint::default() });
+    state.offers[at]
+        .blueprints
+        .push(wikelo::Blueprint { class: "bp_craft_vgl_flightsuit_01_02_01".into(), ..wikelo::Blueprint::default() });
     assert_eq!(keys(&state), ["sample-trade"]);
 }
 

@@ -292,11 +292,8 @@ pub fn local_lots(
             return;
         };
         let item = items.get(&bt).copied().unwrap_or(false);
-        let (unit, quality) = if item {
-            (PIECE, 0)
-        } else {
-            (if store == "raw" && is_piece(name) { PIECE } else { SCU }, quality)
-        };
+        let (unit, quality) =
+            if item { (PIECE, 0) } else { (if store == "raw" && is_piece(name) { PIECE } else { SCU }, quality) };
         let place_name = match place.get("name") {
             Some(Value::Str(s)) => s.clone(),
             _ => String::new(),
@@ -750,7 +747,12 @@ pub fn merge_candidates(before: &BTreeMap<String, Value>, after: &BTreeMap<Strin
     for (spot, old) in &gone {
         let old_bts: BTreeSet<String> = old.iter().map(|s| s.bt.to_lowercase()).collect();
         let had = |bt: &str| -> f64 {
-            before.values().filter_map(seen).filter(|s| s.spot == *spot && s.bt.to_lowercase() == bt).map(|s| s.amount).sum()
+            before
+                .values()
+                .filter_map(seen)
+                .filter(|s| s.spot == *spot && s.bt.to_lowercase() == bt)
+                .map(|s| s.amount)
+                .sum()
         };
         let fresh: Vec<Seen> = after
             .iter()
@@ -762,7 +764,8 @@ pub fn merge_candidates(before: &BTreeMap<String, Value>, after: &BTreeMap<Strin
             .filter_map(|(_, lot)| seen(lot))
             .filter(|s| s.spot == *spot && !old_bts.contains(&s.bt.to_lowercase()))
             .collect();
-        let grew_by = |new: &Seen, by: f64| num(by + had(&new.bt.to_lowercase()), &new.unit) == num(new.amount, &new.unit);
+        let grew_by =
+            |new: &Seen, by: f64| num(by + had(&new.bt.to_lowercase()), &new.unit) == num(new.amount, &new.unit);
         let all: f64 = old.iter().map(|s| s.amount).sum();
         let together: Vec<&Seen> = fresh.iter().filter(|new| grew_by(new, all)).collect();
         for gone_lot in old {
@@ -815,7 +818,11 @@ fn add_amounts(a: Option<&Value>, b: Option<&Value>) -> Value {
 /// name): they take the new name, and rows that stand alike afterwards (same name, place, quality, "stolen") are
 /// put together into the first of them, so that no second row stands for one lot. Rows that stood alike before and
 /// were not moved stay as they are. Gives both stocks and how many rows moved.
-pub fn follow_merges(raw: &[Value], trade: &[Value], renames: &BTreeMap<String, String>) -> (Vec<Value>, Vec<Value>, usize) {
+pub fn follow_merges(
+    raw: &[Value],
+    trade: &[Value],
+    renames: &BTreeMap<String, String>,
+) -> (Vec<Value>, Vec<Value>, usize) {
     let mut moved = 0;
     let mut fold = |rows: &[Value], store: &'static str| -> Vec<Value> {
         let name_field = if store == "raw" { "material" } else { "ware" };
@@ -909,7 +916,10 @@ pub const RETIRED: [&str; 2] = ["MATERIAL_RETIRED", "ITEM_RETIRED"];
 /// case → reason). Reductions still go. A move (a reduction at one place and an addition at another in the same
 /// send) still goes as a whole as long as no more is added than taken away. Gives the plan and the identifiers left
 /// out, with the reason.
-pub fn hold_retired(plan_result: &StockPlan, retired: &BTreeMap<String, String>) -> (StockPlan, BTreeMap<String, String>) {
+pub fn hold_retired(
+    plan_result: &StockPlan,
+    retired: &BTreeMap<String, String>,
+) -> (StockPlan, BTreeMap<String, String>) {
     if retired.is_empty() {
         return (plan_result.clone(), BTreeMap::new());
     }
@@ -1174,7 +1184,12 @@ mod tests {
         assert!(sets.iter().all(|s| s.1.len() <= 500), "no set above the limit of the Basetool");
         let with_iron: Vec<&(Value, Vec<String>)> =
             sets.iter().filter(|s| s.1.iter().any(|k| k.starts_with("bt-iron|"))).collect();
-        assert_eq!(with_iron.len(), 1, "both lots of the move go in one set: {:?}", sets.iter().map(|s| &s.1).collect::<Vec<_>>());
+        assert_eq!(
+            with_iron.len(),
+            1,
+            "both lots of the move go in one set: {:?}",
+            sets.iter().map(|s| &s.1).collect::<Vec<_>>()
+        );
         assert_eq!(with_iron[0].1, ["bt-iron|levski|500|0", "bt-iron|orbituary|500|0"], "in the order they came");
         let amounts: Vec<Option<&Value>> =
             ops_of(with_iron[0]).iter().map(|op| op.get("quantity").and_then(|q| q.get("amount"))).collect();
@@ -1313,10 +1328,8 @@ mod tests {
         let key = |place: &str| format!("bt-boron|{place}|0|0");
         let plan_of = |push: Vec<(String, f64, f64)>| StockPlan { push, ..StockPlan::default() };
         // An addition stays back, a reduction goes, other materials go.
-        let (out, held) = hold_retired(
-            &plan_of(vec![(key("a"), 5.0, 3.0), ("bt-iron|a|0|0".into(), 2.0, 1.0)]),
-            &retired,
-        );
+        let (out, held) =
+            hold_retired(&plan_of(vec![(key("a"), 5.0, 3.0), ("bt-iron|a|0|0".into(), 2.0, 1.0)]), &retired);
         assert_eq!(out.push, [("bt-iron|a|0|0".to_string(), 2.0, 1.0)]);
         assert_eq!(held.get(&key("a")).map(String::as_str), Some("MATERIAL_RETIRED"));
         let (out, held) = hold_retired(&plan_of(vec![(key("a"), 1.0, 3.0)]), &retired);

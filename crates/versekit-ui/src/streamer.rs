@@ -94,8 +94,7 @@ fn covered_job(job: &Arc<LayoutJob>) -> Option<LayoutJob> {
     if streamer::needs_cover(&covered.text) {
         let format = job.sections.first().map(|s| s.format.clone()).unwrap_or_default();
         let text = streamer::cover(&job.text);
-        covered.sections =
-            vec![LayoutSection::new(ByteIndex(0)..ByteIndex(text.len()), format)];
+        covered.sections = vec![LayoutSection::new(ByteIndex(0)..ByteIndex(text.len()), format)];
         covered.text = text;
     }
     Some(covered)

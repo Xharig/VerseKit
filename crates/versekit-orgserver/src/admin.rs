@@ -103,7 +103,8 @@ impl AdminKey {
     /// Whether `typed` is the password, compared in constant time.
     fn verify(&self, typed: &str) -> bool {
         typed.len() <= 1024
-            && pbkdf2::verify(pbkdf2::PBKDF2_HMAC_SHA256, iterations(), &self.salt, typed.as_bytes(), &self.derived).is_ok()
+            && pbkdf2::verify(pbkdf2::PBKDF2_HMAC_SHA256, iterations(), &self.salt, typed.as_bytes(), &self.derived)
+                .is_ok()
     }
 }
 
@@ -418,7 +419,11 @@ fn login_form(server: &Server, de: bool, note: Option<(Tone, &str)>, status: u16
     let portal = if server.config().discord.is_some() {
         format!(
             "<p class=\"hinweis\">{} <a href=\"{}\">{}</a></p>",
-            pick(de, "Mitglieder und Leitung melden sich im Alltag mit Discord an:", "Members and leadership log in with Discord day to day:"),
+            pick(
+                de,
+                "Mitglieder und Leitung melden sich im Alltag mit Discord an:",
+                "Members and leadership log in with Discord day to day:"
+            ),
             portal::ROOT,
             pick(de, "zum Portal", "to the portal"),
         )
@@ -521,7 +526,11 @@ fn login(server: &Server, key: &crate::admin::AdminKey, request: &Request, de: b
         eprintln!(
             "admin login: fresh form ({}, {})",
             if cookie(request, LOGIN_COOKIE).is_some() { "cookie of another form" } else { "no form cookie" },
-            if listed { "token known, but no Sec-Fetch-Site or Origin" } else { "token unknown or older than 10 minutes" },
+            if listed {
+                "token known, but no Sec-Fetch-Site or Origin"
+            } else {
+                "token unknown or older than 10 minutes"
+            },
         );
         let fresh = pick(
             de,
@@ -547,7 +556,13 @@ fn login(server: &Server, key: &crate::admin::AdminKey, request: &Request, de: b
             return locked(server, de, wait, now);
         }
         drop(state);
-        return login_form(server, de, Some((Tone::Warn, pick(de, "Das Passwort stimmt nicht.", "The password is wrong."))), 401, now);
+        return login_form(
+            server,
+            de,
+            Some((Tone::Warn, pick(de, "Das Passwort stimmt nicht.", "The password is wrong."))),
+            401,
+            now,
+        );
     }
     state.admin.fails = 0;
     state.admin.locked_until = 0;
@@ -566,7 +581,8 @@ fn logout(ctx: &Ctx) -> Response {
     if let Some(token) = cookie(ctx.request, COOKIE) {
         ctx.server.lock().admin.sessions.remove(&hash(token));
     }
-    redirect("/admin/login?out=1").with_header("Set-Cookie", &format!("{COOKIE}=; Max-Age=0{}", cookie_attributes(ctx.server)))
+    redirect("/admin/login?out=1")
+        .with_header("Set-Cookie", &format!("{COOKIE}=; Max-Age=0{}", cookie_attributes(ctx.server)))
 }
 
 /// A page of a session: the tabs the role may see, who is logged in with the log-out button, the title and `body`.
@@ -586,7 +602,9 @@ pub(crate) fn shell(ctx: &Ctx, active: &str, title: &str, body: &str, status: u1
         })
         .collect();
     let who = match &ctx.actor {
-        Actor::Admin => ctx.say("Notzugang mit dem Admin-Passwort", "Emergency access with the admin password").to_string(),
+        Actor::Admin => {
+            ctx.say("Notzugang mit dem Admin-Passwort", "Emergency access with the admin password").to_string()
+        }
         Actor::Member { name, .. } => format!("{} · {}", escape_html(name), portal::role_label(ctx.role, ctx.de)),
     };
     let full = format!(
@@ -608,7 +626,10 @@ pub(crate) fn shell(ctx: &Ctx, active: &str, title: &str, body: &str, status: u1
 }
 
 pub(crate) fn missing(ctx: &Ctx) -> String {
-    note_box(Tone::Warn, ctx.say("Diese Seite oder dieser Auftrag existiert nicht.", "This page or order does not exist."))
+    note_box(
+        Tone::Warn,
+        ctx.say("Diese Seite oder dieser Auftrag existiert nicht.", "This page or order does not exist."),
+    )
 }
 
 /// A number as people write it: no decimals when whole, at most three, a comma in German.
@@ -659,7 +680,10 @@ fn progress(order: &Value) -> f64 {
 }
 
 fn bar(share: f64) -> String {
-    format!("<div class=\"balken\" aria-hidden=\"true\"><span class=\"{}\"></span></div>", crate::look::bar_class(share))
+    format!(
+        "<div class=\"balken\" aria-hidden=\"true\"><span class=\"{}\"></span></div>",
+        crate::look::bar_class(share)
+    )
 }
 
 fn status_label(status: &str, de: bool) -> (&'static str, &'static str) {
@@ -682,7 +706,11 @@ pub(crate) fn found(needle: &str, fields: &[&str]) -> bool {
 /// The search above a list; `extra` holds more fields, `filtered` shows the way back to the whole list.
 pub(crate) fn search_form(ctx: &Ctx, action: &str, q: &str, extra: &str, filtered: bool, placeholder: &str) -> String {
     let reset = if filtered {
-        format!("<a class=\"knopf klein\" href=\"{action}\">{}{}</a>", icon("funnel-x"), ctx.say("Filter löschen", "Clear filter"))
+        format!(
+            "<a class=\"knopf klein\" href=\"{action}\">{}{}</a>",
+            icon("funnel-x"),
+            ctx.say("Filter löschen", "Clear filter")
+        )
     } else {
         String::new()
     };
@@ -700,7 +728,8 @@ pub(crate) fn search_form(ctx: &Ctx, action: &str, q: &str, extra: &str, filtere
 }
 
 pub(crate) fn count_line(ctx: &Ctx, shown: usize, total: usize) -> String {
-    let text = ctx.say("{a} von {b}", "{a} of {b}").replace("{a}", &shown.to_string()).replace("{b}", &total.to_string());
+    let text =
+        ctx.say("{a} von {b}", "{a} of {b}").replace("{a}", &shown.to_string()).replace("{b}", &total.to_string());
     format!("<p class=\"zahl\">{text}</p>")
 }
 
@@ -745,14 +774,29 @@ fn overview(ctx: &Ctx) -> Response {
     let lead = ctx.role >= Role::Lead;
     let mut tiles = Vec::new();
     if lead {
-        tiles.push(("/members", "users", ctx.say("Mitglieder verbunden", "Members connected"), format!("{connected} / {}", config.members.len())));
+        tiles.push((
+            "/members",
+            "users",
+            ctx.say("Mitglieder verbunden", "Members connected"),
+            format!("{connected} / {}", config.members.len()),
+        ));
     }
     tiles.push(("/stock", "warehouse", ctx.say("Einträge im Bestand", "Entries in stock"), stock.to_string()));
     tiles.push(("/blueprints", "hammer", ctx.say("Baupläne", "Blueprints"), names.len().to_string()));
     tiles.push(("/orders", "clipboard-list", ctx.say("Offene Aufträge", "Open orders"), open.to_string()));
-    tiles.push(("/deliveries", "package-plus", ctx.say("Lieferungen unbestätigt", "Deliveries unconfirmed"), unconfirmed.to_string()));
+    tiles.push((
+        "/deliveries",
+        "package-plus",
+        ctx.say("Lieferungen unbestätigt", "Deliveries unconfirmed"),
+        unconfirmed.to_string(),
+    ));
     if lead && (waiting > 0 || config.discord.is_some()) {
-        tiles.push(("/access", "user-check", ctx.say("Warten auf Freischaltung", "Waiting for access"), waiting.to_string()));
+        tiles.push((
+            "/access",
+            "user-check",
+            ctx.say("Warten auf Freischaltung", "Waiting for access"),
+            waiting.to_string(),
+        ));
     }
     drop(state);
     let tiles: String = tiles
@@ -840,7 +884,8 @@ fn overview(ctx: &Ctx) -> Response {
         plus = icon("plus"),
         new = ctx.say("Neuer Auftrag", "New order"),
     );
-    let title = if ctx.base == ROOT { ctx.say("Verwaltung", "Administration") } else { ctx.say("Übersicht", "Overview") };
+    let title =
+        if ctx.base == ROOT { ctx.say("Verwaltung", "Administration") } else { ctx.say("Übersicht", "Overview") };
     shell(ctx, "", title, &body, 200)
 }
 
@@ -858,16 +903,16 @@ fn members(ctx: &Ctx) -> Response {
             continue;
         }
         let rights = held.get(member.id.as_str());
-        let contact = state
-            .contact
-            .get(&member.id)
-            .map_or_else(|| ctx.say("noch nie", "never").to_string(), |at| moment(*at));
+        let contact =
+            state.contact.get(&member.id).map_or_else(|| ctx.say("noch nie", "never").to_string(), |at| moment(*at));
         let (state_label, class) = match rights {
             Some(_) => (ctx.say("Verbunden", "Connected"), "an"),
             None => (ctx.say("Nicht verbunden", "Not connected"), "aus"),
         };
         let rights_text = match rights {
-            Some(list) if !list.is_empty() => list.iter().map(|s| scope_label(s, ctx.de)).collect::<Vec<_>>().join(", "),
+            Some(list) if !list.is_empty() => {
+                list.iter().map(|s| scope_label(s, ctx.de)).collect::<Vec<_>>().join(", ")
+            }
             _ => "–".to_string(),
         };
         let button = if rights.is_some() {
@@ -878,7 +923,8 @@ fn members(ctx: &Ctx) -> Response {
                 action = ctx.at("/members/disconnect"),
                 hidden = ctx.hidden(),
                 id = escape_html(&member.id),
-                aria = escape_html(&ctx.say("Verbindung von {n} trennen", "Disconnect {n}").replace("{n}", &member.name)),
+                aria =
+                    escape_html(&ctx.say("Verbindung von {n} trennen", "Disconnect {n}").replace("{n}", &member.name)),
                 x = icon("circle-x"),
                 label = ctx.say("Verbindung trennen", "Disconnect"),
             )
@@ -917,9 +963,15 @@ fn members(ctx: &Ctx) -> Response {
         .unwrap_or_default();
     let body = format!(
         "{note}{search}{count}{card}<p class=\"hinweis\">{hint}</p>",
-        search = search_form(ctx, &ctx.at("/members"), &q, "", !q.is_empty(), ctx.say("Name oder Kennung", "Name or id")),
+        search =
+            search_form(ctx, &ctx.at("/members"), &q, "", !q.is_empty(), ctx.say("Name oder Kennung", "Name or id")),
         count = count_line(ctx, rows.len(), config.members.len()),
-        card = list_card("users", ctx.say("Mitglieder", "Members"), &rows, ctx.say("Kein Mitglied passt.", "No member matches.")),
+        card = list_card(
+            "users",
+            ctx.say("Mitglieder", "Members"),
+            &rows,
+            ctx.say("Kein Mitglied passt.", "No member matches.")
+        ),
         hint = ctx.say(
             "Mitglieder trägt die Orga in config.json ein. Wer dort fehlt, kann sich nicht mehr anmelden.",
             "The org lists its members in config.json. Whoever is missing there can no longer log in.",
@@ -944,7 +996,13 @@ fn disconnect(ctx: &Ctx) -> Response {
 
 pub(crate) fn percent_encode(text: &str) -> String {
     text.bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
         .collect()
 }
 
@@ -977,18 +1035,33 @@ fn stock(ctx: &Ctx) -> Response {
                 meta.push(format!("<span>{}{}</span>", icon("map-pin"), escape_html(text(item, "location"))));
             }
             meta.push(format!("<span>{}{}</span>", icon("user"), escape_html(member)));
-            format!("<li><span class=\"titel\">{}</span><div class=\"meta\">{}</div></li>", escape_html(text(item, "item")), meta.concat())
+            format!(
+                "<li><span class=\"titel\">{}</span><div class=\"meta\">{}</div></li>",
+                escape_html(text(item, "item")),
+                meta.concat()
+            )
         })
         .collect();
     drop(state);
     let body = format!(
         "{search}{count}{card}",
-        search = search_form(ctx, &ctx.at("/stock"), &q, "", !q.is_empty(), ctx.say("Ware, Ort oder Mitglied", "Item, place or member")),
+        search = search_form(
+            ctx,
+            &ctx.at("/stock"),
+            &q,
+            "",
+            !q.is_empty(),
+            ctx.say("Ware, Ort oder Mitglied", "Item, place or member")
+        ),
         count = count_line(ctx, rows.len(), total),
-        card = list_card("warehouse",
+        card = list_card(
+            "warehouse",
             ctx.say("Bestand der Orga", "The org's stock"),
             &rows,
-            ctx.say("Nichts gefunden. Den Bestand teilen die Mitglieder aus VerseKit.", "Nothing found. Members share their stock from VerseKit."),
+            ctx.say(
+                "Nichts gefunden. Den Bestand teilen die Mitglieder aus VerseKit.",
+                "Nothing found. Members share their stock from VerseKit."
+            ),
         ),
     );
     shell(ctx, "/stock", ctx.say("Bestand", "Stock"), &body, 200)
@@ -1020,12 +1093,23 @@ fn blueprints(ctx: &Ctx) -> Response {
         .collect();
     let body = format!(
         "{search}{count}{card}",
-        search = search_form(ctx, &ctx.at("/blueprints"), &q, "", !q.is_empty(), ctx.say("Bauplan oder Mitglied", "Blueprint or member")),
+        search = search_form(
+            ctx,
+            &ctx.at("/blueprints"),
+            &q,
+            "",
+            !q.is_empty(),
+            ctx.say("Bauplan oder Mitglied", "Blueprint or member")
+        ),
         count = count_line(ctx, rows.len(), total),
-        card = list_card("hammer",
+        card = list_card(
+            "hammer",
             ctx.say("Baupläne der Orga", "The org's blueprints"),
             &rows,
-            ctx.say("Nichts gefunden. Baupläne teilen die Mitglieder aus VerseKit.", "Nothing found. Members share blueprints from VerseKit."),
+            ctx.say(
+                "Nichts gefunden. Baupläne teilen die Mitglieder aus VerseKit.",
+                "Nothing found. Members share blueprints from VerseKit."
+            ),
         ),
     );
     shell(ctx, "/blueprints", ctx.say("Baupläne", "Blueprints"), &body, 200)
@@ -1036,7 +1120,12 @@ fn order_meta(ctx: &Ctx, order: &Value) -> String {
     let mut meta = vec![badge(label, class)];
     meta.push(format!("<span>{} %</span>", (progress(order) * 100.0).round()));
     if !text(order, "due").is_empty() {
-        meta.push(format!("<span>{}{} {}</span>", icon("timer"), ctx.say("Frist", "Due"), escape_html(text(order, "due"))));
+        meta.push(format!(
+            "<span>{}{} {}</span>",
+            icon("timer"),
+            ctx.say("Frist", "Due"),
+            escape_html(text(order, "due"))
+        ));
     }
     if !text(order, "location").is_empty() {
         meta.push(format!("<span>{}{}</span>", icon("map-pin"), escape_html(text(order, "location"))));
@@ -1062,7 +1151,8 @@ fn orders(ctx: &Ctx) -> Response {
         .filter(|o| wanted == "all" || text(o, "status") == wanted)
         .filter(|o| {
             let items: Vec<&str> = lines_of(o).iter().map(|l| text(l, "item")).collect();
-            found(&needle, &[text(o, "title"), text(o, "location"), text(o, "note")]) || items.iter().any(|i| found(&needle, &[i]))
+            found(&needle, &[text(o, "title"), text(o, "location"), text(o, "note")])
+                || items.iter().any(|i| found(&needle, &[i]))
         })
         .map(|o| {
             format!(
@@ -1085,8 +1175,10 @@ fn orders(ctx: &Ctx) -> Response {
     .iter()
     .map(|(v, l)| format!("<option value=\"{v}\"{}>{l}</option>", if *v == wanted { " selected" } else { "" }))
     .collect();
-    let select =
-        format!("<label class=\"unsichtbar\" for=\"s\">{}</label><select id=\"s\" name=\"status\">{options}</select>", ctx.say("Zustand", "State"));
+    let select = format!(
+        "<label class=\"unsichtbar\" for=\"s\">{}</label><select id=\"s\" name=\"status\">{options}</select>",
+        ctx.say("Zustand", "State")
+    );
     let body = format!(
         "{new}{search}{count}{card}",
         new = if ctx.role >= Role::Logistics {
@@ -1099,14 +1191,21 @@ fn orders(ctx: &Ctx) -> Response {
         } else {
             String::new()
         },
-        search = search_form(ctx, &ctx.at("/orders"),
+        search = search_form(
+            ctx,
+            &ctx.at("/orders"),
             &q,
             &select,
             !q.is_empty() || wanted != "open",
             ctx.say("Titel, Ware oder Ort", "Title, item or place")
         ),
         count = count_line(ctx, rows.len(), total),
-        card = list_card("clipboard-list", ctx.say("Aufträge", "Orders"), &rows, ctx.say("Kein Auftrag passt.", "No order matches.")),
+        card = list_card(
+            "clipboard-list",
+            ctx.say("Aufträge", "Orders"),
+            &rows,
+            ctx.say("Kein Auftrag passt.", "No order matches.")
+        ),
     );
     shell(ctx, "/orders", ctx.say("Aufträge", "Orders"), &body, 200)
 }
@@ -1139,7 +1238,10 @@ fn order_view(ctx: &Ctx) -> Response {
     } else if !ctx.query("geschlossen").is_empty() {
         note_box(
             Tone::Good,
-            ctx.say("Geschlossen. Mitglieder können nichts mehr dazu liefern.", "Closed. Members can no longer deliver to it."),
+            ctx.say(
+                "Geschlossen. Mitglieder können nichts mehr dazu liefern.",
+                "Closed. Members can no longer deliver to it.",
+            ),
         )
     } else if !ctx.query("offen").is_empty() {
         note_box(Tone::Good, ctx.say("Wieder offen.", "Open again."))
@@ -1165,14 +1267,22 @@ fn order_view(ctx: &Ctx) -> Response {
         .collect();
     let (status, class) = status_label(text(&order, "status"), ctx.de);
     let mut facts = format!("<dt>{}</dt><dd>{}</dd>", ctx.say("Zustand", "State"), badge(status, class));
-    facts.push_str(&format!("<dt>{}</dt><dd>{} %</dd>", ctx.say("Geliefert", "Delivered"), (progress(&order) * 100.0).round()));
+    facts.push_str(&format!(
+        "<dt>{}</dt><dd>{} %</dd>",
+        ctx.say("Geliefert", "Delivered"),
+        (progress(&order) * 100.0).round()
+    ));
     for (key, de, en) in [("location", "Ort", "Place"), ("due", "Frist", "Due")] {
         if !text(&order, key).is_empty() {
             facts.push_str(&format!("<dt>{}</dt><dd>{}</dd>", ctx.say(de, en), escape_html(text(&order, key))));
         }
     }
     if !text(&order, "note").is_empty() {
-        facts.push_str(&format!("<dt>{}</dt><dd class=\"notiz\">{}</dd>", ctx.say("Notiz", "Note"), escape_html(text(&order, "note"))));
+        facts.push_str(&format!(
+            "<dt>{}</dt><dd class=\"notiz\">{}</dd>",
+            ctx.say("Notiz", "Note"),
+            escape_html(text(&order, "note"))
+        ));
     }
     let deliveries: Vec<String> = booked.iter().map(|d| delivery_row(ctx, d, false)).collect();
     let order_id = escape_html(text(&order, "id"));
@@ -1217,7 +1327,8 @@ fn order_view(ctx: &Ctx) -> Response {
         head = ctx.say("Auftrag", "Order"),
         package = icon("package"),
         goods_head = ctx.say("Waren", "Goods"),
-        deliveries = list_card("package-plus",
+        deliveries = list_card(
+            "package-plus",
             ctx.say("Gebuchte Lieferungen", "Deliveries booked"),
             &deliveries,
             ctx.say("Noch keine Lieferung.", "No delivery yet."),
@@ -1293,7 +1404,8 @@ impl Draft {
                 continue;
             }
             if item.is_empty() {
-                return Err(pick(de, "Zeile {n}: Ware oder Teil fehlt.", "Row {n}: the good or part is missing.").replace("{n}", &n));
+                return Err(pick(de, "Zeile {n}: Ware oder Teil fehlt.", "Row {n}: the good or part is missing.")
+                    .replace("{n}", &n));
             }
             let item = clean(item, MAX_TEXT, false, pick(de, "Ware oder Teil", "Good or part"), de)?;
             let amount = quantity
@@ -1302,8 +1414,12 @@ impl Draft {
                 .ok()
                 .filter(|q| q.is_finite() && *q > 0.0 && *q <= 1e9)
                 .ok_or_else(|| {
-                    pick(de, "Zeile {n}: Die Menge muss eine Zahl über 0 sein.", "Row {n}: the quantity must be a number above 0.")
-                        .replace("{n}", &n)
+                    pick(
+                        de,
+                        "Zeile {n}: Die Menge muss eine Zahl über 0 sein.",
+                        "Row {n}: the quantity must be a number above 0.",
+                    )
+                    .replace("{n}", &n)
                 })?;
             let unit = line[2].trim();
             if !matches!(unit, "" | "scu" | "cscu") {
@@ -1320,7 +1436,12 @@ impl Draft {
             lines.push((item, amount, unit.to_string()));
         }
         if lines.is_empty() {
-            return Err(pick(de, "Der Auftrag braucht mindestens eine Ware oder ein Teil.", "The order needs at least one good or part.").into());
+            return Err(pick(
+                de,
+                "Der Auftrag braucht mindestens eine Ware oder ein Teil.",
+                "The order needs at least one good or part.",
+            )
+            .into());
         }
         if lines.len() > MAX_LINES {
             return Err(pick(de, "Höchstens 50 Waren je Auftrag.", "At most 50 goods per order.").into());
@@ -1331,7 +1452,12 @@ impl Draft {
         let note = clean(&self.note, MAX_NOTE, true, pick(de, "Notiz", "Note"), de)?;
         let due = self.due.trim().to_string();
         if !due.is_empty() && !is_date(&due) {
-            return Err(pick(de, "Die Frist muss ein Datum sein (JJJJ-MM-TT).", "The due date must be a date (YYYY-MM-DD).").into());
+            return Err(pick(
+                de,
+                "Die Frist muss ein Datum sein (JJJJ-MM-TT).",
+                "The due date must be a date (YYYY-MM-DD).",
+            )
+            .into());
         }
         Ok(Checked { title, location, due, note, lines })
     }
@@ -1359,7 +1485,9 @@ fn is_date(text: &str) -> bool {
     if year.len() != 4 || month.len() != 2 || day.len() != 2 || !text.chars().all(|c| c.is_ascii_digit() || c == '-') {
         return false;
     }
-    let (Ok(year), Ok(month), Ok(day)) = (year.parse::<u32>(), month.parse::<u32>(), day.parse::<u32>()) else { return false };
+    let (Ok(year), Ok(month), Ok(day)) = (year.parse::<u32>(), month.parse::<u32>(), day.parse::<u32>()) else {
+        return false;
+    };
     let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
     let days = match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -1400,7 +1528,8 @@ fn order_form(ctx: &Ctx, id: Option<&str>, draft: &Draft, note: Option<&str>, st
         Some(_) => (ctx.at("/orders/edit"), ctx.say("Auftrag bearbeiten", "Edit order")),
         None => (ctx.at("/orders/new"), ctx.say("Neuer Auftrag", "New order")),
     };
-    let hidden_id = id.map(|i| format!("<input type=\"hidden\" name=\"id\" value=\"{}\">", escape_html(i))).unwrap_or_default();
+    let hidden_id =
+        id.map(|i| format!("<input type=\"hidden\" name=\"id\" value=\"{}\">", escape_html(i))).unwrap_or_default();
     let back = id.map_or_else(|| ctx.at("/orders"), |i| format!("{}?id={}", ctx.at("/orders/view"), percent_encode(i)));
     let body = format!(
         "{note}<section class=\"karte\"><h2>{clip}{head}</h2>\
@@ -1423,7 +1552,10 @@ fn order_form(ctx: &Ctx, id: Option<&str>, draft: &Draft, note: Option<&str>, st
         hidden = ctx.hidden(),
         title_label = ctx.say("Titel", "Title"),
         title_value = escape_html(&draft.title),
-        title_hint = ctx.say("Leer lassen: der Auftrag heißt wie die erste Ware.", "Leave empty: the order is named after the first good."),
+        title_hint = ctx.say(
+            "Leer lassen: der Auftrag heißt wie die erste Ware.",
+            "Leave empty: the order is named after the first good."
+        ),
         goods = ctx.say("Waren oder Teile", "Goods or parts"),
         rows_hint = ctx.say(
             "Leere Zeilen zählen nicht. Für mehr Zeilen speichern und wieder bearbeiten.",
@@ -1469,12 +1601,10 @@ fn save_order(ctx: &Ctx, edit: bool) -> Response {
                     break candidate;
                 }
             };
-            let items: Vec<Value> = checked
-                .lines
-                .iter()
-                .map(|(item, quantity, unit)| line_json(item, *quantity, unit, 0.0))
-                .collect();
-            let mut order = json!({ "id": id, "title": checked.title, "status": "open", "items": items, "created": ctx.now });
+            let items: Vec<Value> =
+                checked.lines.iter().map(|(item, quantity, unit)| line_json(item, *quantity, unit, 0.0)).collect();
+            let mut order =
+                json!({ "id": id, "title": checked.title, "status": "open", "items": items, "created": ctx.now });
             extras(&mut order, &checked);
             state.orders.push(order);
             id
@@ -1493,11 +1623,15 @@ fn save_order(ctx: &Ctx, edit: bool) -> Response {
                 return order_form(ctx, Some(&id), &draft, Some(closed), 409);
             }
             let old = lines_of(order).to_vec();
-            if let Some(kept) = old.iter().find(|l| {
-                amount(l, "delivered") > 0.0 && !checked.lines.iter().any(|(i, _, _)| i == text(l, "item"))
-            }) {
+            if let Some(kept) = old
+                .iter()
+                .find(|l| amount(l, "delivered") > 0.0 && !checked.lines.iter().any(|(i, _, _)| i == text(l, "item")))
+            {
                 let error = ctx
-                    .say("{i} hat schon Lieferungen und bleibt im Auftrag.", "{i} already has deliveries and stays in the order.")
+                    .say(
+                        "{i} hat schon Lieferungen und bleibt im Auftrag.",
+                        "{i} already has deliveries and stays in the order.",
+                    )
                     .replace("{i}", text(kept, "item"));
                 drop(state);
                 return order_form(ctx, Some(&id), &draft, Some(&error), 422);
@@ -1506,7 +1640,8 @@ fn save_order(ctx: &Ctx, edit: bool) -> Response {
                 .lines
                 .iter()
                 .map(|(item, quantity, unit)| {
-                    let delivered = old.iter().find(|l| text(l, "item") == item).map_or(0.0, |l| amount(l, "delivered"));
+                    let delivered =
+                        old.iter().find(|l| text(l, "item") == item).map_or(0.0, |l| amount(l, "delivered"));
                     line_json(item, *quantity, unit, delivered)
                 })
                 .collect();
@@ -1585,7 +1720,9 @@ fn deliveries(ctx: &Ctx) -> Response {
             "confirmed" => d.get("confirmed").is_some(),
             _ => true,
         })
-        .filter(|d| found(&needle, &[text(d, "title"), &ctx.server.member_name(text(d, "member")), &delivery_items(ctx, d)]))
+        .filter(|d| {
+            found(&needle, &[text(d, "title"), &ctx.server.member_name(text(d, "member")), &delivery_items(ctx, d)])
+        })
         .map(|d| delivery_row(ctx, d, true))
         .collect();
     drop(state);
@@ -1597,8 +1734,10 @@ fn deliveries(ctx: &Ctx) -> Response {
     .iter()
     .map(|(v, l)| format!("<option value=\"{v}\"{}>{l}</option>", if *v == wanted { " selected" } else { "" }))
     .collect();
-    let select =
-        format!("<label class=\"unsichtbar\" for=\"s\">{}</label><select id=\"s\" name=\"status\">{options}</select>", ctx.say("Zustand", "State"));
+    let select = format!(
+        "<label class=\"unsichtbar\" for=\"s\">{}</label><select id=\"s\" name=\"status\">{options}</select>",
+        ctx.say("Zustand", "State")
+    );
     let note = if ctx.query("bestaetigt").is_empty() {
         String::new()
     } else {
@@ -1615,10 +1754,14 @@ fn deliveries(ctx: &Ctx) -> Response {
             ctx.say("Auftrag, Ware oder Mitglied", "Order, item or member")
         ),
         count = count_line(ctx, rows.len(), total),
-        card = list_card("package-plus",
+        card = list_card(
+            "package-plus",
             ctx.say("Lieferungen", "Deliveries"),
             &rows,
-            ctx.say("Nichts gefunden. Lieferungen buchen die Mitglieder aus VerseKit.", "Nothing found. Members book deliveries from VerseKit."),
+            ctx.say(
+                "Nichts gefunden. Lieferungen buchen die Mitglieder aus VerseKit.",
+                "Nothing found. Members book deliveries from VerseKit."
+            ),
         ),
     );
     shell(ctx, "/deliveries", ctx.say("Lieferungen", "Deliveries"), &body, 200)
@@ -1637,7 +1780,11 @@ fn delivery_row(ctx: &Ctx, d: &Value, listed: bool) -> String {
     } else {
         format!("<span class=\"titel\">{}</span>", escape_html(&delivery_items(ctx, d)))
     };
-    let goods = if listed { format!("<span>{}{}</span>", icon("package"), escape_html(&delivery_items(ctx, d))) } else { String::new() };
+    let goods = if listed {
+        format!("<span>{}{}</span>", icon("package"), escape_html(&delivery_items(ctx, d)))
+    } else {
+        String::new()
+    };
     let (mark, button) = match d.get("confirmed") {
         Some(confirmed) => {
             let label = ctx.say("Bestätigt von {n}", "Confirmed by {n}").replace("{n}", text(confirmed, "by"));
@@ -1721,9 +1868,15 @@ mod tests {
 
     #[test]
     fn a_form_from_another_site_is_not_the_own() {
-        let own = Request::new("POST", "/admin/x", &[("Host", "orga.example.org"), ("Origin", "https://orga.example.org")], b"");
+        let own = Request::new(
+            "POST",
+            "/admin/x",
+            &[("Host", "orga.example.org"), ("Origin", "https://orga.example.org")],
+            b"",
+        );
         assert!(same_origin(&own));
-        let other = Request::new("POST", "/admin/x", &[("Host", "orga.example.org"), ("Origin", "https://evil.example")], b"");
+        let other =
+            Request::new("POST", "/admin/x", &[("Host", "orga.example.org"), ("Origin", "https://evil.example")], b"");
         assert!(!same_origin(&other));
         let null = Request::new("POST", "/admin/x", &[("Host", "orga.example.org"), ("Origin", "null")], b"");
         assert!(!same_origin(&null));

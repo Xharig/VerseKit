@@ -313,8 +313,7 @@ pub struct Share {
 
 /// Gives every row its part. Without `snap` everything is personal.
 pub fn attach(rows: &[RowRef], snap: Option<&Snapshot>) -> Vec<Share> {
-    let mut out: Vec<Share> =
-        rows.iter().map(|row| Share { personal: row.amount, shared: 0.0, lot: None }).collect();
+    let mut out: Vec<Share> = rows.iter().map(|row| Share { personal: row.amount, shared: 0.0, lot: None }).collect();
     let Some(snap) = snap else { return out };
     let mut by_lot: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (at, row) in rows.iter().enumerate() {
@@ -509,15 +508,7 @@ mod tests {
                             {"orgUnit": {}, "quantity": {"amount": 4, "unit": "SCU"}}]}}"#;
 
     fn row(lookup: &str, quality: Option<i64>, place: &str, amount: f64) -> RowRef {
-        RowRef {
-            lookup: lookup.into(),
-            raw: true,
-            item: false,
-            quality,
-            place: place.into(),
-            stolen: false,
-            amount,
-        }
+        RowRef { lookup: lookup.into(), raw: true, item: false, quality, place: place.into(), stolen: false, amount }
     }
 
     fn snap() -> Snapshot {
@@ -584,7 +575,11 @@ mod tests {
         assert_eq!(gap_of("Mirage", "Orison", Some("bt-mirage|orison|0|0"), &snap), Some(Gap::Refused));
         assert_eq!(gap_of("Mirage", "Orison", Some("bt-other|orison|0|0"), &snap), None, "another lot");
         assert_eq!(gap_of("Mirage", "Orison", None, &snap), None, "a row never resolved has no lot to be refused");
-        assert_eq!(gap_of("Iron", "Orison", Some("bt-iron|orison|500|0"), &snap), None, "a conflict is decided elsewhere");
+        assert_eq!(
+            gap_of("Iron", "Orison", Some("bt-iron|orison|500|0"), &snap),
+            None,
+            "a conflict is decided elsewhere"
+        );
         assert_eq!(snap.refused.get("bt-mirage|orison|0|0").map(String::as_str), Some("AMBIGUOUS"));
     }
 
@@ -737,4 +732,3 @@ mod tests {
         assert_eq!(reason_key("SOMETHING"), None);
     }
 }
-

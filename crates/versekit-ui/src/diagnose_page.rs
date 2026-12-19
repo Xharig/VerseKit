@@ -30,12 +30,12 @@
 //! date builds a fresh one first (sending then waits for the player to read
 //! it).
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, Role, TextStyle, Ui, WidgetInfo};
 use versekit_core::basetool::http::{HttpTransport, Transport};
@@ -177,6 +177,7 @@ pub struct Picture {
 struct Inputs {
     reporter: String,
     message: String,
+    wish: bool,
     lang: Lang,
 }
 
@@ -199,6 +200,8 @@ pub struct DiagnoseState {
     /// one is stored.
     suggested: String,
     message: String,
+    /// The report is a wish or an improvement, not an error report.
+    wish: bool,
     pictures: Vec<Picture>,
     consent: bool,
     shown: Option<Shown>,
@@ -248,6 +251,7 @@ impl DiagnoseState {
             via,
             open_url: browser::open_in_browser,
             message: String::new(),
+            wish: false,
             pictures: Vec::new(),
             shown: None,
             job: None,
@@ -325,6 +329,15 @@ impl DiagnoseState {
         self.message = text.to_string();
     }
 
+    /// Whether the report is a wish or an improvement (else an error report).
+    pub fn is_wish(&self) -> bool {
+        self.wish
+    }
+
+    pub fn set_wish(&mut self, wish: bool) {
+        self.wish = wish;
+    }
+
     pub fn set_reporter(&mut self, name: &str) {
         self.reporter = name.to_string();
     }
@@ -362,6 +375,7 @@ impl DiagnoseState {
         Inputs {
             reporter: self.reporter.trim().to_string(),
             message: self.message.trim().to_string(),
+            wish: self.wish,
             lang: language::current(),
         }
     }
@@ -434,6 +448,7 @@ impl DiagnoseState {
             env,
             reporter: Some(&inputs.reporter),
             message: &inputs.message,
+            wish: inputs.wish,
             error_count: ERRORS_SHOWN,
         };
         let facts = facts_of::collect(&request);
@@ -717,7 +732,7 @@ impl DiagnoseState {
         // Without a sentence the first click asks for one; the second sends all the same.
         if self.message.trim().is_empty() && !self.asked_for_sentence {
             self.asked_for_sentence = true;
-            self.say(t("s_di_ohne_satz"), Tone::Bad);
+            self.say(t(if self.wish { "s_di_ohne_satz_wunsch" } else { "s_di_ohne_satz" }), Tone::Bad);
             return;
         }
         self.asked_for_sentence = false;
@@ -853,8 +868,7 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut DiagnoseState) {
                 widgets::loading(row, scheme, &t("s_di_ab_laeuft"));
             }
             let issue_word = t("s_di_melden");
-            if row.add(widgets::Button::new(&issue_word, ButtonKind::Strong, scheme).icon("external-link")).clicked()
-            {
+            if row.add(widgets::Button::new(&issue_word, ButtonKind::Strong, scheme).icon("external-link")).clicked() {
                 state.open_issue(row.ctx());
             }
             let copy_word = t("s_di_kopieren");
@@ -901,8 +915,7 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut DiagnoseState) {
         let hint = t("s_pl_melder");
         wide_row(ui, scheme, &t("s_melder"), &t("s_melderv_h"), |ui| {
             let before = state.reporter.clone();
-            let response =
-                ui.add(widgets::text_field(&mut state.reporter, &hint, scheme).desired_width(f32::INFINITY));
+            let response = ui.add(widgets::text_field(&mut state.reporter, &hint, scheme).desired_width(f32::INFINITY));
             if response.changed() && state.reporter != before {
                 state.last_edit = now;
             }
@@ -911,9 +924,28 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut DiagnoseState) {
             }
         });
 
+        // The kind of the report: an error, or a wish or an improvement.
+        wide_row(ui, scheme, &t("s_di_art"), &t("s_di_art_h"), |ui| {
+            ui.horizontal_wrapped(|row| {
+                for (wish, key) in [(false, "s_di_art_fehler"), (true, "s_di_art_wunsch")] {
+                    let word = t(key);
+                    let chosen = state.wish == wish;
+                    let answer = widgets::radio(row, scheme, chosen, &word);
+                    if answer.clicked() && !chosen {
+                        state.wish = wish;
+                        state.last_edit = now;
+                    }
+                }
+            });
+        });
+
         // The sentence of the player.
-        let message_hint = t("s_meldung");
-        wide_row(ui, scheme, &message_hint, &t("s_meldungv_h"), |ui| {
+        let (message_hint, message_h, empty_h) = if state.wish {
+            (t("s_meldung_wunsch"), t("s_meldungv_wunsch_h"), t("s_di_ohne_satz_feld_wunsch"))
+        } else {
+            (t("s_meldung"), t("s_meldungv_h"), t("s_di_ohne_satz_feld"))
+        };
+        wide_row(ui, scheme, &message_hint, &message_h, |ui| {
             let edit = widgets::text_area(&mut state.message, &message_hint, scheme)
                 .desired_rows(4)
                 .desired_width(f32::INFINITY);
@@ -921,7 +953,7 @@ pub fn show(ui: &mut Ui, scheme: &Scheme, state: &mut DiagnoseState) {
                 state.last_edit = now;
             }
             if state.asked_for_sentence && state.message.trim().is_empty() {
-                small(ui, &t("s_di_ohne_satz_feld"), color(scheme.red_text()));
+                small(ui, &empty_h, color(scheme.red_text()));
             }
         });
 
@@ -1094,6 +1126,52 @@ mod tests {
             !state.is_sending()
         });
         assert_eq!(transport.seen.lock().map(|s| s.len()).unwrap_or(0), 1, "the second click sends");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The choice "Fehler melden / Wunsch oder Verbesserung" is on the page; a wish changes the question over the
+    /// field, and the report that goes out says its kind and puts the sentence under its own heading.
+    #[test]
+    fn a_wish_goes_out_with_its_kind_over_the_same_way() {
+        let _german = german();
+        let (mut state, transport, dir) = state_in("wunsch", 200);
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        let texts = |output: &egui::FullOutput| -> Vec<String> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let seen = texts(&run_frame(&ctx, &mut state, Vec::new()));
+        for key in ["s_di_art_fehler", "s_di_art_wunsch", "s_meldung"] {
+            assert!(seen.contains(&t(key)), "{key}: {seen:?}");
+        }
+        assert!(!state.is_wish(), "an error report at first");
+        state.set_wish(true);
+        state.message = "Die Seitenleiste soll kürzer sein".into();
+        let seen = texts(&run_frame(&ctx, &mut state, Vec::new()));
+        assert!(seen.contains(&t("s_meldung_wunsch")) && !seen.contains(&t("s_meldung")), "{seen:?}");
+        wait_for_report(&ctx, &mut state);
+        let shown = state.shown_text().unwrap_or_default().to_string();
+        assert!(
+            shown.contains(&t("b_art_wunsch")) && shown.contains(&format!("## {}", t("b_meldung_wunsch"))),
+            "{shown}"
+        );
+        state.consent = true;
+        state.send(&ctx);
+        crate::wait_for(|| {
+            run_frame(&ctx, &mut state, Vec::new());
+            !state.is_sending()
+        });
+        let sent = transport.seen.lock().map(|s| s.clone()).unwrap_or_default();
+        assert_eq!(sent.len(), 1, "the same way: one request");
+        let body = String::from_utf8_lossy(sent[0].body.as_deref().unwrap_or_default()).to_string();
+        assert!(body.contains(&t("b_art_wunsch")) && body.contains(&t("b_meldung_wunsch")), "{body}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1418,5 +1496,4 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(findings.is_empty(), "abgeschnitten ({}):\n{}", findings.len(), findings.join("\n"));
     }
-
 }

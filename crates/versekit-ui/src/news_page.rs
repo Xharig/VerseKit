@@ -270,7 +270,8 @@ fn version_head(ui: &mut Ui, scheme: &Scheme, shown: &Shown, changes: usize, ope
             }
         });
         let response = head.response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, shown.entry.version.clone()));
+        response
+            .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, shown.entry.version.clone()));
         clickable(ui, scheme, &response, background);
         clicked = response.clicked();
     });
@@ -300,7 +301,12 @@ fn point_card(ui: &mut Ui, scheme: &Scheme, kind: Kind, point: &Point, whole: bo
                 }
                 row.vertical(|text| {
                     if !point.name.is_empty() {
-                        text.add(egui::Label::new(widgets::bold(text, &point.name, egui::TextStyle::Body).color(color(scheme.fg))).wrap());
+                        text.add(
+                            egui::Label::new(
+                                widgets::bold(text, &point.name, egui::TextStyle::Body).color(color(scheme.fg)),
+                            )
+                            .wrap(),
+                        );
                     }
                     text.add(egui::Label::new(&point.first).wrap());
                     if more && whole {

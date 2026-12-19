@@ -33,8 +33,12 @@ pub const CLIENT_ID: &str = "versekit";
 pub const HOMEPAGE: &str = "https://versekit.xharig.com";
 
 /// The variables that change the connection; any of them set shows a note.
-pub const OVERRIDE_VARS: [&str; 4] =
-    [crate::envvars::ENV_BASETOOL_ISSUER, crate::envvars::ENV_BASETOOL_API, crate::envvars::ENV_BASETOOL_CLIENT, crate::envvars::ENV_BASETOOL_CA];
+pub const OVERRIDE_VARS: [&str; 4] = [
+    crate::envvars::ENV_BASETOOL_ISSUER,
+    crate::envvars::ENV_BASETOOL_API,
+    crate::envvars::ENV_BASETOOL_CLIENT,
+    crate::envvars::ENV_BASETOOL_CA,
+];
 
 /// Issuer, API address and client id; the real ones unless a test
 /// environment is set.
@@ -90,6 +94,11 @@ impl Config {
     /// The website of the Basetool, where the player signs in: the address of the issuer before its `/auth/`.
     pub fn website(&self) -> String {
         self.issuer.split("/auth/").next().unwrap_or(&self.issuer).to_string()
+    }
+
+    /// The page of the website where the member chooses the new home location after a patch.
+    pub fn home_location_url(&self) -> String {
+        format!("{}/home-location", self.website().trim_end_matches('/'))
     }
 
     pub fn trusted_hosts(&self) -> Vec<String> {
@@ -156,6 +165,15 @@ mod tests {
 
     fn host(vars: &[(&str, &str)]) -> Host {
         Host::new(Flavor::Posix, vars, "/")
+    }
+
+    #[test]
+    fn the_home_location_page_hangs_on_the_website_of_the_configuration_with_one_slash() {
+        let real = Config::from_host(&host(&[]));
+        assert_eq!(real.home_location_url(), format!("{}/home-location", real.website()));
+        let mut slash = real.clone();
+        slash.issuer = "https://basetool.example/".into();
+        assert_eq!(slash.home_location_url(), "https://basetool.example/home-location");
     }
 
     #[test]

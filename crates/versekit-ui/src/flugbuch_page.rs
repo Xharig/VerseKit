@@ -17,8 +17,8 @@
 
 //! The page "Flugbuch", the sixth of the group "Statistik": one box per session, the newest open, the older ones
 //! closed to their head line. An open box shows the legs of the session (a stay at a place, the way to the next one)
-//! and below each leg, indented, what happened in it. Four views choose the lines; the technical ones stand only on
-//! request. The export takes the session opened last, in the same order.
+//! and below each leg, indented, what happened in it; the newest stands on top. Five views choose the lines (one of
+//! them only the places); the technical ones stand only on request. The export takes the session opened last, in the same order.
 //!
 //! ⚠ The flight log stays on this computer. The page reads `flugbuch.json` and the contract log, shows them and
 //! sends nothing; the export is a file or the clipboard, handed on by the player. The shard stands only in the
@@ -35,8 +35,8 @@ use versekit_core::flugbuch_export::{self, Section, What};
 use versekit_core::jsonio::Value;
 use versekit_core::language::{self, Arg, Lang, t, tf};
 use versekit_core::logsource::LogSource;
-use versekit_core::play_stats;
 use versekit_core::paths::{Host, Paths};
+use versekit_core::play_stats;
 use versekit_core::theme::{IconTint, Scheme};
 use versekit_core::{formats, playtime, shard, streamer, telemetry_book, writeguard};
 
@@ -378,7 +378,15 @@ fn sample_session() -> Session {
             event(60, Kind::Place, place("1")),
             event(600, Kind::Place, place("0")),
             event(660, Kind::Target, Data { target: Some("rs_ext_nyx-castra_jp1".to_string()), ..Data::default() }),
-            event(900, Kind::Jump, Data { target: Some("rs_ext_nyx-castra_jp1".to_string()), ship: Some("RSI_Polaris".to_string()), ..Data::default() }),
+            event(
+                900,
+                Kind::Jump,
+                Data {
+                    target: Some("rs_ext_nyx-castra_jp1".to_string()),
+                    ship: Some("RSI_Polaris".to_string()),
+                    ..Data::default()
+                },
+            ),
             event(3500, Kind::End, Data::default()),
         ],
     }
@@ -488,10 +496,7 @@ fn row_text(book: &Book, row: &Row, lang: Lang) -> (String, String) {
         Item::Event(Event { kind: Kind::Loading, data, .. }) => language::tf_in(
             lang,
             "s_flb_e_lade",
-            &[
-                ("0", Arg::from(data.name.clone().unwrap_or_default())),
-                ("1", Arg::from(data.seconds.unwrap_or(0))),
-            ],
+            &[("0", Arg::from(data.name.clone().unwrap_or_default())), ("1", Arg::from(data.seconds.unwrap_or(0)))],
         ),
         _ => String::new(),
     };
@@ -500,7 +505,11 @@ fn row_text(book: &Book, row: &Row, lang: Lang) -> (String, String) {
 
 /// The line of a leg: where, from when to when, the own jumps, and at a place visited before when that was.
 fn leg_text(leg: &Leg, section: &Section, lang: Lang) -> String {
-    let span = language::tf_in(lang, "s_flb_a_spanne", &[("0", Arg::from(short_clock(leg.from))), ("1", Arg::from(short_clock(leg.to)))]);
+    let span = language::tf_in(
+        lang,
+        "s_flb_a_spanne",
+        &[("0", Arg::from(short_clock(leg.from))), ("1", Arg::from(short_clock(leg.to)))],
+    );
     let mut parts = vec![flugbuch_export::section_text(section, lang), span];
     parts.extend(flugbuch_export::jumps_text(section.jumps, lang));
     if let Stretch::Stay { before: Some(before), .. } = leg.stretch {
@@ -517,9 +526,14 @@ fn leg_text(leg: &Leg, section: &Section, lang: Lang) -> String {
 /// The lines of a session in a view: each leg, below it the lines of the view that happened in it. With a search,
 /// a leg whose own line holds the word keeps all of them, any other only the lines that hold it.
 fn filter(book: &Book, session: &Session, lens: Lens, technical: bool, needle: &str, lang: Lang) -> Filtered {
-    let mut entries = Vec::new();
+    // One group per leg: the leg and its lines. The groups stand newest first, and so do the lines inside a group;
+    // the export keeps the time order.
+    let mut groups: Vec<Vec<Entry>> = Vec::new();
     let mut sections = Vec::new();
     for leg in book.legs(session) {
+        if !lens.shows_leg(&leg.stretch) {
+            continue;
+        }
         let mut section = flugbuch_export::section_of(&leg, lang, Vec::new());
         let head = leg_text(&leg, &section, lang);
         let hit = needle.is_empty() || head.to_lowercase().contains(needle);
@@ -539,10 +553,13 @@ fn filter(book: &Book, session: &Session, lens: Lens, technical: bool, needle: &
         if lines.is_empty() && !(hit && lens.keeps_quiet_legs()) {
             continue;
         }
-        entries.push(Entry::Leg { icon: leg_icon(&leg), text: head });
-        entries.extend(lines);
+        lines.reverse();
+        let mut group = vec![Entry::Leg { icon: leg_icon(&leg), text: head }];
+        group.extend(lines);
+        groups.push(group);
         sections.push(section);
     }
+    let entries = groups.into_iter().rev().flatten().collect();
     Filtered { entries, sections, metrics: None }
 }
 
@@ -714,7 +731,8 @@ fn session_head(ui: &mut Ui, scheme: &Scheme, open: bool, title: &str, below: &s
         let icon = if open { "chevron-down" } else { "chevron-right" };
         if let Some(image) = crate::icons::themed(icon, scheme, tint, ICON_SIZE) {
             let top = rect.min.y + 4.0 + (head.size().y - ICON_SIZE).max(0.0) / 2.0;
-            image.paint_at(ui, egui::Rect::from_min_size(egui::pos2(rect.min.x + 4.0, top), vec2(ICON_SIZE, ICON_SIZE)));
+            image
+                .paint_at(ui, egui::Rect::from_min_size(egui::pos2(rect.min.x + 4.0, top), vec2(ICON_SIZE, ICON_SIZE)));
         }
         let left = rect.min.x + 4.0 + chevron;
         let top = rect.min.y + 4.0;
@@ -827,9 +845,11 @@ fn entry_row(ui: &mut Ui, scheme: &Scheme, entry: &Entry, height: f32, time_widt
     let line = ui.text_style_height(&TextStyle::Body).max(ICON_SIZE);
     let top = rect.min.y + 4.0;
     let at = |x: f32, width: f32| egui::Rect::from_min_size(egui::pos2(x, top), vec2(width, line));
-    let icon_at = |x: f32| egui::Rect::from_min_size(egui::pos2(x, top + (line - ICON_SIZE) / 2.0), vec2(ICON_SIZE, ICON_SIZE));
+    let icon_at =
+        |x: f32| egui::Rect::from_min_size(egui::pos2(x, top + (line - ICON_SIZE) / 2.0), vec2(ICON_SIZE, ICON_SIZE));
     let text_x = rect.min.x + text_offset(entry, time_width);
-    let text_room = egui::Rect::from_min_max(egui::pos2(text_x, top), egui::pos2(rect.max.x.max(text_x + 1.0), rect.max.y));
+    let text_room =
+        egui::Rect::from_min_max(egui::pos2(text_x, top), egui::pos2(rect.max.x.max(text_x + 1.0), rect.max.y));
     let beside = egui::Layout::top_down(egui::Align::Min);
     match entry {
         Entry::Leg { icon, text } => {
@@ -878,10 +898,15 @@ fn export(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, st
     let preview: Vec<&str> = text.lines().filter(|line| !line.is_empty()).take(PREVIEW_LINES + 1).collect();
     ui.add(egui::Label::new(RichText::new(preview.join("\n")).monospace().small().color(color(scheme.sub))).wrap());
     let shown = count.min(PREVIEW_LINES);
-    small(ui, scheme, &tf("s_flb_export_zeilen", &[("shown", Arg::from(shown as i64)), ("total", Arg::from(count as i64))]));
+    small(
+        ui,
+        scheme,
+        &tf("s_flb_export_zeilen", &[("shown", Arg::from(shown as i64)), ("total", Arg::from(count as i64))]),
+    );
     ui.add_space(GAP);
     let mut pressed = None;
-    let (copy_text, text_text, json_text) = (t("s_flb_export_kopieren"), t("s_flb_export_text"), t("s_flb_export_json"));
+    let (copy_text, text_text, json_text) =
+        (t("s_flb_export_kopieren"), t("s_flb_export_text"), t("s_flb_export_json"));
     ui.horizontal_wrapped(|row| {
         let copy = widgets::Button::new(&copy_text, ButtonKind::Normal, scheme).icon("copy");
         if row.add(copy).on_hover_text(t("s_flb_export_kopieren_tip")).clicked() {
@@ -908,7 +933,8 @@ fn export(ui: &mut Ui, scheme: &Scheme, state: &mut FlightState, view: &View, st
 
 impl FlightState {
     fn ask_save(&mut self, ctx: &egui::Context, session: &Session, format: Format) {
-        let day = formats::local_time(session.start).map_or_else(String::new, |time| formats::strftime("%Y-%m-%d", &time));
+        let day =
+            formats::local_time(session.start).map_or_else(String::new, |time| formats::strftime("%Y-%m-%d", &time));
         let (extension, label) = match format {
             Format::Text => ("txt", "Text"),
             Format::Json => ("json", "JSON"),
@@ -955,7 +981,9 @@ impl FlightState {
         };
         self.notice = Some(match std::fs::write(&target, body) {
             Ok(()) => {
-                let name = std::path::Path::new(&target).file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                let name = std::path::Path::new(&target)
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
                 tf("s_flb_export_gespeichert", &[("name", Arg::from(name))])
             }
             Err(_) => t("s_flb_export_fehler"),

@@ -79,7 +79,9 @@ impl fmt::Display for Error {
             Self::Contracts { .. } => f.write_str("cannot read the contracts of the game data with p4kx"),
             Self::Slots { .. } => f.write_str("cannot read the slots of the ships of the game data with p4kx"),
             Self::Reputation { .. } => f.write_str("cannot read the reputation of the game data with p4kx"),
-            Self::Places { .. } => f.write_str("cannot read the places of the raw materials of the game data with p4kx"),
+            Self::Places { .. } => {
+                f.write_str("cannot read the places of the raw materials of the game data with p4kx")
+            }
         }
     }
 }

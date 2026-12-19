@@ -157,17 +157,16 @@ impl Contract {
                     _ => None,
                 },
                 "dependentRequired" => match (rule, value) {
-                    (Value::Object(rules), Value::Object(_)) => rules
-                        .iter()
-                        .filter(|(name, _)| value.get(name).is_some())
-                        .find_map(|(name, needed)| {
+                    (Value::Object(rules), Value::Object(_)) => {
+                        rules.iter().filter(|(name, _)| value.get(name).is_some()).find_map(|(name, needed)| {
                             let Value::Array(needed) = needed else { panic!("{file}: dependentRequired") };
                             let missing = needed
                                 .iter()
                                 .map(|n| n.as_str().expect("dependentRequired"))
                                 .find(|n| value.get(n).is_none())?;
                             Some(format!("{at}: {name} needs {missing}"))
-                        }),
+                        })
+                    }
                     _ => None,
                 },
                 "properties" => match (rule, value) {
@@ -201,9 +200,10 @@ impl Contract {
                     _ => None,
                 },
                 "items" => match value {
-                    Value::Array(items) => {
-                        items.iter().enumerate().find_map(|(i, item)| self.check(file, rule, item, &format!("{at}/{i}")))
-                    }
+                    Value::Array(items) => items
+                        .iter()
+                        .enumerate()
+                        .find_map(|(i, item)| self.check(file, rule, item, &format!("{at}/{i}"))),
                     _ => None,
                 },
                 "minItems" => match value {

@@ -195,7 +195,10 @@ mod tests {
         let reads = Cell::new(0);
         refresh(&paths, "4.10.2", &|| {
             reads.set(reads.get() + 1);
-            Some(vec![("RepStanding_Barter_Rank1_Name".to_string(), 340), ("RepScope_Contractor_Rank1".to_string(), 800)])
+            Some(vec![
+                ("RepStanding_Barter_Rank1_Name".to_string(), 340),
+                ("RepScope_Contractor_Rank1".to_string(), 800),
+            ])
         });
         assert_eq!(reads.get(), 1, "the same game version is read anew for the new format");
         assert_eq!((load(&paths).format, load(&paths).thresholds.len()), (FORMAT, 2));

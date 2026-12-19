@@ -15,7 +15,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Lucide icons (ISC license), one set for all schemes, tinted at runtime.
+//! Lucide icons (ISC license), one set for all schemes, tinted at runtime; beside them the symbols of the game
+//! from CIG (`cig-…`, [`versekit_core::cig_icons`]), tinted the same way.
 //!
 //! The templates are embedded from `tools/symbol-vorlagen/` at build time.
 //! A new icon: copy its SVG from the full Lucide set into that folder.
@@ -54,7 +55,11 @@ pub fn white_svg(svg: &str) -> String {
 fn prepared() -> &'static HashMap<&'static str, Arc<[u8]>> {
     static PREPARED: OnceLock<HashMap<&'static str, Arc<[u8]>>> = OnceLock::new();
     PREPARED.get_or_init(|| {
-        sources::SOURCES.iter().map(|(name, svg)| (*name, Arc::from(white_svg(svg).into_bytes()))).collect()
+        let lucide = sources::SOURCES.iter().map(|(name, svg)| (*name, Arc::from(white_svg(svg).into_bytes())));
+        // The symbols of the game, already white ([`versekit_core::cig_icons`]).
+        let game = versekit_core::cig_icons::names()
+            .filter_map(|name| Some((name, Arc::from(versekit_core::cig_icons::svg(name)?.into_bytes()))));
+        lucide.chain(game).collect()
     })
 }
 
@@ -119,7 +124,8 @@ mod tests {
     #[test]
     fn strokes_are_white_so_tint_works() {
         let svg = source("activity").expect("activity exists");
-        let strongest = |image: &egui::ColorImage| image.pixels().iter().copied().max_by_key(|p| p.a()).expect("pixels");
+        let strongest =
+            |image: &egui::ColorImage| image.pixels().iter().copied().max_by_key(|p| p.a()).expect("pixels");
         let white = strongest(&render(&white_svg(svg)));
         assert!(white.a() > 200 && white.r() > 200 && white.g() > 200 && white.b() > 200, "{white:?}");
         // Counter-check: untouched, the strokes come out black.

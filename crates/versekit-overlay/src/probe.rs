@@ -510,7 +510,9 @@ impl Probe {
             .map(|(i, &(frame, _))| {
                 let end = changes.get(i + 1).map_or(u64::MAX, |c| c.0);
                 match (at(frame), last_between(frame, end).and_then(at)) {
-                    (Some(first), Some(rest)) if first.resolution() == rest.resolution() => share_off(&argb(&rest), &argb(&first)),
+                    (Some(first), Some(rest)) if first.resolution() == rest.resolution() => {
+                        share_off(&argb(&rest), &argb(&first))
+                    }
                     _ => 1.0,
                 }
             })
@@ -749,7 +751,12 @@ fn sample_contracts() -> Vec<ContractLine> {
         complete: false,
     };
     vec![
-        line("Probe Eins", "Probe Eins  →  Baupläne 1/3 · dir fehlt: Helm", &["Fliege los", "Sammle die Kisten"], false),
+        line(
+            "Probe Eins",
+            "Probe Eins  →  Baupläne 1/3 · dir fehlt: Helm",
+            &["Fliege los", "Sammle die Kisten"],
+            false,
+        ),
         line("Probe Zwei", "Probe Zwei  →  Baupläne 0/2", &["Nicht gezeigt"], true),
         line("Probe Drei", "Probe Drei", &[], false),
     ]

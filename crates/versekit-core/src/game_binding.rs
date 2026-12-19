@@ -17,7 +17,7 @@
 
 //! How each action of the game can be pressed from the keyboard, as the player has bound it: the factory setting
 //! and the own changes joined ([`crate::controls::view`] with [`View::All`]), and of the keyboard inputs the first
-//! one whose keys can be sent ([`crate::anti_afk_key::parse`]).
+//! one whose keys can be sent ([`crate::game_keys::parse`]).
 //!
 //! ⚠ The own change wins only on the kind of device it was made on: a stick binding of the player leaves the
 //! factory key on the keyboard. ⚠ An own keyboard line with an empty input is a deleted binding: the action has
@@ -25,8 +25,8 @@
 //! ⚠ An own line in an `actionmap` where the factory setting of the channel does not have the action is no binding
 //! ([`crate::controls::counting`]): the game does not take it, and the group of the action is then the factory's.
 
-use crate::anti_afk_key::{self, Key};
 use crate::controls::{self, Profile, Source, View};
+use crate::game_keys::{self, Key};
 use crate::joysticks::{Binding, Kind};
 
 /// How an action can be pressed.
@@ -94,7 +94,9 @@ pub fn resolve(action: &str, own: &[(String, Vec<Binding>)], profile: &Profile) 
     let Some(map) = map else { return resolve_in(action, &controls::view(View::All, own, profile), own, profile) };
     let here: Vec<(String, Vec<Binding>)> = own
         .iter()
-        .map(|(id, list)| (id.clone(), list.iter().filter(|b| b.action != plain || b.section == map).cloned().collect()))
+        .map(|(id, list)| {
+            (id.clone(), list.iter().filter(|b| b.action != plain || b.section == map).cloned().collect())
+        })
         .collect();
     let mut resolved = resolve_in(plain, &controls::view(View::All, &here, profile), &here, profile);
     resolved.action = action.to_string();
@@ -111,9 +113,10 @@ pub fn known(name: &str, own: &[(String, Vec<Binding>)], profile: &Profile) -> b
 fn resolve_in(action: &str, all: &controls::Devices, own: &[(String, Vec<Binding>)], profile: &Profile) -> Resolved {
     let entries: Vec<&controls::Entry> =
         all.iter().flat_map(|(_, list)| list.iter()).filter(|e| e.action == action && !e.input.is_empty()).collect();
-    let deleted = own.iter().flat_map(|(_, list)| list.iter()).any(|b| {
-        b.action == action && b.kind == Kind::Keyboard && b.input.trim().is_empty()
-    });
+    let deleted = own
+        .iter()
+        .flat_map(|(_, list)| list.iter())
+        .any(|b| b.action == action && b.kind == Kind::Keyboard && b.input.trim().is_empty());
     let group = own
         .iter()
         .flat_map(|(_, list)| list.iter())
@@ -125,14 +128,16 @@ fn resolve_in(action: &str, all: &controls::Devices, own: &[(String, Vec<Binding
     // ⚠ The game keeps one place for keyboard and mouse together and writes keys there as `mo1_lctrl+lshift+m` too:
     // keys on the mouse line are keys of the keyboard, and a line of the player there takes the place of the factory.
     let slot = |source: bool| {
-        entries.iter().filter(move |e| matches!(e.kind, Some(Kind::Keyboard | Kind::Mouse)) && (e.source == Source::Mine) == source)
+        entries.iter().filter(move |e| {
+            matches!(e.kind, Some(Kind::Keyboard | Kind::Mouse)) && (e.source == Source::Mine) == source
+        })
     };
     let mut ordered: Vec<&&controls::Entry> = slot(true).filter(|e| e.kind == Some(Kind::Keyboard)).collect();
     ordered.extend(slot(true).filter(|e| e.kind == Some(Kind::Mouse)));
     ordered.extend(slot(false).filter(|e| e.kind == Some(Kind::Keyboard)));
     ordered.extend(slot(false).filter(|e| e.kind == Some(Kind::Mouse)));
-    // A mouse button or wheel step is sent by the deck too ([`anti_afk_key::parse_with_mouse`]).
-    let sendable = ordered.iter().find_map(|e| anti_afk_key::parse_with_mouse(&e.input).map(|keys| (**e, keys)));
+    // A mouse button or wheel step is sent by the deck too ([`game_keys::parse_with_mouse`]).
+    let sendable = ordered.iter().find_map(|e| game_keys::parse_with_mouse(&e.input).map(|keys| (**e, keys)));
     let how = if let Some((entry, keys)) = sendable {
         let own = entry.source == Source::Mine;
         return Resolved {
@@ -310,7 +315,10 @@ mod tests {
     fn only_on_stick_or_pad_says_so_a_mouse_button_is_pressed_and_nothing_bound_is_unbound() {
         // The deck presses a mouse button itself.
         let mouse = how("v_mouse", "");
-        assert!(matches!(&mouse.how, How::Keyboard { input, keys } if input == "mouse2" && keys[0].is_mouse()), "{mouse:?}");
+        assert!(
+            matches!(&mouse.how, How::Keyboard { input, keys } if input == "mouse2" && keys[0].is_mouse()),
+            "{mouse:?}"
+        );
         assert_eq!(how("v_pad", "").how, How::GamepadOnly);
         assert_eq!(how("v_nothing", "").how, How::Unbound);
         let stick = how(
@@ -325,7 +333,7 @@ mod tests {
         let r = how("v_toggle_mining_laser_type", "");
         let How::Keyboard { input, keys } = &r.how else { panic!("{r:?}") };
         assert_eq!(input, "lalt+mouse1");
-        assert_eq!(keys[0], crate::anti_afk_key::key_of("lalt").expect("alt"));
+        assert_eq!(keys[0], crate::game_keys::key_of("lalt").expect("alt"));
         assert!(keys[1].is_mouse());
         let odd = how(
             "visor_wipe",

@@ -831,7 +831,8 @@ fn creating_refused(folder: &str) -> bool {
         return false;
     }
     let (key, sep) = (place_key(folder), Flavor::native().sep());
-    list.iter().any(|banned| (key == *banned || key.starts_with(&format!("{banned}{sep}"))) && !Path::new(banned).exists())
+    list.iter()
+        .any(|banned| (key == *banned || key.starts_with(&format!("{banned}{sep}"))) && !Path::new(banned).exists())
 }
 
 /// Create a file anew or truncate it, and write the text.
@@ -1139,13 +1140,19 @@ fn take_process_lock() -> bool {
     match taken {
         Taken::Held => true,
         Taken::TimedOut => {
-            errors::record("jsonio.sperre", &format!("another process held the write lock for {limit:?}, going on without it"));
+            errors::record(
+                "jsonio.sperre",
+                &format!("another process held the write lock for {limit:?}, going on without it"),
+            );
             false
         }
         Taken::Unsupported(e) => {
             drop(guard);
             *PROCESS_LOCK.write().unwrap_or_else(|e| e.into_inner()) = None;
-            errors::record("jsonio.sperre", &format!("the file system does not lock files, the lock stays in this process: {e}"));
+            errors::record(
+                "jsonio.sperre",
+                &format!("the file system does not lock files, the lock stays in this process: {e}"),
+            );
             false
         }
     }
@@ -1538,7 +1545,10 @@ mod tests {
             let _lock = lock_saves();
             tx.send(()).unwrap();
         });
-        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "der andere Faden wartet, solange der äußere hält");
+        assert!(
+            rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "der andere Faden wartet, solange der äußere hält"
+        );
         drop(outer);
         // The write lock is one for the whole process: other checks may take it first, on a loaded computer for a while.
         assert!(rx.recv_timeout(Duration::from_secs(120)).is_ok(), "nach dem äußeren Loslassen kommt der andere dran");

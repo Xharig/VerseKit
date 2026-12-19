@@ -25,7 +25,7 @@ use std::time::SystemTime;
 
 use common::channel;
 use versekit_gamedata::corrections::{Correction, Field, Outcome, Section};
-use versekit_gamedata::{Error, GameData, Language, ShownKeys, Source, SourceKind, Text};
+use versekit_gamedata::{Error, Language, ShownKeys, Source, SourceKind, Text};
 
 fn key_text(key: &str, text: &str) -> Text {
     Text { key: Some(key.to_string()), text: Some(text.to_string()) }
@@ -34,7 +34,7 @@ fn key_text(key: &str, text: &str) -> Text {
 #[test]
 fn blueprints_with_item_and_sources() {
     let folder = channel("blueprints");
-    let game = GameData::open(&folder).unwrap();
+    let game = common::open(&folder).unwrap();
     assert_eq!(game.version(), Some("4.12.150.1"));
     assert_eq!(game.branch(), Some("sc-alpha-4.12.0"));
     let texts = game.localization(Language::English).unwrap();
@@ -174,7 +174,7 @@ fn fix(section: Section, record: &str, field: Field, expected: &str) -> Correcti
 #[test]
 fn corrections_apply_while_reading() {
     let folder = channel("corrected");
-    let game = GameData::open(&folder).unwrap();
+    let game = common::open(&folder).unwrap();
     let texts = game.localization(Language::English).unwrap();
     let corrections = [
         fix(Section::Blueprint, "10000000-0000-4000-8000-000000000003", Field::Name, "Meant Rifle"),
@@ -206,7 +206,7 @@ fn corrections_apply_while_reading() {
 #[test]
 fn german_texts_fall_back_to_english() {
     let folder = channel("german");
-    let game = GameData::open(&folder).unwrap();
+    let game = common::open(&folder).unwrap();
     let texts = game.localization(Language::German).unwrap();
     assert!(texts.has_own_texts());
     assert_eq!(texts.get("@item_Namebehr_rifle").as_deref(), Some("P8-AR-Gewehr"));
@@ -233,7 +233,7 @@ fn german_texts_fall_back_to_english() {
 fn reading_leaves_the_channel_folder_unchanged() {
     let folder = channel("unchanged");
     let before = snapshot(&folder);
-    let game = GameData::open(&folder).unwrap();
+    let game = common::open(&folder).unwrap();
     let texts = game.localization(Language::German).unwrap();
     game.blueprints(&texts).unwrap();
     drop(game);
@@ -244,7 +244,7 @@ fn reading_leaves_the_channel_folder_unchanged() {
 fn missing_archive_is_an_error() {
     let folder = common::run_root().join("no-archive");
     fs::create_dir_all(&folder).unwrap();
-    assert!(matches!(GameData::open(&folder), Err(Error::Archive { .. })));
+    assert!(matches!(common::open(&folder), Err(Error::Archive { .. })));
 }
 
 fn snapshot(folder: &Path) -> Vec<(String, Vec<u8>, SystemTime)> {

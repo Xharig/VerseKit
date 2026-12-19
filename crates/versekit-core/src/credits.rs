@@ -71,8 +71,15 @@ const fn credit(name: &'static str, licence: Licence, text: &'static str, url: &
 const MIT: Licence = Licence::Named("MIT");
 
 /// Part of the program file, works without a network.
-pub const BUNDLED: [Credit; 7] = [
+pub const BUNDLED: [Credit; 8] = [
     credit("Lucide", Licence::Named("ISC"), "s_dkv_symbole", "https://lucide.dev").with_licence_text(LUCIDE_LICENCE),
+    credit(
+        "Star Citizen symbols (Cloud Imperium Games)",
+        Licence::Named("CIG asset licence"),
+        "s_dkv_cig_symbole",
+        "https://github.com/cig-oss/sc-stardeck-plugin",
+    )
+    .with_licence_text(crate::cig_icons::LICENCE),
     credit("flag-icons", MIT, "s_dk_flaggen", "https://flagicons.lipis.dev").with_licence_text(FLAG_ICONS_LICENCE),
     credit("Basetool DPoP reference", MIT, "s_dk_dpop", "https://krt-profit.github.io/basetool/")
         .with_licence_text(DPOP_LICENCE),
@@ -129,7 +136,8 @@ pub const FETCHED: [Credit; 13] = [
 ];
 
 /// A source that version 5 names and version 4.12 does not.
-pub const ADDED: [&str; 5] = [
+pub const ADDED: [&str; 6] = [
+    "Star Citizen symbols (Cloud Imperium Games)",
     "Contested Zones maps (Zane_DragonBorn)",
     "PYAM maps (Kerast)",
     "Hangar-Exporter (Drachennarr)",
@@ -176,7 +184,12 @@ const fn person(
 pub const PEOPLE: [Person; 55] = [
     person("Haldjas", "pr0", &["s_dkv_haldjas_idee"], &["s_dkv_haldjas_bugs"]),
     person("rurudotorg", "SC4M", &["s_dkv_rurudotorg_idee"], &["s_dkv_rurudotorg_bugs", "s_dkv_rurudotorg_bugs2"]),
-    person("Morkhan", "KRT", &["s_dkv_morkhan_idee"], &["s_dk_morkhan_bugs", "s_dkv_morkhan_bugs2", "s_dkv_morkhan_bugs3"]),
+    person(
+        "Morkhan",
+        "KRT",
+        &["s_dkv_morkhan_idee"],
+        &["s_dk_morkhan_bugs", "s_dkv_morkhan_bugs2", "s_dkv_morkhan_bugs3"],
+    ),
     person("Horthy", "KRT", &["s_dkv_horthy_idee"], &["s_dkv_horthy_bugs", "s_dkv_horthy_bugs2"]),
     person(
         "Bushwick4711",
@@ -448,6 +461,12 @@ mod tests {
                 continue;
             };
             let text = credit.licence_text.unwrap_or_else(|| panic!("{}: no licence text", credit.name));
+            // The permission of CIG is no open licence: its notice is the one CIG ships with the files, unchanged.
+            if text == crate::cig_icons::LICENCE {
+                assert!(text.starts_with("Copyright (c) Cloud Imperium Games."), "{}", credit.name);
+                assert!(text.contains("You keep this notice with the files."), "{}", credit.name);
+                continue;
+            }
             let head = text.lines().next().unwrap_or_default();
             assert!(head.contains(name), "{}: the text is no {name} licence: {head}", credit.name);
             assert!(text.contains("Copyright (c)"), "{}: no copyright line", credit.name);

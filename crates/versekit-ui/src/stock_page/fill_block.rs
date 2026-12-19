@@ -62,9 +62,8 @@ fn now_seconds() -> i64 {
 /// "Stand 14:05" for a reading of today, "Stand 30.11.2026 14:05" (German) or "As of 2026-11-30 14:05" for an older
 /// one; the time as the clock setting shows it.
 fn stand_text(lang: language::Lang, time: i64, now: i64) -> String {
-    let day = |seconds: i64| {
-        formats::local_time(seconds).map(|t| formats::strftime("%Y-%m-%d", &t)).unwrap_or_default()
-    };
+    let day =
+        |seconds: i64| formats::local_time(seconds).map(|t| formats::strftime("%Y-%m-%d", &t)).unwrap_or_default();
     let shown = if day(time) == day(now) {
         formats::local_time(time).map(|t| formats::strftime_shown("%H:%M", &t)).unwrap_or_default()
     } else {

@@ -15,19 +15,27 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! The smallest gRPC client the telemetry needs: plain HTTP/2 without TLS, one call of the server stream
-//! `TelemetryStream` with an empty request, then reading its messages. Nothing else can be called with it: the
-//! path of the only method is fixed here.
+//! The smallest gRPC client the telemetry needs: plain HTTP/2 without TLS, one call per connection, then reading
+//! its messages. [`call`] calls the server stream `TelemetryStream` with an empty request; [`call_method`] calls one
+//! of the other paths of [`METHODS`] with a request of its own (the game actions of [`super::action`]). No other
+//! path can be called.
 //!
-//! The headers are sent as literals without Huffman coding, so no HPACK table is needed. Of the headers of the
-//! answer only the end of the stream is noticed, and whether it ends with the status `UNAUTHENTICATED`.
+//! The headers are sent as literals without Huffman coding, so no HPACK table is needed, and every call carries the
+//! passphrase where there is one. Of the headers of the answer only the end of the stream is noticed, and the
+//! number of the gRPC status (`grpc-status`), so a refusal of the game can be told from no answer at all.
 
 use std::io::{self, Read, Write};
 
 use super::passphrase::Passphrase;
 
-/// The path of the only method this client calls.
+/// The path of the stream of values.
 pub const STREAM_PATH: &str = "/sc.game.telemetry.v1.GameTelemetryService/TelemetryStream";
+/// The path that triggers one game action.
+pub const TRIGGER_PATH: &str = "/sc.game.telemetry.v1.GameTelemetryService/TriggerGameAction";
+/// The path that lists the game actions the game lets trigger.
+pub const LIST_PATH: &str = "/sc.game.telemetry.v1.GameTelemetryService/ListTriggerableActions";
+/// Every path this client calls.
+pub const METHODS: [&str; 3] = [STREAM_PATH, TRIGGER_PATH, LIST_PATH];
 
 const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 const DATA: u8 = 0;
@@ -89,10 +97,15 @@ fn literal(out: &mut Vec<u8>, name: &str, value: &str) {
 /// Everything the client sends first: preface, settings, the call of the stream with its empty request, and the
 /// open windows. The `authorization` header goes only where there is a passphrase.
 pub fn opening(authority: &str, passphrase: Option<&Passphrase>) -> Vec<u8> {
+    opening_of(authority, STREAM_PATH, &[], passphrase)
+}
+
+/// [`opening`] for the method at `path` with the protobuf message `request`.
+fn opening_of(authority: &str, path: &str, request: &[u8], passphrase: Option<&Passphrase>) -> Vec<u8> {
     let mut headers = Vec::new();
     literal(&mut headers, ":method", "POST");
     literal(&mut headers, ":scheme", "http");
-    literal(&mut headers, ":path", STREAM_PATH);
+    literal(&mut headers, ":path", path);
     literal(&mut headers, ":authority", authority);
     literal(&mut headers, "content-type", "application/grpc");
     literal(&mut headers, "te", "trailers");
@@ -102,17 +115,21 @@ pub fn opening(authority: &str, passphrase: Option<&Passphrase>) -> Vec<u8> {
         string(&mut headers, "authorization");
         string(&mut headers, &passphrase.bearer());
     }
+    // The message of the request: not compressed, its length, its bytes.
+    let mut body = vec![0u8];
+    body.extend_from_slice(&(request.len() as u32).to_be_bytes());
+    body.extend_from_slice(request);
     let mut out = PREFACE.to_vec();
     out.extend(frame(SETTINGS, 0, 0, &[]));
     out.extend(frame(HEADERS, END_HEADERS, STREAM, &headers));
-    out.extend(frame(DATA, END_STREAM, STREAM, &[0, 0, 0, 0, 0]));
+    out.extend(frame(DATA, END_STREAM, STREAM, &body));
     out.extend(frame(WINDOW_UPDATE, 0, 0, &WINDOW.to_be_bytes()));
     out.extend(frame(WINDOW_UPDATE, 0, STREAM, &WINDOW.to_be_bytes()));
     out
 }
 
 /// How a call ended.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
     /// The server closed the stream or the connection (game left, telemetry turned off).
     Closed,
@@ -120,13 +137,21 @@ pub enum End {
     Stopped,
     /// The server refused the call: the passphrase is missing or not the one it holds.
     Unauthenticated,
+    /// The server locks calls out for a moment (`RESOURCE_EXHAUSTED`, after too many wrong passphrases; up to one
+    /// second, also for the right one).
+    Locked,
+    /// The server has no passphrase yet (`UNAVAILABLE`).
+    NotReady,
 }
 
 /// The gRPC status of a call without the right credentials.
-const UNAUTHENTICATED: &str = "16";
-/// `grpc-status` and [`UNAUTHENTICATED`] in the Huffman code of HPACK, as a server may write them.
+pub const GRPC_UNAUTHENTICATED: u32 = 16;
+/// The gRPC status of a call the server locks out for a moment.
+pub const GRPC_RESOURCE_EXHAUSTED: u32 = 8;
+/// The gRPC status of a call to a server that has no passphrase yet.
+pub const GRPC_UNAVAILABLE: u32 = 14;
+/// `grpc-status` in the Huffman code of HPACK, as a server may write it.
 const STATUS_NAME_CODED: &[u8] = &[0x9a, 0xca, 0xc8, 0xb2, 0x12, 0x34, 0xda, 0x8f];
-const UNAUTHENTICATED_CODED: &[u8] = &[0x0b, 0x9f];
 
 /// An integer of HPACK with a prefix of `bits` bits; moves `at` behind it.
 fn integer(block: &[u8], at: &mut usize, bits: u32) -> Option<usize> {
@@ -165,12 +190,58 @@ fn read_string<'a>(block: &'a [u8], at: &mut usize) -> Option<(bool, &'a [u8])> 
 const REFUSING_STATUS: [&[u8]; 2] = [b"401", b"403"];
 const REFUSING_STATUS_CODED: [&[u8]; 2] = [&[0x68, 0x01], &[0x68, 0x0C, 0xFF]];
 
-/// Whether a header block carries `grpc-status: 16` or `:status` 401 or 403. For the first only literal fields with a literal name are looked at: the
-/// status has no entry in the fixed table, and a refusal is the first answer of a connection.
-fn unauthenticated(block: &[u8]) -> bool {
+/// A decimal number in the Huffman code of HPACK: digits only (5 bits for 0 to 2, 6 bits for 3 to 9), the rest of the
+/// last byte filled with ones. `None` for anything else.
+fn coded_number(bytes: &[u8]) -> Option<u32> {
+    let total = bytes.len() * 8;
+    let bit = |at: usize| u32::from((bytes[at / 8] >> (7 - at % 8)) & 1);
+    let take = |at: usize, count: usize| (at..at + count).fold(0, |value, at| (value << 1) | bit(at));
+    let (mut at, mut number, mut seen) = (0usize, 0u32, false);
+    loop {
+        if total - at < 8 && (at..total).all(|at| bit(at) == 1) {
+            break;
+        }
+        if total - at < 5 {
+            return None;
+        }
+        let first = take(at, 5);
+        let digit = if first <= 2 {
+            at += 5;
+            first
+        } else if first >= 10 && total - at >= 6 && (0x19..=0x1F).contains(&take(at, 6)) {
+            at += 6;
+            take(at - 6, 6) - 0x16
+        } else {
+            return None;
+        };
+        number = number.checked_mul(10)?.checked_add(digit)?;
+        seen = true;
+    }
+    seen.then_some(number)
+}
+
+/// A decimal number of a header value, plain or in the Huffman code of HPACK.
+fn number((coded, bytes): (bool, &[u8])) -> Option<u32> {
+    if coded { coded_number(bytes) } else { std::str::from_utf8(bytes).ok()?.parse().ok() }
+}
+
+/// What a header block says of the end of the call.
+#[derive(Default)]
+struct Head {
+    /// The number of `grpc-status`.
+    grpc_status: Option<u32>,
+    /// The HTTP status is 401 or 403.
+    refused: bool,
+}
+
+/// What a header block carries of `grpc-status` and a `:status` of 401 or 403. For the first only literal fields with
+/// a literal name are looked at: the status has no entry in the fixed table, and an answer of the game is the first
+/// of a connection.
+fn head(block: &[u8]) -> Head {
     let is = |(coded, bytes): (bool, &[u8]), plain: &str, huffman: &[u8]| {
         if coded { bytes == huffman } else { bytes == plain.as_bytes() }
     };
+    let mut found = Head::default();
     let mut at = 0;
     while let Some(&first) = block.get(at) {
         let bits = match first {
@@ -179,23 +250,37 @@ fn unauthenticated(block: &[u8]) -> bool {
             0x20.. => 5,
             _ => 4,
         };
-        let Some(index) = integer(block, &mut at, bits) else { return false };
+        let Some(index) = integer(block, &mut at, bits) else { return found };
         // An indexed field, or a change of the size of the table.
         if bits == 7 || bits == 5 {
             continue;
         }
         let name = if index == 0 { read_string(block, &mut at).map(Some) } else { Some(None) };
-        let (Some(name), Some(value)) = (name, read_string(block, &mut at)) else { return false };
+        let (Some(name), Some(value)) = (name, read_string(block, &mut at)) else { return found };
         let statuses = if value.0 { REFUSING_STATUS_CODED } else { REFUSING_STATUS };
-        let refused_http = (8..=14).contains(&index) && statuses.contains(&value.1);
-        if refused_http
-            || name.is_some_and(|name| is(name, "grpc-status", STATUS_NAME_CODED))
-                && is(value, UNAUTHENTICATED, UNAUTHENTICATED_CODED)
-        {
-            return true;
+        if (8..=14).contains(&index) && statuses.contains(&value.1) {
+            found.refused = true;
+        }
+        if name.is_some_and(|name| is(name, "grpc-status", STATUS_NAME_CODED)) {
+            found.grpc_status = number(value);
         }
     }
-    false
+    found
+}
+
+impl Head {
+    /// What the head refuses with: `grpc-status` 16, 8 or 14, or `:status` 401 or 403 (both as 16).
+    fn refusal(&self) -> Option<End> {
+        if self.refused {
+            return Some(End::Unauthenticated);
+        }
+        match self.grpc_status {
+            Some(GRPC_UNAUTHENTICATED) => Some(End::Unauthenticated),
+            Some(GRPC_RESOURCE_EXHAUSTED) => Some(End::Locked),
+            Some(GRPC_UNAVAILABLE) => Some(End::NotReady),
+            _ => None,
+        }
+    }
 }
 
 /// The header block of a HEADERS frame without its padding and priority.
@@ -250,11 +335,61 @@ pub fn call<L: Read + Write>(
     take: &mut dyn FnMut(&[u8]) -> bool,
     go_on: &dyn Fn() -> bool,
 ) -> io::Result<End> {
-    link.write_all(&opening(authority, passphrase))?;
+    exchange(link, &opening(authority, passphrase), take, go_on).map(|(end, _)| end)
+}
+
+/// What the game answered to [`call_method`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reply {
+    /// The first message of the answer; `None` when the call ended without one.
+    pub message: Option<Vec<u8>>,
+    /// The number of the gRPC status the answer named (`16` is `UNAUTHENTICATED`); `None` when it named none.
+    pub grpc_status: Option<u32>,
+}
+
+/// Calls the method at `path` (one of [`METHODS`]) with the message `request` and the passphrase, and gives the first
+/// message of the answer with the status it named. A read that times out asks `go_on` whether to keep waiting.
+///
+/// # Errors
+///
+/// A path that is not one of [`METHODS`], and every error of the connection.
+pub fn call_method<L: Read + Write>(
+    link: &mut L,
+    authority: &str,
+    path: &str,
+    request: &[u8],
+    passphrase: Option<&Passphrase>,
+    go_on: &dyn Fn() -> bool,
+) -> io::Result<Reply> {
+    if !METHODS.contains(&path) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a method of the telemetry"));
+    }
+    let mut message = None;
+    let (_, grpc_status) = exchange(
+        link,
+        &opening_of(authority, path, request, passphrase),
+        &mut |first| {
+            message = Some(first.to_vec());
+            false
+        },
+        go_on,
+    )?;
+    Ok(Reply { message, grpc_status })
+}
+
+/// Sends `opening` and reads the answer: how it ended, and the number of the gRPC status it named on the way.
+fn exchange<L: Read + Write>(
+    link: &mut L,
+    opening: &[u8],
+    take: &mut dyn FnMut(&[u8]) -> bool,
+    go_on: &dyn Fn() -> bool,
+) -> io::Result<(End, Option<u32>)> {
+    link.write_all(opening)?;
     link.flush()?;
     let mut buffer: Vec<u8> = Vec::new();
     let mut messages = Messages::default();
     let mut chunk = [0u8; 16 * 1024];
+    let mut status = None;
     loop {
         while buffer.len() >= 9 {
             let length = u32::from_be_bytes([0, buffer[0], buffer[1], buffer[2]]) as usize;
@@ -285,33 +420,35 @@ pub fn call<L: Read + Write>(
                     }
                     for message in messages.push(data)? {
                         if !take(&message) {
-                            return Ok(End::Stopped);
+                            return Ok((End::Stopped, status));
                         }
                     }
                     if flags & END_STREAM != 0 {
-                        return Ok(End::Closed);
+                        return Ok((End::Closed, status));
                     }
                 }
                 HEADERS if stream == STREAM => {
+                    let head = head(header_block(flags, &payload));
+                    status = head.grpc_status.or(status);
                     // An HTTP refusal may leave the stream open for a body; the head of an answer does not end it.
-                    if unauthenticated(header_block(flags, &payload)) {
-                        return Ok(End::Unauthenticated);
+                    if let Some(end) = head.refusal() {
+                        return Ok((end, status));
                     }
                     if flags & END_STREAM != 0 {
-                        return Ok(End::Closed);
+                        return Ok((End::Closed, status));
                     }
                 }
-                RST_STREAM if stream == STREAM => return Ok(End::Closed),
-                GOAWAY => return Ok(End::Closed),
+                RST_STREAM if stream == STREAM => return Ok((End::Closed, status)),
+                GOAWAY => return Ok((End::Closed, status)),
                 _ => {}
             }
         }
         match link.read(&mut chunk) {
-            Ok(0) => return Ok(End::Closed),
+            Ok(0) => return Ok((End::Closed, status)),
             Ok(n) => buffer.extend_from_slice(&chunk[..n]),
             Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
                 if !go_on() {
-                    return Ok(End::Stopped);
+                    return Ok((End::Stopped, status));
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}

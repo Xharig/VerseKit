@@ -549,9 +549,7 @@ fn the_newest_version_is_not_fetched_again_when_it_runs() {
     env.own_version = "5.0.1".into();
     let paths = Paths::new(c.paths.host.clone());
     let fetch = Fetch { with_prerelease: true, ..Fetch::default() };
-    let done = fetch_newest(&env, &paths, fetch, &mut |_| {}, &|_| {
-        panic!("no version is chosen")
-    });
+    let done = fetch_newest(&env, &paths, fetch, &mut |_| {}, &|_| panic!("no version is chosen"));
     assert_eq!(done, Done::Stopped(Some(t("s_up_sofort_aktuell"))));
     assert!(net.asked().iter().all(|url| url == updater::API), "only the list is asked: {:?}", net.asked());
     assert_eq!(fs::read(&c.appimage).unwrap(), b"alt");
@@ -567,9 +565,7 @@ fn an_older_version_is_not_fetched_as_the_newest() {
     env.own_version = "9.0.0".into();
     let paths = Paths::new(c.paths.host.clone());
     let fetch = Fetch { with_prerelease: true, ..Fetch::default() };
-    let done = fetch_newest(&env, &paths, fetch, &mut |_| {}, &|_| {
-        panic!("no version is chosen")
-    });
+    let done = fetch_newest(&env, &paths, fetch, &mut |_| {}, &|_| panic!("no version is chosen"));
     assert_eq!(done, Done::Stopped(Some(t("s_up_sofort_aktuell"))));
     assert!(net.asked().iter().all(|url| url == updater::API), "only the list is asked: {:?}", net.asked());
     assert_eq!(fs::read(&c.appimage).unwrap(), b"alt");

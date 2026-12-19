@@ -57,10 +57,9 @@ Autostart-Eintrag. Unter Linux auf Knopfdruck einen Eintrag im Startmenü.
 
 Unter Windows meldet Windows VerseKit jeden Tastendruck (Raw Input). Anders
 gehen Tastenkürzel im Spiel nicht, weil Star Citizen gewöhnliche Kürzel
-anderer Programme abschaltet. Das läuft, solange das Overlay läuft, auch ohne
-Anti-AFK. VerseKit vergleicht jeden Druck nur mit seinen eigenen Kürzeln (ab
+anderer Programme abschaltet. Das läuft, solange das Overlay läuft. VerseKit vergleicht jeden Druck nur mit seinen eigenen Kürzeln (ab
 Werk Alt+F12, F9, Alt+F10, Alt+F8 und Alt+F11) und behält im Arbeitsspeicher nur,
-welche Tasten gerade gedrückt sind und wann zuletzt eine Eingabe kam. Was du
+welche Tasten gerade gedrückt sind. Was du
 tippst, wird weder gespeichert noch verschickt, und nichts wird abgefangen: Das
 Spiel bekommt dieselben Tasten. Unter Linux reserviert VerseKit nur seine
 eigenen Kürzel und sieht andere Tasten nicht.
@@ -85,32 +84,19 @@ Alle Bilder liegen im Datenordner und kommen mit in die Sicherungs-ZIP.
 Verschickt werden sie nur im Fehlerbericht, und nur mit dem Haken für die
 Scan-Bilder (siehe *Fehlerbericht*).
 
-### Anti-AFK
-
-Nur solange du Anti-AFK einschaltest (ab Werk aus, nur unter Windows), sieht das
-Programm außerdem, welches Programm im Vordergrund steht, wann Tastatur und Maus
-zuletzt benutzt wurden und ob sich an Joystick, HOTAS oder Gamepad etwas bewegt
-hat (nur *ob*, nicht was). Der Schalter wird nie gespeichert: Nach jedem Start
-ist Anti-AFK aus.
-
-Für das Hauptfenster hält eine Arbeitsdatei (`Intern/anti-afk.json`) den
-Zustand fest, dazu Zeitpunkt und Art der letzten Eingabe (Tastatur, Maus oder
-Joystick), nie welche Taste. Sie wird bei jedem Start auf „aus“ zurückgesetzt
-und kommt nicht in die Sicherung. Schickst du einen Fehlerbericht, während
-Anti-AFK an ist, stehen darin die Sekunden seit der letzten Eingabe und ihre
-Art, die Taste für „Visier abwischen“ und die Zahl der Sticks. Sonst wird
-nichts davon verschickt.
-
 ### Spieltelemetrie
 
 Das Spiel bietet auf deinem PC eine lokale Telemetrie an (zum Beispiel
 Kontostand, Gesundheit, Tempo). VerseKit liest sie über 127.0.0.1, solange
 „Spieltelemetrie lesen“ an ist (Einstellungen › Spiel & Daten, ab Werk an). Es liest nur.
-Nichts davon wird hochgeladen oder an uns oder Dritte gesendet. Was VerseKit
+Nichts davon wird hochgeladen oder an uns oder Dritte gesendet. Die Telemetrie
+bleibt auf deinem PC und wird nicht weitergegeben. Was VerseKit
 daraus behält (Kontoverlauf, Flugbuch, Sitzungen), steht auf deinem PC in der
-Datei `telemetriebuch.json`. Zum Einschalten setzt VerseKit unter Windows die
-Benutzer-Umgebungsvariable `GRPC_CLIENT_SERVER_ENABLED`. Schaltest du die
-Telemetrie aus, entfernt VerseKit sie wieder. Löschst du `telemetriebuch.json`,
+Datei `telemetriebuch.json`. Ab Star Citizen 5.0 schaltest du die Telemetrie
+im Spiel selbst ein; VerseKit ändert dort nichts. Nur für Star Citizen bis 4.x
+setzt VerseKit unter Windows die Benutzer-Umgebungsvariable
+`GRPC_CLIENT_SERVER_ENABLED` und entfernt sie wieder, wenn du die Telemetrie
+ausschaltest. Löschst du `telemetriebuch.json`,
 ist das Buch leer. Verlangt das Spiel ein Kennwort, schickt VerseKit es nur an
 127.0.0.1 mit. Ein von dir eingefügtes Kennwort liegt im Speicher für Geheimnisse
 deines Systems; Sicherungen und Fehlerberichte enthalten es nicht.
@@ -130,6 +116,7 @@ IP-Adresse. Alle Abrufe laufen über https.
 | Preise, Läden, Orte, Gegenstands- und Warenliste | UEX (api.uexcorp.uk) | von selbst und auf den Seiten |
 | Serverstatus | status.robertsspaceindustries.com | auf der Seite und für die Kachel der Startseite |
 | Schiffswerte | cdn.erkul.games | beim Öffnen von Hangar oder einem Bauplan ohne Daten |
+| Daten der Flottenanalyse (Fleetmanifest von Maluh: Spielabläufe, Schiffe, mitgelieferte Fahrzeuge) | GitHub (raw.githubusercontent.com/MaluhTV/SC_Fleetmanifest) | von selbst, höchstens einmal am Tag; ohne Netz gelten die eingebauten Daten |
 | Handle-Suche: Profil, Organisationen und Bilder des Handles oder der Org, die du suchst | robertsspaceindustries.com | nur, wenn du suchst |
 | Takt des Executive Hangars (Contested Zones) | contestedzonetimers.com | auf der Seite, höchstens alle sechs Stunden |
 | Übersetzungen, die du auswählst | die jeweilige Quelle (etwa StarStrings, Luftwerft, Dymerz) oder die Adresse, die du selbst einträgst | bei der Auswahl, danach von selbst erneuert |
@@ -167,6 +154,7 @@ Nur wenn du zugestimmt hast, schickt VerseKit einmal am Tag an `nutzung-versekit
 | ob VerseKit mit dem Rechner startet | ja / nein |
 | der Update-Schalter aus Einstellungen älterer Versionen (in VerseKit 5 ohne Wirkung) | ja / nein |
 | welche Kacheln der Startseite du ausgeblendet hast | Spielzeit, Rechner … |
+| ob ein Stream-Deck- oder Touch-Portal-Plugin mit VerseKit verbunden war (ja / nein) und welche Fassung das Stream-Deck-Plugin hat, ohne Gerät, Tasten oder Kennung | ja, `5.12.0.1234` |
 | welche Seiten im Hauptfenster du geöffnet hast, wie oft | Bauplan-Katalog 12×, Shops 3× |
 | auf welchem Weg eine Seite geöffnet wurde | Seitenleiste, Sprung, Overlay, Programmstart, Menüfilter |
 | wie viele Klicks es bis zu einer Seite brauchte | Shops: 5× nach 2 Klicks |
@@ -481,6 +469,7 @@ scmdb damit tut, regelt seine eigene Datenschutzerklärung auf
 
 ## Kontakt
 
-Fragen zum Datenschutz über die [Issues](https://github.com/Xharig/VerseKit/issues),
+Hilfe und Fragen zum Datenschutz über den [Discord-Server](https://xharig.com/discord)
+oder die [Issues](https://github.com/Xharig/VerseKit/issues),
 Sicherheitsprobleme vertraulich über das
 [Formular für Sicherheitshinweise](https://github.com/Xharig/VerseKit/security/advisories/new).

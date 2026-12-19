@@ -76,7 +76,8 @@ enum Tab {
     Need,
 }
 
-const TABS: [(Tab, &str); 3] = [(Tab::Offers, "s_wik_tab_angebote"), (Tab::News, "s_wik_tab_neu"), (Tab::Need, "s_wik_tab_bedarf")];
+const TABS: [(Tab, &str); 3] =
+    [(Tab::Offers, "s_wik_tab_angebote"), (Tab::News, "s_wik_tab_neu"), (Tab::Need, "s_wik_tab_bedarf")];
 
 /// Where the comparison with the stand before stands.
 enum NewsState {
@@ -211,7 +212,13 @@ impl WikeloState {
         self.looked = f64::NEG_INFINITY;
         self.stamp = None;
         self.refresh(ui.input(|i| i.time));
-        self.built = if !came { Built::Failed } else if self.offers.is_empty() { Built::Empty } else { Built::Not };
+        self.built = if !came {
+            Built::Failed
+        } else if self.offers.is_empty() {
+            Built::Empty
+        } else {
+            Built::Not
+        };
     }
 
     /// The preview: made-up offers and a made-up stock.
@@ -346,7 +353,11 @@ fn count(value: i64) -> String {
 
 /// A quantity as the page shows it: whole where it is whole, else on one place.
 fn amount_text(value: f64) -> String {
-    if (value - value.round()).abs() < 1e-9 { count(value.round() as i64) } else { formats::fixed(language::current(), value, 1) }
+    if (value - value.round()).abs() < 1e-9 {
+        count(value.round() as i64)
+    } else {
+        formats::fixed(language::current(), value, 1)
+    }
 }
 
 /// What an offer asks for in one line: `15× Wikelo Favor`, or `24 SCU Quantanium`.
@@ -426,14 +437,20 @@ fn panes(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
     let left_width = (whole * 0.38).clamp(260.0, 400.0);
     let origin = ui.cursor().min;
     let right_width = (whole - left_width - GAP).min(DETAIL_WIDTH);
-    let height = pane(ui, origin, left_width, left).max(pane(ui, egui::pos2(origin.x + left_width + GAP, origin.y), right_width, right));
+    let height = pane(ui, origin, left_width, left).max(pane(
+        ui,
+        egui::pos2(origin.x + left_width + GAP, origin.y),
+        right_width,
+        right,
+    ));
     ui.allocate_space(egui::vec2(whole, height));
 }
 
 /// Runs `add` in a column of `width` points at `origin`, clipped to it; the height it took.
 fn pane(ui: &mut Ui, origin: egui::Pos2, width: f32, add: impl FnOnce(&mut Ui)) -> f32 {
     let place = egui::Rect::from_min_size(origin, egui::vec2(width, 10_000.0));
-    let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(egui::Layout::top_down(egui::Align::Min)));
+    let mut cell =
+        ui.new_child(egui::UiBuilder::new().max_rect(place).layout(egui::Layout::top_down(egui::Align::Min)));
     cell.set_clip_rect(ui.clip_rect().intersect(place));
     add(&mut cell);
     cell.min_rect().height()
@@ -452,9 +469,11 @@ fn filters(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
     let width = ui.available_width();
     widgets::search_field(ui, &mut state.text, &t("s_wik_suche"), scheme, width);
     ui.add_space(4.0);
-    let kinds: Vec<String> = std::iter::once(t("s_wik_alle_arten")).chain(KIND_TEXTS.iter().map(|(_, key)| t(key))).collect();
+    let kinds: Vec<String> =
+        std::iter::once(t("s_wik_alle_arten")).chain(KIND_TEXTS.iter().map(|(_, key)| t(key))).collect();
     let meets = [t("s_wik_alle_angebote"), t("s_wik_nur_machbar"), t("s_wik_machbar_oder_wenig")];
-    let (kinds, meets): (Vec<&str>, Vec<&str>) = (kinds.iter().map(String::as_str).collect(), meets.iter().map(String::as_str).collect());
+    let (kinds, meets): (Vec<&str>, Vec<&str>) =
+        (kinds.iter().map(String::as_str).collect(), meets.iter().map(String::as_str).collect());
     widgets::filter_bar(ui, "wikelo", &[&kinds, &meets], &mut state.filters);
 }
 
@@ -462,7 +481,10 @@ fn filters(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
 fn offer_list(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState, places: &[usize]) {
     ui.label(sub(
         scheme,
-        tf("s_wik_zahl", &[("shown", Arg::Text(count(places.len() as i64))), ("total", Arg::Text(count(state.offers.len() as i64)))]),
+        tf(
+            "s_wik_zahl",
+            &[("shown", Arg::Text(count(places.len() as i64))), ("total", Arg::Text(count(state.offers.len() as i64)))],
+        ),
     ));
     ui.add_space(4.0);
     if places.is_empty() {
@@ -505,7 +527,13 @@ fn rewards(ui: &mut Ui, scheme: &Scheme, offer: &Offer) {
         for reward in &set.items {
             let amount = if reward.amount > 1 { format!("{}× ", count(reward.amount)) } else { String::new() };
             let shown = RichText::new(format!("{amount}{}", name(&reward.thing.name)));
-            crate::links::name_link_text(ui, &[crate::links::Kind::Ore, crate::links::Kind::Item], &reward.thing.name.en, shown, None);
+            crate::links::name_link_text(
+                ui,
+                &[crate::links::Kind::Ore, crate::links::Kind::Item],
+                &reward.thing.name.en,
+                shown,
+                None,
+            );
         }
     };
     match offer.rewards.as_slice() {
@@ -516,9 +544,22 @@ fn rewards(ui: &mut Ui, scheme: &Scheme, offer: &Offer) {
             let total: f64 = sets.iter().map(|set| set.weight.unwrap_or(1.0)).sum();
             for set in sets {
                 let share = if total > 0.0 { set.weight.unwrap_or(1.0) / total * 100.0 } else { 0.0 };
-                let share = if share >= 10.0 { format!("{share:.0}") } else if share >= 1.0 { format!("{share:.1}") } else { format!("{share:.3}") };
+                let share = if share >= 10.0 {
+                    format!("{share:.0}")
+                } else if share >= 1.0 {
+                    format!("{share:.1}")
+                } else {
+                    format!("{share:.3}")
+                };
                 let names: Vec<&str> = set.items.iter().map(|reward| name(&reward.thing.name)).collect();
-                ui.add(egui::Label::new(format!("{} %  ·  {}", share.replace('.', &formats::decimal_mark(language::current()).to_string()), names.join(", "))).wrap());
+                ui.add(
+                    egui::Label::new(format!(
+                        "{} %  ·  {}",
+                        share.replace('.', &formats::decimal_mark(language::current()).to_string()),
+                        names.join(", ")
+                    ))
+                    .wrap(),
+                );
             }
         }
     }
@@ -535,7 +576,8 @@ fn blueprint_name(blueprint: &wikelo::Blueprint) -> String {
         Some(text) => name(text).to_string(),
         None => {
             let class = blueprint.class.as_str();
-            let made = class.get(..9).filter(|head| head.eq_ignore_ascii_case("bp_craft_")).map_or(class, |_| &class[9..]);
+            let made =
+                class.get(..9).filter(|head| head.eq_ignore_ascii_case("bp_craft_")).map_or(class, |_| &class[9..]);
             made.replace('_', " ")
         }
     }
@@ -564,7 +606,13 @@ fn detail(ui: &mut Ui, scheme: &Scheme, offer: &Offer, stock: &Stock, wanted: i6
         if let Some(from) = &offer.rank_from {
             let rank = tf("s_wik_rang_ab", &[("rank", Arg::Text(name(&from.name).to_string()))]);
             facts.push(match &offer.rank_to {
-                Some(to) => tf("s_wik_rang_ab_bis", &[("rank", Arg::Text(name(&from.name).to_string())), ("max", Arg::Text(name(&to.name).to_string()))]),
+                Some(to) => tf(
+                    "s_wik_rang_ab_bis",
+                    &[
+                        ("rank", Arg::Text(name(&from.name).to_string())),
+                        ("max", Arg::Text(name(&to.name).to_string())),
+                    ],
+                ),
                 None => rank,
             });
         }
@@ -578,7 +626,13 @@ fn detail(ui: &mut Ui, scheme: &Scheme, offer: &Offer, stock: &Stock, wanted: i6
             let have = wikelo_stock::have(stock, demand, 1);
             ui.horizontal_wrapped(|row| {
                 have_icon(row, scheme, have);
-                crate::links::name_link_text(row, &[crate::links::Kind::Ore, crate::links::Kind::Item], &demand.thing.name.en, RichText::new(demand_text(demand)), None);
+                crate::links::name_link_text(
+                    row,
+                    &[crate::links::Kind::Ore, crate::links::Kind::Item],
+                    &demand.thing.name.en,
+                    RichText::new(demand_text(demand)),
+                    None,
+                );
                 row.label(sub(scheme, format!("({})", have_words(have, demand.amount.is_none()))));
                 let meaning = tf("s_wik_wo_finde_ich", &[("name", Arg::Text(name(&demand.thing.name).to_string()))]);
                 if widgets::icon_button(row, scheme, "map-pin", &meaning).clicked() {
@@ -687,7 +741,11 @@ fn change_line(change: &wikelo_stock::Change) -> Option<String> {
             "art" => kind_text(value),
             "titel" | "titel_de" | "text" | "text_de" => {
                 let clean = clean_description(value);
-                if clean.chars().count() > 80 { format!("{}…", clean.chars().take(80).collect::<String>()) } else { clean }
+                if clean.chars().count() > 80 {
+                    format!("{}…", clean.chars().take(80).collect::<String>())
+                } else {
+                    clean
+                }
             }
             _ => value.clone(),
         }
@@ -731,7 +789,10 @@ fn news_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
         widgets::hint(ui, scheme, &t("s_wik_neu_leer_h"));
         return;
     };
-    ui.label(sub(scheme, tf("s_wik_neu_stand", &[("from", Arg::Text(news.from.clone())), ("to", Arg::Text(news.to.clone()))])));
+    ui.label(sub(
+        scheme,
+        tf("s_wik_neu_stand", &[("from", Arg::Text(news.from.clone())), ("to", Arg::Text(news.to.clone()))]),
+    ));
     ui.add_space(4.0);
     if news.is_empty() {
         widgets::hint(ui, scheme, &t("s_wik_neu_nichts"));
@@ -749,7 +810,14 @@ fn news_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
                     if offer_link(row, RichText::new(&title), &title) {
                         open = Some(key.clone());
                     }
-                    if widgets::icon_button(row, scheme, "search", &tf("s_wik_ansehen", &[("name", Arg::Text(title.clone()))])).clicked() {
+                    if widgets::icon_button(
+                        row,
+                        scheme,
+                        "search",
+                        &tf("s_wik_ansehen", &[("name", Arg::Text(title.clone()))]),
+                    )
+                    .clicked()
+                    {
                         open = Some(key.clone());
                     }
                 });
@@ -765,7 +833,14 @@ fn news_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
                     if offer_link(row, RichText::new(&title).strong(), &title) {
                         open = Some(key.clone());
                     }
-                    if widgets::icon_button(row, scheme, "search", &tf("s_wik_ansehen", &[("name", Arg::Text(title.clone()))])).clicked() {
+                    if widgets::icon_button(
+                        row,
+                        scheme,
+                        "search",
+                        &tf("s_wik_ansehen", &[("name", Arg::Text(title.clone()))]),
+                    )
+                    .clicked()
+                    {
                         open = Some(key.clone());
                     }
                 });
@@ -798,7 +873,8 @@ fn offer_link(ui: &mut Ui, text: RichText, title: &str) -> bool {
 // ------------------------------------------------------------------ the tab of the need
 
 fn need_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
-    let lines: Vec<(String, i64)> = state.need.lines.iter().filter(|(key, _)| state.offers.iter().any(|o| &o.key == key)).cloned().collect();
+    let lines: Vec<(String, i64)> =
+        state.need.lines.iter().filter(|(key, _)| state.offers.iter().any(|o| &o.key == key)).cloned().collect();
     if lines.is_empty() {
         widgets::empty_state(ui, scheme, "handshake", &t("s_wik_bedarf_leer"));
         widgets::hint(ui, scheme, &t("s_wik_bedarf_leer_h"));
@@ -837,7 +913,13 @@ fn need_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
         for total in &totals {
             let asked = amount_with_unit(total.required, total.scu);
             let shown = RichText::new(format!("{asked} {}", name(&total.thing.name)));
-            crate::links::name_link_text(ui, &[crate::links::Kind::Ore, crate::links::Kind::Item], &total.thing.name.en, shown, None);
+            crate::links::name_link_text(
+                ui,
+                &[crate::links::Kind::Ore, crate::links::Kind::Item],
+                &total.thing.name.en,
+                shown,
+                None,
+            );
             ui.horizontal(|row| {
                 have_icon(row, scheme, total.have);
                 let meaning = tf("s_wik_wo_finde_ich", &[("name", Arg::Text(name(&total.thing.name).to_string()))]);
@@ -857,7 +939,9 @@ fn need_tab(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
     }
     if let Some(key) = open {
         match key.strip_prefix("find:") {
-            Some(class) => state.pending_find = totals.iter().find(|t| t.thing.class == class).map(|t| (t.thing.clone(), t.scu)),
+            Some(class) => {
+                state.pending_find = totals.iter().find(|t| t.thing.class == class).map(|t| (t.thing.clone(), t.scu))
+            }
             None => state.open_offer(&key),
         }
     }
@@ -876,7 +960,8 @@ fn empty_page(ui: &mut Ui, scheme: &Scheme, state: &mut WikeloState) {
     ui.vertical_centered(|ui| {
         let word = t("s_wik_leer_knopf");
         let reason = busy.then(|| t("s_wik_leer_laeuft"));
-        let button = widgets::Button::new(&word, ButtonKind::Strong, scheme).icon("rotate-cw").blocked(reason.as_deref());
+        let button =
+            widgets::Button::new(&word, ButtonKind::Strong, scheme).icon("rotate-cw").blocked(reason.as_deref());
         let response = ui.add(button);
         start = if busy { response.clicked() } else { response.on_hover_text(t("s_wik_leer_knopf_h")).clicked() };
         if busy {

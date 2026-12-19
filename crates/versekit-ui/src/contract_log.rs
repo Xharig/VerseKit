@@ -612,10 +612,7 @@ pub fn show(
     if shown.iter().any(|i| counting.contains_key(i)) {
         ui.ctx().request_repaint_after(until_next_second());
     }
-    state.counted = shown
-        .iter()
-        .filter_map(|i| Some((*i, counting.get(i)?.text.clone())))
-        .collect();
+    state.counted = shown.iter().filter_map(|i| Some((*i, counting.get(i)?.text.clone()))).collect();
     // The line under date and state is as wide as the two columns.
     let left_width = date_width + ui.spacing().item_spacing.x + state_width;
     let mut clicked: Option<(usize, RowClick)> = None;
@@ -811,9 +808,8 @@ impl RowHeights {
             let mission = &missions[i];
             self.of[i].get_or_insert_with(|| {
                 let name = widgets::wrapped_height(ui, RichText::new(&mission.name), name_width, egui::TextStyle::Body);
-                let under = sub_line(ui, scheme, mission).map_or(small_height, |job| {
-                    widgets::wrapped_height(ui, job, name_width, egui::TextStyle::Small)
-                });
+                let under = sub_line(ui, scheme, mission)
+                    .map_or(small_height, |job| widgets::wrapped_height(ui, job, name_width, egui::TextStyle::Small));
                 let right = name.max(text_height) + under;
                 // Date and state, with the countdown line below them, may be taller than the name.
                 let left = sizes.counting.get(&i).map_or(0.0, |countdown| {
@@ -1331,7 +1327,8 @@ mod tests {
                    <2026-10-01T10:00:05.000Z> <SHUDEvent_OnNotification> Added notification \"Auftrag angenommen: Hunt: \" [1] MissionId: [m1], ObjectiveId: []\n\
                    <2026-10-01T10:00:09.000Z> <SHUDEvent_OnNotification> Added notification \"Auftrag abgeschlossen: Hunt: \" [1] MissionId: [m1], ObjectiveId: []\n";
         std::fs::write(f.join_all(&game, &["logbackups", "a.log"]), log).expect("file");
-        let host = Host::new(f, &[(versekit_core::envvars::ENV_HOME, home.as_str()), (ENV_INSTALL_DIR, game.as_str())], &root);
+        let host =
+            Host::new(f, &[(versekit_core::envvars::ENV_HOME, home.as_str()), (ENV_INSTALL_DIR, game.as_str())], &root);
         let paths = Paths::new(host);
         let mut data = LogData::load(&paths);
         assert!(data.entries.is_empty());

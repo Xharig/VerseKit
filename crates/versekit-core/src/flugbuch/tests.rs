@@ -50,7 +50,9 @@ fn of(session: &Session, kind: Kind) -> Vec<&Event> {
 }
 
 fn target(ship: &str, point: &str) -> String {
-    format!("<Player Selected Quantum Target - Local> a | {ship}[900001]|b Player has selected point {point} as their destination")
+    format!(
+        "<Player Selected Quantum Target - Local> a | {ship}[900001]|b Player has selected point {point} as their destination"
+    )
 }
 
 fn arrival(ship: &str) -> String {
@@ -58,15 +60,21 @@ fn arrival(ship: &str) -> String {
 }
 
 fn change(before: &str, now: &str) -> String {
-    format!("<Update Inventory Location> Player [Xharig] is changing location. Landing [{before}] -> [{now}]. Location [0] -> [5]")
+    format!(
+        "<Update Inventory Location> Player [Xharig] is changing location. Landing [{before}] -> [{now}]. Location [0] -> [5]"
+    )
 }
 
 fn attachment(player: &str, number: &str) -> String {
-    format!("<AttachmentReceived> Player[{player}] Attachment[a, body_01_noMagicPocket, {number}] x Port[Body_ItemPort]")
+    format!(
+        "<AttachmentReceived> Player[{player}] Attachment[a, body_01_noMagicPocket, {number}] x Port[Body_ItemPort]"
+    )
 }
 
 fn corpse(number: &str) -> String {
-    format!("<Adding non kept item [CSCActorCorpseUtils::x]> Item 'body_01_noMagicPocket_{number} - 12' x Port Name 'Body_ItemPort'")
+    format!(
+        "<Adding non kept item [CSCActorCorpseUtils::x]> Item 'body_01_noMagicPocket_{number} - 12' x Port Name 'Body_ItemPort'"
+    )
 }
 
 fn paths_in(name: &str) -> (Paths, std::path::PathBuf) {
@@ -74,7 +82,8 @@ fn paths_in(name: &str) -> (Paths, std::path::PathBuf) {
     let _ = fs::remove_dir_all(&root);
     let home = root.join("home");
     fs::create_dir_all(&home).expect("folder");
-    let host = Host::new(Flavor::native(), &[(envvars::ENV_HOME, home.to_str().expect("path"))], root.to_str().expect("path"));
+    let host =
+        Host::new(Flavor::native(), &[(envvars::ENV_HOME, home.to_str().expect("path"))], root.to_str().expect("path"));
     (Paths::new(host), root)
 }
 
@@ -86,8 +95,14 @@ fn the_places_of_the_running_log_are_listed_once_each_the_latest_first() {
     paths.set_given_game(game.to_str().expect("path"), crate::given::GivenBy::CommandLine);
     assert_eq!(visited_in_log(&paths), [], "no log, no place");
     // The number 11 is learned from the log itself, 22 stays unknown. 11, out, 22, out, 11 again, out.
-    let (first, away, second, left, again, gone) =
-        (change("0", "11"), change("11", "0"), change("0", "22"), change("22", "0"), change("0", "11"), change("11", "0"));
+    let (first, away, second, left, again, gone) = (
+        change("0", "11"),
+        change("11", "0"),
+        change("0", "22"),
+        change("22", "0"),
+        change("0", "11"),
+        change("11", "0"),
+    );
     let lines = [
         (2, "<RequestLocationInventory> Player[Xharig] requested inventory for Location[Stanton2_Orison]"),
         (3, "<Query Inventory> Request[5] Inventory[1:Location:11]"),
@@ -101,7 +116,11 @@ fn the_places_of_the_running_log_are_listed_once_each_the_latest_first() {
     fs::write(game.join("Game.log"), log(&lines)).expect("log");
     let found = visited_in_log(&paths);
     let names: Vec<Option<&str>> = found.iter().map(|(name, _)| name.as_deref()).collect();
-    assert_eq!(names, [Some("Stanton2 Orison"), None], "Orison once, with its latest arrival, before the place in between");
+    assert_eq!(
+        names,
+        [Some("Stanton2 Orison"), None],
+        "Orison once, with its latest arrival, before the place in between"
+    );
     assert_eq!(found[0].1 - found[1].1, 20, "the arrival at second 50, the other at second 30");
     let _ = fs::remove_dir_all(&root);
 }
@@ -122,8 +141,10 @@ fn a_landing_names_the_place_and_zero_means_underway() {
     let c = change("0", "0");
     let d = change("7", "7");
     let session = session_of(&[(10, &a), (20, &b), (30, &c), (40, &d)]);
-    let places: Vec<(i64, &str)> =
-        of(&session, Kind::Place).iter().map(|e| (e.at - session.start, e.data.place.as_deref().unwrap_or(""))).collect();
+    let places: Vec<(i64, &str)> = of(&session, Kind::Place)
+        .iter()
+        .map(|e| (e.at - session.start, e.data.place.as_deref().unwrap_or("")))
+        .collect();
     assert_eq!(places, [(10, "123"), (20, "0")], "[0] to [0] and [a] to [a] change nothing");
 }
 
@@ -143,7 +164,9 @@ fn only_the_own_ship_arrives() {
 
 #[test]
 fn a_ship_the_seat_was_left_in_is_the_own_one() {
-    let left = format!("<Vehicle Control Flow> ClearDriver: Local client node [5] releasing control token for '{FOREIGN}' [9]");
+    let left = format!(
+        "<Vehicle Control Flow> ClearDriver: Local client node [5] releasing control token for '{FOREIGN}' [9]"
+    );
     let own = arrival(FOREIGN);
     let session = session_of(&[(10, &left), (20, &own)]);
     assert_eq!(of(&session, Kind::Ship).len(), 1);
@@ -152,7 +175,8 @@ fn a_ship_the_seat_was_left_in_is_the_own_one() {
 
 #[test]
 fn the_last_ship_is_the_last_seat_or_target_and_a_ship_only_passing_by_is_none() {
-    let seat = format!("<Vehicle Control Flow> CreateDriver: Local client node [5] granted control token for '{FOREIGN}' [9]");
+    let seat =
+        format!("<Vehicle Control Flow> CreateDriver: Local client node [5] granted control token for '{FOREIGN}' [9]");
     let pick = target(OWN, "LOC_rs_ext_nyx-castra_jp1");
     let passing = arrival("MISC_Prospector_111111111111");
     assert_eq!(last_ship_in(&log(&[(10, &seat)])).as_deref(), Some("RSI_Polaris"));
@@ -228,7 +252,10 @@ fn the_start_is_taken_once_per_target() {
 fn a_lost_connection_is_one_event_and_the_light_one_none() {
     let session = session_of(&[
         (3, "<Channel Process Disconnection> cause=30000 reason=\"light\" DisconnectLight"),
-        (100, "[Notice] <Channel Process Disconnection> cause=30000 reason=\"CNetChannel::InactivityTimerCallback connection has timed out\""),
+        (
+            100,
+            "[Notice] <Channel Process Disconnection> cause=30000 reason=\"CNetChannel::InactivityTimerCallback connection has timed out\"",
+        ),
         (100, "[Notice] <Error Popup Opened> errorCode=30000"),
         (102, "[Notice] <Error Popup Opened> errorCode=30000"),
         (110, "[Notice] <Channel Process Disconnection> cause=1234 reason=\"other\""),
@@ -255,7 +282,11 @@ fn a_death_needs_the_own_body_port_first() {
         (131, &c5),
     ]);
     let deaths: Vec<i64> = of(&session, Kind::Death).iter().map(|e| e.at - session.start).collect();
-    assert_eq!(deaths, [100, 130], "no body before the port, another player's body never, one corpse block is one death");
+    assert_eq!(
+        deaths,
+        [100, 130],
+        "no body before the port, another player's body never, one corpse block is one death"
+    );
 }
 
 #[test]
@@ -275,11 +306,23 @@ fn the_statistics_and_the_flight_log_count_the_same_deaths() {
 fn no_address_no_handle_no_id_is_kept() {
     let join = "[Notice] <Join PU> address[35.241.242.86] port[64388] shard[pub_euw1b_12881860_420] locationId[5629]";
     let mission = "<EndMission> a MissionId[11111111-aaaa-4bbb-8ccc-000000000001] Player[Xharig] PlayerId[4815162342] CompletionType[Complete]";
-    let strangers = "<Trying to QT when not in Idle> User: FremdHandle Position_ZS 1.5 2.5 accountId[99887766] geid[44556677]";
+    let strangers =
+        "<Trying to QT when not in Idle> User: FremdHandle Position_ZS 1.5 2.5 accountId[99887766] geid[44556677]";
     let pick = target(OWN, "LOC_rs_ext_nyx-castra_jp1");
     let session = session_of(&[(5, join), (6, mission), (7, strangers), (10, &pick)]);
     let text = jsonio::dumps(&Value::Object(session.to_map()), None, false);
-    for secret in ["35.241.242.86", "64388", "locationId", "5629", "FremdHandle", "4815162342", "11111111-aaaa", "99887766", "44556677", "Position_ZS"] {
+    for secret in [
+        "35.241.242.86",
+        "64388",
+        "locationId",
+        "5629",
+        "FremdHandle",
+        "4815162342",
+        "11111111-aaaa",
+        "99887766",
+        "44556677",
+        "Position_ZS",
+    ] {
         assert!(!text.contains(secret), "{secret} stands in the file");
     }
     assert!(text.contains("pub_euw1b_12881860_420"), "the shard stays, on this computer only");
@@ -341,10 +384,17 @@ fn one_end_one_crash_and_the_loading_screen_with_its_time() {
 #[test]
 fn an_injury_counts_once_within_ten_seconds_and_by_its_severity() {
     let note = |text: &str| format!("[Notice] <SHUDEvent_OnNotification> Added notification \"{text}: \" [3]");
-    let (a, b, c, d) = (note("Minor Injury Detected"), note("Minor Injury Detected"), note("Severe Injury Detected"), note("Bauplan erhalten: Helm"));
+    let (a, b, c, d) = (
+        note("Minor Injury Detected"),
+        note("Minor Injury Detected"),
+        note("Severe Injury Detected"),
+        note("Bauplan erhalten: Helm"),
+    );
     let session = session_of(&[(10, &a), (14, &b), (50, &c), (60, &d)]);
-    let hurt: Vec<(i64, &str)> =
-        of(&session, Kind::Injury).iter().map(|e| (e.at - session.start, e.data.severity.as_deref().unwrap_or(""))).collect();
+    let hurt: Vec<(i64, &str)> = of(&session, Kind::Injury)
+        .iter()
+        .map(|e| (e.at - session.start, e.data.severity.as_deref().unwrap_or("")))
+        .collect();
     assert_eq!(hurt, [(10, "leicht"), (50, "schwer")]);
 }
 
@@ -363,7 +413,8 @@ fn a_session_over_midnight_keeps_its_order_and_its_times() {
 #[test]
 fn a_session_is_written_and_read_back_the_same() {
     let pick = target(OWN, "LOC_rs_ext_nyx-castra_jp1");
-    let mut lines: Vec<(i64, String)> = vec![(10, pick), (20, arrival(OWN)), (30, change("0", "123")), (40, "<SystemQuit>".to_string())];
+    let mut lines: Vec<(i64, String)> =
+        vec![(10, pick), (20, arrival(OWN)), (30, change("0", "123")), (40, "<SystemQuit>".to_string())];
     lines.push((50, "Loading screen for pu : SC_Frontend closed after 3.2 seconds".to_string()));
     let refs: Vec<(i64, &str)> = lines.iter().map(|(at, text)| (*at, text.as_str())).collect();
     let session = session_of(&refs);
@@ -374,7 +425,11 @@ fn a_session_is_written_and_read_back_the_same() {
 
 #[test]
 fn an_event_of_a_kind_this_version_does_not_know_is_skipped() {
-    let known = Value::Object(vec![("wann".into(), Value::int(5)), ("art".into(), Value::str("ort")), ("ort".into(), Value::str("7"))]);
+    let known = Value::Object(vec![
+        ("wann".into(), Value::int(5)),
+        ("art".into(), Value::str("ort")),
+        ("ort".into(), Value::str("7")),
+    ]);
     let unknown = Value::Object(vec![("wann".into(), Value::int(6)), ("art".into(), Value::str("kommt-spaeter"))]);
     assert_eq!(Event::from_value(&unknown), None);
     let event = Event::from_value(&known).expect("an event");
@@ -427,7 +482,10 @@ fn a_log_in_pieces_gives_the_same_events() {
 fn a_huge_session_is_capped_and_keeps_the_rare_events() {
     let mut text = format!("{} Start OnClientSpawned\n", stamp(0));
     for n in 0..(3 * MAX_EVENTS) as i64 {
-        text.push_str(&format!("{} Loading screen for Nyx : SC_Frontend closed after 1.0 seconds\n", stamp(1 + n % 1000)));
+        text.push_str(&format!(
+            "{} Loading screen for Nyx : SC_Frontend closed after 1.0 seconds\n",
+            stamp(1 + n % 1000)
+        ));
     }
     let own = attachment("Xharig", "777");
     text.push_str(&format!("{} {own}\n", stamp(1100)));
@@ -549,7 +607,11 @@ fn the_timeline_mixes_contracts_in_time_order() {
 fn stays_session(start: i64, changes: &[(i64, &str)]) -> Session {
     let events = changes
         .iter()
-        .map(|(at, number)| Event { at: start + at, kind: Kind::Place, data: Data { place: Some((*number).to_string()), ..Data::default() } })
+        .map(|(at, number)| Event {
+            at: start + at,
+            kind: Kind::Place,
+            data: Data { place: Some((*number).to_string()), ..Data::default() },
+        })
         .chain([Event::new(start + 50, Kind::Target), Event::new(start + 60, Kind::Jump)])
         .collect();
     Session { start, end: start + 1800, account: String::new(), events }
@@ -570,7 +632,11 @@ fn a_generated_place_of_5_0_is_named_from_the_saved_name_parts_and_not_shown_raw
     book.learned.insert("6".into(), "Starchitect_Cluster_Prefix_0099".into());
     book.places.insert("starchitect_cluster_prefix_0012".into(), "Echo".into());
     assert_eq!(book.place_name("5").as_deref(), Some("Echo"));
-    assert_eq!(book.place_name("6").as_deref(), Some("Starchitect Cluster Prefix 0099"), "a missing part: the key, readable");
+    assert_eq!(
+        book.place_name("6").as_deref(),
+        Some("Starchitect Cluster Prefix 0099"),
+        "a missing part: the key, readable"
+    );
     book.names.insert("starchitect_cluster_prefix_0012".into(), "Echo Dale".into());
     assert_eq!(book.place_name("5").as_deref(), Some("Echo Dale"), "the name of the star map comes first");
 }
@@ -601,10 +667,14 @@ fn an_assembled_rest_stop_is_never_shown_by_its_key() {
 fn the_visits_leave_out_the_way_and_merge_the_same_place_one_after_the_other() {
     let start = 1_790_000_000;
     // Area18, out, Area18 under another number, Levski, out, an unknown place, out until the end.
-    let session = stays_session(start, &[(100, "11"), (200, "0"), (300, "12"), (500, "22"), (900, "0"), (1000, "77"), (1100, "0")]);
+    let session = stays_session(
+        start,
+        &[(100, "11"), (200, "0"), (300, "12"), (500, "22"), (900, "0"), (1000, "77"), (1100, "0")],
+    );
     let book = book_with_places(vec![session.clone()]);
     let visits = book.visits(&session);
-    let shown: Vec<(i64, i64, Option<&str>)> = visits.iter().map(|v| (v.from - start, v.to - start, v.name.as_deref())).collect();
+    let shown: Vec<(i64, i64, Option<&str>)> =
+        visits.iter().map(|v| (v.from - start, v.to - start, v.name.as_deref())).collect();
     assert_eq!(
         shown,
         [(100, 500, Some("Stanton Area18")), (500, 900, Some("Nyx Levski")), (1000, 1100, None)],
@@ -624,7 +694,10 @@ fn a_place_visited_before_names_the_last_earlier_arrival() {
     let day = 86_400;
     let first = stays_session(1_790_000_000, &[(100, "22"), (200, "0")]);
     let second = stays_session(1_790_000_000 + day, &[(100, "22"), (200, "0")]);
-    let third = stays_session(1_790_000_000 + 2 * day, &[(100, "11"), (200, "0"), (300, "22"), (400, "0"), (500, "12"), (600, "0")]);
+    let third = stays_session(
+        1_790_000_000 + 2 * day,
+        &[(100, "11"), (200, "0"), (300, "22"), (400, "0"), (500, "12"), (600, "0")],
+    );
     let book = book_with_places(vec![third.clone(), first.clone(), second.clone()]);
     let before: Vec<Option<i64>> = book.visits(&third).iter().map(|v| v.before).collect();
     assert_eq!(

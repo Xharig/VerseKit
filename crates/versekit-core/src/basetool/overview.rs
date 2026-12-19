@@ -26,7 +26,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::basetool::error::error_text;
+use crate::basetool::error::{RELOCATION_PENDING, error_text};
 use crate::basetool::hold::held_routes;
 use crate::basetool::scopes::{
     ROUTE_BLUEPRINTS, ROUTE_REFINERY, ROUTE_SHIPS, ROUTE_STOCK, SCOPES_BANK, SCOPES_BLUEPRINTS, SCOPES_DEMAND,
@@ -363,6 +363,19 @@ pub fn route_of(setting: &str) -> Option<&'static str> {
     }
 }
 
+/// The name the sync gives the area of a setting in its counts (`Area::name`).
+pub fn area_of(setting: &str) -> &'static str {
+    match setting {
+        SETTING_ORGSTOCK => COUNTS_ORGSTOCK,
+        SETTING_STOCK => COUNTS_STOCK,
+        SETTING_SHIPS => COUNTS_SHIPS,
+        SETTING_DEMAND => COUNTS_DEMAND,
+        SETTING_REFINERY => COUNTS_REFINERY,
+        SETTING_BANK => COUNTS_BANK,
+        _ => COUNTS_BLUEPRINTS,
+    }
+}
+
 /// How a sync result reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -400,6 +413,12 @@ pub fn sync_result(status: &Status, state: &Map, setting: Option<&str>, now: f64
     if status.phase != Phase::Ok {
         let code = if status.code.is_empty() { "INTERNAL" } else { status.code.as_str() };
         return (error_text(code), Verdict::Failed);
+    }
+    // A patch asks for the home location: the area was paused, the pass went on (see `sync::pass`).
+    if let Some(setting) = setting
+        && let Some(code) = refusal(status, area_of(setting), setting).filter(|code| code == RELOCATION_PENDING)
+    {
+        return (error_text(&code), Verdict::Failed);
     }
     let routes: Vec<&str> = match setting {
         Some(setting) => route_of(setting).into_iter().collect(),

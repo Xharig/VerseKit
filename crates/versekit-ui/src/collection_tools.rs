@@ -125,8 +125,10 @@ pub fn show_export(ui: &mut Ui, scheme: &Scheme, state: &mut CollectionTools, pa
         settings::setting_row(ui, scheme, &name, hint, false, |row| {
             let button_kind =
                 if kind == Kind::Basetool { ButtonKind::Brand(theme::KRT_ORANGE) } else { ButtonKind::Normal };
-            let button =
-                widgets::Button::new(&save_word, button_kind, scheme).icon("save").spoken(&name).blocked(busy.as_deref());
+            let button = widgets::Button::new(&save_word, button_kind, scheme)
+                .icon("save")
+                .spoken(&name)
+                .blocked(busy.as_deref());
             if row.add(button).clicked() {
                 picked = Some(kind);
             }
@@ -150,7 +152,8 @@ pub fn show_export(ui: &mut Ui, scheme: &Scheme, state: &mut CollectionTools, pa
     let (mut all, mut open) = (false, false);
     ui.horizontal_wrapped(|row| {
         all = row.add(widgets::Button::new(&t("s_be_alle"), ButtonKind::Strong, scheme).icon("download")).clicked();
-        open = row.add(widgets::Button::new(&t("s_be_ablage"), ButtonKind::Normal, scheme).icon("folder-open")).clicked();
+        open =
+            row.add(widgets::Button::new(&t("s_be_ablage"), ButtonKind::Normal, scheme).icon("folder-open")).clicked();
     });
     ui.add(egui::Label::new(RichText::new(t("s_be_fort")).small().color(color(scheme.sub))).wrap());
     if all {
@@ -378,8 +381,7 @@ mod tests {
     type Texts = Vec<(String, Pos2)>;
 
     fn scratch(name: &str) -> String {
-        let dir =
-            std::env::temp_dir().join(format!("versekit-bestand-{}-{name}", versekit_core::testdir::run_tag()));
+        let dir = std::env::temp_dir().join(format!("versekit-bestand-{}-{name}", versekit_core::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("folder");
         dir.to_string_lossy().replace('\\', "/")
@@ -620,7 +622,10 @@ mod tests {
         bench.settle();
         let text = std::fs::read_to_string(&target).expect("written");
         assert!(text.contains("Arclight"), "{text}");
-        assert_eq!(bench.state.take_notice(), Some(Said::note(tf("s_be_gespeichert", &[("0", Arg::from("mein-stand.json"))]))));
+        assert_eq!(
+            bench.state.take_notice(),
+            Some(Said::note(tf("s_be_gespeichert", &[("0", Arg::from("mein-stand.json"))])))
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -178,7 +178,13 @@ fn allowed(base: &(String, String), url: &str) -> bool {
 fn form(pairs: &[(&str, &str)]) -> String {
     let enc = |s: &str| {
         s.bytes()
-            .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
             .collect::<String>()
     };
     pairs.iter().map(|(n, v)| format!("{}={}", enc(n), enc(v))).collect::<Vec<_>>().join("&")
@@ -231,7 +237,14 @@ impl Run<'_> {
         self.send("POST", url, &[("Content-Type", "application/x-www-form-urlencoded")], form(pairs).as_bytes())
     }
 
-    fn api(&self, method: &str, url: &str, token: Option<&str>, body: Option<&Value>, extra: &[(&str, &str)]) -> Result<Response, String> {
+    fn api(
+        &self,
+        method: &str,
+        url: &str,
+        token: Option<&str>,
+        body: Option<&Value>,
+        extra: &[(&str, &str)],
+    ) -> Result<Response, String> {
         let bearer = token.map(|t| format!("Bearer {t}"));
         let mut list: Vec<(&str, &str)> = vec![("Accept", "application/json")];
         if let Some(bearer) = &bearer {
@@ -249,7 +262,10 @@ impl Run<'_> {
         if answer.status == want {
             Ok(())
         } else {
-            Err(self.say("Status {g}, erwartet {w}", "status {g}, expected {w}").replace("{g}", &answer.status.to_string()).replace("{w}", &want.to_string()))
+            Err(self
+                .say("Status {g}, erwartet {w}", "status {g}, expected {w}")
+                .replace("{g}", &answer.status.to_string())
+                .replace("{w}", &want.to_string()))
         }
     }
 
@@ -258,11 +274,19 @@ impl Run<'_> {
         self.status(answer, want)?;
         let kind = header(answer, "Content-Type").unwrap_or_default();
         if !kind.starts_with("application/problem+json") {
-            return Err(self.say("Content-Type {k} statt application/problem+json", "Content-Type {k} instead of application/problem+json").replace("{k}", kind));
+            return Err(self
+                .say(
+                    "Content-Type {k} statt application/problem+json",
+                    "Content-Type {k} instead of application/problem+json",
+                )
+                .replace("{k}", kind));
         }
         let got = answer.json_body().get("code").and_then(Value::as_str).unwrap_or_default().to_string();
         if got != code {
-            return Err(self.say("code {g} statt {w}", "code {g} instead of {w}").replace("{g}", &got).replace("{w}", code));
+            return Err(self
+                .say("code {g} statt {w}", "code {g} instead of {w}")
+                .replace("{g}", &got)
+                .replace("{w}", code));
         }
         Ok(())
     }
@@ -274,7 +298,10 @@ impl Run<'_> {
         if errors.contains(&got.as_str()) {
             Ok(())
         } else {
-            Err(self.say("error {g} statt {w}", "error {g} instead of {w}").replace("{g}", &got).replace("{w}", &errors.join(" / ")))
+            Err(self
+                .say("error {g} statt {w}", "error {g} instead of {w}")
+                .replace("{g}", &got)
+                .replace("{w}", &errors.join(" / ")))
         }
     }
 
@@ -290,18 +317,21 @@ impl Run<'_> {
             if root.get("org").and_then(|o| text(o, "name")).is_none() {
                 return Err(self.say("org.name fehlt", "org.name is missing"));
             }
-            let entry = root.pointer("/versions/1").ok_or_else(|| self.say("versions.1 fehlt", "versions.1 is missing"))?;
+            let entry =
+                root.pointer("/versions/1").ok_or_else(|| self.say("versions.1 fehlt", "versions.1 is missing"))?;
             let address = |key: &str| -> Result<String, String> {
-                let url = text(entry, key).ok_or_else(|| self.say("{k} fehlt", "{k} is missing").replace("{k}", key))?;
+                let url =
+                    text(entry, key).ok_or_else(|| self.say("{k} fehlt", "{k} is missing").replace("{k}", key))?;
                 if allowed(&self.base, url) {
                     Ok(url.trim_end_matches('/').to_string())
                 } else {
-                    Err(self.say(
-                        "{k} liegt nicht per https auf dem eingetippten Host oder darunter: {u}",
-                        "{k} is not on the typed host or below it with https: {u}",
-                    )
-                    .replace("{k}", key)
-                    .replace("{u}", url))
+                    Err(self
+                        .say(
+                            "{k} liegt nicht per https auf dem eingetippten Host oder darunter: {u}",
+                            "{k} is not on the typed host or below it with https: {u}",
+                        )
+                        .replace("{k}", key)
+                        .replace("{u}", url))
                 }
             };
             let revoke = match entry.get("revocation_endpoint") {
@@ -357,13 +387,20 @@ impl Run<'_> {
             }
             let uri = text(&body, "verification_uri").unwrap_or_default();
             if !allowed(&self.base, uri) {
-                return Err(self.say("verification_uri liegt woanders: {u}", "verification_uri lies elsewhere: {u}").replace("{u}", uri));
+                return Err(self
+                    .say("verification_uri liegt woanders: {u}", "verification_uri lies elsewhere: {u}")
+                    .replace("{u}", uri));
             }
             Ok(body)
         })();
         let ok = code.is_ok();
         if first {
-            self.record("device_code", "Anmeldung starten (Gerätecode)", "Start a login (device code)", code.as_ref().map(|_| ()).map_err(Clone::clone));
+            self.record(
+                "device_code",
+                "Anmeldung starten (Gerätecode)",
+                "Start a login (device code)",
+                code.as_ref().map(|_| ()).map_err(Clone::clone),
+            );
         } else if let Err(why) = &code {
             self.record("device_code_full", "Zweite Anmeldung starten", "Start the second login", Err(why.clone()));
         }
@@ -373,18 +410,45 @@ impl Run<'_> {
         let body = code.unwrap_or_default();
         let device = text(&body, "device_code").unwrap_or_default().to_string();
         let mut interval = body.get("interval").and_then(Value::as_u64).unwrap_or(5);
-        let poll = |run: &Run| run.post_form(&ep.token, &[("grant_type", crate::DEVICE_GRANT), ("device_code", device.as_str()), ("client_id", CLIENT_ID)]);
+        let poll = |run: &Run| {
+            run.post_form(
+                &ep.token,
+                &[("grant_type", crate::DEVICE_GRANT), ("device_code", device.as_str()), ("client_id", CLIENT_ID)],
+            )
+        };
         if first {
             let pending = poll(self).and_then(|a| self.oauth(&a, &["authorization_pending", "slow_down"]));
-            self.record("token_pending", "Vor der Bestätigung: authorization_pending", "Before the confirmation: authorization_pending", pending);
+            self.record(
+                "token_pending",
+                "Vor der Bestätigung: authorization_pending",
+                "Before the confirmation: authorization_pending",
+                pending,
+            );
             let unknown = self
-                .post_form(&ep.token, &[("grant_type", crate::DEVICE_GRANT), ("device_code", "versekit-orgcheck-unknown"), ("client_id", CLIENT_ID)])
+                .post_form(
+                    &ep.token,
+                    &[
+                        ("grant_type", crate::DEVICE_GRANT),
+                        ("device_code", "versekit-orgcheck-unknown"),
+                        ("client_id", CLIENT_ID),
+                    ],
+                )
                 .and_then(|a| self.oauth(&a, &["invalid_grant"]));
-            self.record("token_unknown_code", "Unbekannter Gerätecode: invalid_grant", "Unknown device code: invalid_grant", unknown);
+            self.record(
+                "token_unknown_code",
+                "Unbekannter Gerätecode: invalid_grant",
+                "Unknown device code: invalid_grant",
+                unknown,
+            );
             let grant = self
                 .post_form(&ep.token, &[("grant_type", "versekit-orgcheck"), ("client_id", CLIENT_ID)])
                 .and_then(|a| self.oauth(&a, &["unsupported_grant_type"]));
-            self.record("token_unsupported_grant", "Unbekannte Anmeldeart: unsupported_grant_type", "Unknown grant type: unsupported_grant_type", grant);
+            self.record(
+                "token_unsupported_grant",
+                "Unbekannte Anmeldeart: unsupported_grant_type",
+                "Unknown grant type: unsupported_grant_type",
+                grant,
+            );
             (self.wait)(interval);
         }
         let prompt = Prompt {
@@ -405,8 +469,14 @@ impl Run<'_> {
             match answer.json_body().get("error").and_then(Value::as_str) {
                 Some("authorization_pending") => {}
                 Some("slow_down") => interval += 5,
-                Some(other) => break Err(self.say("Anmeldung endet mit {e}", "the login ends with {e}").replace("{e}", other)),
-                None => break Err(self.say("Status {g} ohne error", "status {g} without error").replace("{g}", &answer.status.to_string())),
+                Some(other) => {
+                    break Err(self.say("Anmeldung endet mit {e}", "the login ends with {e}").replace("{e}", other));
+                }
+                None => {
+                    break Err(self
+                        .say("Status {g} ohne error", "status {g} without error")
+                        .replace("{g}", &answer.status.to_string()));
+                }
             }
             if waited >= self.options.max_wait {
                 break Err(self.say("niemand hat den Code rechtzeitig bestätigt", "nobody confirmed the code in time"));
@@ -445,7 +515,9 @@ impl Run<'_> {
         let answer = self.api("GET", &format!("{}/me", ep.api), Some(token), None, &[])?;
         self.status(&answer, 200)?;
         let body = answer.json_body();
-        if body.pointer("/member/name").and_then(Value::as_str).is_none() || body.get("scopes").and_then(Value::as_array).is_none() {
+        if body.pointer("/member/name").and_then(Value::as_str).is_none()
+            || body.get("scopes").and_then(Value::as_array).is_none()
+        {
             return Err(self.say("member.name oder scopes fehlt", "member.name or scopes is missing"));
         }
         Ok(body)
@@ -470,7 +542,13 @@ impl Run<'_> {
             let Some(cursor) = first.json_body().get("next_cursor").and_then(Value::as_str).map(str::to_string) else {
                 return Err(self.say("bei limit=1 fehlt next_cursor", "next_cursor is missing with limit=1"));
             };
-            let next = self.api("GET", &format!("{url}?limit=1&cursor={}", form(&[("", cursor.as_str())]).trim_start_matches('=')), Some(token), None, &[])?;
+            let next = self.api(
+                "GET",
+                &format!("{url}?limit=1&cursor={}", form(&[("", cursor.as_str())]).trim_start_matches('=')),
+                Some(token),
+                None,
+                &[],
+            )?;
             self.status(&next, 200)?;
         }
         let wrong = self.api("GET", &format!("{url}?cursor=versekit-orgcheck-made-up"), Some(token), None, &[])?;
@@ -483,7 +561,14 @@ impl Run<'_> {
         let mut orders = Vec::new();
         for (scope, path, key, id, de, en) in [
             ("stock:read", "/stock", "items", "stock_read", "Bestand der Orga lesen", "Read the org's stock"),
-            ("blueprints:read", "/blueprints", "blueprints", "blueprints_read", "Baupläne der Orga lesen", "Read the org's blueprints"),
+            (
+                "blueprints:read",
+                "/blueprints",
+                "blueprints",
+                "blueprints_read",
+                "Baupläne der Orga lesen",
+                "Read the org's blueprints",
+            ),
             ("orders:read", "/orders", "orders", "orders_read", "Aufträge lesen", "Read the orders"),
         ] {
             if !has(scope) {
@@ -504,7 +589,10 @@ impl Run<'_> {
                             && matches!(text(order, "status"), Some("open" | "done" | "cancelled"))
                             && order.get("items").and_then(Value::as_array).is_some();
                         if !fine {
-                            return Err(self.say("ein Auftrag ohne id, title, status oder items", "an order without id, title, status or items"));
+                            return Err(self.say(
+                                "ein Auftrag ohne id, title, status oder items",
+                                "an order without id, title, status or items",
+                            ));
                         }
                     }
                 }
@@ -555,7 +643,12 @@ impl Run<'_> {
                     return Err(self.say("{f} ist nicht 1", "{f} is not 1").replace("{f}", field));
                 }
                 let bearer = format!("Bearer {token}");
-                let broken = self.send("PUT", &url, &[("Authorization", bearer.as_str()), ("Content-Type", "application/json")], b"{")?;
+                let broken = self.send(
+                    "PUT",
+                    &url,
+                    &[("Authorization", bearer.as_str()), ("Content-Type", "application/json")],
+                    b"{",
+                )?;
                 self.problem(&broken, 400, "INVALID_BODY")?;
                 let answer = self.api("PUT", &url, Some(token), Some(&back), &[])?;
                 self.status(&answer, 200)
@@ -575,11 +668,13 @@ impl Run<'_> {
             let body = json!({ "items": [{ "item": PROBE_ITEM, "quantity": 1 }] });
             let answer = self.api("POST", &unknown, Some(token), Some(&body), &[])?;
             self.problem(&answer, 400, "IDEMPOTENCY_KEY_MISSING")?;
-            let answer = self.api("POST", &unknown, Some(token), Some(&body), &[("Idempotency-Key", "versekit-orgcheck-1")])?;
+            let answer =
+                self.api("POST", &unknown, Some(token), Some(&body), &[("Idempotency-Key", "versekit-orgcheck-1")])?;
             self.problem(&answer, 404, "NOT_FOUND")?;
             if let Some(open) = orders.iter().find(|o| text(o, "status") == Some("open")).and_then(|o| text(o, "id")) {
                 let url = format!("{}/orders/{}/deliveries", ep.api, form(&[("", open)]).trim_start_matches('='));
-                let wrong = self.api("POST", &url, Some(token), Some(&body), &[("Idempotency-Key", "versekit-orgcheck-2")])?;
+                let wrong =
+                    self.api("POST", &url, Some(token), Some(&body), &[("Idempotency-Key", "versekit-orgcheck-2")])?;
                 self.problem(&wrong, 422, "ITEM_NOT_IN_ORDER")?;
             }
             Ok(())
@@ -589,19 +684,33 @@ impl Run<'_> {
 
     fn check_refresh_and_revoke(&mut self, ep: &Endpoints, old: &Tokens) -> Option<Tokens> {
         let refreshed = (|| {
-            let answer = self.post_form(&ep.token, &[("grant_type", "refresh_token"), ("refresh_token", old.refresh.as_str()), ("client_id", CLIENT_ID)])?;
+            let answer = self.post_form(
+                &ep.token,
+                &[("grant_type", "refresh_token"), ("refresh_token", old.refresh.as_str()), ("client_id", CLIENT_ID)],
+            )?;
             self.status(&answer, 200)?;
             let new = self.tokens(&answer)?;
             if new.refresh == old.refresh {
                 return Err(self.say("der Refresh-Token wechselt nicht", "the refresh token does not rotate"));
             }
             self.me(ep, &new.access)?;
-            let again = self.post_form(&ep.token, &[("grant_type", "refresh_token"), ("refresh_token", old.refresh.as_str()), ("client_id", CLIENT_ID)])?;
-            self.oauth(&again, &["invalid_grant"]).map_err(|why| self.say("der alte Refresh-Token gilt noch: {w}", "the old refresh token still works: {w}").replace("{w}", &why))?;
+            let again = self.post_form(
+                &ep.token,
+                &[("grant_type", "refresh_token"), ("refresh_token", old.refresh.as_str()), ("client_id", CLIENT_ID)],
+            )?;
+            self.oauth(&again, &["invalid_grant"]).map_err(|why| {
+                self.say("der alte Refresh-Token gilt noch: {w}", "the old refresh token still works: {w}")
+                    .replace("{w}", &why)
+            })?;
             Ok(new)
         })();
         let new = refreshed.as_ref().ok().cloned();
-        self.record("refresh_rotation", "Erneuern mit Wechsel des Refresh-Tokens", "Refresh with rotation of the refresh token", refreshed.map(|_| ()));
+        self.record(
+            "refresh_rotation",
+            "Erneuern mit Wechsel des Refresh-Tokens",
+            "Refresh with rotation of the refresh token",
+            refreshed.map(|_| ()),
+        );
         new
     }
 
@@ -612,11 +721,27 @@ impl Run<'_> {
             return;
         };
         let result = (|| {
-            let answer = self.post_form(&endpoint, &[("token", tokens.refresh.as_str()), ("token_type_hint", "refresh_token"), ("client_id", CLIENT_ID)])?;
+            let answer = self.post_form(
+                &endpoint,
+                &[("token", tokens.refresh.as_str()), ("token_type_hint", "refresh_token"), ("client_id", CLIENT_ID)],
+            )?;
             self.status(&answer, 200)?;
             let me = self.api("GET", &format!("{}/me", ep.api), Some(&tokens.access), None, &[])?;
-            self.problem(&me, 401, "UNAUTHORIZED").map_err(|why| self.say("der Access-Token gilt nach dem Widerruf noch: {w}", "the access token still works after the revocation: {w}").replace("{w}", &why))?;
-            let again = self.post_form(&ep.token, &[("grant_type", "refresh_token"), ("refresh_token", tokens.refresh.as_str()), ("client_id", CLIENT_ID)])?;
+            self.problem(&me, 401, "UNAUTHORIZED").map_err(|why| {
+                self.say(
+                    "der Access-Token gilt nach dem Widerruf noch: {w}",
+                    "the access token still works after the revocation: {w}",
+                )
+                .replace("{w}", &why)
+            })?;
+            let again = self.post_form(
+                &ep.token,
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", tokens.refresh.as_str()),
+                    ("client_id", CLIENT_ID),
+                ],
+            )?;
             self.oauth(&again, &["invalid_grant"])
         })();
         self.record(id, de, en, result);
@@ -629,14 +754,19 @@ impl Run<'_> {
             return;
         }
         let url = format!("{}/me", ep.api);
-        let mut result = Err(self.say("kein 429 nach {n} schnellen Anfragen", "no 429 after {n} quick requests").replace("{n}", &self.options.burst.to_string()));
+        let mut result = Err(self
+            .say("kein 429 nach {n} schnellen Anfragen", "no 429 after {n} quick requests")
+            .replace("{n}", &self.options.burst.to_string()));
         for _ in 0..self.options.burst {
             match self.api("GET", &url, Some(token), None, &[]) {
                 Ok(answer) if answer.status == 429 => {
                     result = self.problem(&answer, 429, "RATE_LIMITED").and_then(|()| {
                         match header(&answer, "Retry-After").and_then(|v| v.trim().parse::<u64>().ok()) {
                             Some(seconds) if seconds >= 1 => Ok(()),
-                            _ => Err(self.say("Retry-After fehlt oder ist keine Zahl ab 1", "Retry-After is missing or no number from 1")),
+                            _ => Err(self.say(
+                                "Retry-After fehlt oder ist keine Zahl ab 1",
+                                "Retry-After is missing or no number from 1",
+                            )),
                         }
                     });
                     break;
@@ -654,13 +784,28 @@ impl Run<'_> {
 
 /// Runs every check against the server at `address` (the address a member types). `confirm` is called when a person
 /// has to confirm a code on the org's page; `wait` waits the given seconds between two polls.
-pub fn run(address: &str, exchange: &dyn Exchange, confirm: &mut dyn FnMut(&Prompt), wait: &dyn Fn(u64), options: &Options) -> Report {
+pub fn run(
+    address: &str,
+    exchange: &dyn Exchange,
+    confirm: &mut dyn FnMut(&Prompt),
+    wait: &dyn Fn(u64),
+    options: &Options,
+) -> Report {
     let root = address.trim().trim_end_matches('/').to_string();
     let base = origin_of(&root).unwrap_or_default();
     let mut run = Run { base, root, exchange, confirm, wait, options, checks: Vec::new() };
-    let typed_ok = origin_of(&run.root).is_some_and(|(scheme, authority)| scheme == "https" || (scheme == "http" && loopback(host_of(&authority))));
+    let typed_ok = origin_of(&run.root)
+        .is_some_and(|(scheme, authority)| scheme == "https" || (scheme == "http" && loopback(host_of(&authority))));
     if !typed_ok {
-        run.record("address", "Adresse", "Address", Err(run.say("nur https://host (http nur auf dem eigenen Rechner)", "only https://host (http only on the own computer)")));
+        run.record(
+            "address",
+            "Adresse",
+            "Address",
+            Err(run.say(
+                "nur https://host (http nur auf dem eigenen Rechner)",
+                "only https://host (http only on the own computer)",
+            )),
+        );
         return Report { checks: run.checks };
     }
     let Some(ep) = run.discovery() else { return Report { checks: run.checks } };
@@ -668,7 +813,12 @@ pub fn run(address: &str, exchange: &dyn Exchange, confirm: &mut dyn FnMut(&Prom
     let bad_scope = run
         .post_form(&ep.device, &[("client_id", CLIENT_ID), ("scope", "versekit-orgcheck:unknown")])
         .and_then(|a| run.oauth(&a, &["invalid_scope"]));
-    run.record("device_invalid_scope", "Nur unbekannte Rechte: invalid_scope", "Only unknown rights: invalid_scope", bad_scope);
+    run.record(
+        "device_invalid_scope",
+        "Nur unbekannte Rechte: invalid_scope",
+        "Only unknown rights: invalid_scope",
+        bad_scope,
+    );
 
     let reads = ["stock:read", "blueprints:read", "orders:read"];
     let offered: Vec<&str> = reads.iter().copied().filter(|s| ep.scopes.iter().any(|x| x == s)).collect();
@@ -676,7 +826,8 @@ pub fn run(address: &str, exchange: &dyn Exchange, confirm: &mut dyn FnMut(&Prom
     let Some(small) = run.login(&ep, &limited, true) else { return Report { checks: run.checks } };
 
     let me = run.me(&ep, &small.access).and_then(|body| {
-        let scopes: Vec<&str> = body.get("scopes").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        let scopes: Vec<&str> =
+            body.get("scopes").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
         if scopes.iter().any(|s| !limited.iter().any(|l| l == s)) {
             Err(run.say("/me nennt Rechte, die nicht gegeben wurden", "/me names rights that were not granted"))
         } else {
@@ -685,14 +836,17 @@ pub fn run(address: &str, exchange: &dyn Exchange, confirm: &mut dyn FnMut(&Prom
     });
     run.record("me", "/me mit Mitglied und Rechten", "/me with member and rights", me);
 
-    let (id, de, en) = ("scope_limit", "Nicht gegebenes Recht: 403 SCOPE_MISSING", "Right not granted: 403 SCOPE_MISSING");
+    let (id, de, en) =
+        ("scope_limit", "Nicht gegebenes Recht: 403 SCOPE_MISSING", "Right not granted: 403 SCOPE_MISSING");
     match offered.get(1) {
         Some(other) => {
             let path = match *other {
                 "blueprints:read" => "/blueprints",
                 _ => "/orders",
             };
-            let result = run.api("GET", &format!("{}{path}", ep.api), Some(&small.access), None, &[]).and_then(|a| run.problem(&a, 403, "SCOPE_MISSING"));
+            let result = run
+                .api("GET", &format!("{}{path}", ep.api), Some(&small.access), None, &[])
+                .and_then(|a| run.problem(&a, 403, "SCOPE_MISSING"));
             run.record(id, de, en, result);
         }
         None => run.skip(id, de, en, run.say("nur ein lesendes Recht angeboten", "only one reading right offered")),
@@ -707,10 +861,22 @@ pub fn run(address: &str, exchange: &dyn Exchange, confirm: &mut dyn FnMut(&Prom
         let made_up = run.api("GET", &format!("{}/me", ep.api), Some("versekit-orgcheck-made-up"), None, &[])?;
         run.problem(&made_up, 401, "UNAUTHORIZED")
     })();
-    run.record("unauthorized", "Ohne oder mit falschem Token: 401 UNAUTHORIZED", "Without or with a wrong token: 401 UNAUTHORIZED", unauthorized);
+    run.record(
+        "unauthorized",
+        "Ohne oder mit falschem Token: 401 UNAUTHORIZED",
+        "Without or with a wrong token: 401 UNAUTHORIZED",
+        unauthorized,
+    );
 
-    let method = run.api("DELETE", &format!("{}/me", ep.api), Some(&small.access), None, &[]).and_then(|a| run.problem(&a, 405, "METHOD_NOT_ALLOWED"));
-    run.record("method_not_allowed", "Falsche Methode: 405 METHOD_NOT_ALLOWED", "Wrong method: 405 METHOD_NOT_ALLOWED", method);
+    let method = run
+        .api("DELETE", &format!("{}/me", ep.api), Some(&small.access), None, &[])
+        .and_then(|a| run.problem(&a, 405, "METHOD_NOT_ALLOWED"));
+    run.record(
+        "method_not_allowed",
+        "Falsche Methode: 405 METHOD_NOT_ALLOWED",
+        "Wrong method: 405 METHOD_NOT_ALLOWED",
+        method,
+    );
 
     // The rotation is checked with the first login: a server that ends the whole login when an old refresh token
     // comes again (as RFC 9700 recommends) would otherwise stop the tokens of the checks after it.

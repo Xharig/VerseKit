@@ -89,7 +89,8 @@ impl Exchange for Client {
         if !url.starts_with("https://") && !plain_allowed(url) {
             return Err(format!("only https (http only to the own computer): {url}"));
         }
-        let mut builder = ureq::http::Request::builder().method(method).uri(url).header("User-Agent", self.user_agent.as_str());
+        let mut builder =
+            ureq::http::Request::builder().method(method).uri(url).header("User-Agent", self.user_agent.as_str());
         for (name, value) in headers {
             builder = builder.header(*name, *value);
         }
@@ -115,7 +116,11 @@ mod tests {
         let client = Client::new();
         let refused = client.exchange("GET", "http://orga.example.org/", &[], b"").unwrap_err();
         assert!(refused.contains("only https"));
-        assert!(plain_allowed("http://127.0.0.1:8110/x") && plain_allowed("http://[::1]:1/") && plain_allowed("http://localhost"));
+        assert!(
+            plain_allowed("http://127.0.0.1:8110/x")
+                && plain_allowed("http://[::1]:1/")
+                && plain_allowed("http://localhost")
+        );
         assert!(!plain_allowed("http://127.0.0.1.example.org/"));
         assert!(!plain_allowed("http://127.0.0.1:1@evil.example/"), "no user part before another host"); // privacy-ok: reserved example domain
     }

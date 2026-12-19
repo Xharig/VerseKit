@@ -21,8 +21,8 @@
 //! browser, a dialog, a new process) goes through a function the page holds, so
 //! a test can put its own in its place and see what was asked for.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use versekit_core::jsonio::{self, Value};
+use versekit_core::language::SpawnWithLanguage as _;
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::paths::{Host, Paths};
 use versekit_core::theme::Scheme;
@@ -678,7 +678,7 @@ pub(in crate::sample) mod tests {
 
     use versekit_core::storage_move::Outcome;
 
-    use super::super::{hotkey_text, parse_hotkey};
+    use super::super::hotkey_text;
     use super::super::real_data::{folder, host_apart, real_page};
     use super::*;
 
@@ -1144,6 +1144,18 @@ pub(in crate::sample) mod tests {
     }
 
     #[test]
+    fn the_donate_texts_name_the_recipient_and_say_nobody_gains_from_it() {
+        let _language = crate::language_lock();
+        for choice in [language::Choice::De, language::Choice::En] {
+            language::set_thread_language(choice);
+            for key in ["hf_kofi_tipp", "hf_kofi_auf"] {
+                let text = language::t(key);
+                assert!(text.contains("Xharig") && text.contains("RSI") && text.contains("CIG"), "{key}: {text}");
+            }
+        }
+    }
+
+    #[test]
     fn discord_and_donate_open_their_addresses_and_say_when_they_cannot() {
         let _language = crate::language_lock();
         let mut bench = preview();
@@ -1352,7 +1364,10 @@ pub(in crate::sample) mod tests {
             cards.sort_by(|a, b| a.left().total_cmp(&b.left()));
             assert_eq!(cards.len(), count, "{part}: {cards:?}");
             if let [first, second] = cards[..] {
-                assert!((first.top() - second.top()).abs() < 1.0 && second.left() > first.right(), "{part}: side by side");
+                assert!(
+                    (first.top() - second.top()).abs() < 1.0 && second.left() > first.right(),
+                    "{part}: side by side"
+                );
             }
             const PAGE_HEIGHT: f32 = 990.0;
             for card in &cards {
@@ -1626,61 +1641,6 @@ pub(in crate::sample) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The hotkey that switches Anti-AFK on the overlay page: no default, so it is off at first and without a key,
-    /// and nothing but the switch is saved; a key set and the switch on are saved (`hotkey_antiafk`,
-    /// `hotkey_antiafk_an`) and come back from the file; set on a key another shortcut holds, its line says by which
-    /// it is taken. Where the system cannot press keys, the row says so.
-    #[test]
-    fn the_hotkey_of_anti_afk_is_off_at_first_saved_when_set_and_said_when_taken() {
-        let _language = crate::language_lock();
-        let (page, dir) = real_page("antiafk-taste", "{}", &[]);
-        let mut bench = Bench::new(page);
-        bench.height = 3000.0;
-        bench.page.go_to("hf_streamdeck");
-        let texts = bench.settle();
-        let shown = |texts: &[(String, Pos2)], text: &str| texts.iter().any(|(t, _)| t == text);
-        assert!(shown(&texts, &language::t("s_hk_antiafk")), "the row: {texts:?}");
-        assert!(!bench.page.antiafk_hotkey_on, "off at first");
-        assert_eq!(hotkey_text(bench.page.antiafk_modifiers, bench.page.antiafk_key), None, "no key at first");
-        if !versekit_core::anti_afk::supported() {
-            assert!(shown(&texts, &language::t("s_nicht_moegl")), "where it cannot be done, the reason");
-            let _ = std::fs::remove_dir_all(dir);
-            return;
-        }
-        // The switch on without a key: only the switch is saved, never a key made up.
-        bench.page.antiafk_hotkey_on = true;
-        bench.settle();
-        let stored = std::fs::read_to_string(dir.join("einstellungen.json")).unwrap_or_default();
-        assert!(stored.contains("\"hotkey_antiafk_an\": true"), "{stored}");
-        assert!(!stored.contains("\"hotkey_antiafk\""), "no key, none saved: {stored}");
-        bench.page.antiafk_hotkey_on = false;
-        // Set by the player: the key and the switch are saved.
-        (bench.page.antiafk_modifiers, bench.page.antiafk_key) = parse_hotkey("Alt+F9").expect("a key");
-        bench.page.antiafk_hotkey_on = true;
-        bench.settle();
-        let stored = std::fs::read_to_string(dir.join("einstellungen.json")).unwrap_or_default();
-        assert!(stored.contains("\"hotkey_antiafk\": \"Alt+F9\""), "{stored}");
-        assert!(stored.contains("\"hotkey_antiafk_an\": true"), "{stored}");
-        let _ = std::fs::remove_dir_all(dir);
-
-        // Read back from the file: on, with its key.
-        let (page, dir) = real_page("antiafk-taste-gelesen", r#"{"hotkey_antiafk": "Alt+F9"}"#, &[]);
-        assert!(page.antiafk_hotkey_on, "a key set switches it on");
-        assert_eq!(hotkey_text(page.antiafk_modifiers, page.antiafk_key).as_deref(), Some("Alt+F9"));
-        let _ = std::fs::remove_dir_all(dir);
-
-        // Set on the key of the overlay: its line says by which it is taken.
-        let settings = r#"{"hotkey": "Alt+Umschalt+V", "hotkey_antiafk": "Alt+Umschalt+V"}"#;
-        let (page, dir) = real_page("antiafk-taste-belegt", settings, &[]);
-        let mut bench = Bench::new(page);
-        bench.height = 3000.0;
-        bench.page.go_to("hf_streamdeck");
-        let texts = bench.settle();
-        let line = language::tf("s_hk_belegt_durch", &[("0", language::Arg::from(language::t("s_hk_kurz_overlay")))]);
-        assert!(texts.iter().any(|(t, _)| *t == line), "{line} in {texts:?}");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
     /// A shortcut that is switched off and still has its default key, which another shortcut holds meanwhile (the
     /// overlay on Alt+F10, the default of the picture): switched on, it takes the spare key it would take at
     /// the next start (`overlay::resolve`), instead of springing back off (5.2.2, reported by a tester). A key the
@@ -1743,7 +1703,8 @@ pub(in crate::sample) mod tests {
         let _ = std::fs::remove_dir_all(dir);
 
         // The overlay on Alt+H; Umschalt added would make it the key of the handle search: refused, said, kept.
-        let (page, dir) = real_page("taste-doppelt-wahl", r#"{"hotkey": "Alt+H", "hotkey_suche": "Alt+Umschalt+H"}"#, &[]);
+        let (page, dir) =
+            real_page("taste-doppelt-wahl", r#"{"hotkey": "Alt+H", "hotkey_suche": "Alt+Umschalt+H"}"#, &[]);
         let mut bench = Bench::new(page);
         bench.height = 3000.0;
         bench.page.overlay_runs = || true;
@@ -1837,7 +1798,9 @@ pub(in crate::sample) mod tests {
             let scheme = versekit_core::theme::current();
             let mut keys = false;
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                super::super::shortcut_line(ui, scheme, "Kürzel", "Hinweis", switch.as_deref_mut(), always, |_| keys = true);
+                super::super::shortcut_line(ui, scheme, "Kürzel", "Hinweis", switch.as_deref_mut(), always, |_| {
+                    keys = true
+                });
             });
             output.textures_delta.clear();
             let knobs = output
@@ -2387,7 +2350,10 @@ pub(in crate::sample) mod tests {
                 }
             }
         }
-        assert!(without_pin.is_empty(), "pages of the menu without a pin (add them to overview::PAGES): {without_pin:?}");
+        assert!(
+            without_pin.is_empty(),
+            "pages of the menu without a pin (add them to overview::PAGES): {without_pin:?}"
+        );
         assert!(without_text.is_empty(), "pages of the menu without the text of their card: {without_text:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -2400,15 +2366,14 @@ pub(in crate::sample) mod tests {
         let settings = r#"{"karten_angeheftet": ["finanzen"], "startseite_zuerst": "karten"}"#;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let counts = format!(r#"{{"format": 1, "eintraege": [{{"zeit": {}, "stand": 1250000}}]}}"#, now - 100);
-        for (files, expect) in [
-            (vec![(versekit_core::finance::FILE, counts.as_str())], true),
-            (Vec::new(), false),
-        ] {
+        for (files, expect) in [(vec![(versekit_core::finance::FILE, counts.as_str())], true), (Vec::new(), false)] {
             let (page, dir) = start_page_in("karte-finanzen", settings, &files);
             let mut bench = Bench::new(page);
             bench.page.open_overview();
             bench.settle();
-            for (choice, lang) in [(language::Choice::De, language::Lang::De), (language::Choice::En, language::Lang::En)] {
+            for (choice, lang) in
+                [(language::Choice::De, language::Lang::De), (language::Choice::En, language::Lang::En)]
+            {
                 language::set_thread_language(choice);
                 bench.page.overview = None;
                 // The overview is counted in a thread of its own: wait until it is there, not a fixed number of
@@ -2459,7 +2424,7 @@ pub(in crate::sample) mod tests {
         bench.click_at(menu);
         assert_eq!(bench.page.page, "hf_liste");
         // A group of the side bar folded on the way, then back to the overview by the side bar.
-        let head = bench.place(&t("hf_gruppe_handel").to_uppercase(), 0);
+        let head = bench.place(&t("hf_gruppe_handelgeld").to_uppercase(), 0);
         bench.click_at(head + egui::vec2(193.0, 0.0));
         bench.click_nth(&t("hf_uebersicht"), 0);
         assert_eq!(bench.page.page, "");
@@ -2513,13 +2478,14 @@ pub(in crate::sample) mod tests {
         use versekit_core::jsonio::{self, Value};
         use versekit_core::usage::PageUsage;
         let _language = crate::language_lock();
-        let (mut page, dir) = start_page_in("nutzung-bereich", r#"{"nutzung_melden": true, "nutzung_gefragt": true}"#, &[]);
+        let (mut page, dir) =
+            start_page_in("nutzung-bereich", r#"{"nutzung_melden": true, "nutzung_gefragt": true}"#, &[]);
         let host = || super::super::real_data::host_in(&dir, &[(versekit_core::envvars::ENV_NO_NET, "0")]);
         let counter = std::sync::Arc::new(PageUsage::new(Paths::new(host()), "5.0.0"));
         page.usage = Some(std::sync::Arc::clone(&counter));
         let mut bench = Bench::new(page);
         bench.settle();
-        bench.click(&t("hf_gruppe_handel").to_uppercase());
+        bench.click(&t("hf_gruppe_handelgeld").to_uppercase());
         assert_eq!(bench.page.page, "hf_laeden", "the first page of the group");
         bench.settle();
         bench.page.count_window_end(Some(1.0e6));
@@ -2537,7 +2503,8 @@ pub(in crate::sample) mod tests {
         use versekit_core::jsonio::{self, Value};
         use versekit_core::usage::PageUsage;
         let _language = crate::language_lock();
-        let (mut page, dir) = start_page_in("suche-zaehlen", r#"{"nutzung_melden": true, "nutzung_gefragt": true}"#, &[]);
+        let (mut page, dir) =
+            start_page_in("suche-zaehlen", r#"{"nutzung_melden": true, "nutzung_gefragt": true}"#, &[]);
         let host = || super::super::real_data::host_in(&dir, &[(versekit_core::envvars::ENV_NO_NET, "0")]);
         let counter = std::sync::Arc::new(PageUsage::new(Paths::new(host()), "5.0.0"));
         page.usage = Some(std::sync::Arc::clone(&counter));
@@ -2629,10 +2596,10 @@ pub(in crate::sample) mod tests {
         assert_eq!(counted(&counter, "pages", "bergung"), 1);
         // The old names find the page in the menu filter.
         for typed in ["was steckt drin", "Lohnt das Zerlegen", "Wrack", "worth dismantling"] {
-            let hits = crate::sample::nav_hits(typed, "hf_gruppe_abbau", "hf_bergung");
+            let hits = crate::sample::nav_hits(typed, "hf_gruppe_industrie", "hf_bergung");
             assert!(hits.contains(&t("hf_bergung")), "{typed}: {hits:?}");
         }
-        assert!(crate::sample::nav_hits("Wrack", "hf_gruppe_abbau", "hf_bergbau").is_empty());
+        assert!(crate::sample::nav_hits("Wrack", "hf_gruppe_industrie", "hf_bergbau").is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -3184,12 +3151,10 @@ pub(in crate::sample) mod tests {
         // The contracts off: written to the file, read back by a new page and by the overlay.
         bench.page.overlay_sections = Sections::default().with(Section::Contracts, false);
         bench.page.overlay_contracts_max = 12;
-        bench.page.overlay_sections = bench.page.overlay_sections.with(Section::Balance, true).with(Section::Health, false);
-        bench.page.overlay_warnings = versekit_core::telemetry::warnings::Limits {
-            needs_below: 35,
-            health_below: 45,
-            health_sound: true,
-        };
+        bench.page.overlay_sections =
+            bench.page.overlay_sections.with(Section::Balance, true).with(Section::Health, false);
+        bench.page.overlay_warnings =
+            versekit_core::telemetry::warnings::Limits { needs_below: 35, health_below: 45, health_sound: true };
         assert_eq!(bench.page.overlay_helmet, versekit_core::helmet::Reminder::default(), "on, 60 s, silent");
         bench.page.overlay_helmet = versekit_core::helmet::Reminder { on: false, after: 120, sound: true };
         assert!(bench.page.overlay_earned_today, "the line earned today is on from the start");
@@ -3704,18 +3669,30 @@ pub(in crate::sample) mod tests {
     #[test]
     fn the_flight_log_can_be_pinned_and_its_card_explains_the_page() {
         let _language = crate::language_lock();
-        let (page, dir) = start_page_in("flugbuch-nadel", r#"{"karten_angeheftet": ["statistik_flugbuch"], "startseite_zuerst": "karten"}"#, &[]);
+        let (page, dir) = start_page_in(
+            "flugbuch-nadel",
+            r#"{"karten_angeheftet": ["statistik_flugbuch"], "startseite_zuerst": "karten"}"#,
+            &[],
+        );
         let mut bench = Bench::new(page);
-        for key in ["hf_st_uebersicht", "hf_st_schiffe", "hf_st_auftraege", "hf_st_quantum", "hf_st_stabil", "hf_st_flugbuch"] {
+        for key in
+            ["hf_st_uebersicht", "hf_st_schiffe", "hf_st_auftraege", "hf_st_quantum", "hf_st_stabil", "hf_st_flugbuch"]
+        {
             bench.page.go_to(key);
             assert!(bench.page.can_pin(), "{key} has a pin on real data");
         }
         bench.page.open_overview();
         bench.settle();
-        assert!(bench.page.tiles.iter().any(|tile| tile.pinned && tile.key == "hf_st_flugbuch"), "the stored pin is a tile");
+        assert!(
+            bench.page.tiles.iter().any(|tile| tile.pinned && tile.key == "hf_st_flugbuch"),
+            "the stored pin is a tile"
+        );
         for (choice, text) in [
             (language::Choice::De, "Jede Sitzung als Reise von Ort zu Ort, mit Aufträgen, Bauplänen und Toden."),
-            (language::Choice::En, "Each session as a journey from place to place, with contracts, blueprints and deaths."),
+            (
+                language::Choice::En,
+                "Each session as a journey from place to place, with contracts, blueprints and deaths.",
+            ),
         ] {
             language::set_thread_language(choice);
             bench.page.overview = None;

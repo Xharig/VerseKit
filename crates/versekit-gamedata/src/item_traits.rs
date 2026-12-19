@@ -36,7 +36,11 @@ const ITEM_PREFIX: &str = "libs/foundry/records/entities/scitem/";
 /// # Errors
 ///
 /// The error of the DataForge.
-pub fn from_dataforge(bytes: &[u8], texts: &Localization, fixes: &CatalogFixes) -> Result<Vec<(String, ItemTraits)>, Error> {
+pub fn from_dataforge(
+    bytes: &[u8],
+    texts: &Localization,
+    fixes: &CatalogFixes,
+) -> Result<Vec<(String, ItemTraits)>, Error> {
     let forge = DataForge::open(bytes)
         .map_err(|source| Error::DataForge { entry: "Data\\Game2.dcb".to_string(), source: Box::new(source) })?;
     let mut trees = Trees::new(&forge);
@@ -124,7 +128,8 @@ mod tests {
     fn items(count: usize) -> Vec<(String, ItemTraits)> {
         (0..count)
             .map(|n| {
-                let traits = ItemTraits { size: Some(2), class: "Military".into(), grade: "A".into(), maker: "Wen".into() };
+                let traits =
+                    ItemTraits { size: Some(2), class: "Military".into(), grade: "A".into(), maker: "Wen".into() };
                 (format!("guid-{n:03}"), traits)
             })
             .collect()

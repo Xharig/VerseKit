@@ -363,7 +363,8 @@ pub fn hangar_ships(data: &crate::jsonio::Map, slots: &crate::erkul_slots::Erkul
         let before = ships[..i]
             .iter()
             .filter(|s| {
-                crate::hangar::field_text(s, "name") == id.name && crate::hangar::field_text(s, "hersteller") == id.maker
+                crate::hangar::field_text(s, "name") == id.name
+                    && crate::hangar::field_text(s, "hersteller") == id.maker
             })
             .count();
         out.push(HangarShip {

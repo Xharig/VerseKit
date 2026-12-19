@@ -152,12 +152,29 @@ const MFD_ICONS: &[(&str, &str)] = &[
     ("mfd-kuehler", include_str!("../../../streamdeck-plugin/symbole-mfd/mfd-kuehler.svg")),
 ];
 
-/// Every symbol a key can show: the Lucide set and the symbols of the power of the ship.
+/// The symbols of the game from CIG ([`versekit_core::cig_icons`]), each as a whole SVG of a square 24 wide filled in
+/// `currentColor`: made once, kept for the run.
+fn cig_icons() -> &'static [(&'static str, &'static str)] {
+    static SET: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    SET.get_or_init(|| {
+        versekit_core::cig_icons::names()
+            .filter_map(|name| {
+                let body = versekit_core::cig_icons::body_24(name)?;
+                let whole = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body}</svg>"#);
+                Some((name, &*Box::leak(whole.into_boxed_str())))
+            })
+            .collect()
+    })
+}
+
+/// Every symbol a key can show: the Lucide set, the symbols of the power of the ship and the symbols of the game.
 fn all_icons() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    ICONS.iter().chain(MFD_ICONS.iter())
+    ICONS.iter().chain(MFD_ICONS.iter()).chain(cig_icons().iter())
 }
 
 icons!(
+    "user-round",
+    "scroll-text",
     "layers",
     "app-window",
     "scan-text",
@@ -398,7 +415,7 @@ pub fn icon_body(name: &str) -> &'static str {
 /// A white symbol on nothing, `size` wide: the symbols of the action list of the Stream Deck program.
 pub fn list_symbol(icon: &str) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{}</svg>"##,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#ffffff" color="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{}</svg>"##,
         icon_body(icon)
     )
 }
@@ -407,7 +424,7 @@ pub fn list_symbol(icon: &str) -> String {
 /// without any writing, so nothing there needs a language.
 pub fn dial_symbol(icon: &str, colour: &str) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="-6 -6 36 36" fill="none" stroke="{colour}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{}</svg>"##,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="-6 -6 36 36" fill="none" stroke="{colour}" color="{colour}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{}</svg>"##,
         icon_body(icon)
     )
 }
@@ -440,18 +457,32 @@ mod tests {
         let names: Vec<&str> = MFD_ICONS.iter().map(|(n, _)| *n).collect();
         assert_eq!(
             names,
-            ["mfd-waffen", "mfd-triebwerke", "mfd-schilde", "mfd-quantum", "mfd-lebenserhaltung", "mfd-radar", "mfd-kuehler"]
+            [
+                "mfd-waffen",
+                "mfd-triebwerke",
+                "mfd-schilde",
+                "mfd-quantum",
+                "mfd-lebenserhaltung",
+                "mfd-radar",
+                "mfd-kuehler"
+            ]
         );
         for (name, svg) in MFD_ICONS {
             assert_eq!(known_icon(name), Some(*name));
             // Drawn as Lucide draws: lines of 2 in the colour given, nothing filled.
-            for mark in [r#"viewBox="0 0 24 24""#, r#"fill="none""#, r#"stroke="currentColor""#, r#"stroke-width="2""#] {
+            for mark in [r#"viewBox="0 0 24 24""#, r#"fill="none""#, r#"stroke="currentColor""#, r#"stroke-width="2""#]
+            {
                 assert!(svg.contains(mark), "{name}: {mark}");
             }
         }
         // None of them stands among the Lucide set, and none of the Lucide set is called mfd-.
         assert!(ICONS.iter().all(|(n, _)| !n.starts_with("mfd-")));
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/symbol-vorlagen");
-        assert!(std::fs::read_dir(folder).expect("set").flatten().all(|e| !e.file_name().to_string_lossy().starts_with("mfd-")));
+        assert!(
+            std::fs::read_dir(folder)
+                .expect("set")
+                .flatten()
+                .all(|e| !e.file_name().to_string_lossy().starts_with("mfd-"))
+        );
     }
 }

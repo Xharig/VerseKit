@@ -163,7 +163,9 @@ pub enum ApplyError {
 impl ApplyError {
     /// Did it fail because the game runs (or nobody can tell)? Then nothing is lost by waiting.
     pub fn game_not_quiet(&self) -> bool {
-        let quiet = |error: &WriteError| matches!(error, WriteError::GameRuns | WriteError::GameUnknown);
+        let quiet = |error: &WriteError| {
+            matches!(error, WriteError::GameRuns | WriteError::GameEnded | WriteError::GameUnknown)
+        };
         match self {
             ApplyError::UserCfg(SetError::Write(error))
             | ApplyError::Renderer(renderer::Failure::Write(error))

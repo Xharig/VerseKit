@@ -104,7 +104,8 @@ fn the_cargo_fields_of_the_records_named() {
     for record in forge.records() {
         let Ok(record_path) = record.record_path() else { continue };
         let lower = record_path.to_ascii_lowercase();
-        if !wanted.split(',').map(str::trim).filter(|w| !w.is_empty()).any(|w| lower.ends_with(&w.to_ascii_lowercase())) {
+        if !wanted.split(',').map(str::trim).filter(|w| !w.is_empty()).any(|w| lower.ends_with(&w.to_ascii_lowercase()))
+        {
             continue;
         }
         let Ok(tree) = builder.build(&record) else { continue };

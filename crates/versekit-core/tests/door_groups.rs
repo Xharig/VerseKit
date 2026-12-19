@@ -214,3 +214,64 @@ fn an_action_in_several_groups_is_at_home_in_each() {
     assert_eq!(ptu().home_for("v_toggle_all_doors", "spaceship_general"), "seat_general");
     assert_eq!(live().home_for("v_toggle_all_doors", "vehicle_general"), "vehicle_general");
 }
+
+/// Every line of a stick, a pad or a mouse of the text, with its action, wherever it stands.
+fn stick_lines(text: &str) -> std::collections::BTreeSet<(String, String)> {
+    let mut found = std::collections::BTreeSet::new();
+    let mut action = String::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(rest) = line.strip_prefix("<action name=\"") {
+            action = rest.split('"').next().unwrap_or("").to_string();
+        }
+        if let Some(rest) = line.strip_prefix("<rebind input=\"") {
+            let input = rest.split('"').next().unwrap_or("");
+            if ["js", "gp", "mo"].iter().any(|kind| input.starts_with(kind)) {
+                found.insert((action.clone(), input.to_string()));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn moving_the_lines_to_the_seat_group_never_loses_a_stick_line_also_where_the_new_group_holds_another() {
+    // The seat group holds a stick line of the doors already, and the old groups hold two more of the same kind:
+    // before, the one of the new group won and the others were dropped without a word.
+    let own = OWN
+        .replace(
+            "  <actionmap name=\"vehicle_general\">",
+            "  <actionmap name=\"seat_general\">\n   <action name=\"v_toggle_all_doors\">\n    <rebind input=\"js1_button4\"/>\n   </action>\n  </actionmap>\n  <actionmap name=\"vehicle_general\">",
+        )
+        .replace("<rebind input=\"kb1_lalt+v\"/>", "<rebind input=\"kb1_lalt+v\"/>\n    <rebind input=\"js1_button7\"/>\n    <rebind input=\"gp1_button2\"/>");
+    let before = stick_lines(&own);
+    assert!(before.len() >= 4, "{before:?}");
+    let (text, moved) = move_home_text(&own, &ptu()).expect("moved");
+    assert!(!moved.is_empty());
+    let after = stick_lines(&text);
+    let lost: Vec<_> = before.difference(&after).collect();
+    assert!(lost.is_empty(), "stick lines lost: {lost:?}\n{text}");
+    assert!(
+        after.contains(&("v_toggle_all_doors".to_string(), "js1_button4".to_string())),
+        "the one of the new group stays: {after:?}"
+    );
+    // The keyboard line of the new group still wins over the carried one.
+    let doors = game_binding::resolve("v_toggle_all_doors", &bindings_from_text(&text), &ptu());
+    assert!(!doors.how.eq(&How::Unbound), "{doors:?}");
+}
+
+#[test]
+fn a_change_that_would_lose_a_stick_line_is_refused() {
+    // A stick line of its own action that the new text no longer has (the button also stands elsewhere: not enough).
+    let with_line = OWN.replace(
+        "<rebind input=\"kb1_lalt+v\"/>",
+        "<rebind input=\"kb1_lalt+v\"/>\n    <rebind input=\"js1_button7\"/>",
+    );
+    assert_ne!(with_line, OWN);
+    assert!(versekit_core::joysticks_write::other_inputs_kept(&with_line, OWN).is_err(), "a lost line is found");
+    assert!(versekit_core::joysticks_write::other_inputs_kept(&with_line, &with_line).is_ok());
+    let more = OWN.replace(
+        "<rebind input=\"kb1_lalt+o\"/>",
+        "<rebind input=\"kb1_lalt+o\"/>\n    <rebind input=\"js1_button1\"/>",
+    );
+    assert!(versekit_core::joysticks_write::other_inputs_kept(OWN, &more).is_ok(), "an added line is no loss");
+}

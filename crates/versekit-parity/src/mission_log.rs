@@ -23,11 +23,11 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use versekit_core::catalog_cache;
 use versekit_core::issue_council::{self, Originals, Search};
 use versekit_core::jsonio::{self, Map, Value};
 use versekit_core::mission_log::{self as log, ContractBlueprints, ContractIndex};
 use versekit_core::paths::{Host, Paths};
-use versekit_core::catalog_cache;
 
 fn maps(value: Option<&Value>) -> Vec<Map> {
     match value {

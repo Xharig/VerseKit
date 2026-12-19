@@ -134,7 +134,11 @@ fn the_small_rock_of_5_0_is_told_from_the_same_raw_material_in_its_older_rock() 
         with_language(lang, || {
             assert_eq!(describe(2_098, &m).material, format!("1× Tin (Ore) ({small})"));
             assert_eq!(describe(4_195, &m).material, "1× Tin (Ore)", "no small rock makes 4,195");
-            assert_eq!(describe(4_196, &m).material, format!("2× Tin (Ore) ({small})"), "only the small one makes 4,196");
+            assert_eq!(
+                describe(4_196, &m).material,
+                format!("2× Tin (Ore) ({small})"),
+                "only the small one makes 4,196"
+            );
             assert_eq!(describe(2_105, &m).material, format!("1× Quartz (Raw) ({small})"));
             // Both fit exactly: the older rock and two small ones.
             let both = describe(4_210, &m);

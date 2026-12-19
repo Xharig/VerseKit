@@ -247,8 +247,11 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut OrgConnectState) {
     // One column below the other when two do not fit, else up to three side by side; no card wider than
     // CARD_MOST. In two columns the privacy card goes under the shorter one.
     let room = ui.available_width();
-    let count =
-        if room < 2.0 * SETTINGS_COLUMN_MIN + GAP { 1 } else { layout::columns_that_fit(room, SETTINGS_COLUMN_MIN, CARDS) };
+    let count = if room < 2.0 * SETTINGS_COLUMN_MIN + GAP {
+        1
+    } else {
+        layout::columns_that_fit(room, SETTINGS_COLUMN_MIN, CARDS)
+    };
     let width = ((room - (count - 1) as f32 * GAP) / count as f32).floor().min(CARD_MOST);
     let placed = if count == 2 { CARDS - 1 } else { CARDS };
     ui.scope(|ui| {
@@ -377,7 +380,9 @@ fn new_card(ui: &mut Ui, scheme: &Scheme, state: &mut OrgConnectState, view: &Vi
                     }
                     let copied = state.copied_at.is_some_and(|at| now - at < COPIED_SECONDS);
                     let copy = t("s_os_code_kopieren");
-                    if row.add(button(&copy, ButtonKind::Normal, scheme).icon(if copied { "check" } else { "copy" })).clicked()
+                    if row
+                        .add(button(&copy, ButtonKind::Normal, scheme).icon(if copied { "check" } else { "copy" }))
+                        .clicked()
                     {
                         acts.push(Act::Copy(user_code.clone()));
                     }
@@ -391,7 +396,10 @@ fn new_card(ui: &mut Ui, scheme: &Scheme, state: &mut OrgConnectState, view: &Vi
                     let head = if member.is_empty() {
                         tf("s_os_verbunden_mit_org", &[("org", Arg::from(org.as_str()))])
                     } else {
-                        tf("s_os_verbunden_mit", &[("org", Arg::from(org.as_str())), ("name", Arg::from(member.as_str()))])
+                        tf(
+                            "s_os_verbunden_mit",
+                            &[("org", Arg::from(org.as_str())), ("name", Arg::from(member.as_str()))],
+                        )
                     };
                     widgets::status_box(ui, scheme, scheme.accent, "circle-check", &head, "");
                     ui.add_space(6.0);
@@ -502,7 +510,15 @@ fn line(ui: &mut Ui, scheme: &Scheme, name: &str, value: &str) {
 }
 
 /// One connected org.
-fn entry(ui: &mut Ui, scheme: &Scheme, view: &View, areas: &Areas, c: &ConnectionView, open: bool, acts: &mut Vec<Act>) {
+fn entry(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    view: &View,
+    areas: &Areas,
+    c: &ConnectionView,
+    open: bool,
+    acts: &mut Vec<Act>,
+) {
     let title = if c.tag.is_empty() { c.name.clone() } else { format!("{} [{}]", c.name, c.tag) };
     widgets::collapsing(&title).id_salt(("orga-verbindung", c.id.as_str())).default_open(open).show(ui, |ui| {
         line(ui, scheme, &t("s_os_adresse"), &c.id);

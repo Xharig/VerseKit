@@ -280,8 +280,12 @@ impl Bridge {
 
     /// Sends the dangerous actions held long enough.
     pub fn tick(&mut self, verse: &mut dyn Verse, now: Instant) {
-        let ready: Vec<String> =
-            self.guarded.iter().filter(|(_, since)| now.saturating_duration_since(**since) >= HOLD).map(|(a, _)| a.clone()).collect();
+        let ready: Vec<String> = self
+            .guarded
+            .iter()
+            .filter(|(_, since)| now.saturating_duration_since(**since) >= HOLD)
+            .map(|(a, _)| a.clone())
+            .collect();
         for action in ready {
             self.guarded.remove(&action);
             self.down(&action, verse);
@@ -321,7 +325,10 @@ mod tests {
         assert_eq!(read(&line("action", "v_toggle_all_doors")), Some(Message::Press("v_toggle_all_doors".into())));
         assert_eq!(read(&line("down", "reload")), Some(Message::Down("reload".into())));
         assert_eq!(read(&(line("up", "reload") + "\r\n")), Some(Message::Up("reload".into())));
-        assert_eq!(read(r#"{"type":"info","sdkVersion":13,"tpVersionString":"4.5","settings":[]}"#), Some(Message::Info));
+        assert_eq!(
+            read(r#"{"type":"info","sdkVersion":13,"tpVersionString":"4.5","settings":[]}"#),
+            Some(Message::Info)
+        );
         assert_eq!(read(&json!({"type": "closePlugin", "pluginId": PLUGIN_ID}).to_string()), Some(Message::Close));
         assert_eq!(read(r#"{"type":"closePlugin","pluginId":"anderes"}"#), None);
         assert_eq!(read(r#"{"type":"closePlugin"}"#), Some(Message::Close), "without a plugin id");
@@ -375,7 +382,11 @@ mod tests {
         let home = folder.path().to_string_lossy().into_owned();
         let host = versekit_core::paths::Host::new(
             versekit_core::pypath::Flavor::native(),
-            &[("APPDATA", home.as_str()), ("XDG_CONFIG_HOME", home.as_str()), (versekit_core::envvars::ENV_HOME, home.as_str())],
+            &[
+                ("APPDATA", home.as_str()),
+                ("XDG_CONFIG_HOME", home.as_str()),
+                (versekit_core::envvars::ENV_HOME, home.as_str()),
+            ],
             &home,
         );
         let paths = versekit_core::paths::Paths::new(host);
@@ -404,7 +415,10 @@ mod tests {
         assert_eq!(seen(&fake), ["v_brake Up"]);
         // No key for the action: the page of the keys opens, and no release follows.
         act(&mut bridge, line("action", "v_target_under_reticle"));
-        assert_eq!(seen(&fake), ["v_target_under_reticle Down".to_string(), format!("Page(\"{}\")", streamdeck::PAGE_KEYS)]);
+        assert_eq!(
+            seen(&fake),
+            ["v_target_under_reticle Down".to_string(), format!("Page(\"{}\")", streamdeck::PAGE_KEYS)]
+        );
     }
 
     #[test]
@@ -449,7 +463,8 @@ mod tests {
 
     #[test]
     fn a_page_change_of_touch_portal_is_read() {
-        let page = r#"{"type":"broadcast","event":"pageChange","pageName":"\\VerseKit Energie.tml","deviceIp":"1.2.3.4"}"#;
+        let page =
+            r#"{"type":"broadcast","event":"pageChange","pageName":"\\VerseKit Energie.tml","deviceIp":"1.2.3.4"}"#;
         assert_eq!(parse(page, &known()), Some(Message::PageChange));
         assert_eq!(parse(r#"{"type":"broadcast","event":"other"}"#, &known()), None);
     }

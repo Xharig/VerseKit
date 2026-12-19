@@ -111,10 +111,11 @@ fn the_choice_of_the_start_page_is_a_row_of_the_general_page_and_is_written() {
     assert!(shows(&texts, &t("s_fg_startseite")), "{texts:?}");
 
     // The field shows the overview; a click opens the list, a click on a page in it chooses that page.
-    let menu = texts.iter().find(|(text, _)| *text == t("hf_gruppe_bp").to_uppercase()).expect("the menu").1.x + 100.0;
+    let menu =
+        texts.iter().find(|(text, _)| *text == t("hf_gruppe_industrie").to_uppercase()).expect("the menu").1.x + 100.0;
     let field = texts.iter().find(|(text, at)| *text == t("hf_uebersicht") && at.x > menu).expect("the field").1;
     bench.click_at(field);
-    let wanted = format!("{} › {}", t("hf_gruppe_bp"), t("hf_auftragslog"));
+    let wanted = format!("{} › {}", t("hf_gruppe_industrie"), t("hf_auftragslog"));
     let list = bench.settle();
     let entry = list.iter().find(|(text, _)| *text == wanted).unwrap_or_else(|| panic!("{wanted}: {list:?}")).1;
     bench.click_at(entry);
@@ -257,7 +258,7 @@ fn a_jump_to_a_raw_material_shows_the_mining_even_when_the_refineries_were_left_
     assert_eq!((bench.page.page_key(), bench.page.mining_refineries), ("hf_bergbau", true));
     // Another page leads to a material in mining: the mining comes up with it, not the table of the refineries.
     let (to, group) = bench.page.jump_to_mining("Titanium");
-    assert_eq!((to.as_str(), group), ("hf_bergbau", "hf_gruppe_abbau"));
+    assert_eq!((to.as_str(), group), ("hf_bergbau", "hf_gruppe_industrie"));
     bench.page.go_to(&to);
     let shown = bench.settle();
     assert!(!bench.page.mining_refineries);

@@ -94,7 +94,8 @@ impl PassphraseCard {
                 let field = row.add(field);
                 let spoken = t("tm_kennwort_titel");
                 row.ctx().accesskit_node_builder(field.id, |node| node.set_label(spoken.as_str()));
-                let pasted = field.changed() && row.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
+                let pasted =
+                    field.changed() && row.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
                 let entered = field.lost_focus() && row.input(|i| i.key_pressed(egui::Key::Enter));
                 if (pasted || entered) && !self.typed.trim().is_empty() {
                     wish = Some(Wish::Save);

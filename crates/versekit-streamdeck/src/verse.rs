@@ -104,7 +104,10 @@ impl Http {
         let started = std::thread::Builder::new().name("verse-wache".into()).spawn(move || {
             let paths = make_paths();
             loop {
-                flag.store(current_key(&paths, watched_test.as_deref()).is_some_and(|key| answers(Some(&key))), Ordering::Relaxed);
+                flag.store(
+                    current_key(&paths, watched_test.as_deref()).is_some_and(|key| answers(Some(&key))),
+                    Ordering::Relaxed,
+                );
                 std::thread::sleep(WATCH_EVERY);
             }
         });
@@ -161,7 +164,9 @@ impl Http {
 
 /// Whether something answers on the port of `key` within [`TIMEOUT`]; without a key file nothing does.
 fn answers(key: Option<&KeyFile>) -> bool {
-    key.is_some_and(|key| TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, key.port)), TIMEOUT).is_ok())
+    key.is_some_and(|key| {
+        TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, key.port)), TIMEOUT).is_ok()
+    })
 }
 
 /// Sends one request and reads the whole answer.
@@ -367,12 +372,22 @@ mod tests {
         let home = folder.path().join("echt").to_string_lossy().into_owned();
         let host = versekit_core::paths::Host::new(
             versekit_core::pypath::Flavor::native(),
-            &[("APPDATA", home.as_str()), ("XDG_CONFIG_HOME", home.as_str()), (versekit_core::envvars::ENV_HOME, home.as_str())],
+            &[
+                ("APPDATA", home.as_str()),
+                ("XDG_CONFIG_HOME", home.as_str()),
+                (versekit_core::envvars::ENV_HOME, home.as_str()),
+            ],
             &home,
         );
         let paths = Paths::new(host);
         let apart = streamdeck::test_key_file_in(&folder.path().join("temp"));
-        let new_plugin = || Http { paths: Paths::new(paths.host.clone()), key: None, reachable: None, test: Some(apart.clone()), name: None };
+        let new_plugin = || Http {
+            paths: Paths::new(paths.host.clone()),
+            key: None,
+            reachable: None,
+            test: Some(apart.clone()),
+            name: None,
+        };
         assert_eq!(new_plugin().state(None), Err(Missing::NoKeyFile), "no run at all");
         streamdeck::write_key_file_at(&apart, &real_server()).expect("file of the copy");
         let state = new_plugin().state(None).expect("answer").expect("state");

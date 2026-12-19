@@ -123,7 +123,6 @@ pub const PAGES: [(&str, &str, &[&str]); 4] = [
             "vk:mining_scanner",
             "vk:durchklick",
             "vk:toene",
-            "vk:anti_afk",
             "vk:raffinerie",
             "vk:contested",
             "vk:konto",
@@ -162,7 +161,9 @@ fn lines(action: &GameAction) -> String {
 fn tile_text(name: &str) -> String {
     const ONE_LINE: usize = 14;
     match name.rfind('-') {
-        Some(at) if !name.contains(' ') && name.chars().count() > ONE_LINE && at + 1 < name.len() => format!("{}\n{}", &name[..=at], &name[at + 1..]),
+        Some(at) if !name.contains(' ') && name.chars().count() > ONE_LINE && at + 1 < name.len() => {
+            format!("{}\n{}", &name[..=at], &name[at + 1..])
+        }
         _ => name.to_string(),
     }
 }
@@ -235,7 +236,8 @@ fn page(index: usize, german: bool, all: &[GameAction]) -> std::io::Result<Value
         grid[at / COLUMNS][at % COLUMNS] = if let Some(action) = own(id) {
             own_button(action, german, number)?
         } else {
-            let action = all.iter().find(|a| a.id == *id).ok_or_else(|| std::io::Error::other(format!("no action {id}")))?;
+            let action =
+                all.iter().find(|a| a.id == *id).ok_or_else(|| std::io::Error::other(format!("no action {id}")))?;
             button(action, german, number)?
         };
     }
@@ -271,7 +273,8 @@ pub fn export(german: bool) -> std::io::Result<Vec<u8>> {
     let all = actions::all();
     let mut zip = versekit_core::zip::Builder::new((2026, 1, 1, 0, 0, 0));
     zip.add("version.json", json!({"version": 2}).to_string().as_bytes()).map_err(failed)?;
-    let pages = (0..PAGES.len()).map(|i| page(i, german, &all).map(|p| p.to_string())).collect::<std::io::Result<Vec<_>>>()?;
+    let pages =
+        (0..PAGES.len()).map(|i| page(i, german, &all).map(|p| p.to_string())).collect::<std::io::Result<Vec<_>>>()?;
     zip.add("data.json", json!({"pages": pages, "flows": [], "values": []}).to_string().as_bytes()).map_err(failed)?;
     let mut used: Vec<&str> = PAGES.iter().flat_map(|(_, _, ids)| ids.iter().copied()).collect();
     used.sort_unstable();
@@ -284,7 +287,8 @@ pub fn export(german: bool) -> std::io::Result<Vec<u8>> {
         zip.add(&format!("img/{name}"), &picture).map_err(failed)?;
     }
     for symbol in PAGE_SYMBOLS.into_iter().chain([HOME_SYMBOL, MAIN_SYMBOL]) {
-        let picture = crate::icons::png(symbol, 256, 1.0).ok_or_else(|| std::io::Error::other(format!("no {symbol}")))?;
+        let picture =
+            crate::icons::png(symbol, 256, 1.0).ok_or_else(|| std::io::Error::other(format!("no {symbol}")))?;
         zip.add(&format!("img/{}", switch_picture_name(symbol)), &picture).map_err(failed)?;
     }
     zip.finish().map_err(failed)
@@ -353,12 +357,14 @@ mod tests {
             let bytes = export(german).expect("export");
             let entries = versekit_core::zip::entries(&bytes).expect("zip");
             let entry = entries.iter().find(|e| e.name == "data.json").expect("data");
-            let data: Value = serde_json::from_slice(&versekit_core::zip::read(&bytes, entry).expect("read")).expect("json");
+            let data: Value =
+                serde_json::from_slice(&versekit_core::zip::read(&bytes, entry).expect("read")).expect("json");
             let mut with_events = 0;
             let mut titles = Vec::new();
             for page in data["pages"].as_array().expect("pages") {
                 let page: Value = serde_json::from_str(page.as_str().expect("text")).expect("page");
-                for button in page["BUTTONS"].as_array().expect("rows").iter().flat_map(|r| r.as_array().expect("row")) {
+                for button in page["BUTTONS"].as_array().expect("rows").iter().flat_map(|r| r.as_array().expect("row"))
+                {
                     let blocks = button["E"].as_array().cloned().unwrap_or_default();
                     if blocks.is_empty() {
                         continue;
@@ -370,7 +376,8 @@ mod tests {
                             assert!(declared.iter().any(|d| d == state), "undeclared state {state}");
                         } else if block["KEY_TYPE"] == "SET_ICON_FROM_URL_ACTION" {
                             let source = block["kF"].as_str().expect("source");
-                            let state = source.strip_prefix("${value:").and_then(|s| s.strip_suffix('}')).expect("a value");
+                            let state =
+                                source.strip_prefix("${value:").and_then(|s| s.strip_suffix('}')).expect("a value");
                             assert!(declared.iter().any(|d| d == state), "undeclared picture state {state}");
                         } else {
                             assert_eq!(block["KEY_TYPE"], "CHANGE_BUTTON_VISUALS_ACTION");
@@ -379,7 +386,8 @@ mod tests {
                     }
                 }
             }
-            let shown = PAGES.iter().flat_map(|(_, _, ids)| ids.iter()).filter(|id| events::state_of(id).is_some()).count();
+            let shown =
+                PAGES.iter().flat_map(|(_, _, ids)| ids.iter()).filter(|id| events::state_of(id).is_some()).count();
             assert!(shown >= 6, "the doors, the lights and the power show their state");
             assert_eq!(with_events, shown, "buttons with events");
             let word = if german { "Offen" } else { "Open" };
@@ -412,7 +420,8 @@ mod tests {
             // The way from the player's own start page to the page „VerseKit“.
             assert_eq!(done.main_button, tp::MainButton::Added);
             let main: Value =
-                serde_json::from_slice(&std::fs::read(data.join("pages").join("(main).tml")).expect("main")).expect("json");
+                serde_json::from_slice(&std::fs::read(data.join("pages").join("(main).tml")).expect("main"))
+                    .expect("json");
             let button = &main["BUTTONS"][0][0];
             assert_eq!((&button["T"], &button["TP"]), (&json!("VerseKit"), &json!(3)));
             assert_eq!(button["A"][0]["KEY_PAGE_NAME"], "\\VerseKit.tml");

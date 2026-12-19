@@ -55,9 +55,9 @@ pub const SHIPS_FORMAT: i64 = versekit_core::ships::ERKUL_FILE_FORMAT;
 /// mining pods stand as ore (`erz`) beside the cargo, no longer in it; 4: ships whose cargo hangs on their modules
 /// name what they hold with cargo modules, `fracht_module`; 5: the kind of shield, `schild`; 6: the claim times and the
 /// expedite fee, `claim_warten`, `claim_pflicht` and `claim_gebuehr`, and the names of the ship in the RSI store,
-/// `shop`). Its format is the one of erkul's file and stays; a file with another mark is read again once
-/// (`values_store`).
-pub const VALUES_MARK: i64 = 6;
+/// `shop`; 7: the career and the role of the ship, `karriere` and `rolle`). Its format is the one of erkul's file
+/// and stays; a file with another mark is read again once (`values_store`).
+pub const VALUES_MARK: i64 = 7;
 /// The format of [`PARTS_FILE`]: the one of `erkul-teile.json` with the class name and the tags a paint
 /// requires; a file of an older format is read again once (`values_store`).
 pub const PARTS_FORMAT: i64 = versekit_core::erkul_slots::GAME_PARTS_FORMAT;
@@ -139,7 +139,8 @@ impl PaintFacts {
 
 /// The record paths p4kx builds the catalog of, one build each: the ships, the ground vehicles, the parts and the
 /// makers.
-pub const FILTERS: [&str; 4] = ["entities/spaceships", "entities/groundvehicles", "entities/scitem", "scitemmanufacturer"];
+pub const FILTERS: [&str; 4] =
+    ["entities/spaceships", "entities/groundvehicles", "entities/scitem", "scitemmanufacturer"];
 
 /// The kinds whose parts the rule of the slot chooses (`erkul.PART_KINDS`): those go into [`PARTS_FILE`] even
 /// without slots of their own.
@@ -214,7 +215,12 @@ impl Catalogs {
         if self.build.is_empty() {
             let build = &catalog["source"]["build"];
             let text = |key: &str| build.get(key).and_then(Json::as_str).unwrap_or_default().to_string();
-            self.build = [text("branch"), text("changeNumber")].iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(".");
+            self.build = [text("branch"), text("changeNumber")]
+                .iter()
+                .filter(|t| !t.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(".");
         }
     }
 
@@ -307,7 +313,9 @@ fn fit_of(port: &Json) -> Option<Value> {
 }
 
 fn flagged(port: &Json, flag: &str) -> bool {
-    port["flags"].as_array().is_some_and(|flags| flags.iter().any(|f| f.as_str().is_some_and(|f| f.eq_ignore_ascii_case(flag))))
+    port["flags"]
+        .as_array()
+        .is_some_and(|flags| flags.iter().any(|f| f.as_str().is_some_and(|f| f.eq_ignore_ascii_case(flag))))
 }
 
 /// The kind of a port: the first swappable kind it takes, else the kind of its factory part, else (right on the
@@ -333,7 +341,8 @@ fn kind_of(port: &Json, part: Option<&Json>, top: bool) -> Option<String> {
 /// The factory part of a port in the stored form (`werk`).
 fn stock_of(port: &Json, part: Option<&Json>) -> Option<Value> {
     let guid = port["itemGuid"].as_str()?;
-    let name = part.map(part_name).unwrap_or_else(|| readable_part_name(port["itemClassName"].as_str().unwrap_or(guid)));
+    let name =
+        part.map(part_name).unwrap_or_else(|| readable_part_name(port["itemClassName"].as_str().unwrap_or(guid)));
     Some(Value::Object(vec![("ref".to_string(), Value::str(guid)), ("name".to_string(), Value::str(name))]))
 }
 
@@ -358,7 +367,8 @@ fn collect(
             && !port["dockedVehicle"].as_bool().unwrap_or(false)
             && let Some(kind) = kind_of(port, part, top)
         {
-            let size = int(&port["maxSize"]).or_else(|| int(&port["minSize"])).or_else(|| part.and_then(|p| int(&p["size"])));
+            let size =
+                int(&port["maxSize"]).or_else(|| int(&port["minSize"])).or_else(|| part.and_then(|p| int(&p["size"])));
             let mut entry: Map = vec![
                 ("pfad".to_string(), Value::str(&full)),
                 ("art".to_string(), Value::str(&kind)),
@@ -419,7 +429,8 @@ fn paint_rules(slots: &mut [Value], record_ports: &[RecordPort]) {
     let paint_slots = slots.iter().filter(|slot| open(slot)).count();
     for slot in slots.iter_mut().filter(|slot| open(slot)) {
         let Value::Object(fields) = slot else { continue };
-        let path = fields.iter().find(|(k, _)| k == "pfad").and_then(|(_, v)| v.as_str()).unwrap_or_default().to_string();
+        let path =
+            fields.iter().find(|(k, _)| k == "pfad").and_then(|(_, v)| v.as_str()).unwrap_or_default().to_string();
         let port = record_ports
             .iter()
             .find(|port| port.name.eq_ignore_ascii_case(&path))
@@ -435,7 +446,10 @@ fn paint_rules(slots: &mut [Value], record_ports: &[RecordPort]) {
         fields.push((
             "passt".to_string(),
             Value::Object(vec![
-                ("typen".to_string(), Value::Array(vec![Value::Array(vec![Value::str("Paints"), Value::Array(Vec::new())])])),
+                (
+                    "typen".to_string(),
+                    Value::Array(vec![Value::Array(vec![Value::str("Paints"), Value::Array(Vec::new())])]),
+                ),
                 ("min".to_string(), Value::Null),
                 ("max".to_string(), Value::Null),
                 ("porttags".to_string(), tags(&port.offers)),
@@ -449,7 +463,11 @@ fn paint_rules(slots: &mut [Value], record_ports: &[RecordPort]) {
 fn maker_of(catalogs: &Catalogs, ship: &Json) -> (String, String) {
     let class = ship["className"].as_str().unwrap_or_default();
     let code = class.split('_').next().unwrap_or_default().to_lowercase();
-    let name = ship["manufacturerGuid"].as_str().and_then(|g| catalogs.makers.get(g)).map(|m| english(&m["name"])).unwrap_or_default();
+    let name = ship["manufacturerGuid"]
+        .as_str()
+        .and_then(|g| catalogs.makers.get(g))
+        .map(|m| english(&m["name"]))
+        .unwrap_or_default();
     (name, code)
 }
 
@@ -575,7 +593,8 @@ pub fn ships_file(catalogs: &Catalogs) -> Value {
             makers.push((slim(&maker), Value::str(&code)));
         }
         let own = english(&ship["name"]);
-        let name = [maker.as_str(), own.as_str()].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join(" ");
+        let name =
+            [maker.as_str(), own.as_str()].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join(" ");
         let mut entry: Map = vec![
             ("name".to_string(), Value::str(if name.is_empty() { class } else { &name })),
             ("id".to_string(), Value::str(class)),
@@ -635,7 +654,12 @@ pub fn parts_file(catalogs: &Catalogs) -> Value {
             if flagged(port, "uneditable") {
                 continue;
             }
-            let takes = port["types"].as_array().into_iter().flatten().filter_map(|t| t["type"].as_str()).any(|k| SWAPPABLE.contains(&k));
+            let takes = port["types"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|t| t["type"].as_str())
+                .any(|k| SWAPPABLE.contains(&k));
             let Some(fit) = fit_of(port).filter(|_| takes) else { continue };
             own.push(Value::Object(vec![("name".to_string(), Value::str(name)), ("passt".to_string(), fit)]));
             if let Some(werk) = stock_of(port, catalogs.item(port["itemGuid"].as_str())) {
@@ -655,7 +679,14 @@ pub fn parts_file(catalogs: &Catalogs) -> Value {
             (
                 "verlangt".to_string(),
                 Value::Array(
-                    catalogs.paints.required.get(&guid.to_ascii_lowercase()).into_iter().flatten().map(Value::str).collect(),
+                    catalogs
+                        .paints
+                        .required
+                        .get(&guid.to_ascii_lowercase())
+                        .into_iter()
+                        .flatten()
+                        .map(Value::str)
+                        .collect(),
                 ),
             ),
             ("guete".to_string(), int(&item["grade"]).map_or(Value::str(""), |g| Value::str(g.to_string()))),
@@ -745,8 +776,9 @@ pub fn mining_file(catalogs: &Catalogs) -> Value {
             };
             let beam = beam_of("ElectricArc");
             // A tool without power (the multi-tool of the AI in 4.10) cracks nothing and is no head to choose.
-            let Some(power) =
-                beam.map(|b| float(&b["damagePerSecond"]["energy"])).filter(|p| matches!(p, Value::Float(x) if *x > 0.0))
+            let Some(power) = beam
+                .map(|b| float(&b["damagePerSecond"]["energy"]))
+                .filter(|p| matches!(p, Value::Float(x) if *x > 0.0))
             else {
                 continue;
             };
@@ -784,8 +816,10 @@ pub fn mining_file(catalogs: &Catalogs) -> Value {
                 continue;
             }
             let modifiers = &block["rock"]["modifiers"];
-            let mut values =
-                vec![("widerstand", percent(modifiers, "resistance")), ("instabilitaet", percent(modifiers, "instability"))];
+            let mut values = vec![
+                ("widerstand", percent(modifiers, "resistance")),
+                ("instabilitaet", percent(modifiers, "instability")),
+            ];
             values.extend(more(modifiers, &block["filter"]["filterModifier"]));
             gadgets.push(named(values));
         } else if block["laser"].is_object() || block["fireActionModifiers"].as_array().is_some_and(|a| !a.is_empty()) {
@@ -823,13 +857,23 @@ mod tests {
     fn a_part_without_an_english_text_is_named_by_its_german_one_else_by_its_class_as_words() {
         let item = |value: &str| -> Json { serde_json::from_str(value).expect("json") };
         assert_eq!(part_name(&item(r#"{"name": {"en": "Rieger-C3"}, "className": "x_y"}"#)), "Rieger-C3");
-        assert_eq!(part_name(&item(r#"{"name": {"en": "", "de": "Hyün-Behälter"}, "className": "x_y"}"#)), "Hyün-Behälter");
-        assert_eq!(part_name(&item(r#"{"name": {"key": "k"}, "className": "cargo_shipmining_pod_hyun"}"#)), "Cargo Shipmining Pod Hyun");
+        assert_eq!(
+            part_name(&item(r#"{"name": {"en": "", "de": "Hyün-Behälter"}, "className": "x_y"}"#)),
+            "Hyün-Behälter"
+        );
+        assert_eq!(
+            part_name(&item(r#"{"name": {"key": "k"}, "className": "cargo_shipmining_pod_hyun"}"#)),
+            "Cargo Shipmining Pod Hyun"
+        );
         assert_eq!(part_name(&item(r#"{"className": "cargo_shipmining_pod_hyun"}"#)), "Cargo Shipmining Pod Hyun");
         let port = item(r#"{"itemGuid": "g-1", "itemClassName": "cargo_shipmining_pod_hyun"}"#);
         let stock = stock_of(&port, None).expect("stock");
         let Value::Object(fields) = stock else { panic!("object") };
-        assert_eq!(fields[1], ("name".to_string(), Value::str("Cargo Shipmining Pod Hyun")), "no item in the catalog: the class name as words");
+        assert_eq!(
+            fields[1],
+            ("name".to_string(), Value::str("Cargo Shipmining Pod Hyun")),
+            "no item in the catalog: the class name as words"
+        );
     }
 
     /// A made-up catalog in the shape p4kx writes: the F7C-M Mk II with its ball turret (two gimbals with a gun
@@ -893,10 +937,16 @@ mod tests {
         catalogs.add(&catalog());
         let ships = ErkulShips::load(&written(&ships_file(&catalogs), SHIPS_FILE));
         let parts = ErkulParts::load(&written(&parts_file(&catalogs), PARTS_FILE));
-        let id = ShipId { name: "F7C-M Super Hornet Mk II", maker: "Anvil Aerospace", short: "ANVL_Hornet_F7CM_Mk2", maker_short: "" };
+        let id = ShipId {
+            name: "F7C-M Super Hornet Mk II",
+            maker: "Anvil Aerospace",
+            short: "ANVL_Hornet_F7CM_Mk2",
+            maker_short: "",
+        };
         assert!(ships.knows(id), "found by the class name of the hangar entry");
         let slots = hardpoints(&ships, &parts, id, &Map::new());
-        let found: Vec<(String, String, Option<i64>)> = slots.iter().map(|s| (s.path.clone(), s.kind.clone(), s.size)).collect();
+        let found: Vec<(String, String, Option<i64>)> =
+            slots.iter().map(|s| (s.path.clone(), s.kind.clone(), s.size)).collect();
         assert_eq!(
             found,
             [
@@ -925,14 +975,19 @@ mod tests {
         assert_eq!(hardpoints(&ships, &parts, id, &planned), slots, "the fixed slot keeps its factory part");
         // Neither the cart nor the paths of the plan nor the count for blueprints know the fixed slot.
         let data = versekit_core::erkul_slots::ErkulData { ships: ships.clone(), parts: parts.clone() };
-        let entry = versekit_core::jsonio::loads(r#"{"name": "F7C-M Super Hornet Mk II", "kurz": "ANVL_Hornet_F7CM_Mk2"}"#)
-            .ok()
-            .and_then(|v| v.as_object().cloned())
-            .expect("entry");
+        let entry =
+            versekit_core::jsonio::loads(r#"{"name": "F7C-M Super Hornet Mk II", "kurz": "ANVL_Hornet_F7CM_Mk2"}"#)
+                .ok()
+                .and_then(|v| v.as_object().cloned())
+                .expect("entry");
         let fixed_path = "hardpoint_weapon_center/hardpoint_missile_rack/missile_02_attach";
         assert!(!data.cart_slots(&entry, &planned).iter().any(|s| s.path == fixed_path));
         assert!(!data.slot_paths(&entry).iter().any(|p| p == fixed_path));
-        assert_eq!(versekit_core::erkul_slots::fits(&ships, "Missile", Some(1), id), 1, "one missile slot takes a part");
+        assert_eq!(
+            versekit_core::erkul_slots::fits(&ships, "Missile", Some(1), id),
+            1,
+            "one missile slot takes a part"
+        );
         // The factory part with its identifier, and what fits where the port says so.
         assert_eq!(slots[1].factory, Some(("pp".to_string(), "Maelstrom".to_string())));
         assert!(slots[1].fit.is_none(), "the top port names no kind: the factory part gave it");
@@ -940,17 +995,27 @@ mod tests {
         // Each part keeps its class name: it ties a flight blade without tags to its ship.
         assert_eq!(parts.get("tmsb").map(|p| p.class.as_str()), Some("TMSB5"));
         // The AI ship is left out.
-        assert!(!ships.knows(ShipId { name: "F7C-M AI", maker: "", short: "ANVL_Hornet_F7CM_Mk2_PU_AI", maker_short: "" }));
+        assert!(!ships.knows(ShipId {
+            name: "F7C-M AI",
+            maker: "",
+            short: "ANVL_Hornet_F7CM_Mk2_PU_AI",
+            maker_short: ""
+        }));
         // Another turret brings its own slots: the TMSB-5 two S4 guns in place of the stock ones.
-        let swapped = versekit_core::jsonio::loads(r#"{"hardpoint_weapon_center": {"ref": "tmsb", "name": "TMSB-5 Ball Turret"}}"#)
-            .ok()
-            .and_then(|v| v.as_object().cloned())
-            .expect("plan");
+        let swapped = versekit_core::jsonio::loads(
+            r#"{"hardpoint_weapon_center": {"ref": "tmsb", "name": "TMSB-5 Ball Turret"}}"#,
+        )
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .expect("plan");
         let after: Vec<(String, Option<i64>)> =
             hardpoints(&ships, &parts, id, &swapped).iter().map(|s| (s.path.clone(), s.size)).collect();
         assert!(after.contains(&("hardpoint_weapon_center/hardpoint_weapon_left".to_string(), Some(4))), "{after:?}");
         assert!(after.contains(&("hardpoint_weapon_center/hardpoint_weapon_right".to_string(), Some(4))), "{after:?}");
-        assert!(!after.iter().any(|(p, _)| p.contains("hardpoint_missile_rack")), "the stock rack went with the stock turret");
+        assert!(
+            !after.iter().any(|(p, _)| p.contains("hardpoint_missile_rack")),
+            "the stock rack went with the stock turret"
+        );
     }
 
     /// The paints: what a paint requires and the paint port of the ship Record go into the files; the paint slot
@@ -993,7 +1058,12 @@ mod tests {
         let ships = ErkulShips::load(&written(&ships_file(&catalogs), "lack-schiffe.json"));
         let parts = ErkulParts::load(&written(&parts_value, "lack-teile.json"));
         assert_eq!(parts.get("P1").map(|p| p.required.clone()), Some(vec!["Paint_Hornet_F7_Mk2".to_string()]));
-        let id = ShipId { name: "F7C-M Super Hornet Mk II", maker: "Anvil Aerospace", short: "ANVL_Hornet_F7CM_Mk2", maker_short: "" };
+        let id = ShipId {
+            name: "F7C-M Super Hornet Mk II",
+            maker: "Anvil Aerospace",
+            short: "ANVL_Hornet_F7CM_Mk2",
+            maker_short: "",
+        };
         let slots = hardpoints(&ships, &parts, id, &Map::new());
         let paint = slots.iter().find(|s| s.kind == "Paints").expect("the paint slot");
         let offered: Vec<&str> = parts.compatible(paint).iter().map(|p| p.reference.as_str()).collect();
@@ -1007,7 +1077,11 @@ mod tests {
         assert!(paint.fit.is_none());
         assert!(parts.compatible(&paint).is_empty());
         // A Record port that names no paint family gives no rule either.
-        let silent = RecordPort { name: "hardpoint_paint".into(), offers: vec!["anvl_hornet_f7cm_mk2".into()], requires: Vec::new() };
+        let silent = RecordPort {
+            name: "hardpoint_paint".into(),
+            offers: vec!["anvl_hornet_f7cm_mk2".into()],
+            requires: Vec::new(),
+        };
         let paints = PaintFacts {
             required: catalogs.paints.required.clone(),
             ports: [("s1".to_string(), vec![silent])].into_iter().collect(),
@@ -1096,7 +1170,9 @@ mod tests {
         catalogs.values.shields.insert("cs1".to_string(), ShieldKind::Bubble);
         catalogs.values.shields.insert("cs2".to_string(), ShieldKind::Quadrant);
         let file = ships_file(&catalogs);
-        let values = |key: &str| file.get("schiffe").and_then(|ships| ships.get(key)).and_then(|ship| ship.get("werte")).cloned();
+        let values = |key: &str| {
+            file.get("schiffe").and_then(|ships| ships.get(key)).and_then(|ship| ship.get("werte")).cloned()
+        };
         let shield = |key: &str| values(key).and_then(|v| v.get("schild").cloned());
         assert_eq!(shield("rsimeteor"), Some(Value::str("bubble")), "a ship with no other value gets one");
         assert_eq!(shield("anvlhornetf7cmk2"), Some(Value::str("quadrant")), "deeper in the tree");
@@ -1222,7 +1298,11 @@ mod tests {
         let focus = gear.module("focus").expect("the passive module");
         assert_eq!((focus.active, focus.charges, focus.lifetime, focus.power), (false, None, None, 1.0));
         assert_eq!(gear.gadget("sabir").map(|g| (g.resistance, g.instability)), Some((-50.0, 15.0)));
-        assert_eq!((gear.heads.len(), gear.modules.len(), gear.gadgets.len()), (1, 2, 1), "the seat is no mining part, a tool without power no head");
+        assert_eq!(
+            (gear.heads.len(), gear.modules.len(), gear.gadgets.len()),
+            (1, 2, 1),
+            "the seat is no mining part, a tool without power no head"
+        );
         // The reader skips a head without power as well: the file itself must not hold it.
         let written = match file.get("koepfe") {
             Some(versekit_core::jsonio::Value::Array(heads)) => heads.len(),

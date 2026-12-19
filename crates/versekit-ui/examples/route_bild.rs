@@ -105,7 +105,11 @@ fn main() -> eframe::Result {
     // Tall, so that the whole route stands in the picture without turning the wheel.
     let usual = vec2(1280.0, 1500.0);
     let mut plan: Vec<Plan> = (low..=high)
-        .map(|points| Plan { points, window: usual, name: format!("route_{}_gross{points}", if english { "en" } else { "de" }) })
+        .map(|points| Plan {
+            points,
+            window: usual,
+            name: format!("route_{}_gross{points}", if english { "en" } else { "de" }),
+        })
         .collect();
     for points in [low, high] {
         let (width, height) = font_size::min_window(points);

@@ -1475,7 +1475,9 @@ mod tests {
         // Back to the own one: its tick is still there.
         assert!(switch(&mut ship, DEFAULT_NAME, &[], &upper, &[]));
         let ticked = match get(&ship, "belegung") {
-            Some(Value::Object(plan)) => plan.iter().any(|(_, p)| truthy(p.as_object().and_then(|p| get(p, "erledigt")))),
+            Some(Value::Object(plan)) => {
+                plan.iter().any(|(_, p)| truthy(p.as_object().and_then(|p| get(p, "erledigt"))))
+            }
             _ => false,
         };
         assert!(ticked);

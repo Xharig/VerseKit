@@ -166,7 +166,8 @@ pub fn live_programs(processes: &[ProcessEntry], own_pid: u32, own_image: Option
 
 /// Whether the name of a program file is one of [`LIVE_PROGRAMS`].
 fn is_live_program(name: &str) -> bool {
-    let bare = name.rsplit_once('.').filter(|(_, ending)| ending.eq_ignore_ascii_case("exe")).map_or(name, |(bare, _)| bare);
+    let bare =
+        name.rsplit_once('.').filter(|(_, ending)| ending.eq_ignore_ascii_case("exe")).map_or(name, |(bare, _)| bare);
     LIVE_PROGRAMS.iter().any(|program| program.eq_ignore_ascii_case(bare))
 }
 

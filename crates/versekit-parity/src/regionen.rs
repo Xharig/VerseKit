@@ -33,9 +33,7 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 fn texts_of(map: &Map) -> BTreeMap<String, String> {
-    map.iter()
-        .map(|(key, value)| (key.to_lowercase(), value.as_str().unwrap_or_default().to_string()))
-        .collect()
+    map.iter().map(|(key, value)| (key.to_lowercase(), value.as_str().unwrap_or_default().to_string())).collect()
 }
 
 fn print_some(title: &str, lines: &[String], all: bool) {
@@ -90,8 +88,8 @@ pub fn run(folder: &str, merged: &str, all: bool) -> Result<(), String> {
     let merged: serde_json::Value =
         serde_json::from_slice(&read(Path::new(merged))?).map_err(|e| format!("{merged}: {e}"))?;
     let build = merged.get("version").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
-    let texts =
-        Localization::from_files(Language::English, &read(&folder.join("global.ini"))?, None).map_err(|e| e.to_string())?;
+    let texts = Localization::from_files(Language::English, &read(&folder.join("global.ini"))?, None)
+        .map_err(|e| e.to_string())?;
     let facts = crate::extract::contract_facts(folder)?;
     let contracts = read(&folder.join(crate::extract::CONTRACTS_FILE))?;
     let catalog = blueprints_from_dataforge(&read(&folder.join("Game2.dcb"))?, &facts, &texts, &[], None)
@@ -147,8 +145,7 @@ pub fn run(folder: &str, merged: &str, all: bool) -> Result<(), String> {
         .missions
         .iter()
         .filter_map(|mission| {
-            let (_, at) =
-                mission.extra.iter().find(|(name, _)| name == versekit_core::injection::texts::UNCERTAIN)?;
+            let (_, at) = mission.extra.iter().find(|(name, _)| name == versekit_core::injection::texts::UNCERTAIN)?;
             Some(format!("{}: {}", mission.key, versekit_core::jsonio::dumps(at, None, false)))
         })
         .collect();
@@ -164,7 +161,12 @@ pub fn run(folder: &str, merged: &str, all: bool) -> Result<(), String> {
             .collect()
     };
     let (mine, scmdb) = (keys(&mine.missions), keys(&scmdb.missions));
-    println!("[BP]-Titel: eigen {}, scmdb {}, gemeinsam {}", mine.len(), scmdb.len(), mine.intersection(&scmdb).count());
+    println!(
+        "[BP]-Titel: eigen {}, scmdb {}, gemeinsam {}",
+        mine.len(),
+        scmdb.len(),
+        mine.intersection(&scmdb).count()
+    );
     print_some("[BP]-Titel nur scmdb", &scmdb.difference(&mine).cloned().collect::<Vec<_>>(), all);
     print_some("[BP]-Titel nur eigen", &mine.difference(&scmdb).cloned().collect::<Vec<_>>(), all);
     Ok(())

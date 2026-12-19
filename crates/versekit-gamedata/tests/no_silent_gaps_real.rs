@@ -52,7 +52,12 @@ fn no_contractor_is_a_raw_placeholder() {
     }
     println!("{sources} sources, {contractors} with a contractor, {} raw", raw.len());
     assert!(contractors > 0, "no source names a contractor: the check proves nothing");
-    assert!(raw.is_empty(), "{} sources show a placeholder as contractor, e.g. {:?}", raw.len(), &raw[..raw.len().min(5)]);
+    assert!(
+        raw.is_empty(),
+        "{} sources show a placeholder as contractor, e.g. {:?}",
+        raw.len(),
+        &raw[..raw.len().min(5)]
+    );
 }
 
 #[test]

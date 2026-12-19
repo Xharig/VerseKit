@@ -98,7 +98,9 @@ fn the_line_that_names_the_server_never_gives_its_frame_rate() {
     assert_eq!((both.fps, both.server), (17.2, Some(16.4)));
     assert_eq!(both.players, Some(Players { shard: 432, server: Some(78) }));
     // The line of the rate missed by the recognition, the name read as a rate (`Server 500`): no rate.
-    for misread in ["Server 500 alpha-500 pop. [shard 432, srv 78]", "Server: alpha-500, restarts 0", "Server 500,0 pop."] {
+    for misread in
+        ["Server 500 alpha-500 pop. [shard 432, srv 78]", "Server: alpha-500, restarts 0", "Server 500,0 pop."]
+    {
         let reading = parse(&lines_of(&[own, misread])).expect("a reading");
         assert_eq!(reading.server, None, "{misread:?}");
     }
@@ -430,7 +432,10 @@ fn the_text_recognition_of_windows_reads_the_frame_rates_of_such_a_block() {
             let words: Vec<Word> = words.into_iter().flatten().collect();
             let text = text_lines(&words);
             assert_eq!(parse(&text), Some(Reading { fps: 40.6, server: Some(19.5), players: None }), "{text:?}");
-            assert_eq!(look(&picture, &mut System), Look::Read(Reading { fps: 40.6, server: Some(19.5), players: None }));
+            assert_eq!(
+                look(&picture, &mut System),
+                Look::Read(Reading { fps: 40.6, server: Some(19.5), players: None })
+            );
             // Without the block the recognition is not asked and nothing is read.
             assert_eq!(look(&ground(), &mut System), Look::Nothing);
         }

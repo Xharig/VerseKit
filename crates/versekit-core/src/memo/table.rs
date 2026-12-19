@@ -201,7 +201,13 @@ pub fn remove_column(text: &mut String, look: &mut Formatting, at: usize) -> Opt
         }
         let (start, end) = (cell_start(text, line, cell), cell_end(text, line, cell));
         // The cell goes with the tab before it, the first cell with the tab after it.
-        let gone = if cell > 0 { start - 1..end } else if have > 1 { start..end + 1 } else { start..end };
+        let gone = if cell > 0 {
+            start - 1..end
+        } else if have > 1 {
+            start..end + 1
+        } else {
+            start..end
+        };
         look.replace(text, gone, "");
     }
     let line = lines(text)[number];

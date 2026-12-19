@@ -115,7 +115,13 @@ fn result(ui: &mut Ui, scheme: &Scheme, values: &GameValues, book: &CraftBook, c
                 line.horizontal_wrapped(|cells| {
                     let tone = if row.lost { scheme.sub } else { scheme.fg };
                     let shown = RichText::new(&row.material);
-                    crate::links::name_link_text(cells, &[crate::links::Kind::Ore], &row.material, shown, Some(color(tone)));
+                    crate::links::name_link_text(
+                        cells,
+                        &[crate::links::Kind::Ore],
+                        &row.material,
+                        shown,
+                        Some(color(tone)),
+                    );
                     let inside = amount(row.inside, row.piece);
                     cells.label(sub(scheme, tf("s_zl_drin", &[("menge", Arg::from(inside))])));
                     cells.with_layout(egui::Layout::right_to_left(egui::Align::Center), |right| {

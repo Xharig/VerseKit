@@ -90,7 +90,13 @@ pub fn paint_band(ui: &Ui, scheme: &Scheme, rect: Rect, heading: f64, hovered: b
     // The arrow from the top, and the box with the heading over the labels.
     let arrow = vec![pos2(middle - 6.0, rect.top()), pos2(middle + 6.0, rect.top()), pos2(middle, rect.top() + 9.0)];
     painter.add(egui::Shape::convex_polygon(arrow, color(scheme.accent), Stroke::NONE));
-    painter.rect(box_rect, radius, color(scheme.surface), Stroke::new(1.0, color(scheme.accent)), egui::StrokeKind::Inside);
+    painter.rect(
+        box_rect,
+        radius,
+        color(scheme.surface),
+        Stroke::new(1.0, color(scheme.accent)),
+        egui::StrokeKind::Inside,
+    );
     painter.galley(box_rect.center() - galley.size() / 2.0, galley, color(scheme.accent));
 }
 

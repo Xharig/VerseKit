@@ -67,8 +67,18 @@ pub const CACHES: [CacheFile; 7] = [
 ];
 
 /// What describes the file, not the game: left out of the areas.
-const HEADER_KEYS: [&str; 10] =
-    ["format", "quelle", "stamp", "version", "spielversion", "build", "archiv", "archiv_stand", "datenfehler", "angaben_quelle"];
+const HEADER_KEYS: [&str; 10] = [
+    "format",
+    "quelle",
+    "stamp",
+    "version",
+    "spielversion",
+    "build",
+    "archiv",
+    "archiv_stand",
+    "datenfehler",
+    "angaben_quelle",
+];
 
 /// The fields that name an entry of a list, in the order they are tried.
 const IDENTITY: [&str; 9] = ["key", "klasse", "class", "className", "tag", "guid", "id", "titel_key", "name"];
@@ -167,7 +177,9 @@ fn join(path: &str, key: &str) -> String {
 /// The values of a JSON value, flat: an object adds `.key`, a list `[i]`.
 pub fn flatten(value: &Value, path: &str, into: &mut Entry) {
     match value {
-        Value::Object(map) if !map.is_empty() => map.iter().for_each(|(key, item)| flatten(item, &join(path, key), into)),
+        Value::Object(map) if !map.is_empty() => {
+            map.iter().for_each(|(key, item)| flatten(item, &join(path, key), into))
+        }
         Value::Array(items) if !items.is_empty() => {
             items.iter().enumerate().for_each(|(i, item)| flatten(item, &format!("{path}[{i}]"), into));
         }
@@ -414,7 +426,8 @@ impl Stand {
         if !matches!(value.get("format"), Some(Value::Int(n)) if n.parse::<i64>() == Ok(FORMAT)) {
             return None;
         }
-        let mut stand = Stand::new(&text("kanal")?, &text("build")?, &text("datum").unwrap_or_default(), &text("leser")?);
+        let mut stand =
+            Stand::new(&text("kanal")?, &text("build")?, &text("datum").unwrap_or_default(), &text("leser")?);
         stand.archive_stamp = text("archiv_stand").unwrap_or_default();
         if let Some(Value::Object(probe)) = value.get("leseprobe") {
             for (name, n) in probe {
@@ -532,7 +545,8 @@ pub fn list(paths: &Paths) -> Vec<Info> {
             built_in(&channel).then(|| Info { channel, build, name, bytes: entry.metadata().map_or(0, |m| m.len()) })
         })
         .collect();
-    let place = |channel: &str| paths::CHANNELS.iter().position(|c| c.eq_ignore_ascii_case(channel)).unwrap_or(usize::MAX);
+    let place =
+        |channel: &str| paths::CHANNELS.iter().position(|c| c.eq_ignore_ascii_case(channel)).unwrap_or(usize::MAX);
     found.sort_by(|a, b| {
         place(&a.channel)
             .cmp(&place(&b.channel))
@@ -567,9 +581,10 @@ pub fn prune_with(paths: &Paths, keep: usize, max_bytes: u64) -> Vec<String> {
     let mut total: u64 = remaining.iter().map(|i| i.bytes).sum();
     while total > max_bytes {
         // The oldest that is not the newest of its channel: the last one of the list whose channel has another before it.
-        let Some(at) = (0..remaining.len()).rev().find(|&i| {
-            remaining[..i].iter().any(|before| before.channel.eq_ignore_ascii_case(&remaining[i].channel))
-        }) else {
+        let Some(at) = (0..remaining.len())
+            .rev()
+            .find(|&i| remaining[..i].iter().any(|before| before.channel.eq_ignore_ascii_case(&remaining[i].channel)))
+        else {
             break;
         };
         let info = remaining.remove(at);

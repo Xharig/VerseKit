@@ -34,12 +34,15 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
-    let start_file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/version-start.json");
+    let start_file =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/version-start.json");
     println!("cargo:rerun-if-changed={}", start_file.display());
     println!("cargo:rerun-if-env-changed=VERSEKIT_PLUGIN_BUILD");
     // A new commit changes HEAD or the branch it names.
-    for path in [git(&["rev-parse", "--git-path", "HEAD"]), git(&["rev-parse", "--symbolic-full-name", "HEAD"])
-        .and_then(|name| git(&["rev-parse", "--git-path", &name]))]
+    for path in [
+        git(&["rev-parse", "--git-path", "HEAD"]),
+        git(&["rev-parse", "--symbolic-full-name", "HEAD"]).and_then(|name| git(&["rev-parse", "--git-path", &name])),
+    ]
     .into_iter()
     .flatten()
     {
@@ -48,7 +51,8 @@ fn main() {
     let text = std::fs::read_to_string(&start_file).expect("streamdeck-plugin/version-start.json");
     let start: serde_json::Value = serde_json::from_str(&text).expect("version-start.json is JSON");
     let start_unix = start["start_unix"].as_i64().expect("version-start.json: start_unix");
-    let step = start["minuten_je_schritt"].as_i64().filter(|m| *m > 0).expect("version-start.json: minuten_je_schritt") * 60;
+    let step =
+        start["minuten_je_schritt"].as_i64().filter(|m| *m > 0).expect("version-start.json: minuten_je_schritt") * 60;
     // A pre-release (`5.7.0-beta.1`) counts from the start of its release: only the numbers are compared.
     let numbers = env!("CARGO_PKG_VERSION").split(['-', '+']).next().unwrap_or(env!("CARGO_PKG_VERSION"));
     if start["version"].as_str() != Some(numbers) {
@@ -70,7 +74,9 @@ fn main() {
                 steps.to_string()
             }
             None => {
-                println!("cargo:warning=no git: the plugin version ends in .0, the Stream Deck program will not update an installed plugin of the same version");
+                println!(
+                    "cargo:warning=no git: the plugin version ends in .0, the Stream Deck program will not update an installed plugin of the same version"
+                );
                 "0".to_string()
             }
         },

@@ -31,18 +31,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use egui::{RichText, TextStyle, Ui};
+use versekit_core::finance::Window;
 use versekit_core::formats;
-use versekit_core::{contract_rewards, mission_log};
 use versekit_core::language::{self, Arg, Lang, t, tf};
 use versekit_core::logsource::{LogSource, OwnHandles};
 use versekit_core::paths::{Host, Paths};
-use versekit_core::stats_report::{
-    self as report, AccountTimes, End, Evaluation, Missions, Names, Quantum, ReportNames, Session, Ships, Stability, Summary,
-    WeaponSlot,
-};
-use versekit_core::finance::Window;
 use versekit_core::stats_period::{self, Span};
+use versekit_core::stats_report::{
+    self as report, AccountTimes, End, Evaluation, Missions, Names, Quantum, ReportNames, Session, Ships, Stability,
+    Summary, WeaponSlot,
+};
 use versekit_core::theme::{Color, Scheme};
+use versekit_core::{contract_rewards, mission_log};
 use versekit_core::{play_stats, playtime, shard, writeguard};
 
 use crate::layout::{self, GAP};
@@ -215,7 +215,15 @@ impl Report {
     fn part(&self, divisor: i64) -> Report {
         let mut part = self.clone();
         let s = &mut part.summary;
-        for n in [&mut s.playtime, &mut s.sessions, &mut s.contracts, &mut s.failed, &mut s.jumps, &mut s.deaths, &mut s.lost] {
+        for n in [
+            &mut s.playtime,
+            &mut s.sessions,
+            &mut s.contracts,
+            &mut s.failed,
+            &mut s.jumps,
+            &mut s.deaths,
+            &mut s.lost,
+        ] {
             *n /= divisor;
         }
         s.injuries = s.injuries.map(|n| n / divisor);
@@ -1012,7 +1020,10 @@ pub(crate) fn table_with_links(
                             cell.horizontal_wrapped(|words| {
                                 words.spacing_mut().item_spacing.x = 0.0;
                                 words.label(link.before.as_str());
-                                hit = words.add(egui::Link::new(link.name.as_str())).on_hover_text(link.tip.as_str()).clicked();
+                                hit = words
+                                    .add(egui::Link::new(link.name.as_str()))
+                                    .on_hover_text(link.tip.as_str())
+                                    .clicked();
                                 words.label(link.after.as_str());
                             });
                         });
@@ -1030,7 +1041,8 @@ pub(crate) fn table_with_links(
             let text = cells.first().map_or(String::new(), |(text, _)| text.clone());
             // The link stands on a line of its own below the text: the row is as tall as both.
             let measured = link.map_or_else(|| text.clone(), |link| format!("{text}\n{}", link.text()));
-            let height = (widgets::wrapped_height(ui, RichText::new(measured), first_text, TextStyle::Body) + 6.0).max(ROW_HEIGHT);
+            let height = (widgets::wrapped_height(ui, RichText::new(measured), first_text, TextStyle::Body) + 6.0)
+                .max(ROW_HEIGHT);
             let rich = cells
                 .iter()
                 .map(|(text, tone)| match tone {
@@ -1075,12 +1087,17 @@ fn all_names(paths: &Paths, sessions: &[Session]) -> ReportNames {
         lost: pairs(sessions.iter().flat_map(|s| &s.lost).collect()),
         weapons: vec![WeaponSlot {
             slot: "hand",
-            top: pairs(sessions.iter().flat_map(|s| s.weapons.iter().flat_map(|(_, w)| w.iter().map(|(n, _)| n))).collect()),
+            top: pairs(
+                sessions.iter().flat_map(|s| s.weapons.iter().flat_map(|(_, w)| w.iter().map(|(n, _)| n))).collect(),
+            ),
             total: 0,
         }],
         ..Ships::default()
     };
-    let quantum = Quantum { targets: pairs(sessions.iter().flat_map(|s| s.targets.iter().map(|(n, _)| n)).collect()), ..Quantum::default() };
+    let quantum = Quantum {
+        targets: pairs(sessions.iter().flat_map(|s| s.targets.iter().map(|(n, _)| n)).collect()),
+        ..Quantum::default()
+    };
     report::report_names(paths, &ships, &Summary::default(), &quantum)
 }
 
@@ -1223,7 +1240,8 @@ fn play_tile(accounts: &AccountTimes, own: i64, since: String) -> Tile {
         } else {
             tf("s_sx_frueher_namen", &[("0", Arg::from(account.earlier.join(", ")))])
         };
-        let line = tf("s_sx_account_zeit", &[("0", Arg::from(name)), ("1", Arg::from(playtime::as_text(account.seconds)))]);
+        let line =
+            tf("s_sx_account_zeit", &[("0", Arg::from(name)), ("1", Arg::from(playtime::as_text(account.seconds)))]);
         lines.push((line, hover));
     }
     if accounts.unassigned > 0 {
@@ -1303,10 +1321,8 @@ fn overview(
     // The injuries under the figures, once the log told of one: light, moderate, severe.
     if recorded && (before.is_some() || data.injuries.iter().any(|n| *n > 0)) {
         let [light, moderate, severe] = data.injuries.map(count);
-        let line = tf(
-            "s_sx_verletzungen",
-            &[("0", Arg::from(light)), ("1", Arg::from(moderate)), ("2", Arg::from(severe))],
-        );
+        let line =
+            tf("s_sx_verletzungen", &[("0", Arg::from(light)), ("1", Arg::from(moderate)), ("2", Arg::from(severe))]);
         small(ui, scheme, &line);
         if let Some(b) = before {
             let change = period::change(data.injuries.iter().sum(), b.injuries.iter().sum(), count);
@@ -1661,9 +1677,9 @@ mod tests {
     use std::path::PathBuf;
 
     use egui::Pos2;
+    use versekit_core::envvars::ENV_HOME;
     use versekit_core::jsonio::Value;
     use versekit_core::language::{Choice, set_thread_language};
-    use versekit_core::envvars::ENV_HOME;
     use versekit_core::paths::ENV_INSTALL_DIR;
     use versekit_core::pypath::Flavor;
     use versekit_core::theme;
@@ -2486,7 +2502,11 @@ mod tests {
                 sessions.join(",")
             ),
         );
-        write(&paths, "spielzeit.json", &format!(r#"{{"format": 1, "sitzungen": [{}], "gelesen": {{}}}}"#, spans.join(",")));
+        write(
+            &paths,
+            "spielzeit.json",
+            &format!(r#"{{"format": 1, "sitzungen": [{}], "gelesen": {{}}}}"#, spans.join(",")),
+        );
         write(
             &paths,
             "auftragslog.json",

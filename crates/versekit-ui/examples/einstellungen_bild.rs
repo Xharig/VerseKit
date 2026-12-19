@@ -36,7 +36,8 @@ use versekit_ui::sample::SamplePage;
 const SETTLE: u32 = 16;
 
 /// The pages of the settings, in the order of the menu.
-const PAGES: [&str; 6] = ["hf_allgemein", "hf_toene", "hf_overlay", "hf_streamdeck", "hf_spieldaten", "hf_verbindungen"];
+const PAGES: [&str; 6] =
+    ["hf_allgemein", "hf_toene", "hf_overlay", "hf_streamdeck", "hf_spieldaten", "hf_verbindungen"];
 
 /// One picture: the page, the window, and the name of the file.
 struct Plan {

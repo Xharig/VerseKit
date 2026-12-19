@@ -43,7 +43,10 @@ fn draw(width: f32, mut add: impl FnMut(&mut Ui, &Scheme)) -> (Vec<String>, f32)
     let (mut shown, mut over) = (Vec::new(), 0.0);
     for _ in 0..3 {
         let mut output = ctx.run_ui(
-            egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 4000.0))), ..Default::default() },
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 4000.0))),
+                ..Default::default()
+            },
             |ui| {
                 let page = crate::layout::page(ui, scheme, "book-test", |ui| add(ui, scheme));
                 over = page.overflow;
@@ -187,7 +190,8 @@ fn without_a_book_the_ledger_section_draws_nothing() {
     let empty = Ledger::default();
     assert!(!empty.shows());
     let mut shown_count = PAGE;
-    let (shown, _) = draw(600.0, |ui, scheme| ledger_section(ui, scheme, &empty, everything(), &mut shown_count, &label));
+    let (shown, _) =
+        draw(600.0, |ui, scheme| ledger_section(ui, scheme, &empty, everything(), &mut shown_count, &label));
     assert!(!shown.iter().any(|s| s.contains(&t("tb_f_titel"))), "{shown:?}");
     let book = Book::default();
     let (shown, _) = draw(600.0, |ui, scheme| {
@@ -277,7 +281,11 @@ fn a_destroyed_ship_names_who_destroyed_it_and_nobody_stays_as_before() {
         assert!(vanduul.contains(&t("tb_v_g_vanduul")) && vanduul.ends_with("(NPC)"), "{vanduul}");
         assert_eq!(said(Some(Killer::Npc("vanduul".into()))), Some(by(&vanduul)));
         assert_eq!(said(Some(Killer::Ship("AEGS_Tiburon".into()))), Some(by("name of AEGS_Tiburon")));
-        assert_eq!(said(Some(Killer::Npc("a_group_of_a_later_version".into()))), None, "a group without a name is left out");
+        assert_eq!(
+            said(Some(Killer::Npc("a_group_of_a_later_version".into()))),
+            None,
+            "a group without a name is left out"
+        );
         assert_eq!(said(None), None);
         // The first cell: ship and moment, below them who; a player as a link of the sentence, anyone else as
         // text, without one ship and moment as before. The cause stays.
@@ -322,7 +330,10 @@ fn a_long_handle_and_a_group_wrap_in_the_deaths_of_a_narrow_page_in_both_languag
                 flight_section(ui, scheme, &book, &|c| c.to_string(), &mut only_destroyed, None);
             });
             assert_eq!(over, 0.0, "{language:?} only {only}: {shown:?}");
-            assert!(shown.iter().any(|s| s.contains("A_Very_Long_Handle_Without_Spaces_30")), "{language:?}: {shown:?}");
+            assert!(
+                shown.iter().any(|s| s.contains("A_Very_Long_Handle_Without_Spaces_30")),
+                "{language:?}: {shown:?}"
+            );
             assert_eq!(shown.iter().any(|s| s.contains(&t("tb_u_zu_fuss"))), !only, "{language:?} only {only}");
         }
     }

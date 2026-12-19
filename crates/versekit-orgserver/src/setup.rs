@@ -117,10 +117,15 @@ pub fn admin_password(dir: &Path) -> Result<(String, bool), String> {
         Ok(text) => {
             let password = text.trim().to_string();
             if password.chars().count() < crate::admin::MIN_PASSWORD {
-                return Err(format!("{} holds no password of at least {} characters", file.display(), crate::admin::MIN_PASSWORD));
+                return Err(format!(
+                    "{} holds no password of at least {} characters",
+                    file.display(),
+                    crate::admin::MIN_PASSWORD
+                ));
             }
             if too_open(&file) {
-                make_private(&file).map_err(|e| format!("{} is readable by others and cannot be closed: {e}", file.display()))?;
+                make_private(&file)
+                    .map_err(|e| format!("{} is readable by others and cannot be closed: {e}", file.display()))?;
             }
             Ok((password, false))
         }
@@ -178,7 +183,9 @@ pub fn findings(server: &Server, now: u64) -> Vec<Finding> {
     let config = server.config();
     let mut list = Vec::new();
     list.push(match &config.admin_source {
-        AdminSource::Environment => finding(true, true, "Admin-Passwort aus der Umgebung gesetzt", "Admin password set through the environment"),
+        AdminSource::Environment => {
+            finding(true, true, "Admin-Passwort aus der Umgebung gesetzt", "Admin password set through the environment")
+        }
         AdminSource::File(path) if too_open(path) => finding(
             false,
             true,
@@ -191,7 +198,12 @@ pub fn findings(server: &Server, now: u64) -> Vec<Finding> {
             format!("Admin-Passwort selbst erzeugt, liegt nur für den Besitzer lesbar in {}", path.display()),
             format!("Admin password generated, kept readable for the owner only in {}", path.display()),
         ),
-        AdminSource::Off => finding(false, false, "Verwaltung ausgeschaltet (VERSEKIT_ORG_ADMIN=off)", "Administration turned off (VERSEKIT_ORG_ADMIN=off)"),
+        AdminSource::Off => finding(
+            false,
+            false,
+            "Verwaltung ausgeschaltet (VERSEKIT_ORG_ADMIN=off)",
+            "Administration turned off (VERSEKIT_ORG_ADMIN=off)",
+        ),
         AdminSource::None => finding(false, false, "Kein Admin-Passwort", "No admin password"),
     });
     let refused = server.refused_plain();
@@ -215,18 +227,43 @@ pub fn findings(server: &Server, now: u64) -> Vec<Finding> {
     if let Some(file) = &config.state_file {
         let dir = file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
         list.push(if !server.data_writable() {
-            finding(false, true, format!("{} ist nicht beschreibbar", dir.display()), format!("{} is not writable", dir.display()))
+            finding(
+                false,
+                true,
+                format!("{} ist nicht beschreibbar", dir.display()),
+                format!("{} is not writable", dir.display()),
+            )
         } else if too_open(file) {
-            finding(false, true, format!("{} ist für andere lesbar", file.display()), format!("{} is readable by others", file.display()))
+            finding(
+                false,
+                true,
+                format!("{} ist für andere lesbar", file.display()),
+                format!("{} is readable by others", file.display()),
+            )
         } else {
-            finding(true, true, format!("Datenordner {} beschreibbar und geschlossen", dir.display()), format!("Data folder {} writable and closed", dir.display()))
+            finding(
+                true,
+                true,
+                format!("Datenordner {} beschreibbar und geschlossen", dir.display()),
+                format!("Data folder {} writable and closed", dir.display()),
+            )
         });
     }
     let saved = server.last_saved();
     list.push(if now < CLOCK_FLOOR {
-        finding(false, true, "Die Uhr des Rechners geht falsch (vor November 2026)", "The clock of the host is wrong (before November 2026)")
+        finding(
+            false,
+            true,
+            "Die Uhr des Rechners geht falsch (vor November 2026)",
+            "The clock of the host is wrong (before November 2026)",
+        )
     } else if saved > now + 86_400 {
-        finding(false, true, "Die Uhr ging zurück: Der Zustand wurde zuletzt in der Zukunft gespeichert", "The clock went back: the state was last saved in the future")
+        finding(
+            false,
+            true,
+            "Die Uhr ging zurück: Der Zustand wurde zuletzt in der Zukunft gespeichert",
+            "The clock went back: the state was last saved in the future",
+        )
     } else {
         finding(true, true, "Uhr plausibel", "Clock plausible")
     });
@@ -262,9 +299,21 @@ pub fn findings(server: &Server, now: u64) -> Vec<Finding> {
             format!("Version {own}, Update verfügbar: {}", offer.version),
             format!("Version {own}, update available: {}", offer.version),
         ),
-        (None, false) => finding(true, false, format!("Version {own}, Update-Abfrage ausgeschaltet"), format!("Version {own}, update check turned off")),
-        (None, true) if update.checked == 0 => finding(true, false, format!("Version {own}, noch nicht nach Updates gefragt"), format!("Version {own}, not asked for updates yet")),
-        (None, true) => finding(true, false, format!("Version {own} ist aktuell"), format!("Version {own} is up to date")),
+        (None, false) => finding(
+            true,
+            false,
+            format!("Version {own}, Update-Abfrage ausgeschaltet"),
+            format!("Version {own}, update check turned off"),
+        ),
+        (None, true) if update.checked == 0 => finding(
+            true,
+            false,
+            format!("Version {own}, noch nicht nach Updates gefragt"),
+            format!("Version {own}, not asked for updates yet"),
+        ),
+        (None, true) => {
+            finding(true, false, format!("Version {own} ist aktuell"), format!("Version {own} is up to date"))
+        }
     });
     list
 }

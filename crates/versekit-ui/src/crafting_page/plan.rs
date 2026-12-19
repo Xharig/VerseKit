@@ -445,7 +445,13 @@ fn material_line(
                 if lacks {
                     shown = shown.color(color(tone));
                 }
-                crate::links::name_link_text(row, &[crate::links::Kind::Ore], &ingredient.material, shown, Some(color(tone)));
+                crate::links::name_link_text(
+                    row,
+                    &[crate::links::Kind::Ore],
+                    &ingredient.material,
+                    shown,
+                    Some(color(tone)),
+                );
             }
         }
     });
@@ -458,7 +464,10 @@ fn footer(ui: &mut Ui, scheme: &Scheme, list: Option<&farm::FarmList>, action: &
             Some(list) if !list.missing.is_empty() => {
                 let names: Vec<String> =
                     list.missing.iter().map(|n| format!("{} {}", n.material, number(n.missing))).collect();
-                row.label(RichText::new(tf("s_fg_pl_fehlt", &[("0", Arg::from(names.join(" · ")))])).color(color(scheme.gold)));
+                row.label(
+                    RichText::new(tf("s_fg_pl_fehlt", &[("0", Arg::from(names.join(" · ")))]))
+                        .color(color(scheme.gold)),
+                );
             }
             Some(_) => {
                 row.label(RichText::new(t("s_fg_pl_reicht")).color(color(scheme.accent)));

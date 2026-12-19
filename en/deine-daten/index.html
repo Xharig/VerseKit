@@ -126,7 +126,6 @@
       <li><a href="#fehlerbericht" data-de="Fehlerbericht" data-en="Error report">Error report</a></li>
       <li><a href="#tastatur" data-de="Tastatur" data-en="Keyboard">Keyboard</a></li>
       <li><a href="#bildschirm" data-de="Bildschirm" data-en="Screen">Screen</a></li>
-      <li><a href="#anti-afk" data-de="Anti-AFK" data-en="Anti-AFK">Anti-AFK</a></li>
       <li><a href="#basetool" data-de="Basetool" data-en="Basetool">Basetool</a></li>
       <li><a href="#scmdb" data-de="scmdb.net" data-en="scmdb.net">scmdb.net</a></li>
       <li><a href="#touchportal" data-de="Touch Portal" data-en="Touch Portal">Touch Portal</a></li>
@@ -143,12 +142,12 @@
     <dl class="weg-zeilen">
       <div class="zeile">
         <dt data-de="Liest" data-en="Reads">Reads</dt>
-        <dd data-de="Die lokale Telemetrie, die Star Citizen auf deinem Rechner anbietet, zum Beispiel Kontostand, Gesundheit, Hunger, Durst und Tempo. VerseKit holt sie nur von 127.0.0.1, also vom eigenen PC, und nur solange „Spieltelemetrie lesen“ an ist (Einstellungen › Spiel &amp; Daten). VerseKit liest nur und schreibt nichts ins Spiel."
-            data-en="The local telemetry that Star Citizen offers on your computer, for example balance, health, hunger, thirst and speed. VerseKit fetches it from 127.0.0.1 only, that is from your own PC, and only while “Spieltelemetrie lesen” (read game telemetry) is on (Settings › Game &amp; data). VerseKit only reads and writes nothing into the game.">The local telemetry that Star Citizen offers on your computer, for example balance, health, hunger, thirst and speed. VerseKit fetches it from 127.0.0.1 only, that is from your own PC, and only while “Spieltelemetrie lesen” (read game telemetry) is on (Settings › Game &amp; data). VerseKit only reads and writes nothing into the game.</dd>
+        <dd data-de="Die lokale Telemetrie, die Star Citizen auf deinem Rechner anbietet, zum Beispiel Kontostand, Gesundheit, Hunger, Durst und Tempo. VerseKit holt sie nur von 127.0.0.1, also vom eigenen PC, und nur solange „Spieltelemetrie lesen“ an ist (Einstellungen › Spiel &amp; Daten). VerseKit liest nur und schickt nichts an das Spiel; ins Spiel schreibt es allein auf deinen Klick die Zeile in der user.cfg (siehe Schalter)."
+            data-en="The local telemetry that Star Citizen offers on your computer, for example balance, health, hunger, thirst and speed. VerseKit fetches it from 127.0.0.1 only, that is from your own PC, and only while “Spieltelemetrie lesen” (read game telemetry) is on (Settings › Game &amp; data). VerseKit only reads and sends nothing to the game; it writes into the game files only the line in the user.cfg, on your click alone (see Switch).">The local telemetry that Star Citizen offers on your computer, for example balance, health, hunger, thirst and speed. VerseKit fetches it from 127.0.0.1 only, that is from your own PC, and only while “Spieltelemetrie lesen” (read game telemetry) is on (Settings › Game &amp; data). VerseKit only reads and sends nothing to the game; it writes into the game files only the line in the user.cfg, on your click alone (see Switch).</dd>
       </div>
       <div class="zeile">
         <dt data-de="Schalter" data-en="Switch">Switch</dt>
-        <dd><span data-de="Auf LIVE gibt es die Telemetrie ab 4.10.2 nur, wenn eine Benutzer-Umgebungsvariable (GRPC_CLIENT_SERVER_ENABLED) gesetzt ist. Unter Windows tut das der Schalter in VerseKit; danach den RSI Launcher neu starten. Schaltest du die Telemetrie aus, nimmt VerseKit die Variable wieder weg." data-en="On LIVE the telemetry exists from 4.10.2 only when a user environment variable (GRPC_CLIENT_SERVER_ENABLED) is set. On Windows the switch in VerseKit does that; then restart the RSI Launcher. If you turn the telemetry off, VerseKit removes the variable again.">On LIVE the telemetry exists from 4.10.2 only when a user environment variable (GRPC_CLIENT_SERVER_ENABLED) is set. On Windows the switch in VerseKit does that; then restart the RSI Launcher. If you turn the telemetry off, VerseKit removes the variable again.</span> <span data-de="Unter Linux setzt du die Variable selbst, siehe" data-en="On Linux you set the variable yourself, see">On Linux you set the variable yourself, see</span> <a href="../fragen/#linux" data-de="„Linux: Fehlerbehebung“" data-en="“Linux troubleshooting”">“Linux troubleshooting”</a>.</dd>
+        <dd><span data-de="Ab Star Citizen 5.0 schaltest du die Telemetrie im Spiel ein (Esc → Optionen → Reiter „Komms, FOIP, VR &amp; Head-Tracking“ → ganz unten „Spieltelemetrie“). Auf Wunsch macht das der Knopf „Telemetrie im Spiel einschalten“ in VerseKit: Er schreibt eine Zeile in die user.cfg, nur auf deinen Klick, nur bei geschlossenem Spiel und erst nach einer Kopie der Datei. Das Kennwort nimmt VerseKit immer zuerst aus deinem Spielprofil. Bis Star Citizen 4.x setzt unter Windows der Schalter in VerseKit eine Benutzer-Umgebungsvariable (GRPC_CLIENT_SERVER_ENABLED); danach den RSI Launcher neu starten. Schaltest du die Telemetrie aus, nimmt VerseKit die Variable wieder weg." data-en="From Star Citizen 5.0 on, you turn the telemetry on in the game (Esc → Options → tab “Comms, FOIP, VR &amp; Head Tracking” → at the very bottom “Game Telemetry”). If you like, the button “Turn game telemetry on in the game” in VerseKit does it: it writes one line into the user.cfg, only on your click, only while the game is closed and only after a copy of the file. VerseKit always takes the passphrase from your game profile first. Up to Star Citizen 4.x, the switch in VerseKit sets a user environment variable (GRPC_CLIENT_SERVER_ENABLED) on Windows; then restart the RSI Launcher. If you turn the telemetry off, VerseKit removes the variable again.">From Star Citizen 5.0 on, you turn the telemetry on in the game (Esc → Options → tab “Comms, FOIP, VR &amp; Head Tracking” → at the very bottom “Game Telemetry”). If you like, the button “Turn game telemetry on in the game” in VerseKit does it: it writes one line into the user.cfg, only on your click, only while the game is closed and only after a copy of the file. VerseKit always takes the passphrase from your game profile first. Up to Star Citizen 4.x, the switch in VerseKit sets a user environment variable (GRPC_CLIENT_SERVER_ENABLED) on Windows; then restart the RSI Launcher. If you turn the telemetry off, VerseKit removes the variable again.</span> <span data-de="Unter Linux setzt du die Variable bis 4.x selbst, siehe" data-en="On Linux you set the variable yourself up to 4.x, see">On Linux you set the variable yourself up to 4.x, see</span> <a href="../fragen/#linux" data-de="„Linux: Fehlerbehebung“" data-en="“Linux troubleshooting”">“Linux troubleshooting”</a>.</dd>
       </div>
       <div class="zeile">
         <dt data-de="Speichert" data-en="Keeps">Keeps</dt>
@@ -184,8 +183,8 @@
       </div>
       <div class="zeile">
         <dt data-de="Schreibt" data-en="Writes">Writes</dt>
-        <dd data-de="Nur Dateien, die du auch von Hand bearbeiten könntest: die Textdatei (Übersetzung und Bauplan-Angaben), Steuerung, Grafik-Einstellungen und user.cfg. Vorher legt VerseKit eine Kopie daneben, und solange das Spiel läuft, schreibt es nichts. Hast du die Bauplan-Angaben eingerichtet, setzt VerseKit sie nach einem Patch von selbst wieder ein."
-            data-en="Only files you could also edit by hand: the text file (translation and blueprint details), controls, graphics settings and user.cfg. VerseKit puts a copy next to the file first, and writes nothing while the game runs. Once you have set up the blueprint details, VerseKit puts them back by itself after a patch.">Only files you could also edit by hand: the text file (translation and blueprint details), controls, graphics settings and user.cfg. VerseKit puts a copy next to the file first, and writes nothing while the game runs. Once you have set up the blueprint details, VerseKit puts them back by itself after a patch.</dd>
+        <dd data-de="Nur Dateien, die du auch von Hand bearbeiten könntest: die Textdatei (Übersetzung und Bauplan-Angaben), Steuerung, Grafik-Einstellungen und user.cfg. Vorher liegt eine Kopie bereit: neben der Datei, dazu einmalig der Stand vor dem allerersten Schreiben (Endung .versekit-vorher) und eine Sicherung im Datenordner. Lässt sich die Kopie nicht anlegen, schreibt VerseKit nichts. Solange das Spiel läuft, schreibt es auch nichts: Sieht VerseKit in der Prozessliste, dass Star Citizen beendet ist, geht es 30 Sekunden nach dem letzten Schreiben der Game.log wieder, lässt sich die Prozessliste nicht lesen, nach 5 Minuten. Hast du die Bauplan-Angaben eingerichtet, setzt VerseKit sie nach einem Patch von selbst wieder ein."
+            data-en="Only files you could also edit by hand: the text file (translation and blueprint details), controls, graphics settings and user.cfg. Before that a copy is ready: next to the file, plus, once, the state before the very first write (ending .versekit-vorher) and a backup in the data folder. If the copy cannot be made, VerseKit writes nothing. It writes nothing while the game runs either: if VerseKit sees in the process list that Star Citizen has ended, it goes on 30 seconds after the last write of the Game.log, and if the process list cannot be read, after 5 minutes. Once you have set up the blueprint details, VerseKit puts them back by itself after a patch.">Only files you could also edit by hand: the text file (translation and blueprint details), controls, graphics settings and user.cfg. Before that a copy is ready: next to the file, plus, once, the state before the very first write (ending .versekit-vorher) and a backup in the data folder. If the copy cannot be made, VerseKit writes nothing. It writes nothing while the game runs either: if VerseKit sees in the process list that Star Citizen has ended, it goes on 30 seconds after the last write of the Game.log, and if the process list cannot be read, after 5 minutes. Once you have set up the blueprint details, VerseKit puts them back by itself after a patch.</dd>
       </div>
       <div class="zeile">
         <dt data-de="Sendet" data-en="Sends">Sends</dt>
@@ -218,8 +217,8 @@
       </div>
       <div class="zeile">
         <dt data-de="Speichert" data-en="Keeps">Keeps</dt>
-        <dd data-de="Bauplan-Bestand, Merkliste, Einstellungen, Auftragsprotokoll, Statistik, Spielzeit, Lager, Hangar, Beziehungen, Fehlerprotokoll und die Bilder der Scanner. Die Sicherungs-ZIP unter Einstellungen → Spiel &amp; Daten → Sichern &amp; Zurücksetzen nimmt all das mit."
-            data-en="Blueprint collection, watchlist, settings, contract log, statistics, play time, inventory, hangar, relations, error log and the scanner pictures. The backup ZIP under Settings → Game &amp; data → Backup &amp; reset takes all of that along.">Blueprint collection, watchlist, settings, contract log, statistics, play time, inventory, hangar, relations, error log and the scanner pictures. The backup ZIP under Settings → Game &amp; data → Backup &amp; reset takes all of that along.</dd>
+        <dd data-de="Bauplan-Bestand, Merkliste, Einstellungen, Auftragsprotokoll, Statistik, Spielzeit, Lager, Hangar, Beziehungen, Fehlerprotokoll und die Bilder der Scanner. Die Sicherungs-ZIP unter Einstellungen → Spiel &amp; Daten → Sichern &amp; Zurücksetzen nimmt all das mit. Vor dem Schreiben in Spieldateien legt VerseKit hier außerdem eine eigene Sicherung ab (höchstens eine je zehn Minuten, die letzten fünf bleiben). Willst du beim Deinstallieren auch die Daten löschen, fragt VerseKit zuerst, ob es eine Sicherung neben dem Datenordner anlegen soll."
+            data-en="Blueprint collection, watchlist, settings, contract log, statistics, play time, inventory, hangar, relations, error log and the scanner pictures. The backup ZIP under Settings → Game &amp; data → Backup &amp; reset takes all of that along. Before writing to game files, VerseKit also puts a backup of its own here (at most one per ten minutes, the last five stay). If you want to delete the data when uninstalling, VerseKit first asks whether it should make a backup next to the data folder.">Blueprint collection, watchlist, settings, contract log, statistics, play time, inventory, hangar, relations, error log and the scanner pictures. The backup ZIP under Settings → Game &amp; data → Backup &amp; reset takes all of that along. Before writing to game files, VerseKit also puts a backup of its own here (at most one per ten minutes, the last five stay). If you want to delete the data when uninstalling, VerseKit first asks whether it should make a backup next to the data folder.</dd>
       </div>
       <div class="zeile">
         <dt data-de="Außerhalb" data-en="Outside">Outside</dt>
@@ -248,8 +247,8 @@
     <dl class="weg-zeilen">
       <div class="zeile">
         <dt data-de="Holt von selbst" data-en="Fetches by itself">Fetches by itself</dt>
-        <dd data-de="Herstellungs-, Katalog-, Vertrags- und Bergbaudaten zuerst aus dem öffentlichen Spiegel der scmdb-Daten auf GitHub, sonst von scmdb.net. Preise, Läden, Orte und Waren von UEX (api.uexcorp.uk). Den Serverstatus von status.robertsspaceindustries.com für die Kachel der Startseite. Deine gewählte Übersetzung erneuert VerseKit von ihrer Quelle."
-            data-en="Crafting, catalogue, contract and mining data first from the public mirror of the scmdb data on GitHub, otherwise from scmdb.net. Prices, shops, places and commodities from UEX (api.uexcorp.uk). The server status from status.robertsspaceindustries.com for the tile on the start page. VerseKit refreshes the translation you chose from its source.">Crafting, catalogue, contract and mining data first from the public mirror of the scmdb data on GitHub, otherwise from scmdb.net. Prices, shops, places and commodities from UEX (api.uexcorp.uk). The server status from status.robertsspaceindustries.com for the tile on the start page. VerseKit refreshes the translation you chose from its source.</dd>
+        <dd data-de="Herstellungs-, Katalog-, Vertrags- und Bergbaudaten zuerst aus dem öffentlichen Spiegel der scmdb-Daten auf GitHub, sonst von scmdb.net. Preise, Läden, Orte und Waren von UEX (api.uexcorp.uk). Den Serverstatus von status.robertsspaceindustries.com für die Kachel der Startseite. Deine gewählte Übersetzung erneuert VerseKit von ihrer Quelle. Die Daten der Flottenanalyse (welches Schiff zu welchem Spielablauf passt) von Maluhs Fleetmanifest auf GitHub (raw.githubusercontent.com/MaluhTV/SC_Fleetmanifest), höchstens einmal am Tag."
+            data-en="Crafting, catalogue, contract and mining data first from the public mirror of the scmdb data on GitHub, otherwise from scmdb.net. Prices, shops, places and commodities from UEX (api.uexcorp.uk). The server status from status.robertsspaceindustries.com for the tile on the start page. VerseKit refreshes the translation you chose from its source. The data of the fleet analysis (which ship fits which gameplay loop) from Maluh’s Fleetmanifest on GitHub (raw.githubusercontent.com/MaluhTV/SC_Fleetmanifest), at most once a day.">Crafting, catalogue, contract and mining data first from the public mirror of the scmdb data on GitHub, otherwise from scmdb.net. Prices, shops, places and commodities from UEX (api.uexcorp.uk). The server status from status.robertsspaceindustries.com for the tile on the start page. VerseKit refreshes the translation you chose from its source. The data of the fleet analysis (which ship fits which gameplay loop) from Maluh’s Fleetmanifest on GitHub (raw.githubusercontent.com/MaluhTV/SC_Fleetmanifest), at most once a day.</dd>
       </div>
       <div class="zeile">
         <dt data-de="Holt auf Abruf" data-en="Fetches on demand">Fetches on demand</dt>
@@ -341,6 +340,8 @@
           data-en="which pages you opened and how often, by which way (sidebar, jump, overlay, program start, menu filter), after how many clicks, and which page you left again after a few seconds and where to">which pages you opened and how often, by which way (sidebar, jump, overlay, program start, menu filter), after how many clicks, and which page you left again after a few seconds and where to</li>
       <li data-de="wie oft du in Mein Lager von Hand, aus einer Raffinerie-Ausbeute oder mit dem Raffinerie-Scanner eingetragen hast, die Galerie „Was ist neu“ geöffnet und daraus eine Seite geöffnet hast, und den Menüfilter benutzt hast und er nichts fand"
           data-en="how often you added entries in My Inventory by hand, from a refinery yield or with the refinery scanner, opened the “What's new” gallery and a page from it, and used the menu filter and it found nothing">how often you added entries in My Inventory by hand, from a refinery yield or with the refinery scanner, opened the “What's new” gallery and a page from it, and used the menu filter and it found nothing</li>
+      <li data-de="ob ein Stream-Deck- oder Touch-Portal-Plugin verbunden war (ja oder nein) und welche Fassung das Stream-Deck-Plugin hat, ohne Gerät, Tasten oder Kennung"
+          data-en="whether a Stream Deck or Touch Portal plugin was connected (yes or no) and which version the Stream Deck plugin has, without device, keys or ID">whether a Stream Deck or Touch Portal plugin was connected (yes or no) and which version the Stream Deck plugin has, without device, keys or ID</li>
       <li data-de="das Alter der Installation in ganzen Tagen, höchstens 60, nie das Datum"
           data-en="the age of the installation in whole days, at most 60, never the date">the age of the installation in whole days, at most 60, never the date</li>
     </ul>
@@ -454,8 +455,8 @@
     <dl class="weg-zeilen">
       <div class="zeile">
         <dt data-de="Liest" data-en="Reads">Reads</dt>
-        <dd data-de="Der Signatur-Scanner (ab Werk aus) sieht zweimal in der Sekunde in den Bereich in der Mitte des Spielbilds und nach einem Fund nur noch um die Zahl herum. Die Bildrate aus dem Spiel (ab Werk aus) liest alle drei Sekunden die rechte obere Ecke. Nur auf deinen Tastendruck nimmt VerseKit einmal das ganze Spielfenster auf: für die Raffinerie (F9) und für das Signatur-Fenster (Alt+F10). Liegt ein anderes Fenster über dem Spiel, ist es mit im Bild."
-            data-en="The signature scanner (off out of the box) looks twice a second at the area in the middle of the game picture, and after a find only around the number. The game's frame rate (off out of the box) is read from the top right corner every three seconds. Only on your key press does VerseKit take the whole game window once: for the refinery (F9) and for the signature window (Alt+F10). If another window lies on top of the game, it is in the picture too.">The signature scanner (off out of the box) looks twice a second at the area in the middle of the game picture, and after a find only around the number. The game's frame rate (off out of the box) is read from the top right corner every three seconds. Only on your key press does VerseKit take the whole game window once: for the refinery (F9) and for the signature window (Alt+F10). If another window lies on top of the game, it is in the picture too.</dd>
+        <dd data-de="Der Signatur-Scanner (ab Werk aus) sieht zweimal in der Sekunde in den Bereich in der Mitte des Spielbilds und nach einem Fund nur noch um die Zahl herum. Die Bildrate aus dem Spiel (ab Werk aus) liest alle drei Sekunden die rechte obere Ecke, aber nur, wenn die Spieltelemetrie die Werte nicht liefert: Ist sie an, kommen FPS, Server-FPS, Ping und Shard direkt vom Spiel, und der Bildschirm wird nur für die Spielerzahl gelesen, wenn du „Spielerzahl per Scan“ einschaltest. Nur auf deinen Tastendruck nimmt VerseKit einmal das ganze Spielfenster auf: für die Raffinerie (F9) und für das Signatur-Fenster (Alt+F10). Liegt ein anderes Fenster über dem Spiel, ist es mit im Bild."
+            data-en="The signature scanner (off out of the box) looks twice a second at the area in the middle of the game picture, and after a find only around the number. The game's frame rate (off out of the box) is read from the top right corner every three seconds, but only when the game telemetry does not deliver the values: while it is on, FPS, server FPS, ping and shard come straight from the game, and the screen is read only for the player count if you switch on “Player count by scan”. Only on your key press does VerseKit take the whole game window once: for the refinery (F9) and for the signature window (Alt+F10). If another window lies on top of the game, it is in the picture too.">The signature scanner (off out of the box) looks twice a second at the area in the middle of the game picture, and after a find only around the number. The game's frame rate (off out of the box) is read from the top right corner every three seconds, but only when the game telemetry does not deliver the values: while it is on, FPS, server FPS, ping and shard come straight from the game, and the screen is read only for the player count if you switch on “Player count by scan”. Only on your key press does VerseKit take the whole game window once: for the refinery (F9) and for the signature window (Alt+F10). If another window lies on top of the game, it is in the picture too.</dd>
       </div>
       <div class="zeile">
         <dt data-de="Speichert" data-en="Keeps">Keeps</dt>
@@ -479,38 +480,6 @@
       <a class="raus" href="https://github.com/Xharig/VerseKit/blob/main/crates/versekit-core/src/refinery_scan/screen.rs">refinery_scan/screen.rs</a>
       <a class="raus" href="https://github.com/Xharig/VerseKit/blob/main/crates/versekit-core/src/game_picture.rs">game_picture.rs</a>
       <a class="raus" href="https://github.com/Xharig/VerseKit/blob/main/crates/versekit-core/src/fps_scan.rs">fps_scan.rs</a>
-    </p>
-  </div>
-</section>
-
-<section class="datenweg" id="anti-afk">
-  <div class="mitte">
-    <h2 data-de="Anti-AFK" data-en="Anti-AFK">Anti-AFK</h2>
-    <dl class="weg-zeilen">
-      <div class="zeile">
-        <dt data-de="Liest" data-en="Reads">Reads</dt>
-        <dd data-de="Nur solange du ihn einschaltest (nur Windows): welches Programm vorn steht, wann Tastatur oder Maus zuletzt benutzt wurden und ob sich an Joystick, HOTAS oder Gamepad etwas bewegt hat, nur ob, nicht was. Steht das Spiel vorn und kam lange keine Eingabe, drückt er deine Taste für „Visier abwischen“."
-            data-en="Only while you switch it on (Windows only): which program is in front, when keyboard or mouse were last used and whether something moved on a joystick, HOTAS or gamepad, only whether, not what. If the game is in front and no input came for a long time, it presses your key for “Wipe visor”.">Only while you switch it on (Windows only): which program is in front, when keyboard or mouse were last used and whether something moved on a joystick, HOTAS or gamepad, only whether, not what. If the game is in front and no input came for a long time, it presses your key for “Wipe visor”.</dd>
-      </div>
-      <div class="zeile">
-        <dt data-de="Speichert" data-en="Keeps">Keeps</dt>
-        <dd data-de="Der Schalter wird nie gespeichert: Nach jedem Start ist Anti-AFK aus. Für das Hauptfenster hält eine Arbeitsdatei den Zustand fest, dazu Zeitpunkt und Art der letzten Eingabe (Tastatur, Maus oder Joystick). Sie wird bei jedem Start auf „aus“ zurückgesetzt und kommt nicht in die Sicherung."
-            data-en="The switch is never stored: after every start anti-AFK is off. For the main window a working file holds the state, plus the time and kind of the last input (keyboard, mouse or joystick). It is reset to “off” at every start and is not part of the backup.">The switch is never stored: after every start anti-AFK is off. For the main window a working file holds the state, plus the time and kind of the last input (keyboard, mouse or joystick). It is reset to “off” at every start and is not part of the backup.</dd>
-      </div>
-      <div class="zeile">
-        <dt data-de="Sendet" data-en="Sends">Sends</dt>
-        <dd data-de="Nichts. Nur wenn du einen Fehlerbericht sendest, während Anti-AFK an ist, stehen darin die Sekunden seit der letzten Eingabe und ihre Art."
-            data-en="Nothing. Only if you send an error report while anti-AFK is on, it contains the seconds since the last input and its kind.">Nothing. Only if you send an error report while anti-AFK is on, it contains the seconds since the last input and its kind.</dd>
-      </div>
-      <div class="zeile nie">
-        <dt data-de="Nie" data-en="Never">Never</dt>
-        <dd data-de="Welche Tasten du drückst, wird nicht festgehalten. Kein Tastendruck, solange ein anderes Programm vorn ist."
-            data-en="Which keys you press is not recorded. No key press while another program is in front.">Which keys you press is not recorded. No key press while another program is in front.</dd>
-      </div>
-    </dl>
-    <p class="code-links"><span class="titel" data-de="Im Quellcode:" data-en="In the source code:">In the source code:</span>
-      <a class="raus" href="https://github.com/Xharig/VerseKit/blob/main/crates/versekit-core/src/anti_afk.rs">anti_afk.rs</a>
-      <a class="raus" href="https://github.com/Xharig/VerseKit/blob/main/crates/versekit-core/src/stick_input.rs">stick_input.rs</a>
     </p>
   </div>
 </section>
@@ -703,8 +672,6 @@
         <p class="fuss-titel" data-de="Gemeinschaft" data-en="Community">Community</p>
         <a href="https://xharig.com/discord">Discord</a>
         <a href="https://ko-fi.com/xharig">Ko-fi</a>
-        <a href="https://robertsspaceindustries.com/enlist?referral=STAR-YC7L-S4W2"
-           data-de="Lust auf Star Citizen" data-en="Try Star Citizen">Try Star Citizen</a>
       </div>
       <div>
         <p class="fuss-titel" data-de="Mehr von Xharig" data-en="More from Xharig">More from Xharig</p>
@@ -719,9 +686,9 @@
       <img class="fankit" src="../../assets/fankit/MadeByTheCommunity_White-240.png" width="120" height="120" loading="lazy"
            alt="Star Citizen: Made by the Community">
       <p class="fan">
-        This is an unofficial Star Citizen fan site, not affiliated with the Cloud Imperium group of
-        companies. All content on this site not authored by its host or users are property of their
-        respective owners.
+        <span data-de="Dieses Projekt ist inoffiziell und unabhängig. Es wird weder von Roberts Space Industries noch von Cloud Imperium Games unterstützt oder gebilligt. Alle Inhalte dieser Seite, die nicht von ihrem Betreiber oder ihren Nutzern stammen, gehören ihren jeweiligen Eigentümern." data-en="This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games. All content on this site not authored by its host or users is property of its respective owners.">This project is unofficial and independent. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games. All content on this site not authored by its host or users is property of its respective owners.</span>
+        <br>
+        <span data-de="Spenden gehen an Xharig. RSI und CIG sammeln sie nicht ein und unterstützen sie nicht. Spender bekommen keine Vorteile." data-en="Donations go to Xharig. RSI and CIG neither collect nor endorse them. Donors get no benefits.">Donations go to Xharig. RSI and CIG neither collect nor endorse them. Donors get no benefits.</span>
       </p>
     </div>
     <p class="recht">
@@ -731,7 +698,7 @@
   </div>
 </footer>
 
-<script src="../../assets/seite.js?v=19"></script>
+<script src="../../assets/seite.js?v=20"></script>
 <script src="../../assets/besuch.js?v=1"></script>
 
 </body>

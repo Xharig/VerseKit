@@ -59,7 +59,11 @@ pub(crate) struct View<'a> {
 }
 
 fn bindings_text(count: usize) -> String {
-    if count == 1 { t("s_jr_belegung_eins") } else { tf("s_jr_belegungen", &[("0", Arg::from(i64::try_from(count).unwrap_or(i64::MAX)))]) }
+    if count == 1 {
+        t("s_jr_belegung_eins")
+    } else {
+        tf("s_jr_belegungen", &[("0", Arg::from(i64::try_from(count).unwrap_or(i64::MAX)))])
+    }
 }
 
 fn joined(names: impl Iterator<Item = String>) -> String {
@@ -203,10 +207,11 @@ impl StartHint {
             self.started = true;
             let (sender, receiver) = mpsc::channel();
             let copy = paths.working_copy();
-            let spawned = std::thread::Builder::new().name("joystick-order-start".into()).spawn_with_language(move || {
-                let shifted = versekit_core::joystick_order::check(&copy, None, None).plan.is_shifted();
-                let _ = sender.send(shifted);
-            });
+            let spawned =
+                std::thread::Builder::new().name("joystick-order-start".into()).spawn_with_language(move || {
+                    let shifted = versekit_core::joystick_order::check(&copy, None, None).plan.is_shifted();
+                    let _ = sender.send(shifted);
+                });
             if spawned.is_ok() {
                 self.job = Some(receiver);
             }

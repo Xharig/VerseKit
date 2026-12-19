@@ -20,7 +20,7 @@
 
 use std::time::Instant;
 
-use super::{Change, Current, Death, Book, Session, ShipLog};
+use super::{Book, Change, Current, Death, Session, ShipLog};
 use crate::telemetry::State;
 use crate::telemetry::catalog::Reading;
 
@@ -147,7 +147,13 @@ impl Recorder {
         if self.live.is_some() {
             self.end();
         }
-        self.book.sessions.push(Session { start: at, end: at, balance_start: None, balance_end: None, active: Vec::new() });
+        self.book.sessions.push(Session {
+            start: at,
+            end: at,
+            balance_start: None,
+            balance_end: None,
+            active: Vec::new(),
+        });
         self.live = Some(Live { start: at, last_at: at, balance: None, deaths: None, boarded: None, snap: None });
         self.book.trim();
         self.dirty = true;
@@ -196,7 +202,13 @@ impl Recorder {
                 session.balance_start = Some(now);
             }
         } else if before != Some(now) {
-            self.book.changes.push(Change { at, from: before.unwrap_or(now), to: now, session: live.start, gap: false });
+            self.book.changes.push(Change {
+                at,
+                from: before.unwrap_or(now),
+                to: now,
+                session: live.start,
+                gap: false,
+            });
             self.urgent = true;
         }
         live.balance = Some(now);

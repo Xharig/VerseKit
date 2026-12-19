@@ -81,8 +81,20 @@ fn resistance_lowers_the_power_delivered_not_the_power_required() {
 
 #[test]
 fn lasers_sum_their_power_and_average_their_resistance_factors() {
-    let one = Laser { name: "Helix II".into(), power: 2000.0, min_share: 0.0, head: Factors { resistance: 0.7, ..Factors::NONE }, modules: Vec::new() };
-    let two = Laser { name: "Helix II".into(), power: 2000.0, min_share: 0.0, head: Factors::NONE, modules: vec![Factors { power: 1.5, ..Factors::NONE }] };
+    let one = Laser {
+        name: "Helix II".into(),
+        power: 2000.0,
+        min_share: 0.0,
+        head: Factors { resistance: 0.7, ..Factors::NONE },
+        modules: Vec::new(),
+    };
+    let two = Laser {
+        name: "Helix II".into(),
+        power: 2000.0,
+        min_share: 0.0,
+        head: Factors::NONE,
+        modules: vec![Factors { power: 1.5, ..Factors::NONE }],
+    };
     let loadout = Loadout { lasers: vec![one, two], ..Loadout::default() };
     let all = loadout.combined().unwrap();
     assert!(close(all.power, 5000.0));
@@ -123,7 +135,13 @@ fn an_unsure_reading_or_no_laser_gives_no_answer() {
 #[test]
 fn the_effective_resistance_stops_at_98_percent() {
     let strong = Loadout {
-        lasers: vec![Laser { name: "Helix II".into(), power: 100_000.0, min_share: 0.0, head: Factors { resistance: 2.0, ..Factors::NONE }, modules: vec![] }],
+        lasers: vec![Laser {
+            name: "Helix II".into(),
+            power: 100_000.0,
+            min_share: 0.0,
+            head: Factors { resistance: 2.0, ..Factors::NONE },
+            modules: vec![],
+        }],
         ..Loadout::default()
     };
     let found = known(assess(&rock(1000.0, 90.0), &strong));
@@ -155,7 +173,10 @@ fn the_worth_leaves_out_the_inert_rest_and_needs_a_price_for_every_share() {
 fn the_line_names_the_lasers_that_fire() {
     use crate::language::Lang;
     let named = |name: &str, power: f64| Laser { name: name.into(), ..laser(power) };
-    let all = Loadout { lasers: vec![named("Helix II", 2000.0), named("Hofstede-S2", 2000.0), named("Hofstede-S2", 2000.0)], ..Loadout::default() };
+    let all = Loadout {
+        lasers: vec![named("Helix II", 2000.0), named("Hofstede-S2", 2000.0), named("Hofstede-S2", 2000.0)],
+        ..Loadout::default()
+    };
     let line = |l: &Loadout, mass: f64| verdict_line_in(Lang::De, &assess(&rock(mass, 0.0), l), l);
     assert!(line(&all, 10_000.0).contains("alle 3 Laser, je "), "{}", line(&all, 10_000.0));
     let two = Loadout { lasers: all.lasers[..2].to_vec(), idle: 1, ..Loadout::default() };
@@ -189,7 +210,13 @@ fn the_lines_say_the_answer_in_both_languages() {
 /// 61.43 %, and the answer stands only where both ends agree.
 #[test]
 fn a_resistance_shown_with_the_head_is_taken_back_to_the_rocks_own() {
-    let head = |resistance: f64| Laser { name: "Helix II".into(), power: 3900.0, min_share: 0.0, head: Factors { resistance, ..Factors::NONE }, modules: vec![] };
+    let head = |resistance: f64| Laser {
+        name: "Helix II".into(),
+        power: 3900.0,
+        min_share: 0.0,
+        head: Factors { resistance, ..Factors::NONE },
+        modules: vec![],
+    };
     let one = Loadout { lasers: vec![head(0.7)], ..Loadout::default() };
     let shown = Rock { resistance: Some(42.0), ..rock(5000.0, 0.0) };
     let Verdict::Known(found) = assess_with_head_in(Model::Checker, &shown, &one) else { panic!("known") };
@@ -202,7 +229,11 @@ fn a_resistance_shown_with_the_head_is_taken_back_to_the_rocks_own() {
     assert_eq!(known(assess(&Rock { resistance: Some(61.42), ..edge }, &one)).band, Band::NeedsHelp);
     assert_eq!(assess_with_head_in(Model::Checker, &edge, &one), Verdict::Unknown(Missing::Reading));
     let mixed = Loadout { lasers: vec![head(0.7), head(1.0)], ..Loadout::default() };
-    assert_eq!(assess_with_head_in(Model::Checker, &shown, &mixed), Verdict::Unknown(Missing::Reading), "which head the HUD used is not known");
+    assert_eq!(
+        assess_with_head_in(Model::Checker, &shown, &mixed),
+        Verdict::Unknown(Missing::Reading),
+        "which head the HUD used is not known"
+    );
     assert_eq!(assess_with_head_in(Model::Checker, &shown, &Loadout::default()), Verdict::Unknown(Missing::Lasers));
 }
 

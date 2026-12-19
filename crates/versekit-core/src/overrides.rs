@@ -180,7 +180,9 @@ impl Overrides {
 /// A size written as a number (`3`, `3.0`).
 fn number(text: &str) -> Option<i64> {
     let text = py_strip(text);
-    text.parse().ok().or_else(|| text.parse::<f64>().ok().filter(|x| x.fract() == 0.0 && x.is_finite()).map(|x| x as i64))
+    text.parse()
+        .ok()
+        .or_else(|| text.parse::<f64>().ok().filter(|x| x.fract() == 0.0 && x.is_finite()).map(|x| x as i64))
 }
 
 /// The grade as the catalog keeps it: `A` = 1 … `D` = 4; a number as it is.
@@ -239,15 +241,10 @@ mod tests {
             ..CatalogCache::default()
         };
         overrides.apply(&mut catalog);
-        let seen: Vec<_> =
-            catalog.blueprints.iter().map(|b| (b.class.as_deref(), b.size, b.grade)).collect();
+        let seen: Vec<_> = catalog.blueprints.iter().map(|b| (b.class.as_deref(), b.size, b.grade)).collect();
         assert_eq!(
             seen,
-            [
-                (Some("Military"), Some(1), Some(2)),
-                (None, Some(3), None),
-                (Some("Military"), Some(2), Some(1)),
-            ],
+            [(Some("Military"), Some(1), Some(2)), (None, Some(3), None), (Some("Military"), Some(2), Some(1)),],
             "complete: all three; size only: the size; without a size: nothing"
         );
     }
@@ -301,6 +298,9 @@ mod tests {
         assert!(at(&[]).ends_with("bp-overrides.json"));
         assert_eq!(at(&[(crate::legacy::ENV_OVERRIDES, "/x/old.json")]), "/x/old.json");
         assert_eq!(at(&[(ENV_FILE, "/x/new.json"), (crate::legacy::ENV_OVERRIDES, "/x/old.json")]), "/x/new.json");
-        assert!(at(&[(ENV_FILE, ""), (crate::legacy::ENV_OVERRIDES, "")]).ends_with("bp-overrides.json"), "empty is none");
+        assert!(
+            at(&[(ENV_FILE, ""), (crate::legacy::ENV_OVERRIDES, "")]).ends_with("bp-overrides.json"),
+            "empty is none"
+        );
     }
 }

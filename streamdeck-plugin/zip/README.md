@@ -7,9 +7,9 @@ Profiles for VerseKit 5.8.0 (profile edition 4).
 
 - **Game keys work right away.** Every key sends the combination Star Citizen uses by default. Nothing to set up.
 - **Some combinations you must enter in the game yourself**, because the game has no default key for them (list below). Without that, pressing the key does nothing.
-- **VerseKit keys F13 to F24** (overlay, read refinery, handle search, game picture, main window, capture blueprint, scan my stock, scan unit stock, anti-AFK, mining scanner, clear overlay, teach signature) work once you set the hotkeys in VerseKit (table below). Clear overlay (F23) and Teach signature (F24) have no hotkey by default: set them in VerseKit under Settings › Keys & Stream Deck. Teach signature only exists on Windows (VerseKit has to read the screen for it).
+- **VerseKit keys F13 to F24** (overlay, read refinery, handle search, game picture, main window, capture blueprint, scan my stock, scan unit stock, mining scanner, clear overlay, teach signature) work once you set the hotkeys in VerseKit (table below). Clear overlay (F23) and Teach signature (F24) have no hotkey by default: set them in VerseKit under Settings › Keys & Stream Deck. Teach signature only exists on Windows (VerseKit has to read the screen for it).
 - **Page keys in the middle of the start page** (My hangar, My inventory, Mining, Blueprint catalogue, Contested Zones and others) open the pages in VerseKit. They need the **VerseKit plugin**, which VerseKit installs itself ("Set up Stream Deck" button on "Keys & Stream Deck"). Contested Zones also shows the Executive Hangar cycle. "aUEC" shows the account balance when "Spieltelemetrie lesen" (read game telemetry) is on in VerseKit.
-- **Overlay, Main window on/off, Anti-AFK and Mining Scanner** (start page, Mining Scanner also on Mining) are plugin keys too and show their state (ON/OFF, OPEN/CLOSED). Without the plugin, or when VerseKit is not running, they show a plug icon and do nothing.
+- **Overlay, Main window on/off and Mining Scanner** (start page, Mining Scanner also on Mining) are plugin keys too and show their state (ON/OFF, OPEN/CLOSED). Without the plugin, or when VerseKit is not running, they show a plug icon and do nothing.
 - **Profile through VerseKit or by hand.** When VerseKit installs the plugin ("Set up Stream Deck" button), the plugin offers each Stream Deck its own profile once: the Stream Deck software asks "Install profile?", one device after the other if you have several. In that profile the plugin switches the pages itself, so every key takes the colours you choose in the settings of a key (colourful, one colour for all, or per kind). The profiles in this ZIP switch pages with the keys of the Stream Deck software; they also work without the plugin, but their page keys keep their colours. If you changed your previous VerseKit profile: your changes do not move into the new profile. The old one stays in the list of profiles until you delete it.
 - **"Telemetry" page** (from Info) shows values from the game telemetry. It needs "Read game telemetry" in VerseKit (Settings › Game & data, on by default). The deck follows your seat: the page switches between ship and on foot by itself.
 - On the Info page, "VerseKit website" and "GitHub" open the website and the GitHub project in the browser, "Open guide" opens the Stream Deck page of the VerseKit website with this guide and "FAQ" its section with the frequent questions.
@@ -34,8 +34,8 @@ The Stream Deck + XL is a different device from the Stream Deck XL. Its profile 
 
 ### Set up
 1. **Import the profile:** double-click the file; the Stream Deck software opens and adds the profile. If nothing happens, open the gear icon › "Profiles" tab in the Stream Deck software and import it there.
-2. **Install the plugin:** VerseKit installs it itself ("Set up Stream Deck" button on "Keys & Stream Deck"). Then the page keys, Contested Zones and the state of overlay, main window and anti-AFK work.
-3. **Set the hotkeys in VerseKit:** VerseKit › Settings › Keys & Stream Deck › Shortcuts, without Ctrl, Alt or Shift. Overlay (F13), main window (F17), anti-AFK (F21) and mining scanner (F22) are plugin keys in the profile; you only need their hotkeys for the dials of the Stream Deck + XL or for your own keys:
+2. **Install the plugin:** VerseKit installs it itself ("Set up Stream Deck" button on "Keys & Stream Deck"). Then the page keys, Contested Zones and the state of overlay and main window work.
+3. **Set the hotkeys in VerseKit:** VerseKit › Settings › Keys & Stream Deck › Shortcuts, without Ctrl, Alt or Shift. Overlay (F13), main window (F17) and mining scanner (F22) are plugin keys in the profile; you only need their hotkeys for the dials of the Stream Deck + XL or for your own keys:
 
 | Function | Hotkey |
 |---|---|
@@ -47,7 +47,6 @@ The Stream Deck + XL is a different device from the Stream Deck XL. Its profile 
 | Capture blueprint | F18 |
 | Scan my stock | F19 |
 | Scan unit stock | F20 |
-| Anti-AFK on/off | F21 |
 | Mining scanner on/off | F22 |
 | Clear overlay | F23 |
 | Teach signature | F24 |
@@ -137,6 +136,11 @@ The profiles and the plugin are built for Windows and tried there.
 
 ### Version history
 
+#### 5.12.0 (profile edition 5)
+- Four dials with tabs (Pilot, Contract card, Navigation, Instruments): the Stream Deck + XL gets the page "Dials", the Stream Deck + its own profile with the pages of the Neo and the four dials on every page. Both profiles are offered to you once more.
+- Lights, doors, the landing request and the landing gear go through the game telemetry on request, only when you press the key yourself. For this "Game Telemetry Actions" must be set to Yes in the game.
+- New key "CrimeStat" and game symbols for the telemetry.
+
 #### 5.8.0 (profile edition 4)
 - Free colours (colourful, one colour, per kind or per key); the Stream Deck software asks "Install profile?" once per device.
 - Larger text, dials show values, new "Telemetry" page, keys change colour with the level, the page follows your seat.
@@ -145,7 +149,7 @@ The profiles and the plugin are built for Windows and tried there.
 
 #### 5.7.0
 - First version: profiles for Stream Deck Mini, Neo, MK.2, XL, + XL and Mobile, each in English and German.
-- The VerseKit plugin opens pages in VerseKit, shows Contested Zones and the state of overlay, main window, anti-AFK and mining scanner.
+- The VerseKit plugin opens pages in VerseKit, shows Contested Zones and the state of overlay, main window and mining scanner.
 
 ### Feedback
 Please report bugs, missing keys or wishes in the VerseKit Discord, ideally with device, profile language and a picture.

@@ -25,8 +25,8 @@
 //! pages. What the pages have no field for (play time, range of blueprints, icon, the notes in the game) is
 //! written straight to the settings file.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, Ui};
 use versekit_core::detection::{self, Accounts};

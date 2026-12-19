@@ -62,10 +62,8 @@ fn settle(ctx: &egui::Context, page: &mut SamplePage) -> Vec<(String, Pos2)> {
 /// A click on the text `label` as a player makes it; the texts after it settled.
 fn click(ctx: &egui::Context, page: &mut SamplePage, label: &str) -> Vec<(String, Pos2)> {
     let texts = settle(ctx, page);
-    let (_, at) = texts
-        .iter()
-        .find(|(text, _)| text == label)
-        .unwrap_or_else(|| panic!("{label:?} not drawn: {texts:?}"));
+    let (_, at) =
+        texts.iter().find(|(text, _)| text == label).unwrap_or_else(|| panic!("{label:?} not drawn: {texts:?}"));
     let at = *at + vec2(4.0, 6.0);
     let button = |pressed| Event::PointerButton {
         pos: at,

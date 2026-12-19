@@ -33,7 +33,7 @@
 
 use std::io;
 
-use crate::game_start::{self, RunState};
+use crate::game_start::{self, NotQuiet};
 use crate::language::t;
 use crate::paths::Paths;
 use crate::translation;
@@ -46,6 +46,8 @@ pub const KEPT: usize = 10;
 pub enum WriteError {
     /// The game runs.
     GameRuns,
+    /// The game is gone from the process list, its log was written a moment ago: it works again in a few seconds.
+    GameEnded,
     /// Nobody can tell whether the game runs: counts as running.
     GameUnknown,
     /// The copy or the writing failed.
@@ -57,6 +59,7 @@ impl WriteError {
     pub fn reason(&self) -> String {
         match self {
             WriteError::GameRuns => t("s_gf_spiel"),
+            WriteError::GameEnded => t("s_gf_beendet"),
             WriteError::GameUnknown => t("s_gf_unklar"),
             WriteError::Failed(error) => {
                 crate::language::tf("s_gf_fehler", &[("0", crate::language::Arg::from(error.to_string().as_str()))])
@@ -67,10 +70,27 @@ impl WriteError {
 
 /// Is the game quiet? `Ok` when the files of the game may be written now.
 pub fn check_quiet(paths: &Paths) -> Result<(), WriteError> {
-    match game_start::run_state(paths) {
-        RunState::Idle => Ok(()),
-        RunState::Running => Err(WriteError::GameRuns),
-        RunState::Unknown => Err(WriteError::GameUnknown),
+    quiet_result(game_start::not_quiet(paths))
+}
+
+/// The words for a game that counts as running (`RunState::Running`): "just ended" where the game is gone from the
+/// process list and only its log is fresh, else "is running". The same time as the foot bar, so they never disagree.
+pub fn running_reason(paths: &Paths) -> String {
+    if just_ended(paths) { t("s_gf_beendet") } else { t("s_gf_spiel") }
+}
+
+/// Is the game gone from the process list with its log still fresh ([`WriteError::GameEnded`])?
+pub fn just_ended(paths: &Paths) -> bool {
+    matches!(quiet_result(game_start::not_quiet(paths)), Err(WriteError::GameEnded))
+}
+
+/// What a reason why the game is not quiet ([`game_start::not_quiet`]) means for a writing; every reason refuses.
+pub fn quiet_result(reason: Option<NotQuiet>) -> Result<(), WriteError> {
+    match reason {
+        None => Ok(()),
+        Some(NotQuiet::Unknown) => Err(WriteError::GameUnknown),
+        Some(NotQuiet::LogFresh { listed: true, .. }) => Err(WriteError::GameEnded),
+        Some(NotQuiet::Process | NotQuiet::LogFresh { listed: false, .. }) => Err(WriteError::GameRuns),
     }
 }
 
@@ -130,7 +150,8 @@ mod tests {
         let home = scratch(name);
         let game = format!("{home}/StarCitizen/LIVE");
         std::fs::create_dir_all(&game).expect("folder");
-        let mut vars = vec![("VERSEKIT_HOME", home.as_str()), ("HOME", home.as_str()), (game_start::ENV_NO_PROCESS, "1")];
+        let mut vars =
+            vec![("VERSEKIT_HOME", home.as_str()), ("HOME", home.as_str()), (game_start::ENV_NO_PROCESS, "1")];
         if let Some(age) = age {
             std::fs::write(format!("{game}/Game.log"), "x").expect("log");
             let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
@@ -174,6 +195,125 @@ mod tests {
         let _ = std::fs::remove_dir_all(home);
     }
 
+    const ACTIONMAPS: &str = "<ActionProfiles version=\"1\" optionsVersion=\"2\" rebindVersion=\"2\" profileName=\"default\">\n <actionmap name=\"seat_general\">\n  <action name=\"a\">\n   <rebind input=\"kb1_f\"/>\n   <rebind input=\"js1_button3\"/>\n  </action>\n </actionmap>\n</ActionProfiles>\n";
+
+    /// Every way the program writes a file of the game, each as (name, file name, old content, the writing). The
+    /// writing gives whether it wrote.
+    #[allow(clippy::type_complexity)]
+    fn ways() -> Vec<(&'static str, &'static str, &'static str, Box<dyn Fn(&Paths, &str) -> bool>)> {
+        let folder_of =
+            |file: &str| std::path::Path::new(file).parent().expect("folder").to_string_lossy().into_owned();
+        vec![
+            ("game_files::write", "attributes.xml", "<a>1</a>", Box::new(|p, f| write(p, f, b"<a>2</a>").is_ok())),
+            (
+                "game_files::write_locked",
+                "attributes.xml",
+                "<a>1</a>",
+                Box::new(|p, f| {
+                    let _one = crate::injection::game_file_lock();
+                    write_locked(p, f, b"<a>2</a>").is_ok()
+                }),
+            ),
+            (
+                "translation::replace_game_file",
+                "global.ini",
+                "a=1\n",
+                Box::new(|p, f| translation::replace_game_file(p, f, b"a=2\n", 3).is_ok()),
+            ),
+            (
+                "usercfg::set_values",
+                "user.cfg",
+                "g_language = german_(germany)\n",
+                Box::new(move |p, f| {
+                    crate::usercfg::set_values(p, &folder_of(f), &[("r_displayinfo".into(), Some("1".into()))])
+                        .unwrap_or(false)
+                }),
+            ),
+            (
+                "usercfg::write_own",
+                "user.cfg",
+                "g_language = german_(germany)\n",
+                Box::new(move |p, f| {
+                    crate::usercfg::write_own(p, &folder_of(f), &["r_fullscreen = 1".to_string()]).unwrap_or(false)
+                }),
+            ),
+            (
+                "usercfg::remove_lines",
+                "user.cfg",
+                "g_language = german_(germany)\nr_fullscreen = 1\n",
+                Box::new(move |p, f| {
+                    crate::usercfg::remove_lines(p, &folder_of(f), &|line| line.starts_with(b"r_fullscreen"))
+                        .unwrap_or(false)
+                }),
+            ),
+            (
+                "joysticks_write::commit",
+                "actionmaps.xml",
+                ACTIONMAPS,
+                Box::new(|p, f| {
+                    let Ok(read) = crate::joysticks_write::open(p, Some(f), None) else { return false };
+                    let Ok(new) = crate::joysticks_write::bind_action_text(&read.text, "a", "seat_general", "kb1", "g")
+                    else {
+                        return false;
+                    };
+                    crate::joysticks_write::commit(p, &read, &new, 1).is_ok()
+                }),
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_way_to_write_a_game_file_keeps_the_state_before_and_a_copy_first_and_stops_where_no_copy_can_be_made() {
+        for (name, file_name, old, way) in ways() {
+            let (home, paths, attributes) = world(&format!("weg-{}", name.replace("::", "-")), Some(7200));
+            let file = format!(
+                "{}/{file_name}",
+                std::path::Path::new(&attributes).parent().expect("folder").to_string_lossy()
+            );
+            std::fs::write(&file, old).expect("file");
+            let first = format!("{file}.versekit-vorher");
+            // No copy can be made (a folder stands where the copy is put together): nothing is written.
+            std::fs::create_dir_all(format!("{first}.tmp")).expect("blocker");
+            assert!(!way(&paths, &file), "{name}: written although the first state could not be kept");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), old, "{name}: the file is as it was");
+            assert!(!std::path::Path::new(&first).exists(), "{name}: no half copy stands as the state before");
+            assert!(backups(&file).is_empty(), "{name}: no copy of a refused writing");
+            // With the copy possible: the state before is kept for good, and the usual copy is made.
+            std::fs::remove_dir_all(format!("{first}.tmp")).expect("unblock");
+            assert!(way(&paths, &file), "{name}: not written");
+            assert_ne!(std::fs::read_to_string(&file).unwrap(), old, "{name}: written");
+            assert_eq!(std::fs::read_to_string(&first).unwrap(), old, "{name}: the state before the first writing");
+            let copies = backups(&file);
+            assert!(
+                crate::backup_auto::list(&crate::backup_auto::folder(&paths)).iter().any(|n| n.contains("-schreiben-")),
+                "{name}: a full backup lies in the data folder"
+            );
+            assert_eq!(copies.len(), 1, "{name}: {copies:?}");
+            assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), old, "{name}: the copy holds what was there");
+            let _ = std::fs::remove_dir_all(home);
+        }
+    }
+
+    #[test]
+    fn the_state_before_the_first_writing_is_made_once_and_never_cut() {
+        let (home, paths, target) = world("vorher", Some(7200));
+        std::fs::write(&target, "version 0").expect("file");
+        for n in 1..=14 {
+            write(&paths, &target, format!("version {n}").as_bytes()).expect("written");
+        }
+        assert_eq!(
+            std::fs::read_to_string(format!("{target}.versekit-vorher")).unwrap(),
+            "version 0",
+            "the oldest state stays"
+        );
+        assert_eq!(backups(&target).len(), KEPT, "the usual copies are cut, the first state is not one of them");
+        // A file that is not there has no state before.
+        let fresh = format!("{target}.neu");
+        write(&paths, &fresh, b"x").expect("written");
+        assert!(!std::path::Path::new(&format!("{fresh}.versekit-vorher")).exists());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     #[test]
     fn copies_of_4_12_count_and_go_first_but_are_never_made_again() {
         let (home, paths, target) = world("alt", Some(7200));
@@ -207,6 +347,32 @@ mod tests {
             let said = error.reason();
             assert!(!said.is_empty() && !said.contains('—'), "{said}");
             let _ = std::fs::remove_dir_all(home);
+        }
+    }
+
+    /// A game gone from the process list is quiet for writing after the 30 s of the foot bar (not five minutes), says
+    /// "just ended" while it waits, and the buttons and the foot bar never disagree.
+    #[test]
+    fn a_game_gone_from_the_list_is_quiet_after_thirty_seconds_and_the_foot_bar_agrees() {
+        use crate::game_start::not_quiet_with;
+        let result = |process, age: f64| quiet_result(not_quiet_with(process, &[age]));
+        assert!(matches!(result(Some(false), 29.0), Err(WriteError::GameEnded)));
+        assert!(result(Some(false), 31.0).is_ok(), "30 s are enough where the list says the game is gone");
+        assert!(matches!(result(None, 299.0), Err(WriteError::GameRuns)), "no list: five minutes");
+        assert!(result(None, 301.0).is_ok());
+        assert!(matches!(result(Some(true), 4000.0), Err(WriteError::GameRuns)), "in the list: it runs");
+        assert!(matches!(quiet_result(not_quiet_with(None, &[])), Err(WriteError::GameUnknown)));
+        assert_ne!(WriteError::GameEnded.reason(), WriteError::GameRuns.reason());
+        assert!(WriteError::GameEnded.reason().contains(&t("s_gf_beendet")));
+        for age in (0..400).map(f64::from) {
+            for process in [Some(false), None] {
+                let foot = crate::overlay::game_running(process, Some(age));
+                assert_eq!(
+                    foot,
+                    result(process, age).is_err(),
+                    "{process:?} {age}: the foot bar and the writing agree"
+                );
+            }
         }
     }
 

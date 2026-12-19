@@ -256,8 +256,10 @@ pub fn match_material(text: &str, index: &Index) -> Option<String> {
 /// brackets and spaces, as [`norm_material`] makes it, without the symbol in front of a material (read as a single
 /// character, `e IRON`) and without the `RAW` the set-up card writes in front of raw materials.
 fn name_form(text: &str, keep: impl Fn(char) -> bool) -> String {
-    let kept: String =
-        text.chars().filter(|c| keep(*c) || ('\u{C0}'..='\u{FF}').contains(c) || matches!(c, '(' | ')' | ' ')).collect();
+    let kept: String = text
+        .chars()
+        .filter(|c| keep(*c) || ('\u{C0}'..='\u{FF}').contains(c) || matches!(c, '(' | ')' | ' '))
+        .collect();
     let form = norm_material(&kept);
     let form = py_strip(&form);
     let mut wanted = String::new();
@@ -744,10 +746,7 @@ fn shared_heads(passes: &[Vec<Word>], fallback: Option<&[f64]>) -> Option<Vec<f6
             richest = Some(heads);
         }
     }
-    richest
-        .cloned()
-        .or_else(|| fallback.map(<[f64]>::to_vec))
-        .or_else(|| read.first().map(|(heads, _)| heads.clone()))
+    richest.cloned().or_else(|| fallback.map(<[f64]>::to_vec)).or_else(|| read.first().map(|(heads, _)| heads.clone()))
 }
 
 /// [`merge_passes`], where a reading without heads of its own takes the heads of [`shared_heads`].
@@ -977,7 +976,12 @@ pub fn split_heads(words: &[Word]) -> Vec<Word> {
             Some(at) => {
                 let left_w = word.w * at as f64 / chars.len() as f64;
                 out.push(Word { t: chars[..at].iter().collect(), w: left_w, ..word.clone() });
-                out.push(Word { t: chars[at..].iter().collect(), x: word.x + left_w, w: word.w - left_w, ..word.clone() });
+                out.push(Word {
+                    t: chars[at..].iter().collect(),
+                    x: word.x + left_w,
+                    w: word.w - left_w,
+                    ..word.clone()
+                });
             }
             None => out.push(word.clone()),
         }
@@ -1100,9 +1104,8 @@ fn places_in_parts<'a>(parts: &[String], places: &'a [String]) -> Vec<&'a str> {
             }
         }
     }
-    let inside = |a: &(&str, usize, usize), b: &(&str, usize, usize)| {
-        b.1 <= a.1 && a.2 <= b.2 && (b.1, b.2) != (a.1, a.2)
-    };
+    let inside =
+        |a: &(&str, usize, usize), b: &(&str, usize, usize)| b.1 <= a.1 && a.2 <= b.2 && (b.1, b.2) != (a.1, a.2);
     found.iter().filter(|a| !found.iter().any(|b| inside(a, b))).map(|a| a.0).collect()
 }
 
@@ -1166,8 +1169,7 @@ fn head_of_yield(word: &Word) -> bool {
         return true;
     }
     let text: String = word.t.to_uppercase().chars().filter(char::is_ascii_uppercase).collect();
-    text.chars().count() >= 5
-        && YIELD_WORDS.iter().any(|whole| crate::blueprint_scan::edit_distance(&text, whole) <= 2)
+    text.chars().count() >= 5 && YIELD_WORDS.iter().any(|whole| crate::blueprint_scan::edit_distance(&text, whole) <= 2)
 }
 
 /// The head of the quality where the recognition read it beyond knowing (`w.UTiT` for `QUALITÄT` in small
@@ -1175,10 +1177,8 @@ fn head_of_yield(word: &Word) -> bool {
 /// left of it. `None` where the row has not both.
 fn quality_between(line: &[Word]) -> Option<&Word> {
     let yield_head = line.iter().find(|w| head_of_yield(w))?;
-    let materials = line
-        .iter()
-        .filter(|w| head(w, &HEAD_YIELDED) && w.x < yield_head.x)
-        .max_by(|a, b| a.x.total_cmp(&b.x))?;
+    let materials =
+        line.iter().filter(|w| head(w, &HEAD_YIELDED) && w.x < yield_head.x).max_by(|a, b| a.x.total_cmp(&b.x))?;
     line.iter()
         .filter(|w| w.x > materials.x + materials.w && w.x + w.w <= yield_head.x + 1.0 && !head(w, &HEAD_MATERIAL))
         .max_by(|a, b| a.x.total_cmp(&b.x))
@@ -1724,7 +1724,8 @@ pub fn join_scrolled(before: &str, read: &str) -> Option<Joined> {
         return None;
     }
     // The same materials in the same order: the same list, line by line.
-    let names = |list: &[FieldLine]| list.iter().map(|l| l.material.as_ref().map(|m| m.to_lowercase())).collect::<Vec<_>>();
+    let names =
+        |list: &[FieldLine]| list.iter().map(|l| l.material.as_ref().map(|m| m.to_lowercase())).collect::<Vec<_>>();
     let same_list = names(&joined) == names(&new) && joined.iter().all(|l| l.material.is_some());
     let mut pairs: Vec<Option<usize>> = vec![None; new.len()];
     if same_list {
@@ -1741,11 +1742,16 @@ pub fn join_scrolled(before: &str, read: &str) -> Option<Joined> {
                 let fits = |j: usize| {
                     let old = &joined[j];
                     match pass {
-                        0 => old.raw == line.raw || (old.same_material(line) && old.quality.is_some() && old.quality == line.quality),
+                        0 => {
+                            old.raw == line.raw
+                                || (old.same_material(line) && old.quality.is_some() && old.quality == line.quality)
+                        }
                         1 => old.same_material(line) && (old.quality.is_none() || line.quality.is_none()),
                         _ => {
-                            let left_old = (0..joined.len()).filter(|&k| !used[k] && joined[k].same_material(line)).count();
-                            let left_new = (0..new.len()).filter(|&k| pairs[k].is_none() && new[k].same_material(line)).count();
+                            let left_old =
+                                (0..joined.len()).filter(|&k| !used[k] && joined[k].same_material(line)).count();
+                            let left_new =
+                                (0..new.len()).filter(|&k| pairs[k].is_none() && new[k].same_material(line)).count();
                             old.same_material(line) && left_old == 1 && left_new == 1
                         }
                     }
@@ -1792,7 +1798,8 @@ struct FieldLine {
 
 impl FieldLine {
     fn of(line: &str) -> FieldLine {
-        let whole = FieldLine { raw: line.to_string(), material: None, quality: None, amount: None, unit: String::new() };
+        let whole =
+            FieldLine { raw: line.to_string(), material: None, quality: None, amount: None, unit: String::new() };
         let mut parts: Vec<&str> = line.split_whitespace().collect();
         let mut unit = String::new();
         if parts.last().is_some_and(|p| p.eq_ignore_ascii_case("cscu") || p.eq_ignore_ascii_case("scu")) {
@@ -1804,7 +1811,9 @@ impl FieldLine {
         let value = |text: &str| -> Result<Option<String>, ()> {
             if text == "?" {
                 Ok(None)
-            } else if text.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',') && text.chars().any(|c| c.is_ascii_digit()) {
+            } else if text.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',')
+                && text.chars().any(|c| c.is_ascii_digit())
+            {
                 Ok(Some(text.to_string()))
             } else {
                 Err(())
@@ -1824,7 +1833,9 @@ impl FieldLine {
     /// The line with the values of `newer` where it read them, its own where `newer` has `?`; and whether a value
     /// read on both sides differed (the newer one stands).
     fn taken_over(&self, newer: &FieldLine) -> (FieldLine, bool) {
-        let (Some(material), Some(_)) = (&self.material, &newer.material) else { return (newer.clone(), self.raw != newer.raw) };
+        let (Some(material), Some(_)) = (&self.material, &newer.material) else {
+            return (newer.clone(), self.raw != newer.raw);
+        };
         let pick = |old: &Option<String>, new: &Option<String>| match (old, new) {
             (Some(o), Some(n)) => (Some(n.clone()), o != n),
             (o, None) => (o.clone(), false),

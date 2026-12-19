@@ -702,6 +702,29 @@ fn copies_of_the_older_version_are_found_and_put_back_but_none_is_made() {
     assert!(left.iter().all(|n| !n.contains(OLD_BACKUP_MARK)), "no new trace of the old mark: {left:?}");
 }
 
+/// A copy that breaks off (a full disk, a share that stops) is not a copy: it is as large as the file or nothing is
+/// written, the half copy goes again, and the file stays as it was.
+#[test]
+fn a_copy_that_is_not_as_large_as_the_file_stops_the_writing_and_does_not_stay() {
+    let game = Game::new("halfcopy");
+    let target = game.ini(&game.live, "english");
+    fs::create_dir_all(std::path::Path::new(&target).parent().unwrap()).unwrap();
+    fs::write(&target, "before: a line that is longer than the half").unwrap();
+    let half = |from: &str, to: &str| -> std::io::Result<()> {
+        let bytes = fs::read(from)?;
+        fs::write(to, &bytes[..bytes.len() / 2])
+    };
+    let result = replace_game_file_with(&game.paths, &target, b"fetched", BACKUPS_KEPT, &half);
+    let error = result.expect_err("written although the copy broke off");
+    assert!(error.to_string().contains(&language::t("s_gf_ohne_kopie")), "the player is told: {error}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "before: a line that is longer than the half");
+    assert!(backups_of(&target).is_empty(), "the half copy is gone again");
+    // The same file with a whole copy is written.
+    let whole = replace_game_file_with(&game.paths, &target, b"fetched", BACKUPS_KEPT, &jsonio::copy2);
+    assert!(whole.is_ok(), "{whole:?}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "fetched");
+}
+
 #[test]
 fn cutting_never_removes_the_only_copy() {
     let game = Game::new("onlycopy");

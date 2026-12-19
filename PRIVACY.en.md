@@ -54,10 +54,10 @@ entry.
 
 On Windows, Windows reports every key press to VerseKit (Raw Input). Shortcuts
 cannot work in the game any other way, because Star Citizen switches off the
-ordinary shortcuts of other programs. This runs as long as the overlay runs,
-also without anti-AFK. VerseKit only compares each press with its own
+ordinary shortcuts of other programs. This runs as long as the overlay runs.
+VerseKit only compares each press with its own
 shortcuts (Alt+F12, F9, Alt+F10, Alt+F8 and Alt+F11 out of the box) and keeps in memory
-only which keys are held right now and when the last input came. What you type
+only which keys are held right now. What you type
 is neither stored nor sent, and nothing is intercepted: the game gets the same
 keys. On Linux VerseKit only reserves its own shortcuts and does
 not see other keys.
@@ -81,30 +81,18 @@ Whole game pictures can show your handle and your aUEC balance. All pictures
 lie in the data folder and go into the backup zip. They are only sent in a
 problem report, and only with the tick for scan images (see *Problem report*).
 
-### Anti-AFK
-
-Only while you switch on anti-AFK (off by default, Windows only) the program also
-sees which program is in the foreground, when keyboard and mouse were last used
-and whether anything moved on a joystick, HOTAS or gamepad (only *whether*, not
-what). The switch is never stored: after every start anti-AFK is off.
-
-For the main window a working file (`Intern/anti-afk.json`) holds the state,
-plus the time and kind of the last input (keyboard, mouse or joystick), never
-which key. It is reset to "off" at every start and is not part of the backup.
-If you send a problem report while anti-AFK is on, it contains the seconds
-since the last input and its kind, the key for "wipe visor" and the number of
-sticks. Nothing of it is sent otherwise.
-
 ### Game telemetry
 
 The game offers local telemetry on your PC (for example balance, health,
 speed). VerseKit reads it over 127.0.0.1 while "Read game telemetry"
 is on (Settings › Game & data, on by default). It only reads. Nothing of
-it is uploaded or sent to us or to third parties. What VerseKit keeps from it
+it is uploaded or sent to us or to third parties. The telemetry stays on your
+PC and is not passed on. What VerseKit keeps from it
 (account history, flight log, sessions) is stored on your PC in the file
-`telemetriebuch.json`. To turn the telemetry on, VerseKit sets the user
-environment variable `GRPC_CLIENT_SERVER_ENABLED` on Windows. If you turn the
-telemetry off, VerseKit removes it again. If you delete `telemetriebuch.json`,
+`telemetriebuch.json`. From Star Citizen 5.0 you turn the telemetry on in the
+game itself; VerseKit changes nothing there. Only for Star Citizen up to 4.x,
+VerseKit sets the user environment variable `GRPC_CLIENT_SERVER_ENABLED` on
+Windows and removes it again when you turn the telemetry off. If you delete `telemetriebuch.json`,
 the book is empty. If the game asks for a passphrase, VerseKit sends it to
 127.0.0.1 only. A passphrase you paste is kept in your system's store of secrets;
 backups and error reports do not contain it.
@@ -124,6 +112,7 @@ sees your IP address. All requests use https.
 | Prices, shops, places, list of items and goods | UEX (api.uexcorp.uk) | by itself and on the pages |
 | Server status | status.robertsspaceindustries.com | on its page and for the start page tile |
 | Ship values | cdn.erkul.games | when you open the hangar or a blueprint without data |
+| Data of the fleet analysis (Fleetmanifest by Maluh: gameplay loops, ships, vehicles that come along) | GitHub (raw.githubusercontent.com/MaluhTV/SC_Fleetmanifest) | by itself, at most once a day; without a net the built-in data apply |
 | Handle search: profile, organizations and pictures of the handle or org you search for | robertsspaceindustries.com | only when you search |
 | Cycle of the Executive Hangar (Contested Zones) | contestedzonetimers.com | on its page, at most every six hours |
 | Translations you choose | the respective source (such as StarStrings, Luftwerft, Dymerz) or the address you enter yourself | when you choose it, then refreshed by itself |
@@ -161,6 +150,7 @@ Only if you agreed, VerseKit sends exactly these details once a day to `nutzung-
 | whether VerseKit starts with your computer | yes / no |
 | the update switch from settings of older versions (no effect in VerseKit 5) | yes / no |
 | which tiles of the start page you have hidden | Play time, Computer … |
+| whether a Stream Deck or Touch Portal plugin was connected to VerseKit (yes / no) and which version the Stream Deck plugin has, without any device, keys or ID | yes, `5.12.0.1234` |
 | which pages of the main window you opened, how often | Blueprint catalogue 12×, Shops 3× |
 | how a page was opened | sidebar, jump, overlay, program start, menu filter |
 | how many clicks it took to reach a page | Shops: 5× after 2 clicks |
@@ -461,6 +451,7 @@ details. What scmdb does with it is governed by its own privacy policy at
 
 ## Contact
 
-Privacy questions via the [issues](https://github.com/Xharig/VerseKit/issues),
+Help and privacy questions via the [Discord server](https://xharig.com/discord)
+or the [issues](https://github.com/Xharig/VerseKit/issues),
 security problems privately via the
 [security advisory form](https://github.com/Xharig/VerseKit/security/advisories/new).

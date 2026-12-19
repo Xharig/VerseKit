@@ -88,12 +88,7 @@ impl Notice {
     }
 
     /// The notice of a stock scan into `target`.
-    pub fn for_target(
-        target: Target,
-        kind: NoticeKind,
-        title: impl Into<String>,
-        detail: impl Into<String>,
-    ) -> Notice {
+    pub fn for_target(target: Target, kind: NoticeKind, title: impl Into<String>, detail: impl Into<String>) -> Notice {
         Notice { target: Some(target), ..Notice::new(kind, title, detail) }
     }
 

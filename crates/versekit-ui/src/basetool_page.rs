@@ -51,13 +51,13 @@ use versekit_core::basetool::overview::{self, AreaCard, CARDS, DecisionCard, Dec
 use versekit_core::basetool::pacing;
 use versekit_core::basetool::refinery_area::RefineryArea;
 use versekit_core::basetool::scopes::{
+    SCOPES_BANK_QUEUE, SCOPES_BANK_REQUEST, SCOPES_JOBORDERS, SETTING_BANK, SETTING_BANK_QUEUE, SETTING_JOBORDERS,
+    Switches,
+};
+use versekit_core::basetool::scopes::{
     SCOPES_DEMAND_DETAILS, SCOPES_ORGSTOCK_DETAILS, SCOPES_ORGSTOCK_WRITE, SCOPES_ORGUNITS, SETTING_DEMAND,
     SETTING_LABEL, SETTING_NEW_SHIP_UNIT, SETTING_ORGSTOCK, SETTING_ORGSTOCK_WRITE, SETTING_REFINERY,
     SETTING_REFINERY_UNIT, SETTING_SHIPS, SETTING_STOCK, all_in, enabled,
-};
-use versekit_core::basetool::scopes::{
-    SCOPES_BANK_QUEUE, SCOPES_BANK_REQUEST, SCOPES_JOBORDERS, SETTING_BANK, SETTING_BANK_QUEUE, SETTING_JOBORDERS,
-    Switches,
 };
 use versekit_core::basetool::secrets::{Backend, SystemSecrets};
 use versekit_core::basetool::ship_area::ShipArea;
@@ -654,9 +654,12 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, page: &mut ConnectionState) {
     }
     if frame.connected && frame.any_on && !frame.login_active() {
         sync_card(ui, scheme, page, &frame, state, &mut acts);
-        // New terms are agreed to on the website; an account has its own card below.
-        if frame.status.code == "TERMS_NOT_ACCEPTED" && frame.status.phase != Phase::Running {
-            website_button(ui, scheme, &wire.sync, wire.demo.is_some());
+        // New terms are agreed to and the home location after a patch is chosen on the website; an account has its
+        // own card below.
+        if matches!(frame.status.code.as_str(), "TERMS_NOT_ACCEPTED" | "RELOCATION_PENDING")
+            && frame.status.phase != Phase::Running
+        {
+            website_button_for(ui, scheme, &wire.sync, wire.demo.is_some(), &frame.status.code);
         }
         ui.add_space(GAP);
     }
@@ -1060,15 +1063,7 @@ fn area_card(ui: &mut Ui, scheme: &Scheme, wire: &Wire, f: &Frame, state: &Map, 
 
 /// The name the sync gives an area (`Area::name`).
 fn area_name(setting: &str) -> &'static str {
-    match setting {
-        SETTING_ORGSTOCK => overview::COUNTS_ORGSTOCK,
-        SETTING_STOCK => overview::COUNTS_STOCK,
-        SETTING_SHIPS => overview::COUNTS_SHIPS,
-        SETTING_DEMAND => overview::COUNTS_DEMAND,
-        SETTING_REFINERY => overview::COUNTS_REFINERY,
-        SETTING_BANK => overview::COUNTS_BANK,
-        _ => overview::COUNTS_BLUEPRINTS,
-    }
+    overview::area_of(setting)
 }
 
 /// A change set the Basetool holds back: the hint and, while the link is
@@ -1119,14 +1114,7 @@ fn queue_row(ui: &mut Ui, scheme: &Scheme, on: bool, acts: &mut Vec<Act>) {
 }
 
 /// A switch of its own below an area card: title, help and the setting it flips.
-fn switch_row(
-    ui: &mut Ui,
-    scheme: &Scheme,
-    on: bool,
-    texts: (&str, &str),
-    setting: &'static str,
-    acts: &mut Vec<Act>,
-) {
+fn switch_row(ui: &mut Ui, scheme: &Scheme, on: bool, texts: (&str, &str), setting: &'static str, acts: &mut Vec<Act>) {
     ui.add_space(4.0);
     let title = t(texts.0);
     let mut flip = on;
@@ -1278,13 +1266,31 @@ fn sync_card(ui: &mut Ui, scheme: &Scheme, page: &mut ConnectionState, f: &Frame
 
 /// The way out of a refusal the player settles in the browser: whether the Basetool's website helps with `code`.
 fn website_helps(code: &str) -> bool {
-    matches!(code, "TERMS_NOT_ACCEPTED" | "account_unknown" | "account_mismatch" | "NO_STOCK_RIGHTS")
+    matches!(
+        code,
+        "TERMS_NOT_ACCEPTED" | "RELOCATION_PENDING" | "account_unknown" | "account_mismatch" | "NO_STOCK_RIGHTS"
+    )
 }
 
-fn website_button(ui: &mut Ui, scheme: &Scheme, sync: &SyncHandle, demo: bool) {
-    let word = t("s_btv_website");
-    if ui.add(button(&word, ButtonKind::Normal, scheme).icon("external-link")).clicked() && !demo {
-        versekit_core::browser::open_in_browser(&sync.connection().config().website());
+pub(crate) fn website_button(ui: &mut Ui, scheme: &Scheme, sync: &SyncHandle, demo: bool) {
+    website_button_for(ui, scheme, sync, demo, "");
+}
+
+/// The button of the website for the refusal `code`: for a pending home location it names and opens the page where
+/// it is chosen, otherwise it opens the start page.
+pub(crate) fn website_button_for(ui: &mut Ui, scheme: &Scheme, sync: &SyncHandle, demo: bool, code: &str) {
+    let (key, address) = button_target(code, sync.connection().config());
+    if ui.add(button(&t(key), ButtonKind::Normal, scheme).icon("external-link")).clicked() && !demo {
+        versekit_core::browser::open_in_browser(&address);
+    }
+}
+
+/// Text key and address of the website button for the refusal `code`.
+pub(crate) fn button_target(code: &str, config: &versekit_core::basetool::config::Config) -> (&'static str, String) {
+    if code == versekit_core::basetool::error::RELOCATION_PENDING {
+        ("s_btv_heimatort_waehlen", config.home_location_url())
+    } else {
+        ("s_btv_website", config.website())
     }
 }
 
@@ -1300,7 +1306,7 @@ pub(crate) fn refusal_note(ui: &mut Ui, scheme: &Scheme, sync: &SyncHandle, code
             }
         }
         if website_helps(code) {
-            website_button(row, scheme, sync, demo);
+            website_button_for(row, scheme, sync, demo, code);
         }
     });
 }
@@ -1400,6 +1406,20 @@ mod tests {
     use versekit_core::jsonio::map_set;
 
     use super::*;
+
+    /// The button of a pending home location leads to the page where it is chosen, the others to the start page;
+    /// nothing is opened here.
+    #[test]
+    fn the_button_of_a_pending_home_location_leads_to_the_page_where_it_is_chosen() {
+        use versekit_core::basetool::config::Config;
+        let config = Config::current();
+        let (key, address) = button_target("RELOCATION_PENDING", &config);
+        assert_eq!(key, "s_btv_heimatort_waehlen");
+        assert_eq!(address, format!("{}/home-location", config.website().trim_end_matches('/')));
+        assert!(address.starts_with("https://") && !address.contains("//home"), "{address}");
+        let (key, address) = button_target("TERMS_NOT_ACCEPTED", &config);
+        assert_eq!((key, address), ("s_btv_website", config.website()));
+    }
 
     fn folder(name: &str) -> String {
         let dir =
@@ -1885,7 +1905,8 @@ mod tests {
         let (overflow, texts, _) = draw(held(now + 1000.0), now);
         assert_eq!(overflow, 0.0);
         assert!(shows(&texts, "s_btv_masse_h") && shows_alone(&texts, "s_btv_masse_oeffnen"), "{texts:?}");
-        let line = tf("s_btv_masse_zeit", &[("zeit", Arg::from(wait_clock(now + 1000.0, now))), ("n", Arg::from(17_i64))]);
+        let line =
+            tf("s_btv_masse_zeit", &[("zeit", Arg::from(wait_clock(now + 1000.0, now))), ("n", Arg::from(17_i64))]);
         let line = line.to_lowercase();
         assert!(texts.iter().any(|text| text.contains(&line)), "until when and how long: {line} in {texts:?}");
         let (_, texts, _) = draw(held(now - 10.0), now);

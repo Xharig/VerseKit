@@ -152,7 +152,8 @@ impl<'a> ErrorLog<'a> {
             .filter(|entry| entry.get("fassung").and_then(Value::as_str) == Some(self.version.as_str()))
             .filter(|entry| entry.get("art").and_then(Value::as_str) != Some("Hinweis"))
             .filter(|entry| {
-                let last = entry.get("zuletzt").or_else(|| entry.get("zeit")).and_then(Value::as_str).unwrap_or_default();
+                let last =
+                    entry.get("zuletzt").or_else(|| entry.get("zeit")).and_then(Value::as_str).unwrap_or_default();
                 last > seen.as_str()
             })
             .count()
@@ -246,5 +247,4 @@ mod tests {
         assert!(written.contains("<SPIELER> fehlt") && !written.contains("Spaetpilot"), "{written}");
         let _ = std::fs::remove_dir_all(dir);
     }
-
 }

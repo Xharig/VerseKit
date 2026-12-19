@@ -60,6 +60,35 @@ test('Vorbedingung: eine vollständige Meldung wird gezählt', async () => {
                                  'overlay=popup', 'rc=nein', 'ui=de', 'update=nein']);
 });
 
+test('Plugins: verbunden ja/nein und die Fassung des Stream-Deck-Plugins werden je für sich gezählt, ohne Kennung', async () => {
+  const merkmale = async (extra) => {
+    const e = env();
+    const r = await worker.fetch(ping({ ...FULL, ...extra }), e);
+    assert.equal(r.status, 204, JSON.stringify(extra));
+    return e.DB.calls.filter((c) => /INTO merkmale/.test(c.sql)).map((c) => c.args.slice(1).join('=')).sort();
+  };
+  const plugins = (list) => list.filter((m) => /^(sd|tp)_/.test(m));
+  assert.deepEqual(plugins(await merkmale({ sd_verbunden: true, sd_version: '5.11.0.123', tp_verbunden: false })),
+    ['sd_verbunden=ja', 'sd_version=5.11.0.123', 'tp_verbunden=nein']);
+  assert.deepEqual(plugins(await merkmale({ sd_verbunden: false, tp_verbunden: true })), ['sd_verbunden=nein', 'tp_verbunden=ja']);
+  // Alte Meldung ohne die Felder: keine Zeile, also „unbekannt“, nicht „nein“.
+  assert.deepEqual(plugins(await merkmale({})), []);
+  // Nicht mit Version, System oder Land verknüpft: eigene Zeilen in `merkmale`, die `tage` kennt sie nicht.
+  const e = env();
+  await worker.fetch(ping({ ...FULL, sd_verbunden: true }), e);
+  const tage = e.DB.calls.filter((c) => /INTO tage/.test(c.sql));
+  assert.equal(tage.length, 1);
+  assert.ok(!tage[0].args.some((a) => /sd_|verbunden/.test(String(a))));
+  // Falsche Werte werden abgelehnt, nichts wird gespeichert.
+  for (const bad of [{ sd_verbunden: 'ja' }, { tp_verbunden: 1 }, { sd_version: '5.11' }, { sd_version: '5.11.0.123456' },
+                     { sd_version: 'Stream Deck XL' }, { sd_version: 5 }, { sd_geraet: 'XL' }]) {
+    const f = env();
+    const r = await worker.fetch(ping({ ...FULL, ...bad }), f);
+    assert.equal(r.status, 400, JSON.stringify(bad));
+    assert.equal(f.DB.calls.length, 0);
+  }
+});
+
 test('Ansicht und ausgeblendete Kacheln werden als Merkmale gezählt', async () => {
   const e = env();
   const r = await worker.fetch(ping({ ...FULL, view: 'karten', tiles_off: ['spielzeit', 'rechner'] }), e);
@@ -1458,6 +1487,7 @@ test('die größte mögliche Meldung ab 5.9 passt unter MAX_BYTES und wird angen
   const longest = ids.slice().sort((a, b) => b.length - a.length);
   const big = {
     v: '999.999.999-rc9999', os: 'windows', ui: 'de', game: 'en', rc: false, autostart: true, update: false,
+    sd_verbunden: true, sd_version: '999.999.999.99999', tp_verbunden: true,
     overlay: 'popup', tr: 'x'.repeat(40), view: 'karten', tiles_off: Object.keys(TILES), alter: MAX_SETUP_AGE,
     mods: Array.from({ length: 12 }, (_, i) => String.fromCharCode(97 + i).repeat(20)),
     pages: Object.fromEntries(ids.map((p) => [p, MAX_COUNT])),

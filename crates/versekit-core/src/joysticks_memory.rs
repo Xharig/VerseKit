@@ -25,9 +25,9 @@
 
 use crate::controls::{Profile, default_bindings};
 use crate::joystick_order::{Shift, rewrite_text};
-use crate::jsonio::{self, Value};
 use crate::joysticks_carry::{self as carry, Gap, Held, Kind};
 use crate::joysticks_write::{self, Done, Failure};
+use crate::jsonio::{self, Value};
 use crate::paths::Paths;
 
 /// The file in the data folder.
@@ -71,10 +71,9 @@ pub fn channels(paths: &Paths) -> Vec<Channel> {
     list.iter()
         .map(|(name, entry)| Channel {
             name: name.clone(),
-            remembered: entry.get("gemerkt").map(|kept| Remembered {
-                stamp: text(kept, "stand"),
-                held: carry::held_list(kept.get("belegung")),
-            }),
+            remembered: entry
+                .get("gemerkt")
+                .map(|kept| Remembered { stamp: text(kept, "stand"), held: carry::held_list(kept.get("belegung")) }),
             mark: text(entry, "marke"),
             factory: carry::held_list(entry.get("werk")),
             before: carry::held_list(entry.get("werk_davor")),
@@ -146,6 +145,8 @@ pub struct Compare {
     pub gaps: Vec<Gap>,
     /// Lines the file holds that were not remembered, for actions that had none of this kind of device then.
     pub added: Vec<Held>,
+    /// The own bindings the file holds (what the gaps are measured against).
+    pub target: std::sync::Arc<[Held]>,
 }
 
 impl Compare {
@@ -176,7 +177,7 @@ pub fn compare(then: &[Held], now: &[Held], profile: &Profile) -> Compare {
             (!lines.is_empty()).then(|| Held { lines, ..held.clone() })
         })
         .collect();
-    Compare { gaps, added }
+    Compare { gaps, added, target: now.to_vec().into() }
 }
 
 // ------------------------------------------------------ the factory setting
@@ -253,6 +254,7 @@ impl Changed {
                 .filter(|_| self.old_own)
                 .map(|other| (self.old.clone(), other.clone()))
                 .collect(),
+            spare: Vec::new(),
         }
     }
 }
@@ -341,10 +343,8 @@ pub fn look(paths: &Paths, profile: &Profile, mark: &str) -> Option<Found> {
     };
     // Without a file that can be read nothing is known about the own keys: nothing is said about them.
     let changes = own.as_ref().map_or_else(Vec::new, |own| factory_changes(&then, own, profile));
-    let remembered = entry
-        .remembered
-        .zip(own.as_ref())
-        .map(|(kept, own)| (kept.stamp, compare(&kept.held, own, profile)));
+    let remembered =
+        entry.remembered.zip(own.as_ref()).map(|(kept, own)| (kept.stamp, compare(&kept.held, own, profile)));
     Some(Found { channel: name, mark: mark.to_string(), remembered, changes, against })
 }
 

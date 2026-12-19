@@ -31,12 +31,12 @@ use std::path::{Path, PathBuf};
 use ring::digest;
 use serde_json::{Value, json};
 
+use crate::edition::is_coming_version;
 use crate::language::{self, Arg};
 use crate::legacy;
 use crate::net::{FetchError, Net};
 use crate::paths::Paths;
 use crate::text::{py_isspace, py_strip};
-use crate::edition::is_coming_version;
 use crate::version::{is_newer, is_prerelease, parts, prerelease_number};
 use crate::{errors, jsonio};
 
@@ -322,7 +322,10 @@ fn check_with(net: &dyn Net, paths: &Paths, own: &str, force: bool, at: f64, qui
         }
     }
     // The key ring is fetched only when the stored code was not tried on the newest beta yet.
-    if beta_on && !offline && let Err(error) = crate::beta::refresh(net, paths, false) {
+    if beta_on
+        && !offline
+        && let Err(error) = crate::beta::refresh(net, paths, false)
+    {
         errors::note("updater.beta_refresh", &error);
     }
     let with_prerelease = with_prereleases(own, paths.setting_bool(PRERELEASE_SETTING, false));

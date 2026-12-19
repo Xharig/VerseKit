@@ -26,10 +26,10 @@
 //! page anew and threw away what had been dragged without a word), and the curve shows the sensitivity the sliders
 //! show, not the one in the file.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, Ui};
 use versekit_core::axes::{self, DEFAULT_EXPONENT, DeviceBlock, Function, GameProp, Prop, Summary};
@@ -1408,10 +1408,7 @@ fn leftovers_body(ui: &mut Ui, scheme: &Scheme, state: &mut AxesState, look: &Lo
             from_name: String::new(),
             to_name: String::new(),
         };
-        if ui
-            .add(widgets::Button::new(&t("s_ac_aufraeumen"), ButtonKind::Danger, scheme).blocked(quiet))
-            .clicked()
-        {
+        if ui.add(widgets::Button::new(&t("s_ac_aufraeumen"), ButtonKind::Danger, scheme).blocked(quiet)).clicked() {
             act = Some(Act::Ask(wanted));
         }
     }
@@ -2137,6 +2134,35 @@ mod tests {
         assert!(bench.picture().contains("0.15"), "{}", bench.picture());
         // Beside the picture: the two buttons.
         assert!(shows(&texts, &t("s_kv_ganz")) && shows(&texts, &t("s_ac_gross")), "{texts:?}");
+        let _ = std::fs::remove_dir_all(&bench.home);
+    }
+
+    /// Every stick of the binding is a tab, also one the game wrote no `<deviceoptions>` for: in this binding only
+    /// the stick has one, the throttle and the pedals have factory settings.
+    #[test]
+    fn every_stick_of_the_binding_is_a_tab_also_without_settings_of_its_own() {
+        let _guard = setup();
+        let four = include_str!("../../versekit-core/tests/data/actionmaps-x56-t-rudder.xml");
+        let mut bench = Bench::new("vier", Some(four));
+        let texts = bench.settle();
+        for name in [
+            "Joystick (Razer Tartarus V2)",
+            "Saitek Pro Flight X-56 Rhino Stick",
+            "Saitek Pro Flight X-56 Rhino Throttle",
+            "T-Rudder",
+        ] {
+            assert!(shows(&texts, name), "{name}: {texts:?}");
+        }
+        // The throttle shows the axes its binding uses, without values of its own.
+        let texts = bench.click("Saitek Pro Flight X-56 Rhino Throttle");
+        assert_eq!(bench.state.device, "A2210738-0000-0000-0000-504944564944");
+        for axis in ["y", "roty", "slider2"] {
+            assert!(texts.iter().any(|(s, _)| s == axis), "{axis}: {texts:?}");
+        }
+        assert!(shows(&texts, &format!("{} — · {} —", t("s_kv_totzone"), t("s_kv_saettigung"))), "{texts:?}");
+        // The pedals use no axis in this binding: factory settings, said so.
+        let texts = bench.click("T-Rudder");
+        assert!(shows(&texts, &t("s_ac_keine_werte")), "{texts:?}");
         let _ = std::fs::remove_dir_all(&bench.home);
     }
 

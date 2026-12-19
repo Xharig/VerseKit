@@ -174,12 +174,8 @@ pub struct LocalShip {
 /// Makers whose word in front of a ship type of the Basetool is not the first word of their name:
 /// (how the maker is written, without marks; the word). The words are those of the game data (`RSI Polaris`,
 /// `C.O. Nomad`) and of the contract (`MISC Hull D`).
-const MAKER_WORDS: [(&str, &str); 4] = [
-    ("robertsspaceindustries", "RSI"),
-    ("musashi", "MISC"),
-    ("consolidatedoutland", "C.O."),
-    ("cnou", "C.O."),
-];
+const MAKER_WORDS: [(&str, &str); 4] =
+    [("robertsspaceindustries", "RSI"), ("musashi", "MISC"), ("consolidatedoutland", "C.O."), ("cnou", "C.O.")];
 
 /// Letters and digits only, lower case.
 fn bare(word: &str) -> String {
@@ -857,7 +853,8 @@ mod tests {
     #[test]
     fn a_ship_that_keeps_its_id_under_another_type_tells_a_folded_type() {
         let typed = |id: &str, bt: &str| (id.to_string(), value(&format!(r#"{{"shipType": {{"bt": "{bt}"}}}}"#)));
-        let before: BTreeMap<String, Value> = [typed("s1", "bt-old"), typed("s2", "bt-old"), typed("s3", "bt-x")].into();
+        let before: BTreeMap<String, Value> =
+            [typed("s1", "bt-old"), typed("s2", "bt-old"), typed("s3", "bt-x")].into();
         let after: BTreeMap<String, Value> = [typed("s1", "bt-new"), typed("s2", "bt-new"), typed("s3", "bt-x")].into();
         assert_eq!(type_changes(&before, &after), BTreeMap::from([("bt-old".to_string(), "bt-new".to_string())]));
         // Two different new types for one old one: no merge. A new ship or one gone: nothing.

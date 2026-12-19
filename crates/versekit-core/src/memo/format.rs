@@ -261,7 +261,8 @@ impl Formatting {
             places.retain(|at| *at == typed);
         }
         places.into_iter().find_map(|at| {
-            let empty = (at == 0 || old.as_bytes()[at - 1] == b'\n') && old.as_bytes().get(at).is_none_or(|b| *b == b'\n');
+            let empty =
+                (at == 0 || old.as_bytes()[at - 1] == b'\n') && old.as_bytes().get(at).is_none_or(|b| *b == b'\n');
             let line = old[..at].matches('\n').count();
             let listed = matches!(self.line_kind(line), LineKind::Bullet | LineKind::Number);
             (empty && listed).then_some(line)
@@ -427,19 +428,16 @@ mod tests {
         let new = "Titel\nerster Punkt\nzweiter\nText";
         // Enter at the end of the point and a word typed: the cursor stands after the word.
         look.follow_edit(old, new, Some(26), None);
-        assert_eq!((0..4).map(|l| look.line_kind(l)).collect::<Vec<_>>(), [
-            LineKind::Plain,
-            LineKind::Bullet,
-            LineKind::Bullet,
-            LineKind::Plain
-        ]);
+        assert_eq!(
+            (0..4).map(|l| look.line_kind(l)).collect::<Vec<_>>(),
+            [LineKind::Plain, LineKind::Bullet, LineKind::Bullet, LineKind::Plain]
+        );
         // Joining the two points leaves one.
         look.follow_edit(new, "Titel\nerster Punktzweiter\nText", Some(18), None);
-        assert_eq!((0..3).map(|l| look.line_kind(l)).collect::<Vec<_>>(), [
-            LineKind::Plain,
-            LineKind::Bullet,
-            LineKind::Plain
-        ]);
+        assert_eq!(
+            (0..3).map(|l| look.line_kind(l)).collect::<Vec<_>>(),
+            [LineKind::Plain, LineKind::Bullet, LineKind::Plain]
+        );
     }
 
     #[test]

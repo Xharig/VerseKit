@@ -54,7 +54,12 @@ fn world(name: &str, age: u64) -> World {
         .open(format!("{live}/Game.log"))
         .and_then(|f| f.set_modified(at))
         .expect("age");
-    let vars = [("VERSEKIT_HOME", home.as_str()), ("HOME", home.as_str()), (game_start::ENV_NO_PROCESS, "1"), (ENV_INSTALL_DIR, live.as_str())];
+    let vars = [
+        ("VERSEKIT_HOME", home.as_str()),
+        ("HOME", home.as_str()),
+        (game_start::ENV_NO_PROCESS, "1"),
+        (ENV_INSTALL_DIR, live.as_str()),
+    ];
     let paths = Paths::new(Host::new(Flavor::Posix, &vars, &home));
     // Never the installation of the machine.
     assert_eq!(paths.game_folder().as_deref(), Some(live.as_str()));

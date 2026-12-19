@@ -719,7 +719,14 @@ pub(crate) mod tests {
         let log = game.join("Game.log");
         std::fs::write(&log, "<2026-10-23T20:30:00.000Z> Log started\n").unwrap();
         let (home, install) = (dir.to_string_lossy().into_owned(), game.to_string_lossy().into_owned());
-        let host = Host::new(Flavor::native(), &[("VERSEKIT_HOME", &home), ("SC_INSTALL_DIR", &install)], &home);
+        // The processes of the machine are not asked: a Star Citizen that runs while the tests do must not decide
+        // the check of the log below.
+        let no_process = versekit_core::game_start::ENV_NO_PROCESS;
+        let host = Host::new(
+            Flavor::native(),
+            &[("VERSEKIT_HOME", &home), ("SC_INSTALL_DIR", &install), (no_process, "1")],
+            &home,
+        );
         let paths = Paths::new(host.clone());
         let mut page = SamplePage::with_settings(Paths::new(host));
         page.game_process = |_| Some(IN_LIST.load(Ordering::SeqCst));
@@ -813,8 +820,13 @@ pub(crate) mod tests {
         assert!(shows(&texts, "Noch nichts eingelagert"), "an empty stock says so");
         // The refinery tile exists only where the terminal can be read.
         assert!(
-            shows(&texts, &language::tf("s_uv_raff_leer", &[("0", language::Arg::from(versekit_core::overlay::DEFAULT_SCAN_HOTKEY))]))
-                || !cfg!(windows),
+            shows(
+                &texts,
+                &language::tf(
+                    "s_uv_raff_leer",
+                    &[("0", language::Arg::from(versekit_core::overlay::DEFAULT_SCAN_HOTKEY))]
+                )
+            ) || !cfg!(windows),
             "a tile without data says why: {texts:?}"
         );
         assert!(!shows(&texts, super::super::glance::NOT_YET), "no tile of 4.12 comes later any more");

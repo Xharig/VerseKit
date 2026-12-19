@@ -115,7 +115,11 @@ impl Report {
         let _ = writeln!(out, "Name des Erzes anders bei gleichen Zahlen (bei uns, bei scmdb): {:?}", self.names);
         let _ = writeln!(out, "Vorlage nur bei uns: {:?}", self.only_ours);
         let _ = writeln!(out, "Vorlage nur bei scmdb: {:?}", self.only_scmdb);
-        let _ = writeln!(out, "Haufen mit mehr Punkten als die Handtabelle (Obermenge der Spieldaten): {:?}", self.more_points);
+        let _ = writeln!(
+            out,
+            "Haufen mit mehr Punkten als die Handtabelle (Obermenge der Spieldaten): {:?}",
+            self.more_points
+        );
         let _ = writeln!(out, "Haufen mit weniger Punkten als die Handtabelle: {:?}", self.fewer_points);
         out
     }
@@ -164,7 +168,8 @@ fn hand_points(name: &str) -> Option<BTreeSet<String>> {
 }
 
 fn compare(ours: &Places, theirs: &Value) -> Report {
-    let mut report = Report { places: ours.places.len(), compositions_used: ours.compositions.len(), ..Report::default() };
+    let mut report =
+        Report { places: ours.places.len(), compositions_used: ours.compositions.len(), ..Report::default() };
     // The provider preset of a place is its template; per preset the first place states the groups.
     let mut by_template: BTreeMap<String, &Place> = BTreeMap::new();
     for place in &ours.places {
@@ -205,7 +210,8 @@ fn compare(ours: &Places, theirs: &Value) -> Report {
         }
     }
     for guid in &seen_compositions {
-        let (Some(ours_c), Some(theirs_c)) = (ours.compositions.get(guid), their_compositions.and_then(|c| c.get(guid)))
+        let (Some(ours_c), Some(theirs_c)) =
+            (ours.compositions.get(guid), their_compositions.and_then(|c| c.get(guid)))
         else {
             report.compositions.add(false, || format!("{guid}: nur auf einer Seite"));
             continue;
@@ -223,9 +229,16 @@ fn compare(ours: &Places, theirs: &Value) -> Report {
         // The numbers decide; a different name for the same raw material is told apart, and counted by itself.
         report.compositions.add(numbers_same, || {
             let (a, b) = (&ours_c.parts, theirs_parts);
-            format!("{guid} ({}): {} Teile gegen {}; {:?}", ours_c.name, a.len(), b.len(), a.first().map(|p| (&p.ore, p.min, p.max)))
+            format!(
+                "{guid} ({}): {} Teile gegen {}; {:?}",
+                ours_c.name,
+                a.len(),
+                b.len(),
+                a.first().map(|p| (&p.ore, p.min, p.max))
+            )
         });
-        for (a, b) in ours_c.parts.iter().zip(theirs_parts).filter(|(a, b)| numbers_equal(a, b) && a.ore != name_of(b)) {
+        for (a, b) in ours_c.parts.iter().zip(theirs_parts).filter(|(a, b)| numbers_equal(a, b) && a.ore != name_of(b))
+        {
             names_differ.insert((a.ore.clone(), name_of(b)));
         }
     }
@@ -246,7 +259,8 @@ fn compare(ours: &Places, theirs: &Value) -> Report {
     }
     // The refined good of an ore (by the link of the game database) against the material scmdb names for the same
     // mineable element, found by its GUID.
-    let refined_of: BTreeMap<&str, &Option<String>> = ours.ores.iter().map(|(ore, refined)| (ore.as_str(), refined)).collect();
+    let refined_of: BTreeMap<&str, &Option<String>> =
+        ours.ores.iter().map(|(ore, refined)| (ore.as_str(), refined)).collect();
     let mut element_ore: BTreeMap<&str, &str> = BTreeMap::new();
     for composition in ours.compositions.values() {
         for part in &composition.parts {
@@ -312,7 +326,15 @@ pub fn run(dcb: &str, ini: &str, catalog: &str, mining: &str, gegenprobe: bool) 
     };
     fault(
         "Anteil einer Lagerstätte",
-        &|p| p.places.iter_mut().flat_map(|pl| pl.groups.iter_mut()).flat_map(|g| g.deposits.iter_mut()).next().map(|d| d.share += 1.0).is_some(),
+        &|p| {
+            p.places
+                .iter_mut()
+                .flat_map(|pl| pl.groups.iter_mut())
+                .flat_map(|g| g.deposits.iter_mut())
+                .next()
+                .map(|d| d.share += 1.0)
+                .is_some()
+        },
         &|r| r.deposits.different,
     );
     fault(
@@ -327,7 +349,13 @@ pub fn run(dcb: &str, ini: &str, catalog: &str, mining: &str, gegenprobe: bool) 
     );
     fault(
         "veredelte Ware",
-        &|p| p.ores.iter_mut().find(|(_, refined)| refined.is_some()).map(|(_, refined)| *refined = Some("Nichts".into())).is_some(),
+        &|p| {
+            p.ores
+                .iter_mut()
+                .find(|(_, refined)| refined.is_some())
+                .map(|(_, refined)| *refined = Some("Nichts".into()))
+                .is_some()
+        },
         &|r| r.refined.different,
     );
     if missed.is_empty() {

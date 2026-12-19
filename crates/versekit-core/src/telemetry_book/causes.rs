@@ -137,7 +137,10 @@ pub fn killer_of(name: &str, id: &str, ship: &str, owner: &str) -> Option<Killer
     let base = &name[..serial.start()];
     let words: Vec<&str> = base.split(['_', '-']).collect();
     if words.first() == Some(&"AIModule") || words.contains(&"PU") {
-        return NPC_GROUPS.iter().find(|(word, _)| words.contains(word)).map(|(_, group)| Killer::Npc((*group).to_string()));
+        return NPC_GROUPS
+            .iter()
+            .find(|(word, _)| words.contains(word))
+            .map(|(_, group)| Killer::Npc((*group).to_string()));
     }
     Some(Killer::Ship(base.to_string()))
 }
@@ -155,7 +158,8 @@ pub fn destroyed_in(line: &str) -> Option<Destroyed> {
     if reason.is_empty() {
         return None;
     }
-    let killer = KILLER.captures(&line[found.get(0)?.end()..]).and_then(|k| killer_of(&k[1], &k[2], &found[1], &found[3]));
+    let killer =
+        KILLER.captures(&line[found.get(0)?.end()..]).and_then(|k| killer_of(&k[1], &k[2], &found[1], &found[3]));
     Some(Destroyed { at: seconds(time_of(line))?, class: found[2].to_string(), reason: reason.to_string(), killer })
 }
 

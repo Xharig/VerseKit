@@ -71,10 +71,7 @@ fn frame(ctx: &egui::Context, name: &str, events: Vec<Event>) -> Rect {
     };
     let mut at = Rect::NOTHING;
     let mut output = ctx.run_ui(input, |ui| {
-        publish(
-            ui.ctx(),
-            Arc::new(Known { ores: [norm_material("Quantanium")].into(), ..Known::default() }),
-        );
+        publish(ui.ctx(), Arc::new(Known { ores: [norm_material("Quantanium")].into(), ..Known::default() }));
         at = name_link(ui, Kind::Ore, name).rect;
     });
     output.textures_delta.clear();

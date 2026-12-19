@@ -485,7 +485,8 @@ fn read_folder(folder: &Folder, index: &Index, learned: &Digits, cache: &mut Cac
     for path in &folder.pictures {
         let bitmap = load(path);
         let started = Instant::now();
-        let mut ocr = Remembered { inner: with.reader.over(&bitmap, with.font), known: cache.remove(path).unwrap_or_default() };
+        let mut ocr =
+            Remembered { inner: with.reader.over(&bitmap, with.font), known: cache.remove(path).unwrap_or_default() };
         let read = read_image((bitmap.width, bitmap.height), Some(&bitmap), &mut ocr, index, learned, None);
         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if read.as_ref().is_ok_and(|(jobs, _)| jobs.is_empty()) {
@@ -664,14 +665,7 @@ fn learn_digits(folders: &[Folder], index: &Index, cache: &mut Cache, with: With
 }
 
 /// One measurement over every folder, printed.
-fn measure(
-    label: &str,
-    folders: &[Folder],
-    index: &Index,
-    learned: &Digits,
-    cache: &mut Cache,
-    with: With,
-) -> Outcome {
+fn measure(label: &str, folders: &[Folder], index: &Index, learned: &Digits, cache: &mut Cache, with: With) -> Outcome {
     println!("\n######## {label}, {}", with.reader.name());
     let (mut all, mut bookable) = (Tally::default(), Tally::default());
     let (mut stations, mut stations_right) = (0, 0);
@@ -782,10 +776,44 @@ fn the_test_set_of_refinery_pictures_is_measured() {
     };
     // Words of the terminal that are no material must not be taken for one, also not as a name cut short.
     let surface = [
-        "TOTAL", "COST", "TIME", "STATUS", "DONE", "METHOD", "MATERIALS", "SELECTED", "REFINE", "YIELD", "QUALITY",
-        "QTY", "PROCESSING", "REMAINING", "CANCEL", "CONFIRM", "SETUP", "WORK", "ORDER", "INERT", "CURRENT",
-        "CAPACITY", "SELECT", "STORAGE", "OPTION", "GESAMTKOSTEN", "VERARBEITUNG", "ZEIT", "ABBRECHEN", "QUALITAET",
-        "MENGE", "AUSBEUTE", "MATERIALIEN", "AUSGEWAEHLT", "RAFFINIEREN", "ERTRAG", "FERTIG", "VERBLEIBENDE",
+        "TOTAL",
+        "COST",
+        "TIME",
+        "STATUS",
+        "DONE",
+        "METHOD",
+        "MATERIALS",
+        "SELECTED",
+        "REFINE",
+        "YIELD",
+        "QUALITY",
+        "QTY",
+        "PROCESSING",
+        "REMAINING",
+        "CANCEL",
+        "CONFIRM",
+        "SETUP",
+        "WORK",
+        "ORDER",
+        "INERT",
+        "CURRENT",
+        "CAPACITY",
+        "SELECT",
+        "STORAGE",
+        "OPTION",
+        "GESAMTKOSTEN",
+        "VERARBEITUNG",
+        "ZEIT",
+        "ABBRECHEN",
+        "QUALITAET",
+        "MENGE",
+        "AUSBEUTE",
+        "MATERIALIEN",
+        "AUSGEWAEHLT",
+        "RAFFINIEREN",
+        "ERTRAG",
+        "FERTIG",
+        "VERBLEIBENDE",
     ];
     let taken: Vec<(&str, String)> =
         surface.iter().filter_map(|word| match_material(word, &index).map(|material| (*word, material))).collect();
@@ -809,8 +837,14 @@ fn the_test_set_of_refinery_pictures_is_measured() {
     }
     let mut cache = HashMap::new();
     let source = if copy.is_some() { "Materialien und Orte der Kopie" } else { "Liste der Erze, keine Orte" };
-    let mut outcomes =
-        vec![measure(&format!("ohne gelernte Ziffern, {source}"), &folders, &index, &Digits::default(), &mut cache, with)];
+    let mut outcomes = vec![measure(
+        &format!("ohne gelernte Ziffern, {source}"),
+        &folders,
+        &index,
+        &Digits::default(),
+        &mut cache,
+        with,
+    )];
     if let Some(paths) = &copy {
         let learned = Digits::load(paths);
         if !learned.is_empty() {
@@ -832,10 +866,22 @@ fn the_test_set_of_refinery_pictures_is_measured() {
         let (from_even, from_odd) =
             (learn_digits(&even, &index, &mut cache, with), learn_digits(&odd, &index, &mut cache, with));
         println!("Ziffern der geraden Auftraege: {}, der ungeraden: {}", from_even.count(), from_odd.count());
-        let odd_read =
-            measure(&format!("ungerade Auftraege mit Ziffern der geraden, {source}"), &odd, &index, &from_even, &mut cache, with);
-        let even_read =
-            measure(&format!("gerade Auftraege mit Ziffern der ungeraden, {source}"), &even, &index, &from_odd, &mut cache, with);
+        let odd_read = measure(
+            &format!("ungerade Auftraege mit Ziffern der geraden, {source}"),
+            &odd,
+            &index,
+            &from_even,
+            &mut cache,
+            with,
+        );
+        let even_read = measure(
+            &format!("gerade Auftraege mit Ziffern der ungeraden, {source}"),
+            &even,
+            &index,
+            &from_odd,
+            &mut cache,
+            with,
+        );
         let both = Outcome::merged(&format!("Kreuzmessung mit gelernten Ziffern, {source}"), &[odd_read, even_read]);
         println!("\n######## {}", both.label);
         print_tally("KREUZ ALLE", &both.all);

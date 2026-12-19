@@ -356,7 +356,9 @@ fn lay_out_side(scratch: &Path, name: &str, p4k: &str, game: &str) -> Result<Pat
                 std::os::unix::fs::symlink(p4k, &link)
             }
         })
-        .map_err(|e| format!("{p4k}: kein Link ins Szenario möglich (dasselbe Laufwerk wie der Temp-Ordner nötig): {e}"))?;
+        .map_err(|e| {
+            format!("{p4k}: kein Link ins Szenario möglich (dasselbe Laufwerk wie der Temp-Ordner nötig): {e}")
+        })?;
     Ok(folder)
 }
 
@@ -754,7 +756,10 @@ fn judge(
             ),
             &mut failures,
         );
-        println!("  Info   Stand des Hauptkanals {version}, des Kanals {own_version}; Einsetzen: {}", text(channel, "/einsetzen"));
+        println!(
+            "  Info   Stand des Hauptkanals {version}, des Kanals {own_version}; Einsetzen: {}",
+            text(channel, "/einsetzen")
+        );
     }
 
     println!("Was ohne Netz fehlt (Dateien, die nur ein Fremddienst füllt)");

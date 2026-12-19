@@ -160,8 +160,7 @@ fn grantings(answer: &Map, key: &str) -> Vec<Granting> {
                 _ => &[],
             };
             let granting = entry.get("shipType")?;
-            let (loaners, loaner_names) =
-                items.iter().filter_map(|item| Some((bt(item)?, type_name(item)))).unzip();
+            let (loaners, loaner_names) = items.iter().filter_map(|item| Some((bt(item)?, type_name(item)))).unzip();
             Some(Granting { ship_type: bt(granting)?, loaners, name: type_name(granting), loaner_names })
         })
         .collect()

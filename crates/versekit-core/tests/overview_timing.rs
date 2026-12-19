@@ -48,10 +48,17 @@ fn the_parts_of_the_slow_tiles() {
         });
         for (name, _, _) in &channels {
             timed(&format!("status_text {name}"), || {
-                versekit_core::translation::status_text(&paths, &source, Some(name), versekit_core::language::Lang::De, &today)
+                versekit_core::translation::status_text(
+                    &paths,
+                    &source,
+                    Some(name),
+                    versekit_core::language::Lang::De,
+                    &today,
+                )
             });
         }
-        let file = std::env::var("VERSEKIT_HANGAR_FILE").unwrap_or_else(|_| paths.app_file(versekit_core::hangar::FILE));
+        let file =
+            std::env::var("VERSEKIT_HANGAR_FILE").unwrap_or_else(|_| paths.app_file(versekit_core::hangar::FILE));
         println!("   hangar file: {file}");
         let data = timed("hangar::read", || versekit_core::hangar::read(&file));
         println!("   hangar read: {}", data.is_some());

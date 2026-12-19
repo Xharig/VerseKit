@@ -114,7 +114,10 @@ pub fn modifier_alone(all: &controls::Devices, name: &str) -> bool {
 /// The first modifier of `input` that does something alone in the game ([`modifier_alone`]), with that action.
 pub fn busy_modifier(all: &controls::Devices, input: &str) -> Option<(String, String)> {
     modifiers_of(input).into_iter().find_map(|m| {
-        let on = controls::conflicts(all, "", "kb1", &m).into_iter().chain(controls::conflicts(all, "", "mo1", &m)).next()?;
+        let on = controls::conflicts(all, "", "kb1", &m)
+            .into_iter()
+            .chain(controls::conflicts(all, "", "mo1", &m))
+            .next()?;
         Some((m, on.action.clone()))
     })
 }
@@ -160,9 +163,9 @@ pub const DANGEROUS_ALONE: [&str; 8] = [
 /// come as it was bound.
 fn dangerous_alone(all: &controls::Devices, action: &str, input: &str) -> bool {
     let base = input.rsplit('+').next().unwrap_or(input);
-    [base.to_string(), format!("lctrl+{base}"), format!("rctrl+{base}"), format!("lctrl+ralt+{base}")]
-        .iter()
-        .any(|key| controls::conflicts(all, action, "kb1", key).iter().any(|e| DANGEROUS_ALONE.contains(&e.action.as_str())))
+    [base.to_string(), format!("lctrl+{base}"), format!("rctrl+{base}"), format!("lctrl+ralt+{base}")].iter().any(
+        |key| controls::conflicts(all, action, "kb1", key).iter().any(|e| DANGEROUS_ALONE.contains(&e.action.as_str())),
+    )
 }
 
 /// What happens with one action.
@@ -214,7 +217,11 @@ pub fn alt_gr(input: &str) -> bool {
 fn action_alone(all: &controls::Devices, action: &str, input: &str) -> Option<String> {
     let base = input.rsplit('+').next().unwrap_or(input);
     let on_it = controls::conflicts(all, action, "kb1", base);
-    on_it.iter().find(|e| DANGEROUS_ALONE.contains(&e.action.as_str())).or_else(|| on_it.first()).map(|e| e.action.clone())
+    on_it
+        .iter()
+        .find(|e| DANGEROUS_ALONE.contains(&e.action.as_str()))
+        .or_else(|| on_it.first())
+        .map(|e| e.action.clone())
 }
 
 /// Does the game action `name` lie on a keyboard key with the right Alt ([`alt_gr`]), the player's or the factory's?
@@ -227,9 +234,15 @@ fn unsafe_key(name: &str, own: &[(String, Vec<Binding>)], profile: &Profile) -> 
 
 /// The mouse input of `action`: the player's line on a mouse, else the mouse of the factory setting; empty without.
 fn mouse_input(action: &str, own: &[(String, Vec<Binding>)], profile: &Profile) -> String {
-    let mine = own.iter().filter(|(id, _)| id.starts_with("mo")).flat_map(|(_, list)| list.iter()).find(|b| b.action == action);
+    let mine = own
+        .iter()
+        .filter(|(id, _)| id.starts_with("mo"))
+        .flat_map(|(_, list)| list.iter())
+        .find(|b| b.action == action);
     mine.map(|b| b.input.clone())
-        .or_else(|| profile.defaults.get(action).and_then(|f| f.iter().find(|(f, _)| f == "mouse").map(|(_, i)| i.clone())))
+        .or_else(|| {
+            profile.defaults.get(action).and_then(|f| f.iter().find(|(f, _)| f == "mouse").map(|(_, i)| i.clone()))
+        })
         .unwrap_or_default()
 }
 
@@ -238,7 +251,8 @@ fn mouse_input(action: &str, own: &[(String, Vec<Binding>)], profile: &Profile) 
 /// readiness on the deck: both say the same number.
 pub fn missing(name: &str, own: &[(String, Vec<Binding>)], profile: &Profile) -> bool {
     game_binding::known(name, own, profile)
-        && (!matches!(game_binding::resolve(name, own, profile).how, How::Keyboard { .. }) || unsafe_key(name, own, profile))
+        && (!matches!(game_binding::resolve(name, own, profile).how, How::Keyboard { .. })
+            || unsafe_key(name, own, profile))
         && !stays_on_mouse(name, own, profile)
 }
 
@@ -293,7 +307,9 @@ fn hotkey_on(input: &str, hotkeys: &[Hotkey]) -> bool {
         (None, Some(n)) => Some(0x6F + n),
         (None, None) => rest.chars().next().filter(|_| rest.len() == 1).map(|c| c.to_ascii_uppercase() as u16),
     };
-    hotkeys.iter().any(|h| h.alt == has("alt") && h.ctrl == has("ctrl") && h.shift == has("shift") && Some(h.key) == code)
+    hotkeys
+        .iter()
+        .any(|h| h.alt == has("alt") && h.ctrl == has("ctrl") && h.shift == has("shift") && Some(h.key) == code)
 }
 
 /// The plan for the game actions `in_use`, with the bindings `own` and the factory setting `profile`; `hotkeys`
@@ -334,12 +350,18 @@ pub fn plan(
         };
         let outcome = if !known {
             Outcome::Unknown
-        } else if profile.no_keyboard.contains(action) && !matches!(resolved.how, How::NotSendable { .. } | How::MouseOnly) {
+        } else if profile.no_keyboard.contains(action)
+            && !matches!(resolved.how, How::NotSendable { .. } | How::MouseOnly)
+        {
             // The game drops a keyboard line here when it saves (also one that stands in the file now).
             Outcome::NoKeyboard
         } else if resolved.deleted {
             // A line of the player on a mouse beside the emptied one: a key would take its place ([`stays_on_mouse`]).
-            let own_mouse = own.iter().filter(|(id, _)| id.starts_with("mo")).flat_map(|(_, l)| l.iter()).any(|b| b.action == action);
+            let own_mouse = own
+                .iter()
+                .filter(|(id, _)| id.starts_with("mo"))
+                .flat_map(|(_, l)| l.iter())
+                .any(|b| b.action == action);
             if keep_deleted || resolved.group.is_empty() || own_mouse {
                 Outcome::Deleted
             } else {
@@ -361,14 +383,16 @@ pub fn plan(
             // line hid it, else a safe key of its own on the keyboard line; the stick and pad lines stay.
             let from = input.clone();
             let on_mouse = resolved.own
-                && own.iter().filter(|(id, _)| id.starts_with("mo")).flat_map(|(_, l)| l.iter()).any(|b| {
-                    b.action == action && b.input.eq_ignore_ascii_case(&from)
-                });
+                && own
+                    .iter()
+                    .filter(|(id, _)| id.starts_with("mo"))
+                    .flat_map(|(_, l)| l.iter())
+                    .any(|b| b.action == action && b.input.eq_ignore_ascii_case(&from));
             let safe_factory = profile
                 .defaults
                 .get(action)
                 .and_then(|fields| fields.iter().find(|(f, _)| f == "keyboard").map(|(_, i)| i.to_ascii_lowercase()))
-                .filter(|f| crate::anti_afk_key::parse(f).is_some() && !unsafe_input(&all, f))
+                .filter(|f| crate::game_keys::parse(f).is_some() && !unsafe_input(&all, f))
                 // Another action the player put on that key would answer too.
                 .filter(|f| {
                     !controls::conflicts(&all, action, "kb1", f).iter().any(|e| e.source == controls::Source::Mine)
@@ -420,9 +444,11 @@ pub fn count(items: &[Item]) -> Count {
         match item.outcome {
             // A mouse button that cannot move without a loss works with the mouse: no missing key.
             Outcome::HasKey | Outcome::Unknown | Outcome::NotSendable(_) => continue,
-            Outcome::Add(_) | Outcome::Move { .. } | Outcome::Relocate { .. } | Outcome::Restore { .. } | Outcome::Refill(_) => {
-                count.addable += 1
-            }
+            Outcome::Add(_)
+            | Outcome::Move { .. }
+            | Outcome::Relocate { .. }
+            | Outcome::Restore { .. }
+            | Outcome::Refill(_) => count.addable += 1,
             Outcome::Deleted => count.deleted += 1,
             Outcome::NoGroup | Outcome::NoFreeKey | Outcome::NoKeyboard => {}
         }
@@ -463,8 +489,11 @@ impl Record {
             self.entries.iter().map(|(a, g, i)| json!({"aktion": a, "gruppe": g, "taste": i})).collect();
         let moved: Vec<Value> =
             self.moved.iter().map(|(a, g, m, k)| json!({"aktion": a, "gruppe": g, "maus": m, "taste": k})).collect();
-        let relocated: Vec<Value> =
-            self.relocated.iter().map(|(a, g, o, k)| json!({"aktion": a, "gruppe": g, "vorher": o, "taste": k})).collect();
+        let relocated: Vec<Value> = self
+            .relocated
+            .iter()
+            .map(|(a, g, o, k)| json!({"aktion": a, "gruppe": g, "vorher": o, "taste": k}))
+            .collect();
         let refilled: Vec<Value> =
             self.refilled.iter().map(|(a, g, k)| json!({"aktion": a, "gruppe": g, "taste": k})).collect();
         let restored: Vec<Value> =
@@ -480,7 +509,11 @@ impl Record {
             return None;
         }
         let three = |e: &Value| -> Option<(String, String, String)> {
-            Some((e["aktion"].as_str()?.to_string(), e["gruppe"].as_str()?.to_string(), e["taste"].as_str()?.to_string()))
+            Some((
+                e["aktion"].as_str()?.to_string(),
+                e["gruppe"].as_str()?.to_string(),
+                e["taste"].as_str()?.to_string(),
+            ))
         };
         let entries = value["eintraege"].as_array()?.iter().filter_map(three).collect();
         let refilled = value["geloescht"].as_array().map(|l| l.iter().filter_map(three).collect()).unwrap_or_default();
@@ -489,7 +522,11 @@ impl Record {
             .map(|l| {
                 l.iter()
                     .filter_map(|e| {
-                        Some((e["aktion"].as_str()?.to_string(), e["gruppe"].as_str()?.to_string(), e["vorher"].as_str()?.to_string()))
+                        Some((
+                            e["aktion"].as_str()?.to_string(),
+                            e["gruppe"].as_str()?.to_string(),
+                            e["vorher"].as_str()?.to_string(),
+                        ))
                     })
                     .collect()
             })
@@ -579,25 +616,31 @@ pub fn apply(paths: &Paths, items: &[Item], now: i64) -> Result<Record, Failure>
             _ => None,
         })
         .collect();
-    let mice: Vec<(String, String, String)> = moved.iter().map(|(a, g, m, _)| (a.clone(), g.clone(), m.clone())).collect();
+    let mice: Vec<(String, String, String)> =
+        moved.iter().map(|(a, g, m, _)| (a.clone(), g.clone(), m.clone())).collect();
     let file = crate::joysticks::actionmaps_path(paths, None).ok_or(Failure::NoFile)?;
     let done = joysticks_write::fill(paths, &adds, &mice, &dropped, Some(&file))?;
     let record = Record { file, copy: done.backup, at: now, entries, moved, relocated, refilled, restored };
-    let _ = crate::jsonio::write_text_atomic(&paths.app_file(RECORD_FILE), &record.to_text(), crate::jsonio::Newline::Keep);
+    let _ =
+        crate::jsonio::write_text_atomic(&paths.app_file(RECORD_FILE), &record.to_text(), crate::jsonio::Newline::Keep);
     Ok(record)
 }
 
 /// What the writing of a plan does: the keys put in `(action, section, key)`, the own lines that go `(action, input
 /// with its device)`, and of them those that leave the factory key `(action, section, input with its device)`.
 #[allow(clippy::type_complexity)]
-pub fn writing_of(items: &[Item]) -> (Vec<(String, String, String)>, Vec<(String, String)>, Vec<(String, String, String)>) {
+pub fn writing_of(
+    items: &[Item],
+) -> (Vec<(String, String, String)>, Vec<(String, String)>, Vec<(String, String, String)>) {
     let mut adds = Vec::new();
     let mut dropped = Vec::new();
     let mut restored = Vec::new();
     for item in items {
         let (action, group) = (item.action.clone(), item.group.clone());
         match &item.outcome {
-            Outcome::Add(key) | Outcome::Move { key, .. } | Outcome::Refill(key) => adds.push((action, group, key.clone())),
+            Outcome::Add(key) | Outcome::Move { key, .. } | Outcome::Refill(key) => {
+                adds.push((action, group, key.clone()))
+            }
             Outcome::Relocate { from, key, on_mouse, .. } => {
                 if *on_mouse {
                     dropped.push((action.clone(), format!("mo1_{from}")));
@@ -624,8 +667,15 @@ pub fn writing_of(items: &[Item]) -> (Vec<(String, String, String)>, Vec<(String
 pub fn undo(paths: &Paths) -> Result<Vec<String>, Failure> {
     let record = load_record(paths).ok_or(Failure::Nothing)?;
     let items: Vec<(String, String)> = record.entries.iter().map(|(a, _, i)| (a.clone(), i.clone())).collect();
-    let undone =
-        joysticks_write::unfill(paths, &items, &record.moved, &record.relocated, &record.refilled, &record.restored, Some(&record.file));
+    let undone = joysticks_write::unfill(
+        paths,
+        &items,
+        &record.moved,
+        &record.relocated,
+        &record.refilled,
+        &record.restored,
+        Some(&record.file),
+    );
     match undone {
         Ok((_, found)) => {
             forget_record(paths);
@@ -707,11 +757,14 @@ mod tests {
         // 36 + 36 letters and digits, 2 × 12 F keys without Alt + F4, 2 × 10 keys of the number block, 2 × 21 of the
         // last stage.
         assert_eq!(set.len(), 36 + 36 + 23 + 20 + 42);
-        assert!(!set.iter().any(|k| k.ends_with("grave") || k.ends_with("enter") || k.ends_with("tab")), "console, window");
+        assert!(
+            !set.iter().any(|k| k.ends_with("grave") || k.ends_with("enter") || k.ends_with("tab")),
+            "console, window"
+        );
         assert_eq!((set[36].as_str(), set[72].as_str(), set[95].as_str()), ("lalt+a", "rctrl+f1", "rctrl+np_0"));
         assert_eq!(set[..36], main_set()[..], "the first stage comes first");
         for (n, key) in set.iter().enumerate() {
-            assert!(crate::anti_afk_key::parse(key).is_some(), "{key}");
+            assert!(crate::game_keys::parse(key).is_some(), "{key}");
             assert!(!set[..n].contains(key), "given once: {key}");
             let mods: Vec<&str> = key.split('+').rev().skip(1).collect();
             // One modifier, and only one that does nothing alone in the game: never Shift (afterburner, boost), never
@@ -739,7 +792,9 @@ mod tests {
     #[test]
     fn a_hotkey_of_verse_kit_on_an_f_key_or_the_number_block_is_seen() {
         let ctrl_f5 = [Hotkey::parse("Strg+F5").expect("hotkey")];
-        assert!(hotkey_on("lctrl+f5", &ctrl_f5) && !hotkey_on("lctrl+f6", &ctrl_f5) && !hotkey_on("lshift+f5", &ctrl_f5));
+        assert!(
+            hotkey_on("lctrl+f5", &ctrl_f5) && !hotkey_on("lctrl+f6", &ctrl_f5) && !hotkey_on("lshift+f5", &ctrl_f5)
+        );
         let last = |key: &str| LAST_STAGE.iter().any(|k| key.ends_with(&format!("+{k}")));
         assert!(
             key_set().iter().filter(|key| !last(key)).all(|key| hotkey_on(key, &every_key_held())),
@@ -770,25 +825,43 @@ mod tests {
         for n in 0..100 {
             factory.push(format!(r#"<action name="v_deck_{n}" UILabel="@d"/>"#));
         }
-        let xml = format!(r#"<ActionMaps><actionmap name="spaceship_general" UILabel="@g">{}</actionmap></ActionMaps>"#, factory.concat());
+        let xml = format!(
+            r#"<ActionMaps><actionmap name="spaceship_general" UILabel="@g">{}</actionmap></ActionMaps>"#,
+            factory.concat()
+        );
         let profile = Profile::from_xml(&xml).expect("profile");
         // 50 actions of the deck have a key (factory), 100 have none.
-        let deck: Vec<String> = held.iter().take(50).enumerate().map(|(n, _)| format!("v_held_{n}")).chain((0..100).map(|n| format!("v_deck_{n}"))).collect();
+        let deck: Vec<String> = held
+            .iter()
+            .take(50)
+            .enumerate()
+            .map(|(n, _)| format!("v_held_{n}"))
+            .chain((0..100).map(|n| format!("v_deck_{n}")))
+            .collect();
         assert_eq!(deck.len(), 150);
         let items = plan(&deck, &[], &profile, &[]);
-        assert!(!items.iter().any(|i| i.outcome == Outcome::NoFreeKey), "{:?}", items.iter().filter(|i| i.outcome == Outcome::NoFreeKey).count());
+        assert!(
+            !items.iter().any(|i| i.outcome == Outcome::NoFreeKey),
+            "{:?}",
+            items.iter().filter(|i| i.outcome == Outcome::NoFreeKey).count()
+        );
         assert_eq!(count(&items), Count { without_key: 100, deleted: 0, addable: 100 });
-        let given: Vec<&String> = items.iter().filter_map(|i| if let Outcome::Add(k) = &i.outcome { Some(k) } else { None }).collect();
+        let given: Vec<&String> =
+            items.iter().filter_map(|i| if let Outcome::Add(k) = &i.outcome { Some(k) } else { None }).collect();
         for base in ["i", "b", "c"] {
             assert!(!given.iter().any(|k| k.ends_with(&format!("+{base}"))), "a dangerous key alone: {base}");
         }
-        assert!(given.iter().any(|k| k.contains("+f")) && given.iter().any(|k| k.contains("np_")), "the later stages are used");
+        assert!(
+            given.iter().any(|k| k.contains("+f")) && given.iter().any(|k| k.contains("np_")),
+            "the later stages are used"
+        );
     }
 
     #[test]
     fn the_keys_go_out_stage_after_stage_when_the_earlier_ones_are_taken() {
         // VerseKit holds every Ctrl key and every Alt key with a letter or digit: the F keys come next.
-        let held: Vec<Hotkey> = every_key_held().into_iter().filter(|h| !h.shift && (h.alt != h.ctrl) && h.key < 0x60).collect();
+        let held: Vec<Hotkey> =
+            every_key_held().into_iter().filter(|h| !h.shift && (h.alt != h.ctrl) && h.key < 0x60).collect();
         let items = plan(&names(&["v_free", "v_free2"]), &own(""), &profile(), &held);
         assert_eq!(items[0].outcome, Outcome::Add("rctrl+f1".into()));
         assert_eq!(items[1].outcome, Outcome::Add("rctrl+f2".into()));
@@ -854,14 +927,23 @@ mod tests {
             <action name="v_deleted"><rebind input="kb1_"/><rebind input="mo1_mouse2"/></action>
         </actionmap>"#;
         // The deck presses the mouse button itself: it stays where it is, and nothing comes beside it.
-        let items = super::plan(&names(&["v_free", "v_mouse", "v_free2", "v_own", "v_deleted"]), &own(body), &profile(), &[], false);
+        let items = super::plan(
+            &names(&["v_free", "v_mouse", "v_free2", "v_own", "v_deleted"]),
+            &own(body),
+            &profile(),
+            &[],
+            false,
+        );
         for item in &items[..4] {
             assert_eq!(item.outcome, Outcome::HasKey, "{item:?}");
         }
         assert_eq!(items[4].outcome, Outcome::Deleted, "not filled beside the own mouse button");
         for name in ["v_free", "v_mouse", "v_free2", "v_own"] {
             let resolved = game_binding::resolve(name, &own(body), &profile());
-            assert!(matches!(&resolved.how, How::Keyboard { keys, .. } if keys.last().is_some_and(|k| k.is_mouse())), "{name}");
+            assert!(
+                matches!(&resolved.how, How::Keyboard { keys, .. } if keys.last().is_some_and(|k| k.is_mouse())),
+                "{name}"
+            );
             assert!(!stays_on_mouse(name, &own(body), &profile()) && !missing(name, &own(body), &profile()), "{name}");
         }
     }
@@ -912,7 +994,8 @@ mod tests {
 
     #[test]
     fn a_key_of_the_player_or_of_the_factory_is_never_touched() {
-        let body = r#"<actionmap name="spaceship_general"><action name="v_free"><rebind input="kb1_k"/></action></actionmap>"#;
+        let body =
+            r#"<actionmap name="spaceship_general"><action name="v_free"><rebind input="kb1_k"/></action></actionmap>"#;
         let items = plan(&names(&["v_free", "v_eject"]), &own(body), &profile(), &[]);
         assert_eq!(items[0].outcome, Outcome::HasKey, "own keyboard line");
         assert_eq!(items[1].outcome, Outcome::HasKey, "factory key");
@@ -973,9 +1056,19 @@ mod tests {
             &[(items[1].action.clone(), items[1].group.clone(), "rctrl+a".into())],
         )
         .expect("added");
-        let back = own(text.split("profileName=\"default\">").nth(1).and_then(|t| t.split("</ActionProfiles>").next()).expect("body"));
-        assert!(back.iter().flat_map(|(_, l)| l.iter()).any(|b| b.section == "vehicle_general" && b.input == "rctrl+a"), "{text}");
-        assert!(back.iter().flat_map(|(_, l)| l.iter()).any(|b| b.section == "spaceship_view" && b.input == "rctrl+6"), "{text}");
+        let back = own(text
+            .split("profileName=\"default\">")
+            .nth(1)
+            .and_then(|t| t.split("</ActionProfiles>").next())
+            .expect("body"));
+        assert!(
+            back.iter().flat_map(|(_, l)| l.iter()).any(|b| b.section == "vehicle_general" && b.input == "rctrl+a"),
+            "{text}"
+        );
+        assert!(
+            back.iter().flat_map(|(_, l)| l.iter()).any(|b| b.section == "spaceship_view" && b.input == "rctrl+6"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -1073,26 +1166,36 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let file = format!(r#"<ActionMaps version="1"><ActionProfiles version="1" profileName="default">{body}</ActionProfiles></ActionMaps>"#);
+        let file = format!(
+            r#"<ActionMaps version="1"><ActionProfiles version="1" profileName="default">{body}</ActionProfiles></ActionMaps>"#
+        );
         let text = joysticks_write::fill_text(&file, &adds, &[], &[]).expect("written");
         assert!(joysticks_write::keyboard_and_these_mice(&file, &text, &[]).is_ok(), "the stick and mouse lines stay");
         // The game keeps a keyboard line only before the stick lines of the action, as it writes it itself.
         for action in ["v_set_mining_mode", "v_set_salvage_mode"] {
             assert_eq!(first_rebind(&text, action).as_deref().map(|i| &i[..4]), Some("kb1_"), "{action}: {text}");
         }
-        let back = own(text.split("profileName=\"default\">").nth(1).and_then(|t| t.split("</ActionProfiles>").next()).expect("body"));
+        let back = own(text
+            .split("profileName=\"default\">")
+            .nth(1)
+            .and_then(|t| t.split("</ActionProfiles>").next())
+            .expect("body"));
         for (action, key) in [("v_set_mining_mode", mining), ("v_set_salvage_mode", salvage)] {
             let resolved = game_binding::resolve(action, &back, &profile);
             assert!(matches!(&resolved.how, How::Keyboard { input, .. } if input == key), "{action}: {resolved:?}");
             let lines: Vec<&Binding> = back.iter().flat_map(|(_, l)| l.iter()).filter(|b| b.action == action).collect();
-            assert!(lines.iter().any(|b| b.kind == crate::joysticks::Kind::Joystick && b.input == "button19"), "{action}: {lines:?}");
+            assert!(
+                lines.iter().any(|b| b.kind == crate::joysticks::Kind::Joystick && b.input == "button19"),
+                "{action}: {lines:?}"
+            );
         }
         // The game keeps one place for the keyboard and the mouse: no written action holds a line on both.
         for (action, ..) in &adds {
             let devices: Vec<crate::joysticks::Kind> =
                 back.iter().flat_map(|(_, l)| l.iter()).filter(|b| &b.action == action).map(|b| b.kind).collect();
             assert!(
-                !(devices.contains(&crate::joysticks::Kind::Keyboard) && devices.contains(&crate::joysticks::Kind::Mouse)),
+                !(devices.contains(&crate::joysticks::Kind::Keyboard)
+                    && devices.contains(&crate::joysticks::Kind::Mouse)),
                 "{action}: {devices:?}"
             );
         }
@@ -1101,8 +1204,13 @@ mod tests {
     /// The input of the first `rebind` of `action` in the text of a file.
     fn first_rebind(text: &str, action: &str) -> Option<String> {
         let document = joysticks_write::parse(text)?;
-        let node = document.descendants().find(|n| joysticks_write::is_element(*n, "action") && n.attribute("name") == Some(action))?;
-        node.children().find(|n| joysticks_write::is_element(*n, "rebind")).and_then(|r| r.attribute("input")).map(String::from)
+        let node = document
+            .descendants()
+            .find(|n| joysticks_write::is_element(*n, "action") && n.attribute("name") == Some(action))?;
+        node.children()
+            .find(|n| joysticks_write::is_element(*n, "rebind"))
+            .and_then(|r| r.attribute("input"))
+            .map(String::from)
     }
 
     /// As in the file of the player before beta 4: the key of the mining mode behind the line of the stick, the key of
@@ -1120,7 +1228,10 @@ mod tests {
             let first = first_rebind(&text, action).expect("a line");
             assert!(first.starts_with("kb1_rctrl+"), "{action}: the safe key first: {text}");
         }
-        assert!(text.contains("js2_button19") && text.contains("js1_button4") && text.contains("gp1_dpad_up"), "{text}");
+        assert!(
+            text.contains("js2_button19") && text.contains("js1_button4") && text.contains("gp1_dpad_up"),
+            "{text}"
+        );
         // The way back puts the old lines back.
         undo(&paths).expect("undone");
         let back = std::fs::read_to_string(&file).expect("file");
@@ -1233,7 +1344,11 @@ mod tests {
         std::fs::write(format!("{folder}/actionmaps.xml"), body).expect("maps");
         std::fs::write(format!("{game}/Game.log"), "x").expect("log");
         let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
-        std::fs::File::options().write(true).open(format!("{game}/Game.log")).and_then(|f| f.set_modified(at)).expect("age");
+        std::fs::File::options()
+            .write(true)
+            .open(format!("{game}/Game.log"))
+            .and_then(|f| f.set_modified(at))
+            .expect("age");
         let vars = [
             ("VERSEKIT_HOME", home.as_str()),
             ("HOME", home.as_str()),
@@ -1267,7 +1382,11 @@ mod tests {
     /// Makes the made-up game write its log now: it runs.
     fn game_starts(paths: &Paths) {
         let log = paths.game_log(None).expect("log");
-        std::fs::File::options().write(true).open(&log).and_then(|f| f.set_modified(std::time::SystemTime::now())).expect("now");
+        std::fs::File::options()
+            .write(true)
+            .open(&log)
+            .and_then(|f| f.set_modified(std::time::SystemTime::now()))
+            .expect("now");
     }
 
     #[test]
@@ -1307,7 +1426,8 @@ mod tests {
         assert!(!text.replace("\r\n", "").contains('\n'), "the line ends stay");
         assert!(text.contains("kb1_rctrl+b") && text.contains("kb1_rctrl+c") && text.contains("js1_button3"), "{text}");
         // The player gives v_free another key in the game afterwards: that line stays, only v_free2's goes.
-        std::fs::write(&file, String::from_utf8(now.clone()).expect("utf8").replace("kb1_rctrl+b", "kb1_k")).expect("changed");
+        std::fs::write(&file, String::from_utf8(now.clone()).expect("utf8").replace("kb1_rctrl+b", "kb1_k"))
+            .expect("changed");
         let found = undo(&paths).expect("undone");
         assert_eq!(found, vec!["v_free2".to_string()]);
         let after = std::fs::read_to_string(&file).expect("file");
@@ -1320,7 +1440,8 @@ mod tests {
     #[test]
     fn the_count_names_the_actions_without_a_key_and_the_deleted_ones_among_them() {
         let body = r#"<actionmap name="spaceship_general"><action name="v_deleted"><rebind input="kb1_"/></action></actionmap>"#;
-        let items = plan(&names(&["v_free", "v_mouse", "v_deleted", "v_eject", "gibt_es_nicht"]), &own(body), &profile(), &[]);
+        let items =
+            plan(&names(&["v_free", "v_mouse", "v_deleted", "v_eject", "gibt_es_nicht"]), &own(body), &profile(), &[]);
         assert_eq!(count(&items), Count { without_key: 2, deleted: 1, addable: 1 }, "v_mouse works with the mouse");
         assert_eq!(count(&[]), Count::default());
         let full = plan(&names(&["v_free"]), &own(""), &profile(), &every_key_held());
@@ -1359,7 +1480,8 @@ mod tests {
             </ActionMaps>"#,
         )
         .expect("profile");
-        let body = r#"<actionmap name="player"><action name="zoom_in"><rebind input="kb1_ralt+p"/></action></actionmap>"#;
+        let body =
+            r#"<actionmap name="player"><action name="zoom_in"><rebind input="kb1_ralt+p"/></action></actionmap>"#;
         let items = plan(&names(&["zoom_in", "zoom_out"]), &own(body), &profile, &[]);
         assert_eq!(
             items[0].outcome,
@@ -1374,7 +1496,13 @@ mod tests {
         );
         assert_eq!(
             items[1].outcome,
-            Outcome::Relocate { from: "ralt+o".into(), key: "rctrl+b".into(), alone: None, factory: true, on_mouse: false },
+            Outcome::Relocate {
+                from: "ralt+o".into(),
+                key: "rctrl+b".into(),
+                alone: None,
+                factory: true,
+                on_mouse: false
+            },
             "a factory key with Alt Gr gets a safe key of its own too"
         );
         assert!(missing("zoom_in", &own(body), &profile), "not safe: missing until it moved");
@@ -1382,7 +1510,8 @@ mod tests {
         assert_eq!(count(&items), Count { without_key: 2, deleted: 0, addable: 2 });
         assert!(alt_gr("ralt+p") && alt_gr("lshift+ralt+1") && !alt_gr("ralt") && !alt_gr("rctrl+p"));
         // Moved: safe, nothing missing.
-        let after = r#"<actionmap name="player"><action name="zoom_in"><rebind input="kb1_rctrl+a"/></action></actionmap>"#;
+        let after =
+            r#"<actionmap name="player"><action name="zoom_in"><rebind input="kb1_rctrl+a"/></action></actionmap>"#;
         assert!(!missing("zoom_in", &own(after), &profile));
     }
 
@@ -1398,7 +1527,11 @@ mod tests {
         assert_eq!(record.relocated.len(), 1);
         let text = std::fs::read_to_string(&file).expect("file");
         assert!(!text.contains("kb1_ralt+p") && text.contains("kb1_rctrl+b") && text.contains("js1_button7"), "{text}");
-        assert_eq!(count(&plan(&names(&["v_free"]), &read(), &profile(), &[])), Count::default(), "nothing missing after");
+        assert_eq!(
+            count(&plan(&names(&["v_free"]), &read(), &profile(), &[])),
+            Count::default(),
+            "nothing missing after"
+        );
         undo(&paths).expect("undone");
         let back = std::fs::read_to_string(&file).expect("file");
         assert!(back.contains("kb1_ralt+p") && !back.contains("lalt+lshift") && back.contains("js1_button7"), "{back}");
@@ -1422,13 +1555,24 @@ mod tests {
         let (paths, home, file) = world("maus", 7200, MOUSE_MAPS.as_bytes());
         let read = || own_of(&std::fs::read_to_string(&file).expect("file"));
         let items = vec![
-            Item { action: "v_free".into(), group: "spaceship_general".into(), outcome: Outcome::Move { mouse: "mouse4".into(), key: "rctrl+b".into() } },
-            Item { action: "v_free2".into(), group: "spaceship_general".into(), outcome: Outcome::Add("rctrl+c".into()) },
+            Item {
+                action: "v_free".into(),
+                group: "spaceship_general".into(),
+                outcome: Outcome::Move { mouse: "mouse4".into(), key: "rctrl+b".into() },
+            },
+            Item {
+                action: "v_free2".into(),
+                group: "spaceship_general".into(),
+                outcome: Outcome::Add("rctrl+c".into()),
+            },
         ];
         let record = apply(&paths, &items, 42).expect("written");
         assert_eq!(record.moved.len(), 1);
         let text = std::fs::read_to_string(&file).expect("file");
-        assert!(text.contains("mo1_mouse4") && text.contains("js1_button3"), "the mouse button moved, the stick stays: {text}");
+        assert!(
+            text.contains("mo1_mouse4") && text.contains("js1_button3"),
+            "the mouse button moved, the stick stays: {text}"
+        );
         assert!(!text.contains("kb1_mouse4"), "{text}");
         // Afterwards nothing is missing: every action of the deck has a key it can press.
         let again = plan(&names(&["v_free", "v_free2"]), &read(), &profile(), &[]);
@@ -1470,16 +1614,28 @@ mod tests {
         let items = plan(&names(&["v_eject"]), &read(), &profile, &[]);
         assert_eq!(
             items[0].outcome,
-            Outcome::Relocate { from: "ralt+y".into(), key: "rctrl+a".into(), alone: None, factory: true, on_mouse: false }
+            Outcome::Relocate {
+                from: "ralt+y".into(),
+                key: "rctrl+a".into(),
+                alone: None,
+                factory: true,
+                on_mouse: false
+            }
         );
         apply(&paths, &items, 42).expect("written");
         let text = std::fs::read_to_string(&file).expect("file");
-        assert!(text.contains("kb1_rctrl+a") && text.contains("js1_button3"), "an own keyboard line beside the stick: {text}");
+        assert!(
+            text.contains("kb1_rctrl+a") && text.contains("js1_button3"),
+            "an own keyboard line beside the stick: {text}"
+        );
         assert!(!text.contains("kb1_ralt"), "no Alt Gr written: {text}");
         assert!(!missing("v_eject", &read(), &profile), "safe now");
         undo(&paths).expect("undone");
         let back = std::fs::read_to_string(&file).expect("file");
-        assert!(!back.contains("kb1_") && back.contains("js1_button3"), "the own line goes, the factory key counts again: {back}");
+        assert!(
+            !back.contains("kb1_") && back.contains("js1_button3"),
+            "the own line goes, the factory key counts again: {back}"
+        );
         let _ = std::fs::remove_dir_all(home);
     }
 
@@ -1498,28 +1654,39 @@ mod tests {
             .chain(letters().map(|c| format!("lshift+{c}")))
             .filter(|k| !matches!(k.as_str(), "i" | "b" | "lctrl+c"))
             .collect();
-        let mut factory: Vec<String> =
-            held.iter().enumerate().map(|(n, k)| format!(r#"<action name="v_held_{n}" UILabel="@h" keyboard="{k}"/>"#)).collect();
+        let mut factory: Vec<String> = held
+            .iter()
+            .enumerate()
+            .map(|(n, k)| format!(r#"<action name="v_held_{n}" UILabel="@h" keyboard="{k}"/>"#))
+            .collect();
         factory.push(r#"<action name="v_power_toggle_thrusters" UILabel="@t" keyboard="i"/>"#.into());
         factory.push(r#"<action name="v_eject" UILabel="@e" keyboard="b"/>"#.into());
         factory.push(r#"<action name="v_self_destruct" UILabel="@s" keyboard="lctrl+c"/>"#.into());
         factory.extend((0..100).map(|n| format!(r#"<action name="v_deck_{n}" UILabel="@d"/>"#)));
-        let xml = format!(r#"<ActionMaps><actionmap name="spaceship_general" UILabel="@g">{}</actionmap></ActionMaps>"#, factory.concat());
+        let xml = format!(
+            r#"<ActionMaps><actionmap name="spaceship_general" UILabel="@g">{}</actionmap></ActionMaps>"#,
+            factory.concat()
+        );
         let profile = Profile::from_xml(&xml).expect("profile");
-        let alt_gr_keys: Vec<String> =
-            (b'a'..=b'z').chain(b'0'..=b'9').map(|c| format!("ralt+{}", c as char)).chain((1..=4).map(|n| format!("ralt+f{n}"))).collect();
+        let alt_gr_keys: Vec<String> = (b'a'..=b'z')
+            .chain(b'0'..=b'9')
+            .map(|c| format!("ralt+{}", c as char))
+            .chain((1..=4).map(|n| format!("ralt+f{n}")))
+            .collect();
         let mut lines = String::new();
         for (n, key) in alt_gr_keys.iter().enumerate() {
-            lines.push_str(&format!("   <action name=\"v_deck_{n}\">\r\n    <rebind input=\"kb1_{key}\"/>\r\n   </action>\r\n"));
+            lines.push_str(&format!(
+                "   <action name=\"v_deck_{n}\">\r\n    <rebind input=\"kb1_{key}\"/>\r\n   </action>\r\n"
+            ));
         }
         for n in 40..61 {
-            lines.push_str(&format!("   <action name=\"v_deck_{n}\">\r\n    <rebind input=\"kb1_\"/>\r\n   </action>\r\n"));
+            lines.push_str(&format!(
+                "   <action name=\"v_deck_{n}\">\r\n    <rebind input=\"kb1_\"/>\r\n   </action>\r\n"
+            ));
         }
         lines.push_str("   <action name=\"v_deck_61\">\r\n    <rebind input=\"js1_button3\"/>\r\n   </action>\r\n");
-        let maps = MAPS.replace(
-            "   <action name=\"v_free2\">\r\n    <rebind input=\"js1_button3\"/>\r\n   </action>\r\n",
-            &lines,
-        );
+        let maps = MAPS
+            .replace("   <action name=\"v_free2\">\r\n    <rebind input=\"js1_button3\"/>\r\n   </action>\r\n", &lines);
         let deck: Vec<String> =
             (0..100).map(|n| format!("v_deck_{n}")).chain((0..50).map(|n| format!("v_held_{n}"))).collect();
         assert_eq!(deck.len(), 150);

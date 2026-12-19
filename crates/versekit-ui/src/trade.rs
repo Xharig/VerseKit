@@ -19,10 +19,10 @@
 //! age and distance are written, a pair of toggle buttons, a job that runs
 //! beside the page and tells it when it is done.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{SystemTime, UNIX_EPOCH};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{Align, Layout, Rect, RichText, Sense, Ui, vec2};
 use versekit_core::erkul_slots::ErkulData;

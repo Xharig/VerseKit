@@ -920,9 +920,12 @@ fn outlets_of_place(ui: &mut Ui, scheme: &Scheme, state: &mut ShopsState) {
         return;
     }
     ui.label(
-        RichText::new(tf("s_ld_shops_hier", &[("0", Arg::from(place.as_str())), ("1", Arg::from(counted(outlets.len())))]))
-            .strong()
-            .color(color(scheme.accent)),
+        RichText::new(tf(
+            "s_ld_shops_hier",
+            &[("0", Arg::from(place.as_str())), ("1", Arg::from(counted(outlets.len())))],
+        ))
+        .strong()
+        .color(color(scheme.accent)),
     );
     let mut opened = None;
     for (n, (at, count)) in outlets.iter().enumerate() {
@@ -1477,13 +1480,24 @@ mod tests {
     fn the_field_offers_places_and_shops_and_the_name_of_a_shop_opens_it() {
         let mut state = state_with_shops();
         let names = place_suggestions(&state.catalog.places(), &state.catalog.outlet_names());
-        assert_eq!(names, ["Area18", "Lorville", "CenterMass", "Cool Corner", "Dumpers"], "a shop named like a place once");
+        assert_eq!(
+            names,
+            ["Area18", "Lorville", "CenterMass", "Cool Corner", "Dumpers"],
+            "a shop named like a place once"
+        );
         state.type_place("centermass");
         assert_eq!(state.open_outlet_name().as_deref(), Some("CenterMass"));
         assert_eq!(state.place.as_deref(), Some("Lorville"), "at its place");
-        let offer: Vec<(String, f64)> =
-            state.outlet_offers(state.outlet_index().unwrap()).into_iter().map(|(i, p)| (state.entries[i].name.clone(), p)).collect();
-        assert_eq!(offer, [("Arctic".to_string(), 120.0), ("Helmet".to_string(), 300.0)], "what it sells, its price there");
+        let offer: Vec<(String, f64)> = state
+            .outlet_offers(state.outlet_index().unwrap())
+            .into_iter()
+            .map(|(i, p)| (state.entries[i].name.clone(), p))
+            .collect();
+        assert_eq!(
+            offer,
+            [("Arctic".to_string(), 120.0), ("Helmet".to_string(), 300.0)],
+            "what it sells, its price there"
+        );
         // The search narrows the offer as it narrows the list.
         state.search = "helm".into();
         assert_eq!(state.outlet_offers(state.outlet_index().unwrap()).len(), 1);

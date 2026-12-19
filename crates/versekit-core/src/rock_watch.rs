@@ -168,7 +168,8 @@ pub fn read_picture(bitmap: &Bitmap, area: refinery::Area, reader: &mut Reader) 
     let merged = scan::merge(&passes);
     let check = |read: &Read| crop(bitmap, read.frame).is_some_and(|gray| scan::zero_or_eight(read, &gray));
     let mut sure = Sure::of(&merged, check);
-    sure.with_head = merged.resistance.as_ref().and_then(|r| bright_colour(bitmap, r.frame)).is_some_and(scan::is_head_green);
+    sure.with_head =
+        merged.resistance.as_ref().and_then(|r| bright_colour(bitmap, r.frame)).is_some_and(scan::is_head_green);
     Ok(Some(sure))
 }
 
@@ -228,7 +229,12 @@ pub struct Line {
 /// The lines for what the watch holds: the answer whether the rock cracks with `loadout`, and its rough worth by
 /// `price` (per SCU of a material). Nothing while no panel was seen; each line only where `show` (answer, worth)
 /// asks for it; the worth only where it is known.
-pub fn lines(state: &State, loadout: &crate::rock_crack::Loadout, price: impl Fn(&str) -> Option<f64>, show: (bool, bool)) -> Vec<Line> {
+pub fn lines(
+    state: &State,
+    loadout: &crate::rock_crack::Loadout,
+    price: impl Fn(&str) -> Option<f64>,
+    show: (bool, bool),
+) -> Vec<Line> {
     use crate::rock_crack::{self as crack, Rock, Verdict};
     let mut out = Vec::new();
     // Nothing read (no panel, or a chunk not scanned yet): no lines.
@@ -237,7 +243,8 @@ pub fn lines(state: &State, loadout: &crate::rock_crack::Loadout, price: impl Fn
     }
     let lang = crate::language::current();
     if show.0 {
-        let rock = Rock { mass: state.sure.mass, resistance: state.sure.resistance, instability: state.sure.instability };
+        let rock =
+            Rock { mass: state.sure.mass, resistance: state.sure.resistance, instability: state.sure.instability };
         let verdict =
             if state.sure.with_head { crack::assess_with_head(&rock, loadout) } else { crack::assess(&rock, loadout) };
         let good = matches!(verdict, Verdict::Known(found) if found.band.cracks());
@@ -278,8 +285,11 @@ impl Watch {
         known: Vec<(String, [i64; 4])>,
         wake: impl Fn() + Send + 'static,
     ) -> Option<Watch> {
-        let shared =
-            Arc::new(Shared { state: Mutex::new(State::default()), stop: AtomicBool::new(false), mining: AtomicBool::new(false) });
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State::default()),
+            stop: AtomicBool::new(false),
+            mining: AtomicBool::new(false),
+        });
         let inner = shared.clone();
         let thread = std::thread::Builder::new()
             .name("stein-wache".into())
@@ -407,7 +417,13 @@ impl Beat {
     }
 }
 
-fn run_loop(shared: &Shared, source: &mut dyn Source, reader: &mut Reader, known: Vec<(String, [i64; 4])>, wake: &dyn Fn()) {
+fn run_loop(
+    shared: &Shared,
+    source: &mut dyn Source,
+    reader: &mut Reader,
+    known: Vec<(String, [i64; 4])>,
+    wake: &dyn Fn(),
+) {
     let mut beat = Beat { known, ..Beat::default() };
     while !shared.stop.load(Ordering::Relaxed) {
         let started = Instant::now();

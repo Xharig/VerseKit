@@ -24,7 +24,8 @@ use super::State;
 use crate::language::{self, Lang};
 
 /// The text keys of the eight directions, from north clockwise.
-pub const DIRECTIONS: [&str; 8] = ["tm_hr_n", "tm_hr_no", "tm_hr_o", "tm_hr_so", "tm_hr_s", "tm_hr_sw", "tm_hr_w", "tm_hr_nw"];
+pub const DIRECTIONS: [&str; 8] =
+    ["tm_hr_n", "tm_hr_no", "tm_hr_o", "tm_hr_so", "tm_hr_s", "tm_hr_sw", "tm_hr_w", "tm_hr_nw"];
 
 /// A heading between 0 (inclusive) and 360 (exclusive).
 pub fn normalized(heading: f64) -> f64 {

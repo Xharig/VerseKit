@@ -88,12 +88,7 @@ impl MenuFont {
         unsafe {
             let mut metrics: NONCLIENTMETRICSW = std::mem::zeroed();
             metrics.cbSize = std::mem::size_of::<NONCLIENTMETRICSW>() as u32;
-            let asked = SystemParametersInfoW(
-                SPI_GETNONCLIENTMETRICS,
-                metrics.cbSize,
-                (&raw mut metrics).cast(),
-                0,
-            );
+            let asked = SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, metrics.cbSize, (&raw mut metrics).cast(), 0);
             if asked == 0 {
                 return None;
             }
@@ -188,7 +183,13 @@ pub fn draw(dc: HDC, rect: RECT, font: HFONT, text: Option<&str>, selected: bool
         let old = SelectObject(dc, font as HGDIOBJ);
         SetBkMode(dc, TRANSPARENT as i32);
         SetTextColor(dc, color);
-        DrawTextW(dc, chars.as_ptr(), chars.len() as i32, &mut room, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextW(
+            dc,
+            chars.as_ptr(),
+            chars.len() as i32,
+            &mut room,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
         SelectObject(dc, old);
     }
 }

@@ -27,9 +27,9 @@
 //! so that the window keeps drawing; the program starts anew afterwards (`take_restart`), because the modules
 //! hold their data in memory and would write it over the files just restored.
 
-use versekit_core::language::SpawnWithLanguage as _;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::RichText;
 use versekit_core::backup::{self, BindingsError, Change, Found, PreviewItem, RestoreError, Restored, WriteError};
@@ -69,7 +69,11 @@ impl ControlsAsk {
 
     /// Is there something that only adds (saved profiles, character templates)?
     fn has_additive(&self) -> bool {
-        if self.by_channel() { self.channels.iter().any(ChannelContents::has_additive) } else { !self.profiles.is_empty() }
+        if self.by_channel() {
+            self.channels.iter().any(ChannelContents::has_additive)
+        } else {
+            !self.profiles.is_empty()
+        }
     }
 
     /// Is there something the game works with now (active binding; by channel also game settings and `user.cfg`)?
@@ -136,10 +140,8 @@ fn change_word(change: Change) -> String {
 /// The lines of the look: one for the data folder, one for each channel of the game.
 fn look_lines(look: &Look) -> Vec<String> {
     let (replaced, new, same) = counted(look.data.iter());
-    let mut lines = vec![tf(
-        "sich_vorschau",
-        &[("0", Arg::from(replaced)), ("1", Arg::from(new)), ("2", Arg::from(same))],
-    )];
+    let mut lines =
+        vec![tf("sich_vorschau", &[("0", Arg::from(replaced)), ("1", Arg::from(new)), ("2", Arg::from(same))])];
     for channel in &look.game {
         if channel.installed {
             let (replaced, new, same) = counted(channel.additive.iter().chain(&channel.active));
@@ -337,8 +339,9 @@ impl SamplePage {
         let (write_label, read_label) = (t("sich_schreiben"), t("sich_lesen"));
         let busy = self.backup_busy();
         ui.horizontal_wrapped(|row| {
-            let button =
-                widgets::Button::new(&write_label, ButtonKind::Strong, scheme).icon("download").blocked(busy.as_deref());
+            let button = widgets::Button::new(&write_label, ButtonKind::Strong, scheme)
+                .icon("download")
+                .blocked(busy.as_deref());
             write = row.add(button).clicked();
             let button = widgets::Button::new(&read_label, ButtonKind::Normal, scheme)
                 .icon("archive-restore")
@@ -370,7 +373,8 @@ impl SamplePage {
         let label = tf("sich_auto_behalten", &[("0", Arg::from(keep))]);
         ui.horizontal_wrapped(|row| {
             row.add(egui::Label::new(&label));
-            let slider = widgets::Slider::new(&mut keep, backup_auto::KEEP_MIN, backup_auto::KEEP_MAX, scheme).on_release();
+            let slider =
+                widgets::Slider::new(&mut keep, backup_auto::KEEP_MIN, backup_auto::KEEP_MAX, scheme).on_release();
             if row.add(slider).changed() {
                 backup_auto::set_keep(paths, keep);
             }
@@ -380,7 +384,11 @@ impl SamplePage {
         let folder = backup_auto::folder(paths);
         let busy = self.backup_busy();
         let read = ui
-            .add(widgets::Button::new(&t("sich_auto_lesen"), ButtonKind::Normal, scheme).icon("clock").blocked(busy.as_deref()))
+            .add(
+                widgets::Button::new(&t("sich_auto_lesen"), ButtonKind::Normal, scheme)
+                    .icon("clock")
+                    .blocked(busy.as_deref()),
+            )
             .clicked();
         if read && self.backup_free() {
             let start = std::path::Path::new(&folder).is_dir().then_some(folder.as_str());
@@ -564,8 +572,7 @@ impl SamplePage {
                     .map_or_else(|| target.clone(), |n| n.to_string_lossy().into_owned());
                 match outcome {
                     Ok(written) => {
-                        let mut said =
-                            tf("sich_fertig", &[("0", Arg::from(written.count)), ("1", Arg::from(name))]);
+                        let mut said = tf("sich_fertig", &[("0", Arg::from(written.count)), ("1", Arg::from(name))]);
                         // ⚠ A backup with files missing is no plain success: said as a warning, with the names.
                         let left = written.left_out.len();
                         if left > 0 {
@@ -922,7 +929,7 @@ mod tests {
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with(start))
+            .filter(|name| name.starts_with(start) && !name.ends_with(".versekit-vorher"))
             .collect();
         found.sort();
         found
@@ -1204,9 +1211,7 @@ mod tests {
                         .map(|channel| ChannelPreview {
                             channel: channel.to_string(),
                             installed: channel == "LIVE",
-                            additive: (0..30)
-                                .map(|n| item(format!("mappings/profil-{n}.xml"), Change::New))
-                                .collect(),
+                            additive: (0..30).map(|n| item(format!("mappings/profil-{n}.xml"), Change::New)).collect(),
                             active: vec![item("user.cfg".to_string(), Change::Replaced)],
                         })
                         .to_vec();
@@ -1582,11 +1587,8 @@ mod tests {
         )
         .unwrap();
         let no_controls = folder.join("ohne.zip");
-        std::fs::write(
-            &no_controls,
-            archive_of(&[("Bauplaene/x.json", b"[2]"), (backup::INFO_FILE, info.as_bytes())]),
-        )
-        .unwrap();
+        std::fs::write(&no_controls, archive_of(&[("Bauplaene/x.json", b"[2]"), (backup::INFO_FILE, info.as_bytes())]))
+            .unwrap();
         let mut bench = Bench::new(page);
         // No controls in the file: no question at all, the program starts anew.
         bench.page.backup.phase = Phase::Opening(Pending::answered(Some(no_controls.to_string_lossy().into_owned())));
@@ -1618,17 +1620,26 @@ mod tests {
         let texts = bench.settle();
         assert!(shows(&texts, &language::t("sich_lead")), "what a backup is: {texts:?}");
         assert!(shows(&texts, &language::t("sich_was")), "and what comes along");
-        assert!(shows(&texts, &language::t("sich_schreiben")) && shows(&texts, &language::t("sich_lesen")), "{texts:?}");
+        assert!(
+            shows(&texts, &language::t("sich_schreiben")) && shows(&texts, &language::t("sich_lesen")),
+            "{texts:?}"
+        );
         assert!(!bench.page.backup_open(), "nothing is open before a click");
         bench.click(&language::t("sich_schreiben"));
         bench.settle();
-        assert!(matches!(bench.page.backup.phase, Phase::Saving(_)), "the dialog of the place, without the choice first");
+        assert!(
+            matches!(bench.page.backup.phase, Phase::Saving(_)),
+            "the dialog of the place, without the choice first"
+        );
         assert_eq!(file_dialog::stand_in::stop(), ["save"]);
         bench.page.backup.phase = Phase::Idle;
         file_dialog::stand_in::start();
         bench.click(&language::t("sich_lesen"));
         bench.settle();
-        assert!(matches!(bench.page.backup.phase, Phase::Opening(_)), "the dialog of the file, without the choice first");
+        assert!(
+            matches!(bench.page.backup.phase, Phase::Opening(_)),
+            "the dialog of the file, without the choice first"
+        );
         // While that dialog is open both buttons wait, with the reason: a second click opens no second dialog.
         assert_eq!(bench.page.backup_busy(), Some(language::t("s_hgl_dialog_offen")));
         bench.click(&language::t("sich_schreiben"));

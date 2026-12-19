@@ -7,7 +7,7 @@ der Selbsttest ohne Netz prüfen kann, ob VerseKit genau dieses Format schreibt.
 | | |
 |---|---|
 | Quelle | [github.com/krt-profit/basetool](https://github.com/krt-profit/basetool) |
-| Stand | Tag `v1.27.10`, Commit `268d274dd1d2a72ae80154d0e59e5b6757a07f9f` (06.12.2026; Inhalt wie v1.27.9): alle Schemas, alle Beispiele und `fehlercodes.md` |
+| Stand | Tag `v1.30.0`, Commit `c1d2c407c80924dd0dde6559023690b6ecfd5f08` (17.12.2026): alle Schemas, alle Beispiele und `fehlercodes.md`. Gegenüber v1.27.10 neu: das Feld `rsiName` in `item-ref` (Schiffstyp nach dem Namen aus dem RSI-Shop) mit zwei Beispielen |
 | Lizenz | GPL-3.0 — wie VerseKit |
 | Urheber | greluc (KRT) und die Mitwirkenden am Basetool |
 

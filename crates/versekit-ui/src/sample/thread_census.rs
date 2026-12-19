@@ -180,6 +180,7 @@ fn a_page_on_real_data_starts_no_reading_of_this_computers_game_log() {
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "the census test failed: {text}");
-    let unnamed = text.lines().find_map(|line| line.strip_prefix("census_unnamed=")).expect("the census prints its result");
+    let unnamed =
+        text.lines().find_map(|line| line.strip_prefix("census_unnamed=")).expect("the census prints its result");
     assert_eq!(unnamed.trim(), "0", "threads left behind: {text}");
 }

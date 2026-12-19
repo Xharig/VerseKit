@@ -1352,6 +1352,14 @@ const BACKUP_NOTE: &str = ".urtext.json";
 ///
 /// When the copy fails; then nothing may be written.
 pub fn backup_game_file(paths: &Paths, target: &str) -> std::io::Result<Option<String>> {
+    backup_game_file_with(paths, target, &jsonio::copy2)
+}
+
+/// How a file is copied: from, to.
+type CopyFn<'a> = &'a dyn Fn(&str, &str) -> std::io::Result<()>;
+
+/// [`backup_game_file`] with the way the file is copied given, so a test can make a copy that breaks off.
+fn backup_game_file_with(paths: &Paths, target: &str, copy: CopyFn<'_>) -> std::io::Result<Option<String>> {
     if !game_ini::is_file(target) {
         return Ok(None);
     }
@@ -1380,7 +1388,7 @@ pub fn backup_game_file(paths: &Paths, target: &str) -> std::io::Result<Option<S
         None => base,
         Some(n) => format!("{base}-{:02}", n + 1),
     };
-    jsonio::copy2(target, &backup)?;
+    copy(target, &backup)?;
     if let Some(note) = injection::origtext_note_of(paths, target) {
         let text = jsonio::dumps(&Value::Object(note), None, false);
         if let Err(error) = jsonio::write_text_atomic(&companion(&backup), &text, jsonio::Newline::Keep) {
@@ -1395,6 +1403,28 @@ fn file_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// The name of the copy of the state before the first writing of VerseKit: `<file>.versekit-vorher`. It is made
+/// once, never cut and never made again, so the oldest state stays whatever the later copies do.
+pub const FIRST_STATE_MARK: &str = ".versekit-vorher";
+
+/// The error of a writing that stopped for want of a copy: it says so, with the cause.
+fn without_copy(error: &std::io::Error) -> std::io::Error {
+    std::io::Error::new(error.kind(), format!("{} ({error})", language::t("s_gf_ohne_kopie")))
+}
+
+/// Keeps the file as it is once as `<file>.versekit-vorher` (beside it and renamed, so that a copy that breaks off never
+/// stands there as the state before). Nothing happens where the file is not there, empty, or kept already.
+fn keep_first_state(target: &str) -> std::io::Result<()> {
+    let first = format!("{target}{FIRST_STATE_MARK}");
+    if !game_ini::is_file(target)
+        || std::fs::metadata(target).is_ok_and(|m| m.len() == 0)
+        || std::path::Path::new(&first).exists()
+    {
+        return Ok(());
+    }
+    crate::usercfg::keep_once(target, &first)
+}
+
 /// Replace a game file after a copy of it; only when the writing worked are
 /// the oldest copies cut to `keep`. A writing that fails takes its copy back,
 /// so that failed tries (a write-protected file, again every five minutes) do not
@@ -1404,7 +1434,37 @@ fn file_name(path: &str) -> String {
 ///
 /// When the copy or the writing fails; then the file is as it was.
 pub fn replace_game_file(paths: &Paths, target: &str, bytes: &[u8], keep: usize) -> std::io::Result<Option<String>> {
-    let backup = backup_game_file(paths, target)?;
+    replace_game_file_with(paths, target, bytes, keep, &jsonio::copy2)
+}
+
+/// [`replace_game_file`] with the way the copy is made given, so a test can make a copy that breaks off.
+fn replace_game_file_with(
+    paths: &Paths,
+    target: &str,
+    bytes: &[u8],
+    keep: usize,
+    copy: CopyFn<'_>,
+) -> std::io::Result<Option<String>> {
+    // ⚠ Every writing of a game file goes through here: nothing is written without the copies. A file that is there
+    // but cannot be looked at counts as there (not as missing), and a copy that cannot be made, or that is not as
+    // large as the file, stops the writing; the player is told so.
+    match std::fs::metadata(target) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(without_copy(&error)),
+    }
+    // The state before the first writing of VerseKit, kept for good (never cut).
+    keep_first_state(target).map_err(|error| without_copy(&error))?;
+    // A full backup in the data folder; it never stops the writing.
+    crate::backup_auto::before_write(paths);
+    let backup = backup_game_file_with(paths, target, copy).map_err(|error| without_copy(&error))?;
+    if let Some(made) = &backup {
+        let same = std::fs::metadata(made).map(|c| c.len()).ok() == std::fs::metadata(target).map(|t| t.len()).ok();
+        if !same {
+            let _ = remove_backup(made);
+            return Err(without_copy(&std::io::Error::other("the copy is not as large as the file")));
+        }
+    }
     if let Err(error) = injection::write_game_file(target, bytes) {
         if let Some(copy) = &backup
             && let Err(cleanup) = remove_backup(copy)

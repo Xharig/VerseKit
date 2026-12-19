@@ -17,10 +17,13 @@
 
 //! The game telemetry of Star Citizen (from 5.0): the game serves a gRPC stream on this computer, VerseKit reads it.
 //!
-//! Rules of this module: it connects only to `127.0.0.1`, calls only `TelemetryStream` (the other methods of the
-//! service are not in `telemetry/telemetry.proto` and cannot be called), switches nothing in the game, writes into
-//! it only a missing passphrase ([`passphrase`]), sends no value anywhere, and a missing server is the normal state, not an error: nothing is logged or reported then.
+//! Rules of this module: it connects only to `127.0.0.1`, reads the stream `TelemetryStream`, triggers only the game
+//! actions of [`action::GameAction`] and only for a press of the player (never from a reading, a timer or the
+//! anti-AFK; never self-destruction, ejecting, the emergency exit or firing), switches no setting of the game, writes
+//! into it only a missing passphrase ([`passphrase`]), sends no value anywhere, and a missing server is the normal
+//! state, not an error: nothing is logged or reported then.
 
+pub mod action;
 pub mod biometrics;
 pub mod board;
 pub mod catalog;
@@ -56,12 +59,24 @@ pub fn enabled(paths: &Paths) -> bool {
 /// The port the game serves the telemetry on.
 pub const PORT: u16 = 2942;
 
-/// The only address VerseKit connects to.
+/// The command of the `user.cfg` that moves the port of the telemetry (from 5.0).
+pub const PORT_CVAR: &str = "grpc.client.server.port";
+
+/// The port a `user.cfg` value names: a number from 1024 to 65535 (what the game accepts); `None` for anything else,
+/// then the standard port stands.
+pub fn port_in(value: Option<&str>) -> Option<u16> {
+    value?.trim().parse::<u16>().ok().filter(|port| *port >= 1024)
+}
+
+/// The only address VerseKit connects to; only its port can be moved by the `user.cfg` ([`PORT_CVAR`]).
 pub const ADDRESS: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, PORT));
 
 /// How long a group of values stays valid after its last message. The game sends about 20 messages a second
 /// and leaves out what is not there (the ship group on foot).
 pub const FRESH: Duration = Duration::from_millis(1500);
+
+/// Where the details of the tracked contract stand: the game sends them only when they change.
+const CONTRACT_DETAILS: [u32; 4] = [6, 2, 7, 2];
 
 /// The values read so far.
 #[derive(Clone, Debug, Default)]
@@ -71,6 +86,9 @@ pub struct State {
     events: [u32; 7],
     last_event: Option<u8>,
     messages: u64,
+    /// The details of the tracked contract (`ActorState.tracked_contract.details`) with the revision they came with:
+    /// the game sends them only when they change, otherwise just the revision.
+    contract: Option<(u64, Vec<u8>)>,
     /// The fields `telemetry.proto` does not name, with the last value of each, where they are collected
     /// ([`Reader::collect_unknown`]).
     unknown: Option<std::collections::BTreeMap<String, String>>,
@@ -86,7 +104,11 @@ impl State {
             let Raw::Bytes(bytes) = raw else { continue };
             match number {
                 5 => self.count_events(bytes),
-                1 | 3 | 4 | 6 | 7 | 8 | 9 => self.groups[number as usize] = Some((bytes.to_vec(), now)),
+                6 => {
+                    self.keep_contract(bytes);
+                    self.groups[6] = Some((bytes.to_vec(), now));
+                }
+                1 | 3 | 4 | 7 | 8 | 9 => self.groups[number as usize] = Some((bytes.to_vec(), now)),
                 _ => {}
             }
         }
@@ -95,6 +117,33 @@ impl State {
         }
         self.messages += 1;
         true
+    }
+
+    /// Remembers the contract details of an actor frame: new details replace the old ones, the same revision without
+    /// details keeps them, no contract or another revision without details drops them.
+    fn keep_contract(&mut self, frame: &[u8]) {
+        let contract = wire::fields(frame)
+            .and_then(|f| match wire::last(&f, 2) {
+                Some(Raw::Bytes(state)) => wire::fields(state),
+                _ => None,
+            })
+            .and_then(|f| match wire::last(&f, 7) {
+                Some(Raw::Bytes(contract)) => wire::fields(contract),
+                _ => None,
+            });
+        let Some(contract) = contract else {
+            self.contract = None;
+            return;
+        };
+        let revision = match wire::last(&contract, 1) {
+            Some(Raw::Varint(v)) => v,
+            _ => 0,
+        };
+        match wire::last(&contract, 2) {
+            Some(Raw::Bytes(details)) => self.contract = Some((revision, details.to_vec())),
+            _ if self.contract.as_ref().is_some_and(|(kept, _)| *kept == revision) => {}
+            _ => self.contract = None,
+        }
     }
 
     fn count_events(&mut self, bytes: &[u8]) {
@@ -114,6 +163,11 @@ impl State {
         }
     }
 
+    /// A state that keeps the fields `telemetry.proto` does not name ([`State::unknown`]), for reading a recording.
+    pub fn collecting_unknown() -> Self {
+        Self { unknown: Some(Default::default()), ..Self::default() }
+    }
+
     /// The unknown fields seen so far: path of field numbers and last value; empty where none are collected.
     pub fn unknown(&self) -> Vec<(&str, &str)> {
         self.unknown.iter().flatten().map(|(path, value)| (path.as_str(), value.as_str())).collect()
@@ -129,6 +183,11 @@ impl State {
         self.group(number, now).is_some()
     }
 
+    /// Whether the debug values of the game group (`DebugInfo`) are in the stream at `now`.
+    pub fn has_debug(&self, now: Instant) -> bool {
+        self.message(&[9, 5], now).is_some()
+    }
+
     fn group(&self, number: u32, now: Instant) -> Option<&[u8]> {
         let (bytes, at) = self.groups.get(number as usize)?.as_ref()?;
         (now.saturating_duration_since(*at) <= FRESH).then_some(bytes.as_slice())
@@ -142,7 +201,11 @@ impl State {
     /// The message at `path` below the group (the first number): `None` when a message on the way is missing.
     fn message(&self, path: &[u32], now: Instant) -> Option<Vec<(u32, Raw<'_>)>> {
         let (first, rest) = path.split_first()?;
-        let mut fields = wire::fields(self.group(*first, now)?)?;
+        let group = self.group(*first, now)?;
+        let (mut fields, rest) = match path.strip_prefix(&CONTRACT_DETAILS) {
+            Some(tail) => (wire::fields(&self.contract.as_ref()?.1)?, tail),
+            None => (wire::fields(group)?, rest),
+        };
         for number in rest {
             let Some(Raw::Bytes(inner)) = wire::last(&fields, *number) else {
                 return None;
@@ -272,6 +335,15 @@ impl State {
                     _ => None,
                 }
             }
+            Source::FirstText(path, leaves) => {
+                let fields = self.message(path, now)?;
+                leaves.iter().find_map(|leaf| match wire::last(&fields, *leaf) {
+                    Some(Raw::Bytes(bytes)) if !bytes.is_empty() => {
+                        Some(Reading::Text(String::from_utf8_lossy(bytes).into_owned()))
+                    }
+                    _ => None,
+                })
+            }
             Source::Choice(path, names) => {
                 let (fields, leaf) = self.parent(path, now)?;
                 let Some(Raw::Varint(v)) = wire::last(&fields, leaf) else { return None };
@@ -313,7 +385,10 @@ impl State {
                     .collect();
                 states.iter().any(Option::is_some).then(|| {
                     Reading::Text(
-                        states.iter().map(|state| char::from_digit(state.unwrap_or(0) as u32, 10).unwrap_or('0')).collect(),
+                        states
+                            .iter()
+                            .map(|state| char::from_digit(state.unwrap_or(0) as u32, 10).unwrap_or('0'))
+                            .collect(),
                     )
                 })
             }
@@ -384,6 +459,10 @@ pub enum Link {
     NoPassphrase,
     /// The game refuses the passphrase sent.
     WrongPassphrase,
+    /// The game locks calls out for a moment after too many wrong passphrases; it passes by itself.
+    Locked,
+    /// The game answers, but has no passphrase yet.
+    NoPassphraseYet,
 }
 
 impl Link {
@@ -400,6 +479,8 @@ impl Link {
             Link::Reading => "tm_status_liest",
             Link::NoPassphrase => "tm_status_kennwort_fehlt",
             Link::WrongPassphrase => "tm_status_kennwort_falsch",
+            Link::Locked => "tm_status_gesperrt",
+            Link::NoPassphraseYet => "tm_status_kennwort_noch_keins",
         }
     }
 }
@@ -411,6 +492,38 @@ struct Shared {
 
 /// How long to wait before the next try when no server answers.
 const RETRY: Duration = Duration::from_secs(3);
+
+/// The waits between two tries after the game itself refused (locked out, no passphrase yet): one second, twice as
+/// long each time up to [`Backoff::LAST`], and up to a fifth more at random so tries do not fall in step. Never
+/// shorter than the base: the game locks out for up to one second.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Backoff {
+    base: Duration,
+}
+
+impl Backoff {
+    const FIRST: Duration = Duration::from_secs(1);
+    const LAST: Duration = Duration::from_secs(30);
+    const SPREAD: f64 = 0.2;
+
+    fn new() -> Backoff {
+        Backoff { base: Backoff::FIRST }
+    }
+
+    /// The wait to use now, for a `random` in `0.0..1.0`; the next one is twice as long.
+    fn next(&mut self, random: f64) -> Duration {
+        let wait = self.base.mul_f64(1.0 + Backoff::SPREAD * random.clamp(0.0, 1.0)).min(Backoff::LAST);
+        self.base = (self.base * 2).min(Backoff::LAST);
+        wait
+    }
+}
+
+/// A random number in `0.0..1.0` from the random seed of the standard library.
+fn unit_random() -> f64 {
+    use std::hash::{BuildHasher, Hasher};
+    let bits = std::collections::hash_map::RandomState::new().build_hasher().finish();
+    (bits >> 11) as f64 / (1u64 << 53) as f64
+}
 /// How long a connection attempt may take; on this computer a refusal comes at once.
 const CONNECT: Duration = Duration::from_millis(500);
 /// The longest wait of a read before the stop flag is looked at again.
@@ -580,8 +693,10 @@ struct Outcome {
 }
 
 /// Reads one connection until it ends.
+#[allow(clippy::too_many_arguments)]
 fn read_one<L: std::io::Read + std::io::Write>(
     link: &mut L,
+    address: &SocketAddr,
     passphrase: Option<&Passphrase>,
     shared: &Mutex<Shared>,
     stop: &AtomicBool,
@@ -595,7 +710,7 @@ fn read_one<L: std::io::Read + std::io::Write>(
     let mut any = false;
     let end = http2::call(
         link,
-        &format!("127.0.0.1:{PORT}"),
+        &address.to_string(),
         passphrase,
         &mut |message| {
             let now = Instant::now();
@@ -619,8 +734,14 @@ fn read_one<L: std::io::Read + std::io::Write>(
         },
         &|| !stop.load(Ordering::Relaxed) && allowed(),
     );
-    let refused = matches!(end, Ok(http2::End::Unauthenticated))
-        .then(|| if passphrase.is_some() { Link::WrongPassphrase } else { Link::NoPassphrase });
+    let refused = match end {
+        Ok(http2::End::Unauthenticated) => {
+            Some(if passphrase.is_some() { Link::WrongPassphrase } else { Link::NoPassphrase })
+        }
+        Ok(http2::End::Locked) => Some(Link::Locked),
+        Ok(http2::End::NotReady) => Some(Link::NoPassphraseYet),
+        _ => None,
+    };
     Outcome { any, refused }
 }
 
@@ -634,6 +755,9 @@ fn run(
     watch: Option<&Watch>,
 ) {
     let mut told = Link::Waiting;
+    let mut backoff = Backoff::new();
+    // The passphrase (or none) the game refused as wrong: it is not sent again while the offer stays the same.
+    let mut refused_with: Option<Option<Passphrase>> = None;
     while !stop.load(Ordering::Relaxed) {
         if !allowed() {
             tell(shared, &mut told, Link::Off, wake);
@@ -642,23 +766,42 @@ fn run(
         }
         // Anew before each connection: after a refusal or a lost connection a new one of the game counts at once.
         let offer = key();
+        let address = SocketAddr::new(address.ip(), offer.port.unwrap_or(address.port()));
         let Ok(mut link) = TcpStream::connect_timeout(&address, CONNECT) else {
+            // No server: the game is gone, so a start of it later may hold something else.
+            refused_with = None;
+            backoff = Backoff::new();
             tell(shared, &mut told, Link::Waiting, wake);
             pause(stop, RETRY);
             continue;
         };
+        if refused_with.as_ref() == Some(&offer.passphrase) {
+            // The server is there, but this passphrase was refused: no call, only a look whether it is still there.
+            drop(link);
+            pause(stop, RETRY);
+            continue;
+        }
         let _ = link.set_nodelay(true);
         let _ = link.set_read_timeout(Some(READ_WAIT));
-        let outcome = read_one(&mut link, offer.passphrase.as_ref(), shared, stop, allowed, wake, watch);
+        let outcome = read_one(&mut link, &address, offer.passphrase.as_ref(), shared, stop, allowed, wake, watch);
         if outcome.any {
             told = Link::Reading;
+            backoff = Backoff::new();
         }
         // Turned off while connected: the state says so at once.
         if !allowed() {
             continue;
         }
+        let wait = match outcome.refused {
+            Some(Link::WrongPassphrase | Link::NoPassphrase) => {
+                refused_with = Some(offer.passphrase.clone());
+                RETRY
+            }
+            Some(Link::Locked | Link::NoPassphraseYet) => backoff.next(unit_random()),
+            _ => RETRY,
+        };
         tell(shared, &mut told, outcome.refused.unwrap_or(Link::Waiting), wake);
-        pause(stop, RETRY);
+        pause(stop, wait);
     }
 }
 
