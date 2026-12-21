@@ -6,6 +6,17 @@ All notable changes to this project are documented here.
 
 The project follows SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.12.1 - 2026-12-21
+
+> 5.12.1 fixes a fault in the setup: it accepts the game folder again.
+> Thanks to Jhavvy for the report.
+
+### Fixed
+
+- **Setup, "Confirm" stayed grey at "Find Star Citizen" (reported by Jhavvy):** If you had confirmed a folder and then typed another one, the button stayed grey for good. Now it is free as soon as the folder is valid. The logs of earlier sessions are read in the background; no step waits for it, and confirming another folder reads the new one.
+- **Setup, folder in quotes:** A folder pasted with "Copy as path" is recognised. A drive alone (such as `E:\`) is searched from its root.
+- **Setup, a folder entered before** is checked on opening like a newly typed one, also when it has to be looked for below.
+
 ## v5.12.0 - 2026-12-19
 
 > 5.12.0 fully supports the official telemetry of Star Citizen 5.0 and brings four dials with

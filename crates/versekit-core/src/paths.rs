@@ -2443,9 +2443,16 @@ impl Paths {
         }
         let f = self.host.flavor;
         let sep = f.sep();
-        let mut chosen = self.host.expanduser(py_strip(chosen).trim_end_matches(sep));
+        // A path copied "as path" stands in quotes.
+        let text = py_strip(chosen);
+        let text = text.strip_prefix('"').and_then(|inner| inner.strip_suffix('"')).map_or(text, py_strip);
+        let mut chosen = self.host.expanduser(text.trim_end_matches(sep));
         if chosen.is_empty() {
             chosen = sep.to_string();
+        }
+        // `E:` alone means the current folder of that drive, the folder meant is its root.
+        if f == Flavor::Windows && chosen.len() == 2 && chosen.ends_with(':') {
+            chosen.push(sep);
         }
         if is_file(&chosen) {
             chosen = f.dirname(&chosen);
@@ -3899,5 +3906,13 @@ mod tests {
             assert!(inside(&place), "{place} lies outside {root}");
         }
         assert!(!host.registry);
+    }
+
+    #[test]
+    fn a_drive_letter_alone_means_the_root_of_the_drive() {
+        let paths = Paths::new(Host::new(Flavor::Windows, &[], "C:\\nowhere"));
+        assert_eq!(paths.chosen_folder("Q:\\").as_deref(), Some("Q:\\"));
+        assert_eq!(paths.chosen_folder("Q:").as_deref(), Some("Q:\\"));
+        assert_eq!(paths.chosen_folder("\"Q:\\Spiel\"").as_deref(), Some("Q:\\Spiel"));
     }
 }

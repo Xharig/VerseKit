@@ -6,6 +6,17 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 
 Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.12.1 - 2026-12-21
+
+> 5.12.1 behebt einen Fehler in der Einrichtung: Sie nimmt den Spielordner wieder an.
+> Danke an Jhavvy für die Meldung.
+
+### Behoben
+
+- **Einrichtung, „Bestätigen“ blieb bei „Star Citizen finden“ grau (gemeldet von Jhavvy):** Hattest du einen Ordner bestätigt und dann einen anderen eingetragen, blieb der Knopf für immer grau. Jetzt ist er frei, sobald der Ordner gültig ist. Die Protokolle früherer Sitzungen werden im Hintergrund gelesen; kein Schritt wartet darauf, und beim Bestätigen eines anderen Ordners wird der neue gelesen.
+- **Einrichtung, Ordner mit Anführungszeichen:** Ein mit „Als Pfad kopieren“ eingefügter Ordner wird erkannt. Auch ein Laufwerk allein (etwa `E:\`) wird von seiner Wurzel aus durchsucht.
+- **Einrichtung, ein schon eingetragener Ordner** wird beim Öffnen geprüft wie ein neu eingetippter, auch wenn er darunter erst gesucht werden muss.
+
 ## v5.12.0 - 2026-12-19
 
 > 5.12.0 unterstützt die offizielle Telemetrie von Star Citizen 5.0 vollständig und bringt

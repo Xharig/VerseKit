@@ -606,4 +606,35 @@ mod tests {
         assert_eq!(paths.game_folder().as_deref(), Some(ptu.as_str()), "a log beats a game without one");
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// A game installed in a Wine prefix, the file names in lower case as they can stand there.
+    #[test]
+    fn a_game_in_a_wine_prefix_is_found_from_the_prefix_and_from_the_channel() {
+        let (paths, dir) = paths_in("wine");
+        let prefix = dir.join("star-citizen");
+        let channel = ["drive_c", "Program Files", "Roberts Space Industries", "StarCitizen", "LIVE"]
+            .iter()
+            .fold(prefix.clone(), |folder, name| folder.join(name));
+        std::fs::create_dir_all(channel.join("bin64")).unwrap();
+        std::fs::write(channel.join("data.p4k"), "").unwrap();
+        std::fs::write(channel.join("bin64").join("starcitizen.exe"), "").unwrap();
+        let above = channel.parent().unwrap().to_path_buf();
+        for typed in [&channel, &above, &channel.join("bin64"), &prefix] {
+            let found = check_game_folder(&paths, &typed.to_string_lossy());
+            let GameFolder::Found { folder, .. } = found else { panic!("not found: {}", typed.display()) };
+            assert!(std::path::Path::new(&folder).ends_with("StarCitizen/LIVE"), "{folder}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The long form of a path begins with two separators, as a folder of a network drive does.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_named_with_two_leading_separators_is_found() {
+        let (paths, dir) = paths_in("lang");
+        let game = with_game(&paths, &dir);
+        let long = format!("\\\\?\\{}", game.display());
+        assert!(matches!(check_game_folder(&paths, &long), GameFolder::Found { .. }), "{long}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

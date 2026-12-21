@@ -24,7 +24,9 @@
 //! known and reads nothing twice. For that reason nothing is read when the data folder cannot be written:
 //! sessions marked as read whose finds were not saved would be lost for good.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex, PoisonError};
 use versekit_core::language::SpawnWithLanguage as _;
 
 use versekit_core::catalog_cache::CatalogCache;
@@ -82,6 +84,8 @@ pub struct Reading {
     /// The folders the reading was started for.
     key: Option<String>,
     work: Work,
+    /// Tells the thread of the reading that it is not wanted any more.
+    stop: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -105,6 +109,34 @@ impl Reading {
         }
     }
 
+    /// Gives up the reading: a thread that has not started on the logs yet leaves them alone, one that has
+    /// finishes on its own and its answer is not taken.
+    pub fn cancel(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        *self = Reading::default();
+    }
+
+    /// For tests: a reading that works until the returned sender answers.
+    #[cfg(test)]
+    pub fn hold(&mut self) -> mpsc::Sender<CatchUp> {
+        let (tx, rx) = mpsc::channel();
+        self.work = Work::Running(rx);
+        tx
+    }
+
+    /// Takes the result of a thread that has finished, without starting anything. Called in every frame of the
+    /// assistant, whatever step counts: a reading must end also when the player has gone on.
+    pub fn collect(&mut self, ctx: &egui::Context) {
+        if let Work::Running(rx) = &self.work {
+            match rx.try_recv() {
+                Ok(done) => self.work = Work::Done(done),
+                // The thread ended without an answer: nothing is known, and that is said as "not saved".
+                Err(TryRecvError::Disconnected) => self.work = Work::Done(CatchUp::default()),
+                Err(TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
+            }
+        }
+    }
+
     /// The number of blueprints after a finished reading.
     pub fn total(&self) -> Option<usize> {
         match &self.work {
@@ -114,50 +146,43 @@ impl Reading {
     }
 
     /// Starts the reading for `game` (once per pair of folders, in a thread of its own under the lock of writing
-    /// of this one; a thread that still works is waited for, never run next to a second one) and takes its
-    /// result when it is there. `None` while it works.
+    /// of this one; a reading of another pair is given up) and takes its result when it is there. `None` while it
+    /// works.
     pub fn poll(&mut self, ctx: &egui::Context, paths: &Paths, game: &str) -> Option<&CatchUp> {
         let key = format!("{game}\n{}", paths.app_folder());
-        if self.key.as_deref() != Some(key.as_str()) && !self.working() {
-            self.key = Some(key.clone());
-            self.work = Work::Idle;
+        if self.key.as_deref() != Some(key.as_str()) {
+            self.cancel();
+            self.key = Some(key);
         }
         if matches!(self.work, Work::Idle) {
             let own = paths.working_copy();
             let guard = writeguard::state();
             let (tx, rx) = mpsc::channel();
             let wake = ctx.clone();
+            let stop = Arc::clone(&self.stop);
             let started = std::thread::Builder::new().name("nachlese".into()).spawn_with_language(move || {
                 writeguard::adopt(&guard);
-                let _ = tx.send(catch_up(&own));
+                let _ = tx.send(catch_up(&own, &stop));
                 wake.request_repaint();
             });
             self.work = if started.is_ok() { Work::Running(rx) } else { Work::Done(CatchUp::default()) };
         }
-        if let Work::Running(rx) = &self.work {
-            match rx.try_recv() {
-                Ok(done) => self.work = Work::Done(done),
-                // The thread ended without an answer: nothing is known, and that is said as "not saved".
-                Err(TryRecvError::Disconnected) => self.work = Work::Done(CatchUp::default()),
-                Err(TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
-            }
-        }
+        self.collect(ctx);
         match &self.work {
-            // The result of another pair of folders is not shown for this one (the next call starts anew).
-            Work::Done(done) if self.key.as_deref() == Some(key.as_str()) => Some(done),
-            Work::Done(_) => {
-                ctx.request_repaint();
-                None
-            }
+            Work::Done(done) => Some(done),
             _ => None,
         }
     }
 }
 
+/// One reading at a time, also when one that was given up is still on its way.
+static READING: Mutex<()> = Mutex::new(());
+
 /// Reads the saved logs and the log of the running game into the collection of `paths`.
 ///
 /// Slow (the catalog may have to be built from the archive of the game): for a thread of its own.
-pub fn catch_up(paths: &Paths) -> CatchUp {
+/// Nothing is read or marked once `stop` is set before the logs are started on.
+pub fn catch_up(paths: &Paths, stop: &AtomicBool) -> CatchUp {
     // Nothing is marked as read where the finds cannot be saved.
     if report_facts::storage_status(&paths.app_folder()).is_err() {
         return CatchUp::default();
@@ -171,6 +196,10 @@ pub fn catch_up(paths: &Paths) -> CatchUp {
     let sources = LogSource::sources_of(paths);
     let pattern = phrases::pattern(&sources.collect().0);
     let source = LogSource::new(paths, sources);
+    let _one = READING.lock().unwrap_or_else(PoisonError::into_inner);
+    if stop.load(Ordering::Relaxed) {
+        return CatchUp::default();
+    }
     // Reading takes seconds, in which the window may have written: the collection is loaded after it.
     let mut state = ReadState::open(paths);
     let (finds, report) = source.read_backlog(&mut state, &pattern, true, true);
@@ -247,7 +276,7 @@ mod tests {
     #[test]
     fn the_logs_of_earlier_sessions_go_into_the_collection_and_are_counted_once() {
         let (paths, dir) = setup("zaehlt");
-        let first = catch_up(&paths);
+        let first = catch_up(&paths, &AtomicBool::new(false));
         assert_eq!((first.added, first.total, first.saved), (2, 2, true), "{first:?}");
         let stock = collection::Collection {
             paths: &paths,
@@ -259,8 +288,19 @@ mod tests {
         .load();
         assert!(collection::contains(&stock, "Arclight Pistol") && collection::contains(&stock, "Pembroke Helmet"));
         // Again: nothing new.
-        let again = catch_up(&paths);
+        let again = catch_up(&paths, &AtomicBool::new(false));
         assert_eq!((again.added, again.total), (0, 2), "{again:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_reading_given_up_leaves_the_logs_for_the_next_one() {
+        let (paths, dir) = setup("abbruch");
+        let given_up = catch_up(&paths, &AtomicBool::new(true));
+        assert!(!given_up.saved && given_up.added == 0, "{given_up:?}");
+        assert!(!dir.join("daten").join(collection::FILE_NAME).exists(), "nothing written");
+        let next = catch_up(&paths, &AtomicBool::new(false));
+        assert_eq!((next.added, next.total, next.saved), (2, 2, true), "{next:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -268,7 +308,7 @@ mod tests {
     fn without_a_log_nothing_is_added_and_nothing_breaks() {
         let (paths, dir) = setup("leer");
         std::fs::remove_file(dir.join("StarCitizen").join("LIVE").join("Game.log")).unwrap();
-        let result = catch_up(&paths);
+        let result = catch_up(&paths, &AtomicBool::new(false));
         assert_eq!((result.added, result.files, result.saved), (0, 0, true), "{result:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -280,7 +320,7 @@ mod tests {
         let data = paths.app_folder();
         std::fs::remove_dir_all(&data).unwrap();
         std::fs::write(&data, "x").unwrap();
-        let result = catch_up(&paths);
+        let result = catch_up(&paths, &AtomicBool::new(false));
         assert!(!result.saved && result.added == 0, "{result:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -328,7 +368,7 @@ mod tests {
             });
             loaded_rx.recv().unwrap();
             let (done_tx, done_rx) = channel();
-            let reading = scope.spawn(move || done_tx.send(catch_up(paths)).unwrap());
+            let reading = scope.spawn(move || done_tx.send(catch_up(paths, &AtomicBool::new(false))).unwrap());
             assert!(
                 done_rx.recv_timeout(std::time::Duration::from_millis(500)).is_err(),
                 "the reading waits for the one who holds the lock"

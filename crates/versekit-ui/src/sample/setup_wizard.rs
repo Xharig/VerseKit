@@ -235,8 +235,6 @@ impl SamplePage {
         // Whoever went on without the game once and has it now starts with all the steps, as in 4.12.
         let without_game = found.is_none() && paths.is_some_and(|p| p.setting_bool(setup::WITHOUT_GAME, false));
         let game_text = found.clone().unwrap_or_default();
-        // A folder found by itself is a channel: the quick check answers. (Anything else waits for its thread.)
-        let game_check = paths.and_then(|p| setup::check_game_folder_near(p, &game_text)).unwrap_or(GameFolder::Empty);
         let steps =
             if short { setup::short_steps(without_game) } else { setup::steps(without_game, self.start_possible()) };
         let flag = |key: &str, default: bool| paths.map_or(default, |p| p.setting_bool(key, default));
@@ -244,9 +242,10 @@ impl SamplePage {
             short,
             state: settings::WizardState::new(steps.len()),
             steps,
-            game_seen: game_text.clone(),
+            // Left different from the text: the first frame reads it like a typed one.
+            game_seen: String::new(),
             game_text,
-            game_check,
+            game_check: GameFolder::Empty,
             game_search: None,
             game_dialog: None,
             searched: paths.map_or_else(Vec::new, |p| p.searched_game_locations(4)),
@@ -358,6 +357,7 @@ impl SamplePage {
     /// Draws the assistant above the window (nothing while it is closed).
     pub(super) fn show_setup(&mut self, ctx: &egui::Context, scheme: &Scheme) {
         let Some(mut wizard) = self.setup.take() else { return };
+        wizard.reading.collect(ctx);
         if let Some(answer) = wizard.game_dialog.as_ref().and_then(Pending::take) {
             wizard.game_dialog = None;
             if let Some(folder) = answer {
@@ -873,12 +873,12 @@ impl SamplePage {
     }
 
     /// The own account: the one found in the logs to confirm, or the choice when there are several (or "all" was
-    /// chosen before). Looked up in a thread when the step is first shown, after the reading of the game step.
+    /// chosen before). Looked up in a thread when the step is first shown.
     fn step_account(&mut self, ui: &mut Ui, scheme: &Scheme, wizard: &mut Wizard) {
         Self::paragraph(ui, scheme, &t("as_acc_text"), false);
         ui.add_space(8.0);
         let Some(store) = &self.store else { return };
-        if wizard.accounts.is_none() && wizard.account_search.is_none() && !wizard.reading.working() {
+        if wizard.accounts.is_none() && wizard.account_search.is_none() {
             let (tx, rx) = mpsc::channel();
             let copy = store.paths.working_copy();
             let wake = ui.ctx().clone();
@@ -1152,10 +1152,9 @@ impl SamplePage {
             let no_storage = t("ablage_erst_frei");
             // Where nothing can be saved, the data folder cannot be confirmed: the player picks another one.
             let storage_blocked = step == Step::Storage && wizard.storage_blocked.is_some();
-            // The overlay would read next to the thread of the assistant: confirmed when it has answered. The
-            // account is confirmed once the accounts of the logs are there.
-            let reading_busy = (step == Step::Game && wizard.reading.working())
-                || (step == Step::Account && wizard.account_search.is_some());
+            // The account is confirmed once the accounts of the logs are there. No step waits for the reading of
+            // the logs: it goes on behind the assistant.
+            let reading_busy = step == Step::Account && wizard.account_search.is_some();
             let still_reading = t("lese_logs");
             let blocked = if last && wizard.state.finished() {
                 Some(done.as_str())
@@ -1190,6 +1189,14 @@ impl SamplePage {
                 {
                     saved = self.confirm_game(folder.clone());
                     if saved {
+                        // What was read or looked up for the folder confirmed before does not hold for this one.
+                        if wizard.game_confirmed.is_some() {
+                            wizard.reading.cancel();
+                            wizard.stock = None;
+                            wizard.accounts = None;
+                            wizard.account_search = None;
+                            wizard.account_choice = None;
+                        }
                         wizard.logs_kept = self.store.as_ref().map_or(0, |s| s.paths.log_backups(None).len());
                         wizard.game_confirmed = Some(folder);
                         // A game folder that is meant now ends "without game", also for the steps.
@@ -1638,6 +1645,161 @@ mod tests {
         assert_eq!(end, SetupEnd { finished: true, overview: true });
         let file = std::fs::read_to_string(dir.join("einstellungen.json")).unwrap_or_default();
         assert!(file.contains("\"einrichtung_fertig\": true"), "the end is written down: {file}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Puts the assistant at the game step with `typed` in the field, lets the look finish, confirms once and
+    /// gives the folder that was taken.
+    fn confirmed_after_typing(bench: &mut Bench, typed: &str) -> Option<String> {
+        if let Some(w) = bench.page.setup.as_mut() {
+            w.state.step = w.steps.iter().position(|s| *s == Step::Game).unwrap();
+            w.game_confirmed = None;
+            w.game_text = typed.to_string();
+        }
+        bench.settle();
+        crate::wait_for(|| {
+            bench.settle();
+            bench.page.setup.as_ref().is_some_and(|w| w.game_search.is_none())
+        });
+        bench.click(&language::t("s_mlg_bestaetigen"));
+        bench.page.setup.as_ref().and_then(|w| w.game_confirmed.clone())
+    }
+
+    #[test]
+    fn every_way_of_naming_the_game_folder_leaves_confirm_free() {
+        let _language = crate::language_lock();
+        let (page, dir) = page_with_game("einrichtung-wege");
+        // A second installation without any log, and one with a single log and no installation.
+        let bare = dir.join("Games").join("StarCitizen").join("PTU");
+        std::fs::create_dir_all(bare.join("Bin64")).unwrap();
+        std::fs::write(bare.join("Data.p4k"), "").unwrap();
+        std::fs::write(bare.join("Bin64").join("StarCitizen.exe"), "").unwrap();
+        let live = dir.join("LIVE").to_string_lossy().into_owned();
+        let bare_text = bare.to_string_lossy().into_owned();
+        let above = |levels: usize| {
+            let mut folder = bare.clone();
+            for _ in 0..levels {
+                folder.pop();
+            }
+            folder.to_string_lossy().into_owned()
+        };
+        let ways = [
+            ("the channel itself", live.clone(), live.clone()),
+            (
+                "a trailing separator, as a dialog may give",
+                format!("{live}{}", std::path::MAIN_SEPARATOR),
+                live.clone(),
+            ),
+            ("blanks around it", format!("  {live}  "), live.clone()),
+            ("quotes, as \"copy as path\" gives", format!("\"{live}\""), live.clone()),
+            ("the Game.log itself", format!("{live}{}Game.log", std::path::MAIN_SEPARATOR), live.clone()),
+            ("installed without any log", bare_text.clone(), bare_text.clone()),
+            ("the folder of the channels", above(1), bare_text.clone()),
+            ("two folders above, looked for in a thread", above(2), bare_text.clone()),
+            ("the program folder of the game", bare.join("Bin64").to_string_lossy().into_owned(), bare_text.clone()),
+        ];
+        let mut bench = Bench::new(page);
+        bench.page.open_setup();
+        for (way, typed, meant) in ways {
+            let taken = confirmed_after_typing(&mut bench, &typed);
+            let taken = taken.map(|folder| folder.trim_end_matches(['/', '\\']).to_string());
+            assert_eq!(taken.as_deref(), Some(&*meant), "{way}: {typed}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_folder_set_before_that_has_to_be_looked_for_is_read_when_the_assistant_opens() {
+        let _language = crate::language_lock();
+        let (mut page, dir) = page_with_game("einrichtung-vorbelegt");
+        page.open_setup();
+        let mut bench = Bench::new(page);
+        // As `open_setup` leaves it for a folder two levels above the channel: nothing typed by hand.
+        let deep = dir.join("Games");
+        let channel = deep.join("StarCitizen").join("LIVE");
+        std::fs::create_dir_all(&channel).unwrap();
+        std::fs::write(channel.join("Game.log"), "").unwrap();
+        if let Some(w) = bench.page.setup.as_mut() {
+            assert!(w.game_seen.is_empty() && matches!(w.game_check, GameFolder::Empty), "read by the first frame");
+            w.state.step = w.steps.iter().position(|s| *s == Step::Game).unwrap();
+            w.game_text = deep.to_string_lossy().into_owned();
+        }
+        bench.settle();
+        crate::wait_for(|| {
+            bench.settle();
+            bench.page.setup.as_ref().is_some_and(|w| matches!(w.game_check, GameFolder::Found { .. }))
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn another_game_folder_is_confirmed_at_once_while_the_logs_of_the_one_before_are_read() {
+        let _language = crate::language_lock();
+        let (page, dir) = page_with_game("einrichtung-ordnerwechsel");
+        let ptu = dir.join("PTU");
+        std::fs::create_dir_all(&ptu).unwrap();
+        std::fs::write(
+            ptu.join("Game.log"),
+            "<2026-10-01T12:00:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \
+             \"Received Blueprint: Arclight Pistol: \" [1]\n",
+        )
+        .unwrap();
+        let mut bench = Bench::new(page);
+        bench.page.open_setup();
+        let at = bench.page.setup.as_mut().map(|w| {
+            w.state.step = w.steps.iter().position(|s| *s == Step::Game).unwrap();
+            w.state.step
+        });
+        bench.settle();
+        bench.click(&language::t("s_mlg_bestaetigen"));
+        bench.settle();
+        // The reading of the first folder does not end for as long as the sender is held.
+        let _held = bench.page.setup.as_mut().map(|w| w.reading.hold());
+        if let Some(w) = bench.page.setup.as_mut() {
+            w.game_text = ptu.to_string_lossy().into_owned();
+        }
+        bench.settle();
+        bench.click(&language::t("s_mlg_bestaetigen"));
+        let confirmed = bench.page.setup.as_ref().and_then(|w| w.game_confirmed.clone());
+        assert!(confirmed.as_ref().is_some_and(|folder| folder.ends_with("PTU")), "{confirmed:?}");
+        // The logs are read anew while the old reading has not answered: the held one never gives a number.
+        crate::wait_for(|| {
+            bench.settle();
+            bench.page.setup.as_ref().is_some_and(|w| w.reading.total() == Some(1))
+        });
+        bench.click(&language::t("s_mlg_bestaetigen"));
+        bench.settle();
+        assert_ne!(bench.page.setup.as_ref().map(|w| w.state.step), at, "the second confirmation goes on");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_reading_that_never_answers_holds_no_step_back() {
+        let _language = crate::language_lock();
+        let (page, dir) = page_with_game("einrichtung-haengt");
+        let mut bench = Bench::new(page);
+        bench.page.open_setup();
+        let at = bench.page.setup.as_mut().map(|w| {
+            w.state.step = w.steps.iter().position(|s| *s == Step::Game).unwrap();
+            w.state.step
+        });
+        bench.settle();
+        bench.click(&language::t("s_mlg_bestaetigen"));
+        bench.settle();
+        let _held = bench.page.setup.as_mut().map(|w| w.reading.hold());
+        bench.settle();
+        bench.click(&language::t("s_mlg_bestaetigen"));
+        bench.settle();
+        assert_ne!(bench.page.setup.as_ref().map(|w| w.state.step), at, "the game step is left");
+        // The account step comes next: its own look through the logs ends, and it is confirmed too.
+        let account = bench.page.setup.as_ref().map(|w| w.state.step);
+        crate::wait_for(|| {
+            bench.settle();
+            bench.page.setup.as_ref().is_some_and(|w| w.accounts.is_some())
+        });
+        bench.click(&language::t("s_mlg_bestaetigen"));
+        bench.settle();
+        assert_ne!(bench.page.setup.as_ref().map(|w| w.state.step), account, "the account step is left");
         let _ = std::fs::remove_dir_all(dir);
     }
 
