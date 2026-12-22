@@ -215,6 +215,20 @@
 .suchfeld .leeren:hover{color:var(--neon);background:var(--hover);border-color:var(--linie-hell)}
 .verlauf-zahl{color:var(--leise);font-size:14px;margin:0 0 12px}
 #verlauf{max-width:860px}
+/* Rows standing in for the versions while the changelog loads. */
+.platzhalter{display:flex;gap:14px;align-items:center;height:55px;border-top:1px solid var(--linie)}
+.platzhalter:last-child{border-bottom:1px solid var(--linie)}
+.platzhalter i{display:block;height:14px;border-radius:4px;background:var(--linie-hell)}
+.platzhalter i:nth-child(1){width:18px;height:18px}
+.platzhalter i:nth-child(2){width:74px}
+.platzhalter i:nth-child(3){width:96px}
+@media (prefers-reduced-motion:no-preference){
+  .platzhalter i{animation:platzhalter-puls 1.1s ease-in-out infinite alternate}
+  #verlauf.angekommen{animation:verlauf-da .35s ease-out}
+}
+@keyframes platzhalter-puls{to{opacity:.4}}
+@keyframes verlauf-da{from{opacity:0;transform:translateY(8px)}}
+
 /* Up to 290 versions: closed ones are not laid out until seen. */
 .version{border-top:1px solid var(--linie);content-visibility:auto;contain-intrinsic-size:auto 52px}
 .version:last-child{border-bottom:1px solid var(--linie)}
@@ -464,6 +478,17 @@ body.lb-offen{overflow:hidden}
 @media (max-width:860px){
   .kopf nav details.geraete{display:none}
 }
+
+/* A drop-down grows out of its button; the switch knob squashes while pressed. */
+.menue .menue-liste{transform-origin:top right}
+.geraete .menue-liste{transform-origin:top left}
+@media (prefers-reduced-motion:no-preference){
+  .kopf nav details[open]>.menue-liste{animation:menue-auf .22s cubic-bezier(.3,1.35,.5,1)}
+  .schalter input::before{transition:left .25s,width .15s}
+  .schalter input:active::before{width:21px}
+  .schalter input:checked:active::before{left:16px}
+}
+@keyframes menue-auf{from{opacity:0;transform:scale(.4)}}
 
 /* ---------- Voices of players ----------
    Built for several quotes side by side; one quote stands alone in the middle. */

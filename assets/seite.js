@@ -705,6 +705,15 @@ function zerlegen(text){
   return liste;
 }
 
+// Empty rows in the shape of closed versions, shown until the changelog is there.
+function platzhalterZeigen(){
+  var ziel = document.getElementById("verlauf");
+  var reihe = '<div class="platzhalter" aria-hidden="true"><i></i><i></i><i></i></div>';
+  ziel.classList.remove("angekommen");
+  ziel.setAttribute("aria-busy", "true");
+  ziel.innerHTML = new Array(7).join(reihe);
+}
+
 function verlaufLaden(){
   if (!document.getElementById("verlauf")) return;   // aenderungen/ only
   if (verlaufGeladen === sprLage) return;
@@ -717,14 +726,22 @@ function verlaufLaden(){
   if (verlaufDaten[sprLage]){ verlaufGeladen = sprLage; verlaufZeigen(); return; }
   var spr = sprLage;
   document.getElementById("verlauf-zahl").textContent = spr === "de" ? "Wird geladen …" : "Loading …";
+  platzhalterZeigen();
   fetch(WURZEL + VERLAUF_DATEI[spr])
     .then(function(r){ if (!r.ok) throw r.status; return r.text(); })
     .then(function(text){
       verlaufDaten[spr] = zerlegen(text);
-      if (spr === sprLage){ verlaufGeladen = spr; verlaufZeigen(); }
+      if (spr === sprLage){
+        verlaufGeladen = spr;
+        verlaufZeigen();
+        document.getElementById("verlauf").classList.add("angekommen");
+      }
     })
     .catch(function(){
       // Ohne Datei bleibt der Weg zu GitHub — die Seite bricht nicht.
+      var ziel = document.getElementById("verlauf");
+      ziel.innerHTML = "";
+      ziel.removeAttribute("aria-busy");
       document.getElementById("verlauf-zahl").innerHTML =
         (spr === "de" ? "Der Verlauf ließ sich nicht laden. " : "The history could not be loaded. ") +
         '<a href="https://github.com/Xharig/VerseKit/blob/main/' + VERLAUF_DATEI[spr] + '">' +
@@ -763,6 +780,7 @@ function verlaufZeigen(){
   var zeigen = (suche || verlaufAlle) ? treffer : treffer.slice(0, VERLAUF_ERSTE);
   var ziel = document.getElementById("verlauf");
   ziel.innerHTML = "";
+  ziel.removeAttribute("aria-busy");
   ziel.setAttribute("data-filter", verlaufFilter);
   var knoepfe = document.querySelectorAll("#verlauf-filter button");
   for (var f = 0; f < knoepfe.length; f++)
