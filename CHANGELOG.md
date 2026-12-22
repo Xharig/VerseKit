@@ -6,6 +6,15 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 
 Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.13.2 - 2026-12-23
+
+> 5.13.2 behebt einen Fehler beim ersten Start, wenn Windows den Ordner „Dokumente“
+> sperrt.
+
+### Behoben
+
+- **Erster Start bei gesperrtem „Dokumente“:** Sperrt der Windows-Ordnerschutz den Ordner „Dokumente“, kommen neue Nutzer jetzt in die Einrichtung und können einen anderen Datenordner wählen. VerseKit erklärt auch, wie du es in Windows zulässt. Gemeldet von tpihl.
+
 ## v5.13.1 - 2026-12-22
 
 > 5.13.1 bringt den Auftragsfinder zurück ins Menü und stellt klar, von wem der

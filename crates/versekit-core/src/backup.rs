@@ -394,6 +394,17 @@ pub fn files(root: &str) -> std::io::Result<Vec<(String, String)>> {
     Ok(files)
 }
 
+/// The names of [`files`], but only of a data folder that could be looked through as a whole: `None` when a folder
+/// of it cannot be listed.
+///
+/// # Errors
+///
+/// The data folder itself cannot be listed.
+pub(crate) fn names_if_whole(root: &str) -> std::io::Result<Option<Vec<String>>> {
+    let Listed { files, unreadable } = listed(root)?;
+    Ok(unreadable.is_empty().then(|| files.into_iter().map(|(_, name)| name).collect()))
+}
+
 /// The time of the last backup that worked, as text; empty if there is none.
 pub fn last_written(paths: &Paths) -> String {
     paths.setting(LAST_SETTING).unwrap_or_default()
@@ -1727,7 +1738,7 @@ fn clear_foreign_paths(paths: &Paths, root: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::paths::Host;
 
@@ -1754,6 +1765,11 @@ mod tests {
 
     pub(super) fn denied(folder: &Path) -> bool {
         DENIED.with_borrow(|list| list.iter().any(|path| path == folder))
+    }
+
+    /// Refuses to list `folder` on this thread.
+    pub(crate) fn deny_listing(folder: std::path::PathBuf) {
+        DENIED.with_borrow_mut(|list| list.push(folder));
     }
 
     fn deny(paths: &Paths, rel: &str) {

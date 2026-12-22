@@ -16,8 +16,9 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! The window of a backup at the first start that did not work (`versekit_core::first_backup`): why, and three
-//! ways on. "Erneut versuchen" makes it again, "Ordner wählen" makes it in a folder the player picks, "Beenden"
-//! ends the program. The program only goes on once the backup is made; closing the window ends it.
+//! ways on. "Erneut versuchen" makes it again, "Ordner wählen" makes it in a folder the player picks (not offered
+//! where the data folder itself takes no write), "Beenden" ends the program. The program only goes on once the
+//! backup is made; closing the window ends it.
 //!
 //! The backup runs in a thread of its own under the lock of writing the run has (`writeguard`), so the window
 //! keeps drawing.
@@ -97,7 +98,11 @@ impl FailedBackup {
         match started {
             Ok(_) => self.working = Some(rx),
             Err(error) => {
-                self.failure = Failure::Failed { folder: self.failure.folder().to_string(), reason: error.to_string() }
+                self.failure = Failure::Failed {
+                    folder: self.failure.folder().to_string(),
+                    reason: error.to_string(),
+                    protected: false,
+                }
             }
         }
     }
@@ -112,7 +117,7 @@ impl FailedBackup {
                 return;
             }
             Err(TryRecvError::Disconnected) => {
-                Err(Failure::Failed { folder: self.failure.folder().to_string(), reason: "?".into() })
+                Err(Failure::Failed { folder: self.failure.folder().to_string(), reason: "?".into(), protected: false })
             }
         };
         self.working = None;
@@ -163,12 +168,16 @@ impl FailedBackup {
                 return;
             }
             let free = self.picking.is_none();
+            // Where the data folder itself takes no write, another folder for the file does not help.
+            let elsewhere = !matches!(self.failure, Failure::Blocked { .. });
             let labels = (t("erst_sich_erneut"), t("erst_sich_waehlen"), t("erst_sich_beenden"));
             ui.horizontal_wrapped(|row| {
                 let button = widgets::Button::new(&labels.0, ButtonKind::Strong, scheme).icon("rotate-cw");
                 again = row.add_enabled(free, button).clicked();
-                let button = widgets::Button::new(&labels.1, ButtonKind::Normal, scheme).icon("folder");
-                choose = row.add_enabled(free, button).clicked();
+                if elsewhere {
+                    let button = widgets::Button::new(&labels.1, ButtonKind::Normal, scheme).icon("folder");
+                    choose = row.add_enabled(free, button).clicked();
+                }
                 let button = widgets::Button::new(&labels.2, ButtonKind::Normal, scheme).icon("door-open");
                 quit = row.add(button).clicked();
             });
@@ -237,6 +246,27 @@ mod tests {
             let mut texts = Vec::new();
             output.shapes.iter().for_each(|clipped| collect(&clipped.shape, &mut texts));
             texts
+        }
+
+        /// The lower edge of the lowest text drawn.
+        fn lowest_text(&mut self) -> f32 {
+            fn walk(shape: &Shape, lowest: &mut f32) {
+                match shape {
+                    Shape::Text(text) => *lowest = lowest.max(text.pos.y + text.galley.rect.height()),
+                    Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, lowest)),
+                    _ => {}
+                }
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(560.0, 420.0))),
+                ..Default::default()
+            };
+            let window = &mut self.window;
+            let mut output = self.ctx.run_ui(input, |ui| window.show(ui));
+            output.textures_delta.clear();
+            let mut lowest = 0.0;
+            output.shapes.iter().for_each(|clipped| walk(&clipped.shape, &mut lowest));
+            lowest
         }
 
         fn settle(&mut self) -> Vec<(String, Pos2)> {
@@ -318,6 +348,34 @@ mod tests {
             }
             assert!(shows(&texts, "besetzt"), "the folder is named: {texts:?}");
             assert!(bench.window.answer().is_none() && !bench.closed, "nothing goes on by itself");
+        }
+        language::set_thread_language(language::Choice::De);
+    }
+
+    /// The longest texts stay inside the window: with a long folder and the words about the folder protection every
+    /// line and every button is in sight; where the data folder takes no write, no other folder is offered.
+    #[test]
+    fn the_words_about_the_folder_protection_fit_the_window() {
+        let _language = crate::language_lock();
+        let folder = "D:\\Ein ziemlich langer Ordnername\\OneDrive - Unternehmen\\Dokumente\\VerseKit".to_string();
+        let reason = "Das System kann die angegebene Datei nicht finden. (os error 2)".to_string();
+        for lang in [language::Choice::De, language::Choice::En] {
+            language::set_thread_language(lang);
+            for blocked in [false, true] {
+                let (mut window, _dir, _root) = failed("ordnerschutz");
+                window.failure = if blocked {
+                    Failure::Blocked { folder: folder.clone(), reason: reason.clone(), protected: true }
+                } else {
+                    Failure::Failed { folder: folder.clone(), reason: reason.clone(), protected: true }
+                };
+                let mut bench = Bench::new(window);
+                bench.settle();
+                let lowest = bench.lowest_text();
+                assert!(lowest <= 420.0, "{lang:?} blocked {blocked}: text down to {lowest}");
+                let texts = bench.settle();
+                assert!(shows(&texts, &language::t("erst_sich_beenden")), "{texts:?}");
+                assert_eq!(shows(&texts, &language::t("erst_sich_waehlen")), !blocked, "{lang:?}: {texts:?}");
+            }
         }
         language::set_thread_language(language::Choice::De);
     }

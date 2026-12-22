@@ -181,7 +181,7 @@ const fn person(
 }
 
 /// Everyone named on the page, in the order of the page.
-pub const PEOPLE: [Person; 59] = [
+pub const PEOPLE: [Person; 60] = [
     person("Haldjas", "pr0", &["s_dkv_haldjas_idee"], &["s_dkv_haldjas_bugs"]),
     person("rurudotorg", "SC4M", &["s_dkv_rurudotorg_idee"], &["s_dkv_rurudotorg_bugs", "s_dkv_rurudotorg_bugs2"]),
     person(
@@ -323,6 +323,7 @@ pub const PEOPLE: [Person; 59] = [
     person("rabbiteatter", "", &[], &["s_dkv_rabbiteatter_bugs"]),
     person("TheRealDante", "", &[], &["s_dkv_therealdante_bugs"]),
     person("Jhavvy", "", &[], &["s_dkv_jhavvy_bugs"]),
+    person("tpihl", "", &[], &["s_dkv_tpihl_bugs"]),
     person("ByOdinsBart", "", &["s_dkv_byodinsbart_idee"], &[]),
     person("IndelibleSix", "", &[], &["s_dkv_indeliblesix_bugs"]),
     person("Serima-Elplaga", "", &[], &["s_dkv_serima_bugs", "s_dkv_serima_bugs2", "s_dkv_serima_bugs3"]),

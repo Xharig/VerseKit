@@ -6,6 +6,15 @@ All notable changes to this project are documented here.
 
 The project follows SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.13.2 - 2026-12-23
+
+> 5.13.2 fixes an error at the first start when Windows locks the folder
+> "Documents".
+
+### Fixed
+
+- **First start with "Documents" locked:** If Windows folder protection locks the folder "Documents", new users now reach the setup and can pick another data folder. VerseKit also explains how to allow it in Windows. Reported by tpihl.
+
 ## v5.13.1 - 2026-12-22
 
 > 5.13.1 brings the contract finder back into the menu and says correctly who made the

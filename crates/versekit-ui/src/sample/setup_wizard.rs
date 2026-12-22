@@ -37,7 +37,7 @@ use versekit_core::logsource::ALL_ACCOUNTS;
 use versekit_core::paths::{Host, Paths};
 use versekit_core::setup::{self, GameFolder, Step};
 use versekit_core::theme::{self, IconTint, Scheme};
-use versekit_core::{desktop_entry, export, game_texts, injection, overlay, report_facts};
+use versekit_core::{desktop_entry, export, first_backup, game_texts, injection, overlay, report_facts};
 
 use super::catch_up::{self, Reading};
 use super::preview;
@@ -155,8 +155,10 @@ pub(super) struct Wizard {
     /// A start by hand opens the main window (`overlay::keys::MAIN_AT_START`), on unless the player switched it off.
     main_at_start: bool,
     notes: [bool; 4],
-    /// Why nothing can be saved in the data folder (empty: it can), and when that was looked at last.
+    /// Why nothing can be saved in the data folder (`None`: it can), whether that looks like the folder protection
+    /// of Windows, and when that was looked at last.
     storage_blocked: Option<String>,
+    storage_protected: bool,
     storage_at: f64,
     /// Why the assistant went away.
     closed: Option<Closed>,
@@ -276,6 +278,7 @@ impl SamplePage {
                 flag(injection::ranks::SETTING, true),
             ],
             storage_blocked: None,
+            storage_protected: false,
             storage_at: f64::NEG_INFINITY,
             closed: None,
             menu_offer: paths
@@ -597,13 +600,19 @@ impl SamplePage {
                     && now - wizard.storage_at > STORAGE_LOOK
                 {
                     wizard.storage_at = now;
-                    wizard.storage_blocked = report_facts::storage_status(&store.paths.app_folder()).err();
+                    let looked = report_facts::storage_probe(&store.paths.app_folder());
+                    wizard.storage_protected = looked.as_ref().is_err_and(first_backup::looks_protected);
+                    wizard.storage_blocked = looked.err().map(|e| e.to_string());
                 }
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(STORAGE_LOOK));
                 if let Some(reason) = &wizard.storage_blocked {
                     ui.add_space(6.0);
                     let said = tf("ablage_gesperrt", &[("0", Arg::from(reason.as_str()))]);
                     Self::state_line(ui, scheme.red_text(), "circle-x", &said);
+                    if wizard.storage_protected {
+                        ui.add_space(4.0);
+                        Self::paragraph(ui, scheme, &t("ordnerschutz_hinweis"), false);
+                    }
                 } else if self.store.is_some() && wizard.storage_at.is_finite() {
                     // The trial write went through: the folder is said to be good.
                     ui.add_space(6.0);

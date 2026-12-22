@@ -34,7 +34,7 @@ use ring::digest;
 
 use crate::jsonio::{self, Value};
 use crate::paths::{Paths, STORAGE_KEY, SUBFOLDERS, file_identity, subfolder};
-use crate::{errors, writeguard};
+use crate::{edition, errors, first_backup, writeguard};
 
 /// Files at the top of a data folder that come along: only these endings, so
 /// whoever points the data folder at a folder with other things in it keeps them.
@@ -525,8 +525,16 @@ impl Paths {
             return Outcome::Nested;
         }
         let set = || self.set_setting(STORAGE_KEY, Value::str(target));
+        // Looked at before the switch: neither folder holds data of one's own.
+        let fresh =
+            choice == Choice::SwitchOnly && first_backup::holds_nothing(&old) && first_backup::holds_nothing(target);
         match choice {
-            Choice::SwitchOnly if set() => Outcome::Switched,
+            Choice::SwitchOnly if set() => {
+                if fresh {
+                    first_backup::mark_new_folder(self, target, edition::VERSION);
+                }
+                Outcome::Switched
+            }
             Choice::UseExisting if set() => Outcome::UsedExisting,
             Choice::SwitchOnly | Choice::UseExisting => Outcome::NotSaved,
             Choice::TakeAlong => {

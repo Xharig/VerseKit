@@ -828,16 +828,24 @@ pub fn storage_line(paths: &Paths, lang: Lang) -> Option<String> {
 /// Whether anything can be saved in the data folder: a small file is written
 /// and removed. The reason as the system names it, empty if it worked.
 pub fn storage_status(folder: &str) -> Result<(), String> {
+    storage_probe(folder).map_err(|e| e.to_string())
+}
+
+/// [`storage_status`] with the error as the system gave it.
+///
+/// # Errors
+///
+/// The error of making the folder, writing the trial file or removing it.
+pub fn storage_probe(folder: &str) -> std::io::Result<()> {
     static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    jsonio::make_dirs(folder).map_err(|e| e.to_string())?;
+    jsonio::make_dirs(folder)?;
     // A name of its own: two reports made at the same time must not take each
     // other's file away.
     let number = PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let probe = std::path::Path::new(folder).join(format!(".schreibprobe-{}-{number}", std::process::id()));
     let probe = probe.to_string_lossy().to_string();
-    jsonio::write_new(&probe, b"x").map_err(|e| e.to_string())?;
-    jsonio::remove_file(&probe).map_err(|e| e.to_string())?;
-    Ok(())
+    jsonio::write_new(&probe, b"x")?;
+    jsonio::remove_file(&probe)
 }
 
 /// The data folder, and whether anything can be saved there.

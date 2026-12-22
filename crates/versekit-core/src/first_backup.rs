@@ -28,6 +28,7 @@
 //! file: finding the data folder must not create, heal or move anything before the state of before is kept.
 
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use crate::backup::{self, Binding, WriteError};
@@ -53,6 +54,17 @@ const MARGIN: u64 = 8 * 1024 * 1024;
 /// What a file costs in the archive beyond its content, at most (headers of the zip format).
 const PER_FILE: u64 = 256;
 
+/// The trial file of [`probe`]; a `.tmp` belongs to no backup.
+const PROBE_FILE: &str = "erststart-probe.tmp";
+
+/// Does this error of a write look like the folder protection of Windows ("controlled folder access")? It reports
+/// a file that "is not found" or a refused access. A write of the own lock (`writeguard`) does not count.
+pub fn looks_protected(error: &io::Error) -> bool {
+    cfg!(windows)
+        && !writeguard::refused(error)
+        && (error.raw_os_error() == Some(2) || error.kind() == io::ErrorKind::PermissionDenied)
+}
+
 /// What the start found or did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -69,15 +81,19 @@ pub enum Outcome {
 pub enum Failure {
     /// Not enough room in the folder of the backup (bytes).
     NoRoom { folder: String, needed: u64, free: u64 },
-    /// The reason, for the player.
-    Failed { folder: String, reason: String },
+    /// The reason, for the player; `protected` when it looks like the folder protection of Windows
+    /// ([`looks_protected`]).
+    Failed { folder: String, reason: String, protected: bool },
+    /// Data of one's own lie in the data folder and nothing can be written there: no other folder for the backup
+    /// helps, the program has to be allowed to write there.
+    Blocked { folder: String, reason: String, protected: bool },
 }
 
 impl Failure {
     /// The folder the backup was to go to.
     pub fn folder(&self) -> &str {
         match self {
-            Failure::NoRoom { folder, .. } | Failure::Failed { folder, .. } => folder,
+            Failure::NoRoom { folder, .. } | Failure::Failed { folder, .. } | Failure::Blocked { folder, .. } => folder,
         }
     }
 
@@ -92,11 +108,21 @@ impl Failure {
                     ("2", Arg::from(megabytes(*free))),
                 ],
             ),
-            Failure::Failed { folder, reason } => {
-                language::tf("erst_sich_grund", &[("0", Arg::from(folder.as_str())), ("1", Arg::from(reason.as_str()))])
+            Failure::Failed { folder, reason, protected } => {
+                let text = reason_text(folder, reason);
+                if *protected { format!("{text}\n\n{}", language::t("ordnerschutz_hinweis")) } else { text }
+            }
+            Failure::Blocked { folder, reason, protected } => {
+                let key = if *protected { "ordnerschutz_zulassen" } else { "erst_sich_gesperrt" };
+                format!("{}\n\n{}", reason_text(folder, reason), language::t(key))
             }
         }
     }
+}
+
+/// "Ordner: … Grund: …".
+fn reason_text(folder: &str, reason: &str) -> String {
+    language::tf("erst_sich_grund", &[("0", Arg::from(folder)), ("1", Arg::from(reason))])
 }
 
 /// Bytes as whole megabytes, rounded up (`1 MB` at least).
@@ -173,7 +199,8 @@ fn free_on(_: &Path) -> Option<u64> {
 }
 
 /// Makes the backup of the first start where it is still to be made (see the module). `folder` is the folder
-/// the player picked; `None` is [`FOLDER`] in the data folder.
+/// the player picked; `None` is [`FOLDER`] in the data folder. A data folder without data of one's own that takes
+/// no mark is no failure: there is nothing to keep, and the setup leads to another folder.
 ///
 /// # Errors
 ///
@@ -196,7 +223,7 @@ pub fn ensure_with(
     let before = writeguard::state();
     writeguard::deny(true);
     writeguard::allow_under(None);
-    let made = make(paths, version, folder, free);
+    let made = make(paths, version, folder, free, &before);
     writeguard::adopt(&before);
     let outcome = made?;
     if outcome == Outcome::Done {
@@ -206,8 +233,44 @@ pub fn ensure_with(
         Outcome::Written { file, .. } => file.clone(),
         _ => String::new(),
     };
-    write_mark(paths, &file, version)?;
-    Ok(outcome)
+    match write_mark(paths, &paths.app_file(MARK_FILE), &file, version) {
+        // ⚠ A data folder that is gone stays a failure: its data may lie on the drive that is missing.
+        Err(_) if outcome == Outcome::Nothing && paths.storage_lost().is_none() => Ok(outcome),
+        written => written.map(|()| outcome),
+    }
+}
+
+/// Writes the mark into `root`, a data folder just switched to that holds nothing of one's own: what lies there
+/// later was written by this program and is no data of an older version.
+pub(crate) fn mark_new_folder(paths: &Paths, root: &str, version: &str) {
+    let target = mark_in(paths, root);
+    let made = jsonio::make_dirs(&paths.host.flavor.dirname(&target));
+    if let Err(error) = made
+        .map_err(|e| e.to_string())
+        .and_then(|()| write_mark(paths, &target, "", version).map_err(|failure| failure.text()))
+    {
+        crate::errors::record("first_backup.mark_new_folder", &error);
+    }
+}
+
+/// Whether a backup of `folder` would find nothing: no folder there, or one that was looked through as a whole and
+/// holds nothing beside the mark of the backup. A folder that cannot be looked into may hold data.
+pub(crate) fn holds_nothing(folder: &str) -> bool {
+    match backup::names_if_whole(folder) {
+        Ok(Some(names)) => names.iter().all(|name| name.rsplit('/').next() == Some(MARK_FILE)),
+        Ok(None) => false,
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+/// Can a file be written into `folder`? Asked under `lock`, the lock of writing of the caller.
+fn probe(paths: &Paths, folder: &str, lock: &writeguard::State) -> io::Result<()> {
+    let held = writeguard::state();
+    writeguard::adopt(lock);
+    let file = paths.host.flavor.join(folder, PROBE_FILE);
+    let result = jsonio::write_new(&file, b"x").and_then(|()| jsonio::remove_file(&file));
+    writeguard::adopt(&held);
+    result
 }
 
 /// The backup under the lock of [`ensure_with`]: everything but the mark.
@@ -216,13 +279,19 @@ fn make(
     version: &str,
     folder: Option<&str>,
     free: &dyn Fn(&str) -> Option<u64>,
+    lock: &writeguard::State,
 ) -> Result<Outcome, Failure> {
     let root = paths.app_folder();
     if Path::new(&mark_in(paths, &root)).is_file() {
         return Ok(Outcome::Done);
     }
     let folder = folder.map_or_else(|| default_folder(paths, &root), str::to_string);
-    let failed = |reason: String| Failure::Failed { folder: folder.clone(), reason };
+    let failed = |reason: String| Failure::Failed { folder: folder.clone(), reason, protected: false };
+    let refused = |error: io::Error| Failure::Failed {
+        folder: folder.clone(),
+        protected: looks_protected(&error),
+        reason: error.to_string(),
+    };
     let files = match backup::files(&root) {
         Ok(files) => files,
         // No data folder yet: a computer without the older version.
@@ -232,6 +301,12 @@ fn make(
     if files.is_empty() {
         return Ok(Outcome::Nothing);
     }
+    // Before the file is written: where the mark cannot follow, every start would leave another file.
+    let mark_folder = paths.host.flavor.dirname(&mark_in(paths, &root));
+    let mark_folder = if Path::new(&mark_folder).is_dir() { mark_folder } else { root.clone() };
+    if let Err(error) = probe(paths, &mark_folder, lock) {
+        return Err(Failure::Blocked { folder: root, protected: looks_protected(&error), reason: error.to_string() });
+    }
     let bindings = backup::bindings(paths, None);
     let needed = size_of(files.iter().map(|(full, _)| full.as_str()), &bindings);
     let room = free(&folder).ok_or_else(|| failed(language::t("erst_sich_platz_unklar")))?;
@@ -239,7 +314,10 @@ fn make(
         return Err(Failure::NoRoom { folder, needed, free: room });
     }
     writeguard::allow_under(Some(&folder));
-    jsonio::make_dirs(&folder).map_err(|e| failed(e.to_string()))?;
+    jsonio::make_dirs(&folder).map_err(refused)?;
+    // The writing of the archive gives its reason as text only: asked here, the folder protection is told apart.
+    let folder_lock = writeguard::state();
+    probe(paths, &folder, &folder_lock).map_err(refused)?;
     let target = free_name(paths, &folder);
     // ⚠ The mark of 4.12 (`legacy::BACKUP_MARKER`): 4.12 restores only a backup with that one, so the way back to it
     // can take this file. This program reads both marks.
@@ -279,8 +357,9 @@ fn free_name(paths: &Paths, folder: &str) -> String {
         .unwrap_or(first)
 }
 
-/// Writes the mark: the file of the backup (empty when there was nothing to keep), the time, the version.
-fn write_mark(paths: &Paths, file: &str, version: &str) -> Result<(), Failure> {
+/// Writes the mark to `target`: the file of the backup (empty when there was nothing to keep), the time, the
+/// version.
+fn write_mark(paths: &Paths, target: &str, file: &str, version: &str) -> Result<(), Failure> {
     let (year, month, day, hour, minute, second) = jsonio::local_time();
     let data: Map = vec![
         (KEY_FILE.into(), Value::str(file)),
@@ -288,9 +367,11 @@ fn write_mark(paths: &Paths, file: &str, version: &str) -> Result<(), Failure> {
         (KEY_VERSION.into(), Value::str(version)),
         (KEY_SHOWN.into(), Value::Bool(file.is_empty())),
     ];
-    let target = paths.app_file(MARK_FILE);
-    jsonio::save_json(&target, &Value::Object(data), 2, false)
-        .map_err(|e| Failure::Failed { folder: paths.host.flavor.dirname(&target), reason: e.to_string() })
+    jsonio::save_json(target, &Value::Object(data), 2, false).map_err(|e| Failure::Failed {
+        folder: paths.host.flavor.dirname(target),
+        protected: looks_protected(&e),
+        reason: e.to_string(),
+    })
 }
 
 /// The mark as it lies in the data folder, if it can be read.
@@ -553,6 +634,188 @@ mod tests {
         writeguard::take_denied();
     }
 
+    /// A home whose Documents folder and configuration folder are apart, and a folder to choose elsewhere.
+    struct Blocked {
+        dir: crate::testdir::Dir,
+        vars: Vec<(&'static str, String)>,
+        default: String,
+        config: String,
+        chosen: String,
+    }
+
+    impl Blocked {
+        fn new(name: &str) -> Blocked {
+            let dir = crate::testdir::Dir::new(&format!("erststart-{name}"));
+            let text = dir.path().to_string_lossy().into_owned();
+            fs::create_dir_all(dir.path().join("Documents")).unwrap();
+            let game = dir.path().join("StarCitizen").join("LIVE");
+            fs::create_dir_all(&game).unwrap();
+            fs::write(game.join("Game.log"), "").unwrap();
+            let config = dir.path().join("AppData").to_string_lossy().into_owned();
+            let chosen = dir.path().join("Stick").to_string_lossy().into_owned();
+            let vars = vec![
+                ("HOME", text.clone()),
+                ("USERPROFILE", text),
+                ("APPDATA", config.clone()),
+                ("XDG_CONFIG_HOME", config.clone()),
+                (crate::paths::ENV_INSTALL_DIR, game.to_string_lossy().into_owned()),
+                (crate::game_start::ENV_NO_PROCESS, "1".to_string()),
+            ];
+            let default = dir.path().join("Documents").join("VerseKit").to_string_lossy().into_owned();
+            Blocked { dir, vars, default, config, chosen }
+        }
+
+        /// The paths as a start of the program sees them.
+        fn start(&self) -> Paths {
+            let vars: Vec<(&str, &str)> = self.vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            Paths::new(Host::new(Flavor::native(), &vars, &self.dir.path().to_string_lossy()))
+        }
+
+        /// As controlled folder access does it: nothing under Documents takes a write; the configuration folder and
+        /// the folder to choose do.
+        fn lock(&self) -> Lock {
+            writeguard::deny(true);
+            writeguard::allow_under(Some(&self.config));
+            writeguard::allow_also(&self.chosen);
+            Lock
+        }
+
+        fn zips(&self) -> Vec<String> {
+            listing(&self.dir.path().to_string_lossy()).into_iter().filter(|f| f.ends_with(".zip")).collect()
+        }
+    }
+
+    struct Lock;
+
+    impl Drop for Lock {
+        fn drop(&mut self) {
+            writeguard::deny(false);
+            writeguard::allow_under(None);
+            writeguard::take_denied();
+        }
+    }
+
+    #[test]
+    fn a_new_player_with_a_blocked_documents_folder_reaches_the_setup() {
+        let home = Blocked::new("gesperrt-leer");
+        let _lock = home.lock();
+        let paths = home.start();
+        assert_eq!(ensure_with(&paths, "5.0.0", None, &plenty), Ok(Outcome::Nothing));
+        assert!(crate::setup::needed(&paths), "the assistant leads to the data folder");
+        assert!(!Path::new(&home.default).exists() && home.zips().is_empty());
+    }
+
+    #[test]
+    fn a_folder_chosen_in_the_setup_is_found_again_and_not_backed_up() {
+        use crate::storage_move::{Choice, Outcome as Moved, Plan};
+        let home = Blocked::new("gesperrt-weg");
+        let _lock = home.lock();
+        let first = home.start();
+        assert_eq!(ensure_with(&first, "5.0.0", None, &plenty), Ok(Outcome::Nothing));
+        assert_eq!(first.plan_storage_move(&home.chosen), Plan::NothingToTake);
+        assert_eq!(first.apply_storage_move(&home.chosen, Choice::SwitchOnly), Moved::Switched);
+        let game = first.game_folder().expect("the game");
+        assert!(crate::setup::confirm_game_folder(&first, &game) && crate::setup::finish(&first));
+        let second = home.start();
+        assert_eq!(second.app_folder(), home.chosen);
+        assert_eq!(ensure_with(&second, "5.0.0", None, &plenty), Ok(Outcome::Done));
+        assert!(!crate::setup::needed(&second), "no assistant again");
+        assert_eq!(hint(&second), None);
+        assert!(home.zips().is_empty(), "{:?}", home.zips());
+    }
+
+    #[test]
+    fn switching_away_from_a_fresh_data_folder_leaves_nothing_to_back_up() {
+        use crate::storage_move::{Choice, Outcome as Moved};
+        let home = Blocked::new("frisch-wechsel");
+        let first = home.start();
+        assert_eq!(ensure_with(&first, "5.0.0", None, &plenty), Ok(Outcome::Nothing));
+        // Only the mark lies in the old folder, and the player leaves it there.
+        assert!(matches!(first.plan_storage_move(&home.chosen), crate::storage_move::Plan::OfferMove { own: 1 }));
+        assert_eq!(first.apply_storage_move(&home.chosen, Choice::SwitchOnly), Moved::Switched);
+        assert!(crate::setup::finish(&first));
+        let second = home.start();
+        assert_eq!(second.app_folder(), home.chosen);
+        assert_eq!(ensure_with(&second, "5.0.0", None, &plenty), Ok(Outcome::Done));
+        assert!(home.zips().is_empty(), "{:?}", home.zips());
+    }
+
+    #[test]
+    fn data_taken_over_from_another_folder_is_backed_up_at_the_next_start() {
+        use crate::storage_move::{Choice, Outcome as Moved};
+        let home = Blocked::new("fremde-daten");
+        old_data(&home.chosen);
+        let first = home.start();
+        assert_eq!(ensure_with(&first, "5.0.0", None, &plenty), Ok(Outcome::Nothing));
+        assert_eq!(first.apply_storage_move(&home.chosen, Choice::UseExisting), Moved::UsedExisting);
+        assert!(matches!(ensure_with(&home.start(), "5.0.0", None, &plenty), Ok(Outcome::Written { .. })));
+    }
+
+    /// Switches a fresh data folder over to the folder to choose; true when that folder got the mark.
+    fn switched_and_marked(home: &Blocked, first: &Paths) -> bool {
+        use crate::storage_move::{Choice, Outcome as Moved};
+        assert_eq!(first.apply_storage_move(&home.chosen, Choice::SwitchOnly), Moved::Switched);
+        Path::new(&mark_in(first, &home.chosen)).is_file()
+    }
+
+    #[test]
+    fn a_folder_with_files_only_the_backup_knows_is_not_taken_for_empty() {
+        let home = Blocked::new("nur-sicherung");
+        // A folder of the program at the top, as a data folder that is flat holds it.
+        let pictures = Path::new(&home.chosen).join(crate::signature_scan::SAMPLE_FOLDER);
+        fs::create_dir_all(&pictures).unwrap();
+        fs::write(pictures.join("1_20260101-120000-000.png"), "x").unwrap();
+        let first = home.start();
+        assert_eq!(ensure_with(&first, "5.0.0", None, &plenty), Ok(Outcome::Nothing));
+        assert!(!switched_and_marked(&home, &first), "no mark: what lies there is to be kept");
+        assert!(matches!(ensure_with(&home.start(), "5.0.0", None, &plenty), Ok(Outcome::Written { .. })));
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_looked_into_is_not_taken_for_empty() {
+        // At the target, with nothing else in it.
+        let home = Blocked::new("ziel-unlesbar");
+        let shut = Path::new(&home.chosen).join("Intern").join("zu");
+        fs::create_dir_all(&shut).unwrap();
+        let first = home.start();
+        assert_eq!(ensure_with(&first, "5.0.0", None, &plenty), Ok(Outcome::Nothing));
+        crate::backup::tests::deny_listing(shut);
+        assert!(!switched_and_marked(&home, &first), "no mark where a folder stayed shut");
+        // In the folder left behind, beside the mark: the listing is only partly there.
+        let home = Blocked::new("alt-unlesbar");
+        let first = home.start();
+        assert_eq!(ensure_with(&first, "5.0.0", None, &plenty), Ok(Outcome::Nothing));
+        let shut = Path::new(&home.default).join("Intern").join("zu");
+        fs::create_dir_all(&shut).unwrap();
+        crate::backup::tests::deny_listing(shut);
+        assert!(!switched_and_marked(&home, &first), "no mark after a look that was not whole");
+    }
+
+    #[test]
+    fn data_of_ones_own_in_a_blocked_folder_stops_the_start_without_piling_up_files() {
+        let home = Blocked::new("gesperrt-daten");
+        old_data(&home.default);
+        let before = listing(&home.default);
+        let _lock = home.lock();
+        for _ in 0..3 {
+            ensure_with(&home.start(), "5.0.0", None, &plenty).expect_err("the default folder");
+            ensure_with(&home.start(), "5.0.0", Some(&home.chosen), &plenty).expect_err("a folder outside");
+        }
+        assert!(home.zips().is_empty(), "{:?}", home.zips());
+        assert_eq!(listing(&home.default), before);
+    }
+
+    #[test]
+    fn a_data_folder_that_is_gone_stays_strict() {
+        let home = Blocked::new("ordner-weg");
+        let paths = home.start();
+        let gone = home.dir.path().join("weg").to_string_lossy().into_owned();
+        assert!(paths.write_second_pointers(&Value::str(&gone), None));
+        assert!(paths.storage_lost().is_some());
+        ensure_with(&paths, "5.0.0", None, &plenty).expect_err("nothing is written into a folder that is gone");
+        assert!(!Path::new(&gone).exists());
+    }
+
     #[test]
     fn the_hint_is_told_once() {
         let (paths, _dir, root) = home("hinweis");
@@ -568,12 +831,36 @@ mod tests {
     fn the_reasons_read_in_both_languages() {
         use crate::language::Lang;
         let no_room = Failure::NoRoom { folder: "D:/x".into(), needed: 5 * 1024 * 1024 + 1, free: 10 };
-        let failed = Failure::Failed { folder: "D:/x".into(), reason: "kaputt".into() };
+        let failed = Failure::Failed { folder: "D:/x".into(), reason: "kaputt".into(), protected: false };
+        let guarded = Failure::Failed { folder: "D:/x".into(), reason: "kaputt".into(), protected: true };
+        let blocked = Failure::Blocked { folder: "D:/x".into(), reason: "kaputt".into(), protected: true };
+        let locked = Failure::Blocked { folder: "D:/x".into(), reason: "kaputt".into(), protected: false };
         for lang in [Lang::De, Lang::En] {
             let text = language::with_language(lang, || no_room.text());
             assert!(text.contains("D:/x") && text.contains("6 MB") && text.contains("1 MB"), "{text}");
-            let text = language::with_language(lang, || failed.text());
-            assert!(text.contains("D:/x") && text.contains("kaputt"), "{text}");
+            for failure in [&failed, &guarded, &blocked, &locked] {
+                let text = language::with_language(lang, || failure.text());
+                assert!(text.contains("D:/x") && text.contains("kaputt") && !text.contains("ordnerschutz"), "{text}");
+            }
+            assert!(!language::with_language(lang, || failed.text()).contains("VerseKit"), "no hint without reason");
+            let other = if lang == Lang::De { "anderen Ordner" } else { "another folder" };
+            assert!(language::with_language(lang, || guarded.text()).contains(other));
+            for failure in [&blocked, &locked] {
+                let text = language::with_language(lang, || failure.text());
+                assert!(!text.contains(other) && text.contains("VerseKit"), "{text}");
+            }
         }
+    }
+
+    #[test]
+    fn only_what_the_folder_protection_answers_looks_like_it() {
+        assert_eq!(looks_protected(&io::Error::from_raw_os_error(2)), cfg!(windows));
+        assert_eq!(looks_protected(&io::Error::from(io::ErrorKind::PermissionDenied)), cfg!(windows));
+        assert!(!looks_protected(&io::Error::from_raw_os_error(112)), "a full disk");
+        assert!(!looks_protected(&io::Error::other("kaputt")));
+        let _lock = Lock;
+        writeguard::deny(true);
+        let refused = writeguard::check("write", "x").expect_err("locked");
+        assert!(!looks_protected(&refused), "the own lock is no protection of Windows");
     }
 }
