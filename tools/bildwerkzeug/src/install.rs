@@ -35,8 +35,20 @@ const DEVICES: [(u32, &str, &str); 3] = [
     (2, "VPC Rudder Pedals", "01F83344-0000-0000-0000-504944564944"),
 ];
 
-/// The handle of the made-up player.
-const PLAYER: &str = "Beispielspieler";
+/// The handle of the made-up player, in the language of the pictures.
+pub fn player() -> &'static str {
+    if english() { "SamplePlayer" } else { "Beispielspieler" }
+}
+
+/// The handle of the second account of the made-up player.
+pub fn second_player() -> &'static str {
+    if english() { "SecondAccount" } else { "Zweitkonto" }
+}
+
+/// Whether the pictures are drawn in English.
+fn english() -> bool {
+    versekit_core::language::current() == versekit_core::language::Lang::En
+}
 
 /// The price lists of the market and the slots and parts of the ships (read from the game data and from erkul)
 /// that are copied from the folder given: public data, no data of the player.
@@ -81,7 +93,8 @@ const HANGAR: &str = r#"{"format": 1, "schiffe": [
 /// the game and the connected devices.
 fn game_log() -> String {
     let mut text = String::new();
-    text.push_str(&format!("<Legacy login response> [CIG-net] User Login Success - Handle[{PLAYER}] - Time\n"));
+    let player = player();
+    text.push_str(&format!("<Legacy login response> [CIG-net] User Login Success - Handle[{player}] - Time\n"));
     for line in [
         "Host CPU: AMD Ryzen 7 5800X3D 8-Core Processor",
         "Logical CPU Count: 16",
@@ -185,19 +198,20 @@ g_languageAudio = english\nsys_MaxIdleFPS = 60\n";
 
 /// What the settings file of the data folder gets in addition to the base: the field of view measured by hand
 /// and the start programs.
-fn extra_settings(tools: &Path) -> String {
+fn extra_settings() -> String {
     let program = |name: &str, file: &str, when: &str, wait: u32, end: bool| {
         format!(
             "{{\"an\": true, \"name\": \"{name}\", \"datei\": {file:?}, \"argumente\": \"\", \"wann\": \"{when}\", \"warten\": {wait}, \"beenden\": {end}}}"
         )
     };
-    let voice = tools.join("VoiceAttack").join("VoiceAttack.exe").to_string_lossy().into_owned();
-    let tracker = tools.join("TrackIR").join("TrackIR5.exe").to_string_lossy().into_owned();
+    // The usual places of the two programs: the pictures show the paths, no program is started.
+    let voice = r"C:\Program Files\VoiceAttack\VoiceAttack.exe";
+    let tracker = r"C:\Program Files (x86)\NaturalPoint\TrackIR5\TrackIR5.exe";
     format!(
         ",\n  \"fov_mm_je_pixel\": 0.2331,\n  \"fov_pixelbreite\": 2560,\n  \"fov_abstand_mm\": 700,\n  \
          \"startprogramme\": [{}, {}]",
-        program("VoiceAttack", &voice, "spiel", 5, true),
-        program("TrackIR", &tracker, "launcher", 0, true)
+        program("VoiceAttack", voice, "spiel", 5, true),
+        program("TrackIR", tracker, "launcher", 0, true)
     )
 }
 
@@ -281,7 +295,6 @@ pub fn build(settings: &str, market: Option<&Path>) -> (Scratch, Host) {
     let dir = Scratch::new();
     let game = dir.join("StarCitizen").join("LIVE");
     let data = dir.join("VerseKit");
-    let tools = dir.join("Tools");
     std::fs::create_dir_all(&data).expect("Datenordner");
     write(&game.join("Game.log"), &game_log());
     write(&game.join("user.cfg"), USER_CFG);
@@ -307,21 +320,19 @@ pub fn build(settings: &str, market: Option<&Path>) -> (Scratch, Host) {
     for name in ["Game Build(9876543) 30 Oct 26 (20 11 02).log", "Game Build(9876543) 31 Oct 26 (19 40 17).log"] {
         write(
             &game.join("logbackups").join(name),
-            &format!("<Legacy login response> [CIG-net] User Login Success - Handle[{PLAYER}] - Time\n"),
+            &format!("<Legacy login response> [CIG-net] User Login Success - Handle[{}] - Time\n", player()),
         );
     }
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
     std::fs::File::options().write(true).open(game.join("Game.log")).expect("Log").set_modified(old).expect("Zeit");
-    for file in ["VoiceAttack/VoiceAttack.exe", "TrackIR/TrackIR5.exe"] {
-        write(&tools.join(file), "");
-    }
     // The source of the game texts: the German translation of the Luftwerft, chosen, with a status that says when it
     // was fetched and looked at (today, so that the page says "heute").
     let base = settings.replace("\"inj_quelle\": \"deutsch\"", "\"inj_quelle\": \"luftwerft_de\"");
     let base = base.trim_end().trim_end_matches('}').trim_end();
-    write(&data.join("einstellungen.json"), &format!("{base}{}\n}}\n", extra_settings(&tools)));
+    write(&data.join("einstellungen.json"), &format!("{base}{}\n}}\n", extra_settings()));
     write(&data.join("hangar.json"), HANGAR);
-    write(&data.join("asop.json"), SHIP_NAMES);
+    let ship_names = if english() { SHIP_NAMES.replace("Nachtfalke", "Nighthawk") } else { SHIP_NAMES.to_string() };
+    write(&data.join("asop.json"), &ship_names);
     let today = versekit_core::translation::today();
     write(
         &data.join(versekit_core::translation::NOTE_FILE),
@@ -338,7 +349,14 @@ pub fn build(settings: &str, market: Option<&Path>) -> (Scratch, Host) {
             .map_or(0.0, |d| d.as_secs_f64() - 7200.0);
         for file in MARKET_FILES {
             match std::fs::read_to_string(market.join(file)) {
-                Ok(text) => write(&data.join(file), &with_fetch_time(&text, fetched)),
+                // The lists count as those of the made-up game version, so no page calls their numbers old.
+                Ok(text) => {
+                    // Only the name of the game build: the versions a list states for its entries stay.
+                    let text = with_fetch_time(&text, fetched)
+                        .replace("4.10.3", "5.0.0")
+                        .replace("sc-alpha-4.10.0", "sc-alpha-5.0.0");
+                    write(&data.join(file), &text);
+                }
                 Err(e) => println!("Marktdatei {file} nicht kopiert: {e}"),
             }
         }

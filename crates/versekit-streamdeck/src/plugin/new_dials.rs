@@ -394,7 +394,11 @@ impl Plugin {
         let density_text = Self::text_of(state, "dichte");
         let density = density_text.as_deref().and_then(first_number);
         let g = Self::number_of(state, "g_kraft");
-        let g_text = g.map_or_else(dash, |g| format!("{g:.1}").replace('.', ","));
+        let english = self.lang() == versekit_core::language::Lang::En;
+        let g_text = g.map_or_else(dash, |g| {
+            let text = format!("{g:.1}");
+            if english { text } else { text.replace('.', ",") }
+        });
         InstrIn {
             heading: Self::number_of(state, "kurs"),
             speed: Self::text_of(state, "tempo").map_or_else(dash, |t| split_unit(&t).0),

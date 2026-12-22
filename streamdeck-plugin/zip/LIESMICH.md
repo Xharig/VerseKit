@@ -12,7 +12,7 @@ Profile für VerseKit 5.13.0 (Profil-Ausgabe 8). Das Plugin bringt sie selbst mi
 - **Die Freigabe fürs Spiel** fragt „Einrichten“ ab: VerseKit schreibt die zwei Zeilen für die Spieltelemetrie und das Auslösen von Aktionen nach deinem Ja selbst in die `user.cfg`. Du musst die Datei nicht anfassen.
 - **Sieben Farben.** Die Taste „Farbe“ schaltet die Hauptfarben durch (mit Bernstein); Warnungen bleiben orange, bei Bernstein werden sie gelb, Rot bleibt Rot.
 - **Zurück zu deinem eigenen Profil:** mit der Taste, die du in deinem Profil dafür belegt hast, zum Beispiel deine Main-Taste. Ein langer Druck auf die Taste „VerseKit“ ist kein Rückweg (siehe die Fragen unten).
-- Auf der Seite Info öffnen „VerseKit Webseite“ und „GitHub“ die Webseite und das GitHub-Projekt im Browser, „Anleitung öffnen“ die Stream-Deck-Seite der VerseKit-Webseite mit dieser Anleitung und „FAQ“ deren Abschnitt mit den häufigen Fragen.
+- Auf der Unterseite „Mehr“ der Seite VerseKit öffnen „Webseite“ und „GitHub“ die Webseite und das GitHub-Projekt im Browser, „Anleitung“ die Stream-Deck-Seite der VerseKit-Webseite mit dieser Anleitung und „Fragen“ deren Abschnitt mit den häufigen Fragen.
 
 ### Welches Profil für welches Gerät?
 Das Plugin bietet jedem Gerät sein eigenes Profil an, in der Sprache von VerseKit (Deutsch oder Englisch). Wähle dein Gerät, dann siehst du, was es trägt.

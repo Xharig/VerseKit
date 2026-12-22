@@ -663,7 +663,7 @@ mod tests {
         let (port, _, fake) = start();
         assert_eq!(post(port, r#"{"id":"overlay"}"#).0, 200);
         assert_eq!(post(port, r#"{"id":"seite","seite":"hf_bergbau"}"#).0, 200);
-        let page = post(port, r#"{"id":"seite","seite":"s_af_seite"}"#);
+        let page = post(port, r#"{"id":"seite","seite":"gibt_es_nicht"}"#);
         assert_eq!((page.0, code(&page.1)), (400, "seite".into()));
         let unknown = post(port, r#"{"id":"spielaktion","aktion":"unbekannt","phase":"runter"}"#);
         assert_eq!((unknown.0, code(&unknown.1)), (400, "aktion".into()));

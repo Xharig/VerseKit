@@ -12,7 +12,7 @@ Profiles for VerseKit 5.13.0 (profile edition 8). The plugin brings them itself;
 - **The consent for the game** is asked for by "Set up": VerseKit writes the two lines for the game telemetry and the triggering of actions into the `user.cfg` after you said yes. You do not have to touch the file.
 - **Seven colours.** The key "Colour" steps through the main colours (with amber); warnings stay orange, with amber they turn yellow, and red stays red.
 - **Back to your own profile:** with the key you put in your own profile for it, for example your Main key. A long press on the key "VerseKit" is not a way back (see the questions below).
-- On the Info page, "VerseKit website" and "GitHub" open the website and the GitHub project in the browser, "Open guide" opens the Stream Deck page of the VerseKit website with this guide and "FAQ" its section with the frequent questions.
+- On the sub page "More" of the page VerseKit, "Website" and "GitHub" open the website and the GitHub project in the browser, "Guide" opens the Stream Deck page of the VerseKit website with this guide and "FAQ" its section with the frequent questions.
 
 ### Which profile for which device?
 The plugin offers every device its own profile, in the language of VerseKit (German or English). Pick your device to see what it carries.

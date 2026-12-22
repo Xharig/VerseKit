@@ -218,6 +218,12 @@ impl LogData {
     /// a long title, contracts of the sample catalog.
     pub fn sample() -> LogData {
         use versekit_core::jsonio::Value;
+        // The one title with a place in the language of the game.
+        let rival = if versekit_core::language::current() == versekit_core::language::Lang::En {
+            "Stop Rival Attack at Asteroid Mining Base"
+        } else {
+            "Stop Rival Attack at Asteroiden Bergbaubasis"
+        };
         let rows: [(&str, &str, &str, &[&str], i64); 12] = [
             ("Protect Fuel Tanks", "2026-10-18T16:31:14", log::RUNNING, &[], 5),
             ("Retake the Outpost", "2026-10-18T15:02:40", log::COMPLETED, &["Arclight Pistol"], 0),
@@ -231,7 +237,7 @@ impl LogData {
             ),
             ("Recover Vanduul Corpses", "2026-10-16T19:00:00", log::EXPIRED, &[], 0),
             ("Retake the Outpost", "2026-10-15T18:30:00", log::COMPLETED, &["Morozov-SH Helmet", "Morozov-SH Core"], 0),
-            ("Stop Rival Attack at Asteroiden Bergbaubasis", "2026-10-15T17:00:00", log::COMPLETED, &[], 0),
+            (rival, "2026-10-15T17:00:00", log::COMPLETED, &[], 0),
             ("Protect Fuel Tanks", "2026-10-14T12:00:00", log::COMPLETED, &[], 0),
             ("Deliver Supplies", "2026-10-13T11:00:00", log::COMPLETED, &[], 0),
             ("Recover Vanduul Corpses", "2026-10-12T10:00:00", log::FAILED, &[], 0),

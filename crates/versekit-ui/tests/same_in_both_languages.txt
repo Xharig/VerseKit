@@ -16,6 +16,12 @@ Medium
 Wave 1
 Wave 2
 Wave 3
+Wave {}
+Easy
+
+# Made-up names of the sample pages, chosen by the language of the interface.
+Sample Squadron
+Stop Rival Attack at Asteroid Mining Base
 
 # Names from the game: offers, rewards and demands of the made-up trader of the preview of the page Wikelo.
 Mod Courier Special
@@ -242,6 +248,14 @@ Quarry Helmet
 Recover the Lost Cargo
 Sr. Contractor
 Stanton (Crusader, Hurston)
+Clear the Occupied Outpost
+Collect Ore Samples
+Deliver Medical Supplies
+Eckhart Security
+Escort the Convoy to Seraphim Station
+Medium Bounty: Wanted Pilot
+Patrol the Trade Lane
+Quarry Backpack
 
 # Goods of the sample of the selling page, as the game names them.
 Kopion Horn

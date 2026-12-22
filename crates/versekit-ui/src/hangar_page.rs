@@ -2927,7 +2927,8 @@ mod tests {
             assert_eq!(open(&texts), wanted, "{way:?} again");
         }
         // The two ways with a browser are told apart by who made them and how they work.
-        assert!(["VerseKit", "ohne Datei"].iter().all(|word| t("s_hgl_direkt_titel").contains(word)));
+        assert!(t("s_hgl_direkt_titel").contains("ohne Datei"));
+        assert!(t("s_hgl_direkt_text").contains("Drachennarr"));
         assert!(["AlyxOne", "mit Datei"].iter().all(|word| t("s_hgl_datei_titel").contains(word)));
         let wide = card_bounds(&nodes_of(&ctx, &mut state, 1100.0));
         let size = |r: &egui::accesskit::Rect| (r.x1 - r.x0, r.y1 - r.y0);

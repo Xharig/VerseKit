@@ -165,6 +165,11 @@ impl ContractFinderState {
         ContractFinderState::of(sample_finder())
     }
 
+    /// The page over the made-up contracts of a picture of it.
+    pub fn showcase() -> ContractFinderState {
+        ContractFinderState::of(showcase_finder())
+    }
+
     /// The contracts the page knows.
     pub fn contracts(&self) -> &[Contract] {
         &self.finder.contracts
@@ -259,6 +264,73 @@ impl ContractFinderState {
 /// The choice `at` of a drop-down whose first entry means all: `None` for it.
 fn pick(names: &[String], at: usize) -> Option<String> {
     at.checked_sub(1).and_then(|at| names.get(at)).cloned()
+}
+
+/// The made-up contracts of a picture of the page: only contracts with a title, several with expected enemies.
+fn showcase_finder() -> Finder {
+    let mut finder = sample_finder();
+    finder.contracts.retain(|contract| contract.title.is_some());
+    let rank = |name: &str, reputation: i64| Some(Rank { name: name.into(), reputation });
+    let gain =
+        |who: &str, low: i64, high: i64| Gain { who: who.into(), kind: "Standing".into(), low, high, unknown: false };
+    for (contract, title) in finder.contracts.iter_mut().zip([
+        "Escort the Convoy to Seraphim Station",
+        "Recover the Lost Cargo",
+        "Medium Bounty: Wanted Pilot",
+    ]) {
+        contract.title = Some(title.into());
+    }
+    let added = |key: &str, title: &str, giver: &str, low: i64, high: i64, system: &str| Contract {
+        key: key.into(),
+        title: Some(title.into()),
+        giver: Some(giver.into()),
+        gains: vec![gain(giver, low, high)],
+        shareable: Some(true),
+        region: Some(system.into()),
+        systems: vec![system.into()],
+        rank: rank("Contractor", 2200),
+        blueprints: Some(Vec::new()),
+        ..Contract::default()
+    };
+    // Each line of enemies says something else: the convoy has its three waves, the patrol two, the bounty one
+    // ship; the outpost is taken on foot and has no ships.
+    if let Some(bounty) = finder.contracts.get_mut(2) {
+        bounty.enemies = Some(showcase_enemies(&[(1, 1)]));
+    }
+    finder.contracts.extend([
+        Contract {
+            cooldown: Some((45, 60)),
+            enemies: Some(showcase_enemies(&[(2, 3), (3, 4)])),
+            ..added("sample_patrol_title", "Patrol the Trade Lane", "Eckhart Security", 200, 250, "Stanton")
+        },
+        Contract {
+            cooldown: Some((15, 15)),
+            ..added("sample_delivery_title", "Deliver Medical Supplies", "Northwind Freight", 75, 90, "Stanton")
+        },
+        Contract {
+            blueprints: Some(vec!["Quarry Backpack".into()]),
+            ..added("sample_clear_title", "Clear the Occupied Outpost", "Eckhart Security", 350, 400, "Pyro")
+        },
+        Contract {
+            shareable: Some(false),
+            ..added("sample_mining_title", "Collect Ore Samples", "Deepwell Salvage", 60, 60, "Nyx")
+        },
+    ]);
+    finder
+}
+
+/// Made-up hostile ships: one wave for each pair of least and most ships.
+fn showcase_enemies(waves: &[(i64, i64)]) -> versekit_core::contract_enemies::Entry {
+    use versekit_core::contract_enemies::{Enemies, Entry, Mark, Section, Slot, Wave};
+    let waves = waves
+        .iter()
+        .enumerate()
+        .map(|(at, &(low, high))| Wave {
+            name: format!("Wave {}", at + 1),
+            slots: vec![Slot { choices: vec![Mark::new(Some("Gladius"), Some("Easy"))], low, high }],
+        })
+        .collect();
+    Entry::Same(Enemies { factions: vec!["Criminal".into()], sections: vec![Section { waves }] })
 }
 
 /// The made-up contracts of the preview.

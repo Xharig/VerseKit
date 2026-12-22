@@ -61,7 +61,7 @@ fn sample(entry: &Entry) -> Reading {
         "arbeitsmodus" => Reading::Choice("tm_c_am_flug"),
         "ifcs_bremse_boost" => Reading::Flag(true),
         "auftrag_fortschritt" => Reading::Text("3/4".into()),
-        _ => calm(entry),
+        _ => calm(entry, Lang::De),
     }
 }
 

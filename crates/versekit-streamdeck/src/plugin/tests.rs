@@ -702,7 +702,7 @@ fn without_verse_kit_a_mode_key_is_let_go_before_the_tap_limit_while_the_deck_ke
 fn a_page_key_opens_its_page_and_an_unknown_page_warns_without_sending() {
     let (mut plugin, mut verse) = ready();
     plugin.on_event(&appear("K1", Action::Page, json!({"seite": "hf_bergbau"})), &mut verse);
-    plugin.on_event(&appear("K2", Action::Page, json!({"seite": "s_af_seite"})), &mut verse);
+    plugin.on_event(&appear("K2", Action::Page, json!({"seite": "gibt_es_nicht"})), &mut verse);
     assert_eq!(plugin.look(&plugin.keys["K1"].clone()).label, language::t_in(Lang::De, "hf_bergbau"));
     let unknown = plugin.look(&plugin.keys["K2"].clone());
     assert_eq!(unknown.icon, "triangle-alert");
@@ -4797,4 +4797,65 @@ fn the_inspector_takes_the_address_of_another_game_computer() {
     assert_eq!(shown["payload"]["fern"], json!({"adresse": "game-pc:2942", "kennwort": true}));
     // The passphrase itself never goes back to the inspector.
     assert!(!shown.to_string().contains("\"word\""));
+}
+
+/// The telemetry state VerseKit sends for `readings`, written in `lang`.
+fn written_state(lang: Lang, readings: &[(&str, versekit_core::telemetry::catalog::Reading)]) -> (&'static str, Value) {
+    let limits = versekit_core::telemetry::warnings::Limits::default();
+    let fields: serde_json::Map<String, Value> = readings
+        .iter()
+        .map(|(key, reading)| {
+            let entry = versekit_core::telemetry::catalog::entry(key).expect("key of the catalog");
+            (key.to_string(), streamdeck::telemetry_field(entry, reading, lang, &limits))
+        })
+        .collect();
+    (if lang == Lang::En { "en" } else { "de" }, Value::Object(fields))
+}
+
+/// The writing of a drawing, one text after the other.
+fn written(svg: &str) -> Vec<String> {
+    svg.split("</text>")
+        .filter_map(|part| part.rsplit_once('>').map(|(_, text)| text.to_string()))
+        .filter(|text| !text.is_empty())
+        .collect()
+}
+
+/// A number goes from the telemetry to the key and the dial field written once in the language of the deck: the
+/// drawing does not write it a second time.
+#[test]
+fn numbers_are_drawn_the_way_the_language_of_the_deck_writes_them() {
+    use versekit_core::telemetry::catalog::Reading;
+    let readings = [
+        ("druck", Reading::Number(1.0)),
+        ("g_kraft", Reading::Number(1.0)),
+        ("aussentemperatur", Reading::Number(21.5)),
+        ("konto", Reading::Number(1_234_567.0)),
+    ];
+    let cases =
+        [(Lang::De, ["1.013", "1,0", "21,5°", "1,2 M"], "1,0"), (Lang::En, ["1,013", "1.0", "21.5°", "1.2 M"], "1.0")];
+    for (lang, keys, g_on_dial) in cases {
+        let (mut plugin, mut verse) = ready();
+        let (word, fields) = written_state(lang, &readings);
+        verse.set("sprache", json!(word));
+        verse.set(streamdeck::FIELD_TELEMETRY, fields);
+        plugin.poll(&mut verse);
+        for ((id, _), expected) in readings.iter().zip(keys) {
+            let context = format!("K-{id}");
+            plugin
+                .on_event(&appear(&context, Action::Telemetry, json!({"wert": id, "darstellung": "zahl"})), &mut verse);
+            plugin.face_png(&context, &crate::paint::KeyColours::default()).expect("a key of the new deck");
+            let Some(new_keys::KeyFace::Value(look)) = plugin.face_of(&context) else {
+                panic!("{id}: a key of a value")
+            };
+            let svg = crate::paint::value_key::value_svg(&look, &crate::draft::Ctx::default());
+            assert!(written(&svg).iter().any(|t| t == expected), "{lang:?} {id}: {expected} in {:?}", written(&svg));
+        }
+        plugin.on_event(&json!({"event": "willAppear", "action": Action::Instruments.uuid(), "context": "E", "device": "D1", "payload": {"settings": {}, "controller": "Encoder"}}), &mut verse);
+        let picture = plugin.dial_picture("E").expect("a picture");
+        let colours = crate::paint::KeyColours::default();
+        plugin.dial_png(&picture, &colours);
+        let svg = picture.svg(&crate::draft::Ctx::default());
+        assert!(written(&svg).iter().any(|t| t == g_on_dial), "{lang:?} dial: {g_on_dial} in {:?}", written(&svg));
+    }
+    crate::draft::set_english(false);
 }

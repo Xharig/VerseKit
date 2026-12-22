@@ -81,44 +81,8 @@ fn name_de(x: &str) -> String {
     table(NAMES_DE, &CELL).get(x).cloned().unwrap_or_else(|| x.to_string())
 }
 
-/// The digit groups of a text (`1.234,5`) with the separators swapped, as the English page writes numbers.
-fn swap_separators(s: &str) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i].is_ascii_digit() {
-            let mut end = i;
-            while end + 1 < chars.len()
-                && (chars[end + 1].is_ascii_digit() || chars[end + 1] == '.' || chars[end + 1] == ',')
-            {
-                end += 1;
-            }
-            while end > i && !chars[end].is_ascii_digit() {
-                end -= 1;
-            }
-            if end > i {
-                let group: String = chars[i..=end].iter().collect();
-                if group == "5.13" {
-                    out.push_str(&group);
-                } else {
-                    out.extend(group.chars().map(|c| match c {
-                        '.' => ',',
-                        ',' => '.',
-                        c => c,
-                    }));
-                }
-                i = end + 1;
-                continue;
-            }
-        }
-        out.push(chars[i]);
-        i += 1;
-    }
-    out
-}
-
-/// `en`.
+/// `en`: the words of a text in English. Its numbers stay as they are: a reading arrives written in the language of
+/// the pictures ([`decimal`] writes one that the drawing makes itself).
 fn name_en(x: &str) -> String {
     static CELL: OnceLock<std::collections::HashMap<String, String>> = OnceLock::new();
     if let Some(v) = table(NAMES_EN, &CELL).get(x) {
@@ -138,7 +102,12 @@ fn name_en(x: &str) -> String {
     if b.len() == 7 && b[0].is_ascii_digit() && b[6].is_ascii_digit() && b[1..6].iter().collect::<String>() == " von " {
         s = format!("{} of {}", b[0], b[6]);
     }
-    swap_separators(&s)
+    s
+}
+
+/// A number written with a decimal point, the way the language of the pictures writes it.
+pub fn decimal(number: &str) -> String {
+    if ENGLISH.with(|e| e.get()) { number.to_string() } else { number.replace('.', ",") }
 }
 
 /// `nm`: a text of the page the way the language shows it.

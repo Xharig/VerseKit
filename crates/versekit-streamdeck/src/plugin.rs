@@ -96,6 +96,7 @@ pub fn page_icon(page: &str) -> &'static str {
         "hf_st_uebersicht" => "chart-no-axes-combined",
         "hf_allgemein" => "settings",
         "hf_contested" => "timer",
+        "s_af_seite" => "target",
         "hf_wikelo" => "handshake",
         _ => "panel-left",
     }

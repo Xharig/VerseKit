@@ -1757,7 +1757,7 @@ mod tests {
             w.state.step = w.steps.iter().position(|s| *s == Step::Game).unwrap();
             w.state.step
         });
-        bench.settle();
+        until_shown(&mut bench, &language::t("as_lesen_nach"));
         bench.click(&language::t("s_mlg_bestaetigen"));
         bench.settle();
         // The reading of the first folder does not end for as long as the sender is held.
@@ -1765,7 +1765,7 @@ mod tests {
         if let Some(w) = bench.page.setup.as_mut() {
             w.game_text = ptu.to_string_lossy().into_owned();
         }
-        bench.settle();
+        until_shown(&mut bench, &language::t("as_lesen_nach"));
         bench.click(&language::t("s_mlg_bestaetigen"));
         let confirmed = bench.page.setup.as_ref().and_then(|w| w.game_confirmed.clone());
         assert!(confirmed.as_ref().is_some_and(|folder| folder.ends_with("PTU")), "{confirmed:?}");
@@ -1790,7 +1790,7 @@ mod tests {
             w.state.step = w.steps.iter().position(|s| *s == Step::Game).unwrap();
             w.state.step
         });
-        bench.settle();
+        until_shown(&mut bench, &language::t("as_lesen_nach"));
         bench.click(&language::t("s_mlg_bestaetigen"));
         bench.settle();
         let _held = bench.page.setup.as_mut().map(|w| w.reading.hold());
@@ -1813,7 +1813,7 @@ mod tests {
     #[test]
     fn a_reading_of_the_folder_confirmed_before_holds_nothing_back_and_is_still_collected() {
         let _language = crate::language_lock();
-        let (page, dir) = page_with_game("einrichtung-haengt");
+        let (page, dir) = page_with_game("einrichtung-haengt-davor");
         let mut bench = Bench::new(page);
         bench.page.open_setup();
         let mut answer = None;
@@ -1823,7 +1823,8 @@ mod tests {
             w.game_confirmed = Some("A-not-the-folder-shown".to_string());
             answer = Some(w.reading.hold());
         }
-        let texts = bench.settle();
+        // The look below the folder runs in a thread: the line comes a few frames later.
+        let texts = until_shown(&mut bench, &language::t("as_lesen_nach"));
         assert!(bench.page.setup.as_ref().is_some_and(|w| w.reading.working()));
         assert!(shows(&texts, &language::t("as_lesen_nach")), "the confirmation of this folder is open at once");
         assert!(!shows(&texts, &language::t("lese_logs")), "nothing is waited for");
@@ -1858,7 +1859,7 @@ mod tests {
         }
         // Before the confirmation nothing is read, and nothing is written: the folder as typed may be the wrong
         // channel, and reading puts blueprints into the collection.
-        let texts = bench.settle();
+        let texts = until_shown(&mut bench, &language::t("as_lesen_nach"));
         assert!(shows(&texts, &language::t("as_lesen_nach")), "the reading waits for the confirmation");
         assert!(!shows(&texts, &language::t("lese_logs")), "no reading yet");
         assert!(!dir.join(versekit_core::collection::FILE_NAME).exists(), "nothing written before the answer");

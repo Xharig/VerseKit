@@ -88,6 +88,9 @@ var GRUPPEN = [
      ben:"Connected to your org's panel: the stock the members have shared, with amount, quality, location and member, plus the total per item. It never changes your own inventory. The picture shows sample data."}
   ]},
   {de:"Aufträge & NPCs", en:"Contracts & NPCs", eintraege:[
+    {reiter:"auftragsfinder", bild:"screenshot-auftragsfinder.png", de:"Auftragsfinder", en:"Contract finder",
+     bde:"Alle Aufträge aus den Spieldaten mit Auftraggeber, Ruf, Rang, Wartezeit und den zu erwartenden Gegnern. Filtern nach Auftraggeber, System und Rang, auf Wunsch nur Aufträge mit Bauplänen. Das Bild zeigt Beispieldaten.",
+     ben:"Every contract from the game data with giver, reputation, rank, cooldown and the enemies to expect. Filter by giver, system and rank, or show only contracts with blueprints. The picture shows sample data."},
     {reiter:"wikelo", bild:"screenshot-wikelo.png", de:"Wikelo", en:"Wikelo",
      bde:"Alle Angebote des Banu-Händlers Wikelo aus den Spieldaten, mit Belohnung, Abgabe, Ruf und Rang. Zu jeder Abgabe steht, ob dein Lager reicht, und ein Klick führt zu Bergbau oder Shops. Filter wie „machbar mit Lager“, dazu „Neu im Patch“ und „Mein Bedarf“.",
      ben:"Every offer of the Banu trader Wikelo from the game data, with reward, hand-in, reputation and rank. For each hand-in you see whether your stock is enough, and a click leads to mining or the shops. Filters such as “doable from stock”, plus “New in the patch” and “My need”."},

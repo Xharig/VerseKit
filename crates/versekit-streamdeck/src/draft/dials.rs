@@ -172,9 +172,9 @@ fn arrow(x: f64, y: f64, m: f64, f: &str) -> String {
     )
 }
 
-/// A reading with at most two decimals, written the German way (the drawing swaps it for English).
+/// A reading with at most two decimals, written in the language of the pictures.
 fn reading(v: f64) -> String {
-    num((v * 100.0).round() / 100.0).replace('.', ",")
+    super::decimal(&num((v * 100.0).round() / 100.0))
 }
 
 /// The smallest writing of a name on a dial.
@@ -563,21 +563,23 @@ pub fn contract(d: &Dial, c: &ContractIn) -> String {
     if let Some(giver) = giver {
         s += &text(14.0, 63.0, SMALLEST, M, &cut(giver, 174.0, SMALLEST), "start");
     }
+    // The marks of the goals keep to the left of x 74; beside them the time shrinks to the room that is left.
     match c.goals {
         Some((done, total)) if total <= 4 => {
             for j in 0..total {
                 let _ = write!(
                     s,
-                    r#"<rect x="{}" y="68" width="21" height="16" rx="5" fill="{}"/>"#,
-                    num(14.0 + f64::from(j) * 25.0),
+                    r#"<rect x="{}" y="68" width="12" height="16" rx="4" fill="{}"/>"#,
+                    num(14.0 + f64::from(j) * 16.0),
                     if j < done { g } else { D }
                 );
             }
         }
-        Some((done, total)) => s += &track(14.0, 68.0, 96.0, 16.0, f64::from(done) / f64::from(total), g),
+        Some((done, total)) => s += &track(14.0, 68.0, 60.0, 16.0, f64::from(done) / f64::from(total), g),
         None => {}
     }
-    s += &text(188.0, 87.0, 27.0, if c.urgent { R } else { W }, &c.left, "end");
+    let size = if c.goals.is_some() { fit(&c.left, 116.0, 27.0) } else { 27.0 };
+    s += &text(188.0, 87.0, size, if c.urgent { R } else { W }, &c.left, "end");
     d.frame(&s, f)
 }
 
@@ -655,8 +657,8 @@ pub fn instruments(d: &Dial, i: &InstrIn) -> String {
             let mut s = String::new();
             for (j, (name, value)) in cells.iter().enumerate() {
                 let x = 14.0 + (j % 3) as f64 * 62.0;
-                s += &text(x, if j < 3 { 44.0 } else { 80.0 }, 13.0, M, name, "start");
-                s += &text(x, if j < 3 { 62.0 } else { 97.0 }, fit(value, 50.0, 20.0), W, value, "start");
+                s += &text(x, if j < 3 { 40.0 } else { 74.0 }, 13.0, M, name, "start");
+                s += &text(x, if j < 3 { 59.0 } else { 93.0 }, fit(value, 50.0, 18.0), W, value, "start");
             }
             s
         }

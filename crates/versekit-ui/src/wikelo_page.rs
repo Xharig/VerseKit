@@ -229,7 +229,7 @@ impl WikeloState {
         let mut state = WikeloState::of(offers, stock, need);
         state.news = NewsState::Done(Some(sample_news()));
         state.chosen = Some("sample-ship".to_string());
-        state.version = "4.10.3-live.1".to_string();
+        state.version = "5.0.0-live.1".to_string();
         state
     }
 
@@ -1093,7 +1093,7 @@ fn sample_data() -> (Vec<Offer>, Stock) {
 }
 
 fn sample_news() -> News {
-    News { from: "4.10.2".into(), to: "4.10.3".into(), new: vec!["sample-trade".into()], ..News::default() }
+    News { from: "4.10.3".into(), to: "5.0.0".into(), new: vec!["sample-trade".into()], ..News::default() }
 }
 
 #[cfg(test)]

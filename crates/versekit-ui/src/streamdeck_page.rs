@@ -2098,7 +2098,8 @@ mod tests {
             let ctx = egui::Context::default();
             crate::install(&ctx);
             crate::apply(&ctx, scheme);
-            let image = frame(&ctx, scheme, egui::vec2(381.0, 24.0), 2.0, |ui| {
+            let mut bar = egui::Rect::NOTHING;
+            let image = frame(&ctx, scheme, egui::vec2(640.0, 60.0), 1.0, |ui| {
                 let (message, now, later) = (t("sd_fg_leiste"), t("sd_fg_ja"), t("hf_update_spaeter"));
                 let texts = settings::UpdateTexts {
                     message: &message,
@@ -2107,8 +2108,12 @@ mod tests {
                     update_blocked: None,
                     urgent: false,
                 };
-                settings::keys_bar(ui, scheme, &texts);
+                bar = ui.scope(|ui| settings::keys_bar(ui, scheme, &texts)).response.rect;
             });
+            // One line with the text and both buttons; the picture ends where the bar ends.
+            assert!(bar.height() > 0.0 && bar.height() < 48.0 && bar.max.x <= 640.0, "{name}: one line, {bar:?}");
+            let (wide, high) = (bar.max.x.ceil() as u32, bar.max.y.ceil() as u32);
+            let image = image::imageops::crop_imm(&image, 0, 0, wide, high).to_image();
             let first = image.get_pixel(0, 0);
             assert!(image.pixels().any(|p| p != first), "{name}: the bar is drawn");
             if let Some(path) = keep(&image, name) {

@@ -82,20 +82,23 @@ EINLEITUNG = (
 # Deck views (assets/streamdeck/deck-<id>-<page>.png, English twin with "-en"):
 # id, name, keys (German, English) in the order of the device table.
 ANSICHT_GERAETE = [
+    ("plusxl", ("Stream Deck + XL", "Stream Deck + XL"), ("36 Tasten, 6 Regler", "36 keys, 6 dials")),
     ("xl", ("Stream Deck XL", "Stream Deck XL"), ("32 Tasten", "32 keys")),
     ("mobile", ("Stream Deck Mobile (App, iPad)", "Stream Deck Mobile (app, iPad)"), ("32 Tasten", "32 keys")),
     ("mk2", ("Stream Deck MK.2 / Standard", "Stream Deck MK.2 / Standard"), ("15 Tasten", "15 keys")),
+    ("plus", ("Stream Deck +", "Stream Deck +"), ("8 Tasten, 4 Regler", "8 keys, 4 dials")),
     ("neo", ("Stream Deck Neo", "Stream Deck Neo"), ("8 Tasten", "8 keys")),
     ("mini", ("Stream Deck Mini", "Stream Deck Mini"), ("6 Tasten", "6 keys")),
-    ("plusxl", ("Stream Deck + XL", "Stream Deck + XL"), ("36 Tasten, 6 Regler", "36 keys, 6 dials")),
 ]
 ANSICHT_SEITEN = [
     ("flug", ("Flug", "Flight")),
-    ("geschuetz", ("Geschütz", "Turret")),
-    ("telemetrie", ("Telemetrie", "Telemetry")),
+    ("bergbau", ("Bergbau", "Mining")),
+    ("koerper", ("Körper", "Body")),
 ]
-# Small decks show only the first part of a page.
-ANSICHT_TEILE = ("mini", "neo", "mk2")
+# Small decks have several parts per page; the views name the part they show.
+ANSICHT_TEILE = ("mk2", "plus", "neo", "mini")
+# Devices whose mining view shows part 2, the part with the mining keys.
+ANSICHT_BERGBAU_TEIL_2 = ("plus", "neo", "mini")
 BILD_ORDNER = os.path.join(WURZEL, "assets", "streamdeck")
 
 # Device ids in the order of the rows of the device table in the guide.
@@ -386,18 +389,19 @@ def ansichten():
     uebersicht = (
         '<figure class="sd-uebersicht">\n  %s\n  %s\n</figure>'
         % (bild("geraete-uebersicht.png",
-                "Alle sechs Stream Decks mit VerseKit-Profil nebeneinander, Tasten in gleicher Größe: "
-                "Mini, Neo, MK.2, XL, Mobile und + XL, jeweils mit Tastenzahl",
-                "All six Stream Decks with a VerseKit profile side by side, keys at one size: "
-                "Mini, Neo, MK.2, XL, Mobile and + XL, each with its number of keys"),
+                "Alle sieben Stream Decks mit VerseKit-Profil nebeneinander, Tasten in gleicher Größe: "
+                "Mini, Neo, MK.2, XL, Mobile, + XL und +, jeweils mit Tastenzahl",
+                "All seven Stream Decks with a VerseKit profile side by side, keys at one size: "
+                "Mini, Neo, MK.2, XL, Mobile, + XL and +, each with its number of keys"),
            element("figcaption", "Alle Stream Decks mit VerseKit-Profil, Tasten in gleicher Größe.",
                    "Every Stream Deck VerseKit ships a profile for, keys at one size.")))
     geraete_html = []
     for nr, (gid, (name_de, name_en), (tasten_de, tasten_en)) in enumerate(ANSICHT_GERAETE):
         figuren = []
         for sid, (sn_de, sn_en) in ANSICHT_SEITEN:
-            teil_de = ", Teil 1" if gid in ANSICHT_TEILE else ""
-            teil_en = ", part 1" if gid in ANSICHT_TEILE else ""
+            teil = 2 if sid == "bergbau" and gid in ANSICHT_BERGBAU_TEIL_2 else 1
+            teil_de = ", Teil %d" % teil if gid in ANSICHT_TEILE else ""
+            teil_en = ", part %d" % teil if gid in ANSICHT_TEILE else ""
             figuren.append(
                 "<figure>\n    %s\n    %s\n  </figure>"
                 % (bild("deck-%s-%s.png" % (gid, sid),
@@ -413,10 +417,11 @@ def ansichten():
     return (
         element("h2", "So sieht es auf deinem Deck aus", "What it looks like on your deck"),
         element("p", "Alle Bilder zeigen Beispielwerte, keine echten Spieldaten. Wähle dein Gerät und sieh dir die "
-                     "Seiten Flug, Geschütz und Telemetrie an. Mini, Neo und MK.2 haben mehrere Teile je Seite, "
-                     "gezeigt wird jeweils Teil 1.",
+                     "Seiten Flug, Bergbau und Körper (zu Fuß) an. Kleinere Decks haben mehrere Teile je Seite, "
+                     "unter jedem Bild steht, welcher gezeigt wird.",
                 "All pictures show example values, not real game data. Pick your device and look at the pages "
-                "Flight, Turret and Telemetry. Mini, Neo and MK.2 have several parts per page; part 1 is shown."),
+                "Flight, Mining and Body (on foot). Smaller decks have several parts per page; each picture says "
+                "which one it shows."),
         uebersicht,
         '<div class="faq sd-geraete">\n%s\n</div>' % "\n".join(geraete_html))
 
@@ -428,12 +433,12 @@ def telemetrie_abschnitt():
          "Seite Geschütz. Beim Einsteigen und Aussteigen wechselt die Seite von selbst.",
          "**Role:** The deck follows your role. As pilot it shows the page Flight, at a turret or torpedo the page "
          "Turret. The page changes by itself when you board or exit."),
-        ("**Seite Telemetrie:** Du erreichst sie über die Seite Info. Die Tasten zeigen Werte wie Gesundheit, "
-         "Sauerstoff, Hunger, Durst, Tempo und Kompass.",
-         "**Telemetry page:** You reach it through the Info page. The keys show values such as health, oxygen, "
-         "hunger, thirst, speed and compass."),
-        ("**Regler zeigen Werte:** Auf dem Stream Deck + XL steht der Wert auf dem Streifen über jedem Regler.",
-         "**Dials show values:** On the Stream Deck + XL the value is on the strip above each dial."),
+        ("**Seiten mit Werten:** Die Seite Flug zeigt Werte wie Tempo, Schilde, Hülle und Treibstoff, die Seite "
+         "Körper (zu Fuß) Werte wie Gesundheit, Puls, Sauerstoff, Hunger und Durst.",
+         "**Pages with values:** The Flight page shows values such as speed, shields, hull and fuel, the Body page "
+         "(on foot) values such as health, pulse, oxygen, hunger and thirst."),
+        ("**Regler zeigen Werte:** Auf dem Stream Deck + und + XL steht der Wert auf dem Streifen über jedem Regler.",
+         "**Dials show values:** On the Stream Deck + and + XL the value is on the strip above each dial."),
         ("**Taste Telemetriewert:** Damit legst du einen Wert deiner Wahl auf eine eigene Taste.",
          "**Telemetry value key:** It puts a value of your choice on a key of its own."),
         ("**Taste und Regler Zahlen:** Zeigt deinen Umsatz (Sitzung, heute, 7 Tage) und deine Baupläne; auf einem "

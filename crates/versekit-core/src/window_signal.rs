@@ -865,7 +865,7 @@ mod tests {
     fn only_pages_of_the_menu_are_taken_from_a_handing_over() {
         assert_eq!(DataKind::from_code(DataKind::Page as usize), Some(DataKind::Page));
         assert_eq!(page_of(b"hf_bergbau"), Some("hf_bergbau"));
-        assert_eq!(page_of(b"s_af_seite"), None);
+        assert_eq!(page_of(b"gibt_es_nicht"), None);
         assert_eq!(page_of(b"hf_bergbau\0"), None);
         assert_eq!(page_of(&[0xFF, 0xFE]), None);
     }

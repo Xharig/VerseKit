@@ -210,7 +210,7 @@ fn the_tab_of_the_news_names_the_new_offers() {
     let mut state = WikeloState::sample();
     state.tab = Tab::News;
     let harness = harness(state, vec2(1100.0, 900.0));
-    assert!(harness.query_by_label_contains("Vergleich von 4.10.2 mit 4.10.3").is_some());
+    assert!(harness.query_by_label_contains("Vergleich von 4.10.3 mit 5.0.0").is_some());
     assert!(harness.query_all_by_label_contains("Favor Exchange").next().is_some());
     set_thread_language(Choice::Auto);
 }

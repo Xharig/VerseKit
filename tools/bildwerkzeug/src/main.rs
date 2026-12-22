@@ -389,6 +389,9 @@ fn gallery_pictures(dir: &str, english: bool) {
     }
 }
 
+/// The pages of the website that are only there with a standing connection to the Basetool.
+const CONNECTED_PAGES: [&str; 2] = ["bedarf", "staffellager"];
+
 /// The pictures of the website: the whole window model with the menu, one page each on the sample data, drawn at
 /// twice the size and shrunk to 1400 × 860 pixels. Named as the website takes them: `screenshot-<name>.png`, in
 /// English `screenshot-<name>-en.png`. A page key of `None` is the start page the window opens on.
@@ -396,6 +399,7 @@ fn website_pictures(dir: &str, english: bool, only: Option<&str>) {
     // The pictures of the start page and of every stop of the tour (`assets/seite.js`). The hangar is drawn by
     // `echt`: its slots come from the game data of the made-up installation.
     let pages: [(&str, Option<&str>); 58] = [
+        ("auftragsfinder", Some("s_af_seite")),
         // The pages of an org's data, on the made-up org of the preview.
         ("orga-lager", Some("s_ol_seite")),
         ("orga-auftraege", Some("s_oa_seite")),
@@ -441,7 +445,6 @@ fn website_pictures(dir: &str, english: bool, only: Option<&str>) {
         ("ordner", Some("hf_ordner")),
         ("module", Some("hf_module")),
         ("startprogramme", Some("hf_startprogramme")),
-        ("basetool", Some("k_basetool_verbindung")),
         ("orga-verbinden", Some("s_os_seite")),
         // The tab "Dienste": the switch for scmdb.net, which the questions page points at.
         ("dienste", Some("s_dienste")),
@@ -468,6 +471,11 @@ fn website_pictures(dir: &str, english: bool, only: Option<&str>) {
         if only.is_some_and(|only| only != name) {
             continue;
         }
+        // A run over all pages leaves those that read the game folder to `echt` and those that need the Basetool
+        // to `verbunden`.
+        if only.is_none() && (REAL_PAGES.iter().any(|(real, _)| *real == name) || CONNECTED_PAGES.contains(&name)) {
+            continue;
+        }
         // The Cartel Bank page is only in the menu of a window with its switch on and a connection standing: the
         // picture takes the page on its made-up bank.
         let page = match name {
@@ -475,9 +483,19 @@ fn website_pictures(dir: &str, english: bool, only: Option<&str>) {
             // The plugin connected and keys missing, as the tour tells of the page.
             "streamdeck" | "touchportal" => SamplePage::preview_still_streamdeck(),
             "faq-verkauf" => SamplePage::preview_still_sale(),
+            "patchaenderungen" => SamplePage::preview_still_patches(),
+            "auftragsfinder" => SamplePage::preview_still_finder(),
             _ => SamplePage::preview_still(),
         };
+        // The picture of the questions page stands in the scheme "Original", whatever scheme the run draws in.
+        let before = (name == "faq-verkauf").then(|| versekit_core::theme::current().id);
+        if before.is_some() {
+            versekit_core::theme::set_current("original");
+        }
         page_picture(dir, english, name, key, page);
+        if let Some(scheme) = before {
+            versekit_core::theme::set_current(scheme);
+        }
     }
 }
 
@@ -556,7 +574,7 @@ fn touch(name: &str, english: bool, s: &mut Shots) {
         s.steps(6);
         // The second account chosen: its three blueprints are ticked.
         if name == "konten" {
-            let tab = s.harness.query_all_by_label_contains("Zweitkonto").next().map(|n| n.rect());
+            let tab = s.harness.query_all_by_label_contains(install::second_player()).next().map(|n| n.rect());
             let tab = tab.expect("Umschalter des zweiten Accounts");
             s.click(tab.center());
             s.steps(12);
@@ -692,19 +710,6 @@ fn touch(name: &str, english: bool, s: &mut Shots) {
             modifiers: egui::Modifiers::NONE,
         });
         s.steps(12);
-        return;
-    }
-    if name == "streamdeck" {
-        // The state of the plugin stands in the hint of the row "Zustand": the pointer rests on its sign, so that
-        // "Verbunden" shows.
-        let label = versekit_core::language::t("sd_s_status");
-        match s.texts(&label).first().copied() {
-            Some(row) => {
-                s.hover(row.right_center() + vec2(12.0, 0.0));
-                s.steps(12);
-            }
-            None => println!("{name}: Zeile „{label}“ nicht gefunden"),
-        }
         return;
     }
     if name == "notizen" {
@@ -916,6 +921,9 @@ fn page_picture(dir: &str, english: bool, name: &str, key: Option<&'static str>,
     page.use_own_frame(true);
     {
         let (mut installed, mut opened) = (false, false);
+        // The page of the last frame: the window leaves a page that is not there in its state.
+        let drawn = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let seen = std::rc::Rc::clone(&drawn);
         let harness = Harness::builder()
             .with_size(size)
             .with_pixels_per_point(SCALE)
@@ -939,6 +947,7 @@ fn page_picture(dir: &str, english: bool, name: &str, key: Option<&'static str>,
                     opened = true;
                 }
                 page.show(ui);
+                page.page_key().clone_into(&mut seen.borrow_mut());
             });
         let mut s = Shots { dir: dir.to_string(), harness };
         s.steps(12);
@@ -974,8 +983,18 @@ fn page_picture(dir: &str, english: bool, name: &str, key: Option<&'static str>,
                 s.steps(12);
             }
         }
+        for placeholder in ["s_mu_seite", "s_btv_noch_nicht"] {
+            let line = versekit_core::language::t(placeholder);
+            assert!(s.texts(&line).is_empty(), "{name}: the page shows the placeholder \"{line}\"");
+        }
+        let wanted = key.map_or("", versekit_ui::sample::page_shown_for);
+        assert_eq!(
+            drawn.borrow().as_str(),
+            wanted,
+            "{name}: the picture shows another page than the one it is named after"
+        );
         // A picture of a hover keeps the pointer where it rests.
-        if name != "hangarwerte" && name != "signatur" && name != "streamdeck" {
+        if name != "hangarwerte" && name != "signatur" {
             s.harness.remove_cursor();
             s.steps(3);
         }
@@ -1108,10 +1127,11 @@ fn zone_picture(dir: &str, english: bool) {
     use versekit_core::blueprints::kind_readable;
     use versekit_core::language::Phrase;
     use versekit_core::overlay::{BarSide, DEFAULT_WIDTH, Message, Row, Rows, Shown};
-    use versekit_ui::overlay::{self, View};
+    use versekit_ui::overlay::{self, Pane, View};
     const MARGIN: f32 = 12.0;
-    const HEIGHT: f32 = 128.0;
+    const HEIGHT: f32 = 134.0;
     let scheme = versekit_core::theme::current();
+    let extras = website_extras();
     let mut rows = Rows::default();
     rows.push(
         Row::Found {
@@ -1123,7 +1143,7 @@ fn zone_picture(dir: &str, english: bool) {
         },
         overlay::DEFAULT_ROWS,
     );
-    let status = Message::Phrase(Phrase::new("ov_status").with("0", 442).with("1", "20:44:52"));
+    let status = Message::Phrase(Phrase::new("ov_status").with("0", 486).with("1", "20:44:52"));
     let width = DEFAULT_WIDTH as f32;
     let size = vec2(width * 2.0 + MARGIN * 3.0, HEIGHT + 2.0 * MARGIN);
     let mut installed = false;
@@ -1165,18 +1185,18 @@ fn zone_picture(dir: &str, english: bool) {
                     zone: Some(zone),
                     game: true,
                     locked: false,
-                    bar: BarSide::Top,
-                    anchored: (false, false),
+                    bar: BarSide::Bottom,
+                    anchored: (true, false),
                     opacity: 1.0,
-                    extras: &[],
+                    extras: &extras,
                     menu: true,
                     drag_under_buttons: false,
                     hangar: None,
                     hints_outside: false,
                 cooldowns: &[],
-                parts: versekit_ui::overlay::Parts::CLASSIC,
-                tabs: None,
-                tab: versekit_ui::overlay::Pane::Blueprints,
+                parts: overlay::Parts::only(Pane::Other),
+                tabs: Some(&WEBSITE_TABS),
+                tab: Pane::Other,
                 dashboard: None,
                 telemetry: None,
                 compass: None,
@@ -1185,7 +1205,7 @@ fn zone_picture(dir: &str, english: bool) {
                 let at = Rect::from_min_size(pos2(MARGIN + column * (width + MARGIN), MARGIN), vec2(width, HEIGHT));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
                 child.set_clip_rect(at);
-                overlay::show(&mut child, &view);
+                show_with_tabs(&mut child, &view);
             }
         });
     harness.run_steps(12);
@@ -1306,15 +1326,47 @@ fn second_account(paths: &versekit_core::paths::Paths) {
         format!("{{\"version\": \"5.0.0\",\"bauplaene\": {{{}}}}}", list.join(", ")),
     )
     .expect("Katalog");
-    paths.set_setting(versekit_core::logsource::ACCOUNT_SETTING, versekit_core::jsonio::Value::str("Beispielspieler"));
+    paths.set_setting(versekit_core::logsource::ACCOUNT_SETTING, versekit_core::jsonio::Value::str(install::player()));
     let collection = Collection { paths, catalog: &NoCatalog, names: &NoNames, exports: &NoExports, clock: now_text };
     let mut stock = AccountStock::load(paths);
-    let second = Identity { handle: Some("Zweitkonto".into()), id: None };
+    let second = Identity { handle: Some(install::second_player().into()), id: None };
     for (_, name, _) in PARTS.iter().take(3) {
         stock.add(&collection, &second, name, "log", None);
     }
     stock.save(paths).expect("zweiter Account");
 }
+
+/// The pages that read the game folder and the data folder: `echt` draws them on a made-up installation.
+const REAL_PAGES: [(&str, &str); 23] = [
+    ("hangar", "hf_hangar"),
+    ("hangarwerte", "hf_hangar"),
+    ("bergung", "hf_bergung"),
+    ("zerlegen", "hf_bergung"),
+    ("wasistneu", "hf_wasistneu"),
+    ("auftragstexte", "hf_spiel"),
+    ("uebersetzung", "hf_uebersetzung"),
+    ("grafik", "hf_grafik"),
+    ("blickwinkel", "hf_blickwinkel"),
+    ("joysticks", "hf_joysticks"),
+    ("achsen", "hf_achsen"),
+    ("shader", "hf_shader"),
+    ("module", "hf_module"),
+    ("startprogramme", "hf_startprogramme"),
+    ("laeden", "hf_laeden"),
+    ("verkauf", "hf_verkauf"),
+    ("bestand", "hf_sichern"),
+    ("ueber", "hf_ueber"),
+    // The keyboard map and the question after a patch need the action names of the game: only with
+    // `--p4k=<Data.p4k>` (public game data, read only).
+    ("tastaturkarte", "hf_joysticks"),
+    ("joystickkarte", "hf_joysticks"),
+    ("belegung", "hf_joysticks"),
+    // The catalog with a second account: made-up blueprint lists for both.
+    ("konten", "hf_liste"),
+    // The jobs at the fabricator are kept in the data folder: the page needs the made-up installation. Last,
+    // because opening it folds groups of the menu, and the folding is kept for the pages after it.
+    ("herstellung", "hf_herstellung"),
+];
 
 /// The pictures of the pages that read the game folder and the data folder, on a made-up installation
 /// (`install.rs`): the window model on real data, with nothing of the computer touched. Named as the website takes
@@ -1326,36 +1378,6 @@ fn real_pictures(
     market: Option<&std::path::Path>,
     archive: Option<&std::path::Path>,
 ) {
-    let pages: [(&str, &str); 23] = [
-        ("hangar", "hf_hangar"),
-        ("hangarwerte", "hf_hangar"),
-        ("bergung", "hf_bergung"),
-        ("zerlegen", "hf_bergung"),
-        ("wasistneu", "hf_wasistneu"),
-        ("auftragstexte", "hf_spiel"),
-        ("uebersetzung", "hf_uebersetzung"),
-        ("grafik", "hf_grafik"),
-        ("blickwinkel", "hf_blickwinkel"),
-        ("joysticks", "hf_joysticks"),
-        ("achsen", "hf_achsen"),
-        ("shader", "hf_shader"),
-        ("module", "hf_module"),
-        ("startprogramme", "hf_startprogramme"),
-        ("laeden", "hf_laeden"),
-        ("verkauf", "hf_verkauf"),
-        ("bestand", "hf_sichern"),
-        ("ueber", "hf_ueber"),
-        // The keyboard map and the question after a patch need the action names of the game: only with
-        // `--p4k=<Data.p4k>` (public game data, read only).
-        ("tastaturkarte", "hf_joysticks"),
-        ("joystickkarte", "hf_joysticks"),
-        ("belegung", "hf_joysticks"),
-        // The catalog with a second account: made-up blueprint lists for both.
-        ("konten", "hf_liste"),
-        // The jobs at the fabricator are kept in the data folder: the page needs the made-up installation. Last,
-        // because opening it folds groups of the menu, and the folding is kept for the pages after it.
-        ("herstellung", "hf_herstellung"),
-    ];
     let (tmp, host) = install::build(SETTINGS_OF_4_12, market);
     // A hangar file of one's own in place of the made-up fleet (the loadout pictures of one ship).
     if let Ok(file) = std::env::var("VERSEKIT_HANGAR_DATEI") {
@@ -1378,7 +1400,7 @@ fn real_pictures(
             }
         }
     }
-    for (name, key) in pages {
+    for (name, key) in REAL_PAGES {
         if only.is_some_and(|only| only != name) {
             continue;
         }
@@ -1408,7 +1430,10 @@ fn real_pictures(
             second_account(&paths);
         }
         let keep = paths.app_file(versekit_core::joysticks_carry::KEEP_FILE);
-        page_picture(dir, english, name, Some(key), SamplePage::with_settings(paths));
+        let mut page = SamplePage::with_settings(paths);
+        // The made-up installation lies in a throwaway folder; the picture names a usual one.
+        page.show_data_folder_as(r"C:\Users\Name\AppData\Roaming\VerseKit");
+        page_picture(dir, english, name, Some(key), page);
         if name == "belegung" {
             let _ = std::fs::remove_file(keep);
         }
@@ -1490,6 +1515,13 @@ fn connected_pictures(dir: &str, english: bool, only: Option<&str>) {
         if only.is_some_and(|only| only != name) {
             continue;
         }
+        if name == "basetool" {
+            // The demonstration Basetool lacks most areas; the stand-in of the tests has every one of them.
+            let mut page = SamplePage::preview_still();
+            page.connect_wire(every_area_wire(&folder.join("abgleiche").to_string_lossy()));
+            page_picture(dir, english, name, Some(key), page);
+            continue;
+        }
         if name == "auftraege-bt" {
             // The demonstration Basetool answers no job orders: this picture takes the stand-in of the tests.
             let mut page = SamplePage::preview_still();
@@ -1514,6 +1546,57 @@ fn connected_pictures(dir: &str, english: bool, only: Option<&str>) {
         page_picture(dir, english, name, Some(key), page);
     }
     let _ = std::fs::remove_dir_all(folder);
+}
+
+/// A connection in memory with every right and every area switched on (`ExchangeDouble`).
+fn every_area_wire(folder: &str) -> versekit_ui::basetool_page::Wire {
+    use versekit_core::basetool::exchange_double::ExchangeDouble;
+    use versekit_core::basetool::scopes;
+    let double = std::sync::Arc::new(ExchangeDouble::new());
+    let rights: Vec<&str> = [
+        scopes::SCOPES_BLUEPRINTS,
+        scopes::SCOPES_STOCK,
+        scopes::SCOPES_HANGAR,
+        scopes::SCOPES_DEMAND,
+        scopes::SCOPES_ORGUNITS,
+        scopes::SCOPES_ORGSTOCK,
+        scopes::SCOPES_REFINERY,
+        scopes::SCOPES_BANK,
+        scopes::SCOPES_BANK_REQUEST,
+        scopes::SCOPES_DEMAND_DETAILS,
+        scopes::SCOPES_ORGSTOCK_DETAILS,
+        scopes::SCOPES_ORGSTOCK_WRITE,
+        scopes::SCOPES_JOBORDERS,
+    ]
+    .concat();
+    double.set_rights(&rights);
+    for name in ["Arclight Pistol", "Pembroke Helmet", "Morozov-SH Helmet"] {
+        double.add_blueprint(name, false, None);
+    }
+    for (material, amount) in [("Agricium", 32.0), ("Titanium", 24.0), ("Laranite", 12.0)] {
+        double.set_lot(material, "Area18", 500, false, amount);
+    }
+    for ship in ["Drake Cutter", "MISC Prospector"] {
+        double.add_ship(ship, None, versekit_core::jsonio::Value::Null, "");
+    }
+    let wire = versekit_ui::basetool_page::Wire::over_double(&double, folder);
+    for setting in [
+        scopes::SETTING_BLUEPRINTS,
+        scopes::SETTING_STOCK,
+        scopes::SETTING_SHIPS,
+        scopes::SETTING_DEMAND,
+        scopes::SETTING_ORGSTOCK,
+        scopes::SETTING_REFINERY,
+        scopes::SETTING_BANK,
+        scopes::SETTING_JOBORDERS,
+    ] {
+        wire.sync.set_setting(setting, versekit_core::jsonio::Value::Bool(true));
+    }
+    // A pass brings the granted rights; an area the stand-in does not serve does not matter here.
+    if let Err(e) = wire.sync.pass_now() {
+        println!("Abgleich: {e:?}");
+    }
+    wire
 }
 
 /// A connection with made-up job orders, kept in memory only (`ExchangeDouble`).
@@ -1579,33 +1662,118 @@ fn scheme_pictures(dir: &str, english: bool) {
 /// telemetry.
 static HELMET_PICTURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The picture of the overlay: the real window (`overlay::show`) open on made-up finds, running contracts and the
-/// status line, drawn at twice the size on a plain dark ground. Named as the website takes it:
-/// `screenshot-overlay.png`, in English `screenshot-overlay-en.png`.
+/// The bar that asks for the permission of the Stream Deck, cut to its own size: `freigabe.png`, in English
+/// `freigabe-en.png`.
+fn permission_bar_picture(dir: &str, english: bool) {
+    use versekit_core::language::t;
+    let scheme = versekit_core::theme::current();
+    let bar = std::sync::Arc::new(std::sync::Mutex::new(Rect::NOTHING));
+    let drawn = bar.clone();
+    let mut installed = false;
+    let mut harness = Harness::builder()
+        .with_size(vec2(560.0, 60.0))
+        .with_pixels_per_point(SCALE)
+        .with_max_steps(50)
+        .with_accessibility_check(false)
+        .wgpu()
+        .build_ui(move |ui| {
+            if !installed {
+                versekit_ui::install(ui.ctx());
+                installed = true;
+                ui.ctx().request_repaint();
+                return;
+            }
+            versekit_ui::apply(ui.ctx(), scheme);
+            let (message, now, later) = (t("sd_fg_leiste"), t("sd_fg_ja"), t("hf_update_spaeter"));
+            let texts = versekit_ui::settings::UpdateTexts {
+                message: &message,
+                update: &now,
+                news: &later,
+                update_blocked: None,
+                urgent: false,
+            };
+            let at = ui.scope(|ui| versekit_ui::settings::keys_bar(ui, scheme, &texts)).response.rect;
+            *drawn.lock().expect("place of the bar") = at;
+        });
+    harness.run_steps(12);
+    harness.remove_cursor();
+    harness.run_steps(3);
+    let image = (0..5)
+        .find_map(|_| {
+            harness.render().ok().or_else(|| {
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                None
+            })
+        })
+        .expect("render");
+    let at = *bar.lock().expect("place of the bar");
+    assert!(at.height() > 0.0 && at.height() < 48.0, "the bar stands in one line: {at:?}");
+    let cut = |v: f32| (v * SCALE).round() as u32;
+    let image =
+        image::imageops::crop_imm(&image, cut(at.min.x), cut(at.min.y), cut(at.width()), cut(at.height())).to_image();
+    let file = format!("{dir}/freigabe{}.png", if english { "-en" } else { "" });
+    image.save(&file).expect("Bild speichern");
+    println!("gespeichert: {file}");
+}
+
+/// The tabs of the overlay as the website pictures show them.
+const WEBSITE_TABS: [versekit_ui::overlay::Pane; 5] = {
+    use versekit_ui::overlay::Pane;
+    [Pane::Blueprints, Pane::Contracts, Pane::Dashboard, Pane::Logs, Pane::Other]
+};
+
+/// The buttons of the overlay bar as the program has them: the scanner and its teaching, the memos, the bell.
+fn website_extras() -> Vec<versekit_ui::overlay::Extra> {
+    use versekit_ui::overlay::{Action, Extra, Tone};
+    [
+        ("eye", "hinweis_scanner_an", Tone::Lit),
+        ("graduation-cap", "hinweis_anlernen", Tone::Normal),
+        ("sticky-note", "s_nz_draussen_ausblenden", Tone::Normal),
+        ("bell", "hinweis_versionen", Tone::Normal),
+    ]
+    .into_iter()
+    .map(|(icon, hint, tone)| {
+        let meaning = versekit_core::language::t(hint);
+        Extra { action: Action::Extra(icon), icon, meaning, id: icon, tone }
+    })
+    .collect()
+}
+
+/// Draws the overlay of a website picture and fails when it has no row of tabs.
+fn show_with_tabs(ui: &mut egui::Ui, view: &versekit_ui::overlay::View) {
+    let out = versekit_ui::overlay::show(ui, view);
+    assert!(!out.tab_rects.is_empty(), "website picture of the overlay without tabs");
+}
+
+/// The pictures of the overlay: the real window (`overlay::show`) with its tabs and the bar at the bottom, open on
+/// made-up contracts and values, drawn at twice the size on a plain dark ground. Named as the website takes them:
+/// `screenshot-overlay.png`, `screenshot-overlay-dashboard.png` and `telemetrie-overlay.png`, in English with `-en`.
 fn overlay_picture(dir: &str, english: bool) {
-    overlay_picture_as(dir, english, false, false);
-    overlay_picture_as(dir, english, true, false);
+    use versekit_ui::overlay::Pane;
+    overlay_picture_as(dir, english, Pane::Contracts, false);
+    overlay_picture_as(dir, english, Pane::Dashboard, false);
+    overlay_picture_as(dir, english, Pane::Dashboard, true);
 }
 
 /// The pictures of the two views of the dashboard: 0 off, 1 in the overlay, 2 pulled out, 3 pulled out under the
 /// pointer; plus 10 for the view with rows.
 static DASHBOARD_PICTURE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// The overlay window; `tabbed` draws it with the tabs on the tab "Dashboard", a warning of the telemetry above the
-/// tabs and the small tiles of the sample values; `compass` (a check picture) adds the compass band above the tabs
-/// and tiles of the ranges and of the compass.
-fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
+/// The overlay window on the tab `tab`: "Contracts" with made-up running contracts, "Dashboard" with a warning of the
+/// telemetry and the small tiles of the sample values; `compass` adds the compass band and tiles of the ranges and of
+/// the compass.
+fn overlay_picture_as(dir: &str, english: bool, tab: versekit_ui::overlay::Pane, compass: bool) {
     use versekit_core::telemetry::catalog::{self, Reading};
     use versekit_core::telemetry::{look, warnings::Limits};
     use versekit_core::blueprints::kind_readable;
     use versekit_core::language::{Arg, Phrase, t, tf};
     use versekit_core::live_contracts::Line as ContractLine;
     use versekit_core::overlay::{BarSide, DEFAULT_WIDTH, Message, Row, Rows, Shown};
-    use versekit_ui::overlay::{self, Action, Extra, Pane, Tone, View};
+    use versekit_ui::overlay::{self, Pane, View};
     // Ground around the window, in points: the corner marks of the window stand on it.
     const MARGIN: f32 = 12.0;
     // The window as tall as its content needs.
-    const HEIGHT: f32 = 272.0;
+    const HEIGHT: f32 = 240.0;
     let scheme = versekit_core::theme::current();
     let mut rows = Rows::default();
     for row in [
@@ -1649,23 +1817,21 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
             tf("auftrag_fehlt", &[("0", Arg::from(2)), ("1", Arg::from(3)), ("2", Arg::from("Morozov-SH Helmet"))]),
         ),
         contract("Protect Fuel Tanks", tf("auftrag_komplett", &[("0", Arg::from(4)), ("1", Arg::from(4))])),
+        contract(
+            "Clear the Mining Claim",
+            tf("auftrag_fehlt", &[("0", Arg::from(1)), ("1", Arg::from(2)), ("2", Arg::from("Arclight Pistol"))]),
+        ),
+        contract("Deliver Medical Supplies", tf("auftrag_komplett", &[("0", Arg::from(1)), ("1", Arg::from(1))])),
     ];
-    let status = Message::Phrase(Phrase::new("ov_status").with("0", 442).with("1", "20:44:52"));
-    let extras: Vec<Extra> = [
-        ("bell", "hinweis_versionen", Tone::Normal),
-        ("eye", "hinweis_scanner_an", Tone::Lit),
-        ("graduation-cap", "hinweis_anlernen", Tone::Normal),
-    ]
-    .into_iter()
-    .map(|(icon, hint, tone)| Extra { action: Action::Extra(icon), icon, meaning: t(hint), id: icon, tone })
-    .collect();
+    let status = Message::Phrase(Phrase::new("ov_status").with("0", 486).with("1", "20:44:52"));
+    let extras = website_extras();
     let width = DEFAULT_WIDTH as f32;
     let picture = DASHBOARD_PICTURE.load(std::sync::atomic::Ordering::Relaxed);
     let (kind, as_rows) = (picture % 10, picture >= 10);
-    let height = if compass { HEIGHT + 200.0 } else if tabbed { HEIGHT + 60.0 } else { HEIGHT };
+    let board_shown = tab == Pane::Dashboard;
+    let height = if compass { HEIGHT + 232.0 } else if board_shown { HEIGHT + 30.0 } else { HEIGHT };
     let height = if kind >= 2 { 220.0 } else if kind == 1 { height + 40.0 } else { height };
     let size = vec2(width + 2.0 * MARGIN, height + 2.0 * MARGIN);
-    let tabs = [Pane::Blueprints, Pane::Contracts, Pane::Dashboard, Pane::Logs, Pane::Other];
     // A tile as the overlay reads it: the value written short, the ring in the colour of its level or its scale.
     let tile = |key: &str, value: f64| {
         let entry = catalog::entry(key).expect("value of the catalogue");
@@ -1750,8 +1916,8 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
                 zone: None,
                 game: true,
                 locked: false,
-                bar: BarSide::Top,
-                anchored: (false, false),
+                bar: BarSide::Bottom,
+                anchored: (true, false),
                 opacity: 1.0,
                 extras: &extras,
                 menu: true,
@@ -1759,27 +1925,13 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
                 hangar: None,
                 hints_outside: false,
                 cooldowns: &[],
-                parts: versekit_ui::overlay::Parts::CLASSIC,
-                tabs: None,
-                tab: versekit_ui::overlay::Pane::Blueprints,
-                dashboard: None,
-                telemetry: None,
-                compass: None,
-                compass_inside: false,
-            };
-            let view = if tabbed {
-                View {
-                    tabs: Some(&tabs),
-                    tab: Pane::Dashboard,
-                    parts: overlay::Parts::only(Pane::Dashboard),
-                    dashboard: Some(&board),
-                    telemetry: Some(&lines),
-                    compass: compass.then_some(332.1),
-                    compass_inside: compass,
-                    ..view
-                }
-            } else {
-                view
+                parts: overlay::Parts::only(tab),
+                tabs: Some(&WEBSITE_TABS),
+                tab,
+                dashboard: board_shown.then_some(&board),
+                telemetry: board_shown.then_some(&lines),
+                compass: compass.then_some(332.1),
+                compass_inside: compass,
             };
             let at = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(width, height));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
@@ -1787,7 +1939,7 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
             if kind >= 2 {
                 overlay::show_alone(&mut child, &view, Pane::Dashboard);
             } else {
-                overlay::show(&mut child, &view);
+                show_with_tabs(&mut child, &view);
             }
         });
     harness.run_steps(12);
@@ -1805,18 +1957,13 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
             })
         })
         .expect("render");
-    let file = format!(
-        "{dir}/{}{}{}.png",
-        if helmet {
-            "pruefbild-overlay-helm"
-        } else if compass {
-            "pruefbild-overlay-kompass"
-        } else {
-            "screenshot-overlay"
-        },
-        if tabbed && !compass { "-dashboard" } else { "" },
-        if english { "-en" } else { "" }
-    );
+    let name = match () {
+        () if helmet => "pruefbild-overlay-helm",
+        () if compass => "telemetrie-overlay",
+        () if board_shown => "screenshot-overlay-dashboard",
+        () => "screenshot-overlay",
+    };
+    let file = format!("{dir}/{name}{}.png", if english { "-en" } else { "" });
     let file = match kind {
         0 => file,
         _ => format!(
@@ -2189,6 +2336,11 @@ fn main() {
         return;
     }
 
+    if what == "freigabe" {
+        permission_bar_picture(&dir, english);
+        return;
+    }
+
     if what == "webseite" {
         website_pictures(&dir, english, arg(4).as_deref());
         return;
@@ -2244,20 +2396,20 @@ fn main() {
 
     if what == "helm" {
         HELMET_PICTURE.store(true, std::sync::atomic::Ordering::Relaxed);
-        overlay_picture_as(&dir, english, true, false);
+        overlay_picture_as(&dir, english, versekit_ui::overlay::Pane::Dashboard, false);
         return;
     }
 
     if what == "dashboardansicht" {
         for picture in [1, 2, 3, 11, 12, 13] {
             DASHBOARD_PICTURE.store(picture, std::sync::atomic::Ordering::Relaxed);
-            overlay_picture_as(&dir, english, true, false);
+            overlay_picture_as(&dir, english, versekit_ui::overlay::Pane::Dashboard, false);
         }
         return;
     }
 
     if what == "kompass" {
-        overlay_picture_as(&dir, english, true, true);
+        overlay_picture_as(&dir, english, versekit_ui::overlay::Pane::Dashboard, true);
         return;
     }
 
@@ -2368,5 +2520,34 @@ fn main() {
         });
         s.steps(8);
         s.snap(&format!("5_overlay_platz_{scheme}"), None);
+    }
+}
+
+#[cfg(test)]
+mod website_tests {
+    /// A page the window does not show without its condition: the run ends instead of saving the page shown instead.
+    #[test]
+    #[should_panic(expected = "shows another page")]
+    fn a_picture_of_a_page_the_window_does_not_show_ends_the_run() {
+        let dir = std::env::temp_dir().join(format!("versekit-wrong-page-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder of the pictures");
+        super::website_pictures(&dir.to_string_lossy(), false, Some("bedarf"));
+    }
+
+    /// Every overlay picture of the website has the row of tabs; drawing one without it fails in `show_with_tabs`.
+    #[test]
+    fn the_basetool_picture_shows_every_area() {
+        let dir = std::env::temp_dir().join(format!("versekit-basetool-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder of the pictures");
+        super::connected_pictures(&dir.to_string_lossy(), false, Some("basetool"));
+    }
+
+    #[test]
+    fn the_overlay_pictures_have_their_tabs() {
+        let dir = std::env::temp_dir().join(format!("versekit-overlay-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder of the pictures");
+        let dir = dir.to_string_lossy().into_owned();
+        super::overlay_picture(&dir, false);
+        super::zone_picture(&dir, false);
     }
 }

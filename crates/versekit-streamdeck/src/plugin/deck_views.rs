@@ -16,8 +16,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! Pictures of whole decks for the web page: every device a shipped profile is made for, with the pages Flug,
-//! Geschütz and Telemetrie of its profile, the keys in their grid and the dials of the + XL below them, in a plain dark
-//! body drawn here, named with the device and its size; and one picture of all devices side by side with keys of one
+//! Bergbau and Körper of its profile, the keys in their grid and the dials of the + and the + XL below them, in a plain
+//! dark body drawn here, named with the device and its size; and one picture of all devices side by side with keys of one
 //! size. Keys of the plugin are drawn by the plugin with example values of the telemetry, keys of the Stream Deck program
 //! show the picture the profile gives them.
 //!
@@ -102,9 +102,16 @@ const DEVICES: [Device; 7] = [
     },
 ];
 
-/// The pages shown: the beginning of their name in the profile (German, English), the word for the file.
+/// The pages shown: their exact name in the profile (German, English), the word for the file.
 const PAGES: [([&str; 2], &str); 3] =
-    [(["Flug", "Flight"], "flug"), (["Geschütz", "Turret"], "geschuetz"), (["Telemetrie", "Telemetry"], "telemetrie")];
+    [(["Flug", "Flight"], "flug"), (["Bergbau", "Mining"], "bergbau"), (["Körper", "Body"], "koerper")];
+
+/// The name of the page drawn for `device`. Decks of up to eight keys have the mining keys on the second part of the
+/// mining page; its first part holds the same readings as the flight page.
+fn page_name(device: &Device, names: [&str; 2], word: &str, lang: Lang) -> String {
+    let name = names[usize::from(lang == Lang::En)];
+    if word == "bergbau" && device.columns * device.rows <= 8 { format!("{name} 2") } else { name.to_string() }
+}
 
 fn size_words(device: &Device, lang: Lang) -> String {
     let keys = device.columns * device.rows;
@@ -169,7 +176,7 @@ fn picture_in(bytes: &[u8], path: &str) -> Option<Vec<u8>> {
 
 /// The reading of a value on a calm flight, as the sheets show it: full tanks, a few switches on, a name and a place
 /// that read like a real one; every other value keeps its usual example.
-fn calm(entry: &versekit_core::telemetry::catalog::Entry) -> versekit_core::telemetry::catalog::Reading {
+fn calm(entry: &versekit_core::telemetry::catalog::Entry, lang: Lang) -> versekit_core::telemetry::catalog::Reading {
     use versekit_core::telemetry::catalog::{Reading, Source};
     let share = |v: f64| Reading::Number(v);
     match entry.key {
@@ -181,6 +188,8 @@ fn calm(entry: &versekit_core::telemetry::catalog::Entry) -> versekit_core::tele
         "durst" => share(0.81),
         "schild_schwaechste" => Reading::Text("Front".into()),
         "tempo" => Reading::Number(228.0),
+        "koerpertemperatur" => Reading::Number(36.8),
+        "atemluft" => Reading::Flag(true),
         "quantum_aufladen" | "quantum_kalibrierung" => share(0.0),
         "quantum_status" => Reading::Choice("tm_c_q_aus"),
         "modus" => Reading::Choice("tm_c_scm"),
@@ -190,7 +199,7 @@ fn calm(entry: &versekit_core::telemetry::catalog::Entry) -> versekit_core::tele
         "ort" => Reading::Text("Stanton › Crusader › Seraphim".into()),
         "schiff_klasse" => Reading::Text("Gladius".into()),
         "schiff_kennung" => Reading::Text("Gladius".into()),
-        "auftrag" => Reading::Text("Kopfgeld mittel".into()),
+        "auftrag" => Reading::Text(if lang == Lang::En { "Medium bounty" } else { "Kopfgeld mittel" }.into()),
         "auftrag_geber" => Reading::Text("Eckhart Security".into()),
         "auftrag_fortschritt" => Reading::Text("2/3".into()),
         "auftrag_restzeit" => Reading::Number(760.0),
@@ -206,8 +215,10 @@ fn calm(entry: &versekit_core::telemetry::catalog::Entry) -> versekit_core::tele
 /// The plugin in `lang` with example values of the whole telemetry and every game action of `bytes` bound.
 fn plugin_for(lang: Lang, bytes: &[u8]) -> Plugin {
     let limits = Limits::default();
-    let telemetry: serde_json::Map<String, Value> =
-        CATALOG.iter().map(|e| (e.key.to_string(), streamdeck::telemetry_field(e, &calm(e), lang, &limits))).collect();
+    let telemetry: serde_json::Map<String, Value> = CATALOG
+        .iter()
+        .map(|e| (e.key.to_string(), streamdeck::telemetry_field(e, &calm(e, lang), lang, &limits)))
+        .collect();
     let word = if lang == Lang::En { "en" } else { "de" };
     let state = json!({"version": streamdeck::PROTOCOL, "rev": 1, "sprache": word, "overlay": true, "hauptfenster": "zu",
                        streamdeck::FIELD_TELEMETRY: telemetry});
@@ -392,9 +403,9 @@ fn draw_deck(
 const WIDTH: u32 = 1600;
 
 /// One picture: the name and size of the device, the page, the deck.
-fn deck_picture(device: &Device, lang: Lang, page_words: [&str; 2], bytes: &[u8]) -> Option<Pixmap> {
+fn deck_picture(device: &Device, lang: Lang, name: &str, bytes: &[u8]) -> Option<Pixmap> {
     let pages = pages_of(bytes);
-    let page = pages.iter().find(|p| page_words.iter().any(|w| p.name.starts_with(w)))?;
+    let page = pages.iter().find(|p| p.name == name)?;
     let mut plugin = plugin_for(lang, bytes);
     let en = usize::from(lang == Lang::En);
     let units = |cells: u32| cells as f32 + (cells - 1) as f32 / 6.0 + 2.0 / 3.0;
@@ -447,7 +458,7 @@ fn overview(lang: Lang, folder: &std::path::Path) -> Pixmap {
             let bytes =
                 std::fs::read(folder.join(format!("{}-{lang_word}.streamDeckProfile", device.file))).expect("profile");
             let pages = pages_of(&bytes);
-            let page = pages.iter().find(|p| p.name.starts_with(PAGES[0].0[en])).expect("Flug");
+            let page = pages.iter().find(|p| p.name == PAGES[0].0[en]).expect("Flug");
             let mut plugin = plugin_for(lang, &bytes);
             let (_, _, w, h, _) = measures(device, side);
             let y = top + (row_heights[r] - label - h);
@@ -501,9 +512,9 @@ fn deck_pictures() {
                 std::fs::read(folder.join(format!("{}-{}.streamDeckProfile", device.file, word.to_uppercase())))
                     .expect("profile");
             for (names, page) in PAGES {
-                let words = if lang == Lang::En { [names[1], names[1]] } else { [names[0], names[0]] };
+                let name = page_name(device, names, page, lang);
                 let picture =
-                    deck_picture(device, lang, words, &bytes).unwrap_or_else(|| panic!("{} {page}", device.file));
+                    deck_picture(device, lang, &name, &bytes).unwrap_or_else(|| panic!("{} {page}", device.file));
                 save_wide(&picture, &target.join(format!("deck-{}-{page}-{word}.png", device.short)));
             }
         }
@@ -553,16 +564,12 @@ fn every_device_of_the_profiles_has_its_deck_picture_with_the_pages_shown() {
     for (kind, base, _) in PROFILE_DEVICES {
         let device = DEVICES.iter().find(|d| d.file == base).unwrap_or_else(|| panic!("no picture for {kind} {base}"));
         for word in ["DE", "EN"] {
-            let bytes =
-                std::fs::read(super::edition5::old_profile_path(&folder, &format!("{base}-{word}.streamDeckProfile")))
-                    .expect("profile");
+            let bytes = std::fs::read(folder.join(format!("{base}-{word}.streamDeckProfile"))).expect("profile");
             let pages = pages_of(&bytes);
-            let en = usize::from(word == "EN");
-            for (names, _) in PAGES {
-                let page = pages
-                    .iter()
-                    .find(|p| p.name.starts_with(names[en]))
-                    .unwrap_or_else(|| panic!("{base}-{word}: {}", names[en]));
+            let lang = if word == "EN" { Lang::En } else { Lang::De };
+            for (names, file) in PAGES {
+                let name = page_name(device, names, file, lang);
+                let page = pages.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("{base}-{word}: {name}"));
                 for ((c, r), _) in &page.keys {
                     assert!(
                         *c < device.columns && *r < device.rows,

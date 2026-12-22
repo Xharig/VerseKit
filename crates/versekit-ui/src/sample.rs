@@ -123,6 +123,11 @@ use crate::{
 const SYSTEMS: [&str; 4] = ["Stanton", "Pyro", "Nyx", "Castra"];
 /// The made-up version the update bar of the sample page names: newer than the program itself.
 const SAMPLE_UPDATE: &str = "9.9";
+
+/// The page that comes up when `key` is opened: a page that became a view is the page that took over.
+pub fn page_shown_for(key: &'static str) -> &'static str {
+    SamplePage::successor_of(key).unwrap_or(key)
+}
 /// How often the foot bar looks at the process list and the game log on real data (seconds).
 const GAME_LOOK_SECONDS: f64 = 2.0;
 
@@ -826,6 +831,8 @@ pub struct SamplePage {
     storage_given: bool,
     /// The page of the Cartel Bank stands on the made-up bank of the sample, whatever the sync of this window says.
     bank_sample: bool,
+    /// The data folder as the page "Update & Über" names it, in place of the real one (pictures of the page).
+    shown_data_folder: Option<String>,
     /// What reaches outside the window goes through these, so a test can ask what was asked for:
     /// open an address, ask for a folder, start the program again.
     open_url: fn(&str) -> bool,
@@ -1900,6 +1907,7 @@ impl SamplePage {
             extension_page: String::new(),
             storage_given: false,
             bank_sample: false,
+            shown_data_folder: None,
             open_url: versekit_core::browser::open_in_browser,
             choose_folder: crate::file_dialog::choose_folder,
             restart_with: controls::restart_process,
@@ -1965,7 +1973,14 @@ impl SamplePage {
         let mut page = Self::preview();
         page.update_version = String::new();
         page.loading_shown = true;
+        // The row of the language on the page "Allgemein" names the language the picture is drawn in.
+        page.general_english = language::current() == language::Lang::En;
         page
+    }
+
+    /// Makes the page "Update & Über" name `folder` as the data folder, for a picture of the page.
+    pub fn show_data_folder_as(&mut self, folder: &str) {
+        self.shown_data_folder = Some(folder.to_string());
     }
 
     /// The overview of [`Self::preview_still`] on the tab of the tiles or of "Anpassen", with the game serving the
@@ -2024,6 +2039,22 @@ impl SamplePage {
     pub fn preview_still_sale() -> Self {
         let mut page = Self::preview_still();
         page.selling = selling_page::SellingState::picture_sample();
+        page
+    }
+
+    /// [`Self::preview_still`] with patches of the live channel only, up to the current game version: for the picture
+    /// of the page "Geänderte Spielwerte".
+    pub fn preview_still_patches() -> Self {
+        let mut page = Self::preview_still();
+        page.patch_changes = crate::patch_changes_page::PatchChangesState::sample_released();
+        page
+    }
+
+    /// [`Self::preview_still`] with the contracts of a picture of the contract finder
+    /// ([`crate::contract_finder_page::ContractFinderState::showcase`]).
+    pub fn preview_still_finder() -> Self {
+        let mut page = Self::preview_still();
+        page.contract_finder = crate::contract_finder_page::ContractFinderState::showcase();
         page
     }
 
@@ -5381,7 +5412,7 @@ impl SamplePage {
         let now = ui.input(|i| i.time);
         let stage = self.update_stage();
         self.updates.look(ui.ctx(), &store.paths, now, stage);
-        let folder = store.paths.app_folder();
+        let folder = self.shown_data_folder.clone().unwrap_or_else(|| store.paths.app_folder());
         let version = self.updates.own_version().to_string();
         let facts = update_page::Facts {
             version: &version,
@@ -7298,6 +7329,19 @@ impl SamplePage {
                                 slot.extension.show(page, name, &context);
                             }
                         }
+                        "hf_module" if !self.real() => {
+                            // The switches of a fresh installation, on a throwaway folder that nothing writes to
+                            // until one is flipped.
+                            let folder = std::env::temp_dir().join("versekit-vorschau-module");
+                            let folder = folder.to_string_lossy().into_owned();
+                            let host = versekit_core::paths::Host::new(
+                                versekit_core::pypath::Flavor::native(),
+                                &[(versekit_core::envvars::ENV_HOME, folder.as_str())],
+                                &folder,
+                            );
+                            let paths = versekit_core::paths::Paths::new(host);
+                            modules_page::show_page(page, scheme, &mut self.modules, &paths);
+                        }
                         _ if self.real() => not_yet(page, scheme),
                         _ => {
                             page.label(RichText::new(t("s_mu_seite")).color(color(scheme.sub)));
@@ -7763,6 +7807,7 @@ const NAV: [(&str, &[(&str, &str)]); 9] = [
     (
         "hf_gruppe_npcs",
         &[
+            (CONTRACT_FINDER_PAGE, "target"),
             ("hf_wikelo", "handshake"),
             ("hf_auftraege_bt", "clipboard-list"),
             (ORG_ORDERS_PAGE, "container"),
@@ -10151,7 +10196,7 @@ mod tests {
         signals.note_page("hf_bergung");
         assert!(step(&signals, &mut page), "shown");
         assert_eq!(page.page, "hf_bergung");
-        signals.note_page("s_af_seite");
+        signals.note_page("gibt_es_nicht");
         assert!(!step(&signals, &mut page), "not a page of the menu: nothing");
         assert_eq!(page.page, "hf_bergung");
         // Every page a key may ask for is a page of the menu.
@@ -10531,6 +10576,7 @@ mod tests {
         // Every page of the side bar has an id the receiver takes, the handle search and the pages new in VerseKit 5
         // included.
         for (page, id) in [
+            (CONTRACT_FINDER_PAGE, "auftragsfinder"),
             ("s_os_seite", "orgaverbinden"),
             (ORG_STOCK_PAGE, "orgalager"),
             (ORG_ORDERS_PAGE, "orgaauftraege"),

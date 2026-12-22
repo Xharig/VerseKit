@@ -395,7 +395,10 @@ fn dial_cases() -> Vec<(String, String)> {
 #[test]
 fn the_fields_of_the_dials_are_the_fields_of_the_page() {
     let mut worst = Vec::new();
-    for (name, svg) in dial_cases() {
+    // These fields stand apart from the page on purpose (more room between marks, names and numbers); the test
+    // `the_texts_and_marks_of_the_contract_and_the_instruments_keep_apart` checks them.
+    let own = ["dial-auftrag-0", "dial-auftrag-knapp", "dial-instr-alles"];
+    for (name, svg) in dial_cases().into_iter().filter(|(name, _)| !own.contains(&name.as_str())) {
         let (count, all, block) = differing_full(&name, &svg, FUZZ);
         let share = count as f64 / all as f64;
         println!(
@@ -521,4 +524,121 @@ fn a_displaced_line_makes_the_comparison_fail() {
     let svg = value_key_in(&ctx(), "Waffen", "4 / 4", "bereit", W).replace(r#"y="94""#, r#"y="98""#);
     let (count, all) = differing("wert-waffen", &svg, FUZZ);
     assert!(count as f64 / all as f64 > SHARE * 2.0, "a displaced line must differ, not just {count} pixels");
+}
+
+/// The boxes of the ink of every text and of every small mark of the picture of a dial, in the units of the page.
+fn inks(svg: &str) -> Vec<(String, [f32; 4])> {
+    use resvg::usvg;
+    let resolvers = usvg::Resolvers { font: resolver(), ..usvg::Resolvers::default() };
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &resolvers).expect("svg");
+    fn walk(group: &usvg::Group, out: &mut Vec<(String, [f32; 4])>) {
+        for node in group.children() {
+            match node {
+                usvg::Node::Group(inner) => walk(inner, out),
+                usvg::Node::Text(text) => {
+                    let name = text.chunks().iter().map(|c| c.text()).collect::<String>();
+                    let Some(b) = text.flattened().abs_bounding_box() else { continue };
+                    out.push((name, [b.left(), b.top(), b.right(), b.bottom()]));
+                }
+                usvg::Node::Path(path) => {
+                    // The goal marks: low boxes; the ground of the field and its stripe are taller or wider.
+                    let Some(b) = path.abs_bounding_box() else { continue };
+                    if b.height() >= 12.0 && b.height() <= 20.0 && b.width() <= 70.0 {
+                        out.push(("mark".to_string(), [b.left(), b.top(), b.right(), b.bottom()]));
+                    }
+                }
+                usvg::Node::Image(_) => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(tree.root(), &mut out);
+    out
+}
+
+/// Saves the picture of a field for looking at it, where `VERSEKIT_DECK_BILDER` names a folder.
+fn keep(name: &str, svg: &str) {
+    if let Some(out) = std::env::var_os("VERSEKIT_DECK_BILDER") {
+        let _ = std::fs::create_dir_all(&out);
+        let _ = render(svg, 444, 222).expect("picture").save_png(PathBuf::from(out).join(format!("{name}.png")));
+    }
+}
+
+/// The pairs that come closer than 2 units; marks among each other are one row of marks and may stand tight.
+fn crowded(svg: &str) -> Vec<String> {
+    const GAP: f32 = 2.0;
+    let inks = inks(svg);
+    let mut found = Vec::new();
+    for (i, (a, x)) in inks.iter().enumerate() {
+        if x[3] > 96.0 {
+            found.push(format!("{a} stands on the lower edge: {x:?}"));
+        }
+        for (b, y) in &inks[i + 1..] {
+            if a == "mark" && b == "mark" {
+                continue;
+            }
+            if x[0] < y[2] + GAP && y[0] < x[2] + GAP && x[1] < y[3] + GAP && y[1] < x[3] + GAP {
+                found.push(format!("{a} {x:?} and {b} {y:?}"));
+            }
+        }
+    }
+    found
+}
+
+/// The fields "Auftrag" and "Alles": no text touches a mark, another text or the lower edge, in both languages.
+#[test]
+fn the_texts_and_marks_of_the_contract_and_the_instruments_keep_apart() {
+    use dials::*;
+    let c = ctx();
+    let mut wrong = Vec::new();
+    for english in [false, true] {
+        set_english(english);
+        let tab_names = tabs(&["Auftrag", "Ziel"]);
+        for total in [1, 2, 3, 4, 9] {
+            for left in ["0:48 min", "12:40 min", "1:12:40 h", "10:00:00 h"] {
+                let shown = ContractIn {
+                    title: Some("Kopfgeld mittel".into()),
+                    giver: Some("Eckhart Security".into()),
+                    goals: Some((total - 1, total)),
+                    left: left.into(),
+                    urgent: false,
+                    objective: "Finde das Bergungsteam".into(),
+                    since: 0.0,
+                    banner: None,
+                };
+                let svg = contract(&Dial { ctx: &c, tabs: &tab_names, tab: 0, adjusts: false }, &shown);
+                let marked = format!("auftrag-{total}-{}-{}", left.replace([':', ' '], "_"), u8::from(english));
+                keep(&marked, &svg);
+                let found = crowded(&svg);
+                if !found.is_empty() {
+                    wrong.push(format!("contract {total} {left} en={english}: {found:?}"));
+                }
+            }
+        }
+        let instr = InstrIn {
+            heading: Some(286.0),
+            speed: "228".into(),
+            speed_note: "m/s".into(),
+            speed_trace: Vec::new(),
+            altitude: "1.234".into(),
+            altitude_unit: "m".into(),
+            climb: Some(216.0),
+            climb_text: "+216".into(),
+            density: "1,20".into(),
+            density_share: 0.9,
+            density_word: String::new(),
+            g: Some(3.4),
+            g_text: "3,4".into(),
+            g_most: String::new(),
+        };
+        let tab_names = tabs(&["Alles", "Kurs", "Tempo", "Höhe", "Luft", "G-Kraft"]);
+        let svg = instruments(&Dial { ctx: &c, tabs: &tab_names, tab: 0, adjusts: false }, &instr);
+        keep(&format!("alles-{}", u8::from(english)), &svg);
+        let found = crowded(&svg);
+        if !found.is_empty() {
+            wrong.push(format!("instruments en={english}: {found:?}"));
+        }
+    }
+    set_english(false);
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

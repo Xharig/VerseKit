@@ -4902,7 +4902,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-app"
-version = "5.13.0"
+version = "5.13.1"
 dependencies = [
  "eframe",
  "egui",
@@ -4915,7 +4915,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-core"
-version = "5.13.0"
+version = "5.13.1"
 dependencies = [
  "argon2",
  "base64",
@@ -4939,7 +4939,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-gamedata"
-version = "5.13.0"
+version = "5.13.1"
 dependencies = [
  "p4kx-archive",
  "p4kx-cryxml",
@@ -4964,7 +4964,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-overlay"
-version = "5.13.0"
+version = "5.13.1"
 dependencies = [
  "eframe",
  "egui",
@@ -4981,7 +4981,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-overlay-proto"
-version = "5.13.0"
+version = "5.13.1"
 dependencies = [
  "eframe",
  "egui",
@@ -4992,7 +4992,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-parity"
-version = "5.13.0"
+version = "5.13.1"
 dependencies = [
  "p4kx-dataforge",
  "regex",
@@ -5004,7 +5004,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-streamdeck"
-version = "5.13.0"
+version = "5.13.1"
 dependencies = [
  "ab_glyph",
  "base64",
@@ -5018,7 +5018,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-touchportal"
-version = "5.13.0"
+version = "5.13.1"
 dependencies = [
  "base64",
  "image",
@@ -5029,7 +5029,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-ui"
-version = "5.13.0"
+version = "5.13.1"
 dependencies = [
  "ab_glyph",
  "eframe",

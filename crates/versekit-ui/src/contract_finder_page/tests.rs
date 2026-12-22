@@ -329,3 +329,16 @@ fn the_preview_has_contracts_of_its_own() {
     assert!(state.contracts().len() >= 3);
     assert!(state.contracts().iter().any(|c| c.title.is_none()), "one shows what unknown looks like");
 }
+
+/// A contract of the preview shows its expected enemies in a line "Gegner: …" / "Enemies: …", in both languages.
+#[test]
+fn the_preview_shows_the_expected_enemies_of_a_contract() {
+    for (choice, word) in [(Choice::De, "Gegner: "), (Choice::En, "Enemies: ")] {
+        set_thread_language(choice);
+        theme::set_thread_current("krt");
+        let harness = harness(ContractFinderState::sample());
+        let lines: Vec<_> = harness.get_all_by_label_contains(word).collect();
+        assert!(!lines.is_empty(), "no line starting with {word:?}");
+    }
+    set_thread_language(Choice::Auto);
+}

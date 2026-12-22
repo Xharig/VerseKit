@@ -2544,7 +2544,7 @@ fn sample_catalog() -> CatalogCache {
                     maker: Some(makers[v % makers.len()].to_string()),
                     start: i % 4 == 3 && i % 8 == 7,
                     pool: (i % 16 == 3).then(|| "XenoThreat".to_string()),
-                    since: Some(if i % 9 == 0 { "4.3.1-live.1" } else { "4.3.0-live.1" }.into()),
+                    since: Some(if i % 9 == 0 { "5.0.0-live.1" } else { "4.10.3-live.1" }.into()),
                     no_way: false,
                     ways,
                     recipe_tag,
@@ -2569,7 +2569,7 @@ fn sample_catalog() -> CatalogCache {
             ..Mission::default()
         })
         .collect();
-    CatalogCache { version: "4.3.1-live.1".into(), fetched: String::new(), blueprints, missions, reputation: None }
+    CatalogCache { version: "5.0.0-live.1".into(), fetched: String::new(), blueprints, missions, reputation: None }
 }
 
 #[cfg(test)]

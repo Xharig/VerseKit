@@ -91,6 +91,8 @@ const CLASSES: [(&str, &str); 3] = [
 
 /// The made-up comparison of a test channel in the preview (nothing real: the name is invented).
 const SAMPLE_TEST_BUILD: &str = "5.0.0-PTU.1";
+/// The newest patch of [`PatchChangesState::sample_released`].
+const SAMPLE_LIVE_BUILD: &str = "5.0.0-LIVE.13165946";
 
 /// Where the patches come from.
 enum Source {
@@ -319,6 +321,30 @@ impl PatchChangesState {
         state
     }
 
+    /// [`Self::sample`] as a released program shows it: no test channel, the patches named after the live version
+    /// of the game.
+    pub fn sample_released() -> PatchChangesState {
+        let mut state = Self::sample();
+        if let Source::Sample(patches) = &mut state.source {
+            patches.retain(|(version, ..)| version != SAMPLE_TEST_BUILD);
+            for (version, ..) in patches {
+                *version = match version.as_str() {
+                    "4.10.0-LIVE.12519617" => SAMPLE_LIVE_BUILD.to_string(),
+                    _ => "4.10.0-LIVE.12519617".to_string(),
+                };
+            }
+        }
+        state.seen = Some(BTreeSet::from(["4.10.0-LIVE.12519617".to_string()]));
+        if let Some(offered) = &mut state.offered {
+            let summary = Summary { added: 1, removed: 0, modified: 2 };
+            let version = SAMPLE_LIVE_BUILD.to_string();
+            offered.insert(0, Offered { version, date: "2026-12-18".into(), summary, path: String::new() });
+        }
+        state.build();
+        state.choose(SAMPLE_LIVE_BUILD);
+        state
+    }
+
     /// The changes of an own comparison told by text keys, with made-up names: for the picture of the page (the
     /// keys are real kinds of keys, the names and values are not).
     pub fn sample_keys() -> PatchChangesState {
@@ -478,6 +504,9 @@ impl PatchChangesState {
         match &self.source {
             Source::Files(paths) => patch_changes::own_extras(paths, version),
             Source::Sample(_) => match version {
+                SAMPLE_LIVE_BUILD => {
+                    Some(OwnExtras { from: "4.10.0-LIVE.12519617".into(), ..PatchChangesState::sample_extras() })
+                }
                 "4.10.0-LIVE.12519617" => Some(PatchChangesState::sample_extras()),
                 SAMPLE_TEST_BUILD => Some(PatchChangesState::sample_test_extras()),
                 _ => None,
@@ -499,8 +528,14 @@ impl PatchChangesState {
     fn load_stands(&self) -> Vec<stands::Info> {
         match &self.source {
             Source::Files(paths) => stands::list(paths),
-            Source::Sample(_) => {
-                [("LIVE", "4.10.0-LIVE.12519617"), ("LIVE", "4.9.0-LIVE.12232306"), ("PTU", SAMPLE_TEST_BUILD)]
+            Source::Sample(patches) => {
+                let released = patches.iter().any(|(version, ..)| version == SAMPLE_LIVE_BUILD);
+                let stands: &[(&str, &str)] = if released {
+                    &[("LIVE", SAMPLE_LIVE_BUILD), ("LIVE", "4.10.0-LIVE.12519617")]
+                } else {
+                    &[("LIVE", "4.10.0-LIVE.12519617"), ("LIVE", "4.9.0-LIVE.12232306"), ("PTU", SAMPLE_TEST_BUILD)]
+                };
+                stands
                     .iter()
                     .map(|(channel, build)| stands::Info {
                         channel: (*channel).into(),

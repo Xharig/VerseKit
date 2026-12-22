@@ -292,7 +292,14 @@ fn the_menu_is_sorted_by_activity_and_every_page_stands_once() {
         ("hf_gruppe_flotte", vec!["hf_hangar", "hf_meinlager", "hf_staffellager", super::ORG_STOCK_PAGE]),
         (
             "hf_gruppe_npcs",
-            vec!["hf_wikelo", "hf_auftraege_bt", super::ORG_ORDERS_PAGE, "hf_bedarf", "hf_einkaufsliste"],
+            vec![
+                super::CONTRACT_FINDER_PAGE,
+                "hf_wikelo",
+                "hf_auftraege_bt",
+                super::ORG_ORDERS_PAGE,
+                "hf_bedarf",
+                "hf_einkaufsliste",
+            ],
         ),
         ("hf_gruppe_fps", vec!["hf_contested"]),
         ("hf_gruppe_statistik", vec![super::STATS_PAGE]),

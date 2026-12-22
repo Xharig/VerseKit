@@ -6,6 +6,18 @@ Alle wichtigen Änderungen an diesem Projekt werden hier dokumentiert.
 
 Das Projekt nutzt SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.13.1 - 2026-12-22
+
+> 5.13.1 bringt den Auftragsfinder zurück ins Menü und stellt klar, von wem der
+> Hangar-Exporter stammt.
+
+### Behoben
+
+- **Auftragsfinder wieder im Menü:** Die Seite „Auftragsfinder“ steht wieder in der Gruppe „Aufträge & NPCs“ (als erste Seite) und lässt sich anheften. Die erwarteten Gegner unter einem Auftrag, die 5.13.0 angekündigt hat, waren bisher nicht erreichbar.
+- **Hangar-Exporter, falscher Urheber im Text:** Auf der Seite „Hangar“ stand, der Hangar-Exporter sei von VerseKit. Er ist die Browser-Erweiterung von Drachennarr; die Texte sagen es jetzt richtig.
+- **Stream Deck, Zahlen auf englischen Decks:** Auf englischen Stream Decks stehen Zahlen jetzt englisch geschrieben (21.5°, 1,013 hPa, 1.2 M) statt mit deutschem Komma und Tausenderpunkt.
+- **Stream Deck + XL, Regler „Auftrag“ und „Alles“:** Zielmarken, Zeit und Werte überdecken sich nicht mehr.
+
 ## v5.13.0 - 2026-12-22
 
 > 5.13.0 bringt das neue Stream Deck: neu geordnete Seiten und Regler, Tasten, die direkt

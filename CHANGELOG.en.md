@@ -6,6 +6,18 @@ All notable changes to this project are documented here.
 
 The project follows SemVer: `MAJOR.MINOR.PATCH`.
 
+## v5.13.1 - 2026-12-22
+
+> 5.13.1 brings the contract finder back into the menu and says correctly who made the
+> Hangar Exporter.
+
+### Fixed
+
+- **Contract finder back in the menu:** The page "Contract finder" stands in the group "Contracts & NPCs" again (as its first page) and can be pinned. The expected enemies under a contract, announced with 5.13.0, could not be reached before.
+- **Hangar Exporter, wrong author in the text:** The page "Hangar" said the Hangar Exporter is from VerseKit. It is the browser add-on by Drachennarr; the texts now say so.
+- **Stream Deck, numbers on English decks:** English Stream Decks now write numbers the English way (21.5°, 1,013 hPa, 1.2 M) instead of with German separators.
+- **Stream Deck + XL, dials "Contract" and "All":** Goal marks, time and values no longer overlap.
+
 ## v5.13.0 - 2026-12-22
 
 > 5.13.0 brings the new Stream Deck: newly arranged pages and dials, keys that go

@@ -4750,7 +4750,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-core"
-version = "5.13.0"
+version = "5.13.1"
 dependencies = [
  "argon2",
  "base64",
@@ -4772,7 +4772,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-gamedata"
-version = "5.13.0"
+version = "5.13.1"
 dependencies = [
  "p4kx-archive",
  "p4kx-cryxml",
@@ -4786,7 +4786,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-ui"
-version = "5.13.0"
+version = "5.13.1"
 dependencies = [
  "ab_glyph",
  "eframe",
@@ -4796,6 +4796,7 @@ dependencies = [
  "log",
  "raw-window-handle",
  "rfd",
+ "serde_json",
  "versekit-core",
  "versekit-gamedata",
  "windows-sys 0.101.0",
