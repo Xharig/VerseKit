@@ -488,6 +488,14 @@ impl StockArea {
             let (local, _skipped) =
                 stock_sync::local_lots(&raw, &trade, resolver, places, &|n| data.is_piece(n), items);
             let (mut drop_raw, mut drop_trade): (BTreeSet<usize>, BTreeSet<usize>) = (BTreeSet::new(), BTreeSet::new());
+            // The trade rows that went away and the new ones of this pass: a move of the stock from one place to
+            // another keeps the price paid where it is clear which row became which.
+            let (mut gone, mut came): (Vec<stock_sync::Gone>, Vec<(usize, stock_sync::Came)>) =
+                (Vec::new(), Vec::new());
+            let bt_of = |material: &Value| match material.get("bt") {
+                Some(Value::Str(s)) => s.clone(),
+                _ => String::new(),
+            };
             for (key, amount) in takes {
                 if let Some(lot) = local.get(key) {
                     let (store, drop): (&mut Vec<Value>, &mut BTreeSet<usize>) =
@@ -499,6 +507,18 @@ impl StockArea {
                             map_set(row, "menge", num_value(*amount, unit));
                         }
                     } else {
+                        if lot.store == "trade"
+                            && rest.is_empty()
+                            && let Some(cost) = stock::cost_of(&store[first])
+                        {
+                            gone.push(stock_sync::Gone {
+                                bt: bt_of(&lot.material),
+                                quality: lot.quality,
+                                stolen: lot.stolen,
+                                amount: lot.amount,
+                                cost,
+                            });
+                        }
                         drop.insert(first);
                     }
                     drop.extend(rest.iter().copied());
@@ -515,6 +535,15 @@ impl StockArea {
                 };
                 let quantity = num_value(*amount, &source.unit);
                 if source.item {
+                    came.push((
+                        trade.len(),
+                        stock_sync::Came {
+                            bt: bt_of(&source.material),
+                            quality: source.quality,
+                            stolen: source.stolen,
+                            amount: *amount,
+                        },
+                    ));
                     trade.push(Value::Object(vec![
                         ("ware".into(), Value::str(&name)),
                         ("menge".into(), quantity),
@@ -533,6 +562,12 @@ impl StockArea {
                         row.push(("gestohlen".to_string(), Value::Bool(true)));
                     }
                     raw.push(Value::Object(row));
+                }
+            }
+            let costs = stock_sync::costs_of_moves(&gone, &came.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>());
+            for ((index, _), cost) in came.iter().zip(costs) {
+                if let (Some(cost), Value::Object(row)) = (cost, &mut trade[*index]) {
+                    map_set(row, "einkauf", Value::Float(cost));
                 }
             }
             let keep = |rows: Vec<Value>, drop: &BTreeSet<usize>| -> Vec<Value> {

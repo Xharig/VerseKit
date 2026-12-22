@@ -198,3 +198,47 @@ fn copied_controls_move_the_doors_to_the_group_of_the_target() {
     copy(&plain.paths, &plain.live, &plain.ptu, &[Part::Controls]).expect("copied");
     assert_eq!(read(&format!("{}/USER/Client/0/Profiles/default/actionmaps.xml", plain.ptu)), DOORS);
 }
+
+const WITH_SHARPENING: &str = "<Attributes>\r\n <Attr name=\"FOV\" value=\"80\"/>\r\n <Attr name=\"Sharpening\" value=\"0.35\"/>\r\n <Attr name=\"VSync\" value=\"0\"/>\r\n</Attributes>\r\n";
+
+fn write_branch(folder: &str, branch: &str) {
+    put(&format!("{folder}/build_manifest.id"), &format!("{{\"Data\": {{\"Branch\": \"{branch}\"}}}}"));
+}
+
+#[test]
+fn the_sharpening_of_an_older_channel_does_not_go_into_a_channel_of_5_0_and_later() {
+    let w = world("scharf", 7200);
+    let source = format!("{}/USER/Client/0/Profiles/default/attributes.xml", w.live);
+    let target = format!("{}/USER/Client/0/Profiles/default/attributes.xml", w.ptu);
+    put(&source, WITH_SHARPENING);
+    write_branch(&w.live, "sc-alpha-4.7.0");
+    write_branch(&w.ptu, "sc-alpha-5.0.0");
+    copy(&w.paths, &w.live, &w.ptu, &[Part::Graphics]).expect("copied");
+    assert_eq!(
+        read(&target),
+        "<Attributes>\r\n <Attr name=\"FOV\" value=\"80\"/>\r\n <Attr name=\"VSync\" value=\"0\"/>\r\n</Attributes>\r\n",
+        "no sharpening line, the line ends stay"
+    );
+    assert_eq!(read(&source), WITH_SHARPENING, "the source keeps it");
+
+    // A target before 5.0, or one whose version is not known, gets the file byte for byte.
+    for branch in [Some("sc-alpha-4.7.0"), None] {
+        let older = world("scharf-alt", 7200);
+        put(&format!("{}/USER/Client/0/Profiles/default/attributes.xml", older.live), WITH_SHARPENING);
+        if let Some(branch) = branch {
+            write_branch(&older.ptu, branch);
+        }
+        copy(&older.paths, &older.live, &older.ptu, &[Part::Graphics]).expect("copied");
+        let got = read(&format!("{}/USER/Client/0/Profiles/default/attributes.xml", older.ptu));
+        assert_eq!(got, WITH_SHARPENING, "{branch:?}");
+    }
+}
+
+#[test]
+fn a_file_of_5_0_without_sharpening_goes_over_byte_for_byte() {
+    let w = world("scharf-keine", 7200);
+    put(&format!("{}/USER/Client/0/Profiles/default/attributes.xml", w.live), ATTRIBUTES);
+    write_branch(&w.ptu, "sc-alpha-5.0.0");
+    copy(&w.paths, &w.live, &w.ptu, &[Part::Graphics]).expect("copied");
+    assert_eq!(read(&format!("{}/USER/Client/0/Profiles/default/attributes.xml", w.ptu)), ATTRIBUTES);
+}

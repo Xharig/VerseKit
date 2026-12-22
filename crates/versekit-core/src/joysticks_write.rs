@@ -311,8 +311,14 @@ pub(crate) fn open(paths: &Paths, file: Option<&str>, folder: Option<&str>) -> R
     Ok(Read { path, text, bom })
 }
 
-/// Writes the new text: only when it is well formed, over the guard of the game and with a copy first.
+/// Writes the new text: only when it is well formed, over the guard of the game and with a copy first. The
+/// attributes the lines had besides their input (`activationMode`) stay on the lines that are still there.
 pub(crate) fn commit(paths: &Paths, read: &Read, new: &str, count: usize) -> Result<Done, Failure> {
+    commit_exact(paths, read, &crate::joysticks_extra::keep(&read.text, new), count)
+}
+
+/// [`commit`] without that: for the one writing that changes such an attribute itself.
+pub(crate) fn commit_exact(paths: &Paths, read: &Read, new: &str, count: usize) -> Result<Done, Failure> {
     if parse(new).is_none() {
         return Err(Failure::Broken);
     }
@@ -539,7 +545,7 @@ pub fn reset_text(text: &str) -> Result<(String, usize), Failure> {
 pub fn reset(paths: &Paths, file: Option<&str>, folder: Option<&str>) -> Result<Done, Failure> {
     let read = open(paths, file, folder)?;
     let (new, count) = reset_text(&read.text)?;
-    commit(paths, &read, &new, count)
+    commit_exact(paths, &read, &new, count)
 }
 
 // ---------------------------------------------------------------------- import
@@ -599,7 +605,7 @@ pub fn import_file(paths: &Paths, source: &str, file: Option<&str>, folder: Opti
     }
     let (text, _) = read_file(source).map_err(|_| Failure::Foreign)?;
     let (new, count) = active_form_text(&text)?;
-    commit(paths, &read, &new, count)
+    commit_exact(paths, &read, &new, count)
 }
 
 // --------------------------------------------------------------------- profile
@@ -1224,10 +1230,20 @@ pub fn fill_text(
     mice: &[(String, String, String)],
     dropped: &[(String, String)],
 ) -> Result<String, Failure> {
+    let before = crate::joysticks_extra::of_text(text);
     let (mut out, _) = unbind_lines_text(text, dropped)?;
     out = bind_many_text(&out, adds)?;
     for (action, section, mouse) in mice {
         out = bind_action_text(&out, action, section, "mo1", mouse)?;
+    }
+    // A line that goes for a new key (a mouse line for a keyboard line) hands its attributes on.
+    for (action, section, input) in adds {
+        let handed = dropped.iter().find_map(|(a, line)| {
+            (a == action).then(|| before.get(&(action.clone(), line.trim().to_ascii_lowercase()))).flatten()
+        });
+        if let Some(attrs) = handed {
+            out = crate::joysticks_extra::put_text(&out, action, section, &format!("kb1_{input}"), attrs);
+        }
     }
     Ok(out)
 }
@@ -1340,6 +1356,9 @@ pub fn unfill_text(
         }
         // An empty old key was the factory's: the own line goes, and the factory key counts again. An old key on the
         // mouse line (`mo1_…`) goes back there, and the keyboard line goes.
+        let handed = crate::joysticks_extra::of_text(&out)
+            .get(&(action.clone(), format!("kb1_{key}").to_ascii_lowercase()))
+            .cloned();
         out = if old.is_empty() {
             unbind_lines_text(&out, &[(action.clone(), format!("kb1_{key}"))])?.0
         } else if let Some(mouse) = old.strip_prefix("mo1_") {
@@ -1348,6 +1367,13 @@ pub fn unfill_text(
         } else {
             bind_action_text(&out, action, section, "kb1", old)?
         };
+        // The attributes go back with the line to its old place.
+        if let Some(attrs) = handed
+            && !old.is_empty()
+        {
+            let line = if old.starts_with("mo1_") { old.clone() } else { format!("kb1_{old}") };
+            out = crate::joysticks_extra::put_text(&out, action, section, &line, &attrs);
+        }
         found.push(action.clone());
     }
     let plain: Vec<(String, String)> = adds
@@ -1579,7 +1605,7 @@ mod tests {
     // ------------------------------------------------------------ over the files
 
     fn scratch(name: &str) -> String {
-        let dir = std::env::temp_dir().join(format!("versekit-joywrite-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("versekit-joywrite-{}-{name}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("folder");
         dir.to_string_lossy().replace('\\', "/")

@@ -308,7 +308,7 @@ mod tests {
         let root = root.to_string_lossy().into_owned();
         let check = machine(&[(ENV_TEST_MACHINE, root.as_str())]);
         let real = Path::new("Z:/Spiele/StarCitizen/LIVE/Data.p4k");
-        let own = std::env::temp_dir().join("versekit-fixture").join("Data.p4k");
+        let own = std::env::temp_dir().join(format!("versekit-fixture-{}", crate::testdir::run_tag())).join("Data.p4k");
         let inside = Path::new(&root).join("Spiel").join("Data.p4k");
         fn runs() -> Option<bool> {
             Some(true)

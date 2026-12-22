@@ -176,6 +176,8 @@ icons!(
     "user-round",
     "scroll-text",
     "layers",
+    "bomb",
+    "chevrons-right",
     "app-window",
     "scan-text",
     "file-scan",
@@ -399,6 +401,8 @@ icons!(
     "weight",
     "wine",
     // The symbols of the page switch keys of the profiles (Salvage, Vehicle, the previous part).
+    "list-checks",
+    "file-text",
     "recycle",
     "car",
     "chevron-left",

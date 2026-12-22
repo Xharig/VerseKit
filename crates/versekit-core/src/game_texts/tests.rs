@@ -359,6 +359,7 @@ fn a_given_game_folder_keeps_the_real_installation_out() {
     crate::writeguard::allow_under(Some(&inside));
     crate::writeguard::allow_also(&format!("{}/data", s.root));
     let job = Job {
+        adopt_default: false,
         channels: vec![("PTU".into(), source.into())],
         source: Some("dymerz_de".into()),
         own_original: false,
@@ -396,6 +397,7 @@ fn on_a_copy_of_the_data_the_background_only_looks_and_no_inner_name_reaches_the
     crate::writeguard::deny(true);
     crate::writeguard::allow_under(Some(&format!("{}/data", s.root)));
     let job = Job {
+        adopt_default: false,
         channels: Vec::new(),
         source: Some(source.into()),
         own_original: false,
@@ -605,6 +607,7 @@ fn a_run_writes_the_notes_repairs_the_language_and_remembers_the_mark() {
     let archive = FakeArchive { gaps: 0, ..FakeArchive::default() };
     let net = Fake::default();
     let job = Job {
+        adopt_default: false,
         channels: Vec::new(),
         source: Some("dymerz_de".into()),
         own_original: false,
@@ -645,6 +648,7 @@ fn on_a_copy_of_the_data_the_translation_is_only_looked_at_by_the_page_and_the_r
     assert!(done.cleaned.is_none() && done.applied.is_none());
     // The run in the background: the same look, no download either.
     let job = Job {
+        adopt_default: false,
         channels: Vec::new(),
         source: Some("dymerz_de".into()),
         own_original: false,
@@ -841,6 +845,7 @@ fn a_file_another_program_wrote_over_the_chosen_one_is_placed_again() {
     fs::write(s.ini(), &scdl).unwrap();
     fs::write(format!("{}/user.cfg", s.live), "g_language = english\n").unwrap();
     let job = Job {
+        adopt_default: false,
         channels: Vec::new(),
         source: Some("luftwerft_de".into()),
         own_original: false,
@@ -927,6 +932,7 @@ fn a_run_notes_the_stand_of_a_file_placed_by_an_older_version() {
     translation::note_set(&s.paths, "luftwerft_de", Some("etag:v1"), Some("german_(germany)"), None);
     s.paths.set_setting(game_ini::SETTING_SOURCE, Value::str("luftwerft_de"));
     let job = Job {
+        adopt_default: false,
         channels: Vec::new(),
         source: Some("luftwerft_de".into()),
         own_original: false,
@@ -1031,6 +1037,7 @@ fn a_new_catalog_of_the_game_data_has_the_notes_written_anew_with_the_next_run()
     fs::write(&own, own_catalog("4.10.2-live.1", &["Bounty_title_001"])).unwrap();
     let (archive, net) = (FakeArchive::default(), Fake::default());
     let job = Job {
+        adopt_default: false,
         channels: Vec::new(),
         source: Some("dymerz_de".into()),
         own_original: false,
@@ -1066,6 +1073,7 @@ impl Setup {
 
 fn job_with_side() -> Job {
     Job {
+        adopt_default: false,
         channels: vec![("PTU".into(), "luftwerft_de".into())],
         source: Some("dymerz_de".into()),
         own_original: false,
@@ -1208,4 +1216,79 @@ fn the_hint_of_the_button_follows_the_state_of_the_game() {
         "x · Gilt erst, wenn du Star Citizen neu startest.",
         "a log written just now: the game runs"
     );
+}
+
+/// The switches the default brings, and what each holds afterwards.
+fn default_switches(paths: &Paths) -> Vec<bool> {
+    [
+        SETTING_ON,
+        injection::SETTING_TITLE_REWARD,
+        injection::SETTING_DETAILS,
+        item_info::SETTING,
+        injection::item_stats::SETTING,
+        injection::SETTING_TITLE_REP,
+        injection::ranks::SETTING,
+    ]
+    .map(|key| paths.setting_bool(key, key == injection::SETTING_TITLE_REP || key == injection::ranks::SETTING))
+    .to_vec()
+}
+
+#[test]
+fn a_player_who_never_chose_gets_the_original_texts_with_the_notes_of_the_default() {
+    let s = Setup::new("default-new");
+    assert!(default_due(&s.paths));
+    adopt_default(&s.paths, &Fake::default(), &FakeArchive::default(), "").unwrap();
+    assert_eq!(s.paths.setting(game_ini::SETTING_SOURCE).as_deref(), Some(ORIGINAL));
+    assert_eq!(default_switches(&s.paths), [true, true, true, true, true, false, false]);
+    assert!(translation::installed(&s.paths, ORIGINAL, None).is_some());
+    assert!(!default_due(&s.paths), "once");
+}
+
+#[test]
+fn a_switch_that_holds_a_value_keeps_it_with_the_default() {
+    let s = Setup::new("default-kept-switch");
+    s.paths.set_setting(injection::ranks::SETTING, Value::Bool(true));
+    s.paths.set_setting(injection::SETTING_DETAILS, Value::Bool(false));
+    adopt_default(&s.paths, &Fake::default(), &FakeArchive::default(), "").unwrap();
+    assert_eq!(default_switches(&s.paths), [true, true, false, true, true, false, true]);
+}
+
+#[test]
+fn a_chosen_translation_and_the_choice_to_touch_nothing_stay_as_they_are() {
+    for chosen in ["", ORIGINAL, "dymerz_de"] {
+        let s = Setup::new("default-chosen");
+        s.paths.set_setting(game_ini::SETTING_SOURCE, Value::str(chosen));
+        let before = s.paths.settings();
+        assert!(!default_due(&s.paths), "{chosen:?}");
+        assert_eq!(stored_source(&s.paths).as_deref(), Some(chosen));
+        let counted = crate::usage::translation_code(stored_source(&s.paths).as_deref());
+        assert_eq!(counted, if chosen.is_empty() { "nicht_anfassen" } else { chosen }, "{chosen:?}");
+        assert!(adopt_default(&s.paths, &Fake::default(), &FakeArchive::default(), "").is_none());
+        assert_eq!(s.paths.settings(), before, "{chosen:?}");
+        assert!(!Path::new(&english_ini(&s)).exists());
+    }
+}
+
+#[test]
+fn without_a_game_folder_nothing_is_written_and_the_default_waits() {
+    let s = Setup::new("default-no-game");
+    fs::remove_dir_all(&s.live).unwrap();
+    let before = s.paths.settings();
+    assert!(adopt_default(&s.paths, &Fake::default(), &FakeArchive::default(), "").is_none());
+    assert_eq!(s.paths.settings(), before);
+}
+
+#[test]
+fn a_game_set_to_another_language_by_hand_is_left_alone() {
+    let s = Setup::new("default-other-language");
+    assert!(translation::set_user_cfg(&s.paths, &s.live, "german_(germany)", None));
+    assert!(!default_due(&s.paths));
+}
+
+#[test]
+fn a_default_that_could_not_be_placed_leaves_the_choice_open() {
+    let s = Setup::new("default-failed");
+    assert!(adopt_default(&s.paths, &Fake::default(), &RecipeArchive("{}"), "").is_none());
+    assert_eq!(s.paths.setting(game_ini::SETTING_SOURCE), None);
+    assert!(default_due(&s.paths));
 }

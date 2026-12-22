@@ -847,4 +847,24 @@ fn built_details(
             }
         });
     }
+    // The values of the part at these qualities against the part as it is bought, the table of the crafting page.
+    // Without the recipe or the item it makes they are not known, and the box says so.
+    let Some(made) = &recipe.made else {
+        line(ui, scheme, part.stacked, &t("s_wk_werte"), |row| {
+            row.label(sub(scheme, t("s_wk_werte_unbekannt")));
+        });
+        return;
+    };
+    ui.label(sub(scheme, t("s_wk_werte")));
+    // The stored quality is kept per slot name: two slots of one name share one value, so the values are not
+    // shown as if they were right.
+    if versekit_gamedata::quality::has_duplicate_slot_names(&made.recipe) {
+        ui.label(sub(scheme, t("s_wk_werte_doppelt")));
+        return;
+    }
+    let factors = versekit_gamedata::quality::combined(&made.recipe, |_, recipe_slot| {
+        Some(f64::from(slot.map_or(equipment::BASE_QUALITY, |s| s.quality_at(&recipe_slot.name))))
+    });
+    let lines = versekit_gamedata::product_table::table(&made.item, &factors);
+    crate::crafting_page::product_grid(ui, scheme, &lines, (id, "werte"));
 }

@@ -635,14 +635,28 @@ fn custom_days(from: &str, to: &str) -> Option<(i64, i64)> {
 fn view(data: &Data, period: Period, custom: Option<(i64, i64)>) -> Option<View> {
     let starts = span_starts(&data.spans);
     let ask = Ask { period, now: data.now, sessions: &starts, custom };
-    let (window, before, before_kind) = finance::windows(&ask, &finance::local_offset)?;
+    let found =
+        finance::period_totals(&ask, &finance::local_offset, &data.sessions, &data.contracts, &data.account.entries)?;
     Some(View {
-        now: finance::totals(&data.sessions, &data.contracts, window).with_telemetry(&data.account.entries, window),
-        before: finance::totals(&data.sessions, &data.contracts, before).with_telemetry(&data.account.entries, before),
-        play: finance::play_seconds(&data.spans, window),
-        window,
-        before_kind,
+        now: found.now,
+        before: found.before,
+        play: finance::play_seconds(&data.spans, found.window),
+        window: found.window,
+        before_kind: found.before_kind,
     })
+}
+
+/// The figures of the Stream Deck key "Zahlen" from the data of the page: the same calculation as the page
+/// ([`finance::deck_figures`]).
+pub fn deck_figures(data: &Data) -> Vec<finance::DeckFigure> {
+    finance::deck_figures(
+        data.now,
+        &data.spans,
+        &finance::local_offset,
+        &data.sessions,
+        &data.contracts,
+        &data.account.entries,
+    )
 }
 
 /// The balance as typed: whole aUEC, separators allowed; `None` for anything else.

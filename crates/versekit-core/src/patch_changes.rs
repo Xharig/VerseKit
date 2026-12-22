@@ -512,6 +512,26 @@ pub struct AreaNumbers {
     pub changed: i64,
 }
 
+/// The numbers per area group for the player: the tables of one group are summed, tables without use for the player
+/// are left out; `area` of each row is the group ([`area_text`] names it).
+pub fn grouped_numbers(counts: &[AreaNumbers]) -> Vec<AreaNumbers> {
+    let mut out: Vec<AreaNumbers> = Vec::new();
+    for count in counts {
+        let Some(group) = area_group(&count.area) else { continue };
+        match out.iter_mut().find(|row| row.area == group) {
+            Some(row) => {
+                row.old += count.old;
+                row.new += count.new;
+                row.added += count.added;
+                row.removed += count.removed;
+                row.changed += count.changed;
+            }
+            None => out.push(AreaNumbers { area: group, ..count.clone() }),
+        }
+    }
+    out
+}
+
 /// A scale of an own comparison: levels and ceiling before and after (`None`: the scale was not there).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScaleNumbers {
@@ -631,13 +651,54 @@ pub fn own_extras(paths: &Paths, version: &str) -> Option<OwnExtras> {
     Some(extras)
 }
 
-/// The areas with changes and how many items each, the largest first (`categories`).
-pub fn categories(changes: &[Change]) -> Vec<(String, usize)> {
-    let mut counter: BTreeMap<&str, usize> = BTreeMap::new();
-    for change in changes {
-        *counter.entry(change.kind.as_str()).or_default() += 1;
+/// The areas of an own comparison that mean nothing to the player: tables of the reader itself.
+const HIDDEN_AREAS: [&str; 2] = ["katalog.namen_fehlen", "werte.failed"];
+/// The areas of an own comparison whose name begins so are no list for the player either.
+const HIDDEN_PREFIXES: [&str; 3] = ["form.", "texte.", "stand_read."];
+/// The groups an own area falls into, by its name in the player's language (`s_pa_bereich_<group>`). Anything
+/// else of an own comparison is "sonstiges", never the name of a table.
+pub const AREA_GROUPS: [&str; 9] =
+    ["gegenstaende", "bauplaene", "herstellung", "auftraege", "wikelo", "schiffe", "ruf", "steuerung", "sonstiges"];
+
+/// The group an own area (`file.table`) belongs to; `None` where the player has no use for it. An area of erkul
+/// (no dot) is its own group, under its own name.
+pub fn area_group(kind: &str) -> Option<String> {
+    if HIDDEN_AREAS.contains(&kind) || HIDDEN_PREFIXES.iter().any(|p| kind.starts_with(p)) {
+        return None;
     }
-    let mut out: Vec<(String, usize)> = counter.into_iter().map(|(k, n)| (k.to_string(), n)).collect();
+    if !kind.contains('.') {
+        return Some(kind.to_string());
+    }
+    let file = kind.split('.').next().unwrap_or_default();
+    let group = match (file, kind) {
+        (_, "katalog.werte" | "werte.items" | "teile.teile" | "values.item_traits") => "gegenstaende",
+        (_, "katalog.bauplaene") => "bauplaene",
+        (_, "werte.recipes") => "herstellung",
+        (_, "katalog.missionen") | ("auftragsruf", _) => "auftraege",
+        ("wikelo", _) => "wikelo",
+        ("schiffe", _) => "schiffe",
+        ("rufstufen", _) => "ruf",
+        ("aktionsnamen", _) => "steuerung",
+        _ => "sonstiges",
+    };
+    Some(group.to_string())
+}
+
+/// The name of an area group for the player; an area of erkul keeps its own name.
+pub fn area_text(group: &str) -> String {
+    if AREA_GROUPS.contains(&group) { t(&format!("s_pa_bereich_{group}")) } else { group.to_string() }
+}
+
+/// The areas with changes and how many items each, the largest first (`categories`). Own areas are grouped
+/// ([`area_group`]), those without use for the player are left out.
+pub fn categories(changes: &[Change]) -> Vec<(String, usize)> {
+    let mut counter: BTreeMap<String, usize> = BTreeMap::new();
+    for change in changes {
+        if let Some(group) = area_group(&change.kind) {
+            *counter.entry(group).or_default() += 1;
+        }
+    }
+    let mut out: Vec<(String, usize)> = counter.into_iter().collect();
     out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     out
 }
@@ -654,6 +715,7 @@ pub fn matches(change: &Change, search: &str) -> bool {
     has(&change.name)
         || has(&change.id)
         || has(&change.kind)
+        || area_group(&change.kind).is_some_and(|group| has(&area_text(&group)))
         || change.fields.iter().any(|field| has(&crate::language::pa_field(&field.path)) || has(&field.path))
 }
 

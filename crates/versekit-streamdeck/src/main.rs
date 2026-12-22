@@ -21,7 +21,10 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod draft;
+mod game_actions;
 mod game_style;
+mod own;
 mod pack;
 mod paint;
 mod plugin;
@@ -147,6 +150,7 @@ fn run(launch: &Launch) -> std::io::Result<()> {
     plugin.table = table::Table::load(Some(&table_file), Some(&game_keys));
     plugin.table_file = Some(table_file);
     plugin.local = Some(std::sync::Arc::new(versekit_core::streamdeck_keys::SystemKeys));
+    plugin.own = Some(Box::new(own::Telemetry::new(Paths::new(Host::current()))));
     let send = |link: &mut WsClient, out: Vec<Value>| -> std::io::Result<()> {
         for message in out {
             link.send_text(&message.to_string())?;

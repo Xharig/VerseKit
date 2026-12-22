@@ -31,9 +31,10 @@ use crate::paths::Paths;
 
 pub const CACHE_FILE: &str = "auftragsruf.json";
 /// From 2 with regions, from 3 with the terms of every contract (`angaben`), from 4 written by a build that keeps the
-/// tiers of every title (`stufen`), from 5 with the ranks nobody can reach any more (`rang_weg`); a table of format 1
-/// counts as empty, one of format 2 to 4 counts until the catalog is built anew ([`behind_file`]).
-pub const FORMAT: i64 = 5;
+/// tiers of every title (`stufen`), from 5 with the ranks nobody can reach any more (`rang_weg`), from 6 with the
+/// enemies of every title (`gegner`); a table of format 1 counts as empty, one of format 2 to 5 counts until the catalog
+/// is built anew ([`behind_file`]).
+pub const FORMAT: i64 = 6;
 /// The oldest format that is still read.
 const OLDEST_FORMAT: i64 = 2;
 
@@ -66,6 +67,9 @@ pub struct Table {
     /// The amounts each title gives its reputation in, by title key: see [`tiers_of`]. Empty where the table comes
     /// from scmdb's file or was stored before the amounts were kept.
     pub tiers: Map,
+    /// The enemies each title expects, by title key: see [`crate::contract_enemies`]. Only the contract finder reads
+    /// it. Empty where the table comes from scmdb's file or was stored before the enemies were kept.
+    pub enemies: Map,
 }
 
 /// The terms come from the player's game data.
@@ -92,6 +96,7 @@ pub fn load(paths: &Paths) -> Table {
         terms: data.get("angaben").and_then(Value::as_object).cloned().unwrap_or_default(),
         terms_source: data.get("angaben_quelle").and_then(Value::as_str).unwrap_or("").to_string(),
         tiers: data.get("stufen").and_then(Value::as_object).cloned().unwrap_or_default(),
+        enemies: data.get(crate::contract_enemies::TABLE_FIELD).and_then(Value::as_object).cloned().unwrap_or_default(),
     }
 }
 
@@ -109,6 +114,9 @@ pub fn save(paths: &Paths, table: &Table) -> bool {
     // Written only where there are some: a table without them is the file 4.12 and the parity checks know.
     if !table.tiers.is_empty() {
         data.push(("stufen".into(), Value::Object(table.tiers.clone())));
+    }
+    if !table.enemies.is_empty() {
+        data.push((crate::contract_enemies::TABLE_FIELD.into(), Value::Object(table.enemies.clone())));
     }
     let text = jsonio::dumps(&Value::Object(data), None, false);
     match jsonio::write_text_atomic(&paths.app_file(CACHE_FILE), &text, jsonio::Newline::Keep) {
@@ -590,13 +598,42 @@ mod tests {
             std::fs::write(&file, format!(r#"{{"format": {format}, "version": "x", "auftraege": {{}}}}"#)).unwrap();
             behind_file(&file_text)
         };
-        assert!(with("2") && with("3") && with("4"));
+        assert!(with("2") && with("3") && with("4") && with("5"));
         assert!(!with(&FORMAT.to_string()));
         assert!(!with("1"), "counted as empty");
         std::fs::write(&file, "{kaputt").unwrap();
         assert!(!behind_file(&file_text));
         std::fs::remove_file(&file).unwrap();
         assert!(!behind_file(&file_text));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The enemies stay beside the rows in the stored table and are read back, apart from the terms (which the game's
+    /// text file is written from); a table without them is the old file.
+    #[test]
+    fn the_enemies_are_stored_beside_the_rows_and_not_among_the_terms() {
+        let dir = std::env::temp_dir().join(format!("versekit-ruf-gegner-{}", crate::testdir::run_tag()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = crate::paths::Host::new(
+            crate::pypath::Flavor::Posix,
+            &[("HOME", dir.to_str().unwrap()), ("VERSEKIT_HOME", dir.to_str().unwrap())],
+            dir.to_str().unwrap(),
+        );
+        let paths = Paths::new(host);
+        let enemies =
+            crate::contract_enemies::Entry::Spread { factions: vec!["Criminal".into()], waves: (1, 2), ships: (3, 4) };
+        let with = Table {
+            version: "5.13.0".into(),
+            enemies: vec![("t".into(), crate::contract_enemies::entry_value(&enemies))],
+            ..Table::default()
+        };
+        assert!(save(&paths, &with));
+        assert_eq!(load(&paths), with);
+        let text = std::fs::read_to_string(paths.app_file(CACHE_FILE)).unwrap();
+        assert!(text.contains("\"gegner\"") && !text.contains("\"angaben\": {\"t\""), "{text}");
+        let without = Table { enemies: Map::new(), ..with };
+        assert!(save(&paths, &without));
+        assert!(!std::fs::read_to_string(paths.app_file(CACHE_FILE)).unwrap().contains("gegner"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

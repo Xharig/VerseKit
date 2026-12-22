@@ -51,7 +51,9 @@ pub const ACTIONS: [Action; 18] = [
 
 /// The actions of the Stream Deck without a tile of their own, and why.
 #[cfg(test)]
-const LEFT_OUT: [(Action, &str); 13] = [
+const LEFT_OUT: [(Action, &str); 20] = [
+    (Action::AutoPage, "Touch Portal switches its pages itself"),
+    (Action::Colour, "the colour scheme of the Stream Deck keys; Touch Portal has its own colours per button"),
     (Action::CrimeStat, "a display: the state „straftat“ of the telemetry"),
     (Action::Pilot, "a display with tabs on the touch strip of a Stream Deck +; Touch Portal has the values as states"),
     (
@@ -66,6 +68,22 @@ const LEFT_OUT: [(Action, &str); 13] = [
         Action::Instruments,
         "a display with tabs on the touch strip of a Stream Deck +; Touch Portal has the values as states",
     ),
+    (
+        Action::ShipCard,
+        "a display with tabs on the touch strip of a Stream Deck +; Touch Portal has the values as states",
+    ),
+    (
+        Action::Performance,
+        "a display with tabs on the touch strip of a Stream Deck +; Touch Portal has the values as states",
+    ),
+    (
+        Action::VerseCard,
+        "a display with tabs on the touch strip of a Stream Deck +; Touch Portal has the values as states",
+    ),
+    (
+        Action::Vitals,
+        "a display with tabs on the touch strip of a Stream Deck +; Touch Portal has the values as states",
+    ),
     (Action::StickyNotes, "not asked for yet: the memos over the game are a key of the Stream Deck plugin"),
     (Action::GameAction, "every game action is an action of its own"),
     (Action::Emote, "every emote is an action of its own"),
@@ -73,6 +91,7 @@ const LEFT_OUT: [(Action, &str); 13] = [
     (Action::Health, "a display: the state „health“"),
     (Action::Version, "a display: the state „version“"),
     (Action::Telemetry, "a display: every value of the telemetry is a state"),
+    (Action::Numbers, "a display of figures of VerseKit; they are no state of Touch Portal yet"),
     (Action::PageSwitch, "Touch Portal switches its pages itself"),
 ];
 
@@ -135,13 +154,20 @@ pub fn command(action: Action, data: &Value) -> Option<Command> {
         | Action::Health
         | Action::Version
         | Action::Telemetry
+        | Action::Numbers
         | Action::StickyNotes
+        | Action::AutoPage
+        | Action::Colour
         | Action::PageSwitch
         | Action::CrimeStat
         | Action::Pilot
         | Action::ContractCard
         | Action::Navigation
-        | Action::Instruments => None,
+        | Action::Instruments
+        | Action::ShipCard
+        | Action::Performance
+        | Action::VerseCard
+        | Action::Vitals => None,
     }
 }
 

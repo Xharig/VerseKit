@@ -230,7 +230,12 @@ fn a_key_another_action_holds_is_shown_as_a_conflict_and_not_written_over() {
 }
 
 fn held(action: &str, group: &str, lines: &[&str]) -> Held {
-    Held { action: action.into(), group: group.into(), lines: lines.iter().map(|l| (*l).to_string()).collect() }
+    Held {
+        action: action.into(),
+        group: group.into(),
+        lines: lines.iter().map(|l| (*l).to_string()).collect(),
+        ..Held::default()
+    }
 }
 
 /// The PTU file with one more action in the seat group.
@@ -349,7 +354,14 @@ fn a_binding_that_is_not_chosen_is_never_written_over_and_a_key_is_never_given_t
 
 fn place(channel: &str, origin: Origin, own: bool, source: &[Held]) -> Source {
     let target = own_of_text(PTU);
-    Source { channel: channel.into(), origin, own, gaps: diff(source, &target, &ptu_profile()), target: target.into() }
+    Source {
+        channel: channel.into(),
+        origin,
+        own,
+        gaps: diff(source, &target, &ptu_profile()),
+        target: target.into(),
+        deck: Vec::new(),
+    }
 }
 
 #[test]
@@ -530,6 +542,7 @@ fn a_state_that_lost_most_of_the_stick_lines_does_not_replace_the_one_kept() {
             action: "a".into(),
             group: "seat_general".into(),
             lines: lines.iter().map(|l| l.to_string()).collect(),
+            ..Held::default()
         }]
     };
     let rich = held(&["kb1_f", "js1_button1", "js1_button2", "js2_button3", "js2_button4", "gp1_button1"]);

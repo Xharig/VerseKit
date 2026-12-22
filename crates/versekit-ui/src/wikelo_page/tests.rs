@@ -170,7 +170,7 @@ fn without_offers_the_page_says_where_they_come_from() {
     set_thread_language(Choice::De);
     let harness = harness(WikeloState::of(Vec::new(), Stock::default(), Need::default()), vec2(1100.0, 700.0));
     assert!(harness.query_by_label_contains("Noch keine Angebote geladen.").is_some());
-    assert!(harness.query_by_label_contains("Mein Bedarf").is_none());
+    assert!(harness.query_by_label_contains("Wunschliste").is_none());
     set_thread_language(Choice::Auto);
 }
 

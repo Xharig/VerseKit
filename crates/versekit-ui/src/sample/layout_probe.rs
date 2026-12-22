@@ -24,13 +24,14 @@ const OUTSIDE_THE_SIDEBAR: [&str; 3] = ["hf_wasistneu", "hf_diagnose", super::AS
 
 /// The views that were pages of their own: the keys still name them (a pinned tile, an old link), and opening one
 /// shows the view on the page that took over.
-const VIEW_PAGES: [&str; 12] = [
+const VIEW_PAGES: [&str; 13] = [
     "hf_fortschritt",
     "hf_farmliste",
     "hf_herstellverlauf",
     "hf_raffinerien",
     "hf_signatur",
     "hf_tastaturkarte",
+    "hf_joystickkarte",
     "hf_routen",
     "hf_st_schiffe",
     "hf_st_auftraege",

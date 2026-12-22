@@ -226,6 +226,7 @@ pub const KNOWN_FILES: &[&str] = &[
     "start-spur.txt",
     "statistik.json",
     "streamdeck.json",
+    "streamdeck_eigene.json",
     "streamdeck_eintraege.json",
     "streamdeck_tasten.json",
     "streamdeck_werk.json",
@@ -735,6 +736,76 @@ pub fn backup_before_removal(paths: &Paths, version: &str) -> Result<String, Bac
             Err(BackupFailure::Failed("not readable after writing".to_string()))
         }
     }
+}
+
+/// The data folders the removal clears besides the one of [`backup_before_removal`] (`app_folder`): a folder under an
+/// earlier name that stayed beside the current one, or the default folder beside a data folder the player chose.
+fn other_data_folders(paths: &Paths, own: &str) -> Vec<String> {
+    places(paths)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|place| matches!(place.kind, Kind::NamedData | Kind::ChosenData))
+        .filter(|place| !same(paths, &place.path, own) && !under(paths, own, &place.path))
+        .map(|place| place.path)
+        .collect()
+}
+
+/// Where the backup of the data folder `folder` goes: next to it, under the name of a backup of the day with the
+/// name of the folder, never over a file that is there.
+fn backup_target_of(paths: &Paths, folder: &str) -> String {
+    let f = paths.host.flavor;
+    let label: String = f
+        .basename(folder.trim_end_matches(['/', '\\']))
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    let suggested = crate::backup::suggestion();
+    let stem = suggested.strip_suffix(".zip").unwrap_or(&suggested).to_string();
+    let beside = f.dirname(folder);
+    let mut target = f.join(&beside, &format!("{stem}-{label}.zip"));
+    let mut number = 2;
+    while fs::symlink_metadata(&target).is_ok() {
+        target = f.join(&beside, &format!("{stem}-{label}-{number}.zip"));
+        number += 1;
+    }
+    target
+}
+
+/// [`backup_before_removal`] for every data folder the removal clears: the one of the paths as there, and each other
+/// data folder ([`other_data_folders`]) with files of its own into a backup of its own beside it, each read back.
+/// Gives the full paths, the first being the one of [`backup_before_removal`] when there is one.
+///
+/// ⚠ One that fails ends it all: the uninstaller removes only when this says it worked.
+///
+/// # Errors
+///
+/// [`BackupFailure`]; [`BackupFailure::Nothing`] only when no data folder has anything to save.
+pub fn backups_before_removal(paths: &Paths, version: &str) -> Result<Vec<String>, BackupFailure> {
+    if paths.host.var_set(envvars::ENV_HOME).is_some() {
+        return Err(BackupFailure::NamedFromOutside);
+    }
+    let own = paths.app_folder();
+    let mut made = Vec::new();
+    match backup_before_removal(paths, version) {
+        Ok(file) => made.push(file),
+        Err(BackupFailure::Nothing) => {}
+        Err(failure) => return Err(failure),
+    }
+    for folder in other_data_folders(paths, &own) {
+        let target = backup_target_of(paths, &folder);
+        match crate::backup::write_other_folder(paths, &folder, &target, version) {
+            Ok(count) => match crate::backup::check(&target) {
+                Some(found) if found.count >= count => made.push(target),
+                _ => {
+                    let _ = jsonio::remove_file(&target);
+                    return Err(BackupFailure::Failed("not readable after writing".to_string()));
+                }
+            },
+            Err(crate::backup::WriteError::Empty) => {}
+            Err(crate::backup::WriteError::Failed(reason)) => return Err(BackupFailure::Failed(reason)),
+        }
+    }
+    if made.is_empty() { Err(BackupFailure::Nothing) } else { Ok(made) }
 }
 
 /// The mark at the start of a line of [`places_text`] for a place on the network that stays.

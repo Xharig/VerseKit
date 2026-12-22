@@ -704,3 +704,29 @@ fn the_sums_of_the_account_and_of_the_totals_do_not_change() {
     assert_eq!((kills as usize, sum), (all.bounties.count, all.bounties.sum));
     assert_eq!(account.balance(), Some(sum));
 }
+
+#[test]
+fn the_figures_of_the_deck_come_from_the_same_windows_as_the_page() {
+    let mut one = session(NOW - 3600);
+    one.sales = vec![goods(NOW - 60, 1000.0, Proof::BoxGone)];
+    let spans = [(NOW - 3600, NOW)];
+    let figures = deck_figures(NOW, &spans, &utc, std::slice::from_ref(&one), &[], &[]);
+    let find = |id: &str| figures.iter().find(|f| f.0 == id).map(|f| f.1);
+    assert_eq!(find("umsatz_sitzung"), Some(1000.0));
+    assert_eq!(find("einnahmen_woche"), Some(1000.0));
+    // The same window and totals as the page's own call.
+    let ask = Ask { period: Period::Today, now: NOW, sessions: &[NOW - 3600], custom: None };
+    let page = period_totals(&ask, &utc, std::slice::from_ref(&one), &[], &[]).expect("today");
+    assert_eq!(find("umsatz_heute"), Some(page.now.result()));
+    // No session known: the figures of the session are not there, the other periods are, with nothing in them.
+    let none = deck_figures(NOW, &[], &utc, &[], &[], &[]);
+    assert!(none.iter().all(|f| !f.0.ends_with("_sitzung")));
+    assert_eq!(none.iter().find(|f| f.0 == "umsatz_heute").map(|f| f.1), Some(0.0));
+    // A session with a loss only: the revenue is negative and the income stays 0.
+    let mut loss = session(NOW - 3600);
+    loss.purchases = vec![goods(NOW - 60, 2500.0, Proof::BoxGone)];
+    let figures = deck_figures(NOW, &spans, &utc, &[loss], &[], &[]);
+    let find = |id: &str| figures.iter().find(|f| f.0 == id).map(|f| f.1);
+    assert_eq!(find("umsatz_sitzung"), Some(-2500.0));
+    assert_eq!(find("einnahmen_sitzung"), Some(0.0));
+}

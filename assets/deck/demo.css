@@ -1,0 +1,35 @@
+/* The clickable Stream Deck: the deck itself, its switches and the gallery of the dials.
+   Colours and type come from basis.css. */
+.demo-leiste{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px;align-items:center}
+.demo-leiste .wort{color:var(--leise);font-size:15px}
+.demo-leiste button{font:inherit;font-size:15px;min-height:44px;padding:8px 14px;background:#1b2230;color:#e6edf3;
+  border:1px solid #34415a;border-radius:8px;cursor:pointer;touch-action:manipulation}
+.demo-leiste button:hover{background:#222b3b;border-color:var(--leise)}
+.demo-leiste button:focus-visible,#deck g-k:focus-visible{outline:2px solid #9ce430;outline-offset:2px}
+.demo-leiste button[aria-pressed=true]{background:#1d2a14;border-color:#9ce430;color:#b8f266}
+.demo-leiste button.farbknopf{border-left-width:10px}
+.wo{font-size:19px;margin:18px 0 8px}
+.deck-um{overflow-x:auto;padding:2px}
+.deck{background:#1b2230;border-radius:22px;padding:14px 14px 14px 104px;position:relative;min-width:860px}
+.deck .reihe{position:absolute;left:12px;width:86px;font-size:13px;color:var(--leise);line-height:1.25}
+.tasten{display:grid;grid-template-columns:repeat(9,1fr);gap:9px}
+.streifen{display:grid;grid-template-columns:repeat(6,1fr);margin-top:12px;border-radius:12px;overflow:hidden;background:#05070a}
+g-k{display:block;cursor:pointer;border-radius:12px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+g-k:hover{filter:brightness(1.18)}
+g-k.gedrueckt{transform:scale(.93)}
+.tasten svg,.streifen svg,#tafel .lage svg{display:block;width:100%;height:auto}
+.tasten svg svg,.streifen svg svg,#tafel .lage svg svg{display:inline;width:revert-layer;height:revert-layer}
+#tafel [data-kopf]{margin:14px 0 6px;color:#e6edf3}
+#tafel .lagen{display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:9px}
+#tafel .lage{border-radius:8px;overflow:hidden}
+#tafel [data-unter]{font-size:13px;color:var(--leise);padding:3px 2px}
+.ordnung{overflow-x:auto}
+.ordnung table{border-collapse:collapse;width:100%;font-size:15px}
+.ordnung td,.ordnung th{border-bottom:1px solid #232c3d;padding:8px 10px;text-align:left;vertical-align:top}
+.ordnung th{color:#9ce430}
+/* pictures of the demo alone: ?bild=1 */
+body.nur-deck>header,body.nur-deck>footer,body.nur-deck>.hinweis-sprache,body.nur-deck .seitenkopf,
+body.nur-deck .demo-leiste,body.nur-deck .nicht-im-bild,body.nur-deck .wo,body.nur-deck #deck-demo p{display:none}
+body.nur-deck .mitte{max-width:none;padding:0;margin:0}
+body.nur-deck section{padding:0;border:0}
+body.nur-deck .deck{min-width:0;border-radius:18px}

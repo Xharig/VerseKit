@@ -44,7 +44,30 @@ pub fn key_events(keys: &[Key], up: bool) -> Vec<KeyEvent> {
     ordered.into_iter().map(|key| KeyEvent { key, up }).collect()
 }
 
-/// Is the foreground window one of the game? Windows: the program of the window; Linux: the window under X11 and
+/// The window class and the title of the window of the game, for where its process cannot be asked.
+pub fn is_game_window(class: &str, title: &str) -> bool {
+    class == "CryENGINE" && title.trim().starts_with("Star Citizen")
+}
+
+/// Why a key was not sent because the game is not in front, for the log: the window in front as far as it can be
+/// read. Empty where this system cannot say.
+pub fn front_report() -> String {
+    #[cfg(windows)]
+    {
+        let front = windows_system::front();
+        format!(
+            "Fenster vorn: Programm \"{}\", Klasse \"{}\", Titel \"{}\", OpenProcess-Fehler {}",
+            front.name, front.class, front.title, front.open_error
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        String::new()
+    }
+}
+
+/// Is the foreground window one of the game? Windows: the program of the window (or, where it cannot be read,
+/// [`is_game_window`]); Linux: the window under X11 and
 /// XWayland ([`crate::screen_grab::foreground_is_game`]); elsewhere never.
 pub fn game_in_front() -> bool {
     #[cfg(windows)]
@@ -134,7 +157,7 @@ mod windows_system {
         SendInput,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId, XBUTTON1, XBUTTON2,
+        GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, XBUTTON1, XBUTTON2,
     };
 
     use super::{GAME_EXE, KeyEvent, SendError};
@@ -176,7 +199,52 @@ mod windows_system {
     }
 
     pub(super) fn game_in_front() -> bool {
-        process_name(foreground_pid()) == GAME_EXE
+        if process_name(foreground_pid()) == GAME_EXE {
+            return true;
+        }
+        let front = front();
+        front.name.is_empty() && super::is_game_window(&front.class, &front.title)
+    }
+
+    /// The window in front, as far as it can be read.
+    pub(super) struct Front {
+        pub name: String,
+        pub class: String,
+        pub title: String,
+        /// Why there is no handle of its process; 0 where there is one.
+        pub open_error: u32,
+    }
+
+    pub(super) fn front() -> Front {
+        let pid = foreground_pid();
+        let name = process_name(pid);
+        // SAFETY: a call without arguments the system owns; a handle of 0 is "no window".
+        let window = unsafe { GetForegroundWindow() };
+        let mut class = [0u16; 256];
+        let mut title = [0u16; 256];
+        // SAFETY: the buffers are as large as stated and live during the calls; a window that is gone reads empty.
+        let (class_length, title_length) = unsafe {
+            (
+                GetClassNameW(window, class.as_mut_ptr(), class.len() as i32),
+                GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32),
+            )
+        };
+        let text = |buffer: &[u16], length: i32| {
+            String::from_utf16_lossy(&buffer[..usize::try_from(length).unwrap_or(0).min(buffer.len())])
+        };
+        let mut open_error = 0;
+        if name.is_empty() && pid != 0 {
+            // SAFETY: asks for a handle with the least rights; closed below. The error is read at once.
+            let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if handle.is_null() {
+                // SAFETY: a call without arguments.
+                open_error = unsafe { GetLastError() };
+            } else {
+                // SAFETY: the handle was opened above.
+                unsafe { CloseHandle(handle) };
+            }
+        }
+        Front { name, class: text(&class, class_length), title: text(&title, title_length), open_error }
     }
 
     /// Does the process behind `handle` run with administrator rights? `None` where that is unclear.
@@ -341,6 +409,24 @@ mod windows_system {
         }
 
         #[test]
+        fn the_right_control_key_of_an_emote_goes_out_as_the_extended_scan_code() {
+            // Strg rechts + E (the emotes of the player): the right Ctrl is the scan code of the left one with the
+            // extended flag; without the flag the game would see the left Ctrl.
+            let keys = crate::game_keys::parse("rctrl+e").expect("keys");
+            let down = inputs(&super::super::key_events(&keys, false));
+            let up = inputs(&super::super::key_events(&keys, true));
+            let read = |input: &INPUT| {
+                // SAFETY: keyboard inputs, built above.
+                let ki = unsafe { input.Anonymous.ki };
+                (ki.wScan, ki.dwFlags & KEYEVENTF_EXTENDEDKEY != 0, ki.dwFlags & KEYEVENTF_KEYUP != 0)
+            };
+            let down: Vec<_> = down.iter().map(read).collect();
+            let up: Vec<_> = up.iter().map(read).collect();
+            assert_eq!(down, [(0x1D, true, false), (0x12, false, false)], "Ctrl right first, then E");
+            assert_eq!(up, [(0x12, false, true), (0x1D, true, true)], "E first, then Ctrl right");
+        }
+
+        #[test]
         fn a_mouse_button_and_a_wheel_step_of_the_stream_deck_go_out_as_mouse_input() {
             let keys = crate::game_keys::parse_with_mouse("lalt+mwheel_up").expect("keys");
             let down = inputs(&super::super::key_events(&keys, false));
@@ -372,6 +458,14 @@ mod windows_system {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_of_the_game_is_known_by_class_and_title() {
+        assert!(is_game_window("CryENGINE", "Star Citizen "));
+        assert!(!is_game_window("CryENGINE", "Kingdom Come"));
+        assert!(!is_game_window("Chrome_WidgetWin_1", "Star Citizen - Wiki"));
+        assert!(!is_game_window("", ""));
+    }
 
     #[test]
     fn a_press_goes_down_with_the_modifiers_first_and_up_the_other_way_round() {

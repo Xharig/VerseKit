@@ -25,10 +25,16 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use versekit_core::language::{self, Lang};
 use versekit_core::streamdeck::{self, Action, Command, Phase, State};
+pub use versekit_core::streamdeck::{PROFILE_DEVICES, PROFILE_EDITION, profile_base, shipped_profile};
+use versekit_core::telemetry::action::{HELD_DOWN, HOLDABLE, USUALLY_LISTED};
 use versekit_core::telemetry::catalog;
 
+use crate::game_actions::AREAS;
 use crate::render::{Badge, Look, Tone};
 use crate::verse::{Missing, Verse};
+
+/// The word of the picker for an action the game takes through its telemetry: it needs no key.
+const GOES_OVER_THE_GAME: &str = "spiel";
 
 /// Where a key sits: a key, or a dial of a Stream Deck + XL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,23 +76,9 @@ pub struct Device {
     pub name: String,
 }
 
-/// The kinds of device with a profile of their own: the kind (as `deviceInfo.type` and the manifest say), the name
-/// of the shipped file without the language, and the model the Stream Deck program writes into such a profile
-/// (`None` while no profile of that kind was exported). The model of the + XL comes from the standard profile of
-/// the Stream Deck program, not yet from a device.
-pub const PROFILE_DEVICES: [(u64, &str, Option<&str>); 7] = [
-    (0, "VerseKit-StreamDeck-MK2", Some("20GBA9901")),
-    (1, "VerseKit-StreamDeck-Mini", Some("20GAI9901")),
-    (2, "VerseKit-StreamDeck-XL", Some("20GAT9901")),
-    (3, "VerseKit-StreamDeck-Mobile", Some("VSD2/WiFi")),
-    (7, "VerseKit-StreamDeck-Plus", Some("20GBD9901")),
-    (9, "VerseKit-StreamDeck-Neo", Some("20GBJ9901")),
-    (13, "VerseKit-StreamDeck-PlusXL", Some("20GBX9901")),
-];
-
-/// The kinds of device the Stream Deck program reports for a virtual deck (`deviceInfo.type` 14, „MCP Deck“): no
-/// hardware, so neither a profile nor the hint that one is missing.
-pub const VIRTUAL_KINDS: [u64; 1] = [14];
+/// The kinds of device the Stream Deck program reports for a virtual deck (`deviceInfo.type` 14, „MCP Deck“, and 11,
+/// „Virtual Stream Deck“): no hardware, so neither a profile nor the hint that one is missing.
+pub const VIRTUAL_KINDS: [u64; 2] = [14, 11];
 
 /// The symbol of a page key: that of the page where the profiles have one, otherwise the one of the action.
 pub fn page_icon(page: &str) -> &'static str {
@@ -116,17 +108,10 @@ pub fn start_tab(kind: versekit_core::streamdeck_panel::Kind, settings: &Value) 
     kind.tabs().iter().position(|t| t.id == wanted).unwrap_or(0)
 }
 
-/// The name of the profile shipped for a kind of device, without the language; `None` for a kind without one.
-pub fn profile_base(kind: u64) -> Option<&'static str> {
-    PROFILE_DEVICES.iter().find(|(k, _, _)| *k == kind).map(|(_, base, _)| *base)
-}
-
-/// The edition of the shipped profiles. The Stream Deck program never updates an installed profile, and the plugin
-/// can only give its own keys other settings ([`KEY_UPDATES`], [`PLACE_UPDATES`]). A layout it cannot bring that way
-/// (new keys, another kind of action, other pages) needs a new edition: the files get the name of
-/// [`shipped_profile`] with the edition, the program knows no profile of that name, and the switch the plugin offers
-/// once per device and edition makes it ask whether to install it. The old profile stays until the player removes it.
-pub const PROFILE_EDITION: u32 = 5;
+/// The version of VerseKit that brought this edition; the name of every shipped profile ends with it, so the player
+/// tells the new one from an old one. The generators of the profiles read it from here.
+#[cfg(test)]
+pub const PROFILE_VERSION: &str = "5.13";
 
 /// How long the next device waits at most for its offer after the one before: the Stream Deck program installs one
 /// profile at a time, and its question may stay open. A key of the plugin that appears on the device offered at least
@@ -136,17 +121,22 @@ pub const OFFER_PAUSE: Duration = Duration::from_secs(60);
 /// of the profile shown before.
 pub const OFFER_SETTLED: Duration = Duration::from_secs(1);
 
-/// The file name (without extension) of the profile shipped for a kind of device (`base`, see [`profile_base`]) in
-/// a language and an edition; the first edition has no number.
-pub fn shipped_profile(base: &str, lang: Lang, edition: u32) -> String {
-    let lang = if lang == Lang::En { "EN" } else { "DE" };
-    if edition <= 1 { format!("{base}-{lang}") } else { format!("{base}-{lang}-{edition}") }
-}
-
 /// What the global settings keep for a device whose profile of an edition was offered: the device alone for the
 /// first edition (as before editions), with the edition for a later one, so each new edition is offered once more.
 pub fn offer_mark(device: &str, edition: u32) -> String {
     if edition <= 1 { device.to_string() } else { format!("{device}#{edition}") }
+}
+
+/// The page a page switch key leads to. A key of a group of subpages, pressed on a page of its own group, goes to the
+/// next subpage of the group (after the last, to the first); pressed from another group it goes to the first one.
+fn page_of_switch_key(settings: &Value) -> Option<u64> {
+    let first = settings["seite_nr"].as_u64()?;
+    let dots = settings[new_keys::SETTING_DOTS].as_u64().unwrap_or(0);
+    if dots < 2 || settings["aktiv"] != true {
+        return Some(first);
+    }
+    let at = settings[new_keys::SETTING_DOT].as_u64().unwrap_or(0).min(dots - 1);
+    Some(first + (at + 1) % dots)
 }
 
 /// The name a shipped profile has in the manifest and in `switchToProfile`: its path without the extension.
@@ -183,6 +173,16 @@ pub struct Plugin {
     shown: HashMap<String, String>,
     /// Game actions held down by a key, by its context.
     held: HashMap<String, String>,
+    /// Page keys held down that also go back to the previous profile, by context: since when.
+    back_held: HashMap<String, Instant>,
+    /// Ways back asked for whose key still shows, by context: since when.
+    back_sent: HashMap<String, Instant>,
+    /// Keys whose way back led nowhere, by context: until when they say so.
+    back_failed: HashMap<String, Instant>,
+    /// Devices whose last key of the plugin is gone, by id: since when.
+    empty_since: HashMap<String, Instant>,
+    /// Devices a profile was just entered on, waiting for its column of pages to set the first page.
+    entering: Vec<String>,
     /// The game actions reported to VerseKit last.
     reported: Vec<String>,
     /// The profiles that lie in the folder of the plugin (`VerseKit-Mobile-DE`, …).
@@ -199,6 +199,11 @@ pub struct Plugin {
     devices: Vec<Device>,
     /// The hint about a device without a profile last told VerseKit.
     told_hint: Option<Option<String>>,
+    /// The devices with a profile last told to VerseKit, and the number of the last wish to offer profiles.
+    told_devices: Option<Vec<(String, String, Option<u64>)>>,
+    offer_wish: Option<u64>,
+    /// Whether VerseKit was told that a key "Zahlen" is on a deck (`None` while it was told nothing).
+    told_numbers: Option<bool>,
     /// When a key that tells a tap from a hold went down, by its context.
     pressed: HashMap<String, Instant>,
     /// The counted switches, by context; lost when the plugin starts anew, then they are unsure.
@@ -224,8 +229,12 @@ pub struct Plugin {
     panel_tab: HashMap<String, usize>,
     panel_view: HashMap<(String, usize), usize>,
     panel_travel: HashMap<String, versekit_core::streamdeck_panel::Travel>,
+    /// The dials of the body with a critical value, by context: the phase of the blinking frame drawn last.
+    vitals_alarm: HashMap<String, bool>,
     /// Dangerous game actions held down, by context: the action, since when, sent already, the last picture.
     guarded: HashMap<String, Guarded>,
+    /// Dials whose press changes the tab, held down now: since when.
+    tab_press: HashMap<String, Instant>,
     /// Keys let go too early, by context: until when they say „HALTEN“ in the colour of warnings.
     hold_hint: HashMap<String, Instant>,
     /// Keys whose game action the game refused through its telemetry, by context: the text key of the short word and
@@ -247,6 +256,12 @@ pub struct Plugin {
     pub table_file: Option<std::path::PathBuf>,
     /// What presses the keys while VerseKit does not run; `None` presses nothing (a test that does not ask for it).
     pub local: Option<std::sync::Arc<dyn versekit_core::streamdeck_keys::KeySink>>,
+    /// The plugin's own way to the game while VerseKit does not answer, and what it read last.
+    pub own: Option<Box<dyn crate::own::Game>>,
+    own_state: Option<State>,
+    /// Held actions that are down, and since when; actions whose last press went through the game.
+    own_held: std::collections::HashMap<String, Instant>,
+    own_via: std::collections::HashSet<String>,
     /// The keys the plugin holds down itself.
     local_keys: versekit_core::streamdeck_keys::GameKeys,
     /// Switches to a page sent and not seen yet, by device: the page and when; a switch is seen when a key of the
@@ -258,6 +273,31 @@ pub struct Plugin {
     offer_waiting: Option<(String, Instant)>,
     /// The page of the shipped profile each device last showed after a switch of the plugin.
     device_page: HashMap<String, u64>,
+    /// When the plugin began: the clock of the blinking and of the running frames of the keys ([`new_keys`]).
+    epoch: Instant,
+    /// The last readings of the values a trace key shows, by the key of the telemetry.
+    series: HashMap<String, std::collections::VecDeque<f32>>,
+    /// The longest time left seen of the quantum jump under way, in seconds; `None` outside a jump.
+    quantum_total: Option<f64>,
+    /// The time left of the quantum jump as it was last seen; `None` while none is under way.
+    quantum_left: Option<f64>,
+    /// When the last quantum jump ended at its destination.
+    quantum_arrived: Option<Instant>,
+    /// The place last seen and since when, for the field that says a place was just entered.
+    place_seen: Option<(String, Instant)>,
+    /// By dial of the contract: the objective shown and the moment it appeared, for its typing.
+    typing: HashMap<String, (String, f64)>,
+    /// The contract last seen (title, objective, goals done), for the banners of the contract field.
+    contract_seen: Option<(String, String, u32)>,
+    /// The banner on show over the contract field.
+    contract_banner: Option<new_dials::ContractBanner>,
+    /// The balance of the account last seen, for the reward a finished contract shows.
+    balance_seen: Option<f64>,
+    /// Switches whose press the game has not yet answered, by context: the state they had and since when.
+    awaiting: HashMap<String, (crate::paint::value_key::SwitchState, Instant)>,
+    /// The step of the clock the moving keys were drawn at last, and when the latest of those pictures went out.
+    motion_step: Option<u64>,
+    motion_sent: std::collections::VecDeque<Instant>,
     /// Devices whose profile the Stream Deck program does not take for the one of the plugin: a switch there brought
     /// no key, only its question whether to install the profile. No further switch goes there in this run.
     pub unlinked: Vec<String>,
@@ -268,20 +308,27 @@ pub const SWITCH_WAIT: Duration = Duration::from_secs(2);
 /// How long a wish of VerseKit for a page waits for the keys held down to come up before it is dropped.
 pub const PAGE_WAIT_MOST: Duration = Duration::from_secs(10);
 
+/// A name a key may carry that is no action of the game: a page or function of VerseKit, or a value of the telemetry.
+/// Only actions of the game are reported to VerseKit, so only they can lack a key.
+fn own_name(name: &str) -> bool {
+    matches!(name, "belegungsordner" | "farbe" | "seite_auto" | "overlay")
+        || name.starts_with("hf_")
+        || versekit_core::telemetry::catalog::CATALOG.iter().any(|entry| entry.key == name)
+}
+
 /// Keys of older shipped profiles the plugin brings up to date where they appear (the Stream Deck program never
 /// updates an installed profile): the game action and the short name it had, the game action and the short names
-/// (German, English) it has now. The helmet goes to the action that works also with a weapon or a gadget in the hand
-/// (`toggleAttachHelmet`, Left Alt + H in the factory setting); the countermeasure keys are both called Flares. Mining and
-/// salvage press M (`v_cycle_industrial_mode`, as the iConCity profile does): the game drops a keyboard line of the
-/// toggles (`keyboard=""` in its factory setting).
-pub const KEY_UPDATES: [(&str, &str, &str, [&str; 2]); 10] = [
+/// (German, English) it has now. The helmet goes to the action the plugin of the game maker triggers
+/// (`toggleEquipHelmet`, which the game takes over its telemetry); the countermeasure keys are both called Flares.
+/// Mining and salvage press M (`v_cycle_industrial_mode`, as the iConCity profile does): the game drops a keyboard
+/// line of the toggles (`keyboard=""` in its factory setting).
+pub const KEY_UPDATES: [(&str, &str, &str, [&str; 2]); 9] = [
     ("v_toggle_mining_mode", "Bergbau", "v_cycle_industrial_mode", ["Bergbau", "Mining"]),
     ("v_toggle_mining_mode", "Mining", "v_cycle_industrial_mode", ["Bergbau", "Mining"]),
     ("v_toggle_salvage_mode", "Bergung", "v_cycle_industrial_mode", ["Bergung", "Salvage"]),
     ("v_toggle_salvage_mode", "Salvage", "v_cycle_industrial_mode", ["Bergung", "Salvage"]),
-    ("v_ifcs_throttle_swap_mode", "Cruise", "v_ifcs_speed_limiter_toggle", ["Begrenzer", "Limiter"]),
-    ("toggleEquipHelmet", "Helm", "toggleAttachHelmet", ["Helm", "Helmet"]),
-    ("toggleEquipHelmet", "Helmet", "toggleAttachHelmet", ["Helm", "Helmet"]),
+    ("toggleAttachHelmet", "Helm", "toggleEquipHelmet", ["Helm", "Helmet"]),
+    ("toggleAttachHelmet", "Helmet", "toggleEquipHelmet", ["Helm", "Helmet"]),
     ("emote_greet", "Grüssen", "emote_greet", ["Grüßen", "Greet"]),
     (
         "v_weapon_countermeasure_decoy_burst_increase",
@@ -300,12 +347,34 @@ pub const KEY_UPDATES: [(&str, &str, &str, [&str; 2]); 10] = [
 /// The settings of a key brought up to date by [`KEY_UPDATES`]; `None` where nothing changes. Only a key that still
 /// has the old game action and the old short name: what the player set himself stays.
 pub fn updated_settings(settings: &Value, lang: Lang) -> Option<Value> {
+    if let Some(updated) = updated_state(settings, lang) {
+        return Some(updated);
+    }
     let (_, _, action, names) = KEY_UPDATES.iter().find(|(old, name, _, _)| {
         settings["aktion"].as_str() == Some(*old) && settings["name"].as_str() == Some(*name)
     })?;
     let mut updated = settings.clone();
     updated["aktion"] = json!(action);
     updated["name"] = json!(if lang == Lang::En { names[1] } else { names[0] });
+    Some(updated)
+}
+
+/// Keys whose action and state do not fit each other any more: a cruise key that was turned into a limiter key but
+/// still reads the cruise state is a cruise key again, and the key of all power reads all power, not the power plants.
+fn updated_state(settings: &Value, lang: Lang) -> Option<Value> {
+    let action = settings["aktion"].as_str()?;
+    let state = settings["zustand"].as_str()?;
+    let mut updated = settings.clone();
+    match (action, state) {
+        ("v_ifcs_speed_limiter_toggle", "ifcs_tempomat")
+            if matches!(settings["name"].as_str(), Some("Begrenzer" | "Limiter")) =>
+        {
+            updated["aktion"] = json!("v_ifcs_throttle_swap_mode");
+            updated["name"] = json!(if lang == Lang::En { "Cruise" } else { "Tempomat" });
+        }
+        ("v_power_toggle", "strom_kraftwerke") => updated["zustand"] = json!("strom_alle"),
+        _ => return None,
+    }
     Some(updated)
 }
 
@@ -369,11 +438,25 @@ pub const MISSING_BINDING: [&str; 5] =
     ["sd_ga_nicht_belegt", "sd_ga_nur_maus", "sd_ga_nur_joystick", "sd_ga_nur_gamepad", "sd_ga_nicht_sendbar"];
 
 /// How long a dangerous game action (`gefaehrlich: true` in the profile) must be held before it is sent.
-pub const HOLD: Duration = Duration::from_secs(1);
+pub const HOLD: Duration = Duration::from_millis(1500);
 /// How long a key let go too early says „HALTEN“ in the colour of warnings.
 pub const HOLD_HINT: Duration = Duration::from_secs(1);
 /// How long a key says what the game answered to its game action (a refusal of the telemetry), in its own words.
 pub const REPLY_HINT: Duration = Duration::from_secs(3);
+
+/// The setting of a page key that goes back to the previous profile when held for [`BACK_HOLD`].
+const SETTING_BACK: &str = "zurueck_lang";
+pub const BACK_HOLD: Duration = Duration::from_millis(700);
+/// A key still showing this long after it asked for the previous profile got none: the Stream Deck program knows a
+/// previous one only after the plugin switched there, not after the player did by hand.
+pub const BACK_WAIT: Duration = Duration::from_secs(1);
+/// A device without a key of the plugin for this long was on another profile: the next key is an entry, not a change
+/// of page, which brings the keys of the new page at once.
+pub const ENTRY_GAP: Duration = Duration::from_secs(1);
+/// The program of the game, as the Stream Deck program names it when it ends.
+pub const GAME_PROGRAM: &str = "StarCitizen.exe";
+/// How long such a key says that there is no previous profile.
+pub const BACK_HINT: Duration = Duration::from_secs(2);
 
 /// A dangerous game action held down.
 #[derive(Clone, Debug)]
@@ -388,9 +471,9 @@ struct Guarded {
 pub const PAGE_CONTRACT_LOG: &str = "hf_auftragslog";
 
 /// The time between two pictures of a dial's series.
-pub const DIAL_FRAME: Duration = Duration::from_millis(100);
-/// The most pictures a dial gets per second (the rule of Elgato for the touch strip).
-pub const DIAL_RATE: usize = 10;
+pub const DIAL_FRAME: Duration = Duration::from_millis(75);
+/// The most pictures a dial gets per second: one drawing round of 75 ms, a little over 13 a second.
+pub const DIAL_RATE: usize = 13;
 
 /// The settings of a key that name a game action: a key, or the two sides and the press of a dial.
 pub const ACTION_FIELDS: [&str; 4] = ["aktion", "aktion_links", "aktion_rechts", "aktion_druck"];
@@ -499,15 +582,23 @@ impl Plugin {
             bindings_mark: None,
             shown: HashMap::new(),
             held: HashMap::new(),
+            back_held: HashMap::new(),
+            back_sent: HashMap::new(),
+            back_failed: HashMap::new(),
+            empty_since: HashMap::new(),
+            entering: Vec::new(),
             reported: Vec::new(),
             profiles,
             offered: Vec::new(),
             edition: PROFILE_EDITION,
             global_read: false,
             global: json!({}),
-            scheme: crate::paint::Scheme::default(),
+            scheme: crate::paint::Scheme::Main,
             devices: Vec::new(),
             told_hint: None,
+            told_devices: None,
+            offer_wish: None,
+            told_numbers: None,
             pressed: HashMap::new(),
             counted: HashMap::new(),
             fixed_now: None,
@@ -521,7 +612,9 @@ impl Plugin {
             panel_tab: HashMap::new(),
             panel_view: HashMap::new(),
             panel_travel: HashMap::new(),
+            vitals_alarm: HashMap::new(),
             guarded: HashMap::new(),
+            tab_press: HashMap::new(),
             hold_hint: HashMap::new(),
             reply_hint: HashMap::new(),
             last_refusal: None,
@@ -532,11 +625,28 @@ impl Plugin {
             table: crate::table::Table::factory(),
             table_file: None,
             local: None,
+            own: None,
+            own_state: None,
+            own_held: std::collections::HashMap::new(),
+            own_via: std::collections::HashSet::new(),
             local_keys: versekit_core::streamdeck_keys::GameKeys::default(),
             switch_waiting: HashMap::new(),
             offer_waiting: None,
             device_page: HashMap::new(),
             unlinked: Vec::new(),
+            epoch: Instant::now(),
+            series: HashMap::new(),
+            quantum_total: None,
+            quantum_left: None,
+            quantum_arrived: None,
+            place_seen: None,
+            typing: HashMap::new(),
+            contract_seen: None,
+            contract_banner: None,
+            balance_seen: None,
+            awaiting: HashMap::new(),
+            motion_step: None,
+            motion_sent: std::collections::VecDeque::new(),
         }
     }
 
@@ -565,7 +675,7 @@ impl Plugin {
     /// (`profil`, as the first edition calls it), in the edition the plugin brings. A key that names no page or no
     /// profile, or stands on a device whose profile is not linked to the plugin, gives a warning.
     fn switch_by_key(&mut self, context: &str, key: &Key) -> Vec<Value> {
-        let page = key.settings["seite_nr"].as_u64();
+        let page = page_of_switch_key(&key.settings);
         let profile = key.settings["profil"].as_str().and_then(|p| crate::pack::packed_profile(p, self.edition));
         let (Some(page), Some(profile)) = (page, profile) else { return vec![Self::alert(context)] };
         // The page the player chose stays: a wish that waited for the keys to come up is dropped.
@@ -631,6 +741,60 @@ impl Plugin {
         self.fixed_now.unwrap_or_else(Instant::now)
     }
 
+    /// The state with the values of the game: the one of VerseKit while it answers, else the plugin's own.
+    fn values(&self) -> Option<&State> {
+        if self.missing.is_none() { self.state.as_ref() } else { self.own_state.as_ref() }
+    }
+
+    /// Reads the game while VerseKit does not answer; says whether something changed.
+    fn read_own(&mut self) -> bool {
+        let away = self.missing.is_some();
+        let lang = self.lang();
+        let fresh = self.own.as_mut().and_then(|own| {
+            own.set_active(away);
+            away.then(|| own.state(lang))
+        });
+        if fresh == self.own_state {
+            return false;
+        }
+        self.own_state = fresh;
+        true
+    }
+
+    /// One game action through the plugin's own way to the telemetry; `None` for what goes as a key.
+    fn send_own(&mut self, action: &str, phase: Phase) -> Option<Result<(), ()>> {
+        let plain = action.rsplit('.').next().unwrap_or(action);
+        let now = self.now();
+        if phase == Phase::Up {
+            if let Some(since) = self.own_held.remove(action) {
+                let held = now.saturating_duration_since(since);
+                return Some(self.own_sent(plain, Some(held)));
+            }
+            // A press that went through the game has no key to let go.
+            return self.own_via.remove(action).then_some(Ok(()));
+        }
+        self.own_via.remove(action);
+        if !self.offline() || !self.own.as_ref().is_some_and(|own| own.takes(plain)) {
+            return None;
+        }
+        self.last_refusal = None;
+        // Sent when the key comes up, with the time it was held.
+        if HOLDABLE.contains(&plain) {
+            self.own_held.insert(action.to_string(), now);
+            return Some(Ok(()));
+        }
+        let done = self.own_sent(plain, None);
+        if done.is_ok() {
+            self.own_via.insert(action.to_string());
+        }
+        Some(done)
+    }
+
+    fn own_sent(&mut self, name: &str, held: Option<Duration>) -> Result<(), ()> {
+        let Some(own) = self.own.as_mut() else { return Err(()) };
+        own.send(name, held).map_err(|why| self.last_refusal = Some(why.to_string()))
+    }
+
     /// Does VerseKit not answer (not started, closed, interface off)? Then the plugin presses the game actions itself.
     fn offline(&self) -> bool {
         self.missing.is_some() || self.state.is_none()
@@ -638,6 +802,9 @@ impl Plugin {
 
     /// One game action down or up: through VerseKit while it answers, else by the plugin itself with its table.
     fn send_game(&mut self, action: &str, phase: Phase, verse: &mut dyn Verse) -> Result<(), ()> {
+        if let Some(done) = self.send_own(action, phase) {
+            return done;
+        }
         if !self.offline() {
             self.last_refusal = None;
             return verse.command(&Command::GameAction { action: action.to_string(), phase }).map_err(|missing| {
@@ -717,9 +884,16 @@ impl Plugin {
                     page: self.page_shown(device),
                 };
                 let line = format!("willAppear {} {context} Gerät {} {:?}", action.id(), key.device, controller);
+                if !self.keys.values().any(|k| k.device == device)
+                    && self.empty_since.remove(device).is_none_or(|at| now.saturating_duration_since(at) >= ENTRY_GAP)
+                {
+                    self.entering.push(device.to_string());
+                }
+                let column = key.settings.clone();
                 self.keys.insert(context.clone(), key);
                 self.shown.remove(&context);
                 let mut out = vec![note(&line), event("setTitle", &context, json!({"title": ""}))];
+                out.extend(self.first_page(device, &column));
                 if let Some(settings) = updated {
                     out.push(note(&format!("Taste {context} auf den neuen Stand gebracht")));
                     out.push(event("setSettings", &context, settings));
@@ -733,12 +907,21 @@ impl Plugin {
             }
             "willDisappear" => {
                 let mut out = self.release(&context, verse);
-                self.keys.remove(&context);
+                if let Some(gone) = self.keys.remove(&context)
+                    && !self.keys.values().any(|k| k.device == gone.device)
+                {
+                    self.entering.retain(|d| *d != gone.device);
+                    self.empty_since.insert(gone.device, self.now());
+                }
                 self.shown.remove(&context);
                 self.motion.remove(&context);
                 self.dial_waiting.remove(&context);
                 self.guarded.remove(&context);
+                self.tab_press.remove(&context);
                 self.hold_hint.remove(&context);
+                self.back_sent.remove(&context);
+                self.back_failed.remove(&context);
+                self.vitals_alarm.remove(&context);
                 out.extend(self.report_game_actions(verse));
                 out
             }
@@ -760,8 +943,24 @@ impl Plugin {
             "dialDown" => self.dial_press(&context, Phase::Down, verse),
             "dialUp" => self.dial_press(&context, Phase::Up, verse),
             "touchTap" => {
+                // A tap on the field of a dial "Zahlen" goes on to the next figure.
+                if let Some(key) = self.keys.get(&context).filter(|k| k.action == Action::Numbers).cloned() {
+                    return self.turn_values(&context, key, 1);
+                }
+                // The left third acts like turning down (−), the right third like turning up (+), the middle goes
+                // on to the next tab.
                 let x = payload["tapPos"][0].as_f64().unwrap_or(0.0);
-                self.panel_tap(&context, x)
+                let third = f64::from(crate::paint::DIAL_WIDTH) / 3.0;
+                if x < third {
+                    return self.dial_turn(&context, -1, verse);
+                }
+                if x > 2.0 * third {
+                    return self.dial_turn(&context, 1, verse);
+                }
+                if let Some(out) = self.game_tab_tap(&context) {
+                    return out;
+                }
+                self.panel_tap(&context)
             }
             "dialRotate" => {
                 let ticks = payload["ticks"].as_i64().unwrap_or(0);
@@ -800,6 +999,10 @@ impl Plugin {
                 out.extend(self.offer_profiles(verse));
                 out
             }
+            "applicationDidTerminate" => {
+                let ended = payload["application"].as_str().unwrap_or("");
+                if ended.eq_ignore_ascii_case(GAME_PROGRAM) { self.leave_after_game() } else { Vec::new() }
+            }
             "systemDidWakeUp" => {
                 self.shown.clear();
                 self.redraw_all()
@@ -834,21 +1037,26 @@ impl Plugin {
                     // VerseKit may have started anew and knows nothing of the keys, nor of this plugin.
                     self.reported.clear();
                     self.told_hint = None;
+                    self.told_devices = None;
+                    self.told_numbers = None;
                     self.bindings_mark = None;
                     let _ = verse.command(&Command::PluginVersion(crate::pack::version()));
                 }
             }
             Err(missing) => {
-                if self.missing.as_ref() == Some(&missing) {
-                    return Vec::new();
+                let mut out = Vec::new();
+                if self.missing.as_ref() != Some(&missing) {
+                    out.push(note(&format!("VerseKit antwortet nicht: {missing:?}")));
+                    self.missing = Some(missing);
                 }
-                let text = format!("VerseKit antwortet nicht: {missing:?}");
-                self.missing = Some(missing);
-                let mut out = vec![note(&text)];
-                out.extend(self.redraw_all());
+                if self.read_own() || !out.is_empty() {
+                    self.record_series();
+                    out.extend(self.redraw_all());
+                }
                 return out;
             }
         }
+        self.read_own();
         let mut out = Vec::new();
         if was_away {
             out.push(note("VerseKit antwortet"));
@@ -870,6 +1078,7 @@ impl Plugin {
         if before_lang != self.lang() {
             self.shown.clear();
         }
+        self.record_series();
         out.extend(self.redraw_all());
         if self.missing.is_none() {
             out.extend(self.report_game_actions(verse));
@@ -929,18 +1138,30 @@ impl Plugin {
         let bubble = game.is_some() && self.moves_bubble_faces(&actions);
         // The value of the telemetry the dial shows: a switch as the ring full or dimmed, anything else as its short
         // text in place of the symbol. Without telemetry nothing, and the dial looks as it does without.
-        let state = self.state.as_ref().filter(|_| self.missing.is_none());
+        let state = self.values();
         let shown = game.and_then(|k| streamdeck::shown_value(&k.settings, &actions));
         let on = shown.as_deref().and_then(|v| state.and_then(|s| streamdeck::telemetry_on(s, v)));
         let value = match (bubble, on, shown.as_deref()) {
             (true, _, _) => Some(self.t("sd_z_rundum")),
-            (false, None, Some(v)) => state.and_then(|s| streamdeck::telemetry_of(s, v)).map(|(text, _)| text),
+            (false, None, Some(v)) => state.and_then(|s| streamdeck::telemetry_of(s, v)).map(|(text, _)| match v {
+                "ort" => crate::paint::place_on_dial(&text, compact),
+                _ => text,
+            }),
             _ => None,
         };
+        // A dial with tabs says which tab it stands at.
+        let tabs = self.keys.get(context).map_or(0, |k| Self::game_tabs(k).len());
+        let label = if tabs >= 2 {
+            let at = self.panel_tab.get(context).copied().unwrap_or(0).min(tabs - 1);
+            format!("{} {}/{}", look.label, at + 1, tabs)
+        } else {
+            look.label.clone()
+        };
         crate::render::DialLook {
-            label: look.label.clone(),
+            label,
             icon: look.icon,
-            colour: look.colour.unwrap_or("gruen"),
+            // One main colour for every dial; red and orange stand for warnings only.
+            colour: "gruen",
             value,
             on,
             warning,
@@ -956,7 +1177,7 @@ impl Plugin {
     /// where VerseKit gives nothing.
     fn info_look(&self, action: Action) -> crate::render::InfoLook {
         let none = || "—".to_string();
-        let state = self.state.as_ref().filter(|_| self.missing.is_none());
+        let state = self.values();
         match action {
             Action::Contested => {
                 let cycle = state.and_then(|s| s.get("contested"));
@@ -983,7 +1204,11 @@ impl Plugin {
                     colour: "gruen",
                     value,
                     line: self.t("sd_a_konto"),
-                    tone: Tone::Accent,
+                    tone: if state.is_some_and(|s| streamdeck::telemetry_old(s, "konto")) {
+                        Tone::Muted
+                    } else {
+                        Tone::Accent
+                    },
                     share: None,
                 },
                 None => crate::render::InfoLook {
@@ -1061,7 +1286,10 @@ impl Plugin {
 
     /// The values a dial "Telemetriewert" turns through now ([`streamdeck::dial_values_shown`]).
     fn dial_values(&self, key: &Key) -> Vec<String> {
-        let state = self.state.as_ref().filter(|_| self.missing.is_none());
+        if key.action == Action::Numbers {
+            return streamdeck::number_values(&key.settings);
+        }
+        let state = self.values();
         streamdeck::dial_values_shown(&key.settings, key.page.as_deref(), state)
     }
 
@@ -1073,10 +1301,53 @@ impl Plugin {
         if key.action != Action::Telemetry || key.controller != Controller::Keypad {
             return None;
         }
-        let state = self.state.as_ref().filter(|_| self.missing.is_none())?;
+        let state = self.values()?;
         let chosen = key.settings[streamdeck::SETTING_VALUE].as_str().unwrap_or(streamdeck::SUGGESTED_KEYS[0]);
         let (_, share) = streamdeck::telemetry_of(state, chosen)?;
         telemetry_bar(share, streamdeck::telemetry_gauge(state, chosen))
+    }
+
+    /// The figure a key "Zahlen" shows, or a dial "Zahlen" stands at.
+    fn number_chosen(&self, key: &Key) -> String {
+        if key.controller != Controller::Encoder {
+            return streamdeck::number_chosen(&key.settings);
+        }
+        let values = self.dial_values(key);
+        let at = key.settings[streamdeck::SETTING_AT].as_u64().unwrap_or(0) as usize % values.len().max(1);
+        values.get(at).cloned().unwrap_or_else(|| streamdeck::SUGGESTED_NUMBER.to_string())
+    }
+
+    /// The text of a figure and whether it is an estimate, from the state; `None` while VerseKit has none.
+    fn number_text(&self, id: &str) -> Option<(String, bool)> {
+        let state = self.values()?;
+        streamdeck::number_of(state, id, self.lang())
+    }
+
+    /// What a dial "Zahlen" shows: the name of the figure it stands at, the figure large ("ca." in front of an
+    /// estimate) and its place in the list of the dial; a dash while VerseKit sends none.
+    fn numbers_dial_look(&self, key: &Key) -> crate::render::InfoLook {
+        let values = self.dial_values(key);
+        let at = key.settings[streamdeck::SETTING_AT].as_u64().unwrap_or(0) as usize % values.len().max(1);
+        let chosen = self.number_chosen(key);
+        let label = self.t(streamdeck::number_name_key(&chosen));
+        match self.number_text(&chosen) {
+            Some((text, _)) => crate::render::InfoLook {
+                label,
+                colour: "gruen",
+                tone: if text.starts_with('-') { Tone::Error } else { Tone::Accent },
+                value: text.replacen('-', "−", 1),
+                line: format!("{}/{}", at + 1, values.len()),
+                share: None,
+            },
+            None => crate::render::InfoLook {
+                label,
+                colour: "gruen",
+                value: "—".to_string(),
+                line: self.t("sd_info_ab_telemetrie"),
+                tone: Tone::Muted,
+                share: None,
+            },
+        }
     }
 
     fn telemetry_dial_look(&self, key: &Key) -> crate::render::InfoLook {
@@ -1084,7 +1355,7 @@ impl Plugin {
         let at = key.settings[streamdeck::SETTING_AT].as_u64().unwrap_or(0) as usize % values.len().max(1);
         let chosen = values.get(at).map_or("", String::as_str);
         let label = catalog::entry(chosen).map(|e| e.short_name_in(self.lang())).unwrap_or_default();
-        let state = self.state.as_ref().filter(|_| self.missing.is_none());
+        let state = self.values();
         let place = format!("{}/{}", at + 1, values.len());
         match state.and_then(|s| streamdeck::telemetry_of(s, chosen)) {
             Some((value, share)) => {
@@ -1106,7 +1377,7 @@ impl Plugin {
                     None => crate::render::InfoLook {
                         label,
                         colour: "gruen",
-                        value,
+                        value: if chosen == "ort" { crate::paint::place_on_info(&value) } else { value },
                         line: place,
                         tone: Tone::Accent,
                         share,
@@ -1163,6 +1434,9 @@ impl Plugin {
         if self.hold_hint.contains_key(context) {
             look.badge = self.badge("sd_z_halten", true, Tone::Warning);
         }
+        if self.back_failed.contains_key(context) {
+            look.badge = self.badge("sd_z_kein_voriges", false, Tone::Warning);
+        }
         let panel = self.panel_picture(context);
         let Some(key) = self.keys.get(context) else { return Vec::new() };
         let colours = crate::paint::KeyColours::of(&self.scheme, &key.settings);
@@ -1174,7 +1448,11 @@ impl Plugin {
                     crate::paint::info_png_in(&self.info_look(key.action), &colours)
                 }
                 Action::Telemetry => crate::paint::info_png_in(&self.telemetry_dial_look(key), &colours),
-                _ => crate::paint::dial_png_in(&self.dial_look(context, &look), &colours),
+                Action::Numbers => crate::paint::info_png_in(&self.numbers_dial_look(key), &colours),
+                _ => match self.dial_picture(context) {
+                    Some(picture) => self.dial_png(&picture, &colours),
+                    None => crate::paint::dial_png_in(&self.dial_look(context, &look), &colours),
+                },
             };
             let url = crate::paint::data_url(&picture);
             if self.shown.get(context) == Some(&url) {
@@ -1202,7 +1480,11 @@ impl Plugin {
         // A page switch key of the page it stands on (`aktiv`, set by the profile) shows the bar of the page shown.
         let here = key.action == Action::PageSwitch && key.settings["aktiv"] == true;
         let gauge = self.telemetry_key_bar(key);
-        let url = crate::paint::data_url(&crate::paint::png_gauged(&look, key.action, &colours, here, gauge.as_ref()));
+        // A key of the new deck (a value, a lamp, a switch with a reported state, a page with dots) has its own face.
+        let picture = self
+            .face_png(context, &colours)
+            .unwrap_or_else(|| crate::paint::png_gauged(&look, key.action, &colours, here, gauge.as_ref()));
+        let url = crate::paint::data_url(&picture);
         if self.shown.get(context) == Some(&url) {
             return Vec::new();
         }
@@ -1270,12 +1552,15 @@ impl Plugin {
                 self.game_look(key, &mut look);
                 return look;
             }
-            look.icon = "unplug";
-            look.icon_tone = Tone::Warning;
-            look.badge = self.badge("sd_z_getrennt", false, Tone::Warning);
-            return look;
+            // Nor does a value of the game, while the plugin reads it itself.
+            if !(Self::shows_the_game(action) && self.values().is_some()) {
+                look.icon = "unplug";
+                look.icon_tone = Tone::Warning;
+                look.badge = self.badge("sd_z_getrennt", false, Tone::Warning);
+                return look;
+            }
         }
-        let state = self.state.as_ref().expect("state");
+        let Some(state) = self.values() else { return look };
         match action {
             Action::Overlay => {
                 let on = state.flag("overlay").unwrap_or(false);
@@ -1292,7 +1577,7 @@ impl Plugin {
                     streamdeck::MainWindow::Front => self.badge("sd_z_offen", true, Tone::Accent),
                 };
             }
-            Action::MiningScanner | Action::ClickThrough | Action::Sounds | Action::StickyNotes => {
+            Action::MiningScanner | Action::ClickThrough | Action::Sounds | Action::AutoPage | Action::StickyNotes => {
                 let on = state.get(action.id()).and_then(|v| v["an"].as_bool()).unwrap_or(false);
                 look.badge = self.on_off(on, "sd_z_an", "sd_z_aus");
             }
@@ -1340,7 +1625,24 @@ impl Plugin {
             },
             Action::Wallet => {
                 look.badge = match streamdeck::telemetry_of(state, "konto") {
+                    // An older value (the game does not tell it for a moment) is shown muted.
+                    Some((word, _)) if streamdeck::telemetry_old(state, "konto") => {
+                        Some(Badge { word, filled: false, tone: Tone::Muted })
+                    }
                     Some((word, _)) => Some(Badge { word, filled: true, tone: Tone::Accent }),
+                    None => self.badge("sd_z_ab", false, Tone::Muted),
+                };
+            }
+            // The figure the player chose: its name and the figure; a loss in red.
+            Action::Numbers => {
+                let chosen = self.number_chosen(key);
+                look.label = self.t(streamdeck::number_name_key(&chosen));
+                look.badge = match self.number_text(&chosen) {
+                    Some((text, _)) => Some(Badge {
+                        tone: if text.starts_with('-') { Tone::Error } else { Tone::Accent },
+                        word: text.replacen('-', "−", 1),
+                        filled: true,
+                    }),
                     None => self.badge("sd_z_ab", false, Tone::Muted),
                 };
             }
@@ -1362,7 +1664,10 @@ impl Plugin {
                     look.icon = symbol.as_deref().and_then(crate::render::known_icon).unwrap_or(catalog::icon(entry));
                 }
                 look.badge = match streamdeck::telemetry_of(state, chosen) {
-                    Some((word, _)) => Some(Badge { word, filled: true, tone: Tone::Accent }),
+                    Some((word, _)) => {
+                        let word = if chosen == "ort" { crate::paint::place_on_key(&word) } else { word };
+                        Some(Badge { word, filled: true, tone: Tone::Accent })
+                    }
                     None => self.badge("sd_z_ab", false, Tone::Muted),
                 };
             }
@@ -1396,6 +1701,11 @@ impl Plugin {
             Some(Badge { word: self.t(word), filled: counted.on, tone: if counted.on { tone } else { Tone::Muted } });
     }
 
+    /// The keys that show nothing but the game.
+    fn shows_the_game(action: Action) -> bool {
+        matches!(action, Action::Health | Action::Telemetry | Action::Vitals)
+    }
+
     /// What a key shows now, by its context (a counted switch shows its count).
     pub fn look_of(&self, context: &str) -> Option<Look> {
         let key = self.keys.get(context)?;
@@ -1418,7 +1728,7 @@ impl Plugin {
     /// The game actions a key presses: one on a key, up to three on a dial (left, right, push).
     fn game_actions(key: &Key) -> Vec<String> {
         let names: &[&str] = match key.controller {
-            Controller::Keypad => &["aktion"],
+            Controller::Keypad => &["aktion", "aktion_zweite"],
             Controller::Encoder => &["aktion_links", "aktion_rechts", "aktion_druck"],
         };
         names.iter().filter_map(|n| key.settings[*n].as_str()).filter(|s| !s.is_empty()).map(String::from).collect()
@@ -1426,7 +1736,9 @@ impl Plugin {
 
     /// Does VerseKit trigger this game action through the telemetry of the game now, without a key?
     fn via_game(&self, action: &str) -> bool {
-        self.state.as_ref().filter(|_| self.missing.is_none()).is_some_and(|state| {
+        // The game lists the plain names, a key may name the map in front (`seat_general.v_eject`).
+        let action = action.rsplit('.').next().unwrap_or(action);
+        self.values().is_some_and(|state| {
             state
                 .get("spielaktion")
                 .and_then(|v| v["ueber_spiel"].as_array())
@@ -1436,16 +1748,16 @@ impl Plugin {
 
     /// Why a game action cannot be sent right now: the text key and the symbol; `None` when it can.
     fn game_block(&self, action: &str) -> Option<(&'static str, &'static str)> {
-        let Some(state) = self.state.as_ref().filter(|_| self.missing.is_none()) else {
+        // Through the telemetry of the game neither rights nor a key are needed.
+        if self.via_game(action) {
+            return None;
+        }
+        let Some(state) = self.state.as_ref().filter(|_| !self.offline()) else {
             // Without VerseKit: the table the plugin keeps; an action it has no key for needs VerseKit.
             let sendable =
                 self.table.get(action).is_some_and(|e| versekit_core::game_keys::parse_with_mouse(&e.input).is_some());
             return (!sendable || self.local.is_none()).then_some(("sd_z_getrennt", "unplug"));
         };
-        // Through the telemetry of the game neither rights nor a key are needed.
-        if self.via_game(action) {
-            return None;
-        }
         match state.get("spielaktion").and_then(|v| v["gesperrt"].as_str()) {
             Some("admin") => return Some(("sd_ga_admin", "shield-alert")),
             Some("spiel_admin") => return Some(("sd_ga_spiel_admin", "shield-alert")),
@@ -1502,6 +1814,13 @@ impl Plugin {
         }
     }
 
+    /// Whether the key pings or scans and the game says that the radar has no power.
+    pub(super) fn radar_off(&self, key: &Key) -> bool {
+        const NEEDS_RADAR: [&str; 3] = ["v_invoke_ping", "v_set_scan_mode", "v_scanning_trigger_scan"];
+        Self::game_actions(key).iter().any(|a| NEEDS_RADAR.contains(&a.as_str()))
+            && self.values().and_then(|s| streamdeck::telemetry_on(s, "strom_sensoren")) == Some(false)
+    }
+
     fn game_look(&self, key: &Key, look: &mut Look) {
         let actions = Self::game_actions(key);
         let Some(first) = actions.first() else {
@@ -1531,6 +1850,7 @@ impl Plugin {
                 look.icon_tone = Tone::Warning;
                 look.badge = Some(Badge { word: self.t(text), filled: false, tone: Tone::Warning });
             }
+            None if self.radar_off(key) => look.badge = self.badge("sd_z_radar_aus", false, Tone::Warning),
             // A dangerous game action says that it must be held, instead of its key.
             None if Self::dangerous(key) => look.badge = self.badge("sd_z_halten", false, Tone::Muted),
             // Triggered through the telemetry of the game: the key says so instead of its key.
@@ -1585,9 +1905,18 @@ impl Plugin {
 
     /// Do these game actions all move the faces of the shield, while the ship the player sits in has a bubble shield?
     fn moves_bubble_faces(&self, actions: &[String]) -> bool {
-        let bubble = self.state.as_ref().filter(|_| self.missing.is_none()).and_then(streamdeck::shield_of)
-            == Some(streamdeck::ShieldKind::Bubble);
+        let bubble = self.values().and_then(streamdeck::shield_of) == Some(streamdeck::ShieldKind::Bubble);
         bubble && !actions.is_empty() && actions.iter().all(|a| streamdeck::moves_shield_faces(a))
+    }
+
+    /// Writes `line` to the log of the program and lets the dial say for a moment that nothing is bound.
+    fn say_not_bound(&mut self, context: &str, line: &str) -> Vec<Value> {
+        let until = self.now() + REPLY_HINT;
+        self.reply_hint.insert(context.to_string(), ("sd_z_nicht_belegt".to_string(), until));
+        let mut out = vec![note(line)];
+        self.shown.remove(context);
+        out.extend(self.draw(context));
+        out
     }
 
     fn alert(context: &str) -> Value {
@@ -1602,10 +1931,38 @@ impl Plugin {
             return Vec::new();
         }
         if key.action == Action::PageSwitch {
+            // The key of an area that also goes back: a tap switches, holding it goes to the previous profile, so
+            // nothing happens before the key comes up.
+            if key.settings[SETTING_BACK] == true {
+                self.back_held.insert(context.to_string(), self.now());
+                return Vec::new();
+            }
             return self.switch_by_key(context, &key);
         }
+        // A value key may carry a game action (`aktion`): a press on the key sends it, the value stays on show.
+        if key.action == Action::Telemetry
+            && key.controller == Controller::Keypad
+            && let Some(action) = key.settings["aktion"].as_str().filter(|a| !a.is_empty())
+        {
+            // A key with a second action switches: the first while the value reads other than `aktion_bei`, the
+            // second while it reads that (the mode key: SCM from NAV, otherwise NAV; no known mode: the first).
+            let second = key.settings["aktion_zweite"].as_str().filter(|a| !a.is_empty());
+            let on_second = second.is_some() && {
+                let id = key.settings[streamdeck::SETTING_VALUE].as_str().unwrap_or("");
+                let state = self.values();
+                let reading = state.and_then(|s| streamdeck::telemetry_choice(s, id));
+                reading.is_some() && reading.as_deref() == key.settings["aktion_bei"].as_str()
+            };
+            return self.game_down(context, if on_second { second.unwrap_or(action) } else { action }, verse);
+        }
+        // The colour is the plugin's own: the next one of the palette, kept in the global settings, also offline.
+        if key.action == Action::Colour {
+            let next = (self.colour_chosen() + 1) % crate::draft::PALETTE.len();
+            return self.colours_chosen(&json!({"farbschema": "eine", "farbe_alle": crate::draft::PALETTE[next]}));
+        }
         if self.offline() && !matches!(key.action, Action::GameAction | Action::Emote) {
-            return vec![Self::alert(context)];
+            // A display of the game has nothing to press, with VerseKit or without.
+            return if Self::shows_the_game(key.action) { Vec::new() } else { vec![Self::alert(context)] };
         }
         let command = match key.action {
             Action::Overlay => Command::Overlay,
@@ -1619,23 +1976,31 @@ impl Plugin {
             Action::MiningScanner => Command::MiningScanner,
             Action::ClickThrough => Command::ClickThrough,
             Action::Sounds => Command::Sounds,
+            Action::AutoPage => Command::AutoPage,
             Action::StickyNotes => Command::StickyNotes,
             Action::Refinery => Command::Page("hf_bergbau".into()),
             Action::Contested => Command::Page(streamdeck::PAGE_CONTESTED.into()),
             Action::Wallet => Command::Page(streamdeck::PAGE_FINANCES.into()),
+            // Money opens the finances, blueprints the catalog of the blueprints.
+            Action::Numbers => Command::Page(streamdeck::number_page(&self.number_chosen(&key)).into()),
             Action::Objective => Command::Page(PAGE_CONTRACT_LOG.into()),
             Action::Status => Command::Page(streamdeck::PAGE_KEYS.into()),
             Action::Ship => Command::Page(streamdeck::PAGE_SHIPS.into()),
             // Only a display: a press sends nothing to VerseKit and nothing to the game.
             Action::Health
             | Action::Version
+            | Action::Colour
             | Action::Telemetry
             | Action::PageSwitch
             | Action::CrimeStat
             | Action::Pilot
             | Action::ContractCard
             | Action::Navigation
-            | Action::Instruments => {
+            | Action::Instruments
+            | Action::ShipCard
+            | Action::Performance
+            | Action::VerseCard
+            | Action::Vitals => {
                 return Vec::new();
             }
             Action::Page => {
@@ -1665,6 +2030,9 @@ impl Plugin {
                 if key.action == Action::Emote {
                     self.pressed.insert(context.to_string(), now);
                 }
+                let Some(action) = self.transform_action(&key, action) else {
+                    return Vec::new();
+                };
                 return self.game_down(context, &action, verse);
             }
         };
@@ -1677,6 +2045,7 @@ impl Plugin {
                         | Action::MiningScanner
                         | Action::ClickThrough
                         | Action::Sounds
+                        | Action::AutoPage
                         | Action::StickyNotes
                 ) =>
             {
@@ -1689,27 +2058,53 @@ impl Plugin {
         }
     }
 
+    /// The action a transform switch sends, as the plugin of the game maker does: deploy while retracted, retract
+    /// while deployed, nothing while it moves. Without a state of the game the action of the key.
+    fn transform_action(&self, key: &Key, action: String) -> Option<String> {
+        if action != "v_transform_cycle" || key.settings["zustand"] != "umbau" {
+            return Some(action);
+        }
+        let state = self.values();
+        match state.and_then(|s| streamdeck::telemetry_choice(s, "umbau")).as_deref() {
+            Some("tm_c_eingefahren") => Some("v_transform_deploy".into()),
+            Some("tm_c_ausgefahren") => Some("v_transform_retract".into()),
+            Some("tm_c_faehrt_aus" | "tm_c_faehrt_ein") => None,
+            _ => Some(action),
+        }
+    }
+
     fn game_down(&mut self, context: &str, action: &str, verse: &mut dyn Verse) -> Vec<Value> {
         if let Some((reason, _)) = self.game_block(action) {
             let mut out = vec![note(&format!("Spielaktion {action} nicht gesendet: {reason}"))];
             out.extend(self.refused_game(context, reason, verse));
             return out;
         }
-        let line = self.press_line(action);
+        let mut line = self.press_line(action);
+        if self.keys.get(context).is_some_and(|key| self.reports_missing(key)) {
+            line.push_str("; das Spiel meldet den Zustand als nicht eingebaut");
+        }
         match self.send_game(action, Phase::Down, verse) {
             Ok(()) => {
                 self.held.insert(context.to_string(), action.to_string());
+                self.note_press(context);
                 vec![note(&line)]
             }
             Err(_) => {
                 let mut out = vec![note(&format!("{line}: Senden fehlgeschlagen")), Self::alert(context)];
-                // The game took the call and said why not: the log says it in full, the key in a short word.
-                if let Some(code) = self.last_refusal.take().filter(|code| code.starts_with("tm_akt_")) {
-                    out.push(note(&format!("Spielaktion {action}: {}", self.t(&code))));
-                    let until = self.now() + REPLY_HINT;
-                    self.reply_hint
-                        .insert(context.to_string(), (versekit_core::telemetry::action::short_key(&code), until));
-                    out.extend(self.draw(context));
+                // Why it did not happen: the log says it, the key in a short word where there is one.
+                if let Some(code) = self.last_refusal.take() {
+                    let word = match code.as_str() {
+                        "nicht_vorne" => Some("sd_z_nicht_vorn".to_string()),
+                        game if game.starts_with("tm_akt_") => Some(versekit_core::telemetry::action::short_key(game)),
+                        _ => None,
+                    };
+                    let said = if code.starts_with("tm_akt_") { self.t(&code) } else { code.clone() };
+                    out.push(note(&format!("Spielaktion {action}: {said}")));
+                    if let Some(word) = word {
+                        let until = self.now() + REPLY_HINT;
+                        self.reply_hint.insert(context.to_string(), (word, until));
+                        out.extend(self.draw(context));
+                    }
                 }
                 out
             }
@@ -1719,6 +2114,9 @@ impl Plugin {
     /// The line of the log for a game action pressed: which way it goes and the keys the table gives it, so a report
     /// of a key without effect tells the plugin from the game.
     fn press_line(&self, action: &str) -> String {
+        if !self.offline() && self.via_game(action) {
+            return format!("Spielaktion {action} ausgelöst (über das Spiel, keine Taste)");
+        }
         let way = if self.offline() { "selbst" } else { "über VerseKit" };
         let input = self.table.get(action).map_or("keine Taste in der Tabelle", |e| e.input.as_str());
         format!("Spielaktion {action} gedrückt ({way}, {input})")
@@ -1753,11 +2151,46 @@ impl Plugin {
         self.draw(context)
     }
 
-    /// How far the ring of a dangerous game action held down is filled (0 to 1); `None` where none is held.
+    /// How far a key held down is filled (0 to 1): the ring of a dangerous game action, or the way back of a page
+    /// key; `None` where neither is held.
     fn hold_progress(&self, context: &str) -> Option<f32> {
-        let guard = self.guarded.get(context)?;
-        let held = self.now().saturating_duration_since(guard.since);
-        Some((held.as_secs_f32() / HOLD.as_secs_f32()).min(1.0))
+        let (since, full) = match self.guarded.get(context) {
+            Some(guard) => (guard.since, HOLD),
+            None => (*self.back_held.get(context)?, BACK_HOLD),
+        };
+        let held = self.now().saturating_duration_since(since);
+        Some((held.as_secs_f32() / full.as_secs_f32()).min(1.0))
+    }
+
+    /// The page keys held for the way back are drawn anew as they fill; a way back that left its key showing is told
+    /// on the key.
+    fn follow_back(&mut self) -> Vec<Value> {
+        let now = self.now();
+        let mut out = Vec::new();
+        let held: Vec<String> = self.back_held.keys().cloned().collect();
+        for context in held {
+            out.extend(self.draw(&context));
+        }
+        let lost: Vec<String> = self
+            .back_sent
+            .iter()
+            .filter(|(_, at)| now.saturating_duration_since(**at) >= BACK_WAIT)
+            .map(|(c, _)| c.clone())
+            .collect();
+        for context in lost {
+            self.back_sent.remove(&context);
+            self.back_failed.insert(context.clone(), now + BACK_HINT);
+            out.push(note(&format!("Kein voriges Profil: {context} zeigt noch")));
+            out.push(Self::alert(&context));
+            out.extend(self.draw(&context));
+        }
+        let ended: Vec<String> =
+            self.back_failed.iter().filter(|(_, until)| **until <= now).map(|(c, _)| c.clone()).collect();
+        for context in ended {
+            self.back_failed.remove(&context);
+            out.extend(self.draw(&context));
+        }
+        out
     }
 
     /// The dangerous game actions held down: once held for [`HOLD`] the action goes to the game (and is let go with
@@ -1803,6 +2236,24 @@ impl Plugin {
     /// A key let go: a game action held by it is released; a counted switch is switched or set back; an emote
     /// tapped goes back to its page; a dangerous game action let go too early sends nothing and says „HALTEN“.
     fn release(&mut self, context: &str, verse: &mut dyn Verse) -> Vec<Value> {
+        if let Some(since) = self.back_held.remove(context) {
+            let Some(key) = self.keys.get(context).cloned() else { return Vec::new() };
+            if self.now().saturating_duration_since(since) < BACK_HOLD {
+                let mut out = self.draw(context);
+                out.extend(self.switch_by_key(context, &key));
+                return out;
+            }
+            // Without a profile name the Stream Deck program goes back to the profile shown before. It answers
+            // nothing: a key that stays showing got none.
+            self.page_pending = None;
+            self.back_sent.insert(context.to_string(), self.now());
+            let mut out = vec![
+                json!({"event": "switchToProfile", "context": self.uuid, "device": key.device, "payload": {}}),
+                note(&format!("Zurück zum vorigen Profil auf Gerät {}", key.device)),
+            ];
+            out.extend(self.draw(context));
+            return out;
+        }
         if let Some(guard) = self.guarded.remove(context)
             && !guard.sent
         {
@@ -1869,6 +2320,54 @@ impl Plugin {
         }
         // The emote page is another one than the page it goes back to: a switch that brings no key is unlinked.
         self.switch_page(&device.id, &profile, page, true)
+    }
+
+    /// A shipped profile just entered on `device` starts on the page of the seat the running game reports, and on the
+    /// page on foot where nothing says so. `column` are the settings of the key that appeared; only a key of the
+    /// column of pages names the profile.
+    fn first_page(&mut self, device: &str, column: &Value) -> Vec<Value> {
+        if !self.entering.iter().any(|d| d == device) {
+            return Vec::new();
+        }
+        let Some(profile) = column["profil"].as_str().and_then(|p| crate::pack::packed_profile(p, self.edition)) else {
+            return Vec::new();
+        };
+        let Some(names) = self.profiles.contains(&profile).then(|| self.pages.get(&profile)).flatten() else {
+            return Vec::new();
+        };
+        let seat = self
+            .state
+            .as_ref()
+            .filter(|s| self.missing.is_none() && streamdeck::Readiness::of(s).is_some_and(|r| r.game_runs))
+            .and_then(streamdeck::device_page_of)
+            .and_then(|(_, page)| page.number_in(names));
+        let Some(number) = seat.or_else(|| streamdeck::DevicePage::OnFoot.number_in(names)) else {
+            return Vec::new();
+        };
+        let number = number as u64;
+        self.entering.retain(|d| d != device);
+        let mut out = self.switch_page(device, &profile, number, false);
+        if !out.is_empty() {
+            self.device_page.insert(device.to_string(), number);
+            out.push(note(&format!("Startseite {number} für Gerät {device}")));
+        }
+        out
+    }
+
+    /// The game ended: every device the plugin switched and still shows goes back to the profile before. A switch of
+    /// the plugin stands above the profiles bound to programs until it asks for the previous one.
+    fn leave_after_game(&mut self) -> Vec<Value> {
+        let devices: Vec<String> =
+            self.device_page.keys().filter(|d| self.keys.values().any(|k| k.device == **d)).cloned().collect();
+        self.page_pending = None;
+        let mut out = Vec::new();
+        for device in devices {
+            self.device_page.remove(&device);
+            self.switch_waiting.remove(&device);
+            out.push(json!({"event": "switchToProfile", "context": self.uuid, "device": device, "payload": {}}));
+            out.push(note(&format!("Spiel beendet: zurück zum vorigen Profil auf Gerät {device}")));
+        }
+        out
     }
 
     /// A new wish of VerseKit for a page of the device: it is carried out once no key is held down. The wish VerseKit
@@ -1946,6 +2445,36 @@ impl Plugin {
         if key.action.is_panel() {
             return if phase == Phase::Down { self.panel_press(context) } else { Vec::new() };
         }
+        // A dial whose press goes on to the next tab: a short press changes the tab, a held one is the action of
+        // the tab, sent when it is let go.
+        if key.action == Action::GameAction && key.settings[new_keys::SETTING_PRESS_TABS] == true {
+            if phase == Phase::Down {
+                let now = self.now();
+                self.tab_press.insert(context.to_string(), now);
+                return Vec::new();
+            }
+            let Some(since) = self.tab_press.remove(context) else { return Vec::new() };
+            if self.now().saturating_duration_since(since) < HOLD {
+                return self.game_tab_tap(context).unwrap_or_default();
+            }
+            let push = key.settings["aktion_druck"].as_str().unwrap_or("").to_string();
+            if push.is_empty() {
+                let tab = key.settings["name"].as_str().unwrap_or_default();
+                let mut out = vec![Self::alert(context)];
+                out.extend(self.say_not_bound(context, &format!("Halten im Reiter {tab}: nicht belegt")));
+                return out;
+            }
+            if let Some((reason, _)) = self.game_block(&push) {
+                let mut out = self.refused_game(context, reason, verse);
+                if MISSING_BINDING.contains(&reason) {
+                    out.extend(self.say_not_bound(context, &format!("Spielaktion {push}: nicht belegt")));
+                }
+                return out;
+            }
+            let mut out = self.game_down(context, &push, verse);
+            out.extend(self.release(context, verse));
+            return out;
+        }
         if phase == Phase::Up {
             return self.release(context, verse);
         }
@@ -1989,14 +2518,37 @@ impl Plugin {
 
     /// The picture of the field of a dial with tabs; `None` for any other dial.
     fn panel_picture(&mut self, context: &str) -> Option<Vec<u8>> {
-        let (kind, tab) = self.panel_of(context)?;
-        let view = self.panel_view.get(&(context.to_string(), tab)).copied().unwrap_or(0);
-        let lang = self.lang();
-        let travel = self.panel_travel.entry(context.to_string()).or_default();
-        let panel = versekit_core::streamdeck_panel::build(kind, tab, view, self.state.as_ref(), lang, travel);
+        let (kind, _) = self.panel_of(context)?;
+        // The dial of the body: a need that turns critical sends it to its tab once, and a red frame blinks while it
+        // stays critical.
+        if kind == versekit_core::streamdeck_panel::Kind::Vitals {
+            let critical = self.values().and_then(versekit_core::streamdeck_panel::vitals_critical_tab);
+            let was_critical = match critical {
+                Some(_) => self.vitals_alarm.insert(context.to_string(), true).is_some(),
+                None => self.vitals_alarm.remove(context).is_some(),
+            };
+            if let Some(critical_tab) = critical.filter(|_| !was_critical) {
+                self.panel_tab.insert(context.to_string(), critical_tab);
+            }
+        }
+        // The way of a quantum travel is the longest distance seen to its destination: followed at every picture.
+        if kind == versekit_core::streamdeck_panel::Kind::Navigation {
+            let state = self.values();
+            let destination = state.and_then(|s| streamdeck::telemetry_of(s, "quantum_ziel")).map(|(text, _)| text);
+            let distance = state.and_then(|s| streamdeck::telemetry_number(s, "quantum_strecke"));
+            self.panel_travel.entry(context.to_string()).or_default().follow(destination.as_deref(), distance);
+        }
+        let picture = self.dial_picture(context)?;
         let key = self.keys.get(context)?;
         let colours = crate::paint::KeyColours::of(&self.scheme, &key.settings);
-        Some(crate::paint::panel_png_in(&panel, &colours))
+        Some(self.dial_png(&picture, &colours))
+    }
+
+    /// The picture of a field of a dial, as the design page draws it.
+    pub(super) fn dial_png(&self, picture: &new_dials::DialPicture, colours: &crate::paint::KeyColours) -> Vec<u8> {
+        crate::draft::set_english(self.lang() == Lang::En);
+        let ctx = self.draft_ctx(colours);
+        crate::draft::png(&picture.svg(&ctx), &ctx.g, crate::paint::DIAL_WIDTH, crate::paint::DIAL_HEIGHT)
     }
 
     /// A dial with tabs turned: the next or the previous tab, round at the ends. Sends nothing to the game.
@@ -2011,12 +2563,9 @@ impl Plugin {
         self.draw(context)
     }
 
-    /// A tap on the touch strip: the tab of the column under the finger. Sends nothing to the game.
-    fn panel_tap(&mut self, context: &str, x: f64) -> Vec<Value> {
-        let Some((kind, _)) = self.panel_of(context) else { return Vec::new() };
-        let at = versekit_core::streamdeck_panel::tab_at(x, f64::from(crate::paint::DIAL_WIDTH), kind.tabs().len());
-        self.panel_tab.insert(context.to_string(), at);
-        self.draw(context)
+    /// A tap in the middle of the touch strip: the next tab, round at the end. Sends nothing to the game.
+    fn panel_tap(&mut self, context: &str) -> Vec<Value> {
+        self.panel_turn(context, 1)
     }
 
     /// A press of a dial with tabs: the next view of the tab, round at the end. Sends nothing to the game.
@@ -2042,10 +2591,15 @@ impl Plugin {
             || !self.dial_waiting.is_empty()
             || !self.guarded.is_empty()
             || !self.hold_hint.is_empty()
+            || !self.back_held.is_empty()
+            || !self.back_sent.is_empty()
+            || !self.back_failed.is_empty()
             || !self.reply_hint.is_empty()
             || self.local_keys.count() > 0
             || !self.switch_waiting.is_empty()
             || self.page_pending.is_some()
+            || !self.vitals_alarm.is_empty()
+            || self.moves()
     }
 
     /// The next pictures of the dials whose time has come, the pictures that waited for the limit, the dangerous
@@ -2058,6 +2612,7 @@ impl Plugin {
         let switches = self.follow_switches();
         let mut out = switches;
         out.extend(self.follow_guards(verse));
+        out.extend(self.follow_back());
         out.extend(self.carry_out_page_wish());
         let due: Vec<String> =
             self.motion.iter().filter(|(_, (_, _, at))| *at <= now).map(|(c, _)| c.clone()).collect();
@@ -2079,6 +2634,14 @@ impl Plugin {
         for context in waiting {
             out.extend(self.draw(&context));
         }
+        // The frame of a critical value of the body blinks: drawn again when its phase turns.
+        let phase = self.blink_on();
+        let turned: Vec<String> =
+            self.vitals_alarm.iter().filter(|(_, drawn)| **drawn != phase).map(|(c, _)| c.clone()).collect();
+        for context in turned {
+            out.extend(self.draw(&context));
+        }
+        out.extend(self.move_keys());
         out
     }
 
@@ -2091,18 +2654,28 @@ impl Plugin {
         if key.action.is_panel() {
             return self.panel_turn(context, ticks);
         }
-        if key.action == Action::Telemetry {
+        if matches!(key.action, Action::Telemetry | Action::Numbers) {
             return self.turn_values(context, key, ticks);
         }
         if !matches!(key.action, Action::GameAction | Action::Emote) || ticks == 0 {
             return Vec::new();
         }
         let side = if ticks < 0 { "aktion_links" } else { "aktion_rechts" };
+        let tabbed = key.settings[new_keys::SETTING_PRESS_TABS] == true;
         let Some(action) = key.settings[side].as_str().filter(|s| !s.is_empty()).map(String::from) else {
-            return vec![Self::alert(context)];
+            let mut out = vec![Self::alert(context)];
+            if tabbed {
+                let tab = key.settings["name"].as_str().unwrap_or_default();
+                out.extend(self.say_not_bound(context, &format!("Drehen im Reiter {tab}: nicht belegt")));
+            }
+            return out;
         };
         if let Some((reason, _)) = self.game_block(&action) {
-            return self.refused_game(context, reason, verse);
+            let mut out = self.refused_game(context, reason, verse);
+            if tabbed && MISSING_BINDING.contains(&reason) {
+                out.extend(self.say_not_bound(context, &format!("Spielaktion {action}: nicht belegt")));
+            }
+            return out;
         }
         for _ in 0..ticks.unsigned_abs().min(10) {
             let down = self.send_game(&action, Phase::Down, verse);
@@ -2142,6 +2715,12 @@ impl Plugin {
         if self.missing.is_some() || self.state.is_none() {
             return Vec::new();
         }
+        // Whether a key or dial "Zahlen" is on a deck now: VerseKit works the figures out only then.
+        let numbers = self.keys.values().any(|k| k.action == Action::Numbers);
+        // Nothing is told while there is no such key and none was told before.
+        if self.told_numbers.unwrap_or(false) != numbers && verse.command(&Command::NumbersInUse(numbers)).is_ok() {
+            self.told_numbers = Some(numbers);
+        }
         // The keys shown now, the keys shown before in this run (other pages of the player's own profile), and every
         // page of the shipped profile of each device: a page not shown yet counts too.
         for key in self.keys.values().filter(|k| matches!(k.action, Action::GameAction | Action::Emote)) {
@@ -2160,7 +2739,7 @@ impl Plugin {
             .flatten();
         let mut names: Vec<String> = Vec::new();
         for name in self.seen_actions.iter().chain(shipped) {
-            if !names.contains(name) && streamdeck::plausible_action_name(name) {
+            if !names.contains(name) && streamdeck::plausible_action_name(name) && !own_name(name) {
                 names.push(name.clone());
             }
         }
@@ -2184,7 +2763,7 @@ impl Plugin {
         if !matches!(key.action, Action::GameAction | Action::Emote) {
             return String::new();
         }
-        let state = self.state.as_ref().filter(|_| self.missing.is_none());
+        let state = self.values();
         match state.and_then(|s| s.get("spielaktion")).and_then(|v| v["gesperrt"].as_str()) {
             Some("admin") => self.t("sd_pi_rechte_admin"),
             Some("spiel_admin") => self.t("sd_pi_rechte_spiel"),
@@ -2194,12 +2773,59 @@ impl Plugin {
     }
 
     /// What the property inspector of a key needs: the texts, the pages, the game actions.
+    /// What the action picker offers: the bindings of VerseKit and every action of the game ([`AREAS`]) besides,
+    /// those the game takes through its telemetry marked so.
+    fn offered_actions(&self) -> Vec<(String, Binding)> {
+        let lang = self.lang();
+        let mut offered: Vec<(String, Binding)> = self.bindings.iter().map(|(id, b)| (id.clone(), b.clone())).collect();
+        for (area, names) in AREAS {
+            // The area as the game names it, taken from an action of it that has a binding.
+            let group = self
+                .bindings
+                .values()
+                .find(|b| b.map == *area && !b.group.is_empty())
+                .map_or_else(|| versekit_core::controls::technical_readable(area), |b| b.group.clone());
+            for name in *names {
+                if self.bindings.contains_key(*name) {
+                    continue;
+                }
+                let kept = self.table.get(name).map(|e| e.name.as_str()).filter(|n| !n.is_empty());
+                let shown = kept.map_or_else(
+                    || {
+                        let technical = versekit_core::controls::technical_readable(name);
+                        streamdeck::game_action_name(name, &technical, false, lang)
+                    },
+                    String::from,
+                );
+                let binding = Binding {
+                    kind: "nicht_belegt".into(),
+                    key: String::new(),
+                    unsafe_key: false,
+                    name: shown,
+                    group: group.clone(),
+                    map: (*area).to_string(),
+                };
+                offered.push(((*name).to_string(), binding));
+            }
+        }
+        for (id, binding) in &mut offered {
+            let listed = USUALLY_LISTED.contains(&id.as_str()) && !HELD_DOWN.contains(&id.as_str());
+            if listed || self.via_game(id) {
+                binding.kind = GOES_OVER_THE_GAME.into();
+                binding.key.clear();
+                binding.unsafe_key = false;
+            }
+        }
+        offered
+    }
+
     fn inspector(&self, context: &str) -> Vec<Value> {
         let Some(key) = self.keys.get(context) else { return Vec::new() };
         let lang = self.lang();
         let pages: Vec<Value> =
             streamdeck::PAGES.iter().map(|p| json!({"id": p, "name": language::t_in(lang, p)})).collect();
-        let mut actions: Vec<(&String, &Binding)> = self.bindings.iter().collect();
+        let offered = self.offered_actions();
+        let mut actions: Vec<(&String, &Binding)> = offered.iter().map(|(id, b)| (id, b)).collect();
         actions.sort_by(|a, b| (a.1.group.as_str(), a.1.name.as_str()).cmp(&(b.1.group.as_str(), b.1.name.as_str())));
         // An emote key chooses among the emotes; without the actionmaps (an older VerseKit) among all.
         let emotes = key.action == Action::Emote && actions.iter().any(|(_, b)| b.map == EMOTE_MAP);
@@ -2208,7 +2834,7 @@ impl Plugin {
             .into_iter()
             .filter(|(id, b)| !emotes || b.map == EMOTE_MAP || chosen.contains(id))
             .map(|(id, b)| {
-                let sendable = b.kind == "tastatur";
+                let sendable = b.kind == "tastatur" || b.kind == GOES_OVER_THE_GAME;
                 // Why it cannot be pressed, in the words the key would say.
                 let hint = if sendable { String::new() } else { self.t(&format!("sd_ga_{}", b.kind)) };
                 json!({"id": id, "name": b.name, "gruppe": b.group, "art": b.kind, "taste": b.key,
@@ -2220,6 +2846,7 @@ impl Plugin {
             "sd_pi_aktion",
             "sd_pi_suchen",
             "sd_pi_taste",
+            "sd_pi_spiel",
             "sd_pi_belegen",
             "sd_pi_steuerung",
             "sd_pi_getrennt",
@@ -2269,6 +2896,12 @@ impl Plugin {
             "sd_pi_farbe_zurueck",
             "sd_pi_startreiter",
             "sd_pi_startreiter_h",
+            "tm_adresse_titel",
+            "tm_adresse_feld",
+            "tm_adresse_h",
+            "tm_kennwort_titel",
+            "tm_kennwort_feld",
+            "tm_kennwort_feld_gespeichert",
         ]
         .iter()
         .map(|k| (k.to_string(), Value::from(language::t_in(lang, k))))
@@ -2290,13 +2923,21 @@ impl Plugin {
             "aktionen": actions,
             "einstellungen": key.settings,
             "taste_alle": self.table.keys_shown,
-            "werte": catalogue_choices(lang),
-            "vorschlag_taste": streamdeck::SUGGESTED_KEYS[0],
-            "vorschlag_regler": key.page.as_deref().and_then(streamdeck::page_dial_values).unwrap_or(streamdeck::SUGGESTED_DIAL),
+            "werte": if key.action == Action::Numbers { number_choices(lang) } else { catalogue_choices(lang) },
+            "vorschlag_taste": if key.action == Action::Numbers { streamdeck::SUGGESTED_NUMBER } else { streamdeck::SUGGESTED_KEYS[0] },
+            "vorschlag_regler": if key.action == Action::Numbers {
+                streamdeck::SUGGESTED_NUMBERS_DIAL
+            } else {
+                key.page.as_deref().and_then(streamdeck::page_dial_values).unwrap_or(streamdeck::SUGGESTED_DIAL)
+            },
             "anzeige_auto": chosen.iter().find_map(|a| streamdeck::auto_value(a))
                 .and_then(catalog::entry).map(|e| e.name_in(lang)),
             "farben": self.colour_choices(),
             "rechte": self.rights_hint(key),
+            "fern": self.own.as_ref().map(|own| {
+                let (address, stored) = own.remote();
+                json!({"adresse": address, "kennwort": stored})
+            }),
         });
         vec![
             json!({"event": "sendToPropertyInspector", "context": context, "action": key.action.uuid(), "payload": payload}),
@@ -2311,6 +2952,14 @@ impl Plugin {
                 Err(_) => vec![Self::alert(context)],
             },
             Some("farben") => self.colours_chosen(payload),
+            Some("fern") => {
+                let typed = |field: &str| payload[field].as_str().unwrap_or("").to_string();
+                let taken = self.own.as_mut().map(|own| own.set_remote(&typed("adresse"), &typed("kennwort")));
+                match taken {
+                    Some(Ok(())) => self.inspector(context),
+                    _ => vec![Self::alert(context)],
+                }
+            }
             _ => Vec::new(),
         }
     }
@@ -2391,6 +3040,33 @@ impl Plugin {
             && (now.duration_since(*at) >= OFFER_PAUSE || !self.devices.iter().any(|d| &d.id == device))
         {
             self.offer_waiting = None;
+        }
+        // Asked for by the player: every device meant gets its offer again, also one that had it.
+        if let Some((nr, wanted)) = self.state.as_ref().and_then(streamdeck::profile_wish_of)
+            && self.offer_wish != Some(nr)
+        {
+            self.offer_wish = Some(nr);
+            let marks: Vec<String> = self
+                .devices
+                .iter()
+                .filter(|d| wanted.as_ref().is_none_or(|id| *id == d.id))
+                .map(|d| offer_mark(&d.id, self.edition))
+                .collect();
+            self.offered.retain(|mark| !marks.contains(mark));
+            self.offer_waiting = None;
+        }
+        let shown: Vec<(String, String, Option<u64>)> = self
+            .devices
+            .iter()
+            .filter(|d| !VIRTUAL_KINDS.contains(&d.kind) && profile_base(d.kind).is_some())
+            .take(streamdeck::MAX_DEVICES)
+            .map(|d| {
+                let name: String = d.name.chars().filter(|c| !c.is_control()).take(64).collect();
+                (d.id.clone(), if name.trim().is_empty() { "Stream Deck".to_string() } else { name }, Some(d.kind))
+            })
+            .collect();
+        if self.told_devices.as_ref() != Some(&shown) && verse.command(&Command::Devices(shown.clone())).is_ok() {
+            self.told_devices = Some(shown);
         }
         for device in self.devices.clone() {
             // A device without keys of its own (the virtual deck of a tool) gets no profile and no hint.
@@ -2487,12 +3163,32 @@ pub fn duration(seconds: u64) -> String {
 }
 
 /// Every value of the telemetry for the settings page: key, name and group, in the language of VerseKit.
+/// The figures of the key "Zahlen" the inspector offers: the id, the name and the group (money or blueprints).
+fn number_choices(lang: language::Lang) -> Vec<Value> {
+    streamdeck::NUMBERS
+        .iter()
+        .map(|id| {
+            let group = if streamdeck::number_is_blueprints(id) { "sd_zahlen_gruppe_bauplaene" } else { "sd_zahlen_gruppe_geld" };
+            json!({"id": id, "name": language::t_in(lang, streamdeck::number_name_key(id)), "gruppe": language::t_in(lang, group)})
+        })
+        .collect()
+}
+
 fn catalogue_choices(lang: language::Lang) -> Vec<Value> {
     catalog::CATALOG
         .iter()
         .map(|e| json!({"id": e.key, "name": e.name_in(lang), "gruppe": language::t_in(lang, e.group.text_key())}))
         .collect()
 }
+
+mod new_dials;
+mod new_keys;
+
+#[cfg(test)]
+mod edition5;
+
+#[cfg(test)]
+mod new_layout;
 
 #[cfg(test)]
 mod tests;

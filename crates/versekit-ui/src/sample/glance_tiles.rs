@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use versekit_core::language::SpawnWithLanguage as _;
 
+use versekit_core::backup_auto::Trigger;
 use versekit_core::jsonio::{self, Value};
 use versekit_core::language::{Arg, Lang, relative_age_in, t_in, tf_in};
 use versekit_core::paths::Paths;
@@ -910,14 +911,21 @@ impl SamplePage {
             },
         );
 
-        // Backup: when the last one was made.
-        let last = paths.setting("letzte_sicherung").and_then(|text| versekit_core::export::local_stamp(&text));
-        let backup = match last.and_then(|at| formats::local_time(at).map(|t| (at, t))) {
+        // Backup: when the last one was made and what made it, by hand or by itself.
+        let last = versekit_core::backup_auto::latest(paths);
+        let backup = match last.and_then(|(at, by)| formats::local_time(at).map(|t| (at, t, by))) {
             // Never backed up asks for a look: gold, as in 4.12.
             None => glance(t_in(lang, "s_uv_sicherung_nie"), Vec::new()).line_tone(Tone::Warn),
-            Some((at, time)) => {
+            Some((at, time, by)) => {
                 let format = if lang == Lang::De { "%d.%m.%Y %H:%M" } else { "%Y-%m-%d %H:%M" };
-                glance(ago(at), vec![one("s_uv_sicherung_zuletzt", Arg::from(formats::strftime_shown(format, &time)))])
+                let kind = match by {
+                    None => "s_uv_sicherung_hand",
+                    Some(Trigger::Start) => "s_uv_sicherung_start",
+                    Some(Trigger::GameEnd) => "s_uv_sicherung_spielende",
+                    Some(Trigger::Write) => "s_uv_sicherung_schreiben",
+                };
+                let when = one("s_uv_sicherung_zuletzt", Arg::from(formats::strftime_shown(format, &time)));
+                glance(ago(at), vec![when, t_in(lang, kind)])
             }
         };
         // "Back up now" on the tile itself, as in 4.12: the link that makes the backup without a trip to the page.

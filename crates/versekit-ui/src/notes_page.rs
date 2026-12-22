@@ -1121,6 +1121,27 @@ mod tests {
         assert!(title.format.font_id.size > rest.format.font_id.size, "the first line larger");
     }
 
+    /// What the window still holds to write when the program ends (a note typed a moment ago) is written by the
+    /// state going, also once the big tables are no longer freed piece by piece.
+    #[test]
+    fn a_note_typed_a_moment_before_the_end_is_written_when_the_window_goes() {
+        let _language = crate::language_lock();
+        set_thread_language(Choice::De);
+        let (paths, dir) = paths_in("ende");
+        let ctx = context();
+        let mut state = NotesState::with_files(&paths);
+        frame(&ctx, &mut state, 900.0, 0.0, Vec::new());
+        state.add(1.0);
+        frame(&ctx, &mut state, 900.0, 1.0, Vec::new());
+        frame(&ctx, &mut state, 900.0, 1.1, type_text("Quantanium holen"));
+        assert!(memo::load(&paths).items[0].text.is_empty(), "not written while one is still typing");
+        versekit_core::deferred::begin_shutdown();
+        drop(state);
+        versekit_core::deferred::end_shutdown();
+        assert_eq!(memo::load(&paths).items[0].text, "Quantanium holen");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_note_made_typed_saved_and_loaded_again_is_there() {
         let _language = crate::language_lock();

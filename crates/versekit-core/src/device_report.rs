@@ -188,7 +188,7 @@ fn line(row: &Row, lang: Lang) -> Entry {
 /// The section for this computer and the game files of `paths`.
 pub fn collect(paths: &Paths, lang: Lang) -> Vec<Entry> {
     let blocks = input_device::hid_blocks();
-    let system = if blocks.is_some() { Vec::new() } else { input_device::devices() };
+    let system = if blocks.is_some() { Vec::new() } else { input_device::devices_for_report() };
     let folder = paths.game_folder();
     let seen = joysticks::devices(paths, folder.as_deref());
     let stored = joysticks::assignment(paths, None, folder.as_deref());

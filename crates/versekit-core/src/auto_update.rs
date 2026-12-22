@@ -112,6 +112,28 @@ pub const WAIT_DAYS_SHOWN: u64 = 1;
 /// version) or once nothing newer is offered. ⚠ A moment in the future (a clock set back) starts again at `now`:
 /// the count must never stand still for days. Writes only when something changes.
 pub fn offered_since(paths: &Paths, own: &str, offered: bool, now: f64) -> Option<f64> {
+    let (since, write) = offered_look(paths, own, offered, now);
+    if let Some(text) = write {
+        paths.set_setting(OFFERED_SETTING, crate::jsonio::Value::str(text));
+    }
+    since
+}
+
+/// [`offered_since`] without waiting for the write lock: where something has to be written, the thread of the late
+/// writes does it ([`crate::late_write`]).
+pub fn offered_since_late(paths: &Paths, own: &str, offered: bool, now: f64) -> Option<f64> {
+    let (since, write) = offered_look(paths, own, offered, now);
+    if let Some(text) = write {
+        let paths = paths.working_copy();
+        crate::late_write::run(move || {
+            paths.set_setting(OFFERED_SETTING, crate::jsonio::Value::str(text));
+        });
+    }
+    since
+}
+
+/// The answer of [`offered_since`] and the text to write into [`OFFERED_SETTING`] when it has to change.
+fn offered_look(paths: &Paths, own: &str, offered: bool, now: f64) -> (Option<f64>, Option<String>) {
     let kept = paths.setting(OFFERED_SETTING).unwrap_or_default();
     let own = update_run::norm(own);
     let since = kept
@@ -120,16 +142,12 @@ pub fn offered_since(paths: &Paths, own: &str, offered: bool, now: f64) -> Optio
         .and_then(|(_, stamp)| stamp.parse::<f64>().ok())
         .filter(|stamp| stamp.is_finite() && *stamp <= now);
     if !offered {
-        if !kept.is_empty() {
-            paths.set_setting(OFFERED_SETTING, crate::jsonio::Value::str(String::new()));
-        }
-        return None;
+        return (None, (!kept.is_empty()).then(String::new));
     }
     if let Some(since) = since {
-        return Some(since);
+        return (Some(since), None);
     }
-    paths.set_setting(OFFERED_SETTING, crate::jsonio::Value::str(format!("{own}|{}", now as i64)));
-    Some(now)
+    (Some(now), Some(format!("{own}|{}", now as i64)))
 }
 
 /// Whole days the update has waited since `since` at `now`; `None` below [`WAIT_DAYS_SHOWN`], when nothing waits.

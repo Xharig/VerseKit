@@ -1699,6 +1699,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(folder);
     }
 
+    #[test]
+    fn the_tile_of_the_backup_shows_a_newer_backup_written_by_itself_and_says_what_made_it() {
+        let _language = crate::language_lock();
+        let (page, folder, _data, _game) = controls_page("sicherung-kachel-auto", "a", 7200);
+        let paths = &page.store.as_ref().expect("store").paths;
+        let by_hand = versekit_core::jsonio::Value::str("2026-11-08 20:36:00");
+        assert!(paths.set_setting(backup::LAST_SETTING, by_hand));
+        let automatic = std::path::PathBuf::from(backup_auto::folder(paths));
+        std::fs::create_dir_all(&automatic).unwrap();
+        std::fs::write(automatic.join("auto-2026-12-21-045700-spielende-5.13.0.zip"), "x").unwrap();
+        let mut bench = Bench::new(page);
+        let kind = language::t("s_uv_sicherung_spielende");
+        let mut texts = bench.settle();
+        crate::wait_for(|| {
+            if shows(&texts, &kind) {
+                return true;
+            }
+            texts = bench.settle();
+            false
+        });
+        assert!(shows(&texts, &kind), "the tile says what made the last backup: {texts:?}");
+        assert!(shows(&texts, "04:57"), "and when: {texts:?}");
+        assert!(!shows(&texts, "20:36"), "not the older one by hand: {texts:?}");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// A backup by channel: the look is shown before the yes, the question names the channel, the character template
     /// comes back on the first yes, the `user.cfg` only on the second, with the language line of this computer.
     #[test]

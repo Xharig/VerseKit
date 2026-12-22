@@ -102,7 +102,8 @@ pub(crate) fn show(ui: &mut Ui, scheme: &Scheme, view: &View) -> Option<OrderAct
         return act;
     };
     let count = i64::try_from(remembered.slots.len()).unwrap_or(i64::MAX);
-    small(ui, scheme, &tf("s_jr_gemerkt", &[("0", Arg::from(remembered.stand.as_str())), ("1", Arg::from(count))]));
+    let stand = versekit_core::formats::stamp_shown(versekit_core::language::current(), &remembered.stand);
+    small(ui, scheme, &tf("s_jr_gemerkt", &[("0", Arg::from(stand.as_str())), ("1", Arg::from(count))]));
     ui.add_space(GAP / 2.0);
     let plan = &check.plan;
     if plan.is_shifted() {

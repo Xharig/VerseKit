@@ -218,6 +218,17 @@ pub struct EarnedToday {
     asked: Option<Instant>,
     pending: Option<Receiver<versekit_ui::earned_today::Money>>,
 }
+/// The figures of the key "Zahlen" of the Stream Deck: when they were asked for last, the count under way, and what
+/// the last count knew (so that the next one reads only what changed).
+#[derive(Default)]
+pub struct DeckNumbers {
+    cache: versekit_ui::deck_numbers::Cache,
+    /// The figures as last worked out.
+    figures: serde_json::Value,
+    asked: Option<Instant>,
+    pending: Option<Receiver<(serde_json::Value, versekit_ui::deck_numbers::Cache)>>,
+}
+
 /// A frame at least this often: pointer, click-through and the timers.
 const TICK: Duration = Duration::from_millis(120);
 /// The place is written once the window stood still this long.
@@ -504,6 +515,8 @@ pub struct OverlayApp {
     pub hidden_note: Option<HiddenNote>,
     /// The line "earned today" under the balance.
     pub earned: EarnedToday,
+    /// The figures of the key "Zahlen" of the Stream Deck.
+    deck_numbers: DeckNumbers,
     /// The switch "Game Telemetry" of the game as read last, and when.
     pub game_switch_read: Option<(Instant, versekit_core::telemetry::game_switch::GameSwitch)>,
     /// The text key of the hint row about the telemetry switch that stands among the hints now.
@@ -569,6 +582,8 @@ pub struct OverlayApp {
     shard: Joins,
     /// The readable name of the last ship of the running session, as the watcher tells it.
     ship: Option<String>,
+    /// The readable names of the weapons carried on foot, the one in the hand first.
+    weapons: Vec<String>,
     /// The info bar: a window of its own with the shard and the scanned material.
     pub info: info_window::InfoWindow,
     /// The hint of a button of the bar, in a window of its own next to the pointer.
@@ -584,12 +599,18 @@ pub struct OverlayApp {
     telemetry_pace: Arc<Mutex<crate::telemetry_pace::Pace>>,
     /// How many messages the Stream Deck was given the values of: new ones only after new messages.
     telemetry_told: Option<u64>,
+    /// The last balance the telemetry told, for the Stream Deck, while the game runs.
+    balance_held: Option<serde_json::Value>,
     /// The values of the info line the telemetry sent in the last frame (empty while it is not read).
     telemetry_rates: Rates,
     /// The line of the start trail about where the values of the info line come from, as written last.
     rates_trail: Option<String>,
     /// The seat of the player from the telemetry, for the page of the Stream Deck.
     seat_watch: versekit_core::streamdeck::SeatWatch,
+    /// Follows the working mode of the ship, to ask the deck for its page.
+    work_watch: versekit_core::streamdeck::WorkWatch,
+    /// Asks the deck once for the page of where the player is when the telemetry first tells it.
+    first_page: versekit_core::streamdeck::FirstPage,
     /// The dashboard took the preset of the first seat the telemetry told (the watch tells changes only).
     seat_preset_taken: bool,
     /// Whether health, hunger and thirst stand below their thresholds, so sound and opening come once per fall.
@@ -1264,13 +1285,24 @@ impl OverlayApp {
     /// The log asked for a page of the Stream Deck: handed to the plugin while the interface runs and the player did
     /// not switch it off.
     pub(crate) fn device_page_told(&mut self, page: versekit_core::streamdeck::DevicePage) {
-        let wanted =
-            self.paths.as_ref().is_some_and(|p| p.setting_bool(versekit_core::streamdeck::SETTING_AUTO_PAGE, true));
+        self.device_page_asked(page, false);
+    }
+
+    /// [`device_page_told`](Self::device_page_told); `by_mode` for a page the working mode of the ship asks for,
+    /// which the player may switch off apart from the pages of the seats.
+    fn device_page_asked(&mut self, page: versekit_core::streamdeck::DevicePage, by_mode: bool) {
+        use versekit_core::streamdeck::{SETTING_AUTO_PAGE, SETTING_AUTO_PAGE_MODE};
+        let wanted = self.paths.as_ref().is_some_and(|p| {
+            p.setting_bool(SETTING_AUTO_PAGE, true) && (!by_mode || p.setting_bool(SETTING_AUTO_PAGE_MODE, true))
+        });
         if let Some(deck) = &self.deck
             && wanted
             && deck.server.enabled()
         {
             deck.host.ask_page(page);
+            if by_mode {
+                versekit_core::trail::step(&format!("Stream Deck: page {page:?} asked for the working mode"));
+            }
         }
     }
 
@@ -1356,6 +1388,7 @@ impl OverlayApp {
                 }
                 News::Ship(name) => self.ship = name,
                 News::Helmet(worn) => self.helmet_told(worn),
+                News::Weapons(names) => self.weapons = names,
             }
         }
         // How a start went: a reason is shown and noted, as in 4.12.
@@ -1756,6 +1789,10 @@ impl OverlayApp {
     fn bank_news(&mut self) {
         if self.main_looked.is_none_or(|at| at.elapsed() >= Duration::from_secs(5)) {
             self.main_looked = Some(Instant::now());
+            // A consent for the Stream Deck noted while the game ran is written once the game is quiet.
+            if let Some(paths) = &self.paths {
+                let _ = versekit_core::telemetry::consent::write_noted(paths);
+            }
             if !(self.main_alive)() {
                 // Without a main window no pass runs: what it said the Basetool waits for is old.
                 *self.notice.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -2327,6 +2364,10 @@ impl OverlayApp {
             mining_scanner: self.settings.scanner,
             click_through: self.settings.click_through,
             sounds: self.settings.sound,
+            auto_page: self
+                .paths
+                .as_ref()
+                .is_some_and(|p| p.setting_bool(versekit_core::streamdeck::SETTING_AUTO_PAGE, true)),
             sticky_notes: self.settings.sticky_shown,
             game_runs: self.game_real,
             log_found: shared.log_found,
@@ -2335,7 +2376,9 @@ impl OverlayApp {
         if let Some(deck) = &self.deck {
             deck.host.set_contracts(&self.contracts);
             deck.host.set_ship(self.ship.as_deref());
+            deck.host.set_weapons(&self.weapons);
         }
+        self.deck_numbers(Instant::now());
         while let Ok(order) = self.deck_orders.try_recv() {
             match order {
                 crate::streamdeck_host::Order::Main => self.toggle_main_by_key(),
@@ -2348,6 +2391,13 @@ impl OverlayApp {
                 crate::streamdeck_host::Order::PluginFile(file) => self.deck_plugin_waiting = Some(file),
                 crate::streamdeck_host::Order::ClickThrough => self.toggle_click_through(),
                 crate::streamdeck_host::Order::Sounds => self.toggle_sounds(),
+                crate::streamdeck_host::Order::AutoPage => {
+                    let on = !self
+                        .paths
+                        .as_ref()
+                        .is_some_and(|p| p.setting_bool(versekit_core::streamdeck::SETTING_AUTO_PAGE, true));
+                    self.store(versekit_core::streamdeck::SETTING_AUTO_PAGE, Value::Bool(on));
+                }
                 crate::streamdeck_host::Order::StickyNotes => self.toggle_sticky(),
             }
         }
@@ -3257,6 +3307,43 @@ impl OverlayApp {
         Some(view::Alarm { icon: versekit_core::helmet::ICON, text, severe: false })
     }
 
+    /// The figures of the key "Zahlen": takes over what the thread worked out and hands it to the Stream Deck
+    /// interface (which wakes the plugin only when they changed); starts a new count in a thread of its own once
+    /// [`EARNED_EVERY`] has passed and none is under way. Nothing without a data folder or a Stream Deck interface.
+    fn deck_numbers(&mut self, now: Instant) {
+        let (Some(deck), Some(paths)) = (&self.deck, &self.paths) else { return };
+        if let Some(pending) = &self.deck_numbers.pending {
+            match pending.try_recv() {
+                Ok((figures, cache)) => {
+                    self.deck_numbers.figures = figures;
+                    self.deck_numbers.cache = cache;
+                    self.deck_numbers.pending = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.deck_numbers.pending = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        // Every frame: the host wakes the plugin only when the figures or streamer mode changed them.
+        deck.host.set_numbers(&self.deck_numbers.figures);
+        // Nothing is worked out or read while no key or dial "Zahlen" is on a deck; the next one gets its figures at once.
+        if !deck.host.numbers_wanted() {
+            self.deck_numbers.asked = None;
+            return;
+        }
+        let due = self.deck_numbers.asked.is_none_or(|at| now.saturating_duration_since(at) >= EARNED_EVERY);
+        if self.deck_numbers.pending.is_none() && due {
+            self.deck_numbers.asked = Some(now);
+            let (tx, rx) = mpsc::channel();
+            let paths = paths.working_copy();
+            let mut cache = std::mem::take(&mut self.deck_numbers.cache);
+            versekit_core::language::spawn_with_language(move || {
+                let figures = cache.figures(&paths, versekit_core::export::now_unix());
+                let _ = tx.send((figures, cache));
+            });
+            self.deck_numbers.pending = Some(rx);
+        }
+    }
+
     /// The money of today as last worked out; starts a new working out in a thread of its own once
     /// [`EARNED_EVERY`] has passed and none is under way. Nothing without a data folder.
     fn earned_today(&mut self, now: Instant) -> Option<versekit_ui::earned_today::Earned> {
@@ -3445,9 +3532,26 @@ impl OverlayApp {
             self.seat_preset_taken = true;
             self.preset_for_seat(first.page().unwrap_or(versekit_core::streamdeck::DevicePage::Back));
         }
+        // The deck goes once to the page of where the player is when the telemetry first tells it; after a game has
+        // ended, again for the next one. In the pilot seat the working mode of the ship goes before the seat.
+        if !self.vis.game() {
+            self.first_page = Default::default();
+        }
+        if let Some((first, page)) = self.first_page.step(seat, now) {
+            self.device_page_told(page);
+            if first == versekit_core::streamdeck::Seat::Ship
+                && let Some(Some(work)) = versekit_core::streamdeck::work_page(&state, now)
+            {
+                self.device_page_asked(work, true);
+            }
+        }
         if let Some(page) = self.seat_watch.step(seat, now) {
             self.device_page_told(page);
             self.preset_for_seat(page);
+        }
+        // The working mode of the ship (fight, mining, salvage, scanning, refuelling) asks for its page too.
+        if let Some(page) = self.work_watch.step(versekit_core::streamdeck::work_page(&state, now), now) {
+            self.device_page_asked(page, true);
         }
         // The Stream Deck takes every value; the plugin picks what its keys and dials show.
         if let Some(host) = deck.filter(|_| self.telemetry_told != Some(state.messages())) {
@@ -3455,6 +3559,9 @@ impl OverlayApp {
             let now = Instant::now();
             let values =
                 versekit_core::streamdeck::telemetry_value(&state, now, language::current(), &self.settings.warnings);
+            // The balance of the player group stays (as an older value) while the game runs and the group is
+            // missing for a moment.
+            let values = versekit_core::streamdeck::hold_balance(values, &mut self.balance_held, self.vis.game());
             let health = state
                 .read_key("gesundheit", now)
                 .and_then(|reading| reading.number())
@@ -4076,6 +4183,7 @@ impl OverlayApp {
             hide_buttons: Vec::new(),
             hidden_note: None,
             earned: EarnedToday::default(),
+            deck_numbers: DeckNumbers::default(),
             game_switch_read: None,
             telemetry_hint: None,
             telemetry_hint_told: Vec::new(),
@@ -4112,6 +4220,7 @@ impl OverlayApp {
             scanner,
             shard: Joins::default(),
             ship: None,
+            weapons: Vec::new(),
             info: info_window::InfoWindow::new(settings.info_bar_places.clone()),
             sticky: memo_window::MemoWindows::new(),
             hint_window: hint_window::HintWindow::new(),
@@ -4120,9 +4229,12 @@ impl OverlayApp {
             telemetry_allowed: Arc::new(AtomicBool::new(false)),
             telemetry_pace: Arc::default(),
             telemetry_told: None,
+            balance_held: None,
             telemetry_rates: Rates::default(),
             rates_trail: None,
             seat_watch: Default::default(),
+            work_watch: Default::default(),
+            first_page: Default::default(),
             seat_preset_taken: false,
             health_fall: Default::default(),
             hunger_fall: Default::default(),

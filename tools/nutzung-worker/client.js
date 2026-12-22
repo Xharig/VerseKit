@@ -451,6 +451,10 @@ const filterOn = () => filter.system !== 'alle' || filter.version !== 'alle';
 const currentDays = () => (range.tage ? lastDays(today, range.tage) : spanDays(range.von, range.bis));
 const dayWord = (n) => n + (n === 1 ? ' Tag' : ' Tage');
 const spanText = (days) => short(days[0]) + ' bis ' + short(days[days.length - 1]) + ' (' + dayWord(days.length) + ')';
+// „vom 20.11. bis 19.12.“ für Sätze, die sonst nur „im Zeitraum“ sagen würden.
+const spanFrom = (days) => 'vom ' + short(days[0]) + ' bis ' + short(days[days.length - 1]);
+// Der Tag als Text, ab dem der Vergleich geht, oder leer, wenn er sich nicht berechnen lässt.
+const compareText = (first, days) => { const t = compareFrom(first, days.length); return t === null ? '' : short(t); };
 const keep = (r) => (filter.system === 'alle' || r.system === filter.system) && (filter.version === 'alle' || r.version === filter.version);
 
 // ------------------------------------------------------------ Die Seite
@@ -498,7 +502,9 @@ function render(d) {
 function startCard(parent, c) {
   const box = $('div', { class: 'startkacheln', id: 'k-start' });
   parent.appendChild(box);
+  let count = 0;
   const kachel = (key, frage, antwort, satz, ziel) => {
+    count++;
     const id = 'hinweis-' + (++hintSeq);
     const hint = hintBox(id, 'Was heißt das?', satz + ' Klick: zum Bereich ' + pageById(ziel).label + '.', 'span');
     const el = btn('start:' + key, { class: 'startkachel', 'aria-describedby': id }, [
@@ -513,10 +519,10 @@ function startCard(parent, c) {
   const a = activeSpan(sums, days, prev), nw = newSpan(ages, days, prev);
   const since = nw.jetzt === null ? newSince(ages, today) : null;
   const newN = since ? since.n : nw.jetzt;
-  const ta = trend(a.jetzt, a.vorher, 'prozent');
+  const ta = trend(a.jetzt, a.vorher, 'prozent', compareText(firstActive(sums), days));
   kachel('wachsen', 'Wächst VerseKit?',
     a.jetzt === null ? NONE : ta.art === 'keiner' ? num1(a.jetzt) : ta.pfeil + ' ' + ta.text.replace(' zum Vorzeitraum', ''),
-    a.jetzt === null ? 'Im Zeitraum hat sich noch keine Installation gemeldet.'
+    a.jetzt === null ? 'Im Zeitraum ' + spanFrom(days) + ' hat sich noch keine Installation gemeldet.'
       : num1(a.jetzt) + ' aktive Rechner je Tag' + (a.vorher === null ? '' : ' (davor ' + num1(a.vorher) + ')')
         + (newN === null ? '.' : ', ' + int(newN) + ' Neue' + (since ? ' seit ' + short(since.seit) : '.')),
     'wachstum-nutzer');
@@ -542,6 +548,8 @@ function startCard(parent, c) {
       : 'Anteil der Meldungen mit verbundenem Stream-Deck- (SD) und Touch-Portal-Plugin (TP)'
         + (pf.sd.jeTag === null ? '' : ', Stream Deck im Schnitt ' + num1(pf.sd.jeTag) + ' Installationen je Tag') + '.',
     'nutzung-plugins');
+  // Spalten = Kacheln: Die Reihe füllt die Breite, keine Kachel steht allein.
+  box.style.cssText = '--k:' + count;
 }
 
 // ------------------------------------------------------------ Wachstum
@@ -608,23 +616,24 @@ function running(parent, c) {
   const kurz = (d.kurzlinks || []).filter((r) => filter.system === 'alle' || r.system === filter.system);
   const reach = { jetzt: sumDays(kurz, days), vorher: sumDays(kurz, prev) };
   const noAges = !ages.length;
-  const ta = trend(a.jetzt, a.vorher, 'prozent');
+  const ta = trend(a.jetzt, a.vorher, 'prozent', compareText(firstActive(sums), days));
   if (a.vorher !== null && ta.art !== 'keiner') ta.text += ' (' + num1(a.vorher) + ')';
-  const tb = since ? { art: 'keiner', pfeil: '', text: 'seit ' + short(since.seit) } : trend(nw.jetzt, nw.vorher, 'prozent');
+  const tb = since ? { art: 'keiner', pfeil: '', text: 'seit ' + short(since.seit) }
+    : trend(nw.jetzt, nw.vorher, 'prozent', compareText(firstAge(ages), days));
   if (!since && nw.vorher !== null && tb.art !== 'keiner') tb.text += ' (' + int(nw.vorher) + ')';
   const tr = trend(reach.jetzt, reach.vorher, 'prozent');
   if (tr.art !== 'keiner') tr.text += ' (' + int(reach.vorher) + ')';
   const newN = since ? since.n : nw.jetzt;
   tiles(b, [
     tile('Nutzen es Leute?', a.jetzt === null ? NONE : num1(a.jetzt), ta,
-      (a.jetzt === null ? 'Im Zeitraum hat sich noch keine Installation gemeldet.'
+      (a.jetzt === null ? 'Im Zeitraum ' + spanFrom(days) + ' hat sich noch keine Installation gemeldet.'
         : 'Im Schnitt war VerseKit an einem Tag auf ' + num1(a.jetzt) + ' Rechnern an, gerechnet über den ganzen Zeitraum, ' + spanText(days) + '.') + ' ' + userLine(d)),
     tile('Kommen neue dazu?', newN === null ? NONE : int(newN), tb,
       newN === null ? 'Noch keine Zahl.' : int(newN) + (newN === 1 ? ' Installation hat ' : ' Installationen haben ')
-        + 'VerseKit ' + (since ? 'seit ' + short(since.seit) : 'im Zeitraum') + ' zum ersten Mal gestartet.', noAges ? 'ab VerseKit 5.2' : ''),
+        + 'VerseKit ' + (since ? 'seit ' + short(since.seit) : spanFrom(days)) + ' zum ersten Mal gestartet.', noAges ? 'ab VerseKit 5.2' : ''),
     comebackTile(d, days, ages, noAges),
     tile('Reichweite', int(reach.jetzt), tr,
-      int(reach.jetzt) + ' Downloads über die Webseite im Zeitraum. Das sind neue Leute, Auto-Updates zählen hier nicht.'),
+      int(reach.jetzt) + ' Downloads über die Webseite ' + spanFrom(days) + '. Das sind neue Leute, Auto-Updates zählen hier nicht.'),
   ]);
   if (filterOn()) para(b, 'hinweis', 'Gefiltert: ' + filterText() + '. Neue, Bleiben und verschiedene Nutzer gelten für alle, die sind nicht mit System und Version verknüpft.');
 }
@@ -668,7 +677,7 @@ function active(parent, c, start) {
     kpi(int(perDay[today] || 0), 'aktiv heute bisher'),
     kpi(int(perDay[dayBefore(today, 1)] || 0), 'aktiv gestern'),
     kpi(thisWeek ? num1(thisWeek.schnitt) : NONE, 'aktiv diese Woche (Schnitt je Tag' + (thisWeek ? ', ' + dayWord(thisWeek.tage) : '') + ')'),
-    kpi(int(peak), 'bester Tag im Zeitraum' + (peak && peakDay ? ' (' + short(peakDay) + ')' : '')),
+    kpi(int(peak), 'bester Tag ' + spanFrom(days) + (peak && peakDay ? ' (' + short(peakDay) + ')' : '')),
     kpi(int(lastV ? Math.max(lastV.je_gesehen, dlNow) : dlNow), 'Downloads gesamt (mit gelöschten, mit Updates)')], 'fuenf neben');
 }
 
@@ -810,7 +819,7 @@ function reports(parent, c) {
   const list = by === 'anteil7' ? sortRows(vs, 'anteil7', 'ab') : vs;
   rowList(b, 'versionen', list.map((v) => ({ label: v.version + (v.seit ? ' · seit ' + short(v.seit) : ''), v: v[by] || 0,
     text: (v.anteil === null ? NONE : pct0(v.anteil)) + (both && v.anteil7 !== null ? ' · letzte 7 Tage ' + pct0(v.anteil7) : '') })), { cls: 'versionen' });
-  para(b, 'hinweis', 'Anteil an allen Meldungen im Zeitraum. Eine neue Version hat weniger Tage und kommt darum auf weniger, als heute auf ihr laufen; das zeigt der Anteil der letzten 7 Tage und die Seite „Update-Annahme“.');
+  para(b, 'hinweis', 'Anteil an allen Meldungen ' + spanFrom(days) + '. Eine neue Version hat weniger Tage und kommt darum auf weniger, als heute auf ihr laufen; das zeigt der Anteil der letzten 7 Tage und die Seite „Update-Annahme“.');
   notLinked(b);
 }
 
@@ -911,7 +920,7 @@ function features(parent, c) {
   const gb = (g) => now.gruppen[g] || 0;
   const rows = keys.map((k) => {
     const x = now.je[k] || { n: 0, anteil: 0 }, y = before.je[k];
-    const tr = trend(x.anteil || 0, before.voll && before.basis ? (y ? y.anteil : 0) : null, 'punkte');
+    const tr = trend(x.anteil || 0, before.voll && before.basis ? (y ? y.anteil : 0) : null, 'punkte', compareText(now.ab, days));
     const trendEl = $('span', { class: 'trend ' + tr.art }, tr.pfeil ? [$('span', { class: 'pfeil', 'aria-hidden': 'true', text: tr.pfeil }),
       document.createTextNode(tr.text.replace(' zum Vorzeitraum', ''))] : [document.createTextNode(tr.text)]);
     return { key: k, label: FEATURES[k], v: x.anteil || 0, text: pct0(x.anteil || 0) + ' ', extra: trendEl,
@@ -1132,9 +1141,9 @@ function actions(parent, c) {
 function stumbling(parent, c) {
   const b = card(parent, 'stumbling', 'Wo stolpern sie?', 'Fehlgriff = Seite nach weniger als 3 Sekunden wieder verlassen, danach auf einer anderen geblieben. Suche ohne Treffer = nur die Anzahl, nie das Suchwort. Schwer zu finden = Seite erst nach 4 oder mehr Klicks erreicht. Einrichtung (ab 5.8.2) = Meldungen von Installationen bis 7 Tage alt, die einen Schritt noch nicht geschafft haben; jede Installation meldet sich in der Zeit bis zu einmal am Tag.', true);
   const list = hurdles(c, 5);
-  if (!list.length) empty(b, 'Nichts Auffälliges im Zeitraum.');
+  if (!list.length) empty(b, 'Nichts Auffälliges ' + spanFrom(c.days) + '.');
   else {
-    meaning(b, 'Die fünf größten Hürden im Zeitraum, die größte zuerst. Hier lohnt sich ein besserer Name, ein kürzerer Weg oder ein Hinweis.');
+    meaning(b, 'Die fünf größten Hürden ' + spanFrom(c.days) + ', die größte zuerst. Hier lohnt sich ein besserer Name, ein kürzerer Weg oder ein Hinweis.');
     b.appendChild($('ol', { class: 'stolper' }, list.map((x) => $('li', {}, [$('strong', { text: x.titel }), $('span', { text: x.detail })]))));
   }
   notLinked(b);

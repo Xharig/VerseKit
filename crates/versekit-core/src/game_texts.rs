@@ -855,9 +855,68 @@ fn file_stamp(paths: &Paths) -> Option<FileStamp> {
     )
 }
 
+/// The translation chosen for the main installation as it is stored. The empty choice (leave the file alone) counts
+/// as one here, unlike in [`Paths::setting`].
+pub fn stored_source(paths: &Paths) -> Option<String> {
+    paths.settings().iter().find(|(key, _)| key == game_ini::SETTING_SOURCE).and_then(|(_, value)| match value {
+        Value::Str(source) => Some(source.clone()),
+        _ => None,
+    })
+}
+
+/// Whether the player gets the original texts of the game with the notes by default: no translation was ever chosen
+/// (an empty choice counts as one), none is placed, a game folder of their own is known, and the game is not set to
+/// another language by hand.
+pub fn default_due(paths: &Paths) -> bool {
+    stored_source(paths).is_none()
+        && active_source(paths).is_none()
+        && paths.game_folder().is_some_and(|root| {
+            !translation::only_looks(paths, &root)
+                && game_ini::game_language_in(paths, &root).is_none_or(|language| language == "english")
+        })
+}
+
+/// The switches of the notes that come with the default; a switch that holds a value keeps it.
+pub fn set_default_notes(paths: &Paths) {
+    let settings = paths.settings();
+    let defaults = [
+        (SETTING_ON, true),
+        (injection::SETTING_TITLE_REWARD, true),
+        (injection::SETTING_DETAILS, true),
+        (item_info::SETTING, true),
+        (injection::item_stats::SETTING, true),
+        (injection::SETTING_TITLE_REP, false),
+        (injection::ranks::SETTING, false),
+    ];
+    for (key, on) in defaults {
+        if !settings.iter().any(|(known, _)| known == key) {
+            paths.set_setting(key, Value::Bool(on));
+        }
+    }
+}
+
+/// Gives the default of [`default_due`]: the switches of the notes, then the original texts with the notes. `None`
+/// when it is not due, or when nothing could be placed; the choice stays open then and is tried again later.
+pub fn adopt_default(paths: &Paths, net: &dyn Net, archive: &dyn Archive, game_version: &str) -> Option<Switched> {
+    if !default_due(paths) {
+        return None;
+    }
+    set_default_notes(paths);
+    match switch_source(paths, net, archive, ORIGINAL, game_version, &|_| {}) {
+        Ok(switched) => Some(switched),
+        Err(problem) => {
+            paths.set_setting(game_ini::SETTING_SOURCE, Value::Null);
+            errors::record("injection.vorgabe", &problem);
+            None
+        }
+    }
+}
+
 /// One run of the background, decided by [`Upkeep::tick`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
+    /// The default translation is due ([`default_due`]); the run does nothing else.
+    pub adopt_default: bool,
     /// The side channels to look at (timed runs only).
     pub channels: Vec<(String, String)>,
     pub source: Option<String>,
@@ -883,6 +942,8 @@ pub struct Upkeep {
     pub running: bool,
     /// The next run writes the notes anew ([`Job::rewrite`]); dropped while they are not kept current by themselves.
     pub rewrite: bool,
+    /// Not before this time the default translation is tried again.
+    default_next: f64,
 }
 
 impl Upkeep {
@@ -955,6 +1016,19 @@ impl Upkeep {
         if crate::net::offline_in(&paths.host) || self.running {
             return None;
         }
+        // Only for a player who finished the setup: the assistant asks them itself.
+        if now >= self.default_next && crate::setup::is_configured(paths) && default_due(paths) {
+            self.default_next = now + TEXTS_POLL_SECONDS;
+            self.running = true;
+            return Some(Job {
+                adopt_default: true,
+                channels: Vec::new(),
+                source: None,
+                own_original: false,
+                stock_only: false,
+                rewrite: false,
+            });
+        }
         if !paths.setting_bool(SETTING_ON, true) || !paths.setting_bool(SETTING_AUTO, true) {
             self.texts_next = now + TEXTS_POLL_SECONDS;
             self.rewrite = false;
@@ -992,7 +1066,7 @@ impl Upkeep {
             self.texts_next = now + self.texts_interval(now);
         }
         self.running = true;
-        Some(Job { channels, source, own_original, stock_only: !(due || file_new), rewrite })
+        Some(Job { adopt_default: false, channels, source, own_original, stock_only: !(due || file_new), rewrite })
     }
 
     /// The run is over; remember the text file as it is now, so that the
@@ -1018,6 +1092,10 @@ pub struct Ran {
 /// Never fails; problems go to the error log.
 pub fn run(job: &Job, paths: &Paths, net: &dyn Net, archive: &dyn Archive, game_version: &str) -> Ran {
     let mut ran = Ran::default();
+    if job.adopt_default {
+        adopt_default(paths, net, archive, game_version);
+        return ran;
+    }
     let mut side_mark = None;
     // The list of Luftwerft languages is looked at on every run; with its tag it costs nothing when unchanged.
     luftwerft_list::refresh(net, paths);

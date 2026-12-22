@@ -30,8 +30,8 @@ use versekit_core::paths::{ENV_INSTALL_DIR, Host};
 /// computer the pictures are made on: the page "Steuerung" lists what the system reports next to what the game
 /// knows, and the two must be the same devices.
 const DEVICES: [(u32, &str, &str); 3] = [
-    (0, "L-VPC Stick WarBRD-D", "03F33344-0000-0000-0000-504944564944"),
-    (1, "R-VPC Stick WarBRD-D", "43F43344-0000-0000-0000-504944564944"),
+    (0, "RIGHT VPC Stick WarBRD-D", "43F43344-0000-0000-0000-504944564944"),
+    (1, "LEFT VPC Stick WarBRD-D", "03F33344-0000-0000-0000-504944564944"),
     (2, "VPC Rudder Pedals", "01F83344-0000-0000-0000-504944564944"),
 ];
 
@@ -129,11 +129,40 @@ fn actionmaps() -> String {
     text.push_str(
         "  <actionmap name=\"spaceship_movement\">\n\
    <action name=\"v_pitch\"><rebind input=\"js1_y\"/></action>\n\
-   <action name=\"v_roll\"><rebind input=\"js1_x\"/></action>\n\
-   <action name=\"v_yaw\"><rebind input=\"js3_x\"/></action>\n\
+   <action name=\"v_yaw\"><rebind input=\"js1_x\"/></action>\n\
+   <action name=\"v_roll\"><rebind input=\"js1_z\"/></action>\n\
    <action name=\"v_strafe_vertical\"><rebind input=\"js2_y\"/></action>\n\
    <action name=\"v_strafe_lateral\"><rebind input=\"js2_x\"/></action>\n\
+   <action name=\"v_strafe_longitudinal\"><rebind input=\"js3_slider1\"/></action>\n\
+   <action name=\"v_afterburner\"><rebind input=\"js1_button7\"/></action>\n\
+   <action name=\"v_ifcs_speed_limiter_toggle\"><rebind input=\"js1_button17\"/></action>\n\
+   <action name=\"v_ifcs_vector_decoupling_toggle\"><rebind input=\"js1_button18\"/></action>\n\
+   <action name=\"v_toggle_landing_system\"><rebind input=\"js1_button14\"/></action>\n\
+  </actionmap>\n\
+  <actionmap name=\"seat_general\">\n\
    <action name=\"v_eject\"><rebind input=\"js1_button10\"/></action>\n\
+   <action name=\"v_toggle_quantum_mode\"><rebind input=\"js2_button13\"/></action>\n\
+   <action name=\"v_toggle_all_doors\"><rebind input=\"js2_button28\"/></action>\n\
+   <action name=\"v_toggle_mining_mode\"><rebind input=\"js2_button29\"/></action>\n\
+   <action name=\"v_toggle_scan_mode\"><rebind input=\"js2_button30\"/></action>\n\
+   <action name=\"v_toggle_guns_mode\"><rebind input=\"js1_button16\"/></action>\n\
+  </actionmap>\n\
+  <actionmap name=\"spaceship_weapons\">\n\
+   <action name=\"v_attack1_group1\"><rebind input=\"js1_button1\"/></action>\n\
+   <action name=\"v_attack1_group2\"><rebind input=\"js1_button2\"/></action>\n\
+  </actionmap>\n\
+  <actionmap name=\"spaceship_targeting_advanced\">\n\
+   <action name=\"v_target_under_reticle\"><rebind input=\"js1_button8\"/></action>\n\
+   <action name=\"v_target_cycle_in_view_fwd\"><rebind input=\"js1_button9\"/></action>\n\
+   <action name=\"v_target_cycle_attacker_fwd\"><rebind input=\"js1_button11\"/></action>\n\
+   <action name=\"v_target_cycle_hostile_back\"><rebind input=\"js1_button12\"/></action>\n\
+  </actionmap>\n\
+  <actionmap name=\"spaceship_targeting\">\n\
+   <action name=\"v_target_lock_selected\"><rebind input=\"js1_button15\"/></action>\n\
+  </actionmap>\n\
+  <actionmap name=\"spaceship_view\">\n\
+   <action name=\"v_view_yaw\"><rebind input=\"js1_rotx\"/></action>\n\
+   <action name=\"v_view_pitch\"><rebind input=\"js1_roty\"/></action>\n\
   </actionmap>\n </ActionProfiles>\n</ActionMaps>\n",
     );
     text
@@ -215,11 +244,12 @@ pub fn own_drive_root() -> Option<PathBuf> {
 pub struct Scratch(PathBuf);
 
 impl Scratch {
-    /// A new folder `tmp\vk-bilder-<process>` under the root of the drive the tool runs from (the pictures show
+    /// A new folder `tmp\Beispiel` under the root of the drive the tool runs from (the pictures show
     /// paths, and a path in the home folder would show the name of the user), else the same name in the
     /// temporary folder. A folder left by an earlier process of that number is emptied first.
     pub fn new() -> Self {
-        let name = format!("vk-bilder-{}", std::process::id());
+        // A name without a number: the pictures show the path, and one tool process runs at a time.
+        let name = "Beispiel".to_string();
         let in_root = own_drive_root().map(|root| root.join("tmp").join(&name));
         for dir in in_root.into_iter().chain([std::env::temp_dir().join(&name)]) {
             let _ = std::fs::remove_dir_all(&dir);
@@ -257,9 +287,16 @@ pub fn build(settings: &str, market: Option<&Path>) -> (Scratch, Host) {
     write(&game.join("user.cfg"), USER_CFG);
     write(
         &game.join("build_manifest.id"),
-        "{\"Data\":{\"Branch\":\"sc-alpha-4.10.3\",\"RequestedP4ChangeNum\":\"13165946\"}}\n",
+        "{\"Data\":{\"Branch\":\"sc-alpha-5.0.0\",\"RequestedP4ChangeNum\":\"13165946\"}}\n",
     );
     write(&game.join("USER/Client/0/Profiles/default/actionmaps.xml"), &actionmaps());
+    // A copy of a real file `actionmaps.xml` (read only) takes the place of the made-up one when asked for: the
+    // pictures made with it are for the eyes of its owner.
+    if let Ok(from) = std::env::var("VERSEKIT_KARTE_ACTIONMAPS")
+        && let Ok(bytes) = std::fs::read(&from)
+    {
+        std::fs::write(game.join("USER/Client/0/Profiles/default/actionmaps.xml"), bytes).expect("Datei");
+    }
     write(&game.join("USER/Client/0/Profiles/default/attributes.xml"), ATTRIBUTES);
     // The texts of the game with one contract title that carries the blueprint mark of this tool, and the names
     // of the ships of the made-up fleet.

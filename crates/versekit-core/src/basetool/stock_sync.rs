@@ -479,6 +479,46 @@ pub fn relocate(
     (raw_out, trade_out, moved)
 }
 
+/// A row of the trade stock that went away because its lot at one place is gone over there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gone {
+    pub bt: String,
+    pub quality: i64,
+    pub stolen: bool,
+    pub amount: f64,
+    /// The price paid per unit that stood on the row.
+    pub cost: f64,
+}
+
+/// A row of the trade stock that is new because a lot at another place came over there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Came {
+    pub bt: String,
+    pub quality: i64,
+    pub stolen: bool,
+    pub amount: f64,
+}
+
+/// The price paid for each new row of a move of the stock from one place to another: the price of the row that went
+/// away, only where exactly one gone row and exactly one new row are the same goods with the same quality, stolen
+/// mark and amount. Never a price made up: where it is unclear (two rows could be it, the amount was split, nothing
+/// went away) the new row has none.
+pub fn costs_of_moves(gone: &[Gone], came: &[Came]) -> Vec<Option<f64>> {
+    let same = |g: &Gone, c: &Came| {
+        g.bt.to_lowercase() == c.bt.to_lowercase()
+            && g.quality == c.quality
+            && g.stolen == c.stolen
+            && (g.amount - c.amount).abs() < 1e-6
+    };
+    came.iter()
+        .map(|c| {
+            let mut fits = gone.iter().filter(|g| same(g, c));
+            let (Some(only), None) = (fits.next(), fits.next()) else { return None };
+            (came.iter().filter(|other| same(only, other)).count() == 1).then_some(only.cost)
+        })
+        .collect()
+}
+
 /// What to do: pushes `(identifier, amount here, amount expected there)`,
 /// takes `(identifier, amount there)`, and the conflicts `(here, there)`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1354,5 +1394,41 @@ mod tests {
         assert_eq!(trade.len(), 1);
         assert_eq!(trade[0].get("menge"), Some(&Value::int(2)));
         assert_eq!(trade[0].get("stueck"), Some(&Value::Bool(true)));
+    }
+
+    fn gone(bt: &str, amount: f64, cost: f64) -> Gone {
+        Gone { bt: bt.into(), quality: 0, stolen: false, amount, cost }
+    }
+
+    fn came(bt: &str, amount: f64) -> Came {
+        Came { bt: bt.into(), quality: 0, stolen: false, amount }
+    }
+
+    #[test]
+    fn the_price_follows_a_move_only_where_exactly_one_row_became_exactly_one_row() {
+        // One gone, one new, the same goods and amount: the price goes along.
+        assert_eq!(costs_of_moves(&[gone("bt-pen", 4.0, 500.0)], &[came("BT-PEN", 4.0)]), [Some(500.0)]);
+        // Split over two rows: no amount fits.
+        assert_eq!(
+            costs_of_moves(&[gone("bt-pen", 4.0, 500.0)], &[came("bt-pen", 1.0), came("bt-pen", 3.0)]),
+            [None, None]
+        );
+        // Two new rows of the same amount: unclear which is the old one.
+        assert_eq!(
+            costs_of_moves(&[gone("bt-pen", 4.0, 500.0)], &[came("bt-pen", 4.0), came("bt-pen", 4.0)]),
+            [None, None]
+        );
+        // Two gone rows that fit one new row: unclear whose price it is.
+        assert_eq!(
+            costs_of_moves(&[gone("bt-pen", 4.0, 500.0), gone("bt-pen", 4.0, 900.0)], &[came("bt-pen", 4.0)]),
+            [None]
+        );
+        // Another goods, another quality or another stolen mark is no match; nothing gone means no price.
+        assert_eq!(costs_of_moves(&[gone("bt-pen", 4.0, 500.0)], &[came("bt-gun", 4.0)]), [None]);
+        let mut other = came("bt-pen", 4.0);
+        other.stolen = true;
+        assert_eq!(costs_of_moves(&[gone("bt-pen", 4.0, 500.0)], &[other]), [None]);
+        assert_eq!(costs_of_moves(&[], &[came("bt-pen", 4.0)]), [None]);
+        assert_eq!(costs_of_moves(&[gone("bt-pen", 4.0, 500.0)], &[came("bt-pen", 3.0)]), [None], "another amount");
     }
 }

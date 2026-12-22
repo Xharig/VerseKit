@@ -254,7 +254,9 @@ pub fn hint(on: bool, look: &Look, since: Option<f64>) -> Hint {
 }
 
 /// The program files that pass the environment on to the game, in lower case.
+#[cfg(windows)]
 const LAUNCHER: &str = "rsi launcher.exe";
+#[cfg(windows)]
 const GAME: &str = "starcitizen.exe";
 
 #[cfg(windows)]
@@ -416,7 +418,8 @@ mod tests {
     }
 
     fn folder(name: &str) -> Folder {
-        let root = std::env::temp_dir().join(format!("versekit-telemetrie-variable-{name}-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("versekit-telemetrie-variable-{name}-{}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let text = root.to_string_lossy().into_owned();

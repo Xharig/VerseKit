@@ -115,6 +115,34 @@ fn main() {
         return;
     }
     let paths = step("Pfade der Kopie", || Paths::for_copy(Host::current(), &copy).expect("a copy"));
+    // `VERSEKIT_MESS_ZAHLEN=1`: the figures of the Stream Deck key "Zahlen": three full counts with a new cache each
+    // (the catalog is loaded and let go each time), one more with the cache of the last (nothing to read), then a wait;
+    // what stays after them is what the key keeps in a running overlay.
+    if std::env::var("VERSEKIT_MESS_ZAHLEN").is_ok() {
+        // The two parts alone first: the money (the files of the finance page) and the catalog of the blueprints.
+        let money = step("Geld: Daten der Finanzseite geladen", || versekit_ui::finance_page::Data::load(&paths));
+        step("Geld: verworfen", || drop(money));
+        let list = step("Baupläne: Katalog geladen", || {
+            versekit_gamedata::list::start_catalog(&paths)
+                .catalog
+                .map(|catalog| versekit_ui::blueprint_list::ListData::load_with(&paths, catalog))
+        });
+        step("Baupläne: verworfen", || drop(list));
+        let mut cache = versekit_ui::deck_numbers::Cache::default();
+        for round in 1..=3 {
+            cache = versekit_ui::deck_numbers::Cache::default();
+            let figures = step(&format!("Zahlen, volle Zählung {round}"), || cache.figures(&paths, 0));
+            if round == 1 {
+                println!("{figures}");
+            }
+        }
+        step("Zahlen, nächster Aufruf (Stempel gleich)", || cache.figures(&paths, 1));
+        for seconds in [30, 60] {
+            std::thread::sleep(Duration::from_secs(seconds));
+            step(&format!("  dazu {seconds} s gewartet"), || ());
+        }
+        return;
+    }
     // The threads of the main window may write into the game folder: it must be a stand-in inside the copy.
     let seen = paths.game_folder().unwrap_or_default().replace('\\', "/").to_lowercase();
     assert!(seen.starts_with(&copy.to_lowercase()), "the game folder of the copy lies outside it: {seen}");

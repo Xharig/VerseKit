@@ -18,8 +18,11 @@ eframe.workspace = true
 egui.workspace = true
 egui_extras = { workspace = true, features = ["svg", "image"] }
 image.workspace = true
+# The writing of the printed stick map, drawn without a window (the same crate and version as the Stream Deck keys).
+ab_glyph = "0.2.32"
 raw-window-handle.workspace = true
 rfd.workspace = true
+serde_json.workspace = true
 versekit-core.workspace = true
 versekit-gamedata.workspace = true
 

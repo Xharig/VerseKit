@@ -31,7 +31,11 @@ use versekit_core::jsonio::Value;
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::paths::Paths;
 use versekit_core::streamdeck::{self, SETTING_ON};
+
+/// The setting that holds the profiles (by name) the note about the new profile beside the old one was understood for.
+const SETTING_PROFILE_NOTE: &str = "streamdeck_profilhinweis_gesehen";
 use versekit_core::streamdeck_fill::{self, Item, Outcome, Record};
+use versekit_core::telemetry::consent::{self, Consent};
 use versekit_core::theme::Scheme;
 
 use crate::settings;
@@ -41,6 +45,8 @@ mod touchportal;
 pub use touchportal::show_touch_portal_page;
 
 const ASK_EVERY: Duration = Duration::from_secs(2);
+/// How often the profiles of the Stream Deck program are read for rivals of the newest one.
+const RIVALS_EVERY: Duration = Duration::from_secs(10);
 
 /// What the overlay reports of the interface.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,6 +63,8 @@ pub struct Report {
     /// The version the installed plugin told, and the one of the plugin file beside VerseKit.
     pub plugin_version: Option<String>,
     pub shipped_version: Option<String>,
+    /// The connected devices with a profile of their own, as the plugin told: id and name.
+    pub devices: Vec<(String, String, Option<u64>)>,
 }
 
 impl Report {
@@ -105,15 +113,19 @@ pub struct StreamDeckState {
     keys_shown: bool,
     /// The page of the device follows the game (`streamdeck_seite_auto`).
     auto_page: bool,
+    /// The page also follows the working mode of the ship (`streamdeck_seite_modus`).
+    auto_mode: bool,
     report: Arc<Mutex<Report>>,
     asked: Option<Instant>,
     asking: Arc<Mutex<bool>>,
-    /// The keyboard lines the player emptied in the game stay empty (off: they get a key too).
-    keep_deleted: bool,
+    /// The keyboard lines the player emptied in the game get a key too; off unless the player ticks it.
+    add_deleted: bool,
     /// The actions of the plan that already have a key are shown (folded under one line until then).
     show_done: bool,
     /// The keys of the plan that move are shown (folded under one line until then).
     show_moves: bool,
+    /// The actions whose suggestion for a key the deck cannot press the player ticked himself: only these are written.
+    confirmed: std::collections::BTreeSet<String>,
     planned: Arc<Mutex<Planned>>,
     planning: bool,
     record: Option<Record>,
@@ -123,6 +135,16 @@ pub struct StreamDeckState {
     /// The actions the names of the record were last asked for.
     record_naming: Option<Vec<String>>,
     message: Option<(String, bool)>,
+    /// The note about older profiles beside the new one (the names it is about, the text); it stands until the player
+    /// has understood it.
+    profile_note: Option<(String, String)>,
+    /// VerseKit profiles bound to the game beside the newest one of their device, and when they were looked for.
+    rivals: Vec<String>,
+    rivals_at: Option<Instant>,
+    /// The kinds of device whose installed profiles are all of an older edition.
+    outdated: Vec<&'static str>,
+    /// „Später“ in the bar about the new profile: hidden until the next start.
+    profile_later: bool,
     /// A message came after a click far down the page (put in, taken back): the page goes up to it once.
     message_in_sight: bool,
     /// When the plugin file was handed to the Stream Deck program.
@@ -139,6 +161,10 @@ pub struct StreamDeckState {
     preview_stamp: Option<String>,
     /// What only the tab Touch Portal keeps.
     touch_portal: touchportal::TouchPortalState,
+    /// Where the consent in the game stands, and when it was looked for.
+    consent: Option<(Instant, Consent)>,
+    /// The player said no (or "later") to the consent: not asked again until the next start.
+    consent_declined: bool,
 }
 
 /// The plan of the game actions the plugin reported, worked out without a click, for the numbers beside the button.
@@ -211,7 +237,58 @@ fn ask(paths: &Paths) -> Option<Report> {
         },
         plugin_version: value.get("plugin_version").and_then(Value::as_str).map(String::from),
         shipped_version: shipped_version(),
+        devices: match value.get("geraete") {
+            Some(Value::Array(list)) => list
+                .iter()
+                .filter_map(|d| {
+                    let text = |key: &str| Some(d.get(key)?.as_str()?.to_string());
+                    let kind = match d.get("art") {
+                        Some(Value::Int(number)) => number.parse().ok(),
+                        _ => None,
+                    };
+                    Some((text("id")?, text("name")?, kind))
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
     })
+}
+
+/// The question for the two lines of the `user.cfg`, or the word that they come after the game: `Some(true)` for a
+/// yes, `Some(false)` for a no. Nothing where they stand already or there is no game.
+pub(crate) fn consent_box(ui: &mut Ui, scheme: &Scheme, consent: Consent) -> Option<bool> {
+    match consent {
+        Consent::NoGame | Consent::Given => None,
+        Consent::Pending => {
+            widgets::status_box(ui, scheme, scheme.accent, "clock", &t("sd_fg_titel"), &t("sd_fg_vorgemerkt"));
+            None
+        }
+        Consent::Missing => {
+            widgets::status_box(ui, scheme, scheme.yellow, "triangle-alert", &t("sd_fg_titel"), &t("sd_fg_frage"));
+            let mut answer = None;
+            ui.horizontal(|row| {
+                let (yes, no) = (t("sd_fg_ja"), t("sd_fg_nein"));
+                if row.add(widgets::Button::new(&yes, ButtonKind::Strong, scheme).icon("check")).clicked() {
+                    answer = Some(true);
+                }
+                if row.add(widgets::Button::new(&no, ButtonKind::Normal, scheme)).clicked() {
+                    answer = Some(false);
+                }
+            });
+            answer
+        }
+    }
+}
+
+/// What came of a yes, in words, and whether it went well.
+pub(crate) fn consent_answer(outcome: consent::Outcome) -> (String, bool) {
+    match outcome {
+        consent::Outcome::Written => (t("sd_fg_geschrieben"), true),
+        consent::Outcome::Already => (t("sd_fg_da"), true),
+        consent::Outcome::Pending => (t("sd_fg_vorgemerkt"), true),
+        consent::Outcome::NoGame => (t("sd_fg_kein_spiel"), false),
+        consent::Outcome::Failed(reason) => (reason, false),
+    }
 }
 
 /// The kind of reason the game is not quiet, without its numbers (the age of a log grows every frame).
@@ -350,6 +427,16 @@ fn work_out_plan(paths: &Paths, in_use: &[String], keep_deleted: bool) -> Result
     let hotkeys: Vec<versekit_core::overlay::Hotkey> =
         versekit_core::overlay::HotkeyChoice::read_all(paths).iter().filter_map(|c| c.hotkey()).collect();
     let mut items = streamdeck_fill::plan(in_use, &own, &profile, &hotkeys, keep_deleted);
+    // A key the player put back himself on the card of missing bindings stays, safe for the deck or not.
+    streamdeck_fill::keep_chosen(&mut items, &streamdeck_fill::chosen(paths));
+    streamdeck_fill::keep_players(paths, &mut items);
+    // Where the card of missing bindings would put a key of the player's back, it comes first.
+    if items
+        .iter()
+        .any(|item| item.outcome != Outcome::HasKey && streamdeck_fill::count(std::slice::from_ref(item)).addable > 0)
+    {
+        streamdeck_fill::wait_for_card(&mut items, &crate::joysticks_carry::lost_actions(paths));
+    }
     let name_of = action_namer(paths, &profile);
     // The action the key alone presses, by its name: the line of the plan says it.
     for item in &mut items {
@@ -362,12 +449,78 @@ fn work_out_plan(paths: &Paths, in_use: &[String], keep_deleted: bool) -> Result
 }
 
 impl StreamDeckState {
+    /// Opens the profile files of these kinds of device with the Stream Deck program; the plugin file instead while
+    /// the installed plugin does not bring them yet. Never both: the program asks by itself after a new plugin.
+    fn open_profiles(&mut self, bases: &[&str]) {
+        if self.copy {
+            return;
+        }
+        match self.shipped_files(bases) {
+            Some(files) => self.open_files(&files),
+            None => self.set_up(),
+        }
+    }
+
+    /// The profile files of the installed plugin for these kinds of device; `None` while it does not bring them.
+    fn shipped_files(&self, bases: &[&str]) -> Option<Vec<std::path::PathBuf>> {
+        let paths = self.paths.as_ref()?;
+        let folder = streamdeck::installed_profiles_folder(&paths.host)?;
+        streamdeck::profile_files(&folder, bases, versekit_core::language::current(), streamdeck::PROFILE_EDITION)
+    }
+
+    /// The profile files the connected decks still need, where the installed plugin brings them already; `None`
+    /// while that plugin is older than the shipped one, which then has to be opened first.
+    fn wanted_files(&self) -> Option<Vec<std::path::PathBuf>> {
+        let paths = self.paths.as_ref()?;
+        if lock(&self.report).plugin_old() {
+            return None;
+        }
+        let installed = streamdeck::elgato_profiles(&streamdeck::elgato_profile_folders(&paths.host));
+        let kinds = lock(&self.report).devices.iter().filter_map(|d| d.2).collect::<Vec<u64>>();
+        let mut bases: Vec<&str> = kinds
+            .into_iter()
+            .filter_map(streamdeck::profile_base)
+            .filter(|base| !installed.iter().any(|p| p.base == Some(*base) && p.edition >= streamdeck::PROFILE_EDITION))
+            .collect();
+        bases.sort_unstable();
+        bases.dedup();
+        self.shipped_files(&bases)
+    }
+
+    fn open_files(&mut self, files: &[std::path::PathBuf]) {
+        let mut opened = true;
+        for file in files {
+            opened &= versekit_core::browser::open_stream_deck_profile(file);
+        }
+        self.message = Some(if opened {
+            (t("sd_s_profil_geoeffnet"), true)
+        } else {
+            (tf("sd_s_oeffnen_fehler", &[("0", Arg::from("streamDeckProfile"))]), false)
+        });
+        self.message_in_sight = true;
+    }
+
+    /// Looks for rivals of the newest profile, not more often than every [`RIVALS_EVERY`]; a copy of the data reads
+    /// none.
+    fn follow_rivals(&mut self) {
+        if self.copy || self.rivals_at.is_some_and(|at| at.elapsed() < RIVALS_EVERY) {
+            return;
+        }
+        let Some(paths) = &self.paths else { return };
+        self.rivals_at = Some(Instant::now());
+        let folders = streamdeck::elgato_profile_folders(&paths.host);
+        let profiles = streamdeck::elgato_profiles(&folders);
+        self.rivals = streamdeck::rival_profiles(&profiles);
+        self.outdated = streamdeck::outdated_profiles(&profiles, streamdeck::PROFILE_EDITION);
+    }
+
     /// The page on these data; `copy` for a copy of the data, where the interface does not run.
     pub fn with_paths(paths: &Paths, copy: bool) -> StreamDeckState {
         let on = paths.setting_bool(SETTING_ON, false);
         let compact = paths.setting_bool(streamdeck::SETTING_DIAL_COMPACT, false);
         let keys_shown = paths.setting_bool(streamdeck::SETTING_KEYS_SHOWN, false);
         let auto_page = paths.setting_bool(streamdeck::SETTING_AUTO_PAGE, true);
+        let auto_mode = paths.setting_bool(streamdeck::SETTING_AUTO_PAGE_MODE, true);
         let record = streamdeck_fill::load_record(paths);
         StreamDeckState {
             paths: Some(Paths::new(paths.host.clone())),
@@ -376,6 +529,7 @@ impl StreamDeckState {
             compact,
             keys_shown,
             auto_page,
+            auto_mode,
             record,
             ..StreamDeckState::default()
         }
@@ -421,6 +575,7 @@ impl StreamDeckState {
         let mut state = StreamDeckState {
             on: true,
             auto_page: true,
+            auto_mode: true,
             report: Arc::new(Mutex::new(report)),
             counted: Arc::new(Mutex::new(Some(counted))),
             ..StreamDeckState::default()
@@ -450,6 +605,13 @@ impl StreamDeckState {
         }
     }
 
+    fn set_auto_mode(&mut self, on: bool) {
+        self.auto_mode = on;
+        if let Some(paths) = &self.paths {
+            paths.set_setting(streamdeck::SETTING_AUTO_PAGE_MODE, Value::Bool(on));
+        }
+    }
+
     fn set_on(&mut self, on: bool) {
         self.on = on;
         if let Some(paths) = &self.paths {
@@ -459,6 +621,52 @@ impl StreamDeckState {
                 versekit_core::window_signal::Role::Overlay,
                 versekit_core::window_signal::Signal::Settings,
             );
+        }
+    }
+
+    /// Where the consent in the game stands, read now and then; `NoGame` for a copy of the data.
+    fn consent(&mut self) -> Consent {
+        if self.on { self.consent_read() } else { Consent::NoGame }
+    }
+
+    /// [`Self::consent`], also while the interface is off.
+    fn consent_read(&mut self) -> Consent {
+        let Some(paths) = self.paths.as_ref().filter(|_| !self.copy) else { return Consent::NoGame };
+        match self.consent {
+            Some((at, consent)) if at.elapsed() < ASK_EVERY => consent,
+            _ => {
+                let consent = consent::state(paths);
+                self.consent = Some((Instant::now(), consent));
+                consent
+            }
+        }
+    }
+
+    /// The player said yes: the two lines are written, or noted while the game runs.
+    fn give_consent(&mut self) {
+        let Some(paths) = self.paths.as_ref().filter(|_| !self.copy) else { return };
+        self.message = Some(consent_answer(consent::give(paths)));
+        self.consent = None;
+    }
+
+    /// The part of the setup assistant: the question for the consent, only where the Stream Deck program is there.
+    pub(crate) fn consent_part(&mut self, ui: &mut Ui, scheme: &Scheme) {
+        if !self.paths.as_ref().is_some_and(|paths| streamdeck::app_installed(&paths.host)) {
+            return;
+        }
+        let consent = self.consent_read();
+        if consent == Consent::NoGame {
+            return;
+        }
+        ui.add_space(14.0);
+        widgets::heading(ui, scheme, &t("sd_fg_titel"));
+        match consent_box(ui, scheme, consent) {
+            Some(true) => self.give_consent(),
+            Some(false) => self.consent_declined = true,
+            None => {}
+        }
+        if consent == Consent::Given {
+            ui.label(t("sd_fg_da"));
         }
     }
 
@@ -503,7 +711,7 @@ impl StreamDeckState {
             Paths::new(paths.host.clone()),
             self.counted.clone(),
             self.counting.clone(),
-            self.keep_deleted,
+            !self.add_deleted,
             ui.ctx().clone(),
         );
         let lang = versekit_core::language::current();
@@ -528,16 +736,22 @@ impl StreamDeckState {
         ui.ctx().request_repaint_after(ASK_EVERY);
     }
 
-    /// How many game actions of the deck have no key on the keyboard, and whether the game runs (then nothing can
-    /// be put in); `None` while nothing is counted or nothing is missing.
+    /// How many keys the bar offers to put in ([`bar_count`]), and whether the game runs (then nothing can be put in);
+    /// `None` while nothing is counted or there is nothing to put in.
     pub fn missing(&self) -> Option<(usize, bool)> {
         if !self.on || self.copy {
             return None;
         }
         let counted = lock(&self.counted).clone()?;
         let (items, _) = counted.items.ok()?;
-        let missing = streamdeck_fill::count(&items).without_key;
+        let missing = bar_count(&items).0;
         (missing > 0).then_some((missing, counted.quiet.is_err()))
+    }
+
+    /// Whether every key the bar counts has a key, but one the deck finds not safe.
+    fn only_unsafe(&self) -> bool {
+        let counted = lock(&self.counted).clone();
+        counted.and_then(|c| c.items.ok()).is_some_and(|(items, _)| bar_count(&items).1)
     }
 
     /// While keys are missing the preview stands open by itself, unless the player closed it for this state of the
@@ -592,6 +806,9 @@ impl StreamDeckState {
                 t("sd_f_alle_da")
             } else if count.deleted == count.without_key {
                 t("sd_f_nur_geloescht")
+            } else if items.iter().any(|item| matches!(item.outcome, Outcome::Unreachable(_))) {
+                let own = items.iter().filter(|item| matches!(item.outcome, Outcome::Unreachable(_))).count();
+                tf("sd_f_nur_eigene", &[("0", Arg::from(own))])
             } else {
                 t("sd_f_nichts_frei")
             })
@@ -700,16 +917,28 @@ impl StreamDeckState {
         if !self.on {
             self.set_on(true);
         }
+        // Setting up asks for the consent again, also after a no.
+        self.consent_declined = false;
+        self.consent = None;
+        // With the plugin installed already, the program does not ask again: the profiles are opened themselves.
+        if !self.copy
+            && let Some(files) = self.wanted_files()
+        {
+            self.open_files(&files);
+            return;
+        }
         if versekit_core::browser::open_stream_deck_plugin(&file) {
             self.opened = Some(Instant::now());
-            let mut text = t("sd_s_bestaetigen");
+            let text = t("sd_s_bestaetigen");
             if let Some(paths) = &self.paths {
                 let folders = streamdeck::elgato_profile_folders(&paths.host);
-                if let Some(spare) =
-                    spare_profiles_text(&streamdeck::spare_profiles(&streamdeck::elgato_profiles(&folders)))
+                let spare = streamdeck::spare_profiles(&streamdeck::elgato_profiles(&folders));
+                // Once understood for these very profiles, the note does not come again.
+                let key = spare.join("|");
+                if let Some(note) = spare_profiles_text(&spare)
+                    && paths.setting(SETTING_PROFILE_NOTE).as_deref() != Some(key.as_str())
                 {
-                    text.push_str("\n\n");
-                    text.push_str(&spare);
+                    self.profile_note = Some((key, note));
                 }
             }
             self.message = Some((text, true));
@@ -729,7 +958,7 @@ impl StreamDeckState {
         *lock(&self.planned) = None;
         self.preview_stamp = lock(&self.counted).as_ref().map(|c| c.key.2.clone());
         let (paths, planned, keep, ctx) =
-            (Paths::new(paths.host.clone()), self.planned.clone(), self.keep_deleted, ui.ctx().clone());
+            (Paths::new(paths.host.clone()), self.planned.clone(), !self.add_deleted, ui.ctx().clone());
         let lang = versekit_core::language::current();
         let spawned = std::thread::Builder::new().name("streamdeck-plan".into()).spawn(move || {
             let result = versekit_core::language::with_language(lang, || work_out_plan(&paths, &in_use, keep));
@@ -825,10 +1054,34 @@ impl StreamDeckState {
 /// player wants to put them in: the page of the keys opens with the preview.
 /// The text of the bar: how many keys of the deck have no binding (one key in the singular), and that the game
 /// must be closed first while it runs, or `wait` (the time left after a game that ended lately).
+#[cfg(test)]
 fn missing_text(lang: versekit_core::language::Lang, missing: usize, game_runs: bool, wait: Option<&str>) -> String {
+    bar_text(lang, missing, false, game_runs, wait)
+}
+
+/// What the bar of the overview counts: only the keys that are missing and VerseKit may put in. A key of the player's
+/// that stays, a suggestion still to be ticked and a line he emptied are no reason for the bar. The second value: all
+/// counted keys replace a key the deck finds not safe.
+fn bar_count(items: &[Item]) -> (usize, bool) {
+    let count = streamdeck_fill::count(items);
+    let only_replaced =
+        !items.iter().any(|i| matches!(i.outcome, Outcome::Add(_) | Outcome::Move { .. } | Outcome::Refill(_)));
+    (count.addable, count.addable > 0 && only_replaced)
+}
+
+/// [`missing_text`]; `only_unsafe` where every counted key has a key in the game that the deck finds not safe: that is
+/// no key without a binding, and the bar says so.
+fn bar_text(
+    lang: versekit_core::language::Lang,
+    missing: usize,
+    only_unsafe: bool,
+    game_runs: bool,
+    wait: Option<&str>,
+) -> String {
     use versekit_core::language::{t_in, tf_in};
-    let mut message =
-        if missing == 1 { t_in(lang, "sd_leiste_1") } else { tf_in(lang, "sd_leiste", &[("0", Arg::from(missing))]) };
+    let (one, many) =
+        if only_unsafe { ("sd_leiste_unsicher_1", "sd_leiste_unsicher") } else { ("sd_leiste_1", "sd_leiste") };
+    let mut message = if missing == 1 { t_in(lang, one) } else { tf_in(lang, many, &[("0", Arg::from(missing))]) };
     if game_runs {
         message.push(' ');
         match wait {
@@ -839,16 +1092,72 @@ fn missing_text(lang: versekit_core::language::Lang, missing: usize, game_runs: 
     message
 }
 
+/// The bar about a new edition of the shipped profile, on every page: one click sets it up.
+pub fn profile_bar(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
+    if state.paths.is_none() || state.profile_later {
+        return;
+    }
+    state.follow_rivals();
+    if state.outdated.is_empty() {
+        return;
+    }
+    let (message, now_word, later_word) = (t("sd_leiste_profil"), t("sd_leiste_profil_jetzt"), t("hf_update_spaeter"));
+    let texts = settings::UpdateTexts {
+        message: &message,
+        update: &now_word,
+        news: &later_word,
+        update_blocked: None,
+        urgent: true,
+    };
+    let choice = settings::keys_bar(ui, scheme, &texts);
+    ui.add_space(4.0);
+    match choice {
+        Some(settings::UpdateChoice::Update) => {
+            let bases = state.outdated.clone();
+            state.open_profiles(&bases);
+            // The page says what came of it; the bar comes back at the next start while the old profile is the only one.
+            state.profile_later = true;
+        }
+        Some(settings::UpdateChoice::News) => state.profile_later = true,
+        None => {}
+    }
+}
+
 pub fn missing_bar(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) -> bool {
     if state.paths.is_none() || state.bar_hidden {
         return false;
     }
     state.keep_asking(ui);
     state.keep_counting(ui);
+    if state.consent() == Consent::Missing && !state.consent_declined {
+        let (message, now_word, later_word) = (t("sd_fg_leiste"), t("sd_fg_ja"), t("hf_update_spaeter"));
+        let texts = settings::UpdateTexts {
+            message: &message,
+            update: &now_word,
+            news: &later_word,
+            update_blocked: None,
+            urgent: false,
+        };
+        let choice = settings::keys_bar(ui, scheme, &texts);
+        ui.add_space(4.0);
+        return match choice {
+            // The page shows what came of it.
+            Some(settings::UpdateChoice::Update) => {
+                state.give_consent();
+                true
+            }
+            Some(settings::UpdateChoice::News) => {
+                state.consent_declined = true;
+                false
+            }
+            None => false,
+        };
+    }
     let Some((missing, game_runs)) = state.missing() else { return false };
     let wait = state.counting_down().then(|| state.wait_text()).flatten();
     state.keep_counting_down(ui);
-    let message = missing_text(versekit_core::language::current(), missing, game_runs, wait.as_deref());
+    let message =
+        bar_text(versekit_core::language::current(), missing, state.only_unsafe(), game_runs, wait.as_deref());
     let (now_word, later_word) = (t("sd_leiste_jetzt"), t("hf_update_spaeter"));
     let texts = settings::UpdateTexts {
         message: &message,
@@ -959,24 +1268,19 @@ fn plan_line(item: &Item, name: &str) -> String {
             let shown = versekit_core::controls::input_readable(input, Some(versekit_core::joysticks::Kind::Keyboard));
             tf("sd_f_maus", &[("0", Arg::from(shown))])
         }
-        // „Alt Gr + P wird Alt + Umschalt + B, weil Alt Gr im Spiel auch P allein auslöst: Energie Waffen“.
-        Outcome::Relocate { from, key, alone, .. } => {
+        // „Vorschlag: Alt Gr + P wird Strg rechts + A, weil das Deck Alt Gr nicht zuverlässig drücken kann; P allein
+        // löst im Spiel auch aus: Energie Waffen“.
+        Outcome::Relocate { from, key, alone, .. } | Outcome::Suggest { from, key, alone, .. } => {
             let kind = Some(versekit_core::joysticks::Kind::Keyboard);
             let readable = |input: &str| versekit_core::controls::input_readable(input, kind);
-            // „Strg + Umschalt + L wird Strg rechts + A, weil Umschalt im Spiel allein schon etwas auslöst: Nachbrenner“.
-            let (third, keys) = if streamdeck_fill::alt_gr(from) {
-                (readable(from.rsplit('+').next().unwrap_or(from)), ("sd_f_umziehen", "sd_f_umziehen_mit"))
-            } else {
-                (readable(&busy_of(from)), ("sd_f_umziehen_taste", "sd_f_umziehen_taste_mit"))
-            };
-            let args = [("0", Arg::from(readable(from))), ("1", Arg::from(readable(key))), ("2", Arg::from(third))];
+            let args = [("0", Arg::from(readable(from))), ("1", Arg::from(readable(key)))];
             match alone {
                 Some(alone) => {
                     let mut with = args.to_vec();
-                    with.push(("3", Arg::from(alone.as_str())));
-                    tf(keys.1, &with)
+                    with.push(("2", Arg::from(alone.as_str())));
+                    tf("sd_f_vorschlag_mit", &with)
                 }
-                None => tf(keys.0, &args),
+                None => tf("sd_f_vorschlag", &args),
             }
         }
         Outcome::Restore { from, factory, .. } => {
@@ -992,6 +1296,10 @@ fn plan_line(item: &Item, name: &str) -> String {
         Outcome::Refill(key) => {
             let shown = versekit_core::controls::input_readable(key, Some(versekit_core::joysticks::Kind::Keyboard));
             tf("sd_f_wieder", &[("0", Arg::from(shown))])
+        }
+        Outcome::Kept(input) | Outcome::Unreachable(input) => {
+            let shown = versekit_core::controls::input_readable(input, Some(versekit_core::joysticks::Kind::Keyboard));
+            tf(item.outcome.text_key(), &[("0", Arg::from(shown))])
         }
         other => t(other.text_key()),
     };
@@ -1023,6 +1331,36 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
         let shown = widgets::status_box(ui, scheme, tone, icon, &t("hf_streamdeck"), &text);
         if std::mem::take(&mut state.message_in_sight) {
             shown.scroll_to_me(Some(egui::Align::Min));
+        }
+        ui.add_space(6.0);
+    }
+    let consent = state.consent();
+    if consent != Consent::Missing || !state.consent_declined {
+        match consent_box(ui, scheme, consent) {
+            Some(true) => state.give_consent(),
+            Some(false) => state.consent_declined = true,
+            None => {}
+        }
+        if matches!(consent, Consent::Missing | Consent::Pending) {
+            ui.add_space(6.0);
+        }
+    }
+    state.follow_rivals();
+    if !state.rivals.is_empty() {
+        let names = state.rivals.join(", ");
+        let note = tf("sd_s_profil_rivalen", &[("0", Arg::from(names.as_str()))]);
+        widgets::status_box(ui, scheme, scheme.yellow, "triangle-alert", &t("hf_streamdeck"), &note);
+        ui.add_space(6.0);
+    }
+    if let Some((key, note)) = state.profile_note.clone() {
+        widgets::status_box(ui, scheme, scheme.accent, "circle-check", &t("hf_streamdeck"), &note);
+        let word = t("sd_s_profil_verstanden");
+        let button = widgets::Button::new(&word, ButtonKind::Normal, scheme).icon("circle-check");
+        if ui.add(button).on_hover_text(t("sd_s_profil_verstanden_h")).clicked() {
+            if let Some(paths) = &state.paths {
+                paths.set_setting(SETTING_PROFILE_NOTE, Value::str(key.as_str()));
+            }
+            state.profile_note = None;
         }
         ui.add_space(6.0);
     }
@@ -1060,6 +1398,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
     let fill_rows = 1 + moved_rows + wait_rows + plan_rows + record_rows;
     let mut switched = None;
     let mut auto_switched = None;
+    let mut mode_switched = None;
     let mut set_up = false;
     let mut elgato = false;
     let mut check = false;
@@ -1075,7 +1414,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
         ui,
         scheme,
         "streamdeck",
-        &[(plugin.as_str(), 7), (fill.as_str(), fill_rows)],
+        &[(plugin.as_str(), 8), (fill.as_str(), fill_rows)],
         &mut |ui, g, r| {
             match (g, r) {
                 (0, 0) => {
@@ -1118,6 +1457,21 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
                             .blocked(copy.then_some(reason.as_str()));
                         set_up = row.add(button).clicked() && !copy;
                     });
+                    // One row for each connected deck, to give a single one its profile, also one plugged in later.
+                    let devices = lock(&state.report).devices.clone();
+                    for (_, name, kind) in devices {
+                        let Some(base) = kind.and_then(streamdeck::profile_base) else { continue };
+                        settings::setting_row(ui, scheme, &name, "", false, |row| {
+                            let word = t("sd_s_profil_installieren");
+                            let reason = t("sd_s_kopie");
+                            let button = widgets::Button::new(&word, ButtonKind::Normal, scheme)
+                                .icon("plug-zap")
+                                .blocked(copy.then_some(reason.as_str()));
+                            if row.add(button).clicked() && !copy {
+                                state.open_profiles(&[base]);
+                            }
+                        });
+                    }
                 }
                 (0, 4) => {
                     let name = t("sd_s_regler_kompakt");
@@ -1140,6 +1494,18 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
                         switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
                         if switch.changed() {
                             keys_switched = Some(on);
+                        }
+                    });
+                }
+                (0, 6) => {
+                    let name = t("sd_s_seite_modus");
+                    settings::setting_row(ui, scheme, &name, &t("sd_s_seite_modus_h"), false, |row| {
+                        let mut on = state.auto_mode;
+                        let switch = row.add_enabled(!copy && state.auto_page, widgets::Toggle::new(&mut on, scheme));
+                        let enabled = switch.enabled();
+                        switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
+                        if switch.changed() {
+                            mode_switched = Some(on);
                         }
                     });
                 }
@@ -1185,7 +1551,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
                     let r = r - 1 - moved_rows - wait_rows;
                     if let Some((items, names)) = &plan {
                         if r == 0 {
-                            let adds = items.iter().any(|i| {
+                            let adds = streamdeck_fill::confirm(items, &state.confirmed).iter().any(|i| {
                                 matches!(
                                     i.outcome,
                                     Outcome::Add(_)
@@ -1210,15 +1576,19 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
                         let r = r - 1;
                         if r == 0 && deleted_rows > 0 {
                             let head = tf("sd_f_geloescht_kopf", &[("0", Arg::from(deleted.len()))]);
-                            let which = if state.keep_deleted { "sd_f_geloescht_zeile" } else { "sd_f_geloescht_mit" };
-                            let line = tf(which, &[("0", Arg::from(deleted.join(", ").as_str()))]);
+                            let which = if state.add_deleted { "sd_f_geloescht_mit" } else { "sd_f_geloescht_zeile" };
+                            let line = format!(
+                                "{} {}",
+                                t("sd_f_geloescht_satz"),
+                                tf(which, &[("0", Arg::from(deleted.join(", ").as_str()))])
+                            );
                             widgets::status_box(ui, scheme, scheme.yellow, "triangle-alert", &head, &line);
                             return;
                         }
                         if r == 1 && deleted_rows > 1 {
                             let name = t("sd_f_auch_geloeschte");
                             settings::setting_row(ui, scheme, &name, &t("sd_f_auch_geloeschte_h"), false, |row| {
-                                let mut on = !state.keep_deleted;
+                                let mut on = state.add_deleted;
                                 let switch = row.add(widgets::Toggle::new(&mut on, scheme));
                                 let enabled = switch.enabled();
                                 switch.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &name));
@@ -1231,6 +1601,28 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
                         let r = r - deleted_rows;
                         match rows_of_plan.get(r) {
                             Some(PlanRow::Item(i)) => {
+                                if matches!(items[*i].outcome, Outcome::Suggest { .. }) {
+                                    // A key the deck cannot press: a suggestion, never ticked beforehand.
+                                    let action = items[*i].action.clone();
+                                    let mut on = state.confirmed.contains(&action);
+                                    ui.horizontal_wrapped(|row| {
+                                        let name = t("sd_f_vorschlag_haken");
+                                        let switch = row.add(widgets::Toggle::new(&mut on, scheme));
+                                        let enabled = switch.enabled();
+                                        let label = format!("{name}: {}", names[*i]);
+                                        switch
+                                            .widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, on, &label));
+                                        row.label(plan_line(&items[*i], &names[*i]));
+                                        if switch.changed() {
+                                            if on {
+                                                state.confirmed.insert(action.clone());
+                                            } else {
+                                                state.confirmed.remove(&action);
+                                            }
+                                        }
+                                    });
+                                    return;
+                                }
                                 ui.label(plan_line(&items[*i], &names[*i]));
                                 return;
                             }
@@ -1316,12 +1708,15 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
     }
     // The plan and the count are worked out again with the new choice.
     if let Some(on) = deleted_switched {
-        state.keep_deleted = !on;
+        state.add_deleted = on;
         state.counted_at = None;
         state.start_plan(ui);
     }
     if let Some(on) = auto_switched {
         state.set_auto_page(on);
+    }
+    if let Some(on) = mode_switched {
+        state.set_auto_mode(on);
     }
     if set_up {
         state.set_up();
@@ -1334,7 +1729,8 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut StreamDeckState) {
         state.start_plan(ui);
     }
     if write && let Some((items, _)) = &plan {
-        state.write_plan(items);
+        state.write_plan(&streamdeck_fill::confirm(items, &state.confirmed));
+        state.confirmed.clear();
         state.message_in_sight = true;
     }
     if cancel {
@@ -1494,8 +1890,114 @@ mod tests {
     }
 
     #[test]
+    fn the_note_about_the_copy_of_the_profile_stands_until_it_is_understood_and_then_stays_away() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable as _;
+        let _language = crate::language_lock();
+        let home =
+            std::env::temp_dir().join(format!("versekit-sd-profilhinweis-{}", versekit_core::testdir::run_tag()));
+        std::fs::create_dir_all(&home).expect("folder");
+        let text = home.to_string_lossy().into_owned();
+        let host = versekit_core::paths::Host::new(
+            versekit_core::pypath::Flavor::native(),
+            &[(versekit_core::envvars::ENV_HOME, text.as_str())],
+            &text,
+        );
+        let paths = Paths::new(host);
+        for language in [versekit_core::language::Choice::De, versekit_core::language::Choice::En] {
+            versekit_core::language::set_thread_language(language);
+            let note = spare_profiles_text(&["VerseKit Neo".into()]).expect("note");
+            assert!(note.contains(if language == versekit_core::language::Choice::De { "Kopie" } else { "copy" }));
+            let mut state = StreamDeckState::with_paths(&paths, false);
+            state.profile_note = Some(("VerseKit Neo".into(), note));
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(1000.0, 700.0))
+                .with_context_setup(crate::install)
+                .with_accessibility_check(false)
+                .allow_missing_glyphs()
+                .build_ui_state(
+                    |ui, state: &mut StreamDeckState| {
+                        egui::ScrollArea::vertical()
+                            .show(ui, |ui| show_page(ui, versekit_core::theme::current(), state));
+                    },
+                    state,
+                );
+            harness.run_steps(3);
+            assert!(harness.query_by_label_contains("VerseKit Neo").is_some(), "the note stands");
+            harness.get_by_label(&t("sd_s_profil_verstanden")).click();
+            harness.run_steps(3);
+            assert!(harness.query_by_label_contains("VerseKit Neo").is_none(), "gone once understood");
+            assert_eq!(paths.setting(SETTING_PROFILE_NOTE).as_deref(), Some("VerseKit Neo"), "kept for these profiles");
+        }
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn the_consent_is_asked_for_written_on_a_yes_and_left_alone_on_a_no() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable as _;
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        for yes in [false, true] {
+            let home =
+                std::env::temp_dir().join(format!("versekit-sd-freigabe-{yes}-{}", versekit_core::testdir::run_tag()));
+            let _ = std::fs::remove_dir_all(&home);
+            let game = home.join("StarCitizen").join("LIVE");
+            std::fs::create_dir_all(&game).expect("folder");
+            std::fs::write(game.join("build_manifest.id"), "{\"Data\": {\"Branch\": \"sc-alpha-5.0.0\"}}")
+                .expect("manifest");
+            // A log written long ago: the folder counts as the game and the game as closed.
+            std::fs::write(game.join("Game.log"), "x").expect("log");
+            let long_ago = std::time::SystemTime::now() - Duration::from_secs(7200);
+            let log = std::fs::File::options().write(true).open(game.join("Game.log"));
+            log.and_then(|file| file.set_modified(long_ago)).expect("age");
+            let text = home.to_string_lossy().replace('\\', "/");
+            let folder = game.to_string_lossy().replace('\\', "/");
+            let host = versekit_core::paths::Host::new(
+                versekit_core::pypath::Flavor::Posix,
+                &[
+                    (versekit_core::envvars::ENV_HOME, text.as_str()),
+                    (versekit_core::game_start::ENV_NO_PROCESS, "1"),
+                    (versekit_core::paths::ENV_INSTALL_DIR, folder.as_str()),
+                ],
+                &text,
+            );
+            let paths = Paths::new(host);
+            paths.set_setting(SETTING_ON, Value::Bool(true));
+            let mut harness = Harness::builder()
+                .with_size(egui::vec2(1000.0, 700.0))
+                .with_context_setup(crate::install)
+                .with_accessibility_check(false)
+                .allow_missing_glyphs()
+                .build_ui_state(
+                    |ui, state: &mut StreamDeckState| {
+                        egui::ScrollArea::vertical()
+                            .show(ui, |ui| show_page(ui, versekit_core::theme::current(), state));
+                    },
+                    StreamDeckState::with_paths(&paths, false),
+                );
+            harness.run_steps(3);
+            harness.get_by_label(&t(if yes { "sd_fg_ja" } else { "sd_fg_nein" })).click();
+            harness.run_steps(3);
+            let cfg = std::fs::read_to_string(game.join("user.cfg")).unwrap_or_default();
+            if yes {
+                assert!(cfg.contains("server.game.telemetry.trigger.actions.enabled = 1"), "{cfg}");
+                assert!(cfg.contains("server.game.telemetry.enabled = 1"), "{cfg}");
+                assert!(harness.query_by_label_contains(&t("sd_fg_geschrieben")).is_some(), "said so");
+            } else {
+                assert!(cfg.is_empty(), "nothing written after a no: {cfg}");
+                assert!(harness.query_by_label_contains(&t("sd_fg_frage")).is_none(), "not asked again");
+            }
+            let _ = std::fs::remove_dir_all(home);
+        }
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::Auto);
+    }
+
+    #[test]
     fn the_switch_to_show_the_keys_is_off_at_first_and_kept_in_the_settings() {
-        let home = std::env::temp_dir().join(format!("versekit-sd-tasten-anzeigen-{}", std::process::id()));
+        let home =
+            std::env::temp_dir().join(format!("versekit-sd-tasten-anzeigen-{}", versekit_core::testdir::run_tag()));
         std::fs::create_dir_all(&home).expect("folder");
         let text = home.to_string_lossy().into_owned();
         let host = versekit_core::paths::Host::new(
@@ -1583,6 +2085,93 @@ mod tests {
         );
     }
 
+    /// The bar that asks for the permission, in both languages: the picture of the guide. With `VERSEKIT_PICTURES` set
+    /// the pictures are kept in that folder.
+    #[test]
+    fn the_bar_of_the_permission_is_the_picture_of_the_guide() {
+        use crate::test_picture::{dark_and_light, frame, keep};
+        use versekit_core::language::Choice;
+        let _guard = crate::language_lock();
+        let scheme = dark_and_light()[0];
+        for (language, name) in [(Choice::De, "freigabe.png"), (Choice::En, "freigabe-en.png")] {
+            versekit_core::language::set_thread_language(language);
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            crate::apply(&ctx, scheme);
+            let image = frame(&ctx, scheme, egui::vec2(381.0, 24.0), 2.0, |ui| {
+                let (message, now, later) = (t("sd_fg_leiste"), t("sd_fg_ja"), t("hf_update_spaeter"));
+                let texts = settings::UpdateTexts {
+                    message: &message,
+                    update: &now,
+                    news: &later,
+                    update_blocked: None,
+                    urgent: false,
+                };
+                settings::keys_bar(ui, scheme, &texts);
+            });
+            let first = image.get_pixel(0, 0);
+            assert!(image.pixels().any(|p| p != first), "{name}: the bar is drawn");
+            if let Some(path) = keep(&image, name) {
+                eprintln!("picture: {}", path.display());
+            }
+        }
+    }
+
+    /// The bar about the new profile shows while a device has only an older one, in both languages at a narrow
+    /// width; „Später“ puts it away. The state is on a copy of the data, so nothing is read or opened.
+    #[test]
+    fn the_bar_about_the_new_profile_shows_and_can_be_put_away() {
+        use crate::test_picture::{dark_and_light, frame, keep};
+        use versekit_core::language::Choice;
+        let _guard = crate::language_lock();
+        let scheme = dark_and_light()[0];
+        let folder = versekit_core::testdir::Dir::new("sd-profilleiste");
+        let text = folder.path().to_string_lossy().into_owned();
+        let host = versekit_core::paths::Host::new(
+            versekit_core::pypath::Flavor::native(),
+            &[(versekit_core::envvars::ENV_HOME, text.as_str())],
+            &text,
+        );
+        let mut state = StreamDeckState::with_paths(&Paths::new(host), true);
+        for (language, name) in [(Choice::De, "neues-profil.png"), (Choice::En, "neues-profil-en.png")] {
+            versekit_core::language::set_thread_language(language);
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            crate::apply(&ctx, scheme);
+            let empty = frame(&ctx, scheme, egui::vec2(381.0, 60.0), 2.0, |ui| profile_bar(ui, scheme, &mut state));
+            state.outdated = vec!["VerseKit-StreamDeck-XL"];
+            let image = frame(&ctx, scheme, egui::vec2(381.0, 60.0), 2.0, |ui| profile_bar(ui, scheme, &mut state));
+            assert!(empty.pixels().zip(image.pixels()).any(|(a, b)| a != b), "{name}: the bar is drawn");
+            if let Some(path) = keep(&image, name) {
+                eprintln!("picture: {}", path.display());
+            }
+            state.profile_later = true;
+            let put_away = frame(&ctx, scheme, egui::vec2(381.0, 60.0), 2.0, |ui| profile_bar(ui, scheme, &mut state));
+            assert!(put_away.pixels().eq(empty.pixels()), "{name}: put away");
+            state.profile_later = false;
+            state.outdated.clear();
+        }
+    }
+
+    #[test]
+    fn hints_alone_bring_no_bar() {
+        let item = |outcome| Item { action: "a".into(), group: "g".into(), outcome };
+        let mut items: Vec<Item> = (0..5).map(|_| item(Outcome::Unreachable("ralt+p".into()))).collect();
+        items.push(item(Outcome::HasKey));
+        items.push(item(Outcome::Kept("lshift+r".into())));
+        items.push(item(Outcome::Deleted));
+        items.push(item(Outcome::Suggest {
+            from: "ralt+o".into(),
+            key: "rctrl+a".into(),
+            alone: None,
+            factory: true,
+            on_mouse: false,
+        }));
+        assert_eq!(bar_count(&items), (0, false), "nothing VerseKit may put in: no bar");
+        items.push(item(Outcome::Add("rctrl+b".into())));
+        assert_eq!(bar_count(&items), (1, false));
+    }
+
     #[test]
     fn a_plan_line_names_the_action_and_what_happens() {
         let add = Item { action: "v_eject".into(), group: "g".into(), outcome: Outcome::Add("ralt+b".into()) };
@@ -1593,8 +2182,8 @@ mod tests {
         let key =
             versekit_core::controls::input_readable("lalt+lshift+b", Some(versekit_core::joysticks::Kind::Keyboard));
         assert_eq!(plan_line(&filled, "X"), format!("X: {}", tf("sd_f_wieder", &[("0", Arg::from(key))])));
-        // Deleted lines get a key unless the player switches it off.
-        assert!(!StreamDeckState::default().keep_deleted);
+        // Deleted lines stay empty unless the player ticks it.
+        assert!(!StreamDeckState::default().add_deleted);
         let mouse = Item { action: "v_m".into(), group: "g".into(), outcome: Outcome::NotSendable("mouse4".into()) };
         let line = plan_line(&mouse, "Master-Modus");
         let button = versekit_core::controls::input_readable("mouse4", Some(versekit_core::joysticks::Kind::Keyboard));
@@ -1630,7 +2219,7 @@ mod tests {
             line.starts_with("Zoom: ") && line.contains(&readable("ralt+p")) && line.contains(&readable("rctrl+b")),
             "{line}"
         );
-        assert!(line.ends_with("Energie Waffen"), "{line}");
+        assert!(line.contains("Energie Waffen") && line.contains("Haken"), "{line}");
         let without = Item {
             outcome: Outcome::Relocate {
                 from: "ralt+q".into(),
@@ -1642,10 +2231,10 @@ mod tests {
             ..moved.clone()
         };
         assert!(!plan_line(&without, "Quantum").contains(": :"), "no empty name at the end");
-        // A key with Shift moves, and the line names Shift and what it does alone.
-        let shifted = Item {
-            outcome: Outcome::Relocate {
-                from: "lctrl+lshift+l".into(),
+        // A suggestion reads the same as the key it would write, and says that it needs the tick of the player.
+        let suggested = Item {
+            outcome: Outcome::Suggest {
+                from: "ralt+p".into(),
                 key: "rctrl+a".into(),
                 alone: Some("Nachbrenner".into()),
                 factory: false,
@@ -1653,14 +2242,13 @@ mod tests {
             },
             ..moved.clone()
         };
-        let line = plan_line(&shifted, "Waffenmodus");
+        let line = plan_line(&suggested, "Waffenmodus");
         let args = [
-            ("0", Arg::from(readable("lctrl+lshift+l"))),
+            ("0", Arg::from(readable("ralt+p"))),
             ("1", Arg::from(readable("rctrl+a"))),
-            ("2", Arg::from(readable("lctrl"))),
-            ("3", Arg::from("Nachbrenner")),
+            ("2", Arg::from("Nachbrenner")),
         ];
-        assert_eq!(line, format!("Waffenmodus: {}", tf("sd_f_umziehen_taste_mit", &args)));
+        assert_eq!(line, format!("Waffenmodus: {}", tf("sd_f_vorschlag_mit", &args)));
         // Back to the factory key: the line says the own key goes and the factory key counts again.
         let back = Item {
             outcome: Outcome::Restore { from: "lctrl+lshift+d".into(), factory: "t".into(), on_mouse: false },
@@ -1749,10 +2337,10 @@ mod tests {
         let missing = [Outcome::Add("ralt+a".into()), Outcome::Deleted, Outcome::HasKey, Outcome::NoFreeKey];
         assert_eq!(
             counted_state(&missing, true, "1").missing(),
-            Some((3, false)),
-            "deleted and without a free key count"
+            Some((1, false)),
+            "only what VerseKit may put in counts"
         );
-        assert_eq!(counted_state(&missing, false, "1").missing(), Some((3, true)), "the bar says to close the game");
+        assert_eq!(counted_state(&missing, false, "1").missing(), Some((1, true)), "the bar says to close the game");
         assert_eq!(counted_state(&[Outcome::HasKey], true, "1").missing(), None, "nothing missing: no bar");
         let off = StreamDeckState { on: false, ..counted_state(&missing, true, "1") };
         assert_eq!(off.missing(), None, "the interface off: no bar");
@@ -1831,7 +2419,8 @@ mod tests {
               </actionmap></ActionMaps>"#,
         )
         .expect("profile");
-        let game = std::env::temp_dir().join(format!("versekit-eingetragen-namen-{}", std::process::id()));
+        let game =
+            std::env::temp_dir().join(format!("versekit-eingetragen-namen-{}", versekit_core::testdir::run_tag()));
         let german = game.join("data").join("Localization").join("german_(germany)");
         std::fs::create_dir_all(&german).expect("folder");
         std::fs::write(german.join("global.ini"), "ui_v_target_cycle_attacker_fwd=Angreifer vorwärts\r\n")

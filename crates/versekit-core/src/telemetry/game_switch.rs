@@ -192,7 +192,7 @@ mod tests {
 
     /// A channel of a game of `branch` with the profile `profile` (none: no file).
     fn channel(name: &str, branch: &str, profile: Option<&str>) -> (Folder, Paths, String) {
-        let root = std::env::temp_dir().join(format!("versekit-spielschalter-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("versekit-spielschalter-{name}-{}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&root);
         let game = root.join("PTU");
         let dir = game.join("user").join("client").join("0").join("Profiles").join("default");

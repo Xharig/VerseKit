@@ -1498,6 +1498,9 @@ fn with_hangar_sources<R>(
                         .tiers
                         .first()
                         .map_or_else(Vec::new, |tier| tier.slots.iter().map(|slot| slot.name.clone()).collect()),
+                    made: values.product(recipe).map(|item| {
+                        std::sync::Arc::new(equipment_box::MadeBy { recipe: recipe.clone(), item: item.clone() })
+                    }),
                 })
             })
             .collect();
@@ -3550,6 +3553,7 @@ impl SamplePage {
             stats_tab: self.stats_tab,
             trade_trips: self.trade_trips,
             controls_map: self.real() && self.joysticks.tab == joysticks_page::Tab::KeyMap,
+            controls_stick: self.real() && self.joysticks.tab == joysticks_page::Tab::StickMap,
         }
     }
 
@@ -5296,6 +5300,7 @@ impl SamplePage {
         match view_key(&self.page, self.views()) {
             "hf_herstellverlauf" => "hf_herstellverlauf".to_string(),
             "hf_tastaturkarte" => "hf_tastaturkarte".to_string(),
+            "hf_joystickkarte" => "hf_joystickkarte".to_string(),
             _ => self.page.clone(),
         }
     }
@@ -6011,6 +6016,7 @@ impl SamplePage {
                     self.usage_route = Some("sprung");
                 }
             }
+            crate::streamdeck_page::profile_bar(&mut page, scheme, &mut self.streamdeck);
             // Keys of the Stream Deck without a binding in the game: the bar on every page but their own, where the
             // preview stands.
             if self.page != versekit_core::streamdeck::PAGE_KEYS
@@ -7013,7 +7019,7 @@ impl SamplePage {
                                 self.pin_notice = Some((page.input(|i| i.time), said.text));
                             }
                         }
-                        "hf_joysticks" | "hf_tastaturkarte" if self.real() => {
+                        "hf_joysticks" | "hf_tastaturkarte" | "hf_joystickkarte" if self.real() => {
                             if let Some(store) = &self.store {
                                 joysticks_page::show_page(page, scheme, &mut self.joysticks, &store.paths);
                             }
@@ -9067,7 +9073,8 @@ fn inner_tab_names(page: &str, sample: bool) -> Vec<String> {
         "hf_contested" => names(&contested_page::Tab::ALL.map(|(_, _, name)| name)),
         "hf_joysticks" if !sample => {
             let tabs = joysticks_page::Tab::ALL.map(|(_, _, name)| name);
-            names(&tabs).into_iter().chain(joysticks_page::KEY_MAP_TEXTS.iter().map(|key| t(key))).collect()
+            let maps = joysticks_page::KEY_MAP_TEXTS.iter().chain(joysticks_page::STICK_MAP_TEXTS.iter());
+            names(&tabs).into_iter().chain(maps.map(|key| t(key))).collect()
         }
         _ => Vec::new(),
     }
@@ -9574,7 +9581,7 @@ fn usage_page_id(key: &str) -> Option<&'static str> {
         // Pages of the settings the receiver does not know yet count as the page their rows came from.
         "hf_toene" => Some("allgemein"),
         "hf_herstellverlauf" => Some("herstellung"),
-        "hf_tastaturkarte" => usage_page_id("hf_joysticks"),
+        "hf_tastaturkarte" | "hf_joystickkarte" => usage_page_id("hf_joysticks"),
         "hf_spieldaten" => Some("ordner"),
         "hf_verbindungen" | "hf_auftraege_bt" => Some("basetool"),
         // Any other page by its name in the overview, where the receiver knows that name; otherwise none.
@@ -9619,6 +9626,8 @@ struct Views {
     stats_tab: usize,
     /// The tab of the keyboard map of the page "Steuerung" is open.
     controls_map: bool,
+    /// The tab of the stick map of the page "Steuerung" is open.
+    controls_stick: bool,
 }
 
 /// The page "Statistik": one entry in the menu, its tabs are the former pages of the statistics. It keeps the key of
@@ -9696,6 +9705,7 @@ fn view_key(page: &str, views: Views) -> &str {
         "hf_bergbau" if views.mining_refineries => "hf_raffinerien",
         "hf_bergbau" if views.mining_signature => "hf_signatur",
         "hf_joysticks" if views.controls_map => "hf_tastaturkarte",
+        "hf_joysticks" if views.controls_stick => "hf_joystickkarte",
         STATS_PAGE => STATS_TABS.get(views.stats_tab).map_or(page, |(key, _)| key),
         "hf_verkauf" if views.trade_trips => "hf_routen",
         _ => page,
@@ -10276,7 +10286,7 @@ mod tests {
     fn four_pages_show_their_cards_on_tabs_and_keep_the_tab() {
         let _language = crate::language_lock();
         versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
-        let dir = std::env::temp_dir().join(format!("vk-reiter-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("versekit-reiter-{}", versekit_core::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("the folder");
         let text = dir.to_string_lossy().to_string();
@@ -11116,7 +11126,11 @@ mod tests {
         };
 
         let own_data = if desktop_name().eq_ignore_ascii_case("Default") { "pruefung-fremd" } else { "" };
-        let copy = window_signal::folder_key(&std::env::temp_dir().join("versekit-fremde-kopie").to_string_lossy());
+        let copy = window_signal::folder_key(
+            &std::env::temp_dir()
+                .join(format!("versekit-fremde-kopie-{}", versekit_core::testdir::run_tag()))
+                .to_string_lossy(),
+        );
         let heard = Arc::new(AtomicU32::new(0));
         let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
         let mut windows = Vec::new();

@@ -320,7 +320,14 @@ impl Board {
     pub fn preset_for_seat(&self, page: crate::streamdeck::DevicePage) -> Option<usize> {
         use crate::streamdeck::DevicePage;
         let kind = match page {
-            DevicePage::Flight | DevicePage::Vehicle | DevicePage::Turret => Kind::Flight,
+            DevicePage::Flight
+            | DevicePage::Vehicle
+            | DevicePage::Turret
+            | DevicePage::Combat
+            | DevicePage::Mining
+            | DevicePage::Salvage
+            | DevicePage::Scanning
+            | DevicePage::Ship => Kind::Flight,
             DevicePage::OnFoot | DevicePage::Back => Kind::OnFoot,
         };
         self.presets.iter().position(|preset| preset.kind == kind)

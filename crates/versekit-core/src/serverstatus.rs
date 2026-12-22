@@ -215,6 +215,7 @@ static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<!--.*?-->"
 static BREAK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<br\s*/?>").expect("pattern"));
 static PARAGRAPH_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</p\s*>").expect("pattern"));
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").expect("pattern"));
+static STRUCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<del\s*>.*?</del\s*>\s*").expect("pattern"));
 static STRONG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)<(?:strong|b)\s*>(.*?)</(?:strong|b)\s*>").expect("pattern"));
 
@@ -222,6 +223,8 @@ static STRONG: LazyLock<Regex> =
 /// (`_text_from_html`): a line is bold only when all its visible text lies inside `<strong>`/`<b>`.
 pub fn text_from_html(raw: &str) -> Vec<(String, bool)> {
     let text = COMMENT.replace_all(raw, "");
+    // Struck out text was replaced by what follows it.
+    let text = STRUCK.replace_all(&text, "");
     let text = BREAK.replace_all(&text, "\n");
     let text = PARAGRAPH_END.replace_all(&text, "\n\n");
     let mut lines = Vec::new();
@@ -557,11 +560,10 @@ pub fn history(paths: &Paths, net: &dyn Net, at_most: usize) -> Vec<Incident> {
     }
 }
 
-/// The incidents of the last `months` months in full, resolved ones too, at most `at_most` (`messages`). A
-/// resolved incident is fetched once and kept in the file (`volltexte`); an open one is fetched again, as it
-/// gets further lines.
-pub fn messages(paths: &Paths, net: &dyn Net, now: f64, months: i64, at_most: usize) -> Vec<Incident> {
-    let limit = now as i64 - months * 30 * 86_400;
+/// The latest `at_most` incidents in full, resolved ones too, however old they are (`messages`). A resolved
+/// incident is fetched once and kept in the file (`volltexte`); an open one is fetched again, as it gets further
+/// lines.
+pub fn messages(paths: &Paths, net: &dyn Net, at_most: usize) -> Vec<Incident> {
     let mut data = read_file(paths);
     let mut kept: Map = match field(&data, "volltexte") {
         Some(Value::Object(map)) => map.clone(),
@@ -569,9 +571,6 @@ pub fn messages(paths: &Paths, net: &dyn Net, now: f64, months: i64, at_most: us
     };
     let (mut result, mut fetched) = (Vec::new(), false);
     for short in history(paths, net, HISTORY_LOOKED_AT) {
-        if short.begun.is_some_and(|when| when != 0 && when < limit) {
-            break;
-        }
         let full = match field(&kept, &short.file).and_then(incident_from) {
             Some(full) => Some(full),
             None => {

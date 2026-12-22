@@ -207,6 +207,10 @@ impl ChannelCatalog {
     }
 }
 
+/// How long the build of the catalog of a channel switched to waits before it reads the archive: a channel switched
+/// again within it is the one that is built.
+pub const CHANNEL_BUILD_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// How often the list looks whether the collection was written elsewhere, in seconds.
 pub const COLLECTION_LOOK: f64 = 1.0;
 
@@ -220,6 +224,17 @@ fn file_stamp(path: &str) -> Option<(std::time::SystemTime, u64)> {
 }
 
 impl ListData {
+    /// The keys of the blueprints of the catalog the player holds: what the list counts as "mine" (a key of the
+    /// collection the catalog does not know is not counted).
+    pub fn held_keys(&self) -> HashSet<String> {
+        self.catalog.blueprints.iter().filter(|b| self.have.contains(&b.key)).map(|b| b.key.clone()).collect()
+    }
+
+    /// How many blueprints of the catalog the player holds: the "mine" of the list and of the Stream Deck.
+    pub fn held_count(&self) -> usize {
+        self.catalog.blueprints.iter().filter(|b| self.have.contains(&b.key)).count()
+    }
+
     /// Who in the orgs has which blueprint, from now on shown in the list.
     pub fn set_org_blueprints(&mut self, index: std::sync::Arc<crate::org_data::BlueprintIndex>) {
         self.org_blueprints = index;
@@ -544,12 +559,15 @@ impl ListData {
         follow.cache_file = channel.cache_file;
         follow.marks = Some(channel.marks);
         follow.next = 0.0;
-        self.building = None;
+        // The build of the channel before is told to stop: it would go on reading the archive for a catalog nobody takes.
+        if let Some(old) = self.building.take() {
+            old.cancel();
+        }
         if let Some(shown) = channel.start.catalog {
             self.replace_catalog(shown, state);
         }
         if let Some(rebuild) = channel.start.rebuild {
-            self.building = rebuild.spawn();
+            self.building = rebuild.spawn_after(CHANNEL_BUILD_DELAY);
         }
     }
 
@@ -1716,7 +1734,7 @@ pub fn show_at(ui: &mut Ui, scheme: &Scheme, data: &mut ListData, state: &mut Li
     account_switch(ui, scheme, data);
     build_state_line(ui, scheme, data);
     let total = data.catalog.blueprints.len();
-    let mine = data.catalog.blueprints.iter().filter(|b| data.have.contains(&b.key)).count();
+    let mine = data.held_count();
     let share = (100.0 * mine as f64 / total as f64).round_ties_even() as i64;
     ui.label(
         RichText::new(tf("von_gesamt", &[("0", Arg::from(mine)), ("1", Arg::from(total)), ("2", Arg::from(share))]))
@@ -2600,7 +2618,7 @@ mod tests {
         let denied = versekit_core::writeguard::take_denied();
         versekit_core::writeguard::deny(false);
         let all: Vec<usize> = (0..data.catalog.blueprints.len()).collect();
-        let mine = data.catalog.blueprints.iter().filter(|b| data.have.contains(&b.key)).count();
+        let mine = data.held_count();
         println!(
             "Baupläne {} · habe ich {mine} · Merkliste {} · vorgemerkt {}",
             all.len(),

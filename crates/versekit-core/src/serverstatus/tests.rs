@@ -183,45 +183,62 @@ fn the_text_keeps_lines_highlighted_throughout_and_nothing_else() {
 }
 
 #[test]
-fn the_notices_of_two_months_resolved_ones_fetched_once() {
+fn an_open_notice_is_fetched_again_a_resolved_one_once() {
     let (paths, dir) = paths_in("meldungen", false);
-    let day = 86_400.0;
-    let now = 1_790_000_000.0;
-    let at = |seconds: f64| {
-        let days = (seconds / day) as i64;
-        // 1970-01-01 plus days, as the page writes it.
-        let date = crate::export::utc_text(days * 86_400, false);
-        format!("{} 12:00:00 +0000 UTC", &date[..10])
-    };
-    let history = format!(
-        r#"{{"pages": [
-            {{"title": "Open", "createdAt": "{}", "filename": "open.md"}},
-            {{"title": "Done", "createdAt": "{}", "resolvedAt": "{}", "filename": "done.md"}},
-            {{"title": "Old", "createdAt": "{}", "resolvedAt": "{}", "filename": "old.md"}}]}}"#,
-        at(now - day),
-        at(now - 10.0 * day),
-        at(now - 9.0 * day),
-        at(now - 90.0 * day),
-        at(now - 89.0 * day)
-    );
-    let full = |title: &str, resolved: Option<String>| {
-        let resolved = resolved.map_or(String::new(), |r| format!(r#", "resolvedAt": "{r}""#));
-        format!(r#"{{"title": "{title}", "body": "<p>Text of {title}</p>"{resolved}}}"#)
-    };
+    let history = r#"{"pages": [
+        {"title": "Open", "createdAt": "2026-12-20 12:00:00 +0000 UTC", "filename": "open.md"},
+        {"title": "Done", "createdAt": "2026-12-11 12:00:00 +0000 UTC", "filename": "done.md"}]}"#;
+    let full =
+        |title: &str, resolved: &str| format!(r#"{{"title": "{title}", "body": "<p>Text of {title}</p>"{resolved}}}"#);
     let net = Fake::default()
         .with(&format!("{BASE}/issues/index.json"), history)
-        .with(&format!("{BASE}/issues/open/index.json"), full("Open", None))
-        .with(&format!("{BASE}/issues/done/index.json"), full("Done", Some(at(now - 9.0 * day))));
-    let first = messages(&paths, &net, now, 2, 12);
+        .with(&format!("{BASE}/issues/open/index.json"), full("Open", ""))
+        .with(&format!("{BASE}/issues/done/index.json"), full("Done", r#", "resolvedAt": "2026-12-12 12:00:00""#));
+    let first = messages(&paths, &net, 5);
     let titles: Vec<&str> = first.iter().map(|i| i.title.as_str()).collect();
-    assert_eq!(titles, ["Open", "Done"], "older than two months: not shown");
+    assert_eq!(titles, ["Open", "Done"]);
     assert_eq!(first[1].lines, [("Text of Done".to_string(), false)]);
     let asked_first = net.asked().len();
-    let again = messages(&paths, &net, now, 2, 12);
+    let again = messages(&paths, &net, 5);
     assert_eq!(again, first);
     let fetched_again: Vec<String> = net.asked()[asked_first..].to_vec();
     assert!(fetched_again.iter().any(|u| u.contains("/open/")), "an open one is fetched again");
     assert!(!fetched_again.iter().any(|u| u.contains("/done/")), "a resolved one is kept");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A trimmed copy of the real status page: the latest seven incidents of its list and each one in full.
+const REAL_PAGE: &str = include_str!("fixtures/status_page.json");
+
+#[test]
+fn the_real_page_gives_the_latest_five_notices_with_their_updates_however_old() {
+    let (paths, dir) = paths_in("echt", false);
+    let Ok(Value::Object(copy)) = jsonio::loads(REAL_PAGE) else { panic!("fixture") };
+    let text = |value: &Value| jsonio::dumps(value, None, false);
+    let mut net =
+        Fake::default().with(&format!("{BASE}/issues/index.json"), text(field(&copy, "index").expect("index")));
+    for (name, issue) in field(&copy, "issues").and_then(Value::as_object).expect("issues") {
+        net = net.with(&format!("{BASE}/issues/{name}/index.json"), text(issue));
+    }
+    let shown = messages(&paths, &net, 5);
+    let found: Vec<(&str, &str)> = shown.iter().map(|i| (i.title.as_str(), i.file.as_str())).collect();
+    assert_eq!(
+        found,
+        [
+            ("Live Deployment", "2026-11-12_live-deployment.md"),
+            ("RSI Platform Maintenance", "2026-10-21_rsi-platform-maintenance.md"),
+            ("Live Services Disruption", "2026-10-11_live-services-disruption.md"),
+            ("Live Deployment", "2026-10-09_live-deployment.md"),
+            ("Live Deployment", "2026-09-16_live-deployment.md"),
+        ]
+    );
+    let lines = |at: usize| -> Vec<&str> { shown[at].lines.iter().map(|(line, _)| line.as_str()).collect() };
+    for update in ["[2026-10-13 Updates]", "1525 UTC - Resolving incident after monitoring server stability overnight."]
+    {
+        assert!(lines(2).contains(&update), "missing update line: {update}");
+    }
+    assert!(lines(2).contains(&"1952 UTC - Initial Notice"), "down to the first notice");
+    assert!(lines(4).contains(&"This maintenance window is not expected to exceed 6 hours."), "struck out text");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -40,21 +40,51 @@ pub const PLAY_HOURS: i64 = 10;
 
 /// Is the note due at `now` (seconds since 1970)? Starts the clock where it does not run yet.
 pub fn due(paths: &Paths, now: i64) -> bool {
+    let (due, start) = look(paths, now);
+    if let Some(start) = start {
+        paths.set_setting(SINCE, Value::int(start));
+    }
+    due
+}
+
+/// [`due`] without waiting for the write lock: the start of the clock is written by the thread of the late writes
+/// ([`crate::late_write`]).
+pub fn due_late(paths: &Paths, now: i64) -> bool {
+    let (due, start) = look(paths, now);
+    if let Some(start) = start {
+        let paths = paths.working_copy();
+        crate::late_write::run(move || {
+            paths.set_setting(SINCE, Value::int(start));
+        });
+    }
+    due
+}
+
+/// Whether the note is due, and the start of the clock when it has to be written down.
+fn look(paths: &Paths, now: i64) -> (bool, Option<i64>) {
     if !paths.setting_bool(SETTING, true) || paths.setting_bool(SHOWN, false) {
-        return false;
+        return (false, None);
     }
     let since = paths.setting_int(SINCE, 0, None, None);
     // No start yet, or one in the future (a changed clock): count from now.
     if since <= 0 || since > now {
-        paths.set_setting(SINCE, Value::int(now));
-        return false;
+        return (false, Some(now));
     }
-    now - since >= DAYS * 86_400 || played_since(&playtime::spans(paths), since) >= PLAY_HOURS * 3600
+    (now - since >= DAYS * 86_400 || played_since(&playtime::spans(paths), since) >= PLAY_HOURS * 3600, None)
 }
 
 /// Writes down that the note was seen: it never comes again. `false` when that could not be stored.
 pub fn shown(paths: &Paths) -> bool {
     paths.set_setting(SHOWN, Value::Bool(true))
+}
+
+/// [`shown`] without waiting for the write lock: the thread of the late writes does it, and the end of the program
+/// waits for it ([`crate::late_write::finish`]).
+pub fn shown_late(paths: &Paths) {
+    let paths = paths.working_copy();
+    crate::late_write::run(move || {
+        shown(&paths);
+    });
 }
 
 /// The seconds played after `since`; overlapping sessions count once.

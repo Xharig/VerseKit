@@ -662,7 +662,7 @@ mod tests {
     use crate::pypath::Flavor;
 
     fn scratch(name: &str) -> String {
-        let dir = std::env::temp_dir().join(format!("versekit-joysticks-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("versekit-joysticks-{}-{name}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("folder");
         dir.to_string_lossy().replace('\\', "/")

@@ -591,6 +591,13 @@ pub fn apply_texts(paths: &Paths, ini: &str, language: &str, inputs: &Inputs, re
     // Titles get the mark, descriptions the list; the later entry wins.
     let mut title_keys: HashMap<String, &Map> = HashMap::new();
     let mut text_keys: HashMap<String, &Map> = HashMap::new();
+    // The further descriptions of a contract's variants first: the main description of another contract wins.
+    for (_, entry) in &inputs.missions {
+        let Some(entry) = entry.as_object() else { continue };
+        if let Some(Value::Array(keys)) = field(entry, crate::catalog_cache::VARIANT_TEXTS) {
+            text_keys.extend(keys.iter().filter(|key| truthy(Some(*key))).map(|key| (py_str(key), entry)));
+        }
+    }
     for (_, entry) in &inputs.missions {
         let Some(entry) = entry.as_object() else { continue };
         if let Some(key) = field(entry, "titel_key").filter(|v| truthy(Some(v))) {

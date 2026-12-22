@@ -1,0 +1,19 @@
+{
+ "Täuschkörper": "Flares", "Störkörper": "Noise", "Salve +": "Flares +", "Täusch": "Flares", "Stör": "Noise",
+ "Q-Antrieb": "Q-Drive", "Ausstieg!": "Eject", "Sprengen": "Self-Destruct", "Notausgang": "Notausstieg", "Aufstehen": "Exit Seat", "Aussteigen": "Exit Seat", "Abwurf!": "Jettison",
+ "Blick fest": "Lock Rotation", "Gedanken": "PIT-Menü", "Selbstbild": "FOIP Cam", "Funk": "FOIP", "Funk nah": "Proximity", "Kanal": "FOIP-Kanal",
+ "Kopf folgt": "Headtracking", "Kopf mittig": "Recenter", "VR-Brille": "VR", "VR-Kino": "VR Theater", "VR mittig": "VR Recenter",
+ "Aufbrechen": "Fracture", "Zersetzen": "Disintegrate", "Links": "Beam links", "Rechts": "Beam rechts", "Ziel Bruch": "Fokus Fract.", "Ziel Zers.": "Fokus Disint.", "Strahlachse": "Beam-Achse", "Werkzeug": "Industrie",
+ "Abstand": "Spacing", "Köpfe": "Modifier",
+ "Waffenmodus": "Guns", "Versetzt": "Staggered", "Präzision": "Präz.-Linien", "Einzel-Pip": "Single Pip", "Vorhalt": "Lead/Lag", "Pip blass": "Pip Fade", "Groß": "Magnify", "Zielmodus": "Aim Mode", "Hilfe aus": "No Assist",
+ "Raketentyp": "Rakete ›", "Im Kreuz": "Fadenkreuz", "Verbündeter": "Freunde ›", "Angreifer": "Angreifer ›",
+ "Energie": "Power", "Triebwerke": "Thruster", "Waffenstrom": "Waffen", "Schildstrom": "Schilde", "Schub +": "Thruster +", "Schub −": "Thruster −", "Verteilung": "Power Reset", "Kraftwerk": "Powerplant", "Kühler": "Cooler", "Strom Radar": "Power Radar", "Strom Leben": "Power Leben",
+ "Strom Waffen": "Power Waffen", "Strom Antrieb": "Power Thruster", "Strom Schilde": "Power Schilde", "ANTRIEB": "THRUSTER", "Antrieb": "Thruster", "Nähe": "Prox", "NÄHE": "PROX",
+ "G-Schutz": "G-Safe", "Nähehilfe": "Prox Assist", "Schwebehilfe": "Grav Comp", "Stabil": "Stability", "Windhilfe": "Wind Comp", "Flugkern": "IFCS Core", "Befehlsart": "Command", "Tempomat": "Cruise", "Tempolimit": "Limiter", "Turmlimit": "Limiter", "Turm-ESP": "ESP", "HUD plus": "Advanced HUD", "Landehilfe": "Landing Assist", "Bremsboost": "Brake Boost", "Entkoppelt": "Decoupled",
+ "Restlicht": "Nachtsicht", "Luftdichte": "Atmo", "Luft": "Atmo", "Anfunken": "Hail", "Sprungtor": "Jump", "Frachtplatz": "ATC Cargo", "Landung": "ATC", "Tankmodus": "Refuel", "Andocken": "Docking", "Bereit": "Flight Ready", "Schloss": "Türen Lock", "Ports": "Ports Lock", "Umbau": "Transform", "Rückblick": "Rückspiegel",
+ "Turmplatz": "Turm ›", "Mittig": "Turm Mitte", "Maus": "Mausmodus", "Fernturm": "Remote Turret",
+ "Spielbild": "Screenshot", "Messer": "Nahkampf", "Pistole": "Sidearm", "Aufsatz": "Unterlauf", "Bündeln": "Repool", "Nachladen 2": "Alt Reload", "Düsen": "Jetpack", "Waffe unten": "Waffe senken", "Außenansicht": "3rd Person", "Umsehen": "Freelook", "Kontakte": "Commlink", "Visier": "Visier wischen",
+ "Sättigung": "Hunger", "Körper": "Temp", "Rausch": "Alkohol", "Schwächste": "Schild min", "Aufgabe": "Op-Mode",
+ "Flughilfe": "IFCS", "Zielhilfe": "Pips", "Gesetz": "Law", "Waffenruhe": "Armistice",
+ "SPRUNG": "JUMP", "BEREIT": "READY", "lädt": "Spooling", "laden": "Spool", "ausrichten": "Calib", "geladen": "Spooled", "Geladen": "Spooled", "richtet aus …": "Align …", "richtet aus": "Align", "kühlt ab": "Cooldown", "Antrieb aus": "QD aus"
+}

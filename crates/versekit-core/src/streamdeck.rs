@@ -35,6 +35,7 @@ use std::io;
 
 use serde_json::{Map, Value, json};
 
+use crate::language::Lang;
 use crate::paths::Paths;
 
 /// The version of the interface; both sides refuse another.
@@ -76,9 +77,11 @@ pub const STATE_FIELDS: &[&str] = &[
     FIELD_CONTRACTS,
     FIELD_STATUS,
     FIELD_SHIP,
+    FIELD_WEAPONS,
     FIELD_HEALTH,
     FIELD_TELEMETRY,
     FIELD_SHIELD,
+    FIELD_NUMBERS,
 ];
 
 /// The field of the state with the kind of shield of the ship the player sits in: `"bubble"`, `"quadrant"`, or
@@ -227,8 +230,15 @@ pub fn telemetry_field(
         }
         _ => Value::Null,
     };
+    // A named state carries its key as the catalogue knows it (`tm_c_gross_an`), so a key reads the state without
+    // depending on the language of the words.
+    let choice = match reading {
+        Reading::Choice(name) => json!(name),
+        _ => Value::Null,
+    };
     json!({
         "symbol": catalog::icon_of(entry, Some(reading)),
+        "auswahl": choice,
         "zahl": reading.number().filter(|n| n.is_finite()),
         "wert": catalog::shown_in(lang, entry, reading),
         "kurz": catalog::short_in(lang, entry, reading),
@@ -240,10 +250,49 @@ pub fn telemetry_field(
     })
 }
 
+/// Keeps the last balance of the game while the game runs: the game sends the player group only now and then (not
+/// in a loading screen), and a balance that is gone for a moment must not leave the key empty. A balance that came
+/// is remembered in `held`; where `values` have none while the game runs, the remembered one goes in, marked
+/// `"alt": true` (an older value, which the keys show muted). Where the game does not run nothing is held.
+pub fn hold_balance(values: Value, held: &mut Option<Value>, game_runs: bool) -> Value {
+    if !game_runs {
+        *held = None;
+        return values;
+    }
+    let mut map = match values {
+        Value::Object(map) => map,
+        Value::Null => Map::new(),
+        other => return other,
+    };
+    match map.get("konto") {
+        Some(field) if field.is_object() => *held = Some(field.clone()),
+        _ => {
+            if let Some(Value::Object(old)) = held.clone() {
+                let mut old = old;
+                old.insert("alt".into(), json!(true));
+                map.insert("konto".into(), Value::Object(old));
+            }
+        }
+    }
+    if map.is_empty() { Value::Null } else { Value::Object(map) }
+}
+
+/// Is the value `key` of the telemetry a state carries an older one ([`hold_balance`])?
+pub fn telemetry_old(state: &State, key: &str) -> bool {
+    state.get(FIELD_TELEMETRY).and_then(|t| t.get(key)).and_then(|f| f.get("alt")).and_then(Value::as_bool)
+        == Some(true)
+}
+
 /// The value `key` of the telemetry a state carries: its short text, and its share where it is one.
 pub fn telemetry_of(state: &State, key: &str) -> Option<(String, Option<f64>)> {
     let field = state.get(FIELD_TELEMETRY)?.get(key)?;
     Some((field["kurz"].as_str()?.to_string(), field["anteil"].as_f64()))
+}
+
+/// The value `key` of the telemetry a state carries written whole, where [`telemetry_of`] has it short (a path of
+/// names with its place alone).
+pub fn telemetry_whole(state: &State, key: &str) -> Option<String> {
+    Some(state.get(FIELD_TELEMETRY)?.get(key)?.get("wert")?.as_str()?.to_string())
 }
 
 /// The number behind the value `key` of the telemetry a state carries (seconds, metres, a level), where it is one.
@@ -256,6 +305,12 @@ pub fn telemetry_number(state: &State, key: &str) -> Option<f64> {
 /// [`catalog::icon_of`]: crate::telemetry::catalog::icon_of
 pub fn telemetry_symbol(state: &State, key: &str) -> Option<String> {
     Some(state.get(FIELD_TELEMETRY)?.get(key)?.get("symbol")?.as_str()?.to_string())
+}
+
+/// The named state of the value `key` of the telemetry a state carries, by its key of the catalogue
+/// (`tm_c_ausgefahren`); `None` for a value that is no named state.
+pub fn telemetry_choice(state: &State, key: &str) -> Option<String> {
+    Some(state.get(FIELD_TELEMETRY)?.get(key)?.get("auswahl")?.as_str()?.to_string())
 }
 
 /// The direction of a heading `key` of the telemetry a state carries (`NW`), for the line of a dial.
@@ -548,9 +603,10 @@ pub fn moves_shield_faces(action: &str) -> bool {
     plain.starts_with("v_shield_raise_level_") || plain == "v_shield_reset_level"
 }
 
-/// The game actions that are dangerous by themselves (eject, emergency exit, self destruct, all power off): a key
+/// The game actions that are dangerous by themselves (eject, emergency exit, self destruct, jettison): a key
 /// with one of them sends it only after it was held, unless its profile says otherwise.
-pub const DANGEROUS_ACTIONS: [&str; 4] = ["v_eject", "v_emergency_exit", "v_self_destruct", "v_power_toggle"];
+pub const DANGEROUS_ACTIONS: [&str; 4] =
+    ["v_eject", "v_emergency_exit", "v_self_destruct", "v_jettison_volatile_cargo"];
 
 /// Is the game action `action` (also as `actionmap.action`) dangerous by itself?
 pub fn dangerous_by_itself(action: &str) -> bool {
@@ -585,8 +641,172 @@ pub fn stock_value(paths: &Paths) -> Value {
     json!({"posten": list})
 }
 
+/// The field of the state with the figures of the key "Zahlen" (revenue and blueprints): `{"<id>": {"zahl": n,
+/// "ungefaehr": bool, "von": n}}` by the ids of [`NUMBERS`], `null` while VerseKit has worked out nothing yet. `von` is
+/// the total of the blueprints only.
+pub const FIELD_NUMBERS: &str = "zahlen";
+/// The ids of the figures a key or dial "Zahlen" can show: the revenue (income less spending) and the income of this
+/// session, of today and of the last seven days, and the blueprints held of all, and those new in this session.
+pub const NUMBERS: &[&str] = &[
+    "umsatz_sitzung",
+    "umsatz_heute",
+    "umsatz_woche",
+    "einnahmen_sitzung",
+    "einnahmen_heute",
+    "einnahmen_woche",
+    "bauplaene_gesamt",
+    "bauplaene_neu",
+];
+/// The figures a new dial "Zahlen" turns through.
+pub const SUGGESTED_NUMBERS_DIAL: &[&str] =
+    &["umsatz_sitzung", "umsatz_heute", "umsatz_woche", "bauplaene_gesamt", "bauplaene_neu"];
+/// The figure a new key "Zahlen" shows.
+pub const SUGGESTED_NUMBER: &str = "umsatz_heute";
+/// The page a press on a blueprint figure opens (the catalog of the blueprints).
+pub const PAGE_BLUEPRINTS: &str = "hf_liste";
+
+/// Whether `id` is the id of a figure.
+pub fn number_known(id: &str) -> bool {
+    NUMBERS.contains(&id)
+}
+
+/// The text key of the name of the figure `id`.
+pub fn number_name_key(id: &str) -> &'static str {
+    match id {
+        "umsatz_sitzung" => "sd_zahl_umsatz_sitzung",
+        "umsatz_heute" => "sd_zahl_umsatz_heute",
+        "umsatz_woche" => "sd_zahl_umsatz_woche",
+        "einnahmen_sitzung" => "sd_zahl_einnahmen_sitzung",
+        "einnahmen_heute" => "sd_zahl_einnahmen_heute",
+        "einnahmen_woche" => "sd_zahl_einnahmen_woche",
+        "bauplaene_gesamt" => "sd_zahl_bauplaene_gesamt",
+        _ => "sd_zahl_bauplaene_neu",
+    }
+}
+
+/// Whether the figure is about blueprints rather than money.
+pub fn number_is_blueprints(id: &str) -> bool {
+    id.starts_with("bauplaene_")
+}
+
+/// The page a press on the figure `id` opens: the finances for money, the catalog of the blueprints otherwise.
+pub fn number_page(id: &str) -> &'static str {
+    if number_is_blueprints(id) { PAGE_BLUEPRINTS } else { PAGE_FINANCES }
+}
+
+/// The figure a key "Zahlen" shows, from its settings: the one it chose, else the suggested one.
+pub fn number_chosen(settings: &Value) -> String {
+    settings
+        .get(SETTING_VALUE)
+        .and_then(Value::as_str)
+        .filter(|id| number_known(id))
+        .unwrap_or(SUGGESTED_NUMBER)
+        .to_string()
+}
+
+/// The figures a dial "Zahlen" turns through, from its settings: the list the player chose, only known ids, each
+/// once; the suggested list where none is chosen.
+pub fn number_values(settings: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    if let Some(list) = settings.get(SETTING_VALUES).and_then(Value::as_array) {
+        for id in list.iter().filter_map(Value::as_str) {
+            if number_known(id) && !ids.iter().any(|i| i == id) {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    if ids.is_empty() {
+        ids = SUGGESTED_NUMBERS_DIAL.iter().map(|id| id.to_string()).collect();
+    }
+    ids
+}
+
+/// The figure `id` a state carries, shown as the key writes it: `None` while the state has none.
+pub fn number_of(state: &State, id: &str, lang: Lang) -> Option<(String, bool)> {
+    let field = state.get(FIELD_NUMBERS)?.get(id)?;
+    // Streamer mode: an amount of money is covered by the host and shows as a row of dots.
+    if field.get("verborgen").and_then(Value::as_bool) == Some(true) {
+        return Some(("•••".to_string(), false));
+    }
+    let number = field.get("zahl")?.as_f64()?;
+    let approx = field.get("ungefaehr").and_then(Value::as_bool).unwrap_or(false);
+    let text = match id {
+        "umsatz_sitzung" | "umsatz_heute" | "umsatz_woche" => compact_signed(lang, number),
+        "bauplaene_gesamt" => {
+            let total = field.get("von")?.as_i64()?;
+            format!("{}/{}", number as i64, total)
+        }
+        "bauplaene_neu" => compact_signed(lang, number),
+        _ => compact_amount(lang, number),
+    };
+    Some((text, approx))
+}
+
+/// The field [`FIELD_NUMBERS`] with the amounts of money covered (`{"verborgen": true}` in place of the figure) while
+/// streamer mode is on; the counts of the blueprints stay.
+pub fn numbers_covered(numbers: &Value, covered: bool) -> Value {
+    let (true, Value::Object(map)) = (covered, numbers) else { return numbers.clone() };
+    let masked = map
+        .iter()
+        .map(|(id, field)| {
+            let field = if number_is_blueprints(id) { field.clone() } else { json!({"verborgen": true}) };
+            (id.clone(), field)
+        })
+        .collect();
+    Value::Object(masked)
+}
+
+/// An amount in the short form of a key: below 1000 whole, then `k`, `M` and `B` with one decimal below ten
+/// (`1,2M`); the sign only for a loss (`-1,2M`).
+pub fn compact_amount(lang: Lang, value: f64) -> String {
+    let mut shown = value.abs();
+    let mut unit = 0;
+    while unit < 3 && shown >= 999.5 {
+        shown /= 1000.0;
+        unit += 1;
+    }
+    // Beyond the largest unit the amount only says how big it is, so that it still fits the key.
+    if shown >= 999.5 {
+        return format!("{}999B+", if value < 0.0 { "-" } else { "" });
+    }
+    let mut text = if unit == 0 || shown >= 9.95 { format!("{shown:.0}") } else { format!("{shown:.1}") };
+    if text.ends_with(".0") {
+        text.truncate(text.len() - 2);
+    }
+    if lang == Lang::De {
+        text = text.replace('.', ",");
+    }
+    let suffix = ["", "k", "M", "B"][unit];
+    let sign = if value < 0.0 && text != "0" { "-" } else { "" };
+    format!("{sign}{text}{suffix}")
+}
+
+/// [`compact_amount`] with a `+` for a gain.
+pub fn compact_signed(lang: Lang, value: f64) -> String {
+    let text = compact_amount(lang, value);
+    if value > 0.0 && !text.starts_with('-') && text != "0" { format!("+{text}") } else { text }
+}
+
 /// The field of the state with the last ship of the running session: `{"name": text}`, or `null` without one.
 pub const FIELD_SHIP: &str = "schiff";
+/// The field of the state with the weapons the player carries on foot: `{"namen": [text, …]}`, the one in the hand
+/// first, empty while none is known.
+pub const FIELD_WEAPONS: &str = "waffen";
+
+/// The field [`FIELD_WEAPONS`] for the readable names of the weapons carried.
+pub fn weapons_value(names: &[String]) -> Value {
+    json!({ "namen": names })
+}
+
+/// The readable names of the weapons a state carries, the one in the hand first.
+pub fn weapons_of(state: &State) -> Vec<String> {
+    state
+        .get(FIELD_WEAPONS)
+        .and_then(|v| v["namen"].as_array())
+        .map(|list| list.iter().filter_map(|n| n.as_str().filter(|n| !n.is_empty()).map(String::from)).collect())
+        .unwrap_or_default()
+}
+
 /// The page the ship dial opens.
 pub const PAGE_SHIPS: &str = "hf_st_schiffe";
 
@@ -1025,7 +1245,7 @@ pub fn app_from(
 /// Looks for the Stream Deck program: under the programs, in the registry (`App Paths`, the uninstall entries), as
 /// a running process and by its data folder ([`app_from`]).
 pub fn app_found(host: &crate::paths::Host) -> Option<AppFound> {
-    let mut hints = AppHints {
+    let hints = AppHints {
         program_folders: ["ProgramFiles", "ProgramW6432"]
             .iter()
             .filter_map(|n| host.var_set(n).map(String::from))
@@ -1036,7 +1256,8 @@ pub fn app_found(host: &crate::paths::Host) -> Option<AppFound> {
         ..AppHints::default()
     };
     #[cfg(windows)]
-    {
+    let hints = {
+        let mut hints = hints;
         use crate::paths::registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, open};
         for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
             if let Some(key) = open(root, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\StreamDeck.exe") {
@@ -1056,7 +1277,8 @@ pub fn app_found(host: &crate::paths::Host) -> Option<AppFound> {
             }
         }
         hints.running = running_program("streamdeck.exe");
-    }
+        hints
+    };
     app_from(&hints, std::path::Path::is_file, std::path::Path::is_dir)
 }
 
@@ -1078,6 +1300,100 @@ pub struct ElgatoProfile {
     pub app: String,
     /// When its manifest was written (nanoseconds since 1970).
     pub changed: u128,
+    /// The edition of the shipped profile it was installed from (`PreconfiguredName`); 0 for a profile that no
+    /// plugin brought.
+    pub edition: u32,
+    /// The kind of device the shipped profile was made for (see [`profile_base`]); `None` for any other profile.
+    pub base: Option<&'static str>,
+}
+
+/// The kinds of device with a profile of their own: the kind (as `deviceInfo.type` and the manifest say), the name
+/// of the shipped file without the language, and the model the Stream Deck program writes into such a profile
+/// (`None` while no profile of that kind was exported). The model of the + XL comes from the standard profile of
+/// the Stream Deck program, not yet from a device.
+pub const PROFILE_DEVICES: [(u64, &str, Option<&str>); 7] = [
+    (0, "VerseKit-StreamDeck-MK2", Some("20GBA9901")),
+    (1, "VerseKit-StreamDeck-Mini", Some("20GAI9901")),
+    (2, "VerseKit-StreamDeck-XL", Some("20GAT9901")),
+    (3, "VerseKit-StreamDeck-Mobile", Some("VSD2/WiFi")),
+    (7, "VerseKit-StreamDeck-Plus", Some("20GBD9901")),
+    (9, "VerseKit-StreamDeck-Neo", Some("20GBJ9901")),
+    (13, "VerseKit-StreamDeck-PlusXL", Some("20GBX9901")),
+];
+
+/// The name of the profile shipped for a kind of device, without the language; `None` for a kind without one.
+pub fn profile_base(kind: u64) -> Option<&'static str> {
+    PROFILE_DEVICES.iter().find(|(k, _, _)| *k == kind).map(|(_, base, _)| *base)
+}
+
+/// The edition of the shipped profiles. The Stream Deck program never updates an installed profile, and the plugin
+/// can only give its own keys other settings (its tables of key updates). A layout it cannot bring that way
+/// (new keys, another kind of action, other pages) needs a new edition: the files get the name of
+/// [`shipped_profile`] with the edition, the program knows no profile of that name, and the switch the plugin offers
+/// once per device and edition makes it ask whether to install it. The old profile stays until the player removes it.
+/// Every change of a shipped profile raises the number (a test of the plugin's `pack` holds the two together).
+pub const PROFILE_EDITION: u32 = 8;
+
+/// The file name (without extension) of the profile shipped for a kind of device (`base`, see [`profile_base`]) in
+/// a language and an edition; the first edition has no number.
+pub fn shipped_profile(base: &str, lang: Lang, edition: u32) -> String {
+    let lang = if lang == Lang::En { "EN" } else { "DE" };
+    if edition <= 1 { format!("{base}-{lang}") } else { format!("{base}-{lang}-{edition}") }
+}
+
+/// The kind of device (as [`profile_base`] names it) of a shipped profile, from its `PreconfiguredName`.
+fn base_of(preconfigured: &str) -> Option<&'static str> {
+    let name = preconfigured.strip_prefix("profiles/")?;
+    PROFILE_DEVICES
+        .iter()
+        .map(|(_, base, _)| *base)
+        .find(|base| name.strip_prefix(base).is_some_and(|rest| rest.starts_with('-')))
+}
+
+/// The kinds of device whose installed shipped profiles are all older than `edition`: one name per kind, sorted.
+/// The Stream Deck program never updates an installed profile, so these players still see the old one.
+pub fn outdated_profiles(profiles: &[ElgatoProfile], edition: u32) -> Vec<&'static str> {
+    let mut outdated: Vec<&'static str> = profiles
+        .iter()
+        .filter_map(|p| p.base.map(|base| (p.device.as_str(), base)))
+        .filter(|(device, base)| {
+            !profiles.iter().any(|p| p.device == *device && p.base == Some(base) && p.edition >= edition)
+        })
+        .map(|(_, base)| base)
+        .collect();
+    outdated.sort_unstable();
+    outdated.dedup();
+    outdated
+}
+
+/// The folder of the profiles the installed plugin brought (`%APPDATA%\Elgato\StreamDeck\Plugins\…\profiles`).
+pub fn installed_profiles_folder(host: &crate::paths::Host) -> Option<std::path::PathBuf> {
+    let appdata = host.var_set("APPDATA")?;
+    let plugins = std::path::Path::new(appdata).join("Elgato").join("StreamDeck").join("Plugins");
+    Some(plugins.join(format!("{PLUGIN_UUID}.sdPlugin")).join("profiles"))
+}
+
+/// The profile files to open for these kinds of device, out of the installed plugin's folder; `None` while one of
+/// them is not there, which means the installed plugin is older: then the plugin file is what has to be opened.
+pub fn profile_files(
+    folder: &std::path::Path,
+    bases: &[&str],
+    lang: Lang,
+    edition: u32,
+) -> Option<Vec<std::path::PathBuf>> {
+    let files: Vec<std::path::PathBuf> = bases
+        .iter()
+        .map(|base| folder.join(format!("{}.streamDeckProfile", shipped_profile(base, lang, edition))))
+        .collect();
+    (!files.is_empty() && files.iter().all(|file| file.is_file())).then_some(files)
+}
+
+/// The edition a `PreconfiguredName` such as `profiles/VerseKit-StreamDeck-XL-DE-7` names (the first has no number).
+fn edition_of(preconfigured: &str) -> u32 {
+    match preconfigured.strip_prefix("profiles/VerseKit-") {
+        Some(rest) => rest.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(1),
+        None => 0,
+    }
 }
 
 /// The profiles in the folders `*.sdProfile` of `folders`; folders without a readable manifest are left out.
@@ -1102,15 +1418,33 @@ pub fn elgato_profiles(folders: &[std::path::PathBuf]) -> Vec<ElgatoProfile> {
                 device: value["Device"]["UUID"].as_str().unwrap_or("").to_string(),
                 app: value["AppIdentifier"].as_str().unwrap_or("").to_string(),
                 changed,
+                edition: edition_of(value["PreconfiguredName"].as_str().unwrap_or("")),
+                base: base_of(value["PreconfiguredName"].as_str().unwrap_or("")),
             });
         }
     }
     out
 }
 
+/// Is the profile bound to the game?
+fn bound_to_game(profile: &ElgatoProfile) -> bool {
+    profile.app.to_ascii_lowercase().ends_with("starcitizen.exe")
+}
+
 /// The profiles named VerseKit that stand beside another one named VerseKit for the same device: all but the one
-/// in use there (bound to the game, else the newest). Their names, sorted. VerseKit never removes them itself.
+/// in use there (bound to the game, else of the newest edition, else written last). Their names, sorted. VerseKit
+/// never removes them itself.
 pub fn spare_profiles(profiles: &[ElgatoProfile]) -> Vec<String> {
+    spare_of(profiles, false)
+}
+
+/// The spare profiles that are bound to the game too: at the start of the game the Stream Deck program may show one
+/// of them instead of the newest.
+pub fn rival_profiles(profiles: &[ElgatoProfile]) -> Vec<String> {
+    spare_of(profiles, true)
+}
+
+fn spare_of(profiles: &[ElgatoProfile], bound_only: bool) -> Vec<String> {
     let ours: Vec<&ElgatoProfile> = profiles.iter().filter(|p| p.name.starts_with("VerseKit")).collect();
     let mut spare = Vec::new();
     let mut devices: Vec<&str> = ours.iter().map(|p| p.device.as_str()).collect();
@@ -1118,9 +1452,12 @@ pub fn spare_profiles(profiles: &[ElgatoProfile]) -> Vec<String> {
     devices.dedup();
     for device in devices {
         let here: Vec<&ElgatoProfile> = ours.iter().copied().filter(|p| p.device == device).collect();
-        let bound = |p: &ElgatoProfile| p.app.to_ascii_lowercase().ends_with("starcitizen.exe");
-        let kept = here.iter().copied().max_by_key(|p| (bound(p), p.changed));
-        spare.extend(here.iter().filter(|p| !kept.is_some_and(|k| std::ptr::eq(k, **p))).map(|p| p.name.clone()));
+        let kept = here.iter().copied().max_by_key(|p| (bound_to_game(p), p.edition, p.changed));
+        spare.extend(
+            here.iter()
+                .filter(|p| !kept.is_some_and(|k| std::ptr::eq(k, **p)) && (!bound_only || bound_to_game(p)))
+                .map(|p| p.name.clone()),
+        );
     }
     spare.sort();
     spare
@@ -1306,6 +1643,10 @@ pub enum Action {
     ClickThrough,
     /// The sounds of the overlay on and off; shows their state.
     Sounds,
+    /// The deck's switching to the page of the task on and off; shows its state.
+    AutoPage,
+    /// A key that picks the main colour of all keys from a short list; drawn by the plugin, no command.
+    Colour,
     /// The memos over the game on and off, as their hotkey and their button in the bar; shows their state.
     StickyNotes,
     /// A dial that shows the running contracts: turning goes through them, a press opens the contract log.
@@ -1337,15 +1678,36 @@ pub enum Action {
     Navigation,
     /// A dial with tabs on its field: the flight instruments (all, heading, speed, altitude, atmosphere, g-force).
     Instruments,
+    /// A key that shows one figure of the revenue or the blueprints, or a dial that turns through a list of them; a
+    /// press opens the page of the figure (finances, catalog of the blueprints).
+    Numbers,
+    /// A dial with tabs on its field: the ship (overview, defence, tanks, weapons).
+    ShipCard,
+    /// A dial with tabs on its field: how the game runs (frames per second, load, network, state of the game).
+    Performance,
+    /// A dial with tabs on its field: VerseKit itself (balance, executive hangar, refinery, readiness).
+    VerseCard,
+    /// A dial with tabs on its field: the body (all, oxygen, hunger and thirst, temperature).
+    Vitals,
 }
 
 impl Action {
-    /// Whether the action is one of the four dials with tabs ([`crate::streamdeck_panel`]).
+    /// Whether the action is one of the dials with tabs ([`crate::streamdeck_panel`]).
     pub fn is_panel(self) -> bool {
-        matches!(self, Action::Pilot | Action::ContractCard | Action::Navigation | Action::Instruments)
+        matches!(
+            self,
+            Action::Pilot
+                | Action::ContractCard
+                | Action::Navigation
+                | Action::Instruments
+                | Action::ShipCard
+                | Action::Performance
+                | Action::VerseCard
+                | Action::Vitals
+        )
     }
 
-    pub const ALL: [Action; 31] = [
+    pub const ALL: [Action; 38] = [
         Action::Overlay,
         Action::Main,
         Action::RefineryScan,
@@ -1364,6 +1726,8 @@ impl Action {
         Action::MiningScanner,
         Action::ClickThrough,
         Action::Sounds,
+        Action::AutoPage,
+        Action::Colour,
         Action::StickyNotes,
         Action::Objective,
         Action::Status,
@@ -1377,6 +1741,11 @@ impl Action {
         Action::ContractCard,
         Action::Navigation,
         Action::Instruments,
+        Action::Numbers,
+        Action::ShipCard,
+        Action::Performance,
+        Action::VerseCard,
+        Action::Vitals,
     ];
 
     /// The id in the commands and in the manifest.
@@ -1400,6 +1769,8 @@ impl Action {
             Action::MiningScanner => "mining_scanner",
             Action::ClickThrough => "durchklick",
             Action::Sounds => "toene",
+            Action::AutoPage => "seite_auto",
+            Action::Colour => "farbe",
             Action::StickyNotes => "haftzettel",
             Action::Objective => "auftrag",
             Action::Status => "status",
@@ -1413,6 +1784,11 @@ impl Action {
             Action::ContractCard => "auftragskarte",
             Action::Navigation => "navigation",
             Action::Instruments => "instrumente",
+            Action::Numbers => "zahlen",
+            Action::ShipCard => "schiffskarte",
+            Action::Performance => "leistung",
+            Action::VerseCard => "versekit_karte",
+            Action::Vitals => "vitals",
         }
     }
 
@@ -1451,6 +1827,8 @@ impl Action {
             Action::MiningScanner => "pickaxe",
             Action::ClickThrough => "lock",
             Action::Sounds => "volume-2",
+            Action::AutoPage => "layout-dashboard",
+            Action::Colour => "palette",
             Action::StickyNotes => "sticky-note",
             Action::Objective => "clipboard-list",
             Action::Status => "activity",
@@ -1464,6 +1842,11 @@ impl Action {
             Action::ContractCard => "scroll-text",
             Action::Navigation => "compass",
             Action::Instruments => "gauge",
+            Action::Numbers => "coins",
+            Action::ShipCard => "rocket",
+            Action::Performance => "activity",
+            Action::VerseCard => "layout-dashboard",
+            Action::Vitals => "heart-pulse",
         }
     }
 
@@ -1543,6 +1926,9 @@ pub fn page_allowed(page: &str) -> bool {
 /// Setting: the plugin switches the page of the device when the player takes or leaves a seat (game telemetry), or
 /// leaves the seat of the pilot (game log without telemetry); on unless the player switches it off.
 pub const SETTING_AUTO_PAGE: &str = "streamdeck_seite_auto";
+/// Setting: the plugin also switches the page when the working mode of the ship changes (fight, mining, salvage,
+/// scanning, refuelling); on unless the player switches it off. Without [`SETTING_AUTO_PAGE`] it switches nothing.
+pub const SETTING_AUTO_PAGE_MODE: &str = "streamdeck_seite_modus";
 /// The field of the state that asks the plugin for a page of the device: `{"nr": n, "seite": id}`, `nr` going up
 /// with every wish, so the plugin switches once per wish and never again for the same one.
 pub const FIELD_DEVICE_PAGE: &str = "geraeteseite";
@@ -1554,14 +1940,38 @@ pub enum DevicePage {
     Flight,
     Turret,
     Vehicle,
+    /// The pages of the working modes of a ship.
+    Combat,
+    Mining,
+    Salvage,
+    Scanning,
+    Ship,
     /// The page the device showed before the plugin last switched it by itself; the page on foot where that is not
     /// known.
     Back,
 }
 
 impl DevicePage {
-    pub const ALL: [DevicePage; 5] =
-        [DevicePage::OnFoot, DevicePage::Flight, DevicePage::Turret, DevicePage::Vehicle, DevicePage::Back];
+    pub const ALL: [DevicePage; 10] = [
+        DevicePage::OnFoot,
+        DevicePage::Flight,
+        DevicePage::Turret,
+        DevicePage::Vehicle,
+        DevicePage::Combat,
+        DevicePage::Mining,
+        DevicePage::Salvage,
+        DevicePage::Scanning,
+        DevicePage::Ship,
+        DevicePage::Back,
+    ];
+
+    /// Is this the page of a working mode (it is asked for by the mode, not by the seat)?
+    pub fn is_work(self) -> bool {
+        matches!(
+            self,
+            DevicePage::Combat | DevicePage::Mining | DevicePage::Salvage | DevicePage::Scanning | DevicePage::Ship
+        )
+    }
 
     /// The word in the state.
     pub fn id(self) -> &'static str {
@@ -1570,6 +1980,11 @@ impl DevicePage {
             DevicePage::Flight => "flug",
             DevicePage::Turret => "geschuetz",
             DevicePage::Vehicle => "fahrzeug",
+            DevicePage::Combat => "kampf",
+            DevicePage::Mining => "bergbau",
+            DevicePage::Salvage => "bergung",
+            DevicePage::Scanning => "scannen",
+            DevicePage::Ship => "schiff",
             DevicePage::Back => "zurueck",
         }
     }
@@ -1582,17 +1997,31 @@ impl DevicePage {
     /// them is this page (`Zu Fuß 1` on a device with several pages of one kind). [`DevicePage::Back`] has none.
     pub fn names(self) -> &'static [&'static str] {
         match self {
-            DevicePage::OnFoot => &["Zu Fuß", "On Foot"],
+            DevicePage::OnFoot => &["Zu Fuß", "On Foot", "Körper", "Body"],
             DevicePage::Flight => &["Flug", "Flight"],
             DevicePage::Turret => &["Geschütz", "Turret"],
             DevicePage::Vehicle => &["Fahrzeug", "Vehicle"],
+            DevicePage::Combat => &["Kampf", "Combat"],
+            DevicePage::Mining => &["Bergbau", "Mining"],
+            DevicePage::Salvage => &["Bergung", "Salvage"],
+            DevicePage::Scanning => &["Scannen", "Scanning"],
+            DevicePage::Ship => &["Schiff", "Ship"],
             DevicePage::Back => &[],
         }
     }
 
     /// The number of the first page of this kind among the names of the pages of a profile, in their order.
     pub fn number_in(self, pages: &[String]) -> Option<usize> {
-        pages.iter().position(|name| self.names().iter().any(|n| name.trim().starts_with(n)))
+        // The exact name, or the name with a number after it (`Zu Fuß 1`, `Flug 2/4`); never a longer word, so
+        // `Flug` is not `Flughilfe` and `Flight` not `Flight aids`.
+        let matches = |page: &str, name: &str| {
+            let page = page.trim();
+            page == name
+                || page.strip_prefix(name).is_some_and(|rest| {
+                    rest.strip_prefix(' ').is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+                })
+        };
+        pages.iter().position(|name| self.names().iter().any(|n| matches(name, n)))
     }
 }
 
@@ -1650,7 +2079,7 @@ impl Seat {
 
 /// How long a new seat must stay before it counts: the stream changes its values one by one while the player sits
 /// down, gets up or dies.
-pub const SEAT_STEADY: std::time::Duration = std::time::Duration::from_millis(600);
+pub const SEAT_STEADY: std::time::Duration = std::time::Duration::from_millis(1000);
 
 /// Follows the seat of the player and tells the page of the device to switch to when it changed: the page of the new
 /// seat, or [`DevicePage::Back`] when the player left the seats. The first seat seen only sets where it stands, so a
@@ -1684,9 +2113,90 @@ impl SeatWatch {
         let before = before?;
         match seat.page() {
             Some(page) => Some(page),
-            None if before != Seat::None => Some(DevicePage::Back),
+            // Getting out goes to the page on foot, not back to the page before.
+            None if before != Seat::None => Some(DevicePage::OnFoot),
             None => None,
         }
+    }
+}
+
+/// The first seat the telemetry tells, once, after it stayed for [`SEAT_STEADY`]: the deck goes to its page without
+/// waiting for a change ([`SeatWatch`] tells changes only). Start anew with a default one when the game has ended.
+#[derive(Clone, Debug, Default)]
+pub struct FirstPage {
+    coming: Option<(Seat, std::time::Instant)>,
+    told: bool,
+}
+
+impl FirstPage {
+    /// The seat at `now` (`None` without telemetry, which changes nothing); the first seat and its page, once.
+    pub fn step(&mut self, seat: Option<Seat>, now: std::time::Instant) -> Option<(Seat, DevicePage)> {
+        let seat = seat?;
+        if self.told {
+            return None;
+        }
+        let since = match self.coming {
+            Some((coming, since)) if coming == seat => since,
+            _ => {
+                self.coming = Some((seat, now));
+                now
+            }
+        };
+        if now.saturating_duration_since(since) < SEAT_STEADY {
+            return None;
+        }
+        self.told = true;
+        Some((seat, seat.page().unwrap_or(DevicePage::OnFoot)))
+    }
+}
+
+/// The page of the working mode of the ship now, as the telemetry tells it: `None` without a reading of the mode,
+/// `Some(None)` for a mode that has no page of its own (idle, turret, missile, quantum navigation).
+pub fn work_page(state: &crate::telemetry::State, now: std::time::Instant) -> Option<Option<DevicePage>> {
+    use crate::telemetry::catalog::Reading;
+    let Some(Reading::Choice(mode)) = state.read_key("arbeitsmodus", now) else { return None };
+    Some(match mode {
+        "tm_c_am_flug" | "tm_c_am_quantennav" => Some(DevicePage::Flight),
+        "tm_c_am_kampf" | "tm_c_am_rakete" => Some(DevicePage::Combat),
+        "tm_c_am_scan" => Some(DevicePage::Scanning),
+        "tm_c_am_bergbau" => Some(DevicePage::Mining),
+        "tm_c_am_bergung" => Some(DevicePage::Salvage),
+        "tm_c_am_tanken" => Some(DevicePage::Ship),
+        _ => None,
+    })
+}
+
+/// Follows the working mode of the ship and tells the page of the device to switch to when it changed. Like
+/// [`SeatWatch`]: a mode must stay for [`SEAT_STEADY`] before it counts, and the first mode seen only sets where it
+/// stands.
+#[derive(Clone, Debug, Default)]
+pub struct WorkWatch {
+    held: Option<Option<DevicePage>>,
+    coming: Option<(Option<DevicePage>, std::time::Instant)>,
+}
+
+impl WorkWatch {
+    /// The page of the mode at `now` (see [`work_page`]); the page to switch to, once per change.
+    pub fn step(&mut self, page: Option<Option<DevicePage>>, now: std::time::Instant) -> Option<DevicePage> {
+        let page = page?;
+        if self.held == Some(page) {
+            self.coming = None;
+            return None;
+        }
+        let since = match self.coming {
+            Some((coming, since)) if coming == page => since,
+            _ => {
+                self.coming = Some((page, now));
+                now
+            }
+        };
+        if now.saturating_duration_since(since) < SEAT_STEADY {
+            return None;
+        }
+        let before = self.held.replace(page);
+        self.coming = None;
+        before?;
+        page
     }
 }
 
@@ -1712,6 +2222,27 @@ pub fn device_page_value(wish: Option<(u64, DevicePage)>) -> Value {
 pub fn device_page_of(state: &State) -> Option<(u64, DevicePage)> {
     let field = state.get(FIELD_DEVICE_PAGE)?;
     Some((field["nr"].as_u64()?, DevicePage::from_id(field["seite"].as_str()?)?))
+}
+
+/// The field of the state with the newest wish to offer the profiles again.
+pub const FIELD_PROFILE_WISH: &str = "profil_wunsch";
+/// At most this many devices are reported or listed.
+pub const MAX_DEVICES: usize = 16;
+
+/// The wish to offer the profile again, as the state carries it: its number and the device, `null` for all devices.
+pub fn profile_wish_value(wish: Option<&(u64, Option<String>)>) -> Value {
+    wish.map_or(Value::Null, |(nr, device)| json!({"nr": nr, "geraet": device}))
+}
+
+/// The wish to offer profiles a state carries: its number and the device (`None`: all).
+pub fn profile_wish_of(state: &State) -> Option<(u64, Option<String>)> {
+    let field = state.get(FIELD_PROFILE_WISH)?;
+    Some((field["nr"].as_u64()?, field["geraet"].as_str().map(String::from)))
+}
+
+/// A device id or name fit to be passed on.
+fn device_text(text: &str) -> bool {
+    !text.is_empty() && text.chars().count() <= 64 && !text.chars().any(char::is_control)
 }
 
 // ------------------------------------------------------------ commands
@@ -1742,6 +2273,8 @@ pub enum Command {
     ClickThrough,
     /// The sounds of the overlay switched over.
     Sounds,
+    /// The switching to the page of the task switched over.
+    AutoPage,
     /// The memos over the game shown or hidden, the way of their hotkey.
     StickyNotes,
     /// A page of the main window.
@@ -1759,6 +2292,12 @@ pub enum Command {
     BindingsFolder,
     /// The plugin says its version, so VerseKit can tell an older one from the plugin it brings.
     PluginVersion(String),
+    /// The plugin says whether a key or dial "Zahlen" is on a deck: only then VerseKit works the figures out.
+    NumbersInUse(bool),
+    /// The plugin says which devices with a profile of their own are connected: id and name.
+    Devices(Vec<(String, String, Option<u64>)>),
+    /// The settings page asks the plugin to offer the profile again, to one device or to all.
+    OfferProfile(Option<String>),
 }
 
 impl Command {
@@ -1776,6 +2315,7 @@ impl Command {
             Command::MiningScanner => "mining_scanner".into(),
             Command::ClickThrough => "durchklick".into(),
             Command::Sounds => "toene".into(),
+            Command::AutoPage => "seite_auto".into(),
             Command::StickyNotes => "haftzettel".into(),
             Command::Page(_) => "seite".into(),
             // A press and its release are one press: only the press counts.
@@ -1785,6 +2325,9 @@ impl Command {
             Command::DeviceHint(_) => "geraet".into(),
             Command::BindingsFolder => "belegungsordner".into(),
             Command::PluginVersion(_) => "plugin_version".into(),
+            Command::NumbersInUse(_) => "zahlen_melden".into(),
+            Command::Devices(_) => "geraete_melden".into(),
+            Command::OfferProfile(_) => "profil_anbieten".into(),
         }
     }
 }
@@ -1851,6 +2394,7 @@ pub fn parse_command(body: &[u8]) -> Result<Command, Refusal> {
         "mining_scanner" => Command::MiningScanner,
         "durchklick" => Command::ClickThrough,
         "toene" => Command::Sounds,
+        "seite_auto" => Command::AutoPage,
         "haftzettel" => Command::StickyNotes,
         "belegungsordner" => Command::BindingsFolder,
         "seite" => {
@@ -1893,6 +2437,27 @@ pub fn parse_command(body: &[u8]) -> Result<Command, Refusal> {
                 map.get("version").and_then(Value::as_str).filter(|v| plausible_version(v)).ok_or(Refusal::Json)?;
             Command::PluginVersion(version.to_string())
         }
+        "zahlen_melden" => {
+            Command::NumbersInUse(map.get("in_benutzung").and_then(Value::as_bool).ok_or(Refusal::Json)?)
+        }
+        "geraete_melden" => {
+            let list = map.get("geraete").and_then(Value::as_array).ok_or(Refusal::List)?;
+            if list.len() > MAX_DEVICES {
+                return Err(Refusal::List);
+            }
+            let mut devices = Vec::new();
+            for item in list {
+                let id = item["id"].as_str().filter(|t| device_text(t)).ok_or(Refusal::List)?;
+                let name = item["name"].as_str().filter(|t| device_text(t)).ok_or(Refusal::List)?;
+                devices.push((id.to_string(), name.to_string(), item["art"].as_u64()));
+            }
+            Command::Devices(devices)
+        }
+        "profil_anbieten" => Command::OfferProfile(match map.get("geraet") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(id)) if device_text(id) => Some(id.clone()),
+            _ => return Err(Refusal::Json),
+        }),
         "geraet" => {
             let hint = match map.get("hinweis") {
                 None | Some(Value::Null) => None,
@@ -1918,6 +2483,12 @@ pub fn command_body(command: &Command) -> String {
         Command::GameActionsInUse(names) => json!({"id": "spielaktionen_melden", "aktionen": names}),
         Command::DeviceHint(hint) => json!({"id": "geraet", "hinweis": hint}),
         Command::PluginVersion(version) => json!({"id": "plugin_version", "version": version}),
+        Command::NumbersInUse(used) => json!({"id": "zahlen_melden", "in_benutzung": used}),
+        Command::Devices(devices) => json!({
+            "id": "geraete_melden",
+            "geraete": devices.iter().map(|(id, name, kind)| json!({"id": id, "name": name, "art": kind})).collect::<Vec<_>>(),
+        }),
+        Command::OfferProfile(device) => json!({"id": "profil_anbieten", "geraet": device}),
         other => json!({"id": other.limit_key()}),
     };
     value.to_string()
@@ -1973,8 +2544,33 @@ mod tests {
     const KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     #[test]
+    fn the_last_balance_stays_as_an_older_value_while_the_game_runs() {
+        let fresh = json!({"konto": {"kurz": "1,2M", "wert": "1.250.000 aUEC"}, "tempo": {"kurz": "13 m/s"}});
+        let without = json!({"tempo": {"kurz": "14 m/s"}});
+        let mut held = None;
+        // A balance that comes is passed on as it is and remembered.
+        assert_eq!(hold_balance(fresh.clone(), &mut held, true), fresh);
+        // The player group is missing (a loading screen): the old balance goes in, marked.
+        let out = hold_balance(without.clone(), &mut held, true);
+        assert_eq!(out["konto"]["kurz"], "1,2M");
+        assert_eq!(out["konto"]["alt"], true);
+        assert_eq!(out["tempo"]["kurz"], "14 m/s", "the other values are the new ones");
+        // No values at all (no message yet): only the balance.
+        let only = hold_balance(Value::Null, &mut held, true);
+        assert_eq!(only["konto"]["alt"], true);
+        // A new balance replaces the old one and is no older value.
+        let newer = json!({"konto": {"kurz": "1,3M"}});
+        assert_eq!(hold_balance(newer.clone(), &mut held, true), newer);
+        assert_eq!(hold_balance(without.clone(), &mut held, true)["konto"]["kurz"], "1,3M");
+        // The game left: nothing is held, nothing made up.
+        assert_eq!(hold_balance(without.clone(), &mut held, false), without);
+        assert_eq!(held, None);
+        assert_eq!(hold_balance(Value::Null, &mut held, true), Value::Null, "nothing was ever told");
+    }
+
+    #[test]
     fn older_and_doubled_profiles_of_verse_kit_for_one_device_are_found_and_the_one_in_use_is_not() {
-        let root = std::env::temp_dir().join(format!("versekit-elgato-profile-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("versekit-elgato-profile-{}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&root);
         let v3 = root.join("ProfilesV3");
         let game = r"C:\\Games\\StarCitizen\\LIVE\\Bin64\\StarCitizen.exe";
@@ -2004,11 +2600,62 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(spare, ["VerseKit Plus XL", "VerseKit Plus XL alt (26.11.)", "VerseKit Plus XL alt 2 (26.11.)"]);
         // Without a binding to the game the newest stays.
-        let plain =
-            |name: &str, changed| ElgatoProfile { name: name.into(), device: "d".into(), app: String::new(), changed };
+        let plain = |name: &str, changed| ElgatoProfile {
+            name: name.into(),
+            device: "d".into(),
+            app: String::new(),
+            changed,
+            edition: 0,
+            base: None,
+        };
+        // Two bound to the game: the one of the older edition is the rival, also when it was written later.
+        let bound = |name: &str, changed, edition| ElgatoProfile {
+            app: "C:/StarCitizen.exe".into(),
+            edition,
+            ..plain(name, changed)
+        };
+        let both = [bound("VerseKit Neo", 9, 6), bound("VerseKit Neo 5.13", 1, 7), plain("VerseKit Neo alt", 3)];
+        assert_eq!(rival_profiles(&both), ["VerseKit Neo"]);
+        assert_eq!(rival_profiles(&[bound("VerseKit Neo", 1, 7), plain("VerseKit Neo", 3)]), Vec::<String>::new());
+        assert_eq!(edition_of("profiles/VerseKit-StreamDeck-XL-DE-7"), 7);
+        assert_eq!(edition_of("profiles/VerseKit-StreamDeck-XL-DE"), 1);
+        assert_eq!(edition_of(""), 0);
         assert_eq!(spare_profiles(&[plain("VerseKit Neo", 2), plain("VerseKit Neo", 5)]), ["VerseKit Neo"]);
         assert_eq!(spare_profiles(&[plain("VerseKit Neo", 2)]), Vec::<String>::new(), "alone: nothing");
         assert_eq!(spare_profiles(&[plain("Main", 2), plain("Main", 5)]), Vec::<String>::new(), "not of VerseKit");
+    }
+
+    /// A player with an older edition is told, one with the current one or with profiles of their own is not; a copy
+    /// counts as a rival; the files to open come from the installed plugin and only when all of them are there.
+    #[test]
+    fn an_older_shipped_profile_is_found_and_its_new_file_is_opened_from_the_installed_plugin() {
+        assert_eq!(base_of("profiles/VerseKit-StreamDeck-Plus-DE-6"), Some("VerseKit-StreamDeck-Plus"));
+        assert_eq!(base_of("profiles/VerseKit-StreamDeck-PlusXL-EN-8"), Some("VerseKit-StreamDeck-PlusXL"));
+        assert_eq!(base_of("profiles/Other-DE"), None);
+        let profile = |name: &str, device: &str, preconfigured: &str| ElgatoProfile {
+            name: name.into(),
+            device: device.into(),
+            app: "C:/StarCitizen.exe".into(),
+            changed: 1,
+            edition: edition_of(preconfigured),
+            base: base_of(preconfigured),
+        };
+        let old = profile("VerseKit Mobile", "m", "profiles/VerseKit-StreamDeck-Mobile-DE-5");
+        let copy = profile("VerseKit Mobile Kopie", "m", "profiles/VerseKit-StreamDeck-Mobile-DE-8");
+        let xl = profile("VerseKit 5.13.0", "x", "profiles/VerseKit-StreamDeck-PlusXL-DE-8");
+        let own = profile("VerseKit Mobile", "o", "");
+        assert_eq!(outdated_profiles(&[old.clone(), xl.clone(), own.clone()], 8), ["VerseKit-StreamDeck-Mobile"]);
+        assert!(outdated_profiles(&[old.clone(), copy.clone(), xl.clone(), own], 8).is_empty());
+        assert_eq!(rival_profiles(&[old, copy]), ["VerseKit Mobile"], "the copy of the new edition is kept");
+
+        let folder = crate::testdir::Dir::new("sd-profildateien");
+        let base = ["VerseKit-StreamDeck-Mobile"];
+        assert_eq!(profile_files(folder.path(), &base, Lang::De, 8), None, "the installed plugin is older");
+        let file = folder.path().join("VerseKit-StreamDeck-Mobile-DE-8.streamDeckProfile");
+        std::fs::write(&file, b"x").expect("file");
+        assert_eq!(profile_files(folder.path(), &base, Lang::De, 8), Some(vec![file]));
+        assert_eq!(profile_files(folder.path(), &base, Lang::En, 8), None);
+        assert_eq!(profile_files(folder.path(), &[], Lang::De, 8), None);
     }
 
     #[test]
@@ -2192,6 +2839,7 @@ mod tests {
             Command::MiningScanner,
             Command::ClickThrough,
             Command::Sounds,
+            Command::AutoPage,
             Command::StickyNotes,
             Command::Page("hf_bergbau".into()),
             Command::GameAction { action: "v_toggle_mining_laser_type".into(), phase: Phase::Down },
@@ -2201,6 +2849,12 @@ mod tests {
             Command::DeviceHint(None),
             Command::BindingsFolder,
             Command::PluginVersion("5.7.0.12345".into()),
+            Command::NumbersInUse(true),
+            Command::NumbersInUse(false),
+            Command::Devices(vec![("A1".into(), "Stream Deck +".into(), Some(7))]),
+            Command::Devices(Vec::new()),
+            Command::OfferProfile(Some("A1".into())),
+            Command::OfferProfile(None),
         ];
         for command in all {
             assert_eq!(parse_command(command_body(&command).as_bytes()), Ok(command.clone()), "{command:?}");
@@ -2297,6 +2951,8 @@ mod tests {
             (br#"{"id":"spielaktion","aktion":"v_eject","phase":"halten"}"#, Refusal::Phase),
             (br#"{"id":"spielaktionen_melden","aktionen":"v_eject"}"#, Refusal::List),
             (br#"{"id":"spielaktionen_melden","aktionen":[1]}"#, Refusal::List),
+            (br#"{"id":"zahlen_melden"}"#, Refusal::Json),
+            (br#"{"id":"zahlen_melden","in_benutzung":"ja"}"#, Refusal::Json),
             (br#"{"id":"plugin_version"}"#, Refusal::Json),
             (br#"{"id":"plugin_version","version":"5.7.0.x"}"#, Refusal::Json),
             (br#"{"id":"plugin_version","version":"1.2.3.4.5"}"#, Refusal::Json),
@@ -2376,6 +3032,13 @@ mod tests {
         let turret = names(&["Emotes 3", "Geschütz 1", "Geschütz 2", "Turret 1"]);
         assert_eq!(DevicePage::Turret.number_in(&turret), Some(1));
         assert_eq!(DevicePage::Back.number_in(&plus_xl), None, "the page before has no name");
+        // The new layout: the exact names, never a longer word that begins with one.
+        let fresh = names(&["Flug", "Kampf", "Flughilfe", "Fahrzeug", "Körper", "Flight aids", "Body"]);
+        assert_eq!(DevicePage::Flight.number_in(&names(&["Flughilfe", "Flug"])), Some(1));
+        assert_eq!(DevicePage::Flight.number_in(&fresh), Some(0));
+        assert_eq!(DevicePage::OnFoot.number_in(&fresh), Some(4));
+        assert_eq!(DevicePage::Combat.number_in(&fresh), Some(1));
+        assert_eq!(DevicePage::Flight.number_in(&names(&["Flughilfe", "Flight aids"])), None);
     }
 
     fn state_of(messages: Vec<Vec<u8>>, now: std::time::Instant) -> crate::telemetry::State {
@@ -2425,7 +3088,7 @@ mod tests {
     /// an unknown word and a file of another format give none.
     #[test]
     fn the_kind_of_shield_is_read_from_the_ships_file_and_goes_into_the_state() {
-        let folder = std::env::temp_dir().join(format!("versekit-schild-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("versekit-schild-{}", crate::testdir::run_tag()));
         std::fs::create_dir_all(&folder).expect("folder");
         let file = folder.join("spiel-schiffe.json");
         let format = crate::ships::ERKUL_FILE_FORMAT;
@@ -2573,23 +3236,62 @@ mod tests {
         assert_eq!(watch.step(Some(Seat::None), at(1000)), None, "the first seat only sets where it stands");
         assert_eq!(watch.step(Some(Seat::Ship), at(1100)), None, "not yet steady");
         assert_eq!(watch.step(None, at(1300)), None, "a gap of the stream changes nothing");
-        assert_eq!(watch.step(Some(Seat::Ship), at(1700)), Some(DevicePage::Flight));
-        assert_eq!(watch.step(Some(Seat::Ship), at(2500)), None, "once per change");
-        assert_eq!(watch.step(Some(Seat::None), at(3000)), None);
-        assert_eq!(watch.step(Some(Seat::Ship), at(3200)), None, "a short flicker asks for nothing");
-        assert_eq!(watch.step(Some(Seat::None), at(3500)), None, "the wait starts anew after a flicker");
-        assert_eq!(watch.step(Some(Seat::Ship), at(4000)), None, "the seat held is the same: nothing");
-        assert_eq!(watch.step(Some(Seat::Gunner), at(5000)), None);
-        assert_eq!(watch.step(Some(Seat::Gunner), at(5600)), Some(DevicePage::Turret), "from seat to seat");
-        assert_eq!(watch.step(Some(Seat::None), at(6000)), None);
-        assert_eq!(watch.step(Some(Seat::None), at(6600)), Some(DevicePage::Back));
-        assert_eq!(watch.step(Some(Seat::Ground), at(7000)), None);
-        assert_eq!(watch.step(Some(Seat::Ground), at(7600)), Some(DevicePage::Vehicle));
+        assert_eq!(watch.step(Some(Seat::Ship), at(2200)), Some(DevicePage::Flight));
+        assert_eq!(watch.step(Some(Seat::Ship), at(3000)), None, "once per change");
+        assert_eq!(watch.step(Some(Seat::None), at(3500)), None);
+        assert_eq!(watch.step(Some(Seat::Ship), at(3700)), None, "a short flicker asks for nothing");
+        assert_eq!(watch.step(Some(Seat::None), at(4000)), None, "the wait starts anew after a flicker");
+        assert_eq!(watch.step(Some(Seat::Ship), at(4500)), None, "the seat held is the same: nothing");
+        assert_eq!(watch.step(Some(Seat::Gunner), at(5500)), None);
+        assert_eq!(watch.step(Some(Seat::Gunner), at(6600)), Some(DevicePage::Turret), "from seat to seat");
+        assert_eq!(watch.step(Some(Seat::None), at(7000)), None);
+        assert_eq!(watch.step(Some(Seat::None), at(8100)), Some(DevicePage::OnFoot), "getting out: on foot");
+        assert_eq!(watch.step(Some(Seat::Ground), at(8500)), None);
+        assert_eq!(watch.step(Some(Seat::Ground), at(9600)), Some(DevicePage::Vehicle));
+        // The first seat told asks for its page once, on foot too; what comes after is left to the watch above.
+        for (seat, page) in
+            [(Seat::None, DevicePage::OnFoot), (Seat::Ship, DevicePage::Flight), (Seat::Gunner, DevicePage::Turret)]
+        {
+            let mut first = FirstPage::default();
+            assert_eq!(first.step(None, at(0)), None, "no telemetry: nothing");
+            assert_eq!(first.step(Some(seat), at(10)), None, "not yet steady");
+            assert_eq!(first.step(Some(seat), at(1010)), Some((seat, page)));
+            assert_eq!(first.step(Some(seat), at(2000)), None, "only once");
+            assert_eq!(first.step(Some(Seat::Ground), at(3000)), None);
+            assert_eq!(first.step(Some(Seat::Ground), at(5000)), None, "changes are not its matter");
+        }
         let mut fresh = SeatWatch::default();
         assert_eq!(fresh.step(Some(Seat::Ship), at(0)), None);
-        assert_eq!(fresh.step(Some(Seat::Ship), at(700)), None, "already seated when the stream comes: no switch");
-        assert_eq!(fresh.step(Some(Seat::None), at(800)), None);
-        assert_eq!(fresh.step(Some(Seat::None), at(1400)), Some(DevicePage::Back), "leaving it then goes back");
+        assert_eq!(fresh.step(Some(Seat::Ship), at(1000)), None, "already seated when the stream comes: no switch");
+        assert_eq!(fresh.step(Some(Seat::None), at(1100)), None);
+        assert_eq!(fresh.step(Some(Seat::None), at(2200)), Some(DevicePage::OnFoot), "leaving it goes on foot");
+    }
+
+    /// A working mode asks for its page once it stayed; the first mode seen, a flicker, a gap of the stream and a mode
+    /// without a page of its own ask for nothing.
+    #[test]
+    fn the_watch_of_the_working_mode_asks_once_per_change_that_stays() {
+        let start = std::time::Instant::now();
+        let at = |ms: u64| start + std::time::Duration::from_millis(ms);
+        let flight = Some(Some(DevicePage::Flight));
+        let mining = Some(Some(DevicePage::Mining));
+        let mut watch = WorkWatch::default();
+        assert_eq!(watch.step(flight, at(0)), None);
+        assert_eq!(watch.step(flight, at(1000)), None, "the first mode only sets where it stands");
+        assert_eq!(watch.step(mining, at(1100)), None, "not yet steady");
+        assert_eq!(watch.step(None, at(1300)), None, "a gap of the stream changes nothing");
+        assert_eq!(watch.step(mining, at(2200)), Some(DevicePage::Mining));
+        assert_eq!(watch.step(mining, at(3000)), None, "once per change");
+        assert_eq!(watch.step(Some(None), at(3500)), None, "a mode without a page: wait");
+        assert_eq!(watch.step(Some(None), at(4600)), None, "and then nothing is asked for");
+        assert_eq!(watch.step(Some(Some(DevicePage::Salvage)), at(5000)), None);
+        assert_eq!(watch.step(Some(Some(DevicePage::Salvage)), at(6100)), Some(DevicePage::Salvage));
+        for page in
+            [DevicePage::Combat, DevicePage::Mining, DevicePage::Salvage, DevicePage::Scanning, DevicePage::Ship]
+        {
+            assert!(page.is_work(), "{page:?}");
+        }
+        assert!(!DevicePage::Flight.is_work() && !DevicePage::Back.is_work());
     }
 
     #[test]
@@ -2717,11 +3419,13 @@ mod tests {
     }
 
     #[test]
-    fn eject_emergency_exit_self_destruct_and_all_power_are_dangerous_by_themselves() {
-        for action in ["v_eject", "v_emergency_exit", "v_self_destruct", "v_power_toggle", "seat_general.v_eject"] {
+    fn eject_emergency_exit_self_destruct_and_jettison_are_dangerous_by_themselves() {
+        for action in
+            ["v_eject", "v_emergency_exit", "v_self_destruct", "v_jettison_volatile_cargo", "seat_general.v_eject"]
+        {
             assert!(dangerous_by_itself(action), "{action}");
         }
-        for action in ["v_power_toggle_shields", "v_eject_cinematic", "", "v_lights"] {
+        for action in ["v_power_toggle", "v_power_toggle_shields", "v_eject_cinematic", "", "v_lights"] {
             assert!(!dangerous_by_itself(action), "{action}");
         }
     }
@@ -2737,6 +3441,55 @@ mod tests {
         assert_eq!(health_of(&state(health_value(None))), None, "no telemetry: none");
         assert_eq!(health_of(&state(health_value(Some((5.0, 0.0))))), None, "no maximum: none");
         assert_eq!(Action::from_uuid("com.xharig.versekit.gesundheit"), Some(Action::Health));
+    }
+
+    #[test]
+    fn an_amount_is_short_enough_for_a_key_and_a_loss_keeps_its_sign() {
+        use crate::language::Lang;
+        assert_eq!(compact_amount(Lang::De, 950.0), "950");
+        assert_eq!(compact_amount(Lang::De, 1_234.0), "1,2k");
+        assert_eq!(compact_amount(Lang::En, 1_234.0), "1.2k");
+        assert_eq!(compact_amount(Lang::De, 12_345.0), "12k");
+        assert_eq!(compact_amount(Lang::De, 999_999.0), "1M", "rounds up into the next unit");
+        assert_eq!(compact_amount(Lang::De, 1_260_000.0), "1,3M");
+        assert_eq!(compact_amount(Lang::De, 123_456_789_012.0), "123B");
+        assert_eq!(compact_signed(Lang::De, -1_260_000.0), "-1,3M");
+        assert_eq!(compact_signed(Lang::De, 1_260_000.0), "+1,3M");
+        assert_eq!(compact_signed(Lang::De, 0.0), "0", "a session without income shows a plain zero");
+        assert_eq!(compact_signed(Lang::De, -0.2), "0", "no minus in front of a zero");
+        // The largest amount stays within what a key holds.
+        assert!(compact_signed(Lang::De, -999_999_999_999_999.0).chars().count() <= 6);
+    }
+
+    #[test]
+    fn the_figures_come_out_of_the_state_as_the_key_shows_them() {
+        use crate::language::Lang;
+        let state = State::parse(
+            &json!({"version": PROTOCOL, "rev": 1, FIELD_NUMBERS: {
+                "umsatz_heute": {"zahl": -2_540_000.0, "ungefaehr": true},
+                "bauplaene_gesamt": {"zahl": 312, "von": 1_204},
+                "bauplaene_neu": {"zahl": 0}
+            }})
+            .to_string(),
+        )
+        .expect("state");
+        assert_eq!(number_of(&state, "umsatz_heute", Lang::De), Some(("-2,5M".to_string(), true)));
+        assert_eq!(compact_amount(Lang::De, 12_000.0), "12k");
+        assert_eq!(number_of(&state, "bauplaene_gesamt", Lang::De), Some(("312/1204".to_string(), false)));
+        assert_eq!(number_of(&state, "bauplaene_neu", Lang::De), Some(("0".to_string(), false)));
+        assert_eq!(number_of(&state, "umsatz_woche", Lang::De), None, "a figure not sent is none");
+        assert_eq!(number_page("umsatz_heute"), PAGE_FINANCES);
+        assert_eq!(number_page("bauplaene_neu"), PAGE_BLUEPRINTS);
+        assert!(page_allowed(PAGE_BLUEPRINTS));
+    }
+
+    #[test]
+    fn the_list_of_a_dial_of_figures_keeps_known_ids_once_and_falls_back_to_the_suggestion() {
+        let own = json!({SETTING_VALUES: ["bauplaene_neu", "umsatz_heute", "bauplaene_neu", "gesundheit"]});
+        assert_eq!(number_values(&own), ["bauplaene_neu", "umsatz_heute"]);
+        assert_eq!(number_values(&json!({})), SUGGESTED_NUMBERS_DIAL);
+        assert_eq!(number_chosen(&json!({SETTING_VALUE: "einnahmen_woche"})), "einnahmen_woche");
+        assert_eq!(number_chosen(&json!({SETTING_VALUE: "gesundheit"})), SUGGESTED_NUMBER);
     }
 
     #[test]

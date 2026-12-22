@@ -57,6 +57,7 @@ fn finder() -> Finder {
             Contract { key: "gamma_title".into(), ..Contract::default() },
         ],
         version: "4.10.3-live.1".into(),
+        ..Finder::default()
     }
 }
 

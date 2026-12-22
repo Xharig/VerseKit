@@ -92,7 +92,9 @@ fn every_key_of_the_deck_is_safe_and_its_own_after_the_plan() {
             }
             other => (format!("({})", other.word()), false, Vec::new()),
         };
-        if !safe {
+        // A key the player bound stays as it is, safe or not: it is no problem of the plan.
+        let stays = matches!(item.outcome, Outcome::Kept(_) | Outcome::Suggest { .. });
+        if !safe && !stays {
             problems += 1;
         }
         // The player's own mouse button stays; the deck presses it.
@@ -104,7 +106,13 @@ fn every_key_of_the_deck_is_safe_and_its_own_after_the_plan() {
         };
         out.push_str(&format!(
             "{name}|{plan}|{key}|{source}|{}|{}\n",
-            if safe { "ja" } else { "NEIN" },
+            if safe {
+                "ja"
+            } else if stays {
+                "eigen, bleibt"
+            } else {
+                "NEIN"
+            },
             others.join(", ")
         ));
     }
@@ -161,6 +169,71 @@ fn the_factory_keys_of_the_deck_are_written_for_the_plugin() {
         "aktionen": entries,
     });
     std::fs::write(var("VERSEKIT_DECK_FACTORY"), serde_json::to_string_pretty(&value).unwrap() + "\n").unwrap();
+}
+
+/// What the card of missing bindings offers on a copy of the player's files: the bar of the deck took a key of his in
+/// an older version (`VERSEKIT_DECK_RECORD`, the record), his remembered state (`VERSEKIT_DECK_MEMORY`) still holds it.
+/// Reads copies only; needs `VERSEKIT_DECK_MAPS` (the file of now), `VERSEKIT_DECK_P4K` and `VERSEKIT_DECK_ACTIONS`.
+#[test]
+#[ignore = "reads the real game and bindings"]
+fn the_key_an_older_bar_took_is_offered_back_on_the_card_and_the_bar_leaves_it() {
+    use versekit_core::joysticks_carry as carry;
+    let home = std::env::temp_dir().join(format!("versekit-deck-real-{}", versekit_core::testdir::run_tag()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let home_text = home.to_string_lossy().replace('\\', "/");
+    let vars = [("VERSEKIT_HOME", home_text.as_str()), ("HOME", home_text.as_str())];
+    let paths = versekit_core::paths::Paths::new(versekit_core::paths::Host::new(
+        versekit_core::pypath::Flavor::native(),
+        &vars,
+        &home_text,
+    ));
+    std::fs::create_dir_all(std::path::Path::new(&paths.app_file(streamdeck_fill::RECORD_FILE)).parent().unwrap())
+        .unwrap();
+    std::fs::copy(var("VERSEKIT_DECK_RECORD"), paths.app_file(streamdeck_fill::RECORD_FILE)).unwrap();
+    std::fs::copy(var("VERSEKIT_DECK_MEMORY"), paths.app_file(versekit_core::joysticks_memory::FILE)).unwrap();
+    let game = GameData::open_file(var("VERSEKIT_DECK_P4K")).unwrap();
+    let profile = Profile::from_xml(&profile_xml(&game).unwrap()).unwrap();
+    let now_text = std::fs::read_to_string(var("VERSEKIT_DECK_MAPS")).unwrap();
+    // The file as the older bar left it: his line of the ammunition taken out.
+    let taken = joysticks_write::fill_text(&now_text, &[], &[], &[("ammoRepool".into(), "kb1_lshift+r".into())])
+        .expect("the older writing");
+    let target = carry::own_of_text(&taken);
+    let deck = streamdeck_fill::deck_changed(&paths);
+    let mut report = format!("deck_changed: {deck:?}\n");
+    let mut offered = Vec::new();
+    for channel in versekit_core::joysticks_memory::channels(&paths) {
+        let Some(kept) = &channel.remembered else { continue };
+        for gap in carry::diff(&kept.held, &target, &profile) {
+            let shown = gap.lost() && gap.restorable() && !deck.contains(&gap.action);
+            report.push_str(&format!(
+                "{} {} lost={} shown={shown} wanted={:?}\n",
+                channel.name,
+                gap.action,
+                gap.lost(),
+                gap.wanted
+            ));
+            if shown {
+                offered.push(gap.action.clone());
+            }
+        }
+    }
+    std::fs::write(var("VERSEKIT_DECK_REPORT"), report).unwrap();
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(offered.iter().any(|a| a == "ammoRepool"), "the card offers his key back: {offered:?}");
+    let own = bindings_from_text(&now_text);
+    let names: Vec<String> = std::fs::read_to_string(var("VERSEKIT_DECK_ACTIONS"))
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    let items = streamdeck_fill::plan(&names, &own, &profile, &[], false);
+    assert!(items.iter().all(|i| !matches!(i.outcome, Outcome::Restore { .. })), "the bar takes no key");
+    // And on the file with his key in it: the bar leaves it.
+    let ammo = names.iter().position(|n| n == "ammoRepool").expect("ammoRepool on the deck");
+    assert_eq!(items[ammo].outcome, Outcome::HasKey, "{:?}", items[ammo]);
 }
 
 /// Whether the writing left every stick, pad and mouse line but the allowed mouse lines as they were.

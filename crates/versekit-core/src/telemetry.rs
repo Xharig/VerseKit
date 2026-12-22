@@ -17,7 +17,8 @@
 
 //! The game telemetry of Star Citizen (from 5.0): the game serves a gRPC stream on this computer, VerseKit reads it.
 //!
-//! Rules of this module: it connects only to `127.0.0.1`, reads the stream `TelemetryStream`, triggers only the game
+//! Rules of this module: it connects only to `127.0.0.1` or to the computer of the home network the player names
+//! ([`remote`]), reads the stream `TelemetryStream`, triggers only the game
 //! actions of [`action::GameAction`] and only for a press of the player (never from a reading, a timer or the
 //! anti-AFK; never self-destruction, ejecting, the emergency exit or firing), switches no setting of the game, writes
 //! into it only a missing passphrase ([`passphrase`]), sends no value anywhere, and a missing server is the normal
@@ -28,10 +29,12 @@ pub mod biometrics;
 pub mod board;
 pub mod catalog;
 pub mod compass;
+pub mod consent;
 pub mod game_switch;
 pub mod http2;
 pub mod look;
 pub mod passphrase;
+pub mod remote;
 pub mod sample;
 pub mod unknown;
 pub mod variable;
@@ -68,7 +71,8 @@ pub fn port_in(value: Option<&str>) -> Option<u16> {
     value?.trim().parse::<u16>().ok().filter(|port| *port >= 1024)
 }
 
-/// The only address VerseKit connects to; only its port can be moved by the `user.cfg` ([`PORT_CVAR`]).
+/// The address of the game on this computer; the `user.cfg` can move its port ([`PORT_CVAR`]), the setting
+/// [`remote::SETTING`] names another computer.
 pub const ADDRESS: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, PORT));
 
 /// How long a group of values stays valid after its last message. The game sends about 20 messages a second
@@ -326,6 +330,17 @@ impl State {
                     Some(_) => None,
                 }
             }
+            Source::AllFlags(path, numbers) => {
+                let fields = self.message(path, now)?;
+                let on = |n| matches!(wire::last(&fields, n), Some(Raw::Varint(v)) if v != 0);
+                Some(Reading::Flag(numbers.iter().all(|n| on(*n))))
+            }
+            Source::LightAmp(turret, ship) => {
+                let (frame, _) = turret.split_at(turret.len().saturating_sub(1));
+                let path = if self.message(frame, now).is_some() { turret } else { ship };
+                let (fields, leaf) = self.parent(path, now)?;
+                Some(Reading::Flag(matches!(wire::last(&fields, leaf), Some(Raw::Varint(v)) if v != 0)))
+            }
             Source::Text(path) => {
                 let (fields, leaf) = self.parent(path, now)?;
                 match wire::last(&fields, leaf) {
@@ -369,11 +384,7 @@ impl State {
             Source::Availability(path) => {
                 let fields = self.message(path, now)?;
                 let on = |n| matches!(wire::last(&fields, n), Some(Raw::Varint(v)) if v != 0);
-                Some(Reading::Choice(match (on(1), on(2)) {
-                    (false, _) => "tm_c_nicht_da",
-                    (true, true) => "tm_c_an",
-                    (true, false) => "tm_c_aus",
-                }))
+                Some(Reading::Choice(if on(1) { "tm_c_an" } else { "tm_c_aus" }))
             }
             Source::Lamps => {
                 let states: Vec<Option<usize>> = catalog::LAMPS
@@ -425,6 +436,10 @@ impl State {
                 let (fields, leaf) = self.parent(path, now)?;
                 let floats = wire::floats(&fields, leaf);
                 floats.into_iter().map(f64::from).reduce(f64::min).map(Reading::Number)
+            }
+            Source::NthFloat(path, at) => {
+                let (fields, leaf) = self.parent(path, now)?;
+                wire::floats(&fields, leaf).get(at).map(|v| Reading::Number(f64::from(*v)))
             }
             Source::FloatCount(path) => {
                 let (fields, leaf) = self.parent(path, now)?;
@@ -766,7 +781,16 @@ fn run(
         }
         // Anew before each connection: after a refusal or a lost connection a new one of the game counts at once.
         let offer = key();
-        let address = SocketAddr::new(address.ip(), offer.port.unwrap_or(address.port()));
+        let ip = match offer.host {
+            remote::Host::Here => address.ip(),
+            remote::Host::Other(ip) => ip,
+            remote::Host::Nowhere => {
+                tell(shared, &mut told, Link::Waiting, wake);
+                pause(stop, RETRY);
+                continue;
+            }
+        };
+        let address = SocketAddr::new(ip, offer.port.unwrap_or(address.port()));
         let Ok(mut link) = TcpStream::connect_timeout(&address, CONNECT) else {
             // No server: the game is gone, so a start of it later may hold something else.
             refused_with = None;
@@ -783,7 +807,10 @@ fn run(
         }
         let _ = link.set_nodelay(true);
         let _ = link.set_read_timeout(Some(READ_WAIT));
-        let outcome = read_one(&mut link, &address, offer.passphrase.as_ref(), shared, stop, allowed, wake, watch);
+        // A new address of the game ends the connection to the old one.
+        let generation = remote::generation();
+        let stays = || allowed() && remote::generation() == generation;
+        let outcome = read_one(&mut link, &address, offer.passphrase.as_ref(), shared, stop, &stays, wake, watch);
         if outcome.any {
             told = Link::Reading;
             backoff = Backoff::new();
@@ -805,5 +832,7 @@ fn run(
     }
 }
 
+#[cfg(test)]
+mod fields_tests;
 #[cfg(test)]
 mod tests;

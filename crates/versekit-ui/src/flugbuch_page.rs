@@ -528,10 +528,15 @@ fn leg_text(leg: &Leg, section: &Section, lang: Lang) -> String {
 fn filter(book: &Book, session: &Session, lens: Lens, technical: bool, needle: &str, lang: Lang) -> Filtered {
     // One group per leg: the leg and its lines. The groups stand newest first, and so do the lines inside a group;
     // the export keeps the time order.
-    let mut groups: Vec<Vec<Entry>> = Vec::new();
+    let mut groups: Vec<Group> = Vec::new();
     let mut sections = Vec::new();
+    // Whether the leg before this one (in the order of the session) is an unknown place that stands as the last
+    // group: only then does the next unknown place join it.
+    let mut after_unknown = false;
     for leg in book.legs(session) {
+        let unknown = matches!(&leg.stretch, Stretch::Stay { at, .. } if at.name.is_none());
         if !lens.shows_leg(&leg.stretch) {
+            after_unknown = false;
             continue;
         }
         let mut section = flugbuch_export::section_of(&leg, lang, Vec::new());
@@ -551,16 +556,48 @@ fn filter(book: &Book, session: &Session, lens: Lens, technical: bool, needle: &
             }
         }
         if lines.is_empty() && !(hit && lens.keeps_quiet_legs()) {
+            after_unknown = false;
             continue;
         }
-        lines.reverse();
-        let mut group = vec![Entry::Leg { icon: leg_icon(&leg), text: head }];
-        group.extend(lines);
-        groups.push(group);
         sections.push(section);
+        match groups.last_mut() {
+            Some(group) if unknown && after_unknown => {
+                group.lines.extend(lines);
+                group.run = Some(group.run.map_or((leg.to, 2), |(_, count)| (leg.to, count + 1)));
+            }
+            _ => groups.push(Group { icon: leg_icon(&leg), head, from: leg.from, lines, run: None }),
+        }
+        after_unknown = unknown;
     }
-    let entries = groups.into_iter().rev().flatten().collect();
+    let mut entries = Vec::new();
+    for group in groups.into_iter().rev() {
+        let text = match group.run {
+            Some((to, count)) => language::tf_in(
+                lang,
+                "s_flb_a_unbekannt_reihe",
+                &[
+                    ("0", Arg::from(language::t_in(lang, "s_uv_ort_unbekannt"))),
+                    ("1", Arg::from(short_clock(group.from))),
+                    ("2", Arg::from(short_clock(to))),
+                    ("3", Arg::from(count)),
+                ],
+            ),
+            None => group.head,
+        };
+        entries.push(Entry::Leg { icon: group.icon, text });
+        entries.extend(group.lines.into_iter().rev());
+    }
     Filtered { entries, sections, metrics: None }
+}
+
+/// A leg in the list, or several unknown places that follow each other, with their lines in the order of time.
+struct Group {
+    icon: &'static str,
+    head: String,
+    from: i64,
+    lines: Vec<Entry>,
+    /// Where the last of the joined unknown places ends and how many there are; `None` for a single leg.
+    run: Option<(i64, i64)>,
 }
 
 // ---------------------------------------------------------------------------

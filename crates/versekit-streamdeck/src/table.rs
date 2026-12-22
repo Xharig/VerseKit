@@ -193,7 +193,7 @@ mod tests {
         assert!(!factory.from_verse);
         assert_eq!(factory.get("v_power_toggle_weapons").map(|e| e.input.as_str()), Some("p"), "the factory key");
         assert_eq!(table.get("spaceship_view.v_toggle_guns_mode"), table.get("v_toggle_guns_mode"), "a qualified name");
-        let folder = std::env::temp_dir().join(format!("versekit-sd-tabelle-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("versekit-sd-tabelle-{}", versekit_core::testdir::run_tag()));
         std::fs::create_dir_all(&folder).expect("folder");
         let file = folder.join("streamdeck_tasten.json");
         assert_eq!(Table::load(Some(&file), None), factory, "no file: the factory keys");
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn the_keys_of_the_game_data_win_and_the_holding_times_stay() {
-        let folder = std::env::temp_dir().join(format!("versekit-sd-werk-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("versekit-sd-werk-{}", versekit_core::testdir::run_tag()));
         std::fs::create_dir_all(&folder).expect("folder");
         let file = folder.join("streamdeck_werk.json");
         let built_in = Table::factory();

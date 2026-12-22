@@ -1147,7 +1147,7 @@ mod tests {
     }
 
     fn watching(name: &str) -> (SyncHandle, Arc<Paths>, String) {
-        let dir = std::env::temp_dir().join(format!("versekit-saved-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("versekit-saved-{}-{name}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("folder");
         let data = dir.to_string_lossy().replace('\\', "/");

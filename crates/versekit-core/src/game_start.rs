@@ -650,6 +650,9 @@ pub const ENV_NO_PROCESS: &str = "VERSEKIT_NO_PROCESS";
 /// The file name of the game's program, in lower case.
 pub const GAME_EXE: &str = "starcitizen.exe";
 
+/// The file name of the program the RSI Launcher starts, which starts the game's program, in lower case.
+pub const STARTER_EXE: &str = "starcitizen_launcher.exe";
+
 /// The switch with which the RSI Launcher starts the game's program for the shader run after a patch, in lower case.
 const SHADER_RUN_SWITCH: &str = "-psocachegen";
 
@@ -658,8 +661,8 @@ pub fn is_shader_run(command_line: &str) -> bool {
     command_line.to_lowercase().contains(SHADER_RUN_SWITCH)
 }
 
-/// Does the process of the program `exe` count as the game? Only `StarCitizen.exe` can, and not as the shader
-/// run. `command_line` is asked for only when the name fits; a command line that cannot be read (`None`) does not
+/// Does the process of the program `exe` count as the game? Only `StarCitizen.exe` and the starter
+/// `StarCitizen_Launcher.exe` can, and not as the shader run. `command_line` is asked for only when the name fits; a command line that cannot be read (`None`) does not
 /// clear the process: in doubt it is the game.
 pub fn counts_as_game(exe: &str, command_line: impl FnOnce() -> Option<String>) -> bool {
     counts_as_program(exe, GAME_EXE, command_line)
@@ -690,7 +693,11 @@ pub fn seen_as(exe: &str, command_line: impl FnOnce() -> Option<String>) -> Opti
 
 /// [`seen_as`] for the program file named `wanted` (in lower case), as [`counts_as_program`].
 fn seen_as_program(exe: &str, wanted: &str, command_line: impl FnOnce() -> Option<String>) -> Option<Seen> {
-    if !exe.eq_ignore_ascii_case(wanted) {
+    // The starter of the game counts as the game from the moment the RSI Launcher starts it: it is there about three
+    // seconds before `StarCitizen.exe` and stays as long as the game (the launcher waits for it and takes its exit
+    // code), while the RSI Launcher alone is no sign of a game.
+    let fits = exe.eq_ignore_ascii_case(wanted) || (wanted == GAME_EXE && exe.eq_ignore_ascii_case(STARTER_EXE));
+    if !fits {
         return None;
     }
     Some(match command_line() {
@@ -702,6 +709,7 @@ fn seen_as_program(exe: &str, wanted: &str, command_line: impl FnOnce() -> Optio
 
 /// The most telling of the processes of the game's program: the game before one that cannot be read, that before
 /// the shader run; `None` for none at all.
+#[cfg(any(windows, test))]
 fn most_telling(found: impl IntoIterator<Item = Seen>) -> Option<Seen> {
     found.into_iter().min_by_key(|seen| match seen {
         Seen::Game => 0,
@@ -1530,7 +1538,18 @@ mod tests {
         assert_eq!(seen_as("StarCitizen.exe", line("StarCitizen.exe -nosplash")), Some(Seen::Game));
         assert_eq!(seen_as("starcitizen.exe", line("StarCitizen.exe -PSOCacheGen")), Some(Seen::ShaderRun));
         assert_eq!(seen_as("StarCitizen.exe", || None), Some(Seen::Unsure));
-        assert_eq!(seen_as("RSI Launcher.exe", never_asked), None);
+        assert_eq!(seen_as("RSI Launcher.exe", never_asked), None, "the open launcher alone is no game");
+        // The starter the launcher starts is the game from its first second, before `StarCitizen.exe` is there.
+        assert_eq!(
+            seen_as("StarCitizen_Launcher.exe", line("StarCitizen_Launcher.exe -no_login_dialog")),
+            Some(Seen::Game)
+        );
+        assert_eq!(seen_as("starcitizen_launcher.exe", || None), Some(Seen::Unsure));
+        assert!(counts_as_game("StarCitizen_Launcher.exe", line("StarCitizen_Launcher.exe -envtag PUB")));
+        assert!(!counts_as_game("RSI Launcher.exe", never_asked));
+        assert!(!counts_as_game("StarCitizenService.exe", never_asked));
+        // A stand-in of a check of its own name does not take the starter for itself.
+        assert!(!counts_as_program("StarCitizen_Launcher.exe", "probe.exe", never_asked));
         // Several processes: the game before one that cannot be read, that before the shader run.
         assert_eq!(most_telling([Seen::ShaderRun, Seen::Unsure, Seen::Game]), Some(Seen::Game));
         assert_eq!(most_telling([Seen::ShaderRun, Seen::Unsure]), Some(Seen::Unsure));

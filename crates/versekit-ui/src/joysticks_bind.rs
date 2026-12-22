@@ -66,7 +66,7 @@ use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{Context, Key, PointerButton, RichText, Ui};
 use versekit_core::controls::{self, Devices};
-use versekit_core::input_device::{self, NumberBlockTap, Pressed};
+use versekit_core::input_device::{self, NumberBlockTap, Pressed, Want};
 use versekit_core::joysticks_write;
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::paths::Paths;
@@ -435,6 +435,8 @@ struct Open {
     device_id: String,
     /// What lay on the input before, in plain words.
     previous: String,
+    /// What the line takes: a button, an axis, or not known.
+    want: Want,
     /// What was detected: (device, input without prefix).
     detected: Option<(String, String)>,
     prompt: Prompt,
@@ -552,7 +554,7 @@ impl BindState {
     }
 
     /// Opens the window for a line.
-    pub fn open(&mut self, action: &str, section: &str, name: &str, device_id: &str, previous: &str) {
+    pub fn open(&mut self, action: &str, section: &str, name: &str, device_id: &str, previous: &str, want: Want) {
         self.listener = None;
         self.keys.clear();
         self.refused = false;
@@ -568,6 +570,7 @@ impl BindState {
             name: name.to_string(),
             device_id: device_id.to_string(),
             previous: previous.to_string(),
+            want,
             detected: None,
             prompt,
             conflict: String::new(),
@@ -723,11 +726,12 @@ impl BindState {
             let flag = Arc::clone(&stop);
             let (sender, answer) = mpsc::channel();
             let waiter = self.waiter.clone();
+            let want = self.open.as_ref().map_or(Want::Unknown, |open| open.want);
             let spawned = std::thread::Builder::new().name("joysticks-press".into()).spawn_with_language(move || {
                 let stopped = || flag.load(Ordering::Relaxed);
                 let found = match waiter {
                     Some(wait) => wait(PATIENCE, &stopped),
-                    None => input_device::wait(PATIENCE, &stopped),
+                    None => input_device::wait_for(PATIENCE, &stopped, want),
                 };
                 let _ = sender.send(found);
             });
@@ -780,6 +784,7 @@ impl BindState {
                 }
                 ui.add_space(8.0);
                 let (prompt, hue) = match open.prompt {
+                    Prompt::Press if open.want == Want::Axis => (t("s_js_b_achse"), scheme.fg),
                     Prompt::Press => (t("s_js_b_druecke"), scheme.fg),
                     Prompt::Again => (t("s_js_b_nochmal"), scheme.sub),
                     Prompt::OnlyKeyboard => (t("s_js_b_nur_tastatur"), scheme.fg),
@@ -937,7 +942,7 @@ mod tests {
         let ctx = Context::default();
         let mut state = BindState::default();
         state.without_sticks();
-        state.open("a", "s", "n", "kb1", "");
+        state.open("a", "s", "n", "kb1", "", Want::Unknown);
         let key = Key::F5;
         let event = egui::Event::Key {
             key,

@@ -52,7 +52,12 @@ const PROFILE: &str = r#"<ActionMaps>
 </ActionMaps>"#;
 
 fn held(action: &str, group: &str, lines: &[&str]) -> Held {
-    Held { action: action.into(), group: group.into(), lines: lines.iter().map(|l| (*l).to_string()).collect() }
+    Held {
+        action: action.into(),
+        group: group.into(),
+        lines: lines.iter().map(|l| (*l).to_string()).collect(),
+        ..Held::default()
+    }
 }
 
 fn names(profile: &Profile, german: bool) -> Names {
@@ -92,8 +97,14 @@ fn state(quiet_card: bool) -> CarryState {
     } else {
         (Origin::Remembered("10.12.2026".into()), true, "LIVE")
     };
-    let source =
-        Source { channel: channel.into(), origin, own, gaps: diff(&kept, &target, &profile), target: target.into() };
+    let source = Source {
+        channel: channel.into(),
+        origin,
+        own,
+        gaps: diff(&kept, &target, &profile),
+        target: target.into(),
+        deck: Vec::new(),
+    };
     CarryState::with_sources(vec![source])
 }
 

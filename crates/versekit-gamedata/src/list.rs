@@ -51,6 +51,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -93,7 +94,9 @@ pub const CACHE_FILE: &str = "katalog-spieldaten.json";
 /// 14: a contract whose title the game fills with a text of the contractor names the titles shown in its place
 ///     (`zeigt`).
 /// 15: a text the game marks as untranslated (`TRANSLATION NOT FOUND`) gives way to the English one.
-pub const CACHE_FORMAT: i64 = 15;
+/// 16: each contract keeps its own blueprints (`vertraege`), and a contract names the further descriptions its variants
+///     show (`texte`).
+pub const CACHE_FORMAT: i64 = 16;
 
 /// The lock file beside the cache file that keeps two builds of the same catalog apart, in one process and between
 /// the main window and the overlay.
@@ -631,6 +634,97 @@ fn build_lock(cache_file: &str) -> Option<versekit_core::jsonio::ProcessLock> {
     }
 }
 
+/// The catalog builds that run now, and the threads that wait for one of another.
+static BUILDS_RUNNING: AtomicUsize = AtomicUsize::new(0);
+static BUILDS_WAITING: AtomicUsize = AtomicUsize::new(0);
+
+/// How many catalog builds run now and how many threads wait for one.
+pub fn build_counts() -> (usize, usize) {
+    (BUILDS_RUNNING.load(Ordering::Relaxed), BUILDS_WAITING.load(Ordering::Relaxed))
+}
+
+/// Adds one to a counter until it is dropped.
+struct Counted(&'static AtomicUsize);
+
+impl Counted {
+    fn new(counter: &'static AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::Relaxed);
+        Self(counter)
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// What a running build gives to the ones that wait for it: the catalog (or none) once it is done.
+type Outcome = Arc<(Mutex<Option<Option<CatalogCache>>>, std::sync::Condvar)>;
+
+/// The builds running in this program, by cache file and mark of the archive.
+static BUILDING: Mutex<Vec<((String, String), Outcome)>> = Mutex::new(Vec::new());
+
+/// Makes the outcome known and takes the build off the list, also when the build dies on the way.
+struct Publish {
+    key: (String, String),
+    outcome: Outcome,
+    result: Option<CatalogCache>,
+}
+
+impl Drop for Publish {
+    fn drop(&mut self) {
+        BUILDING.lock().unwrap_or_else(|e| e.into_inner()).retain(|(key, _)| *key != self.key);
+        *self.outcome.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.result.take());
+        self.outcome.1.notify_all();
+    }
+}
+
+/// Runs `build` unless a build with the same `key` (cache file, mark of the archive) runs already: then waits for it
+/// and takes its catalog, as long as `unchanged` still says the archive is the one it was built from; a build that
+/// gave no catalog is made again by `build`.
+fn shared_build(
+    key: &(String, String),
+    build: impl FnOnce() -> Option<CatalogCache>,
+    unchanged: impl FnOnce() -> bool,
+) -> Option<CatalogCache> {
+    let (outcome, own) = {
+        let mut building = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
+        match building.iter().find(|(known, _)| known == key) {
+            Some((_, outcome)) => (Arc::clone(outcome), false),
+            None => {
+                let outcome: Outcome = Arc::default();
+                building.push((key.clone(), Arc::clone(&outcome)));
+                (outcome, true)
+            }
+        }
+    };
+    if own {
+        let mut publish = Publish { key: key.clone(), outcome, result: None };
+        let built = build();
+        publish.result = built.clone();
+        return built;
+    }
+    let waiting = Counted::new(&BUILDS_WAITING);
+    let mut slot = outcome.0.lock().unwrap_or_else(|e| e.into_inner());
+    while slot.is_none() {
+        slot = outcome.1.wait(slot).unwrap_or_else(|e| e.into_inner());
+    }
+    let shared = slot.clone().flatten();
+    drop(slot);
+    drop(waiting);
+    match shared {
+        Some(catalog) => {
+            if unchanged() {
+                Some(catalog)
+            } else {
+                build()
+            }
+        }
+        None => build(),
+    }
+}
+
 impl Rebuild {
     /// Builds the catalog and keeps it in the cache file; `None` when neither
     /// the archive nor scmdb gives blueprints. A refused or failed write only
@@ -638,8 +732,21 @@ impl Rebuild {
     ///
     /// One build of a cache file at a time: a build that had to wait for another one takes the cache that one
     /// wrote, when it is up to date now, unless it is [`rebuild_now`].
+    ///
+    /// A build of the same cache file from the same archive file (its size and time) that is running in this program
+    /// is not started a second time: this one waits for it and takes its catalog, the one of the same cache file and so
+    /// of the same channel. A build that failed or an archive that changed meanwhile is built anew.
     pub fn run(&self) -> Option<CatalogCache> {
-        self.run_locked(build_lock(&self.cache_file))
+        if self.forced {
+            return self.run_locked(build_lock(&self.cache_file));
+        }
+        let key = (self.cache_file.clone(), self.archive_mark());
+        shared_build(&key, || self.run_locked(build_lock(&self.cache_file)), || self.archive_mark() == key.1)
+    }
+
+    /// Size and time of the archive as text, the mark a running build is told by.
+    fn archive_mark(&self) -> String {
+        jsonio::dumps(&stamp(self.archive.as_deref().filter(|path| path.is_file())), None, true)
     }
 
     /// Like [`Rebuild::run`], but only when no other build of the same cache file is running: `None` then, at
@@ -662,7 +769,10 @@ impl Rebuild {
     fn run_locked(&self, lock: Option<versekit_core::jsonio::ProcessLock>) -> Option<CatalogCache> {
         let paths = Paths::new(self.host.clone());
         let meanwhile = if self.forced { None } else { self.done_meanwhile(&paths) };
-        let built = meanwhile.or_else(|| self.build_now(&paths));
+        let built = meanwhile.or_else(|| {
+            let _running = Counted::new(&BUILDS_RUNNING);
+            self.build_now(&paths)
+        });
         drop(lock);
         built
     }
@@ -687,6 +797,10 @@ impl Rebuild {
         // this function, and counts as worked only when a catalog comes out of it.
         let mut run = progress::begin(Some(paths.app_file(progress::FILE)));
         let Some(built) = build(paths, self.archive.as_deref(), &*self.supply, &self.cache_file) else {
+            // A build that was stopped on purpose is no failure: nothing is told.
+            if cancelled() {
+                return None;
+            }
             let at = run.snapshot().step;
             let message = format!(
                 "the game data and scmdb gave no blueprint catalog (stopped at step {} of {}: {at:?})",
@@ -719,6 +833,7 @@ impl Rebuild {
             &built.item_texts,
             &built.item_stats,
             &built.name_needs,
+            &built.contracts,
         ) {
             Ok(()) => forget_unwritten(&self.cache_file),
             // A cache that cannot be written (a read-only folder, a full disk) would be built again at every ask:
@@ -750,6 +865,16 @@ impl Rebuild {
         }
         pending
     }
+
+    /// Like [`Rebuild::spawn`], but the build starts after `delay`, and not at all when it is cancelled until then: a
+    /// build that is asked for again within the delay (the channel was switched again) never reads the archive.
+    pub fn spawn_after(self, delay: std::time::Duration) -> Option<Pending> {
+        let pending = Pending::spawn(move || if wait_unless_cancelled(delay) { self.run() } else { None });
+        if pending.is_none() {
+            versekit_core::errors::record("list.thread", &"no thread for the catalog build");
+        }
+        pending
+    }
 }
 
 /// Called by the build thread when it is done.
@@ -761,6 +886,31 @@ pub struct Pending {
     wake: Arc<OnceLock<Wake>>,
     /// The writes the write lock refused in the thread.
     denied: Arc<Mutex<Vec<String>>>,
+    /// Set by [`Pending::cancel`]: the build ends at its next step.
+    cancel: Arc<AtomicBool>,
+}
+
+thread_local! {
+    /// The sign of the build that runs in this thread, set by [`Pending::cancel`].
+    static CANCEL: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether the build that runs in this thread was told to stop (its result is not wanted any more): it ends at its
+/// next step, without a catalog. Always false in a thread that was not started by [`Pending::spawn`].
+pub fn cancelled() -> bool {
+    CANCEL.with(|sign| sign.borrow().as_ref().is_some_and(|sign| sign.load(Ordering::Relaxed)))
+}
+
+/// Waits `delay` in short steps; false as soon as the build was told to stop.
+fn wait_unless_cancelled(delay: std::time::Duration) -> bool {
+    let end = std::time::Instant::now() + delay;
+    while let Some(left) = end.checked_duration_since(std::time::Instant::now()) {
+        if cancelled() {
+            return false;
+        }
+        std::thread::sleep(left.min(std::time::Duration::from_millis(50)));
+    }
+    !cancelled()
 }
 
 /// How far a build stands.
@@ -780,11 +930,14 @@ impl Pending {
         let (sender, receiver) = mpsc::channel();
         let wake: Arc<OnceLock<Wake>> = Arc::default();
         let denied: Arc<Mutex<Vec<String>>> = Arc::default();
+        let cancel: Arc<AtomicBool> = Arc::default();
         let (lock, thread_wake, thread_denied) = (writeguard::state(), Arc::clone(&wake), Arc::clone(&denied));
+        let thread_cancel = Arc::clone(&cancel);
         std::thread::Builder::new()
             .name("catalog-build".into())
             .spawn_with_language(move || {
                 writeguard::adopt(&lock);
+                CANCEL.with(|sign| *sign.borrow_mut() = Some(thread_cancel));
                 let built = catch_unwind(AssertUnwindSafe(build)).unwrap_or(None);
                 thread_denied.lock().unwrap_or_else(|e| e.into_inner()).extend(writeguard::take_denied());
                 let _ = sender.send(built);
@@ -793,7 +946,13 @@ impl Pending {
                 }
             })
             .ok()?;
-        Some(Pending { receiver, wake, denied })
+        Some(Pending { receiver, wake, denied, cancel })
+    }
+
+    /// Tells the build that its result is not wanted any more: it ends at its next step and gives no catalog. A build
+    /// that is done is not touched.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
     }
 
     /// The writes the write lock refused in the build thread, once it is done.
@@ -881,7 +1040,7 @@ fn stamp(archive: Option<&Path>) -> Value {
 
 #[cfg(test)]
 fn write_cache(file: &str, stamp: &Value, catalog: &CatalogCache, item_texts: &Map) -> std::io::Result<()> {
-    write_cache_with(file, stamp, catalog, item_texts, &Map::new(), &Map::new())
+    write_cache_with(file, stamp, catalog, item_texts, &Map::new(), &Map::new(), &Map::new())
 }
 
 /// The content of the catalog file: the catalog with the text keys (`beschreibungen`) and the stock values (`werte`)
@@ -918,8 +1077,14 @@ fn write_cache_with(
     item_texts: &Map,
     item_values: &Map,
     name_needs: &Map,
+    contracts: &Map,
 ) -> std::io::Result<()> {
-    let data = cache_value(stamp, catalog, item_texts, item_values, name_needs);
+    let mut data = cache_value(stamp, catalog, item_texts, item_values, name_needs);
+    if let Value::Object(map) = &mut data
+        && !contracts.is_empty()
+    {
+        map.push((catalog_cache::CONTRACTS.into(), Value::Object(contracts.clone())));
+    }
     jsonio::write_text_atomic(file, &jsonio::dumps(&data, None, false), jsonio::Newline::Native)
 }
 
@@ -954,6 +1119,8 @@ struct Built {
     item_stats: Map,
     /// The name keys the English original lacks ([`crate::name_needs`]); empty without the game data.
     name_needs: Map,
+    /// Each contract with its own blueprints ([`contract_lists`]); empty without the game data.
+    contracts: Map,
     /// The scmdb build whose catalog completed this one; `None` when scmdb
     /// could not be had.
     scmdb: Option<String>,
@@ -1030,6 +1197,7 @@ fn keep_reputation(
                 terms: versekit_core::injection::terms::with_base_rewards(read.terms, &their_terms),
                 terms_source: reputation::TERMS_FROM_GAME.to_string(),
                 tiers: read.tiers,
+                enemies: read.enemies,
             }
         }
         (None, Some(theirs)) => theirs,
@@ -1067,6 +1235,32 @@ fn own_regions_first(own: Map, theirs: Map) -> Map {
     rest.sort_by(|a, b| a.0.cmp(&b.0));
     regions.extend(rest);
     regions
+}
+
+/// Each contract of the game data on its own, by its id: the blueprints of its reward pools by name, those of its sub
+/// contracts included. The log names a running contract by this id, so its line counts its own list instead of the one
+/// of every contract with the same title. A contract without blueprints is left out.
+pub fn contract_lists(game: &Catalog) -> Map {
+    let names: HashMap<&str, &str> = game
+        .blueprints
+        .iter()
+        .filter(|b| !b.name.shown().trim().is_empty() && b.name.shown().trim() != b.class_name)
+        .map(|b| (b.guid.as_str(), b.name.shown().trim()))
+        .collect();
+    let mut found: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for entry in &game.entries {
+        let id = entry.key.split('|').next().unwrap_or_default();
+        let own = entry.blueprints.iter().filter_map(|guid| names.get(guid.as_str()).copied());
+        found.entry(id).or_default().extend(own);
+    }
+    found
+        .into_iter()
+        .filter(|(id, own)| !id.is_empty() && !own.is_empty())
+        .map(|(id, own)| {
+            let own = Value::Array(own.into_iter().map(Value::str).collect());
+            (id.to_string(), Value::Object(vec![("bp".into(), own)]))
+        })
+        .collect()
 }
 
 /// A value as text with the keys of its objects sorted and the elements of a top list too: two sources may list the
@@ -1130,9 +1324,15 @@ fn report_scmdb_trouble(error: &dyn std::fmt::Display, own_catalog_stands: bool)
 /// scmdb's; scmdb's alone when the archive cannot be read. `None` when
 /// neither gives blueprints.
 fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file: &str) -> Option<Built> {
+    if cancelled() {
+        return None;
+    }
     let topic = versekit_core::archive_lock::reading_for("catalog");
     let game = archive.map(GameData::open_file);
     drop(topic);
+    if cancelled() {
+        return None;
+    }
     if let Some(Ok(game)) = &game {
         game.learn_languages();
     }
@@ -1161,16 +1361,28 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
     let read = game.and_then(Result::ok).map(|game| {
         let catalog = game.localization(Language::English).and_then(|texts| {
             progress::step(Step::Contracts);
+            if cancelled() {
+                return Err(crate::Error::Cancelled);
+            }
             let contracts = game.contract_catalog()?;
             progress::step(Step::Places);
+            if cancelled() {
+                return Err(crate::Error::Cancelled);
+            }
             // Without the templates only the places the contracts name themselves are known: scmdb adds the rest.
             let locations = game.location_catalog().unwrap_or_else(|error| {
                 versekit_core::errors::record("list.archive", &error);
                 Vec::new()
             });
             progress::step(Step::Blueprints);
+            if cancelled() {
+                return Err(crate::Error::Cancelled);
+            }
             let (catalog, stats, names) = game.blueprints_and_stats(&texts, &fixes, &contracts, &locations)?;
             progress::step(Step::Reputation);
+            if cancelled() {
+                return Err(crate::Error::Cancelled);
+            }
             own_reputation = Some(game.contract_reputation(
                 &contracts,
                 &catalog.shown_keys,
@@ -1186,11 +1398,16 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
                 .ok();
             Ok(catalog)
         });
-        if let Err(error) = &catalog {
+        if let Err(error) = &catalog
+            && !cancelled()
+        {
             versekit_core::errors::record("list.archive", error);
         }
         catalog
     });
+    if cancelled() {
+        return None;
+    }
     progress::step(Step::Scmdb);
     let theirs = wanted.as_deref().map(|build| supply.catalog(build, &fixes));
     let (their_catalog, their_error, their_reputation) = match theirs {
@@ -1225,6 +1442,7 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
         report_scmdb_trouble(&error, own.is_some());
     }
     let texts = own.map(item_texts).unwrap_or_default();
+    let contracts = own.map(contract_lists).unwrap_or_default();
     // Counts as brought only with the list of known errors as well: without
     // it names, pools and factions stay uncorrected and scmdb is asked again.
     let scmdb_build = their_catalog.as_ref().filter(|_| !fixes_missing).and(wanted.clone());
@@ -1282,6 +1500,7 @@ fn build(paths: &Paths, archive: Option<&Path>, supply: &dyn Supply, cache_file:
         item_texts: texts,
         item_stats,
         name_needs,
+        contracts,
         scmdb: scmdb_build,
         asked: wanted.is_some(),
         read_stand,
@@ -1723,6 +1942,24 @@ fn missions(game: &Catalog, theirs: Option<&CatalogCache>) -> Vec<Mission> {
                 extra.extend(levels_of(entries, game, &names_of));
             }
             let mut extra = with_text_keys(extra, key, easiest.description);
+            // The variants of one title can show different descriptions; the notes go into every one of them.
+            let main = extra.iter().find(|(name, _)| name == "text_key").and_then(|(_, value)| value.as_str());
+            let shown: BTreeMap<String, &str> = variants
+                .iter()
+                .filter_map(|v| v.description)
+                .filter(|text| !text.is_empty() && !text.eq_ignore_ascii_case(key))
+                .map(|text| (text.to_lowercase(), text))
+                .collect();
+            let others: Vec<&str> = shown
+                .values()
+                .copied()
+                .filter(|text| !main.is_some_and(|main| text.eq_ignore_ascii_case(main)))
+                .collect();
+            // Only variants that differ: a single description scmdb names otherwise stays as it is.
+            if shown.len() > 1 && !others.is_empty() {
+                let others = others.into_iter().map(Value::str).collect();
+                jsonio::map_set(&mut extra, catalog_cache::VARIANT_TEXTS, Value::Array(others));
+            }
             // A title the game fills with a text of the contractor names the titles it shows in its place.
             extra.retain(|(name, _)| name != catalog_cache::SHOWN_TITLES);
             if let Some(shown) = shown_for.get(&key.to_lowercase()).filter(|shown| !shown.is_empty()) {
@@ -2432,7 +2669,16 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let cache = dir.join(CACHE_FILE).to_string_lossy().into_owned();
-        write_cache_with(&cache, &stamp(None), &CatalogCache::default(), &Map::new(), &values, &Map::new()).unwrap();
+        write_cache_with(
+            &cache,
+            &stamp(None),
+            &CatalogCache::default(),
+            &Map::new(),
+            &values,
+            &Map::new(),
+            &Map::new(),
+        )
+        .unwrap();
         let read = item_stats::from_catalog(&jsonio::read_json(&cache).unwrap());
         assert_eq!(read.len(), 1);
         assert_eq!((read[0].text.as_str(), read[0].kind.as_str()), ("item_DescCOOL_A", kind::COOLER));
@@ -2458,7 +2704,16 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let cache = dir.join(CACHE_FILE).to_string_lossy().into_owned();
-        write_cache_with(&cache, &stamp(None), &CatalogCache::default(), &Map::new(), &Map::new(), &wanted).unwrap();
+        write_cache_with(
+            &cache,
+            &stamp(None),
+            &CatalogCache::default(),
+            &Map::new(),
+            &Map::new(),
+            &wanted,
+            &Map::new(),
+        )
+        .unwrap();
         let read = names::needs_from_catalog(&jsonio::read_json(&cache).unwrap());
         assert_eq!(read.len(), 2);
         assert_eq!(read[0].key, "item_Nameksar_lmg_energy_01_mag");
@@ -2800,6 +3055,102 @@ mod tests {
         assert_eq!(way(&source, None, &led_to).place.map(|p| p.system), Some("Stanton, Nyx".to_string()));
         let listed = way(&source, None, &Catalog::default()).place.expect("the listed place");
         assert_eq!(listed.places, ["Hurston"]);
+    }
+
+    /// A supply that counts how often scmdb's catalog is asked for, and holds the corrections back until the gate
+    /// opens (when it has one).
+    struct AskedAndHeld {
+        asked: Arc<AtomicUsize>,
+        gate: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+
+    impl Supply for AskedAndHeld {
+        fn current_build(&self) -> Result<String, String> {
+            Ok("4.10.3-live.1".into())
+        }
+        fn corrections(&self, _: Option<&str>) -> (Vec<Correction>, Option<String>) {
+            let gate = self.gate.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(gate) = gate {
+                let _ = gate.recv();
+            }
+            (Vec::new(), None)
+        }
+        fn catalog(&self, build: &str, _: &[Correction]) -> Result<CatalogCache, String> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            Ok(keyed(&["Alpha"], build))
+        }
+    }
+
+    /// A build without an archive (scmdb's catalog alone) whose supply is `AskedAndHeld`, and the count.
+    fn counted_rebuild(name: &str, gate: Option<mpsc::Receiver<()>>) -> (Rebuild, Arc<AtomicUsize>) {
+        let dir = versekit_core::testdir::fresh(name);
+        let root = dir.to_string_lossy().into_owned();
+        let host = versekit_core::paths::Host::new(
+            versekit_core::pypath::Flavor::native(),
+            &[(versekit_core::envvars::ENV_HOME, root.as_str())],
+            &root,
+        );
+        let paths = Paths::new(host);
+        let cache = dir.join(CACHE_FILE).to_string_lossy().into_owned();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let supply: Arc<dyn Supply> = Arc::new(AskedAndHeld { asked: Arc::clone(&asked), gate: Mutex::new(gate) });
+        (rebuild_now_archive(&paths, None, &cache, supply), asked)
+    }
+
+    /// The result of `pending`, waited for at most ten seconds.
+    fn awaited(pending: &Pending) -> Option<CatalogCache> {
+        for _ in 0..1000 {
+            if let Progress::Done(built) = pending.poll() {
+                return built;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the build did not finish");
+    }
+
+    /// A build that is told to stop within the delay before it starts never asks anything; without the sign it
+    /// starts after the delay and brings its catalog.
+    #[test]
+    fn a_build_told_to_stop_within_the_delay_never_starts() {
+        let (rebuild, asked) = counted_rebuild("abbruch-vor-dem-start", None);
+        let pending = rebuild.spawn_after(std::time::Duration::from_secs(30)).expect("a thread");
+        pending.cancel();
+        assert_eq!(awaited(&pending), None, "no catalog");
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "scmdb was not asked");
+        let (rebuild, asked) = counted_rebuild("kein-abbruch-vor-dem-start", None);
+        let pending = rebuild.spawn_after(std::time::Duration::from_millis(50)).expect("a thread");
+        assert!(awaited(&pending).is_some(), "without the sign the build runs after the delay");
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "and asks scmdb once");
+    }
+
+    /// A build that is told to stop while it runs ends at its next step: it asks scmdb for nothing more, gives no
+    /// catalog and tells no error.
+    #[test]
+    fn a_running_build_told_to_stop_ends_at_its_next_step_without_an_error() {
+        let (gate, hold) = mpsc::channel();
+        let (rebuild, asked) = counted_rebuild("abbruch-im-lauf", Some(hold));
+        // The errors a thread tells are kept for that thread alone: the build thread writes down its own.
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        let told_in = Arc::clone(&told);
+        let pending = Pending::spawn(move || {
+            let (built, caught) = versekit_core::errors::captured(|| rebuild.run());
+            told_in.lock().unwrap_or_else(|e| e.into_inner()).extend(caught.into_iter().map(|c| c.label));
+            built
+        })
+        .expect("a thread");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        pending.cancel();
+        gate.send(()).unwrap();
+        assert_eq!(awaited(&pending), None, "no catalog");
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "scmdb was not asked after the sign");
+        let told = told.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert!(told.is_empty(), "a stop on purpose is no failure: {told:?}");
+        let (gate, hold) = mpsc::channel();
+        let (rebuild, asked) = counted_rebuild("kein-abbruch-im-lauf", Some(hold));
+        let pending = rebuild.spawn().expect("a thread");
+        gate.send(()).unwrap();
+        assert!(awaited(&pending).is_some(), "without the sign the same build gives its catalog");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
     }
 
     /// A supply whose catalog comes while the launcher writes the archive: asking for it changes the file.
@@ -3392,6 +3743,50 @@ mod tests {
     }
 
     #[test]
+    fn variants_of_one_title_keep_every_description_they_show() {
+        let mut one = contract("Hunt", "F", Some(0), None);
+        let mut all = contract("Hunt", "F", Some(5000), None);
+        for (source, id, description) in [(&mut one, "One", "Hunt_desc"), (&mut all, "All", "@Hunt_boss_desc")] {
+            source.mission = Text { key: Some("@Hunt_Title".into()), text: Some("Hunt".into()) };
+            source.id = id.into();
+            source.description_key = Some(description.trim_start_matches('@').into());
+        }
+        let game = Catalog { blueprints: vec![blueprint("One", vec![one, all], &["P"])], ..Catalog::default() };
+        let found = missions(&game, None);
+        let get = |name: &str| found[0].extra.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        assert_eq!(get("text_key"), Some(Value::str("Hunt_desc")));
+        assert_eq!(get("texte"), Some(Value::Array(vec![Value::str("Hunt_boss_desc")])));
+    }
+
+    #[test]
+    fn every_contract_keeps_its_own_blueprints_in_the_catalog_file() {
+        let entry = |key: &str, blueprints: &[&str]| ContractEntry {
+            key: key.into(),
+            titles: vec!["hunt_title".into()],
+            blueprints: blueprints.iter().map(|b| (*b).to_string()).collect(),
+            systems: Vec::new(),
+            standing: None,
+            gains: Vec::new(),
+        };
+        let (mut one, mut two) = (blueprint("One", Vec::new(), &["P"]), blueprint("Two", Vec::new(), &["P"]));
+        (one.guid, two.guid) = ("1".into(), "2".into());
+        let entries = vec![entry("aaaa|", &["1"]), entry("bbbb|", &[]), entry("bbbb|sub", &["2"]), entry("cccc|", &[])];
+        let game = Catalog { blueprints: vec![one, two], entries, ..Catalog::default() };
+        let dir = std::env::temp_dir().join(format!("versekit-contracts-{}", versekit_core::testdir::run_tag()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join(CACHE_FILE).to_string_lossy().into_owned();
+        let none = Map::new();
+        let lists = contract_lists(&game);
+        write_cache_with(&cache, &stamp(None), &CatalogCache::default(), &none, &none, &none, &lists).unwrap();
+        let read = versekit_core::mission_log::definitions_of(&jsonio::read_json(&cache).unwrap());
+        assert_eq!(read.len(), 2, "a contract without blueprints is left out: {read:?}");
+        assert_eq!(read["aaaa"], ["One"]);
+        assert_eq!(read["bbbb"], ["Two"]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn the_levels_and_the_blueprints_per_system_come_from_the_contract_entries() {
         let mut hunt = contract("Hunt", "F", Some(0), None);
         hunt.mission = Text { key: Some("@Hunt_Title".into()), text: Some("Hunt".into()) };
@@ -3856,6 +4251,7 @@ mod tests {
                 terms: table(r#"{"computed_title": {}, "fixed_title": {"belohnung": 9000}, "new_title": {}}"#),
                 regions: Map::new(),
                 tiers: Map::new(),
+                enemies: Map::new(),
             };
             keep_reputation(&paths, Some(Ok(own)), None, build);
             let kept = reputation::load(&paths);
@@ -3908,5 +4304,145 @@ mod tests {
                 "only_theirs": [{"wer": "A", "wieviel": 1}]}"#,
         );
         assert_eq!(reputation_differences(&own, &theirs), ["other", "only_theirs"]);
+    }
+
+    /// A catalog that says which channel it was built for.
+    fn catalog_of(channel: &str) -> CatalogCache {
+        CatalogCache { version: channel.to_string(), ..CatalogCache::default() }
+    }
+
+    fn key_of(file: &str, mark: &str) -> (String, String) {
+        (file.to_string(), mark.to_string())
+    }
+
+    /// Asks for a shared build in a thread of its own once the build `key` runs; its catalog and how often it built.
+    fn ask_later(
+        key: (String, String),
+        channel: &'static str,
+        builds: Arc<std::sync::atomic::AtomicUsize>,
+        unchanged: bool,
+    ) -> std::thread::JoinHandle<Option<CatalogCache>> {
+        std::thread::spawn(move || {
+            shared_build(
+                &key,
+                || {
+                    builds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Some(catalog_of(channel))
+                },
+                || unchanged,
+            )
+        })
+    }
+
+    /// Runs a build that waits for `release` and, meanwhile, lets others ask for the same build.
+    fn slow_build(
+        key: (String, String),
+        channel: &'static str,
+        result: Option<&'static str>,
+        builds: Arc<std::sync::atomic::AtomicUsize>,
+        release: std::sync::mpsc::Receiver<()>,
+    ) -> std::thread::JoinHandle<Option<CatalogCache>> {
+        std::thread::spawn(move || {
+            shared_build(
+                &key,
+                || {
+                    builds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let _ = release.recv();
+                    result.map(|_| catalog_of(channel))
+                },
+                || true,
+            )
+        })
+    }
+
+    /// Waits until a build with `key` is on the list of the running ones.
+    fn wait_until_running(key: &(String, String)) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < end && !BUILDING.lock().unwrap().iter().any(|(known, _)| known == key) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(BUILDING.lock().unwrap().iter().any(|(known, _)| known == key), "the build runs");
+    }
+
+    #[test]
+    fn a_second_ask_for_a_running_build_waits_for_it_and_takes_its_catalog() {
+        let key = key_of("share-same/katalog.json", "[1, 2]");
+        let builds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (release, receiver) = std::sync::mpsc::channel();
+        let first = slow_build(key.clone(), "LIVE", Some("x"), Arc::clone(&builds), receiver);
+        wait_until_running(&key);
+        let second = ask_later(key.clone(), "LIVE", Arc::clone(&builds), true);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        release.send(()).expect("release");
+        assert_eq!(first.join().expect("first").map(|c| c.version), Some("LIVE".to_string()));
+        assert_eq!(second.join().expect("second").map(|c| c.version), Some("LIVE".to_string()));
+        assert_eq!(builds.load(std::sync::atomic::Ordering::SeqCst), 1, "one build for two asks");
+        assert!(BUILDING.lock().unwrap().iter().all(|(known, _)| *known != key), "off the list when done");
+    }
+
+    #[test]
+    fn builds_of_other_cache_files_run_on_their_own_and_never_take_each_others_catalog() {
+        let (live, ptu) =
+            (key_of("share-channels/live/katalog.json", "[1, 2]"), key_of("share-channels/ptu/katalog.json", "[1, 2]"));
+        let builds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (release_live, live_receiver) = std::sync::mpsc::channel();
+        let first = slow_build(live.clone(), "LIVE", Some("x"), Arc::clone(&builds), live_receiver);
+        wait_until_running(&live);
+        // A quick to and fro: LIVE, PTU, LIVE while the first LIVE still builds.
+        let ptu_build = ask_later(ptu.clone(), "PTU", Arc::clone(&builds), true);
+        let live_again = ask_later(live.clone(), "NOT BUILT", Arc::clone(&builds), true);
+        assert_eq!(ptu_build.join().expect("ptu").map(|c| c.version), Some("PTU".to_string()), "PTU is built for PTU");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        release_live.send(()).expect("release");
+        assert_eq!(first.join().expect("live").map(|c| c.version), Some("LIVE".to_string()));
+        assert_eq!(
+            live_again.join().expect("live again").map(|c| c.version),
+            Some("LIVE".to_string()),
+            "LIVE takes LIVE"
+        );
+        assert_eq!(builds.load(std::sync::atomic::Ordering::SeqCst), 2, "one build each for LIVE and PTU");
+    }
+
+    #[test]
+    fn a_build_that_gave_nothing_or_an_archive_that_changed_is_built_anew_by_the_one_that_waited() {
+        for (name, result, unchanged) in [("failed", None, true), ("changed", Some("x"), false)] {
+            let key = key_of(&format!("share-{name}/katalog.json"), "[1, 2]");
+            let builds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let (release, receiver) = std::sync::mpsc::channel();
+            let first = slow_build(key.clone(), "OLD", result, Arc::clone(&builds), receiver);
+            wait_until_running(&key);
+            let second = ask_later(key.clone(), "NEW", Arc::clone(&builds), unchanged);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            release.send(()).expect("release");
+            first.join().expect("first");
+            let again = second.join().expect("second");
+            assert_eq!(again.map(|c| c.version), Some("NEW".to_string()), "{name}: built by the one that waited");
+            assert_eq!(builds.load(std::sync::atomic::Ordering::SeqCst), 2, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_build_that_dies_does_not_leave_the_others_waiting() {
+        let key = key_of("share-dies/katalog.json", "[1, 2]");
+        let builds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (release, receiver) = std::sync::mpsc::channel::<()>();
+        let dying_key = key.clone();
+        let dying = std::thread::spawn(move || {
+            shared_build(
+                &dying_key,
+                || {
+                    let _ = receiver.recv();
+                    panic!("the build dies");
+                },
+                || true,
+            )
+        });
+        wait_until_running(&key);
+        let second = ask_later(key.clone(), "NEW", Arc::clone(&builds), true);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        release.send(()).expect("release");
+        assert!(dying.join().is_err(), "the build died");
+        assert_eq!(second.join().expect("second").map(|c| c.version), Some("NEW".to_string()));
+        assert!(BUILDING.lock().unwrap().iter().all(|(known, _)| *known != key), "off the list");
     }
 }

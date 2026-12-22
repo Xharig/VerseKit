@@ -112,7 +112,14 @@ fn case(name: &str) -> (Paths, PathBuf, String) {
     }
     fs::create_dir_all(&data).unwrap();
     let text = data.to_string_lossy().into_owned();
-    let paths = Paths::new(Host::new(Flavor::native(), &[("VERSEKIT_HOME", &text)], &text));
+    // A made-up machine rooted at the folder of the case: the fixture archive in it is read freely, never waiting
+    // for a Star Citizen of the computer the test runs on.
+    let machine = channel.parent().unwrap().to_string_lossy().into_owned();
+    let paths = Paths::new(Host::new(
+        Flavor::native(),
+        &[("VERSEKIT_HOME", &text), (versekit_core::paths::ENV_TEST_MACHINE, &machine)],
+        &text,
+    ));
     let cache = data.join(CACHE_FILE).to_string_lossy().into_owned();
     (paths, channel, cache)
 }
@@ -498,9 +505,14 @@ fn the_archive_given_from_outside_is_read_where_it_lies() {
     fs::create_dir_all(&game).unwrap();
     fs::write(game.join("Game.log"), b"").unwrap();
     let game_text = game.to_string_lossy().into_owned();
+    let machine = channel.parent().unwrap().to_string_lossy().into_owned();
     let host = Host::new(
         Flavor::native(),
-        &[(versekit_core::envvars::ENV_HOME, &data), (versekit_core::paths::ENV_INSTALL_DIR, &game_text)],
+        &[
+            (versekit_core::envvars::ENV_HOME, &data),
+            (versekit_core::paths::ENV_INSTALL_DIR, &game_text),
+            (versekit_core::paths::ENV_TEST_MACHINE, &machine),
+        ],
         &data,
     );
     let paths = Paths::new(host);

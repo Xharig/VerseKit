@@ -77,6 +77,10 @@ pub fn key_report(packet: &[u8]) -> Option<KeyReport> {
 
 #[cfg(windows)]
 pub use system::on_keys;
+/// The message-only window and the packet reader, shared with the listener of the sticks
+/// ([`crate::stick_input`]).
+#[cfg(windows)]
+pub(crate) use system::{message_window, packet};
 
 #[cfg(windows)]
 mod system {
@@ -105,7 +109,7 @@ mod system {
     }
 
     /// A message-only window of this thread: nobody sees it, it only takes the Raw Input packets.
-    fn message_window() -> Option<HWND> {
+    pub(crate) fn message_window() -> Option<HWND> {
         let class = wide("VerseKitRawInput");
         // SAFETY: the class name lives for the calls; a class that exists already makes the registration fail
         // harmlessly, the window is made all the same.
@@ -150,7 +154,7 @@ mod system {
     }
 
     /// The packet behind a `WM_INPUT`, read into `buffer`.
-    fn packet(lparam: LPARAM, buffer: &mut Vec<u64>) -> Option<&[u8]> {
+    pub(crate) fn packet(lparam: LPARAM, buffer: &mut Vec<u64>) -> Option<&[u8]> {
         let header = std::mem::size_of::<RAWINPUTHEADER>() as u32;
         let handle = lparam as HRAWINPUT;
         let mut size: u32 = 0;
@@ -182,6 +186,9 @@ mod system {
 
     static SHARED: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
 
+    /// How long the start of the thread (window and keyboard) is waited for.
+    const START_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
     /// The listener of this process, started where it does not run yet; `None` where the window cannot be made
     /// or Windows refuses the keyboard.
     fn listener() -> Option<Arc<Shared>> {
@@ -197,12 +204,14 @@ mod system {
             inside.alive.store(false, Ordering::SeqCst);
         });
         let Ok(handle) = spawned else { return None };
-        if answer.recv().unwrap_or(false) {
+        // Windows may hold the making of the window for good (a stuck system call): the wait for the answer has a
+        // limit, and without an answer there is no listener (the thread is let go and ends with the process).
+        if answer.recv_timeout(START_WAIT).unwrap_or(false) {
             drop(handle);
             *slot = Some(Arc::clone(&shared));
             Some(shared)
         } else {
-            let _ = handle.join();
+            crate::bounded_join::join_within(handle, crate::bounded_join::READER_WAIT);
             None
         }
     }

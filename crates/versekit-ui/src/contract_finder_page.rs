@@ -23,6 +23,8 @@
 //! The page reads the files when it is first shown and again when one of them was written since (a new catalog
 //! after a patch), at most once in [`LOOK_SECONDS`].
 
+use std::collections::HashMap;
+
 use egui::{RichText, Ui};
 use versekit_core::language::{self, Arg, t, tf};
 use versekit_core::paths::Paths;
@@ -279,6 +281,7 @@ fn sample_finder() -> Finder {
             rank_max: rank("Elite Contractor", 95250),
             rank_gone: None,
             blueprints: Some(vec!["Halcyon Rifle".into(), "Halcyon Rifle Magazine".into()]),
+            enemies: Some(sample_enemies()),
         },
         Contract {
             key: "sample_salvage_title".into(),
@@ -305,7 +308,36 @@ fn sample_finder() -> Finder {
         },
         Contract { key: "sample_unknown_title".into(), ..Contract::default() },
     ];
-    Finder { contracts, version: String::new() }
+    let ships = [("gladius", "Gladius"), ("hornet_f7c", "F7C Hornet Mk I")]
+        .into_iter()
+        .map(|(tail, name)| (versekit_core::contract_enemies::model_key(tail), name.to_string()))
+        .collect();
+    Finder { contracts, version: String::new(), ships }
+}
+
+/// Made-up enemies of the preview: three waves, one with a choice between two ships.
+fn sample_enemies() -> versekit_core::contract_enemies::Entry {
+    use versekit_core::contract_enemies::{Enemies, Entry, Mark, Section, Slot, Wave};
+    let slot = |marks: &[Mark], low: i64, high: i64| Slot { choices: marks.to_vec(), low, high };
+    let class = |tail: &str| Mark::new(None, Some(tail));
+    let wave = |name: &str, slots: Vec<Slot>| Wave { name: name.into(), slots };
+    Entry::Same(Enemies {
+        factions: vec!["Criminal".into()],
+        sections: vec![Section {
+            waves: vec![
+                wave("Wave 1", vec![slot(&[class("VeryEasy")], 2, 2), slot(&[class("Easy")], 1, 1)]),
+                wave(
+                    "Wave 2",
+                    vec![slot(
+                        &[Mark::new(Some("Gladius"), Some("Medium")), Mark::new(Some("Hornet_F7C"), None)],
+                        1,
+                        2,
+                    )],
+                ),
+                wave("Wave 3", vec![slot(&[class("Easy")], 2, 2), slot(&[Mark::default()], 1, 1)]),
+            ],
+        }],
+    })
 }
 
 /// Minutes as the list shows them: minutes below an hour, hours below a day, days.
@@ -493,7 +525,7 @@ fn sort_heads(ui: &mut Ui, scheme: &Scheme, state: &mut ContractFinderState, lea
 }
 
 /// One contract: its title (the text key where no title is known), its giver and its values, each under its head.
-fn row(ui: &mut Ui, scheme: &Scheme, contract: &Contract, least: &[f32]) {
+fn row(ui: &mut Ui, scheme: &Scheme, contract: &Contract, ships: &HashMap<String, String>, least: &[f32]) {
     let facts = facts(contract);
     columns_line(ui, least, |cell, at| {
         let text = match at {
@@ -524,6 +556,10 @@ fn row(ui: &mut Ui, scheme: &Scheme, contract: &Contract, least: &[f32]) {
         };
         cell.add(egui::Label::new(text).wrap());
     });
+    if let Some(entry) = &contract.enemies {
+        let enemies = enemy_text::text(entry, ships);
+        ui.add(egui::Label::new(sub(scheme, enemies.line)).wrap()).on_hover_text(enemies.tip);
+    }
 }
 
 /// The list: how many contracts pass, the heads, the contracts shown and the button for more.
@@ -545,7 +581,7 @@ fn list(ui: &mut Ui, scheme: &Scheme, state: &mut ContractFinderState) {
         for &at in places.iter().take(state.shown_rows) {
             ui.separator();
             if let Some(contract) = state.finder.contracts.get(at) {
-                row(ui, scheme, contract, &least);
+                row(ui, scheme, contract, &state.finder.ships, &least);
             }
         }
     });
@@ -587,6 +623,8 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut ContractFinderState) 
         ui.label(sub(scheme, tf("s_af_stand", &[("version", Arg::Text(state.finder.version.clone()))])));
     }
 }
+
+mod enemy_text;
 
 #[cfg(test)]
 mod tests;

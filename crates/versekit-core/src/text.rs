@@ -221,9 +221,51 @@ pub fn sha1_hex(data: &[u8]) -> String {
     state.iter().map(|word| format!("{word:08x}")).collect()
 }
 
+/// `text` cut in the middle until `fits` accepts it: whole words first (`People's … Alpha`), then single letters.
+/// The last word stays whole as long as it can, as it is the one that tells names apart.
+pub fn middle_cut(text: &str, fits: &dyn Fn(&str) -> bool) -> String {
+    if fits(text) {
+        return text.to_string();
+    }
+    let words: Vec<&str> = text.split(' ').collect();
+    for kept in (2..words.len()).rev() {
+        for tail in 1..kept {
+            let candidate = format!("{} … {}", words[..kept - tail].join(" "), words[words.len() - tail..].join(" "));
+            if fits(&candidate) {
+                return candidate;
+            }
+        }
+    }
+    let chars: Vec<char> = text.chars().collect();
+    for kept in (0..chars.len()).rev() {
+        let (head, tail) = (kept / 3, kept - kept / 3);
+        let candidate: String = chars[..head].iter().chain(['…'].iter()).chain(&chars[chars.len() - tail..]).collect();
+        if fits(&candidate) {
+            return candidate;
+        }
+    }
+    "…".to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name is cut in the middle: whole words first, the last word kept, single letters only after that; never at
+    /// the end.
+    #[test]
+    fn a_name_is_cut_in_the_middle_and_keeps_its_last_word() {
+        let by_length = |most: usize| move |text: &str| text.chars().count() <= most;
+        assert_eq!(middle_cut("People's Station Alpha", &by_length(40)), "People's Station Alpha");
+        assert_eq!(middle_cut("People's Station Alpha", &by_length(17)), "People's … Alpha");
+        assert_eq!(middle_cut("Greycat Stanton IV Complex-A", &by_length(27)), "Greycat Stanton … Complex-A");
+        assert_eq!(middle_cut("Greycat Stanton IV Complex-A", &by_length(22)), "Greycat … IV Complex-A");
+        assert_eq!(middle_cut("Lazarus Hub Tithonus-III", &by_length(22)), "Lazarus … Tithonus-III");
+        // No pair of words fits: single letters, the tail longer than the head.
+        let cut = middle_cut("Supercalifragilistic Expialidocious", &by_length(12));
+        assert!(cut.chars().count() <= 12 && cut.contains('…') && cut.ends_with("ious"), "{cut}");
+        assert_eq!(middle_cut("Alpha", &by_length(0)), "…");
+    }
 
     #[test]
     fn splitlines_like_python() {

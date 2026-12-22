@@ -59,7 +59,7 @@ fn secret() -> Passphrase {
 }
 
 fn key(with_passphrase: bool) -> Key {
-    Key { passphrase: with_passphrase.then(secret), port: None }
+    Key { passphrase: with_passphrase.then(secret), ..Key::default() }
 }
 
 #[test]
@@ -72,8 +72,8 @@ fn the_list_of_versekit_holds_only_what_it_needs_and_never_a_forbidden_name() {
         assert!(OFFICIAL.contains(&action.name()), "{action:?} is a name of the official list");
         assert!(trigger_request(action.name(), None).is_some(), "{action:?}");
     }
-    for name in NEVER {
-        assert!(forbidden(name), "{name}");
+    for name in HELD {
+        assert!(!forbidden(name), "{name}: sent after the key was held");
         assert_eq!(GameAction::of_name(name), None, "{name}");
     }
     // The wish: lights, doors, landing request and landing gear are all there; the visor is not an action of VerseKit.
@@ -95,31 +95,34 @@ fn the_names_stand_exactly_as_the_game_writes_them_also_in_upper_and_lower_case(
 }
 
 #[test]
-fn self_destruction_ejecting_the_emergency_exit_and_any_firing_can_never_be_sent() {
+fn any_firing_and_names_not_written_as_the_game_writes_them_can_never_be_sent() {
     for name in [
-        "v_self_destruct",
-        "v_eject",
-        "v_emergency_exit",
         "V_SELF_DESTRUCT",
-        "v_eject_cinematic",
         "v_fire_weapon_group_1",
         "v_weapon_launch_missile",
         "v_attack1",
-        "v_toggle_all_doors_and_self_destruct",
-        "mobiglas",
-        "visor_wipe",
         "",
         "v_lights ",
         "vehicle_general.v_lights",
+        "toggleequiphelmeT",
     ] {
         assert_eq!(trigger_request(name, None), None, "{name}");
         assert_eq!(trigger_request(name, Some(500)), None, "{name}");
     }
-    // Whatever the game lists: only the actions of VerseKit count as taken.
-    let listing = Listing::On(OFFICIAL.iter().map(|n| n.to_string()).collect());
+    // What the game lists and the Stream Deck holds a key for goes out: the plugin sends it after the hold.
+    for name in ["v_self_destruct", "v_eject", "v_emergency_exit", "mobiglas", "visor_wipe", "v_power_toggle_weapons"] {
+        assert!(trigger_request(name, None).is_some(), "{name}");
+    }
+    // Whatever the game lists: every name that is no firing counts as taken by name; firing never does.
+    let listing =
+        Listing::On(OFFICIAL.iter().map(|n| n.to_string()).chain(["v_fire_weapon_group_1".to_string()]).collect());
+    assert!(listing.takes_name("v_power_toggle_weapons") || !OFFICIAL.contains(&"v_power_toggle_weapons"));
+    assert!(listing.takes_name("v_lights"));
+    assert!(!listing.takes_name("v_fire_weapon_group_1"));
+    assert!(!listing.takes_name("v_not_listed"));
+    assert!(!listing.names().iter().any(|n| forbidden(n)));
     let taken: Vec<&str> = listing.taken().iter().map(|a| a.name()).collect();
     assert_eq!(taken.len(), GameAction::ALL.len());
-    assert!(taken.iter().all(|name| !forbidden(name)));
 }
 
 #[test]
@@ -208,29 +211,61 @@ fn a_status_of_grpc_is_told_apart_from_no_answer() {
 }
 
 #[test]
-fn where_the_game_does_not_take_an_action_from_outside_the_key_is_the_way_left() {
-    for fired in [
-        Fired::NoServer,
-        Fired::Failed(Failure::NotEnabled),
-        Fired::Failed(Failure::Unauthenticated { had_key: true }),
-        Fired::Failed(Failure::NoAnswer),
-        Fired::Failed(Failure::Error(2)),
-        Fired::Refused(Status::UnknownAction, String::new()),
-    ] {
-        assert!(fired.use_key(), "{fired:?}");
+fn what_the_game_usually_lists_stays_direct_while_it_has_not_said_and_push_to_talk_stays_a_key() {
+    let probe = Probe::at(SocketAddr::from(([127, 0, 0, 1], 9)), Key::default, || false);
+    let names = probe.direct_names();
+    for name in ["v_lights", "v_toggle_landing_system", "v_ifcs_toggle_esp", "v_atc_request"] {
+        assert!(names.iter().any(|n| n == name), "{name}");
     }
-    // The game took the call and said "not now": a key would not help, the answer is told.
-    for fired in [
-        Fired::Done,
-        Fired::Failed(Failure::Busy),
-        Fired::Refused(Status::Filtered, String::new()),
-        Fired::Refused(Status::MapInactive, String::new()),
-        Fired::Refused(Status::RateLimited, String::new()),
-        Fired::Refused(Status::Failed, String::new()),
-        Fired::Refused(Status::HoldNotAllowed, String::new()),
-    ] {
-        assert!(!fired.use_key(), "{fired:?}");
+    for name in HELD_DOWN {
+        assert!(!names.iter().any(|n| n == name), "{name}");
     }
+    assert!(names.iter().all(|n| !forbidden(n)));
+}
+
+/// The actions of the plugin of the game maker: each goes over the game, also the staggered fire (a setting of the
+/// weapons, no shot) and whatever the list of the game leaves out. Only push to talk stays a key: the plugin of the
+/// game maker sends it when the key comes up, which opens the microphone after the words.
+#[test]
+fn every_action_of_the_plugin_of_the_game_maker_goes_over_the_game() {
+    let reference: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../streamdeck-plugin/stardeck-aktionen.json")).expect("list");
+    let probe = Probe::at(SocketAddr::from(([127, 0, 0, 1], 9)), Key::default, || false);
+    let direct = probe.direct_names();
+    let listed = reference["aktionen"].as_object().expect("actions");
+    assert!(listed.len() > 100);
+    for name in listed.keys() {
+        if HELD_DOWN.contains(&name.as_str()) {
+            continue;
+        }
+        assert!(!forbidden(name), "{name}");
+        assert!(direct.iter().any(|n| n == name), "{name} must go over the game");
+        assert!(trigger_request(name, None).is_some(), "{name}");
+    }
+    for name in NOT_FIRING {
+        assert!(direct.iter().any(|n| n == name), "{name}");
+    }
+    assert!(forbidden("v_weapon_fire_group_1"), "firing stays blocked");
+    for name in HOLDABLE {
+        assert!(direct.iter().any(|n| n == name), "{name}");
+    }
+}
+
+#[test]
+fn what_came_of_a_press_is_logged_with_the_name_of_the_game() {
+    assert_eq!(Fired::Done.log_word(), "OK");
+    for (status, word) in [
+        (Status::UnknownAction, "UNKNOWN_ACTION"),
+        (Status::MapInactive, "MAP_INACTIVE"),
+        (Status::RateLimited, "RATE_LIMITED"),
+        (Status::Failed, "FAILED"),
+        (Status::HoldNotAllowed, "HOLD_NOT_ALLOWED"),
+        (Status::Filtered, "FILTERED"),
+    ] {
+        assert_eq!(Fired::Refused(status, String::new()).log_word(), word);
+    }
+    assert_eq!(Fired::Refused(Status::Other(9), "new".into()).log_word(), "OTHER 9 new");
+    assert_eq!(Fired::NoServer.log_word(), "NO_SERVER");
 }
 
 /// A server of the telemetry on this computer that takes one call, keeps what came and answers with `answer`.
@@ -522,11 +557,16 @@ fn files_with(needle: &str) -> Vec<String> {
 #[test]
 fn only_the_handling_of_a_press_of_the_player_makes_a_press_and_nothing_else_reaches_the_actions() {
     // The licence of the game lets an action out only on the press of the player: the one place that makes the proof
-    // of a press is where a key of the Stream Deck is handled. The anti-AFK, the readings and every timer have none.
+    // of a press is where a key of the Stream Deck is handled: in VerseKit, and in the plugin while VerseKit does not
+    // answer. The anti-AFK, the readings and every timer have none.
     let maker = concat!("Press::", "by_player");
     assert_eq!(
         files_with(maker),
-        ["versekit-core/src/telemetry/action/tests.rs", "versekit-overlay/src/streamdeck_host.rs"],
+        [
+            "versekit-core/src/telemetry/action/tests.rs",
+            "versekit-overlay/src/streamdeck_host.rs",
+            "versekit-streamdeck/src/own.rs",
+        ],
         "a new place that makes a Press must be decided on, not slipped in"
     );
     let constructor = concat!("Press(", "())");
@@ -539,6 +579,8 @@ fn only_the_handling_of_a_press_of_the_player_makes_a_press_and_nothing_else_rea
                 "versekit-core/src/telemetry/action/tests.rs",
                 "versekit-overlay/src/streamdeck_host.rs",
                 "versekit-streamdeck/src/plugin.rs",
+                "versekit-streamdeck/src/own.rs",
+                "versekit-streamdeck/src/plugin/tests.rs",
                 "versekit-ui/src/game_texts_page.rs",
             ]
             .contains(&file.as_str()),

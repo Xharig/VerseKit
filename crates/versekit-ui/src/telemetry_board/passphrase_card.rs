@@ -27,6 +27,7 @@ use versekit_core::basetool::secrets::{SecretStore, SystemSecrets};
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::paths::Paths;
 use versekit_core::telemetry::passphrase::{self, Passphrase, Source};
+use versekit_core::telemetry::remote;
 use versekit_core::theme::Scheme;
 
 use crate::color;
@@ -45,6 +46,8 @@ pub(super) struct PassphraseCard {
     stored: Option<Option<Passphrase>>,
     /// The source in use and when it was looked up.
     source: Option<(Instant, Option<Source>)>,
+    /// The address of the game computer as typed; `None`: not looked up yet.
+    address: Option<String>,
     /// The last thing said: the text and whether it is bad news.
     said: Option<(String, bool)>,
     /// A store of its own instead of the system's, for the tests.
@@ -84,6 +87,7 @@ impl PassphraseCard {
                 widgets::hint(ui, scheme, &t("tm_kennwort_kopie"));
                 return;
             }
+            self.address_field(ui, scheme, paths);
             let stored = matches!(self.stored, Some(Some(_)));
             ui.horizontal_wrapped(|row| {
                 let hint = t(if stored { "tm_kennwort_feld_gespeichert" } else { "tm_kennwort_feld" });
@@ -132,6 +136,32 @@ impl PassphraseCard {
         ui.add_space(crate::layout::GAP);
     }
 
+    /// The field for the address of the game computer; it is stored when the field is left.
+    fn address_field(&mut self, ui: &mut Ui, scheme: &Scheme, paths: Option<&Paths>) {
+        let typed = self
+            .address
+            .get_or_insert_with(|| paths.and_then(|paths| paths.setting(remote::SETTING)).unwrap_or_default());
+        let title = t("tm_adresse_titel");
+        ui.add(egui::Label::new(RichText::new(title.as_str()).color(color(scheme.fg))).wrap());
+        let empty = t("tm_adresse_feld");
+        let width = CONTROL_WIDTH.min(ui.available_width());
+        let field = widgets::text_field(typed, &empty, scheme).char_limit(260).desired_width(width);
+        let field = ui.add(field);
+        ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(title.as_str()));
+        if field.lost_focus()
+            && let Some(paths) = paths
+        {
+            *typed = typed.trim().to_string();
+            paths.set_setting(remote::SETTING, versekit_core::jsonio::Value::str(typed.as_str()));
+            remote::changed();
+            self.source = None;
+        }
+        if !address_fits(typed) {
+            ui.add(egui::Label::new(RichText::new(t("tm_adresse_ungueltig")).color(color(scheme.red_text()))).wrap());
+        }
+        widgets::hint(ui, scheme, &t("tm_adresse_h"));
+    }
+
     fn look(&mut self, paths: Option<&Paths>) {
         let Some(paths) = paths else { return };
         if self.stored.is_none() {
@@ -139,7 +169,12 @@ impl PassphraseCard {
         }
         if self.source.is_none_or(|(at, _)| at.elapsed() >= LOOK_AGAIN) {
             let pasted = self.stored.as_ref().and_then(Option::as_ref);
-            let source = passphrase::choose(paths, None, pasted).map(|(_, source)| source);
+            let elsewhere = paths.setting(remote::SETTING).is_some();
+            let source = if elsewhere {
+                pasted.map(|_| Source::Pasted)
+            } else {
+                passphrase::choose(paths, None, pasted).map(|(_, source)| source)
+            };
             self.source = Some((Instant::now(), source));
         }
     }
@@ -177,6 +212,17 @@ impl PassphraseCard {
             Err(error) => (tf("tm_kennwort_fehler", &[("0", Arg::from(error.code))]), true),
         });
     }
+}
+
+/// Whether the typed address can be used: empty, a name, or a number of the home network.
+fn address_fits(typed: &str) -> bool {
+    typed.trim().is_empty()
+        || remote::split(typed)
+            .is_some_and(|(host, _)| host.parse().is_ok_and(remote::home_network) || !is_number(host))
+}
+
+fn is_number(host: &str) -> bool {
+    host.parse::<std::net::IpAddr>().is_ok()
 }
 
 fn source_key(source: Option<Source>) -> &'static str {

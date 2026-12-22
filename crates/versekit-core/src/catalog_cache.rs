@@ -166,6 +166,14 @@ pub const MISSION_KEYS: [&str; 18] = [
 /// game shows in its place, as the game data spell them.
 pub const SHOWN_TITLES: &str = "zeigt";
 
+/// The field of a contract whose variants show further descriptions beside `text_key`: their keys, as the game data
+/// spell them. Each gets the same blueprint notes.
+pub const VARIANT_TEXTS: &str = "texte";
+
+/// The section of the catalog file with each contract on its own: contract id → `{"bp": [names]}`
+/// ([`crate::mission_log::definitions_of`]).
+pub const CONTRACTS: &str = "vertraege";
+
 /// The keys [`Mission`] holds in fields of its own.
 const OWN_MISSION_KEYS: [&str; 5] = ["bp", "rep_max", "rang_max", "teilbar", "cooldown"];
 

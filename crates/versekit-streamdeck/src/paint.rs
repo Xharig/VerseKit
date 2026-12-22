@@ -20,6 +20,7 @@
 //! and colours come from `streamdeck-plugin/hausstil.json`, the one source the profile pictures are drawn from too.
 //! A state stands as the second line (a word, never the colour alone).
 
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
@@ -31,7 +32,8 @@ use versekit_core::theme::Color;
 use crate::render::{Look, Tone, icon_body};
 
 mod panel;
-pub use panel::panel_png_in;
+
+pub mod value_key;
 
 const HAUSSTIL: &str = include_str!("../../../streamdeck-plugin/hausstil.json");
 const LATO: &[u8] = include_bytes!("../../versekit-ui/fonts/Lato-Bold.ttf");
@@ -133,7 +135,7 @@ pub const KEY_COLOURS: [&str; 10] =
     ["gruen", "tuerkis", "seite", "rot", "orange", "blau", "violett", "gelb", "pink", "charakter"];
 
 /// The colours a player picks from first: the green of VerseKit, white, then the colours of the house style.
-pub const PALETTE: [(&str, &str); 10] = [
+pub const PALETTE: [(&str, &str); 11] = [
     ("sd_farbe_gruen", "#9ce430"),
     ("sd_farbe_weiss", "#ffffff"),
     ("sd_farbe_blau", "#4da3ff"),
@@ -144,6 +146,7 @@ pub const PALETTE: [(&str, &str); 10] = [
     ("sd_farbe_gelb", "#ffd23f"),
     ("sd_farbe_pink", "#ff6fae"),
     ("sd_farbe_grau", "#8b98a5"),
+    ("sd_farbe_bernstein", "#e77e23"),
 ];
 
 /// The least contrast of a frame or a symbol against the card (WCAG for parts that are no text).
@@ -155,6 +158,9 @@ pub enum Scheme {
     /// Each key in the colour of its category, as the profiles show it.
     #[default]
     Categories,
+    /// The standard of the new profiles: every key in the green of VerseKit; only what is dangerous (category `rot`)
+    /// keeps its red.
+    Main,
     /// One colour for every key.
     One(Color),
     /// A colour chosen for each category; a category without one keeps its own.
@@ -166,6 +172,7 @@ impl Scheme {
     /// colours of the categories for anything else.
     pub fn from_settings(settings: &Value) -> Scheme {
         match settings["farbschema"].as_str() {
+            None => Scheme::Main,
             Some("eine") => {
                 settings["farbe_alle"].as_str().and_then(Color::parse).map_or(Scheme::Categories, Scheme::One)
             }
@@ -207,6 +214,7 @@ impl KeyColours {
     fn chosen(&self, category: &str) -> Option<Color> {
         self.own.or_else(|| match &self.scheme {
             Scheme::Categories => None,
+            Scheme::Main => (category != "rot").then(|| style().colour("gruen")),
             Scheme::One(colour) => Some(*colour),
             Scheme::PerCategory(colours) => colours.get(category).copied(),
         })
@@ -816,20 +824,11 @@ pub const HERE_BAR: (f32, f32, f32, f32) = (46.0, 120.0, 52.0, 6.0);
 /// The field of a dial on the touch strip.
 pub const DIAL_WIDTH: u32 = 200;
 pub const DIAL_HEIGHT: u32 = 100;
-/// The ring: its middle below the field, only the upper half shows; 14 pixels wide (outer radius 76, inner 62).
-const RING: (f32, f32, f32, f32) = (100.0, 136.0, 76.0, 62.0);
 /// The middles of − and +: the same height, the same distance from the edges.
 const MINUS_X: f32 = 26.0;
 const PLUS_X: f32 = 174.0;
-/// The height of − and + and of the line under the name: with the name, and in the compact form.
-const SIGN_Y: [f32; 2] = [40.0, 30.0];
 /// The small corner brackets of a dial: a quarter circle of this radius, its ends this far from the edge.
 const DIAL_BRACKET: (f32, f32) = (14.0, 5.0);
-
-/// An arc of the ring between two angles (degrees, 180 left, 270 top, 360 right), `width` wide at `radius`.
-fn arc(pixmap: &mut Pixmap, radius: f32, from: f32, to: f32, width: f32, colour: Color) {
-    arc_around(pixmap, (RING.0, RING.1), radius, from, to, width, colour);
-}
 
 /// An arc around `middle` between two angles (degrees, 270 at the top, going round with the clock).
 fn arc_around(pixmap: &mut Pixmap, middle: (f32, f32), radius: f32, from: f32, to: f32, width: f32, colour: Color) {
@@ -890,6 +889,9 @@ const NAME_Y: f32 = 16.0;
 /// The smallest writing of a field of a dial, and the smallest where nothing else fits.
 const FIELD_MIN: f32 = 18.0;
 const FIELD_HARD_MIN: f32 = 16.0;
+/// The width of the value in the field of a dial, and the size it starts at where one line stands below it.
+const DIAL_VALUE_WIDTH: f32 = 170.0;
+const DIAL_VALUE_START: f32 = 32.0;
 
 /// Whether the name of a game action stands whole on a key, with a state line below it or not: cut with „…“ in
 /// neither layout.
@@ -932,6 +934,27 @@ fn field_lines(text: &str, width: f32, start: f32, two_width: f32) -> (Vec<Strin
         .unwrap_or_else(|| (vec![shortened(text, FIELD_HARD_MIN, width)], FIELD_HARD_MIN))
 }
 
+/// A place name for the state line of a key: whole where it stands in one line at the smallest size, else cut in the
+/// middle ([`versekit_core::text::middle_cut`]) so that its last word stays.
+pub fn place_on_key(place: &str) -> String {
+    let w = &style().state;
+    versekit_core::text::middle_cut(place, &|text| fitting(text, w.state_width, w.state_size, w.state_min).is_some())
+}
+
+/// A place name for the value of the info field of a dial, cut in the middle like [`place_on_key`].
+pub fn place_on_info(place: &str) -> String {
+    versekit_core::text::middle_cut(place, &|text| {
+        fitting(text, DIAL_VALUE_WIDTH, DIAL_VALUE_START, FIELD_MIN).is_some()
+    })
+}
+
+/// A place name for the value beside the symbol of a dial (`compact`: the larger one), cut in the middle.
+pub fn place_on_dial(place: &str, compact: bool) -> String {
+    let (icon_size, start) = if compact { (26.0, 28.0) } else { (18.0, 22.0) };
+    let width = DIAL_TEXT_WIDTH - icon_size - 6.0;
+    versekit_core::text::middle_cut(place, &|text| fitting(text, width, start, FIELD_MIN).is_some())
+}
+
 /// The size from `start` down to `smallest` at which `text` fits into `width`; `None` when it does not.
 fn fitting(text: &str, width: f32, start: f32, smallest: f32) -> Option<f32> {
     let mut size = start;
@@ -951,83 +974,49 @@ pub fn dial_png(look: &crate::render::DialLook) -> Vec<u8> {
     dial_png_in(look, &KeyColours::default())
 }
 
-/// The field of a dial as PNG, in the colours the player chose.
+/// The share (0 to 1) a value of a dial states in per cent (`41 %`); `None` for any other text.
+fn percent_share(value: &str) -> Option<f32> {
+    let number = value.trim().strip_suffix('%')?.trim().replace(',', ".");
+    number.parse::<f32>().ok().filter(|n| n.is_finite()).map(|n| (n / 100.0).clamp(0.0, 1.0))
+}
+
+/// The field of a dial as PNG, in the colours the player chose: a stripe at the left, the name small at the top, the
+/// value large between − and +, and below it a bar where the value is a share or the game says on or off; nothing
+/// made up where no value comes.
 pub fn dial_png_in(look: &crate::render::DialLook, colours: &KeyColours) -> Vec<u8> {
     let s = style();
     let Some(mut pixmap) = Pixmap::new(DIAL_WIDTH, DIAL_HEIGHT) else { return Vec::new() };
-    pixmap.fill(tiny_skia::Color::from_rgba8(s.ground.r, s.ground.g, s.ground.b, 255));
+    pixmap.fill(tiny_skia::Color::from_rgba8(value_key::GROUND.r, value_key::GROUND.g, value_key::GROUND.b, 255));
     let k = colours.resolve(look.colour);
     let white = s.colour("weiss");
     let motion = look.motion;
-    // Nothing darkens or covers the field: a turn lights only its quarter of the ring and its sign.
+    let card = value_key::CARD;
     if let Some(shape) = rounded(3.0, 3.0, DIAL_WIDTH as f32 - 6.0, DIAL_HEIGHT as f32 - 6.0, 12.0) {
-        pixmap.fill_path(&shape, &paint(s.card), FillRule::Winding, Transform::identity(), None);
+        pixmap.fill_path(&shape, &paint(card), FillRule::Winding, Transform::identity(), None);
     }
-    // The ring: dimmed without a value or when off, full when on.
-    let (_, ring_y, outer, inner) = RING;
-    let (middle, width) = ((outer + inner) / 2.0, outer - inner);
-    let dark = mixed(k, s.card, 0.30);
-    let base = if look.on == Some(true) { k } else { dark };
-    arc(&mut pixmap, middle, 180.0, 360.0, width, base);
-    // The light colour of the dial: its colour with some white.
-    let light = mixed(k, white, 0.65);
-    if motion.turn != 0 {
-        let lit = mixed(light, base, f64::from(motion.glow));
-        if motion.turn > 0 {
-            arc(&mut pixmap, middle, 270.0, 270.0 + motion.reach, width, lit);
-        } else {
-            arc(&mut pixmap, middle, 270.0 - motion.reach, 270.0, width, lit);
-        }
-    }
-    // A dangerous press held down: the ring fills from the left in the colour of warnings.
-    if let Some(held) = look.hold {
-        arc(&mut pixmap, middle, 180.0, 180.0 + 180.0 * held.clamp(0.0, 1.0), width, s.colour("warnung"));
-    }
-    let rim = mixed(k, white, 0.45);
-    arc(&mut pixmap, outer, 180.0, 360.0, 2.0, rim);
-    arc(&mut pixmap, inner, 180.0, 360.0, 2.0, rim);
-    // The needle at the top.
-    let angle = 270.0_f32.to_radians();
-    let from = (RING.0 + (inner - 4.0) * angle.cos(), ring_y + (inner - 4.0) * angle.sin());
-    let to = (RING.0 + (outer + 1.0) * angle.cos(), ring_y + (outer + 1.0) * angle.sin());
-    stroke_line(&mut pixmap, from, to, 7.0, s.ground);
-    stroke_line(&mut pixmap, from, to, 3.0, white);
-    // The press: a dot in the hole of the ring.
-    if motion.pulse > 0.0 {
-        let r = 6.0 + 6.0 * motion.pulse;
-        if let Some(dot) = PathBuilder::from_circle(RING.0, 91.0, r) {
-            pixmap.fill_path(
-                &dot,
-                &paint(mixed(k, s.card, f64::from(motion.pulse))),
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
-        }
-    }
-    // A dial of the power of the ship: the power symbol in the hole of the ring; when the game says on, green or the
-    // colour chosen, white when off, in the colour of the dial while nothing is known.
+    panel::stripe(&mut pixmap, k);
+    // The name at the top: with the power symbol before it on a dial of the power of the ship.
+    let mut title_left = 20.0;
     if look.energy {
         let colour = match look.on {
             Some(true) => colours.on(look.colour),
             Some(false) => white,
             None => k,
         };
-        symbol_at(&mut pixmap, "power", colour, 18.0 + 6.0 * motion.pulse, RING.0, 91.0);
+        symbol_at(&mut pixmap, "power", colour, 15.0, 27.0, 15.0);
+        title_left = 38.0;
     }
-    // Name, then value (with its symbol), warning or symbol; − and + on the height of that line.
-    let sign_y = SIGN_Y[usize::from(look.compact)];
     if !look.compact {
-        let (name, size) = fitted_line(&look.label.to_uppercase(), FIELD_NAME_WIDTH, 22.0);
-        // The name with a soft glow in the colour of the dial below it, as the model.
-        glow(&mut pixmap, &name, size, 100.0, NAME_Y, k, 200.0 / 255.0);
-        line_at(&mut pixmap, &name, size, 100.0, NAME_Y, mixed(white, k, 0.88));
+        let (name, size) = match fitting(&look.label, 176.0 - title_left, 14.0, 13.0) {
+            Some(size) => (look.label.clone(), size),
+            None => (shortened(&look.label, 13.0, 176.0 - title_left), 13.0),
+        };
+        line_at(&mut pixmap, &name, size, title_left + line_width(&name, size) / 2.0, 15.0, k);
     }
+    let sign_y = if look.compact { 42.0 } else { 46.0 };
+    let width = 108.0;
     if let Some(warning) = &look.warning {
-        // Between − and +; where one line stands smaller than 18 pixels, two lines of 18 above and below the height
-        // of the signs (the name stands above them, the needle of the ring below).
-        let (lines, size) =
-            field_lines(warning, DIAL_TEXT_WIDTH, if look.compact { 24.0 } else { 22.0 }, DIAL_TEXT_WIDTH);
+        let (lines, size) = field_lines(warning, width, 24.0, width);
         if let [first, second] = &lines[..] {
             line_at(&mut pixmap, first, size, 100.0, sign_y - 9.0, s.colour("warnung"));
             line_at(&mut pixmap, second, size, 100.0, sign_y + 9.0, s.colour("warnung"));
@@ -1035,19 +1024,38 @@ pub fn dial_png_in(look: &crate::render::DialLook, colours: &KeyColours) -> Vec<
             line_at(&mut pixmap, &lines[0], size, 100.0, sign_y, s.colour("warnung"));
         }
     } else if let Some(value) = &look.value {
-        // Symbol and value as one group in the middle, at most 120 pixels wide (between − and +).
-        let (icon_size, start, y) = if look.compact { (26.0, 28.0, 30.0) } else { (18.0, 22.0, 41.0) };
-        let (value, size) = fitted_line(value, DIAL_TEXT_WIDTH - icon_size - 6.0, start);
-        let value = &value;
-        let group = icon_size + 6.0 + line_width(value, size);
-        let left = 100.0 - group / 2.0;
-        symbol_at(&mut pixmap, look.icon, k, icon_size, left + icon_size / 2.0, y);
-        line_at(&mut pixmap, value, size, left + icon_size + 6.0 + line_width(value, size) / 2.0, y + 1.0, white);
+        let start = if look.compact { 40.0 } else { 36.0 };
+        let (value, size) = fitted_line(value, width, start);
+        let colour = if motion.pulse > 0.0 { mixed(k, white, 0.5 + 0.5 * f64::from(motion.pulse)) } else { white };
+        line_at(&mut pixmap, &value, size, 100.0, sign_y + 1.0, colour);
     } else {
-        let icon_size = if look.compact { 34.0 } else { 20.0 };
-        symbol_at(&mut pixmap, look.icon, k, icon_size, 100.0, sign_y);
+        symbol_at(&mut pixmap, look.icon, k, if look.compact { 40.0 } else { 30.0 }, 100.0, sign_y);
     }
-    dial_brackets(&mut pixmap, k);
+    // The bar below: the share the value states, else full or dimmed by what the game says; a dangerous press held
+    // down fills it from the left in the colour of warnings.
+    let share = look.value.as_deref().and_then(percent_share).or(match look.on {
+        Some(true) => Some(1.0),
+        Some(false) => Some(0.0),
+        None => None,
+    });
+    let (left, right, y, thick) = (30.0, 170.0, 78.0, 9.0);
+    if share.is_some() || look.hold.is_some() {
+        if let Some(track) = rounded(left, y - thick / 2.0, right - left, thick, thick / 2.0) {
+            pixmap.fill_path(&track, &paint(mixed(k, card, 0.2)), FillRule::Winding, Transform::identity(), None);
+        }
+        let (fraction, colour) = match look.hold {
+            Some(held) => (held.clamp(0.0, 1.0), s.colour("warnung")),
+            None => (share.unwrap_or(0.0), k),
+        };
+        if fraction > 0.0
+            && let Some(part) =
+                rounded(left, y - thick / 2.0, ((right - left) * fraction).max(thick), thick, thick / 2.0)
+        {
+            pixmap.fill_path(&part, &paint(colour), FillRule::Winding, Transform::identity(), None);
+        }
+    }
+    // − and +: lit by the turn.
+    let light = mixed(k, white, 0.65);
     let lit = |side: i8| if motion.turn == side { mixed(light, k, f64::from(motion.glow)) } else { k };
     let half = 10.0;
     stroke_line(&mut pixmap, (MINUS_X - half, sign_y), (MINUS_X + half, sign_y), 5.0, lit(-1));
@@ -1111,7 +1119,7 @@ pub fn info_png_in(look: &crate::render::InfoLook, colours: &KeyColours) -> Vec<
     };
     let two = lines.len() == 2;
     let (value_start, value_y) = if two { (24.0, 43.0) } else { (32.0, 50.0) };
-    let (value, value_size) = fitted_line(&look.value, 170.0, value_start);
+    let (value, value_size) = fitted_line(&look.value, DIAL_VALUE_WIDTH, value_start);
     line_at(&mut pixmap, &value, value_size, 100.0, value_y, white);
     match &look.share {
         Some(bar) => draw_bar(&mut pixmap, bar, INFO_BAR, INFO_BAR_THICK, line_colour),
@@ -1137,7 +1145,7 @@ fn draw_bar(
 ) {
     let s = style();
     let along = |percent: u8| left + (right - left) * f32::from(percent.min(100)) / 100.0;
-    match bar {
+    match &*warnings_apart(bar, plain) {
         crate::render::Bar::Fill { percent, colour } => {
             stroke_line(pixmap, (left, y), (right, y), thick, s.colour("gedaempft"));
             let fill = colour.map_or_else(|| good(plain), |name| s.colour(name));
@@ -1184,10 +1192,27 @@ pub fn good(plain: Color) -> Color {
     if plain.apart_from(&warnings) { plain } else { s.colour("gruen") }
 }
 
+/// Beside the main colour amber, itself an orange, a level or scale stop in orange is drawn in yellow.
+fn warnings_apart(bar: &crate::render::Bar, plain: Color) -> Cow<'_, crate::render::Bar> {
+    if Some(plain) != Color::parse(crate::draft::AMBER) {
+        return Cow::Borrowed(bar);
+    }
+    let apart = |name: &'static str| if name == "orange" { "gelb" } else { name };
+    Cow::Owned(match bar {
+        crate::render::Bar::Fill { percent, colour } => {
+            crate::render::Bar::Fill { percent: *percent, colour: colour.map(apart) }
+        }
+        crate::render::Bar::Scale { at, stops } => crate::render::Bar::Scale {
+            at: *at,
+            stops: stops.iter().map(|(place, name)| (*place, apart(name))).collect(),
+        },
+    })
+}
+
 /// The colour a value stands in by its bar: the colour of the level of a supply ([`good`] of `plain` while well), or
 /// the colour of the scale under the mark. The colours of the levels stay whatever colours the player chose for the keys.
 fn bar_colour(bar: &crate::render::Bar, plain: Color) -> Color {
-    match bar {
+    match &*warnings_apart(bar, plain) {
         crate::render::Bar::Fill { colour, .. } => colour.map_or_else(|| good(plain), |name| style().colour(name)),
         crate::render::Bar::Scale { at, stops } => scale_colour(stops, f32::from(*at)),
     }
@@ -1519,6 +1544,31 @@ mod tests {
         for colour in KEY_COLOURS {
             assert!(s.key_colour(colour).is_some(), "{colour} missing in hausstil.json");
         }
+    }
+
+    #[test]
+    fn beside_the_main_colour_amber_no_warning_looks_like_it() {
+        use crate::render::Bar;
+        let amber = hex(crate::draft::AMBER);
+        let s = style();
+        let low = Bar::Fill { percent: 15, colour: Some("orange") };
+        assert_eq!(bar_colour(&low, amber), s.colour("gelb"));
+        assert_eq!(bar_colour(&Bar::Fill { percent: 8, colour: Some("rot") }, amber), s.colour("rot"), "red stays");
+        let scale = Bar::Scale { at: 50, stops: vec![(0, "orange"), (100, "orange")] };
+        assert_eq!(bar_colour(&scale, amber), s.colour("gelb"));
+        assert_eq!(bar_colour(&low, hex("#9ce430")), s.colour("orange"), "another main colour keeps the orange");
+        // The pictures of the draft: orange turns yellow even where they do not use the main colour.
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="{}"/></svg>"#,
+            crate::draft::O
+        );
+        let dot = |main: &str| {
+            let png = crate::draft::png(&svg, main, 8, 8);
+            let pixel = image::load_from_memory(&png).expect("png").to_rgb8().get_pixel(4, 4).0;
+            Color { r: pixel[0], g: pixel[1], b: pixel[2] }
+        };
+        assert_eq!(dot(crate::draft::AMBER), hex("#ffe14d"));
+        assert_eq!(dot("#9ce430"), hex(crate::draft::O));
     }
 
     fn hex(text: &str) -> Color {
@@ -1954,7 +2004,7 @@ mod tests {
     fn the_scheme_is_read_from_the_global_settings_and_the_colour_of_a_key_from_its_settings() {
         use serde_json::json;
         let white = hex("#ffffff");
-        assert_eq!(Scheme::from_settings(&json!({})), Scheme::Categories);
+        assert_eq!(Scheme::from_settings(&json!({})), Scheme::Main, "without a choice: one colour, red kept");
         assert_eq!(Scheme::from_settings(&json!({"farbschema": "bunt", "farbe_alle": "#ffffff"})), Scheme::Categories);
         assert_eq!(Scheme::from_settings(&json!({"farbschema": "eine", "farbe_alle": "#ffffff"})), Scheme::One(white));
         assert_eq!(Scheme::from_settings(&json!({"farbschema": "eine", "farbe_alle": "weiss"})), Scheme::Categories);
@@ -2030,7 +2080,8 @@ mod tests {
             if lines.len() > 2 || lines.join(" ") != *name || lines.iter().any(|l| l.ends_with('-')) {
                 wrong.push(format!("{name}: split as {lines:?}"));
             }
-            let least = if lines.len() == 1 { 22.0 } else { 20.0 };
+            // A long single word (`Disintegrate`) cannot split: it stands smaller on one line, never under 18 px.
+            let least = if lines.len() == 1 { 18.0 } else { 20.0 };
             if size < least {
                 wrong.push(format!("{name}: {size} px, less than {least}"));
             }
@@ -2390,6 +2441,10 @@ mod tests {
         let card = lum(reference.get_pixel(100, 50));
         let mut wrong = Vec::new();
         for (name, png) in field_pictures() {
+            // The dials with a value stand with a stripe at the left and no brackets.
+            if name.starts_with("dial-") {
+                continue;
+            }
             let picture = image::load_from_memory(&png).expect("png").to_rgba8();
             // The upper left bracket stands in x and y 5 to 19, the lower right in x 181 to 195, y 81 to 95.
             for (x0, y0) in [(3u32, 3u32), (180, 80)] {
@@ -2499,13 +2554,14 @@ mod tests {
     fn the_minus_and_the_plus_of_a_dial_stand_on_one_height_in_both_forms() {
         for compact in [false, true] {
             let png = dial_png(&dial(compact));
-            let (_, mt, mw, mh) = dial_box(&png, 10..46, 22..56);
-            let (_, pt, pw, ph) = dial_box(&png, 154..192, 14..60);
+            let sign_y = if compact { 42.0 } else { 46.0 };
+            let (_, mt, mw, mh) = dial_box(&png, 12..46, 26..62);
+            let (_, pt, pw, ph) = dial_box(&png, 154..192, 26..62);
             let (minus_mid, plus_mid) = (mt as f32 + mh as f32 / 2.0, pt as f32 + ph as f32 / 2.0);
             assert!((minus_mid - plus_mid).abs() <= 1.0, "compact {compact}: − at {minus_mid}, + at {plus_mid}");
             assert!(mw.abs_diff(pw) <= 1 && mw >= 18, "compact {compact}: − {mw} wide, + {pw}");
             assert!(ph >= 18 && mh <= 7, "compact {compact}: a plus {ph} high, a minus {mh}");
-            assert!((plus_mid - SIGN_Y[usize::from(compact)]).abs() <= 1.0, "compact {compact}: at {plus_mid}");
+            assert!((plus_mid - sign_y).abs() <= 1.0, "compact {compact}: at {plus_mid}");
         }
     }
 
@@ -2513,14 +2569,12 @@ mod tests {
     fn the_standard_dial_has_its_name_above_and_the_compact_one_none_but_a_larger_symbol() {
         let named = dial_png(&dial(false));
         let compact = dial_png(&dial(true));
-        let (_, top, width, high) = dial_box(&named, 40..160, 4..26);
-        assert!(width >= 60 && high >= 12 && top >= 5, "name {width}×{high} from {top}");
-        assert_eq!(dial_box(&compact, 40..160, 4..12).2, 0, "nothing above in the compact form");
-        let (_, _, small, _) = dial_box(&named, 80..120, 28..50);
-        let (_, _, large, _) = dial_box(&compact, 70..130, 12..50);
+        let (_, top, width, high) = dial_box(&named, 30..170, 4..26);
+        assert!(width >= 30 && high >= 8 && top >= 5, "name {width}×{high} from {top}");
+        assert_eq!(dial_box(&compact, 30..170, 4..20).2, 0, "nothing above in the compact form");
+        let (_, _, small, _) = dial_box(&named, 70..130, 30..62);
+        let (_, _, large, _) = dial_box(&compact, 70..130, 24..62);
         assert!(large > small + 6, "symbol {small} with the name, {large} compact");
-        // The name fits at 16 pixels or more: never smaller.
-        assert!(fitting("VERTEILUNG", 150.0, 22.0, 16.0).is_some());
     }
 
     #[test]
@@ -2528,8 +2582,8 @@ mod tests {
         let plain = dial_png(&dial(false));
         let with_value = dial_png(&crate::render::DialLook { value: Some("216 m/s".into()), ..dial(false) });
         assert_ne!(grey(&plain), grey(&with_value), "a value stands in place of the symbol");
-        let (_, _, value_wide, _) = dial_box(&with_value, 50..150, 28..50);
-        let (_, _, symbol_wide, _) = dial_box(&plain, 50..150, 28..50);
+        let (_, _, value_wide, _) = dial_box(&with_value, 50..150, 28..62);
+        let (_, _, symbol_wide, _) = dial_box(&plain, 50..150, 28..62);
         assert!(value_wide > symbol_wide, "value {value_wide}, symbol {symbol_wide}");
         let warned = dial_png(&crate::render::DialLook { warning: Some("Nicht belegt".into()), ..dial(false) });
         let picture = image::load_from_memory(&warned).expect("png").to_rgba8();
@@ -2538,16 +2592,20 @@ mod tests {
             p[0].abs_diff(warning.r) <= 40 && p[1].abs_diff(warning.g) <= 40 && p[2].abs_diff(warning.b) <= 60
         };
         assert!(
-            (40..160).any(|x| (28..50).any(|y| near(picture.get_pixel(x, y)))),
+            (40..160).any(|x| (28..62).any(|y| near(picture.get_pixel(x, y)))),
             "the word in the colour of warnings"
         );
-        // On lights the whole ring; without a value it stays dimmed.
+        // A bar under the value only where the value is a share or the game says on or off.
+        assert_eq!(dial_box(&plain, 30..170, 72..86).2, 0, "no bar without a value");
+        assert_eq!(dial_box(&with_value, 30..170, 72..86).2, 0, "no bar for a value that is no share");
+        let share = dial_png(&crate::render::DialLook { value: Some("41 %".into()), ..dial(false) });
+        assert!(dial_box(&share, 30..170, 72..86).2 >= 30, "a bar for a share");
         let on = dial_png(&crate::render::DialLook { on: Some(true), ..dial(false) });
-        assert_ne!(grey(&plain), grey(&on));
+        assert!(dial_box(&on, 30..170, 72..86).2 >= 120, "the bar stands full when the game says on");
     }
 
     #[test]
-    fn a_turn_lights_the_half_it_turned_to() {
+    fn a_turn_lights_the_sign_it_turned_to() {
         let turned = |turn: i8| {
             let motion = crate::render::turn_frames(turn)[2];
             image::load_from_memory(&dial_png(&crate::render::DialLook { motion, ..dial(false) }))
@@ -2555,30 +2613,17 @@ mod tests {
                 .to_rgba8()
         };
         let lum = |p: &image::Rgba<u8>| 0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2]);
-        // On the middle of the ring, 45 degrees right and left of the top.
-        let at = |deg: f32| {
-            let a = deg.to_radians();
-            ((RING.0 + 69.0 * a.cos()) as u32, (RING.1 + 69.0 * a.sin()) as u32)
-        };
-        let (right, left) = (at(315.0), at(225.0));
         let (r, l) = (turned(1), turned(-1));
-        assert!(
-            lum(r.get_pixel(right.0, right.1)) > lum(l.get_pixel(right.0, right.1)) + 20.0,
-            "right lit by a right turn"
-        );
-        assert!(lum(l.get_pixel(left.0, left.1)) > lum(r.get_pixel(left.0, left.1)) + 20.0, "left lit by a left turn");
-        // Nothing else changes: the other quarter, the card, the name and the symbol stand as at rest; no darkening.
         let rest = image::load_from_memory(&dial_png(&dial(false))).expect("png").to_rgba8();
-        assert_eq!(r.get_pixel(left.0, left.1), rest.get_pixel(left.0, left.1), "the other quarter as at rest");
-        for (x, y) in [(150, 8), (60, 60), (100, 17), (100, 40), (8, 90)] {
-            assert_eq!(r.get_pixel(x, y), rest.get_pixel(x, y), "at {x},{y}");
-        }
-        // The sign of the turned side lights up with it, the other stays.
-        let (_, _, minus_wide, _) = dial_box(&dial_png(&dial(false)), 10..46, 30..50);
-        assert!(minus_wide >= 18);
-        let sign = |img: &image::RgbaImage, x: u32| lum(img.get_pixel(x, SIGN_Y[0] as u32));
+        let sign = |img: &image::RgbaImage, x: u32| lum(img.get_pixel(x, 46));
         assert!(sign(&r, PLUS_X as u32 - 6) > sign(&rest, PLUS_X as u32 - 6) + 20.0, "+ lit by a right turn");
         assert_eq!(sign(&r, MINUS_X as u32), sign(&rest, MINUS_X as u32), "− stays");
+        assert!(sign(&l, MINUS_X as u32) > sign(&rest, MINUS_X as u32) + 20.0, "− lit by a left turn");
+        assert_eq!(sign(&l, PLUS_X as u32 - 6), sign(&rest, PLUS_X as u32 - 6), "+ stays");
+        // Nothing else changes: the card, the name and the middle stand as at rest; no darkening.
+        for (x, y) in [(150, 8), (60, 60), (100, 15), (8, 90)] {
+            assert_eq!(r.get_pixel(x, y), rest.get_pixel(x, y), "at {x},{y}");
+        }
         // 300 ms lit, then at rest.
         assert_eq!(crate::render::turn_frames(1).len(), 3);
         assert!(crate::render::turn_frames(-1).iter().all(|m| m.turn == -1 && m.glow == 1.0 && m.reach == 90.0));
@@ -2586,44 +2631,20 @@ mod tests {
     }
 
     #[test]
-    fn the_name_of_a_dial_has_a_soft_glow_in_its_colour() {
-        let picture = image::load_from_memory(&dial_png(&dial(false))).expect("png").to_rgba8();
-        let card = style().card;
-        let blue = style().colour("blau");
-        // Above and beside the letters of SCHILDE, on the card: tinted toward the blue of the dial.
-        for (x, y) in [(100, 5), (60, 17), (140, 17)] {
-            let p = picture.get_pixel(x, y);
-            let toward = |c: u8, k: u8, own: u8| (i32::from(own) - i32::from(c)) * (i32::from(k) - i32::from(c)) > 0;
-            assert!(
-                toward(card.b, blue.b, p[2]) && toward(card.g, blue.g, p[1]),
-                "at {x},{y}: {:?}, card {:?}",
-                p.0,
-                (card.r, card.g, card.b)
-            );
-        }
-        // Far from the name the card stays plain.
-        let far = picture.get_pixel(60, 60);
-        assert_eq!((far[0], far[1], far[2]), (card.r, card.g, card.b));
-        let mut blurred = box_blur(&[0.0, 0.0, 9.0, 0.0, 0.0], 5, 1, 1);
-        assert_eq!(blurred[2], 3.0, "a box of three");
-        blurred = box_blur(&blurred, 5, 1, 1);
-        assert!(blurred[0] > 0.0, "it spreads further with each pass");
-    }
-
-    #[test]
-    fn an_energy_dial_has_the_power_symbol_in_the_hole_of_its_ring() {
+    fn an_energy_dial_has_the_power_symbol_before_its_name() {
         let plain = dial_png(&dial(false));
         let energy = dial_png(&crate::render::DialLook { energy: true, ..dial(false) });
-        let (_, _, w, h) = dial_box(&energy, 86..114, 80..100);
-        assert!(w >= 12 && h >= 12, "a symbol of about 18 pixels: {w}×{h}");
-        assert_eq!(dial_box(&plain, 90..110, 84..98).2, 0, "nothing there without");
+        let (_, _, w, h) = dial_box(&energy, 18..36, 6..26);
+        assert!(w >= 8 && h >= 8, "a symbol of about 15 pixels: {w}×{h}");
+        assert!(dial_box(&plain, 18..36, 6..26).0 <= 21, "the name starts at the left without the symbol");
+        assert!(dial_box(&energy, 38..170, 6..26).0 >= 38, "the name moves right of the symbol");
         let on = dial_png(&crate::render::DialLook { energy: true, on: Some(true), ..dial(false) });
         let green = style().colour("gruen");
         let picture = image::load_from_memory(&on).expect("png").to_rgba8();
         let near = |p: &image::Rgba<u8>| {
             p[0].abs_diff(green.r) <= 30 && p[1].abs_diff(green.g) <= 30 && p[2].abs_diff(green.b) <= 30
         };
-        assert!((88..112).any(|x| (80..100).any(|y| near(picture.get_pixel(x, y)))), "green when the game says on");
+        assert!((18..36).any(|x| (6..26).any(|y| near(picture.get_pixel(x, y)))), "green when the game says on");
     }
 
     #[test]
@@ -2835,5 +2856,31 @@ mod tests {
         assert!(lines_of(&"W".repeat(60), true).is_none());
         let (one, size) = lines_of("Overlay", true).expect("fits");
         assert_eq!((one.len(), size), (1, 22.0));
+    }
+
+    /// A place name too long for a key or a dial is cut in the middle: it fits where it is written, ends in the word
+    /// that tells the stations apart and still starts with its first word; a short one stays as it is.
+    #[test]
+    fn a_place_name_is_cut_in_the_middle_on_a_key_and_on_a_dial() {
+        let s = style();
+        let on_key = |text: &str| fitting(text, s.state.state_width, s.state.state_size, s.state.state_min).is_some();
+        let on_info = |text: &str| fitting(text, DIAL_VALUE_WIDTH, DIAL_VALUE_START, FIELD_MIN).is_some();
+        let on_dial = |text: &str| fitting(text, DIAL_TEXT_WIDTH - 18.0 - 6.0, 22.0, FIELD_MIN).is_some();
+        for (place, first, last) in [
+            ("People's Station Alpha", "People's", "Alpha"),
+            ("Dupree Industrial Manufacturing Facility", "Dupree", "Facility"),
+            ("Greycat Stanton IV Production Complex-A", "Greycat", "Complex-A"),
+        ] {
+            assert!(on_key(&place_on_key(place)), "{place} on the key");
+            assert!(on_info(&place_on_info(place)), "{place} on the info dial");
+            assert!(on_dial(&place_on_dial(place, false)), "{place} on the dial");
+            // The cut stands in the middle: the beginning and the end of the name are there, never the end cut off.
+            for shown in [place_on_info(place), place_on_dial(place, false), place_on_key(place)] {
+                assert!(shown.contains('…') && shown.starts_with(&first[..1]), "{place}: {shown}");
+                assert!(shown.ends_with(&last[last.len() - 4..]), "{place}: {shown}");
+            }
+        }
+        assert_eq!(place_on_key("Lorville"), "Lorville");
+        assert!(place_on_key("Dupree Industrial Manufacturing Facility").contains('…'));
     }
 }

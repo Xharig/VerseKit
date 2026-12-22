@@ -318,6 +318,15 @@ pub fn hint_shown(paths: &Paths) -> bool {
     jsonio::save_json(&paths.app_file(MARK_FILE), &Value::Object(mark), 2, false).is_ok()
 }
 
+/// [`hint_shown`] without waiting for the write lock: the thread of the late writes does it, and the end of the
+/// program waits for it ([`crate::late_write::finish`]).
+pub fn hint_shown_late(paths: &Paths) {
+    let paths = paths.working_copy();
+    crate::late_write::run(move || {
+        hint_shown(&paths);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -33,6 +33,7 @@ use std::time::SystemTime;
 use regex::Regex;
 
 use crate::catalog_cache::CatalogCache;
+use crate::deferred::Deferred;
 use crate::errors;
 use crate::jsonio::{self, Map, Value};
 use crate::paths::{Paths, name_key};
@@ -423,6 +424,44 @@ pub(crate) fn weight(parts: &[String]) -> usize {
     parts.iter().map(|p| p.chars().filter(|&c| c != '\\').count()).sum()
 }
 
+/// A title with placeholders as a pattern: the pieces of text around the placeholders, each placeholder standing
+/// for at least one character. Matches exactly where the expression `^p0.+p1.+…pn$` (pieces escaped) matches a text
+/// without line breaks, but compares plain text and holds no compiled expression.
+pub(crate) struct Wild(Vec<String>);
+
+impl Wild {
+    pub(crate) fn new(pieces: Vec<String>) -> Wild {
+        Wild(pieces)
+    }
+
+    pub(crate) fn is_match(&self, text: &str) -> bool {
+        let pieces = &self.0;
+        let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else { return false };
+        if pieces.len() == 1 {
+            return text == first;
+        }
+        if !text.starts_with(first.as_str()) || !text.ends_with(last.as_str()) {
+            return false;
+        }
+        let end = text.len() - last.len();
+        let mut at = first.len();
+        // The next piece starts after at least one character; the earliest place leaves the most room.
+        let after_one = |at: usize| text[at..].chars().next().map(|c| at + c.len_utf8());
+        if at > end {
+            return false;
+        }
+        for piece in &pieces[1..pieces.len() - 1] {
+            let Some(from) = after_one(at).filter(|&from| from <= end) else { return false };
+            let Some(found) = text[from..end].find(piece.as_str()) else { return false };
+            at = from + found + piece.len();
+        }
+        after_one(at).is_some_and(|from| from <= end)
+    }
+}
+
+/// A pattern of the index: the title, the mission key, weak, weight.
+type Pattern = (Wild, String, bool, usize);
+
 /// The pieces of a title around its placeholders.
 pub(crate) fn pieces(title: &str) -> Vec<String> {
     PLACEHOLDER.split(title).map(str::to_string).collect()
@@ -441,13 +480,16 @@ pub fn ini_files(paths: &Paths) -> Vec<PathBuf> {
 
 /// Displayed title → mission key, from the `global.ini` and the missions the
 /// catalog knows (`contracts._build_index` and `key_for`).
+///
+/// The three tables hold tens of thousands of small pieces (a pattern each): they are freed away from the thread
+/// that draws the window, or not at all when the program ends.
 #[derive(Default)]
 pub struct ContractIndex {
-    exact: HashMap<String, String>,
+    exact: Deferred<HashMap<String, String>>,
     /// Every key of an exact title; only filled by [`ContractIndex::build_strict`].
-    twins: HashMap<String, Vec<String>>,
+    twins: Deferred<HashMap<String, Vec<String>>>,
     /// Pattern, key, weak, weight.
-    patterns: Vec<(Regex, String, bool, usize)>,
+    patterns: Deferred<Vec<Pattern>>,
 }
 
 impl ContractIndex {
@@ -492,10 +534,8 @@ impl ContractIndex {
                 }
                 if title.contains("~mission(") {
                     let parts = pieces(&title);
-                    let raw = format!("^{}$", parts.iter().map(|p| regex::escape(p)).collect::<Vec<_>>().join(".+"));
-                    if let Ok(rx) = Regex::new(&raw) {
-                        index.patterns.push((rx, key.to_string(), weak(&parts), weight(&parts)));
-                    }
+                    let (is_weak, heft) = (weak(&parts), weight(&parts));
+                    index.patterns.push((Wild::new(parts), key.to_string(), is_weak, heft));
                 } else {
                     index.exact.entry(title.to_lowercase()).or_insert_with(|| key.to_string());
                     if strict {
@@ -508,6 +548,28 @@ impl ContractIndex {
             }
         }
         index
+    }
+
+    /// The patterns as pieces of text, key, weak, weight, in the order of the index (for the comparison with the
+    /// expressions they replaced).
+    #[doc(hidden)]
+    pub fn pattern_pieces(&self) -> Vec<(Vec<String>, String, bool, usize)> {
+        self.patterns.iter().map(|(wild, key, weak, weight)| (wild.0.clone(), key.clone(), *weak, *weight)).collect()
+    }
+
+    /// The keys of an exact title (lower case), the way [`ContractIndex::candidates`] takes them before it tries
+    /// the patterns.
+    #[doc(hidden)]
+    pub fn exact_keys(&self, lower: &str) -> Option<Vec<String>> {
+        match self.twins.get(lower) {
+            Some(keys) => Some(keys.clone()),
+            None => self.exact.get(lower).map(|key| vec![key.clone()]),
+        }
+    }
+
+    /// How many exact titles, titles with more than one key and patterns the index holds.
+    pub fn sizes(&self) -> (usize, usize, usize) {
+        (self.exact.len(), self.twins.len(), self.patterns.len())
     }
 
     /// The mission key of a displayed title, or `None`.
@@ -584,7 +646,7 @@ pub fn contract_definitions(paths: &Paths) -> HashMap<String, Vec<String>> {
 
 /// [`contract_definitions`] of a parsed catalog file.
 pub fn definitions_of(data: &Value) -> HashMap<String, Vec<String>> {
-    let Some(Value::Object(contracts)) = data.get("vertraege") else { return HashMap::new() };
+    let Some(Value::Object(contracts)) = data.get(crate::catalog_cache::CONTRACTS) else { return HashMap::new() };
     contracts
         .iter()
         .map(|(id, c)| {
@@ -877,6 +939,35 @@ mod tests {
         assert!(!weak(&pieces("~mission(A) at base")));
         assert!(!weak(&pieces("No placeholder")));
         assert_eq!(weight(&pieces("Ab ~mission(A) c\\d")), 3 + 3);
+    }
+
+    /// The plain comparison matches exactly where the expression it replaced matched, over many made-up pieces and
+    /// texts (with a letter of two bytes, empty pieces, pieces that overlap and ones that repeat).
+    #[test]
+    fn a_wild_pattern_matches_where_the_expression_matched() {
+        let alphabet = ['a', 'b', 'é', ' '];
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = |bound: usize| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((state >> 33) as usize) % bound
+        };
+        let (mut matched, mut missed) = (0, 0);
+        for _ in 0..60_000 {
+            let count = 1 + next(4);
+            let pieces: Vec<String> =
+                (0..count).map(|_| (0..next(4)).map(|_| alphabet[next(alphabet.len())]).collect()).collect();
+            let text: String = (0..next(10)).map(|_| alphabet[next(alphabet.len())]).collect();
+            let raw = format!("^{}$", pieces.iter().map(|p| regex::escape(p)).collect::<Vec<_>>().join(".+"));
+            let expected = Regex::new(&raw).unwrap().is_match(&text);
+            let got = Wild::new(pieces.clone()).is_match(&text);
+            assert_eq!(got, expected, "pieces {pieces:?} text {text:?}");
+            if expected {
+                matched += 1;
+            } else {
+                missed += 1;
+            }
+        }
+        assert!(matched > 2_000 && missed > 2_000, "the sample holds both kinds: {matched} / {missed}");
     }
 
     #[test]

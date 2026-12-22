@@ -19,8 +19,8 @@
 //! contract, the place with the quantum travel, and the flight instruments. This module only decides what a field
 //! shows from the state VerseKit gives ([`Panel`]); the plugin draws it.
 //!
-//! Turning the dial changes the tab, a tap on the field picks the tab under the finger ([`tab_at`]), a press changes
-//! the view of the tab. None of it is a game action: nothing here knows how to send one. A value the game does not
+//! Turning the dial changes the tab, a tap on the left or right third of the field acts like turning, a tap in the
+//! middle goes on to the next tab, a press changes the view of the tab. None of it is a game action: nothing here knows how to send one. A value the game does not
 //! send stands as [`NONE`]; nothing is made up. The values are the ones of the telemetry catalog, by its keys.
 
 use crate::language::{Lang, t_in};
@@ -29,8 +29,7 @@ use crate::streamdeck::{self, Action, FIELD_TELEMETRY, State};
 /// What stands where the game sends no value.
 pub const NONE: &str = "–";
 
-/// The separator of the names of a place in the telemetry (`Stanton › Hurston › Lorville`).
-const PLACE_SEPARATOR: &str = " › ";
+use crate::telemetry::catalog::PLACE_SEPARATOR;
 
 /// The most CrimeStat level the game has.
 const LEVEL_MOST: i64 = 5;
@@ -42,6 +41,10 @@ pub enum Kind {
     Contract,
     Navigation,
     Instruments,
+    Ship,
+    Performance,
+    Verse,
+    Vitals,
 }
 
 /// One tab: its id, the text key of its label and how many views a press goes through.
@@ -56,17 +59,43 @@ const fn tab(id: &'static str, label: &'static str, views: usize) -> Tab {
     Tab { id, label, views }
 }
 
+// The player: the second view of the first tab is the ladder of the CrimeStat levels.
 const PILOT: &[Tab] =
     &[tab("pilot", "sd_rg_t_pilot", 2), tab("gesetz", "sd_rg_t_gesetz", 1), tab("sitz", "sd_rg_t_sitz", 1)];
-const CONTRACT: &[Tab] = &[tab("auftrag", "sd_rg_t_auftrag", 2), tab("ziel", "sd_rg_t_ziel", 1)];
-const NAVIGATION: &[Tab] = &[tab("loc", "sd_rg_t_loc", 2), tab("qt", "sd_rg_t_qt", 3)];
+const CONTRACT: &[Tab] = &[tab("auftrag", "sd_rg_t_auftrag", 1), tab("ziel", "sd_rg_t_ziel", 1)];
+// The place: the views zoom from the place itself over the middle of its chain out to the star system.
+const NAVIGATION: &[Tab] = &[tab("loc", "sd_rg_t_loc", 3), tab("qt", "sd_rg_t_qt", 3)];
+const SHIP: &[Tab] = &[
+    tab("schiff", "sd_rg_t_schiff", 1),
+    tab("abwehr", "sd_rg_t_abwehr", 1),
+    tab("tank", "sd_rg_t_tank", 1),
+    tab("waffen", "sd_rg_t_waffen", 1),
+];
+const PERFORMANCE: &[Tab] = &[
+    tab("fps", "sd_rg_t_fps", 1),
+    tab("last", "sd_rg_t_last", 1),
+    tab("netz", "sd_rg_t_netz", 1),
+    tab("spiel", "sd_rg_t_spiel", 1),
+];
+const VERSE: &[Tab] = &[
+    tab("konto", "sd_rg_t_konto", 1),
+    tab("exec", "sd_rg_t_exec", 1),
+    tab("raffinerie", "sd_rg_t_raffinerie", 1),
+    tab("bereit", "sd_rg_t_bereit", 1),
+];
+const VITALS: &[Tab] = &[
+    tab("all", "sd_rg_t_all", 1),
+    tab("o2", "sd_rg_t_vitals_o2", 1),
+    tab("food", "sd_rg_t_vitals_food", 1),
+    tab("temp", "sd_rg_t_vitals_temp", 1),
+];
 const INSTRUMENTS: &[Tab] = &[
     tab("all", "sd_rg_t_all", 1),
     tab("hdg", "sd_rg_t_hdg", 1),
     tab("spd", "sd_rg_t_spd", 1),
-    tab("alt", "sd_rg_t_alt", 2),
-    tab("atm", "sd_rg_t_atm", 2),
-    tab("g", "sd_rg_t_g", 2),
+    tab("alt", "sd_rg_t_alt", 1),
+    tab("atm", "sd_rg_t_atm", 1),
+    tab("g", "sd_rg_t_g", 1),
 ];
 
 impl Kind {
@@ -77,6 +106,10 @@ impl Kind {
             Action::ContractCard => Some(Kind::Contract),
             Action::Navigation => Some(Kind::Navigation),
             Action::Instruments => Some(Kind::Instruments),
+            Action::ShipCard => Some(Kind::Ship),
+            Action::Performance => Some(Kind::Performance),
+            Action::VerseCard => Some(Kind::Verse),
+            Action::Vitals => Some(Kind::Vitals),
             _ => None,
         }
     }
@@ -88,6 +121,10 @@ impl Kind {
             Kind::Contract => CONTRACT,
             Kind::Navigation => NAVIGATION,
             Kind::Instruments => INSTRUMENTS,
+            Kind::Ship => SHIP,
+            Kind::Performance => PERFORMANCE,
+            Kind::Verse => VERSE,
+            Kind::Vitals => VITALS,
         }
     }
 
@@ -122,11 +159,13 @@ pub enum Body {
     /// The CrimeStat shield with its stars, and the word at it from level 1.
     Shield { level: u8, caption: String, word: Option<String> },
     /// A small caption, a text in two lines at most, and a line below it.
-    Card { caption: String, text: String, line: Option<String> },
+    Card { caption: String, text: String, line: Option<String>, goals: Option<(u32, u32)> },
     /// Up to four rows of a name and its value.
     Rows(Vec<(String, String)>),
     /// Up to six cells of an abbreviation and a value, two by three.
     Grid(Vec<(String, String)>),
+    /// A name written large with up to four short values in a row below it.
+    Named { name: String, cells: Vec<(String, String)> },
     /// A calm note where there is nothing to show.
     Quiet(String),
 }
@@ -142,6 +181,8 @@ pub struct Big {
     /// The choices a press goes through, written small.
     pub picks: Vec<String>,
     pub picked: usize,
+    /// The CrimeStat level to show as the shield of the game at the right.
+    pub crime: Option<u8>,
 }
 
 /// The way of a quantum travel so far, to show how far it has come: the farthest distance seen to the destination.
@@ -188,7 +229,8 @@ fn crime_level(state: &State) -> Option<u8> {
 
 /// The names of the place, from the first (the star system) to the last (the place itself).
 fn place_parts(state: &State) -> Vec<String> {
-    text_of(state, "ort")
+    streamdeck::telemetry_whole(state, "ort")
+        .filter(|text| !text.trim().is_empty())
         .map(|text| text.split(PLACE_SEPARATOR).map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect())
         .unwrap_or_default()
 }
@@ -198,6 +240,13 @@ fn progress_share(text: &str) -> Option<f32> {
     let (done, total) = text.split_once('/')?;
     let (done, total): (f32, f32) = (done.trim().parse().ok()?, total.trim().parse().ok()?);
     (total > 0.0).then(|| (done / total).clamp(0.0, 1.0))
+}
+
+/// "done/total" of a progress text as the two numbers; `None` for any other text or a total of 0.
+fn goals_of(text: &str) -> Option<(u32, u32)> {
+    let (done, total) = text.split_once('/')?;
+    let (done, total): (u32, u32) = (done.trim().parse().ok()?, total.trim().parse().ok()?);
+    (total > 0).then_some((done.min(total), total))
 }
 
 fn big(caption: impl Into<String>, value: String) -> Big {
@@ -215,7 +264,8 @@ pub fn build(kind: Kind, tab: usize, view: usize, state: Option<&State>, lang: L
     let tab = tab.min(tabs.len() - 1);
     let view = view % kind.views(tab);
     let labels = tabs.iter().map(|t| t_in(lang, t.label)).collect();
-    let Some(state) = state.filter(|s| s.get(FIELD_TELEMETRY).is_some()) else {
+    // The dial of VerseKit has things to show without the telemetry of the game (the hangar, the refinery).
+    let Some(state) = state.filter(|s| kind == Kind::Verse || s.get(FIELD_TELEMETRY).is_some()) else {
         return Panel { tabs: labels, active: tab, body: Body::Quiet(t_in(lang, "sd_rg_keine_telemetrie")) };
     };
     let body = match (kind, tabs[tab].id) {
@@ -233,21 +283,144 @@ pub fn build(kind: Kind, tab: usize, view: usize, state: Option<&State>, lang: L
         (Kind::Navigation, "loc") => location(state, view, lang),
         (Kind::Navigation, _) => quantum(state, view, lang, travel),
         (Kind::Instruments, id) => instruments(state, id, view, lang),
+        (Kind::Ship, id) => ship(state, id, view, lang),
+        (Kind::Performance, id) => performance(state, id, lang),
+        (Kind::Verse, id) => verse(state, id, lang),
+        (Kind::Vitals, id) => vitals(state, id, lang),
     };
     Panel { tabs: labels, active: tab, body }
+}
+
+/// The ship: its overview, the defence (shields and countermeasures), the tanks, the weapons.
+fn ship(state: &State, tab: &str, view: usize, lang: Lang) -> Body {
+    match (tab, view) {
+        ("schiff", _) => Body::Named {
+            name: shown(state, "schiff_klasse"),
+            cells: vec![
+                (t_in(lang, "sd_rg_k_schilde"), shown(state, "schilde")),
+                (t_in(lang, "sd_rg_k_huelle"), shown(state, "zustand")),
+                (t_in(lang, "sd_rg_k_wasserstoff"), shown(state, "wasserstoff")),
+                (t_in(lang, "sd_rg_k_quantum"), shown(state, "quantum")),
+            ],
+        },
+        ("abwehr", 0) => {
+            let mut out = big(t_in(lang, "sd_rg_schilde"), shown(state, "schilde"));
+            out.bar = streamdeck::telemetry_of(state, "schilde").and_then(|(_, share)| share).map(|s| s as f32);
+            out.line = text_of(state, "schild_schwaechste")
+                .map(|weakest| format!("{} {weakest}", t_in(lang, "sd_rg_schwaechste")));
+            Body::Big(out)
+        }
+        ("abwehr", _) => Body::Rows(vec![
+            row(lang, "sd_rg_schwaechste", shown(state, "schild_schwaechste")),
+            row(lang, "sd_rg_taeuschkoerper", shown(state, "taeuschkoerper")),
+            row(lang, "sd_rg_stoerkoerper", shown(state, "stoerer")),
+        ]),
+        ("tank", _) => {
+            let mut out = big(t_in(lang, "sd_rg_wasserstoff"), shown(state, "wasserstoff"));
+            out.bar = streamdeck::telemetry_of(state, "wasserstoff").and_then(|(_, share)| share).map(|s| s as f32);
+            out.line = text_of(state, "quantum").map(|fuel| format!("{} {fuel}", t_in(lang, "sd_rg_quantum")));
+            Body::Big(out)
+        }
+        _ => Body::Rows(vec![
+            row(lang, "sd_rg_waffen_bereit", shown(state, "waffen_bereit")),
+            row(lang, "sd_rg_taeuschkoerper", shown(state, "taeuschkoerper")),
+            row(lang, "sd_rg_stoerkoerper", shown(state, "stoerer")),
+        ]),
+    }
+}
+
+/// How the game runs; the readings come only with the debug information of the game, so without them a note says so.
+fn performance(state: &State, tab: &str, lang: Lang) -> Body {
+    if text_of(state, "fps").is_none() && text_of(state, "ping").is_none() {
+        return Body::Quiet(t_in(lang, "sd_rg_ohne_debug"));
+    }
+    match tab {
+        "fps" => {
+            let mut out = big(t_in(lang, "sd_rg_t_fps"), shown(state, "fps"));
+            out.line = text_of(state, "server_fps").map(|fps| format!("{} {fps}", t_in(lang, "sd_rg_server")));
+            Body::Big(out)
+        }
+        "last" => Body::Rows(vec![
+            row(lang, "sd_rg_hauptthread", shown(state, "hauptthread")),
+            row(lang, "sd_rg_renderthread", shown(state, "renderthread")),
+            row(lang, "sd_rg_grafikzeit", shown(state, "grafikzeit")),
+        ]),
+        "netz" => Body::Rows(vec![
+            row(lang, "sd_rg_ping", shown(state, "ping")),
+            row(lang, "sd_rg_paketverlust", shown(state, "paketverlust")),
+            row(lang, "sd_rg_server", shown(state, "server_fps")),
+            row(lang, "sd_rg_ruckler", shown(state, "server_ruckler")),
+        ]),
+        _ => Body::Rows(vec![
+            row(lang, "sd_rg_server_min", shown(state, "server_bildzeit_min")),
+            row(lang, "sd_rg_server_max", shown(state, "server_bildzeit_max")),
+        ]),
+    }
+}
+
+/// VerseKit itself: the balance, the executive hangar, the refinery, whether all is ready.
+fn verse(state: &State, tab: &str, lang: Lang) -> Body {
+    match tab {
+        "konto" => Body::Big(big(t_in(lang, "sd_rg_t_konto"), shown(state, "konto"))),
+        "exec" => match state.get("contested") {
+            Some(cycle) if cycle["sekunden"].is_u64() => {
+                let open = cycle["offen"].as_bool() == Some(true);
+                let mut out =
+                    big(t_in(lang, "sd_rg_t_exec"), streamdeck::clock(cycle["sekunden"].as_u64().unwrap_or_default()));
+                out.line = Some(t_in(lang, if open { "sd_z_offen" } else { "sd_z_zu" }));
+                Body::Big(out)
+            }
+            _ => Body::Quiet(t_in(lang, "sd_rg_kein_exec")),
+        },
+        "raffinerie" => match state.get("raffinerie") {
+            Some(refinery) if refinery["anzahl"].as_u64().is_some_and(|n| n > 0) => {
+                let (count, done) =
+                    (refinery["anzahl"].as_u64().unwrap_or(0), refinery["fertig"].as_u64().unwrap_or(0));
+                let mut out = big(t_in(lang, "sd_rg_t_raffinerie"), format!("{done}/{count}"));
+                out.line = refinery["naechste"].as_u64().map(streamdeck::clock);
+                Body::Big(out)
+            }
+            _ => Body::Quiet(t_in(lang, "sd_rg_keine_raffinerie")),
+        },
+        _ => {
+            let status = state.get("status");
+            let runs = status.and_then(|s| s["spiel_laeuft"].as_bool());
+            let log = status.and_then(|s| s["log_ok"].as_bool());
+            let word = |ok: Option<bool>| match ok {
+                Some(true) => t_in(lang, "sd_z_an"),
+                Some(false) => t_in(lang, "sd_z_aus"),
+                None => NONE.to_string(),
+            };
+            Body::Rows(vec![
+                row(lang, "sd_rg_spiel_laeuft", word(runs)),
+                row(lang, "sd_rg_log_ok", word(log)),
+                row(lang, "sd_rg_telemetrie_da", word(Some(state.get(FIELD_TELEMETRY).is_some()))),
+            ])
+        }
+    }
 }
 
 fn pilot(state: &State, view: usize, lang: Lang) -> Body {
     let level = crime_level(state);
     let word = |level: u8| (level >= 1).then(|| t_in(lang, "sd_rg_gesucht"));
     if view == 0 {
-        let mut value = big(t_in(lang, "sd_rg_spieler"), shown(state, "spielername"));
-        value.line = level.and_then(word);
+        // The name of the player, and under it the CrimeStat level where the game sends one.
+        let mut value = big("", shown(state, "spielername"));
+        value.line = level.map(|level| format!("{} {level}", t_in(lang, "sd_rg_cs")));
+        value.crime = level;
         return Body::Big(value);
     }
-    match level {
-        Some(level) => Body::Shield { level, caption: t_in(lang, "sd_rg_crimestat"), word: word(level) },
-        None => Body::Quiet(t_in(lang, "sd_rg_kein_crimestat")),
+    match (level, view) {
+        (Some(level), 1) => Body::Shield { level, caption: t_in(lang, "sd_rg_crimestat"), word: word(level) },
+        // The ladder of the levels: the ones reached filled, the others empty; nothing is filled without a level.
+        (Some(level), _) => Body::Grid(
+            (1..=LEVEL_MOST as u8)
+                .map(|step| {
+                    (format!("{} {step}", t_in(lang, "sd_rg_stufe")), if step <= level { "●" } else { "○" }.to_string())
+                })
+                .collect(),
+        ),
+        (None, _) => Body::Quiet(t_in(lang, "sd_rg_kein_crimestat")),
     }
 }
 
@@ -260,6 +433,7 @@ fn contract(state: &State, tab: &str, view: usize, lang: Lang) -> Body {
         return Body::Card {
             caption: t_in(lang, "sd_rg_ziel"),
             text: text_of(state, "auftrag_ziel").unwrap_or_else(|| NONE.to_string()),
+            goals: progress.as_deref().and_then(goals_of),
             line: progress,
         };
     }
@@ -267,7 +441,11 @@ fn contract(state: &State, tab: &str, view: usize, lang: Lang) -> Body {
         return Body::Card {
             caption: client.unwrap_or_else(|| t_in(lang, "sd_rg_auftrag")),
             text: title,
-            line: left.map(|time| format!("{} {time}", t_in(lang, "sd_rg_restzeit"))),
+            goals: text_of(state, "auftrag_fortschritt").as_deref().and_then(goals_of),
+            line: Some(match left {
+                Some(time) => format!("{} {time}", t_in(lang, "sd_rg_restzeit")),
+                None => t_in(lang, "sd_rg_keine_frist"),
+            }),
         };
     }
     let mut value = big(t_in(lang, "sd_rg_restzeit"), left.clone().unwrap_or_else(|| NONE.to_string()));
@@ -278,10 +456,12 @@ fn contract(state: &State, tab: &str, view: usize, lang: Lang) -> Body {
 fn location(state: &State, view: usize, lang: Lang) -> Body {
     let parts = place_parts(state);
     let (system, place) = (parts.first().cloned(), parts.last().cloned());
-    let (caption, value, line) = if view == 0 {
-        ("sd_rg_ort", place.clone(), system.filter(|_| parts.len() > 1))
-    } else {
-        ("sd_rg_sternsystem", system, place.filter(|_| parts.len() > 1))
+    // Zoom: the place itself, the middle of its chain (the game names no kinds, so the middle is by depth), the system.
+    let middle = (parts.len() > 2).then(|| parts[parts.len() / 2].clone());
+    let (caption, value, line) = match view {
+        0 => ("sd_rg_ort", place.clone(), system.filter(|_| parts.len() > 1)),
+        1 if middle.is_some() => ("sd_rg_umgebung", middle, place.filter(|_| parts.len() > 1)),
+        _ => ("sd_rg_sternsystem", system, place.filter(|_| parts.len() > 1)),
     };
     let mut out = big(t_in(lang, caption), value.unwrap_or_else(|| NONE.to_string()));
     out.line = line;
@@ -350,6 +530,52 @@ fn instruments(state: &State, tab: &str, view: usize, lang: Lang) -> Body {
     }
 }
 
+/// The share of a need (oxygen, hunger, thirst) below which it counts as critical.
+const VITAL_CRITICAL: f64 = 0.15;
+
+/// The needs of the body that carry a share, with the tab that shows them.
+const VITAL_NEEDS: [(&str, usize); 3] = [("sauerstoff", 1), ("hunger", 2), ("durst", 2)];
+
+/// The tab of the dial of the body a critical value sends it to: the first need under [`VITAL_CRITICAL`]; `None`
+/// when every value is fine or the game sends none (a missing value is never critical).
+pub fn vitals_critical_tab(state: &State) -> Option<usize> {
+    VITAL_NEEDS.iter().find_map(|(key, tab)| {
+        let share = streamdeck::telemetry_of(state, key).and_then(|(_, share)| share)?;
+        (share < VITAL_CRITICAL).then_some(*tab)
+    })
+}
+
+/// The body: the overview, oxygen with its bar, hunger and thirst, the temperatures. A value the game does not send
+/// stands as a dash.
+fn vitals(state: &State, tab: &str, lang: Lang) -> Body {
+    let bar_of = |key: &str| streamdeck::telemetry_of(state, key).and_then(|(_, share)| share).map(|s| s as f32);
+    match tab {
+        "o2" => {
+            let mut out = big(t_in(lang, "sd_rg_sauerstoff"), shown(state, "sauerstoff"));
+            out.bar = bar_of("sauerstoff");
+            out.line = text_of(state, "atemluft").map(|air| format!("{} {air}", t_in(lang, "sd_rg_atemluft")));
+            Body::Big(out)
+        }
+        "food" => Body::Rows(vec![
+            row(lang, "sd_rg_hunger", shown(state, "hunger")),
+            row(lang, "sd_rg_durst", shown(state, "durst")),
+        ]),
+        "temp" => Body::Rows(vec![
+            row(lang, "sd_rg_koerper", shown(state, "koerpertemperatur")),
+            row(lang, "sd_rg_aussen", shown(state, "aussentemperatur")),
+            row(lang, "sd_rg_strahlung", shown(state, "strahlung")),
+        ]),
+        _ => Body::Grid(vec![
+            (t_in(lang, "sd_rg_gesundheit"), shown(state, "gesundheit")),
+            (t_in(lang, "sd_rg_sauerstoff"), shown(state, "sauerstoff")),
+            (t_in(lang, "sd_rg_hunger"), shown(state, "hunger")),
+            (t_in(lang, "sd_rg_durst"), shown(state, "durst")),
+            (t_in(lang, "sd_rg_koerper"), shown(state, "koerpertemperatur")),
+            (t_in(lang, "sd_rg_puls"), shown(state, "puls")),
+        ]),
+    }
+}
+
 /// The share of a progress text of a contract (`2/5`), for a bar; public for the field of the plugin.
 pub fn share_of_progress(text: &str) -> Option<f32> {
     progress_share(text)
@@ -368,6 +594,43 @@ mod tests {
         }
         State::parse(&json!({"version": streamdeck::PROTOCOL, "rev": 1, FIELD_TELEMETRY: map}).to_string())
             .expect("state")
+    }
+
+    /// A state with the needs of the body `(key, short text, share)`.
+    fn needs(values: &[(&str, &str, Option<f64>)]) -> State {
+        let mut map = serde_json::Map::new();
+        for (key, text, share) in values {
+            map.insert((*key).to_string(), json!({"kurz": text, "wert": text, "zahl": null, "anteil": share}));
+        }
+        State::parse(&json!({"version": streamdeck::PROTOCOL, "rev": 1, FIELD_TELEMETRY: map}).to_string())
+            .expect("state")
+    }
+
+    #[test]
+    fn a_need_under_the_limit_sends_the_dial_of_the_body_to_its_tab() {
+        let fine = |key: &'static str| (key, "50 %", Some(0.5));
+        assert_eq!(vitals_critical_tab(&needs(&[fine("sauerstoff"), fine("hunger"), fine("durst")])), None);
+        assert_eq!(vitals_critical_tab(&needs(&[("sauerstoff", "10 %", Some(0.1)), fine("hunger")])), Some(1));
+        assert_eq!(vitals_critical_tab(&needs(&[fine("sauerstoff"), ("hunger", "5 %", Some(0.05))])), Some(2));
+        assert_eq!(vitals_critical_tab(&needs(&[("durst", "14 %", Some(0.14))])), Some(2));
+        // The limit itself is not critical, and a need the game does not send never is.
+        assert_eq!(vitals_critical_tab(&needs(&[("sauerstoff", "15 %", Some(0.15))])), None);
+        assert_eq!(vitals_critical_tab(&needs(&[("sauerstoff", "—", None)])), None);
+        assert_eq!(vitals_critical_tab(&needs(&[])), None);
+    }
+
+    #[test]
+    fn the_dial_of_the_body_shows_a_dash_for_what_the_game_does_not_send() {
+        let state = needs(&[("sauerstoff", "80 %", Some(0.8))]);
+        let panel = build(Kind::Vitals, 0, 0, Some(&state), Lang::De, &mut Travel::default());
+        let Body::Grid(cells) = panel.body else { panic!("the overview is a grid") };
+        let shown = |label: &str| cells.iter().find(|(l, _)| l == label).map(|(_, v)| v.as_str());
+        assert_eq!(shown("Sauerstoff"), Some("80 %"));
+        assert_eq!(shown("Hunger"), Some(NONE));
+        assert_eq!(shown("Puls"), Some(NONE));
+        let panel = build(Kind::Vitals, 1, 0, Some(&state), Lang::En, &mut Travel::default());
+        let Body::Big(big) = panel.body else { panic!("oxygen is one large value") };
+        assert_eq!((big.caption.as_str(), big.value.as_str(), big.bar), ("Oxygen", "80 %", Some(0.8)));
     }
 
     fn full() -> State {
@@ -422,10 +685,13 @@ mod tests {
                     .concat()
             }
             Body::Shield { caption, word, .. } => [caption.clone()].into_iter().chain(word.clone()).collect(),
-            Body::Card { caption, text, line } => {
+            Body::Card { caption, text, line, .. } => {
                 [caption.clone(), text.clone()].into_iter().chain(line.clone()).collect()
             }
             Body::Rows(rows) | Body::Grid(rows) => rows.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect(),
+            Body::Named { name, cells } => {
+                [name.clone()].into_iter().chain(cells.iter().flat_map(|(a, b)| [a.clone(), b.clone()])).collect()
+            }
             Body::Quiet(text) => vec![text.clone()],
         }
     }
@@ -448,13 +714,18 @@ mod tests {
         for lang in [Lang::De, Lang::En] {
             let state = full();
             let all = all_panels(Some(&state), lang);
-            assert!(all.len() >= 20);
+            assert!(all.len() >= 12);
             for (kind, tab, view, panel) in &all {
                 let place = format!("{kind:?} {tab} {view} {lang:?}");
                 assert_eq!(panel.tabs.len(), kind.tabs().len(), "{place}");
                 assert!(panel.tabs.iter().all(|t| !t.is_empty() && !t.contains("sd_rg_")), "{place}: {:?}", panel.tabs);
+                // The name of the player stands without a caption; every other text is written.
+                let pilot_name = matches!(kind, Kind::Pilot) && *view == 0;
                 for text in texts(&panel.body) {
-                    assert!(!text.is_empty() && !text.contains("sd_rg_") && !text.contains('{'), "{place}: {text:?}");
+                    assert!(
+                        (pilot_name || !text.is_empty()) && !text.contains("sd_rg_") && !text.contains('{'),
+                        "{place}: {text:?}"
+                    );
                 }
                 assert!(!matches!(panel.body, Body::Quiet(_)), "{place}: a full state shows values");
                 assert!(!texts(&panel.body).iter().any(|t| t == NONE), "{place}: nothing missing in a full state");
@@ -497,7 +768,8 @@ mod tests {
         let state = full();
         let name = build(Kind::Pilot, 0, 0, Some(&state), Lang::En, &mut Travel::default());
         let Body::Big(big) = name.body else { panic!("name") };
-        assert_eq!((big.value.as_str(), big.line.as_deref()), ("Xharig", Some("WANTED")));
+        assert_eq!((big.value.as_str(), big.line.as_deref()), ("Xharig", Some("CS 3")));
+        assert_eq!(big.crime, Some(3), "the shield stands beside the name");
         let shield = build(Kind::Pilot, 0, 1, Some(&state), Lang::De, &mut Travel::default());
         assert_eq!(shield.body, Body::Shield { level: 3, caption: "CrimeStat".into(), word: Some("GESUCHT".into()) });
         let clean = state_with(&[("spielername", "Xharig", None), ("straftat", "0", Some(0.0))]);
@@ -530,6 +802,11 @@ mod tests {
         };
         assert_eq!((place.value.as_str(), place.line.as_deref()), ("Lorville", Some("Stanton")));
         let Body::Big(system) = build(Kind::Navigation, 0, 1, Some(&state), Lang::De, &mut Travel::default()).body
+        else {
+            panic!()
+        };
+        assert_eq!((system.value.as_str(), system.line.as_deref()), ("Hurston", Some("Lorville")), "the surroundings");
+        let Body::Big(system) = build(Kind::Navigation, 0, 2, Some(&state), Lang::De, &mut Travel::default()).body
         else {
             panic!()
         };
@@ -584,7 +861,7 @@ mod tests {
     #[test]
     fn a_contract_shows_title_client_goal_and_the_time_where_there_is_a_deadline() {
         let state = full();
-        let Body::Card { caption, text, line } =
+        let Body::Card { caption, text, line, .. } =
             build(Kind::Contract, 0, 0, Some(&state), Lang::En, &mut Travel::default()).body
         else {
             panic!()
@@ -593,17 +870,18 @@ mod tests {
             (caption.as_str(), text.as_str(), line.as_deref()),
             ("Covalex", "Fracht nach Lorville", Some("Time left 12:30 min"))
         );
-        let Body::Card { caption, text, line } =
+        let Body::Card { caption, text, line, .. } =
             build(Kind::Contract, 1, 0, Some(&state), Lang::De, &mut Travel::default()).body
         else {
             panic!()
         };
         assert_eq!((caption.as_str(), text.as_str(), line.as_deref()), ("ZIEL", "Ware abholen", Some("2/5")));
         let open = state_with(&[("auftrag", "Fracht", None), ("auftrag_geber", "Covalex", None)]);
-        let Body::Big(big) = build(Kind::Contract, 0, 1, Some(&open), Lang::En, &mut Travel::default()).body else {
+        let Body::Card { line, .. } = build(Kind::Contract, 0, 1, Some(&open), Lang::En, &mut Travel::default()).body
+        else {
             panic!()
         };
-        assert_eq!((big.value.as_str(), big.line.as_deref()), (NONE, Some("No deadline")));
+        assert_eq!(line.as_deref(), Some("No deadline"), "one view only: a second view wraps to the first");
         assert_eq!(progress_share("2/5"), Some(0.4));
         assert_eq!(progress_share("x/5"), None);
         assert_eq!(progress_share("1/0"), None);

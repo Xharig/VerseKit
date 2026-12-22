@@ -189,7 +189,8 @@ fn exchange_as(
 ) -> Result<(u16, String), Missing> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, key.port));
     let mut stream = TcpStream::connect_timeout(&address, TIMEOUT).map_err(|_| Missing::Unreachable)?;
-    let _ = stream.set_read_timeout(Some(TIMEOUT));
+    // VerseKit may still be waiting for the game: it has to be able to answer before this gives up.
+    let _ = stream.set_read_timeout(Some(TIMEOUT * 2));
     let _ = stream.set_write_timeout(Some(TIMEOUT));
     let mut request = format!(
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n",

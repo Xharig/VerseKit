@@ -104,6 +104,8 @@ pub enum News {
     Ship(Option<String>),
     /// Whether the helmet is worn, when it changed.
     Helmet(versekit_core::helmet::Worn),
+    /// The readable names of the weapons carried on foot, the one in the hand first; told when they changed.
+    Weapons(Vec<String>),
 }
 
 /// Tells the window the newest wish for a page of the Stream Deck in `text`, when it is news at `now` (seconds,
@@ -564,11 +566,23 @@ impl Helmets {
 
     /// Takes over the state of the whole running log. Tells the window when the state changed.
     fn replace(&mut self, run: &Run, whole: Helmets) {
-        let before = self.helmet.worn();
+        let before = (self.helmet.worn(), self.helmet.weapons());
         self.helmet = whole.helmet;
         self.own = whole.own.or_else(|| self.own.take());
-        if self.helmet.worn() != before {
+        self.tell_changes(run, before);
+    }
+
+    /// Tells the window what changed against `before`: the helmet worn and the weapons carried.
+    fn tell_changes(&self, run: &Run, before: (versekit_core::helmet::Worn, Vec<String>)) {
+        if self.helmet.worn() != before.0 {
             run.tell(News::Helmet(self.helmet.worn()));
+        }
+        let weapons = self.helmet.weapons();
+        if weapons != before.1 {
+            let names = stats_report::saved_names(run.paths, stats_report::NAME_FILE);
+            run.tell(News::Weapons(
+                weapons.iter().map(|class| stats_report::display_name(class, false, &names)).collect(),
+            ));
         }
     }
 
@@ -577,14 +591,12 @@ impl Helmets {
         if let Some(handle) = versekit_core::logscan::account_from_text(text) {
             self.own = Some(handle);
         }
-        let before = self.helmet.worn();
+        let before = (self.helmet.worn(), self.helmet.weapons());
         if fresh {
             self.helmet = versekit_core::helmet::Helmet::default();
         }
         self.helmet.take(text, self.own.as_deref(), now_unix());
-        if self.helmet.worn() != before {
-            run.tell(News::Helmet(self.helmet.worn()));
-        }
+        self.tell_changes(run, before);
     }
 }
 

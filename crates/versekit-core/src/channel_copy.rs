@@ -182,7 +182,19 @@ fn graphics_items(paths: &Paths, source: &str, target: &str) -> Result<Vec<Item>
     }
     let to = graphics::attribute_file(paths, Some(target))
         .unwrap_or_else(|| default_place(paths, target, &["Profiles", "default", "attributes.xml"]));
+    // From 5.0 the game has no sharpening: a file of an older channel goes there without that line.
+    let bytes = if graphics::is_five(paths, Some(target)) { without_sharpening(bytes) } else { bytes };
     Ok(vec![Item { name: "attributes.xml".to_string(), to, bytes }])
+}
+
+/// `bytes` of an `attributes.xml` without the lines of [`graphics::SHARPENING`]; byte for byte the same where there
+/// is none (or the text cannot be read).
+fn without_sharpening(bytes: Vec<u8>) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(&bytes) else { return bytes };
+    match graphics::apply(text, graphics::SHARPENING, None, Some(0.0)) {
+        Ok(out) if out != text => out.into_bytes(),
+        _ => bytes,
+    }
 }
 
 /// `bytes` of a binding file with the lines of the actions the factory setting `profile` of the target keeps in

@@ -146,6 +146,12 @@ pub fn white(svg: &str) -> String {
     }
 }
 
+/// The white SVG of a file of the set by its file name in [`FILES`], the parts of the shields included; `None` for a
+/// name it does not have.
+pub fn part(name: &str) -> Option<String> {
+    file(name).map(white)
+}
+
 /// The white SVG of a symbol of the set; `None` for a name it does not have.
 pub fn svg(name: &str) -> Option<String> {
     if let Some(at) = CRIMESTAT.iter().position(|known| *known == name) {

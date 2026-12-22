@@ -41,11 +41,13 @@ pub const KEEP_FILE: &str = "steuerung_sicherung.json";
 pub const KEEP_FORMAT: i64 = 2;
 
 /// The lines of one action in one `actionmap`: each with its device (`kb1_lalt+o`, `js2_button10`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Held {
     pub action: String,
     pub group: String,
     pub lines: Vec<String>,
+    /// The attributes besides the input that lines carry (`activationMode="press"`): (line, attributes).
+    pub extras: Vec<(String, Vec<(String, String)>)>,
 }
 
 /// The input of a line without its device (`lalt+o`); empty for a binding the player emptied.
@@ -67,16 +69,26 @@ fn kind_of(line: &str) -> Option<String> {
 /// player emptied has nothing to put back and is left out.
 pub fn own_of_text(text: &str) -> Vec<Held> {
     let mut out: Vec<Held> = Vec::new();
+    let extras = crate::joysticks_extra::of_text(text);
     for (device, list) in bindings_from_text(text) {
         for binding in list.into_iter().filter(|b| !b.input.trim().is_empty()) {
             let line = format!("{device}_{}", binding.input);
-            match out.iter_mut().find(|h| h.action == binding.action && h.group == binding.section) {
-                Some(held) => {
-                    if !held.lines.contains(&line) {
-                        held.lines.push(line);
-                    }
+            let attrs = extras.get(&(binding.action.clone(), line.to_ascii_lowercase())).cloned();
+            let at = match out.iter().position(|h| h.action == binding.action && h.group == binding.section) {
+                Some(at) => at,
+                None => {
+                    out.push(Held { action: binding.action, group: binding.section, ..Held::default() });
+                    out.len() - 1
                 }
-                None => out.push(Held { action: binding.action, group: binding.section, lines: vec![line] }),
+            };
+            let held = &mut out[at];
+            if !held.lines.contains(&line) {
+                held.lines.push(line.clone());
+            }
+            if let Some(attrs) = attrs
+                && !held.extras.iter().any(|(l, _)| *l == line)
+            {
+                held.extras.push((line, attrs));
             }
         }
     }
@@ -113,6 +125,8 @@ pub struct Gap {
     /// Other lines of the same kind of device the source held for the action (in another group of the source that
     /// the game folded into the same group): the target holds one line of a kind only, so they are not offered.
     pub spare: Vec<String>,
+    /// The attributes besides the input the source held on lines of `wanted` (`activationMode="press"`).
+    pub extras: Vec<(String, Vec<(String, String)>)>,
 }
 
 impl Gap {
@@ -217,7 +231,7 @@ pub fn diff(source: &[Held], target: &[Held], profile: &Profile) -> Vec<Gap> {
         if !known && !profile.is_empty() {
             kind = Kind::Gone;
         }
-        let conflicts = wanted
+        let conflicts: Vec<(String, String)> = wanted
             .iter()
             .filter_map(|line| {
                 target
@@ -227,10 +241,65 @@ pub fn diff(source: &[Held], target: &[Held], profile: &Profile) -> Vec<Gap> {
                     .map(|t| (line.clone(), t.action.clone()))
             })
             .collect();
+        // A key that now carries the counterpart of the same function (`v_set_x` for `v_toggle_x`) is a swap the
+        // player made: it is no loss and not offered.
+        if !conflicts.is_empty()
+            && conflicts.len() == wanted.len()
+            && conflicts.iter().all(|(_, holder): &(String, String)| counterpart(action, holder))
+        {
+            continue;
+        }
         let now = if now.is_empty() { have.iter().map(|h| (*h).clone()).collect() } else { now };
-        out.push(Gap { action: action.to_string(), to, kind, wanted, now, conflicts, spare });
+        let extras = helds.iter().flat_map(|held| &held.extras).filter(|(line, _)| wanted.contains(line)).fold(
+            Vec::new(),
+            |mut all: Vec<(String, Vec<(String, String)>)>, item| {
+                if !all.iter().any(|(line, _)| *line == item.0) {
+                    all.push(item.clone());
+                }
+                all
+            },
+        );
+        out.push(Gap { action: action.to_string(), to, kind, wanted, now, conflicts, spare, extras });
     }
     out
+}
+
+/// Whether two actions are the two ways to the same function: `v_set_guns_mode` and `v_toggle_guns_mode`.
+pub fn counterpart(one: &str, other: &str) -> bool {
+    let split = |name: &str| {
+        name.strip_prefix("v_set_")
+            .map(|stem| ("set", stem.to_string()))
+            .or_else(|| name.strip_prefix("v_toggle_").map(|stem| ("toggle", stem.to_string())))
+    };
+    matches!((split(one), split(other)), (Some((a, x)), Some((b, y))) if a != b && x == y)
+}
+
+/// Writes one line that another action holds: beside the holder's (`replace` off, both actions share the key) or
+/// instead of it (`replace` on, the holder loses the line). A copy of the file is made first.
+///
+/// # Errors
+///
+/// The failures of reading and writing (among them that the game is not quiet).
+pub fn put_shared(
+    paths: &Paths,
+    action: &str,
+    group: &str,
+    line: &str,
+    holder: &str,
+    replace: bool,
+    extras: &[(String, Vec<(String, String)>)],
+) -> Result<Done, Failure> {
+    let read = joysticks_write::open(paths, None, None)?;
+    let mut text = read.text.clone();
+    if replace {
+        text = joysticks_write::unbind_lines_text(&text, &[(holder.to_string(), line.to_string())])?.0;
+    }
+    let (Some(device), input) = (device_of(line), input_of(line)) else { return Err(Failure::Nothing) };
+    text = bind_action_text(&text, action, group, &device, input)?;
+    if let Some((_, attrs)) = extras.iter().find(|(l, _)| l == line) {
+        text = crate::joysticks_extra::put_text(&text, action, group, line, attrs);
+    }
+    joysticks_write::commit(paths, &read, &text, 1)
 }
 
 /// What writing a choice of gaps would do to a target.
@@ -341,6 +410,9 @@ pub fn restore_text(text: &str, gaps: &[&Gap]) -> Result<(String, usize), Failur
         for line in gap.wanted.iter().filter(|line| resolution.writes(index, line)) {
             let (Some(device), input) = (device_of(line), input_of(line)) else { continue };
             out = bind_action_text(&out, &gap.action, &gap.to, &device, input)?;
+            if let Some((_, attrs)) = gap.extras.iter().find(|(l, _)| l == line) {
+                out = crate::joysticks_extra::put_text(&out, &gap.action, &gap.to, line, attrs);
+            }
             written += 1;
         }
     }
@@ -419,6 +491,7 @@ pub(crate) fn held_list(value: Option<&Value>) -> Vec<Held> {
                     action: item.get("aktion")?.as_str()?.to_string(),
                     group: item.get("gruppe")?.as_str()?.to_string(),
                     lines: text_list(item.get("linien")),
+                    extras: extras_list(item.get("zusatz")),
                 })
             })
             .collect(),
@@ -426,15 +499,58 @@ pub(crate) fn held_list(value: Option<&Value>) -> Vec<Held> {
     }
 }
 
+/// The attributes of lines as kept: a state of an older version has none, which reads as no attribute.
+fn extras_list(value: Option<&Value>) -> Vec<(String, Vec<(String, String)>)> {
+    let Some(Value::Array(items)) = value else { return Vec::new() };
+    items
+        .iter()
+        .filter_map(|item| {
+            let line = item.get("linie")?.as_str()?.to_string();
+            let attrs: Vec<(String, String)> = match item.get("attribute") {
+                Some(Value::Array(list)) => list
+                    .iter()
+                    .filter_map(|a| Some((a.get("name")?.as_str()?.to_string(), a.get("wert")?.as_str()?.to_string())))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            (!attrs.is_empty()).then_some((line, attrs))
+        })
+        .collect()
+}
+
 pub(crate) fn held_value(list: &[Held]) -> Value {
     Value::Array(
         list.iter()
             .map(|h| {
-                Value::Object(vec![
+                let mut entry = vec![
                     ("aktion".into(), Value::str(h.action.as_str())),
                     ("gruppe".into(), Value::str(h.group.as_str())),
                     ("linien".into(), Value::Array(h.lines.iter().map(|l| Value::str(l.as_str())).collect())),
-                ])
+                ];
+                // Only where a line carries one: the file of a state without any stays as it was.
+                if !h.extras.is_empty() {
+                    let items = h.extras.iter().map(|(line, attrs)| {
+                        Value::Object(vec![
+                            ("linie".into(), Value::str(line.as_str())),
+                            (
+                                "attribute".into(),
+                                Value::Array(
+                                    attrs
+                                        .iter()
+                                        .map(|(n, v)| {
+                                            Value::Object(vec![
+                                                ("name".into(), Value::str(n.as_str())),
+                                                ("wert".into(), Value::str(v.as_str())),
+                                            ])
+                                        })
+                                        .collect(),
+                                ),
+                            ),
+                        ])
+                    });
+                    entry.push(("zusatz".into(), Value::Array(items.collect())));
+                }
+                Value::Object(entry)
             })
             .collect(),
     )
@@ -478,6 +594,11 @@ fn merged(into: &mut Vec<Held>, more: &[Held]) {
                 for line in &item.lines {
                     if !there.lines.contains(line) {
                         there.lines.push(line.clone());
+                    }
+                }
+                for extra in &item.extras {
+                    if !there.extras.iter().any(|(line, _)| *line == extra.0) {
+                        there.extras.push(extra.clone());
                     }
                 }
             }
@@ -563,6 +684,9 @@ pub struct Source {
     pub gaps: Vec<Gap>,
     /// The own bindings the file holds now: what the gaps are measured against and [`resolve`] works on.
     pub target: std::sync::Arc<[Held]>,
+    /// The actions the keys put in for the Stream Deck touched (the bar of the deck wrote them): their gaps are no loss
+    /// of the player's, they are offered apart ([`Source::by_deck`]).
+    pub deck: Vec<String>,
 }
 
 /// Places with the same lost lines are one place: the first of them stays, the places are in order of
@@ -571,7 +695,7 @@ pub fn arrange(mut sources: Vec<Source>) -> Vec<Source> {
     sources.sort_by_key(Source::rank);
     let mut out: Vec<Source> = Vec::new();
     for source in sources {
-        if source.lost() > 0 && !out.iter().any(|known| known.covers(&source)) {
+        if (source.lost() > 0 || !source.by_deck().is_empty()) && !out.iter().any(|known| known.covers(&source)) {
             out.push(source);
         }
     }
@@ -613,9 +737,18 @@ impl Source {
         })
     }
 
-    /// How many lines are lost here.
+    /// How many lines are lost here, not counting the actions the deck touched.
     pub fn lost(&self) -> usize {
-        count(&self.gaps)
+        self.gaps
+            .iter()
+            .filter(|g| g.lost() && g.restorable() && !self.deck.contains(&g.action))
+            .map(|g| g.wanted.len())
+            .sum()
+    }
+
+    /// The lost lines of the actions the deck touched: not counted as lost, but they can be put back on a click.
+    pub fn by_deck(&self) -> Vec<&Gap> {
+        self.gaps.iter().filter(|g| g.lost() && g.restorable() && self.deck.contains(&g.action)).collect()
     }
 }
 
@@ -673,10 +806,19 @@ pub fn find(paths: &Paths, factory: &Factory<'_>) -> Vec<Source> {
     let target: std::sync::Arc<[Held]> = own_of_text(&read.text).into();
     let own_name = crate::joysticks_memory::channel_name(paths);
     let mut out: Vec<Source> = Vec::new();
+    let deck = crate::streamdeck_fill::deck_changed(paths);
     let mut add = |channel: &str, origin: Origin, source: &[Held]| {
         let own = origin != Origin::Channel && channel == own_name;
         let gaps = diff(source, &target, profile);
-        out.push(Source { channel: channel.to_string(), origin, own, gaps, target: std::sync::Arc::clone(&target) });
+        let deck = deck.clone();
+        out.push(Source {
+            channel: channel.to_string(),
+            origin,
+            own,
+            gaps,
+            target: std::sync::Arc::clone(&target),
+            deck,
+        });
     };
     for (name, folder) in channels.iter().filter(|(_, f)| *f != own_folder) {
         if let Some(text) = crate::joysticks::actionmaps_path(paths, Some(folder)).and_then(|file| read_text(&file)) {

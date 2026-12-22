@@ -1,0 +1,34 @@
+Bilder der Griffe für die Joystick-Karte (Seite „Steuerung“, Reiter „Joystick-Karte“).
+
+alpha-prime-l.webp   Virpil Constellation Alpha / Alpha Prime, linke Hand
+alpha-prime-r.webp   Virpil Constellation Alpha / Alpha Prime, rechte Hand
+
+Herkunft: Illustrationen, mit einem Bildgenerator erstellt und vom Projekt bereitgestellt,
+636 mal 1236 Bildpunkte, durchsichtiger Hintergrund. Die Bilder wurden nur in das Format WebP
+umgewandelt.
+
+ace-pedals.webp      Virpil ACE Flight Pedals (melden sich als „VPC Rudder Pedals“)
+Herkunft wie oben: Illustration mit einem Bildgenerator, vom Projekt bereitgestellt, 864 mal 576
+Bildpunkte (verkleinert von 1536 mal 1024), durchsichtiger Hintergrund, nur in WebP umgewandelt.
+
+sol-r2-griff-l.webp, sol-r2-griff-r.webp, sol-r2-basis.webp   Thrustmaster SOL-R 2, Griff links, Griff rechts und
+Basis (dieselbe Basis für beide Sticks)
+Herkunft: selbst erzeugte Illustration, Form von Thrustmaster, keine Logos. Mit einem Bildgenerator erstellt und vom
+Projekt bereitgestellt, verkleinert auf 640 mal 960 (Griffe) und 960 mal 640 Bildpunkte (Basis), durchsichtiger
+Hintergrund, nur in WebP umgewandelt. Form des Sticks und Marke gehören Thrustmaster; VerseKit hat keine Verbindung
+zu Thrustmaster und wird von Thrustmaster weder unterstützt noch empfohlen.
+
+t16000m-l.webp, t16000m-r.webp   Thrustmaster T.16000M für die linke und die rechte Hand (das linke Bild ist das
+gespiegelte rechte), twcs.webp   Thrustmaster TWCS, warthog-stick.webp, warthog-schub.webp   Thrustmaster HOTAS Warthog,
+Stick und Schubhebel, vkb-gladiator.webp   VKB Gladiator NXT EVO für die rechte Hand
+Herkunft: selbst erzeugte Illustrationen, Form des jeweiligen Geräts, keine Logos. Mit einem Bildgenerator erstellt und
+vom Projekt bereitgestellt, verkleinert auf höchstens 1000 Bildpunkte Breite, durchsichtiger Hintergrund, nur in WebP
+umgewandelt. Form der Geräte und Marken gehören Thrustmaster und VKB; VerseKit hat keine Verbindung zu den Herstellern
+und wird von ihnen weder unterstützt noch empfohlen. Die Nummern der Thrustmaster-Geräte stehen im Handbuch des
+Herstellers, die der Gladiator-Werkseinstellung in der Joystick-Karte eines Spielers; von keinem Besitzer bestätigt.
+
+Form des Griffs und der Pedale und Marke gehören Virpil (VIRPIL Controls). VerseKit hat keine Verbindung zu
+Virpil und wird von Virpil weder unterstützt noch empfohlen.
+
+Die Lage der Anschlusspunkte steht in crates/versekit-core/src/stick_map.rs, die Knopfnummern
+sind gegen das Spiel und die Software von Virpil geprüft.

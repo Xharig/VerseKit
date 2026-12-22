@@ -166,6 +166,7 @@ static QUIET_WATCH: AtomicBool = AtomicBool::new(false);
 /// egui-wgpu could not make the surface of the window anew after it was lost (a reset of the graphics driver): from
 /// now on every frame ends before it is drawn, without a panic, and the window stays empty. It counts as a lost
 /// device of this process.
+#[cfg(windows)]
 pub(crate) fn surface_unrecoverable(text: &str) {
     let ctx = WINDOW.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let allowed = may_restart(QUIET_WATCH.load(Ordering::Relaxed));
@@ -173,6 +174,7 @@ pub(crate) fn surface_unrecoverable(text: &str) {
 }
 
 /// Is a log line of egui-wgpu the failed new surface of a window ([`surface_unrecoverable`])?
+#[cfg(any(windows, test))]
 pub(crate) fn is_unrecoverable_surface(target: &str, message: &str) -> bool {
     target.starts_with("egui_wgpu") && message.starts_with("Failed to recreate surface")
 }

@@ -124,8 +124,16 @@ impl Reading {
         tx
     }
 
+    /// The number of blueprints after a finished reading.
+    pub fn total(&self) -> Option<usize> {
+        match &self.work {
+            Work::Done(done) if done.saved => Some(done.total),
+            _ => None,
+        }
+    }
+
     /// Takes the result of a thread that has finished, without starting anything. Called in every frame of the
-    /// assistant, whatever step counts: a reading must end also when the player has gone on.
+    /// assistant, whatever step or folder counts now: a reading that nobody asks for any more must still end.
     pub fn collect(&mut self, ctx: &egui::Context) {
         if let Work::Running(rx) = &self.work {
             match rx.try_recv() {
@@ -134,14 +142,6 @@ impl Reading {
                 Err(TryRecvError::Disconnected) => self.work = Work::Done(CatchUp::default()),
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(150)),
             }
-        }
-    }
-
-    /// The number of blueprints after a finished reading.
-    pub fn total(&self) -> Option<usize> {
-        match &self.work {
-            Work::Done(done) if done.saved => Some(done.total),
-            _ => None,
         }
     }
 
@@ -238,7 +238,7 @@ mod tests {
 
     /// A throwaway data folder and a game folder with a log that holds two received blueprints.
     fn setup(name: &str) -> (Paths, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("versekit-nachlese-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("versekit-nachlese-{}-{name}", versekit_core::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         let game = dir.join("StarCitizen").join("LIVE");
         std::fs::create_dir_all(&game).unwrap();
@@ -394,7 +394,29 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_game_folder_waits_for_the_thread_that_works_and_then_reads_anew() {
+    fn a_reading_nobody_asks_for_any_more_is_collected_and_another_folder_does_not_wait_for_it() {
+        let (paths, dir) = setup("abholen");
+        let ctx = egui::Context::default();
+        let mut reading = Reading::default();
+        let answer = reading.hold();
+        reading.collect(&ctx);
+        assert!(reading.working(), "no answer yet");
+        answer.send(CatchUp::default()).unwrap();
+        reading.collect(&ctx);
+        assert!(!reading.working(), "collected without anybody asking for that folder");
+        // Another folder is asked for while the first works: the first is given up and its answer not taken.
+        let mut reading = Reading::default();
+        let answer = reading.hold();
+        reading.key = Some(format!("one\n{}", paths.app_folder()));
+        crate::wait_for(|| reading.poll(&ctx, &paths, "two").is_some());
+        assert!(answer.send(CatchUp::default()).is_err(), "nobody listens to the first any more");
+        assert_eq!(reading.key.as_deref().map(|k| k.starts_with("two")), Some(true));
+        assert_eq!(reading.total(), Some(2));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_changed_game_folder_gives_up_the_thread_that_works_and_reads_anew() {
         let (paths, dir) = setup("wechsel");
         let ctx = egui::Context::default();
         let mut reading = Reading::default();

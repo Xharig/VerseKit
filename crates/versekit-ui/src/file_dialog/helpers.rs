@@ -441,7 +441,7 @@ mod tests {
 
     #[test]
     fn a_program_is_found_only_in_a_folder_of_the_path() {
-        let folder = std::env::temp_dir().join(format!("versekit-helfer-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("versekit-helfer-{}", versekit_core::testdir::run_tag()));
         std::fs::create_dir_all(&folder).expect("folder");
         let program = folder.join("zenity");
         std::fs::write(&program, "#!/bin/sh\n").expect("file");

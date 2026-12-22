@@ -320,9 +320,74 @@ pub fn date_time(lang: Lang, timestamp: f64) -> String {
     floor_seconds(timestamp).and_then(local_time).map(|time| strftime_shown(format, &time)).unwrap_or_default()
 }
 
+/// A stamp the program stored as text (`2026-12-20 15:57`, with seconds or a `T`, or only the day `2026-12-20`) as
+/// the player reads it: German `20.12.2026 15:57`, English as the other dates. A text that is no stamp comes back
+/// as it is, so an older or foreign value never turns into nothing.
+pub fn stamp_shown(lang: Lang, stamp: &str) -> String {
+    let Some((time, with_clock)) = parse_stamp(stamp.trim()) else { return stamp.to_string() };
+    let format = match (lang, with_clock) {
+        (Lang::De, true) => "%d.%m.%Y %H:%M",
+        (Lang::De, false) => "%d.%m.%Y",
+        (Lang::En, true) => "%Y-%m-%d %H:%M",
+        (Lang::En, false) => "%Y-%m-%d",
+    };
+    strftime_shown(format, &time)
+}
+
+/// The stamp of a stored text and whether it carries a time of day: `YYYY-MM-DD`, then optionally a space or `T`
+/// and `HH:MM` (seconds and anything after them are left off). `None` for anything else.
+fn parse_stamp(text: &str) -> Option<(LocalTime, bool)> {
+    let bytes = text.as_bytes();
+    let number = |from: usize, to: usize| -> Option<u32> {
+        let part = text.get(from..to)?;
+        part.bytes().all(|b| b.is_ascii_digit()).then(|| part.parse().ok()).flatten()
+    };
+    if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let mut time = LocalTime { year: i64::from(year), month, day, hour: 0, minute: 0, second: 0 };
+    if bytes.len() == 10 {
+        return Some((time, false));
+    }
+    if bytes.len() < 16 || !matches!(bytes[10], b' ' | b'T') || bytes[13] != b':' {
+        return None;
+    }
+    let (hour, minute) = (number(11, 13)?, number(14, 16)?);
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    // Only seconds may follow the minutes; anything else is no stamp of ours.
+    if bytes.len() > 16 && !(bytes.len() >= 19 && bytes[16] == b':' && number(17, 19).is_some()) {
+        return None;
+    }
+    time.hour = hour;
+    time.minute = minute;
+    Some((time, true))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stored stamp is shown as the language writes a date; what is no stamp stays as it is.
+    #[test]
+    fn a_stored_stamp_is_shown_in_the_form_of_the_language() {
+        assert_eq!(stamp_shown(Lang::De, "2026-12-20 15:57"), "20.12.2026 15:57");
+        assert_eq!(stamp_shown(Lang::De, "2026-12-20 15:57:41"), "20.12.2026 15:57");
+        assert_eq!(stamp_shown(Lang::De, "2026-12-20T03:05:00"), "20.12.2026 03:05");
+        assert_eq!(stamp_shown(Lang::De, "2026-12-20"), "20.12.2026");
+        assert_eq!(stamp_shown(Lang::En, "2026-12-20 15:57"), "2026-12-20 15:57");
+        assert_eq!(stamp_shown(Lang::En, "2026-12-20"), "2026-12-20");
+        for other in
+            ["", "gestern", "20.12.2026 15:57", "2026-13-20", "2026-12-20 25:00", "2026-12-20 15:57 Uhr", "2026-12-2x"]
+        {
+            assert_eq!(stamp_shown(Lang::De, other), other, "{other}");
+        }
+    }
 
     /// One way to write amounts, money, shares and durations.
     #[test]

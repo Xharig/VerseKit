@@ -32,14 +32,15 @@ use egui::{Align, Layout, RichText, Sense, TextFormat, Ui, UiBuilder, Vec2};
 use versekit_core::browser;
 use versekit_core::catalog_cache::CatalogCache;
 use versekit_core::contract_cooldowns::{self, Available, Cooldowns};
+use versekit_core::deferred::Deferred;
 use versekit_core::errors;
 use versekit_core::issue_council::{self, Search};
 use versekit_core::jsonio::Map;
 use versekit_core::language::{Arg, t, tf};
-use versekit_core::logsource::LogSource;
+use versekit_core::logsource::{LogMemory, LogSource};
 use versekit_core::logtime;
 use versekit_core::mission_log::{self as log, ContractBlueprints, Mission};
-use versekit_core::mission_scan::MissionScan;
+use versekit_core::mission_scan::{MissionScan, ScanMemory};
 use versekit_core::paths::Paths;
 use versekit_core::text::py_strip;
 use versekit_core::theme::{Color, IconTint, Scheme};
@@ -96,12 +97,17 @@ pub struct LogData {
     revision: u64,
     paths: Option<Paths>,
     languages: Arc<Languages>,
-    lookups: Arc<OnceLock<Lookups>>,
+    /// Held deferred: letting go of the index and the language texts takes long, and not on the drawing thread.
+    lookups: Arc<OnceLock<Deferred<Lookups>>>,
     started: AtomicBool,
     scan: Arc<Mutex<ScanSlot>>,
-    /// The reader of the game logs, built by the first reading.
-    reader: Arc<OnceLock<(&'static Paths, &'static MissionScan<'static, 'static>)>>,
+    /// What the reader of the game logs remembers between readings (its paths and the memory of the logs), put
+    /// back by each reading; let go with this data.
+    memory: Arc<Mutex<Option<ReaderMemory>>>,
 }
+
+/// The paths of the reader and what it remembers of the logs.
+type ReaderMemory = (Paths, LogMemory, ScanMemory);
 
 impl LogData {
     fn of(entries: Vec<Map>, paths: Option<Paths>) -> LogData {
@@ -116,7 +122,7 @@ impl LogData {
             lookups: Arc::new(OnceLock::new()),
             started: AtomicBool::new(false),
             scan: Arc::new(Mutex::new(ScanSlot::Idle)),
-            reader: Arc::new(OnceLock::new()),
+            memory: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -137,7 +143,7 @@ impl LogData {
             *slot = ScanSlot::Running;
         }
         let (slot, host, ctx) = (Arc::clone(&self.scan), paths.host.clone(), ctx.cloned());
-        let (reader, lock) = (Arc::clone(&self.reader), versekit_core::writeguard::state());
+        let (memory, lock) = (Arc::clone(&self.memory), versekit_core::writeguard::state());
         versekit_core::language::spawn_with_language(move || {
             // The slot falls back to idle even when this thread dies half way.
             struct Release(Arc<Mutex<ScanSlot>>, Option<ScanSlot>);
@@ -148,20 +154,22 @@ impl LogData {
             }
             let mut release = Release(slot, None);
             versekit_core::writeguard::adopt(&lock);
-            // Built once and kept: its memory of the logs outlives every reading.
-            let (paths, scan) = *reader.get_or_init(|| {
-                let paths: &'static Paths = Box::leak(Box::new(Paths::new(host)));
-                let src: &'static LogSource<'static> =
-                    Box::leak(Box::new(LogSource::new(paths, LogSource::sources_of(paths))));
-                (paths, Box::leak(Box::new(MissionScan::new(src))) as &'static MissionScan<'static, 'static>)
-            });
+            // The memory of the logs outlives every reading, owned by this data and let go with it.
+            let taken = memory.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let (paths, log_memory, scan_memory) =
+                taken.unwrap_or_else(|| (Paths::new(host), Default::default(), Default::default()));
+            let src = LogSource::with_memory(&paths, LogSource::sources_of(&paths), log_memory);
+            let scan = MissionScan::with_memory(&src, scan_memory);
             release.1 = match scan.scan_backlog() {
-                Ok(_) => Some(ScanSlot::Done(log::load(paths))),
+                Ok(_) => Some(ScanSlot::Done(log::load(&paths))),
                 Err(e) => {
                     errors::record("pages.auftragslog_nachlese", &e);
                     None
                 }
             };
+            let scan_memory = scan.into_memory();
+            let log_memory = src.into_memory();
+            *memory.lock().unwrap_or_else(|e| e.into_inner()) = Some((paths, log_memory, scan_memory));
             drop(release);
             if let Some(ctx) = ctx {
                 ctx.request_repaint();
@@ -259,11 +267,11 @@ impl LogData {
             return;
         }
         let Some(paths) = &self.paths else {
-            let _ = self.lookups.set(Lookups {
+            let _ = self.lookups.set(Deferred::new(Lookups {
                 blueprints: ContractBlueprints::default(),
                 search: Search::new(issue_council::Originals::default(), Vec::new()),
                 cooldowns: Cooldowns::default(),
-            });
+            }));
             return;
         };
         let (lookups, languages, host) = (Arc::clone(&self.lookups), Arc::clone(&self.languages), paths.host.clone());
@@ -273,18 +281,18 @@ impl LogData {
                 Languages::Installation => log::ini_files(&paths),
                 Languages::Files(files) => files.clone(),
             };
-            let _ = lookups.set(Lookups {
+            let _ = lookups.set(Deferred::new(Lookups {
                 blueprints: ContractBlueprints::with_ini(&paths, &files),
                 search: Search::with_ini(&paths, &files),
                 cooldowns: Cooldowns::load(&paths, &files),
-            });
+            }));
         });
     }
 
     /// Index and English titles once they are built; never waits.
     pub fn lookups(&self) -> Option<&Lookups> {
         self.start_lookups();
-        self.lookups.get()
+        self.lookups.get().map(|held| &**held)
     }
 
     /// Is the game writing its log right now? The sample's game is closed.
@@ -839,7 +847,11 @@ fn row(
         let height = line.spacing().interact_size.y;
         line.add_sized(
             [looks.columns.0, height],
-            egui::Label::new(RichText::new(mission.day()).small().color(color(scheme.sub))),
+            egui::Label::new(
+                RichText::new(versekit_core::formats::stamp_shown(versekit_core::language::current(), &mission.day()))
+                    .small()
+                    .color(color(scheme.sub)),
+            ),
         );
         let (cell, _) = line.allocate_exact_size(Vec2::new(looks.columns.1, height), Sense::hover());
         let mut word = line.new_child(UiBuilder::new().max_rect(cell).layout(Layout::left_to_right(Align::Center)));
@@ -1159,7 +1171,11 @@ mod tests {
         let data = LogData::of(entries, None);
         let search = Search::new(issue_council::Originals::default(), Vec::new());
         let lookups = Lookups { blueprints: ContractBlueprints::default(), search, cooldowns };
-        let data = LogData { lookups: Arc::new(OnceLock::from(lookups)), started: AtomicBool::new(true), ..data };
+        let data = LogData {
+            lookups: Arc::new(OnceLock::from(Deferred::new(lookups))),
+            started: AtomicBool::new(true),
+            ..data
+        };
         (data, dir)
     }
 

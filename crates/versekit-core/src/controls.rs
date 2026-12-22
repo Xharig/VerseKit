@@ -432,11 +432,13 @@ pub fn view(which: View, own: &[(String, Vec<Binding>)], profile: &Profile) -> D
             // A line the game does not take (an action moved to another `actionmap`) does not count here.
             let own = device_entries(&counting(own, profile));
             // First remember which action the player touched on which **kind** of device.
-            let mut touched: Vec<(String, Option<Kind>)> = Vec::new();
+            // ⚠ In which `actionmap`s: an action that stands in several (the yaw in the ship and in the vehicle) is
+            // touched in one of them only where the player's line is, the others keep the factory binding.
+            let mut touched: Vec<(String, Option<Kind>, String)> = Vec::new();
             for (id, entries) in &own {
                 let kind = kind_of(id);
                 for e in entries {
-                    let key = (e.action.clone(), kind);
+                    let key = (e.action.clone(), kind, e.section.clone());
                     if !touched.contains(&key) {
                         touched.push(key);
                     }
@@ -445,8 +447,32 @@ pub fn view(which: View, own: &[(String, Vec<Binding>)], profile: &Profile) -> D
             let mut out: Devices = Vec::new();
             for (id, entries) in default_bindings(profile) {
                 let kind = kind_of(&id);
-                let rest: Vec<Entry> =
-                    entries.into_iter().filter(|e| !touched.contains(&(e.action.clone(), kind))).collect();
+                let mut rest: Vec<Entry> = Vec::new();
+                for mut e in entries {
+                    let touched_in: Vec<&str> = touched
+                        .iter()
+                        .filter(|(action, of, _)| *action == e.action && *of == kind)
+                        .map(|(.., section)| section.as_str())
+                        .collect();
+                    let free: Vec<&String> = match profile.homes.get(&e.action) {
+                        Some(homes) if !touched_in.contains(&"") => {
+                            homes.iter().filter(|home| !touched_in.contains(&home.as_str())).collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    if touched_in.is_empty() && free.is_empty() {
+                        rest.push(e);
+                        continue;
+                    }
+                    // The flight first where several are left.
+                    let best = free.into_iter().min_by_key(|home| {
+                        u8::from(crate::stick_map::Area::of_map(home) != crate::stick_map::Area::Navigation)
+                    });
+                    if let Some(home) = best {
+                        e.section = home.clone();
+                        rest.push(e);
+                    }
+                }
                 if !rest.is_empty() {
                     out.push((id, rest));
                 }
@@ -1328,7 +1354,7 @@ mod tests {
         assert_eq!(rows.next(), Some("Geraet;Eingabe;Aktion;Bezeichnung;Gruppe;Quelle"));
         assert!(text.contains("js2;button5;v_eject;Aussteigen, schnell;spaceship_general;meine"), "{text}");
         assert!(text.ends_with('\n'));
-        let dir = std::env::temp_dir().join(format!("versekit-controls-csv-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("versekit-controls-csv-{}", crate::testdir::run_tag()));
         std::fs::create_dir_all(&dir).expect("folder");
         let file = dir.join("liste.csv").to_string_lossy().into_owned();
         write_csv(&file, &text).expect("write");

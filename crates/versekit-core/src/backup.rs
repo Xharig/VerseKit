@@ -484,7 +484,8 @@ fn write_setting_within(
     limits: Limits,
     progress: Option<&Progress>,
 ) -> Result<Written, Refusal> {
-    let written = write_marked_within(paths, target, version, bindings, MARKER, limits, progress)?;
+    let extras = Extras { progress, ..Extras::default() };
+    let written = write_marked_within(paths, target, version, bindings, MARKER, limits, extras)?;
     let (year, month, day, hour, minute, second) = jsonio::local_time();
     paths.set_setting(
         LAST_SETTING,
@@ -655,7 +656,8 @@ fn write_rotating(
     let name = format!("{prefix}-{year:04}-{month:02}-{day:02}-{hour:02}{minute:02}{second:02}-{version}.zip");
     let target = Path::new(&folder).join(name).to_string_lossy().into_owned();
     let bindings = crate::backup_game::bindings_all(paths);
-    write_marked_within(paths, &target, version, &bindings, legacy::BACKUP_MARKER, READER_LIMITS, progress)
+    let extras = Extras { progress, ..Extras::default() };
+    write_marked_within(paths, &target, version, &bindings, legacy::BACKUP_MARKER, READER_LIMITS, extras)
         .map_err(WriteError::from)?;
     let mut written: Vec<_> = fs::read_dir(&folder)
         .map(|entries| {
@@ -682,9 +684,93 @@ pub(crate) fn write_marked(
     bindings: &[Binding],
     marker: &str,
 ) -> Result<usize, WriteError> {
-    write_marked_within(paths, target, version, bindings, marker, READER_LIMITS, None)
+    write_marked_within(paths, target, version, bindings, marker, READER_LIMITS, Extras::default())
         .map(|written| written.count)
         .map_err(WriteError::from)
+}
+
+/// [`write_marked`] with the contents held in memory before ([`hold`]): a file that was held is packed as it was then,
+/// whatever happened to it on the disk since. Gives the number of files.
+pub(crate) fn write_marked_held(
+    paths: &Paths,
+    target: &str,
+    version: &str,
+    bindings: &[Binding],
+    marker: &str,
+    held: &Held,
+) -> Result<usize, WriteError> {
+    let extras = Extras { held: Some(held), ..Extras::default() };
+    write_marked_within(paths, target, version, bindings, marker, READER_LIMITS, extras)
+        .map(|written| written.count)
+        .map_err(WriteError::from)
+}
+
+/// Writes the files of another data folder `folder` (not the one of `paths`) into `target`, as a backup that
+/// carries [`MARKER`]; no controls, and the time of the last backup is not touched. Gives the number of files.
+pub(crate) fn write_other_folder(
+    paths: &Paths,
+    folder: &str,
+    target: &str,
+    version: &str,
+) -> Result<usize, WriteError> {
+    let extras = Extras { root: Some(folder), ..Extras::default() };
+    write_marked_within(paths, target, version, &[], MARKER, READER_LIMITS, extras)
+        .map(|written| written.count)
+        .map_err(WriteError::from)
+}
+
+/// What goes along with a writing: the bar of the page to count on, the contents held before, and a data folder
+/// other than the one of the paths.
+#[derive(Clone, Copy, Default)]
+struct Extras<'a> {
+    progress: Option<&'a Progress>,
+    held: Option<&'a Held>,
+    root: Option<&'a str>,
+}
+
+/// The files of a backup that were read into memory at one moment, to be packed later: the largest single file and the
+/// total that are held; what is larger is read when it is packed.
+#[derive(Default)]
+pub(crate) struct Held {
+    files: std::collections::HashMap<String, Vec<u8>>,
+}
+
+impl Held {
+    /// Is the content of this file held?
+    #[cfg(test)]
+    pub(crate) fn holds(&self, full: &str) -> bool {
+        self.files.contains_key(full)
+    }
+}
+
+const HELD_FILE: u64 = 8 << 20;
+const HELD_TOTAL: u64 = 64 << 20;
+
+/// Reads the files a backup of this data folder and `bindings` would hold (the small ones, [`HELD_FILE`], up to
+/// [`HELD_TOTAL`] together) into memory, so the backup can be packed later and still hold this state. A file that cannot
+/// be read now is left to the packing, which tells about it.
+pub(crate) fn hold(paths: &Paths, bindings: &[Binding]) -> Held {
+    let mut held = Held::default();
+    let mut total = 0_u64;
+    let listed = listed(&paths.app_folder()).map(|l| l.files).unwrap_or_default();
+    // The smallest first: what the writings change are small files, the limit is meant for the big ones.
+    let mut sized: Vec<(u64, &String)> = listed
+        .iter()
+        .map(|(full, _)| full)
+        .chain(bindings.iter().map(|b| &b.full))
+        .filter_map(|full| fs::metadata(full).ok().map(|meta| (meta.len(), full)))
+        .collect();
+    sized.sort_by_key(|(len, _)| *len);
+    for (len, full) in sized {
+        if len > HELD_FILE || total + len > HELD_TOTAL {
+            break;
+        }
+        if let Ok(content) = fs::read(full) {
+            total += content.len() as u64;
+            held.files.insert(full.clone(), content);
+        }
+    }
+    held
 }
 
 /// What a backup was written with: how many files, and which ones were left out and why the player has to know.
@@ -715,9 +801,10 @@ fn write_marked_within(
     bindings: &[Binding],
     marker: &str,
     limits: Limits,
-    progress: Option<&Progress>,
+    extras: Extras<'_>,
 ) -> Result<Written, Refusal> {
-    let root = paths.app_folder();
+    let Extras { progress, held: before, root: other } = extras;
+    let root = other.map_or_else(|| paths.app_folder(), str::to_string);
     let Listed { mut files, unreadable } = match listed(&root) {
         Ok(listed) => listed,
         Err(error) => {
@@ -758,7 +845,11 @@ fn write_marked_within(
                 left_out.push(name.clone());
                 continue;
             }
-            let content = match fs::read(full) {
+            let content = match before
+                .and_then(|before| before.files.get(full))
+                .map(|content| Ok(content.clone()))
+                .unwrap_or_else(|| fs::read(full))
+            {
                 Ok(content) => content,
                 // A file that was there when the folder was listed and is gone now (a trace of the running
                 // program): nothing to keep.
@@ -2295,7 +2386,7 @@ mod tests {
         let target = dir.join("meine.zip").to_string_lossy().into_owned();
         // The limit of one file made small, so no 256 MiB have to be written for the test.
         let small = Limits { entry: 1000, total: READ_LIMIT };
-        let written = write_marked_within(&paths, &target, "5.4.2", &[], MARKER, small, None).unwrap();
+        let written = write_marked_within(&paths, &target, "5.4.2", &[], MARKER, small, Extras::default()).unwrap();
         assert_eq!(written.count, 1, "only the small file");
         assert_eq!(written.left_out, ["Intern/riesig.json"], "and the page is told which one is missing");
         let data = fs::read(&target).unwrap();
@@ -2322,7 +2413,8 @@ mod tests {
         let target = dir.join("meine.zip").to_string_lossy().into_owned();
         let progress = Progress::default();
         assert_eq!(progress.get(), (0, 0), "nothing known before the work");
-        write_marked_within(&paths, &target, "5.6.5", &[], MARKER, READER_LIMITS, Some(&progress)).unwrap();
+        let extras = Extras { progress: Some(&progress), ..Extras::default() };
+        write_marked_within(&paths, &target, "5.6.5", &[], MARKER, READER_LIMITS, extras).unwrap();
         assert_eq!(progress.get(), (3, 3), "each of the three files counted, without the finish");
         let progress = Progress::default();
         assert_eq!(write_counting(&paths, &target, "5.6.5", &[], &progress).unwrap().count, 3);
@@ -2349,7 +2441,7 @@ mod tests {
         put(&paths, "Bauplaene/klein.json", "alt");
         let target = dir.join("meine.zip").to_string_lossy().into_owned();
         let tiny = Limits { entry: READER_LIMITS.entry, total: 10 };
-        let result = write_marked_within(&paths, &target, "5.4.2", &[], MARKER, tiny, None);
+        let result = write_marked_within(&paths, &target, "5.4.2", &[], MARKER, tiny, Extras::default());
         assert_eq!(result, Err(Refusal::TooLarge));
         assert_eq!(WriteError::from(Refusal::TooLarge), WriteError::Failed(language::t("sich_zu_gross")));
         assert!(!Path::new(&target).exists() && !Path::new(&format!("{target}.teil")).exists(), "nothing is left");
@@ -2987,7 +3079,7 @@ mod tests {
 
     #[test]
     fn a_backup_leaves_out_the_passphrase_of_the_telemetry_and_the_game_file_keeps_it() {
-        let root = std::env::temp_dir().join(format!("versekit-sicherung-kennwort-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("versekit-sicherung-kennwort-{}", crate::testdir::run_tag()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let host = crate::paths::Host::current().contained(&root.to_string_lossy());

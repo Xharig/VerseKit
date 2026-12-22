@@ -115,26 +115,26 @@ fn no_winmm_joystick_call_stands_outside_the_wait_of_the_binding_window() {
     }
     let pattern = winmm_joystick();
     let mut wrong = Vec::new();
-    let mut allowed = 0;
     for (path, text) in &all {
         for (line, word) in found_in(text, &pattern) {
-            if path == WINMM_FILE {
-                allowed += 1;
-            } else {
-                wrong.push(format!("{path}:{line} {word}"));
-            }
+            wrong.push(format!("{path}:{line} {word}"));
         }
     }
-    assert!(wrong.is_empty(), "winmm for sticks outside {WINMM_FILE}:\n{}", wrong.join("\n"));
-    assert!(allowed > 0, "the wait of the binding window still reads winmm: the check must see it there");
+    assert!(
+        wrong.is_empty(),
+        "winmm for sticks anywhere in the code (the wait follows Raw Input):\n{}",
+        wrong.join("\n")
+    );
 }
 
 #[test]
 fn only_the_binding_window_of_the_main_window_reaches_the_winmm_wait() {
     // The functions of `input_device` that call winmm: the wait for a press and the question whether one can be
     // waited for.
-    let reach = regex::Regex::new(r"input_device::(wait|available)\b|input_device::\{[^}]*\b(wait|available)\b")
-        .expect("pattern");
+    let reach = regex::Regex::new(
+        r"input_device::(wait|wait_for|available)\b|input_device::\{[^}]*\b(wait|wait_for|available)\b",
+    )
+    .expect("pattern");
     let mut wrong = Vec::new();
     for (path, text) in sources(&workspace().join("crates")) {
         if path == WINMM_FILE || path == WAIT_CALLER {

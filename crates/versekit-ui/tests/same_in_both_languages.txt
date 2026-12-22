@@ -8,6 +8,15 @@
 größe
 grösse
 
+# Codes of the game data in the made-up enemies of the preview of the contract finder: ships, the class of a ship
+# and the names of the waves as the game files write them.
+Gladius
+F7C Hornet Mk I
+Medium
+Wave 1
+Wave 2
+Wave 3
+
 # Names from the game: offers, rewards and demands of the made-up trader of the preview of the page Wikelo.
 Mod Courier Special
 Courier Special
@@ -238,3 +247,13 @@ Stanton (Crusader, Hurston)
 Kopion Horn
 Saldynium (Ore)
 Valakkar Pearl (Apex)
+
+# Names of ships, items, places and systems of the made-up readings in the tests of the changed game values and of the
+# location tile, as the game names them.
+Morozov-SH First Legion
+Aegis Dynamics Idris-P Frigate Wardog Edition Without End
+Nyx System › Nyx › People's Service Station Alpha
+People's Service Station Alpha
+Stanton System
+Teasa Spaceport Administration Office Level 3
+Universe System › Nyx › People's Service Station

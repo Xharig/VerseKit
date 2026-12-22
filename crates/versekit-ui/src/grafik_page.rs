@@ -1001,7 +1001,8 @@ fn machine_card(ui: &mut Ui, scheme: &Scheme, state: &GrafikState) -> f32 {
             && let Some(day) =
                 info.class_at.and_then(formats::local_time).map(|time| formats::strftime("%Y-%m-%d", &time))
         {
-            let said = tf("s_gr_klasse_gemerkt", &[("0", Arg::from(day.as_str()))]);
+            let shown = formats::stamp_shown(language::current(), &day);
+            let said = tf("s_gr_klasse_gemerkt", &[("0", Arg::from(shown.as_str()))]);
             ui.label(RichText::new(said).small().color(color(scheme.sub)));
         }
         ui.add_space(4.0);
@@ -1344,7 +1345,8 @@ mod tests {
         let info = known.as_ref().as_ref().expect("a log");
         assert_eq!((info.machine_class, info.class_remembered), (Some(4), true));
         let day = info.class_at.and_then(formats::local_time).map(|time| formats::strftime("%Y-%m-%d", &time));
-        let said = tf("s_gr_klasse_gemerkt", &[("0", Arg::from(day.expect("a time").as_str()))]);
+        let shown = formats::stamp_shown(language::current(), &day.expect("a time"));
+        let said = tf("s_gr_klasse_gemerkt", &[("0", Arg::from(shown.as_str()))]);
         assert!(shows(&texts, &said), "the day of the rating: {texts:?}");
         assert!(shows(&texts, &t("s_gr_stufe_4")), "the scale is there with the noted class: {texts:?}");
         assert!(!shows(&texts, &t("s_gr_klasse_leer")), "{texts:?}");

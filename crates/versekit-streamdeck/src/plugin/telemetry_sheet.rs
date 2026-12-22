@@ -105,8 +105,9 @@ fn key(action: Action, controller: Controller, settings: Value) -> Key {
 }
 
 /// The game action dials that show a value of the telemetry by themselves: the action they turn and the value.
-const GAME_DIALS: [(&str, &str, &str); 5] = [
+const GAME_DIALS: [(&str, &str, &str); 6] = [
     ("v_ifcs_speed_limiter_increment", "tempo", "Tempolimit"),
+    ("v_ifcs_speed_limiter_up", "tempo", "Tempolimit"),
     ("v_engineering_assignment_shields_increase", "schilde", "Schilde"),
     ("v_engineering_assignment_engine_increase", "strom_triebwerke", "Triebwerke"),
     ("v_engineering_assignment_weapons_increase", "strom_waffen", "Waffen"),

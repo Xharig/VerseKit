@@ -119,7 +119,7 @@ fn order_body(ui: &mut Ui, scheme: &Scheme, state: &mut OrgOrdersState, ask: &As
     let sub = crate::color(scheme.sub);
     for (name, value) in [
         (t("s_ml_sp_ort"), order.location.clone()),
-        (t("s_oa_faellig"), order.due.clone()),
+        (t("s_oa_faellig"), versekit_core::formats::stamp_shown(versekit_core::language::current(), &order.due)),
         (t("s_oa_hinweis"), order.note.clone()),
     ] {
         if !value.is_empty() {
@@ -329,7 +329,8 @@ fn order_row(ui: &mut Ui, scheme: &Scheme, order: &OrgOrder, open: bool) -> bool
             widgets::progress(cell, scheme, progress_of(order), width, &order.title);
         }
         _ => {
-            cell.add(egui::Label::new(order.due.as_str()).wrap());
+            let due = versekit_core::formats::stamp_shown(versekit_core::language::current(), &order.due);
+            cell.add(egui::Label::new(due).wrap());
         }
     });
     let response = ui.interact(rect, id, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);

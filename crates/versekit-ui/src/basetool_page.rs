@@ -119,7 +119,8 @@ impl Wire {
         // One folder per preview: windows of one process do not share settings.
         static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let number = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let folder = std::env::temp_dir().join(format!("versekit-vorschau-{}-{number}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("versekit-vorschau-{}-{number}", versekit_core::testdir::run_tag()));
         // A folder an earlier process with the same number left behind holds nothing for this one.
         let _ = std::fs::remove_dir_all(&folder);
         let mut wire = Wire::in_folder(&folder.to_string_lossy(), worker);

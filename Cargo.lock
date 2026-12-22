@@ -1211,7 +1211,7 @@ dependencies = [
  "fontique",
  "log",
  "poll-promise",
- "skrifa",
+ "skrifa 0.49.0",
  "sys-locale",
  "unicode-script",
 ]
@@ -1290,13 +1290,13 @@ dependencies = [
  "emath",
  "epaint_default_fonts",
  "font-types",
- "harfrust",
+ "harfrust 0.15.0",
  "log",
  "nohash-hasher",
  "parking_lot",
  "profiling",
  "self_cell",
- "skrifa",
+ "skrifa 0.49.0",
  "smallvec",
  "unicode-general-category",
  "unicode-properties",
@@ -1487,6 +1487,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fontdb"
+version = "0.24.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2660c5e9157bf76d2db1294e4a9feba604ef610819a3b591088d0d8392a3290f"
+dependencies = [
+ "log",
+ "slotmap",
+ "tinyvec",
+]
+
+[[package]]
 name = "fontique"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1500,7 +1511,7 @@ dependencies = [
  "objc2-core-text",
  "objc2-foundation 0.3.2",
  "parlance",
- "read-fonts",
+ "read-fonts 0.46.0",
  "roxmltree",
  "smallvec",
  "windows 0.62.2",
@@ -1656,7 +1667,7 @@ dependencies = [
  "log",
  "peniko",
  "png",
- "skrifa",
+ "skrifa 0.49.0",
  "smallvec",
  "vello_common",
 ]
@@ -1818,7 +1829,20 @@ checksum = "865dcc4105d51c323d8fedbb2d75b5e9c8ecddf5613f74c82f851d0afbc97114"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
- "read-fonts",
+ "read-fonts 0.46.0",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
+name = "harfrust"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d29463af2039b1bd7ccf60cb9f11fafbfe14b18ab6fb1790dab57aba456e155f"
+dependencies = [
+ "bitflags 2.13.2",
+ "bytemuck",
+ "read-fonts 0.47.0",
  "smallvec",
  "yoke",
 ]
@@ -3602,6 +3626,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "read-fonts"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897"
+dependencies = [
+ "bytemuck",
+ "foldhash 0.2.0",
+ "font-types",
+ "once_cell",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4170,7 +4208,20 @@ checksum = "a7459fb60888ad9a5f367dd293fa2fb9df142cb451aa6bfd6cd66a7d6a9b739d"
 dependencies = [
  "bytemuck",
  "once_cell",
- "read-fonts",
+ "read-fonts 0.46.0",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.50.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe"
+dependencies = [
+ "bytemuck",
+ "once_cell",
+ "read-fonts 0.47.0",
  "smallvec",
  "yoke",
 ]
@@ -4645,6 +4696,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
+name = "unicode-bidi"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
+
+[[package]]
 name = "unicode-general-category"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4673,6 +4730,12 @@ name = "unicode-segmentation"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
+
+[[package]]
+name = "unicode-vo"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1d386ff53b415b7fe27b50bb44679e2cc4660272694b7b6f3326d8480823a94"
 
 [[package]]
 name = "unicode-width"
@@ -4751,8 +4814,11 @@ version = "0.51.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df9fda038c83cfdaa2e872e0ca3256df6e5c31961285e316e642520c66d72074"
 dependencies = [
+ "base64",
  "data-url",
  "filtra_types",
+ "fontdb",
+ "harfrust 0.16.2",
  "imagesize",
  "kurbo",
  "log",
@@ -4760,9 +4826,14 @@ dependencies = [
  "roxmltree",
  "simplecss",
  "siphasher",
+ "skrifa 0.50.0",
  "strict-num",
  "svgtypes",
  "tiny-skia-path 0.12.0",
+ "unicode-bidi",
+ "unicode-script",
+ "unicode-vo",
+ "xmlwriter",
 ]
 
 [[package]]
@@ -4831,7 +4902,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-app"
-version = "5.12.1"
+version = "5.13.0"
 dependencies = [
  "eframe",
  "egui",
@@ -4844,7 +4915,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-core"
-version = "5.12.1"
+version = "5.13.0"
 dependencies = [
  "argon2",
  "base64",
@@ -4868,7 +4939,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-gamedata"
-version = "5.12.1"
+version = "5.13.0"
 dependencies = [
  "p4kx-archive",
  "p4kx-cryxml",
@@ -4893,7 +4964,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-overlay"
-version = "5.12.1"
+version = "5.13.0"
 dependencies = [
  "eframe",
  "egui",
@@ -4910,7 +4981,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-overlay-proto"
-version = "5.12.1"
+version = "5.13.0"
 dependencies = [
  "eframe",
  "egui",
@@ -4921,7 +4992,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-parity"
-version = "5.12.1"
+version = "5.13.0"
 dependencies = [
  "p4kx-dataforge",
  "regex",
@@ -4933,7 +5004,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-streamdeck"
-version = "5.12.1"
+version = "5.13.0"
 dependencies = [
  "ab_glyph",
  "base64",
@@ -4947,7 +5018,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-touchportal"
-version = "5.12.1"
+version = "5.13.0"
 dependencies = [
  "base64",
  "image",
@@ -4958,8 +5029,9 @@ dependencies = [
 
 [[package]]
 name = "versekit-ui"
-version = "5.12.1"
+version = "5.13.0"
 dependencies = [
+ "ab_glyph",
  "eframe",
  "egui",
  "egui_extras",
@@ -4968,6 +5040,7 @@ dependencies = [
  "log",
  "raw-window-handle",
  "rfd",
+ "serde_json",
  "versekit-core",
  "versekit-gamedata",
  "versekit-orgserver",
@@ -5951,6 +6024,12 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+
+[[package]]
+name = "xmlwriter"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "yeslogic-fontconfig-sys"

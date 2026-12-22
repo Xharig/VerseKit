@@ -81,24 +81,31 @@ struct Look {
 /// Where the sticks of the system come from (the tests put in their own).
 type Source = Arc<dyn Fn() -> Vec<SystemDevice> + Send + Sync>;
 
-/// The tabs of the page: the devices and the bindings per action, and the keyboard map.
+/// The tabs of the page: the devices and the bindings per action, the keyboard map and the stick map.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
     Bindings,
     KeyMap,
+    StickMap,
 }
 
 impl Tab {
     /// Every tab in its order: the word the setting keeps and the name of the tab.
-    pub const ALL: [(Tab, &'static str, &'static str); 2] =
-        [(Tab::Bindings, "belegung", "s_tk_reiter_belegung"), (Tab::KeyMap, "tastaturkarte", "hf_tastaturkarte")];
+    pub const ALL: [(Tab, &'static str, &'static str); 3] = [
+        (Tab::Bindings, "belegung", "s_tk_reiter_belegung"),
+        (Tab::KeyMap, "tastaturkarte", "hf_tastaturkarte"),
+        (Tab::StickMap, "joystickkarte", "hf_joystickkarte"),
+    ];
 
-    /// The tab that shows the text `found` of the menu filter: the texts of the keyboard map open its tab, the name
-    /// of the first tab that one.
+    /// The tab that shows the text `found` of the menu filter: the texts of a map open its tab, the name of the
+    /// first tab that one.
     pub fn showing(found: &str) -> Option<Tab> {
         if found == t("s_tk_reiter_belegung") {
             return Some(Tab::Bindings);
+        }
+        if STICK_MAP_TEXTS.iter().any(|key| t(key) == found) {
+            return Some(Tab::StickMap);
         }
         KEY_MAP_TEXTS.iter().any(|key| t(key) == found).then_some(Tab::KeyMap)
     }
@@ -108,12 +115,26 @@ impl Tab {
 pub const KEY_MAP_TEXTS: [&str; 7] =
     ["hf_tastaturkarte", "s_tk_lead", "s_tk_fliegen", "s_tk_zu_fuss", "s_tk_bergbau", "s_tk_fahrzeug", "s_tk_deck"];
 
+/// The texts of the stick map the menu filter finds.
+pub const STICK_MAP_TEXTS: [&str; 8] = [
+    "hf_joystickkarte",
+    "s_jk_lead",
+    "s_jk_griff",
+    "s_jk_unbelegte",
+    "s_jk_doppelt",
+    "s_jk_suche_hint",
+    "s_jk_speichern",
+    "s_jk_tauschen",
+];
+
 /// What the page keeps.
 pub struct JoystickState {
     /// The tab shown.
     pub tab: Tab,
     /// The keyboard map.
     map: crate::key_map_page::KeyMapState,
+    /// The stick map.
+    stick: crate::stick_map_page::StickMapState,
     source: Source,
     look: Option<Look>,
     summary: Summary,
@@ -144,6 +165,7 @@ impl Default for JoystickState {
         JoystickState {
             tab: Tab::default(),
             map: crate::key_map_page::KeyMapState::default(),
+            stick: crate::stick_map_page::StickMapState::reading(),
             source: Arc::new(input_device::devices),
             look: None,
             summary: device_hub::summary_of(Vec::new()),
@@ -459,6 +481,10 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
         key_map_tab(ui, scheme, state, paths);
         return;
     }
+    if state.tab == Tab::StickMap {
+        stick_map_tab(ui, scheme, state, paths);
+        return;
+    }
     ui.add(egui::Label::new(RichText::new(t("s_js_lead")).small().color(color(scheme.sub))).wrap());
     ui.add_space(GAP);
     let mut act = None;
@@ -491,6 +517,15 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
             Some(OrderAct::Undo) => act = Some(Act::Undo),
             None => {}
         }
+        if state.carry.shows_taken() {
+            ui.add_space(GAP);
+            let quiet = state.look.as_ref().and_then(|look| look.quiet.clone());
+            let carry = &state.carry;
+            widgets::card(ui, scheme, |ui| {
+                ui.set_min_width(ui.available_width());
+                carried = crate::joysticks_carry::show_taken(ui, scheme, carry, names.as_deref(), quiet.as_deref());
+            });
+        }
         if state.carry.shows() || state.carry.loading() {
             ui.add_space(GAP);
             let quiet = state.look.as_ref().and_then(|look| look.quiet.clone());
@@ -507,6 +542,16 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
             widgets::card(ui, scheme, |ui| {
                 ui.set_min_width(ui.available_width());
                 let next = crate::joysticks_carry::show_changes(ui, scheme, carry, names.as_deref(), quiet.as_deref());
+                carried = next.or(carried.take());
+            });
+        }
+        if state.carry.shows_modes() {
+            ui.add_space(GAP);
+            let quiet = state.look.as_ref().and_then(|look| look.quiet.clone());
+            let carry = &state.carry;
+            widgets::card(ui, scheme, |ui| {
+                ui.set_min_width(ui.available_width());
+                let next = crate::joysticks_carry::show_modes(ui, scheme, carry, names.as_deref(), quiet.as_deref());
                 carried = next.or(carried.take());
             });
         }
@@ -551,7 +596,12 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths:
     use crate::joysticks_carry::CarryAct;
     let said = match carried {
         Some(CarryAct::Carry(index)) => Some(state.carry.run(paths, index)),
+        Some(CarryAct::CarryDeck(index)) => Some(state.carry.run_deck(paths, index)),
         Some(CarryAct::KeepOld) => Some(state.carry.keep_old(paths)),
+        Some(CarryAct::Share { index, at, replace }) => Some(state.carry.run_share(paths, index, at, replace)),
+        Some(CarryAct::SetMode { at, press }) => Some(state.carry.set_mode(paths, at, press)),
+        Some(CarryAct::TakenBack) => Some(state.carry.run_taken_back(paths)),
+        Some(CarryAct::TakenLeave) => Some(state.carry.leave_taken(paths)),
         Some(CarryAct::Undo) => Some(state.carry.undo(paths)),
         // A state kept already is replaced only after the yes.
         Some(CarryAct::Remember) if state.carry.has_remembered() => {
@@ -618,6 +668,29 @@ fn key_map_tab(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths: &
     if let Some(crate::key_map_page::Act::Edit { action, name }) = act {
         state.list.focus_action(&action, &name);
         state.tab = Tab::Bindings;
+    }
+}
+
+/// The tab of the stick map: the names of the table, the binding file and its devices as read; a click on "Im Editor
+/// ändern" goes to the first tab with the action in the search of the table.
+fn stick_map_tab(ui: &mut Ui, scheme: &Scheme, state: &mut JoystickState, paths: &Paths) {
+    let names = state.list.names_for(ui, paths);
+    let files = state.look.as_ref().map(|look| Arc::clone(&look.files));
+    let (id, own, stored) =
+        files.as_ref().map_or((0, &[][..], &[][..]), |files| (files.id, files.own.as_slice(), files.stored.as_slice()));
+    let lost = state.carry.stick_lost();
+    let data = crate::stick_map_page::Data { names: names.as_deref(), id, own, stored, lost: &lost };
+    let act = crate::stick_map_page::show(ui, scheme, &mut state.stick, paths, &data);
+    match act {
+        Some(crate::stick_map_page::Act::Edit { action, name }) => {
+            state.list.focus_action(&action, &name);
+            state.tab = Tab::Bindings;
+        }
+        // The card that puts the lost bindings back and the swapping of the sticks stand on the first tab.
+        Some(crate::stick_map_page::Act::ShowCarry | crate::stick_map_page::Act::SwapSticks) => {
+            state.tab = Tab::Bindings;
+        }
+        None => {}
     }
 }
 
@@ -979,7 +1052,7 @@ mod tests {
     const NEW: &str = "99990000-0000-0000-0000-504944564944";
 
     fn scratch(name: &str) -> String {
-        let dir = std::env::temp_dir().join(format!("versekit-joypage-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("versekit-joypage-{}-{name}", versekit_core::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("folder");
         dir.to_string_lossy().replace('\\', "/")

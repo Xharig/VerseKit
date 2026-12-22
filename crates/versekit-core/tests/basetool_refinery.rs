@@ -58,7 +58,7 @@ impl Drop for Bench {
 }
 
 fn bench(name: &str, switches: &[&str]) -> Bench {
-    let dir = std::env::temp_dir().join(format!("versekit-refinery-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("versekit-refinery-{}-{name}", versekit_core::testdir::run_tag()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("folder");
     let data = dir.to_string_lossy().replace('\\', "/");

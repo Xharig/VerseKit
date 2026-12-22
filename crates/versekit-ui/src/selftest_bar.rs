@@ -96,7 +96,7 @@ mod tests {
     fn the_bar_names_the_list_and_stays_away_without_findings() {
         use versekit_core::language::{Choice, set_thread_language};
         let _language = crate::language_lock();
-        let dir = std::env::temp_dir().join(format!("versekit-selbsttestleiste-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("versekit-selbsttestleiste-{}", versekit_core::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let root = dir.to_string_lossy().into_owned();

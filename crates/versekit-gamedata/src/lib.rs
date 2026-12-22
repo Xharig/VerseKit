@@ -27,6 +27,7 @@
 pub mod cart_data;
 mod catalog;
 pub mod commodity_names;
+pub mod contract_enemies;
 mod contract_facts;
 pub mod contract_finder;
 pub mod contract_info;

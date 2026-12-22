@@ -289,7 +289,7 @@ fn gallery_pictures(dir: &str, english: bool) {
         ("hf_meinlager", "hf_gruppe_flotte", None),
         ("hf_liste", "hf_gruppe_industrie", None),
         ("hf_allgemein", "hf_gruppe_einst", Some("s_ei_datenschutz")),
-        ("hf_overlay", "hf_gruppe_einst", Some("s_ov_ereignisse")),
+        ("hf_overlay", "hf_gruppe_einst", Some("s_ov_gruppe_wann")),
     ];
     for point in highlights("5.0.0") {
         let Target::Page(key) = point.target else { continue };
@@ -317,17 +317,43 @@ fn gallery_pictures(dir: &str, english: bool) {
             });
         let mut s = Shots { dir: dir.to_string(), harness };
         s.steps(12);
+        // The events of the overlay stand in the tab "Sichtbarkeit & Verhalten" of its page.
+        if anchor == Some("s_ov_gruppe_wann") {
+            let tab = s.first_named(&t("s_reiter_ov_sichtbar"));
+            s.click(tab.center());
+            s.steps(12);
+        }
         // The place of the text the picture shows first; none: the head of the page.
         let shown_from = anchor.map(|anchor| {
             // A group title is drawn in capitals: the text is compared without case.
             let text = t(anchor).to_lowercase();
-            s.harness
-                .query_all_by(move |node| {
-                    node.label().or_else(|| node.value()).is_some_and(|shown| shown.to_lowercase().starts_with(&text))
-                })
-                .map(|node| node.rect().min.y)
-                .next()
-                .unwrap_or_else(|| panic!("„{}“ nicht gefunden", t(anchor)))
+            // A long page holds the text below the window: the page scrolls until the text stands in view.
+            s.hover(pos2(800.0, 1200.0));
+            let mut found = None;
+            for _ in 0..40 {
+                let text = text.clone();
+                found = s
+                    .harness
+                    .query_all_by(move |node| {
+                        node.label()
+                            .or_else(|| node.value())
+                            .is_some_and(|shown| shown.to_lowercase().starts_with(&text))
+                    })
+                    .map(|node| node.rect().min.y)
+                    .next();
+                if found.is_some() {
+                    break;
+                }
+                s.harness.event(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -400.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                s.steps(6);
+            }
+            found.unwrap_or_else(|| panic!("„{}“ nicht gefunden", t(anchor)))
         });
         s.harness.remove_cursor();
         s.steps(3);
@@ -342,9 +368,12 @@ fn gallery_pictures(dir: &str, english: bool) {
         // The page alone: right of the menu (its filter field and the button beside it mark the edge), below the
         // head bar and the bar of the made-up update of the sample page, in the proportions of the gallery.
         let left = s.filter_field().max.x + 30.0;
-        let width = SIZE.x - left;
+        // The general page is short: its picture is cut from the top of the page and closer, so it is filled and the
+        // group of the privacy switches stands in it.
+        let close = anchor == Some("s_ei_datenschutz");
+        let width = if close { 960.0 } else { SIZE.x - left };
         let height = width * 430.0 / 700.0;
-        let top = shown_from.map_or(PAGE_TOP, |y| y - 40.0).clamp(PAGE_TOP, SIZE.y - height);
+        let top = if close { PAGE_TOP } else { shown_from.map_or(PAGE_TOP, |y| y - 40.0).clamp(PAGE_TOP, SIZE.y - height) };
         let page = image::imageops::crop_imm(
             &image,
             (left * SCALE) as u32,
@@ -511,7 +540,7 @@ fn telemetry_pictures(dir: &str, english: bool) {
 fn touch(name: &str, english: bool, s: &mut Shots) {
     // The action names of the game and the catalog are read beside the window: the picture waits until the lines
     // that tell of it are gone.
-    if matches!(name, "tastaturkarte" | "belegung" | "konten") {
+    if matches!(name, "tastaturkarte" | "joystickkarte" | "belegung" | "konten") {
         let words = if english {
             ["Reading the names", "Blueprint catalogue: step"]
         } else {
@@ -870,16 +899,29 @@ fn touch(name: &str, english: bool, s: &mut Shots) {
 /// One picture of the whole window model with `page` open on the page `key` (none: the start page), 1400 × 860
 /// pixels, saved as `screenshot-<name>.png` (`-en` in English).
 fn page_picture(dir: &str, english: bool, name: &str, key: Option<&'static str>, mut page: SamplePage) {
-    const SIZE: egui::Vec2 = vec2(1400.0, 860.0);
+    // The stick map is taller than the window: its picture shows the whole map.
+    // `VERSEKIT_KARTE_GROESSE` ("breite x höhe", e.g. "2400x1200") sets another size for it.
+    let size: egui::Vec2 = if name == "joystickkarte" {
+        std::env::var("VERSEKIT_KARTE_GROESSE")
+            .ok()
+            .and_then(|text| {
+                let (w, h) = text.split_once('x')?;
+                Some(vec2(w.trim().parse().ok()?, h.trim().parse().ok()?))
+            })
+            .unwrap_or(vec2(1400.0, 2000.0))
+    } else {
+        vec2(1400.0, 860.0)
+    };
     // The window as the program draws it: with its own title bar.
     page.use_own_frame(true);
     {
         let (mut installed, mut opened) = (false, false);
         let harness = Harness::builder()
-            .with_size(SIZE)
+            .with_size(size)
             .with_pixels_per_point(SCALE)
             .with_max_steps(50)
             .with_accessibility_check(false)
+            .allow_missing_glyphs()
             .wgpu()
             .build_ui(move |ui| {
                 if !installed {
@@ -900,7 +942,38 @@ fn page_picture(dir: &str, english: bool, name: &str, key: Option<&'static str>,
             });
         let mut s = Shots { dir: dir.to_string(), harness };
         s.steps(12);
+        // The names of the actions come from the archive in the background: the picture waits for them.
+        if matches!(name, "joystickkarte" | "tastaturkarte") {
+            let loading = versekit_core::language::t("s_tk_laedt");
+            let mut waited = 0;
+            while !s.texts(&loading).is_empty() {
+                assert!(waited < 240, "{name}: the names of the actions did not load within two minutes, no picture");
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                s.steps(3);
+                waited += 1;
+            }
+            s.steps(6);
+        }
         touch(name, english, &mut s);
+        // The notice about the bindings after the patch asks once: the picture shows the page behind it.
+        if name == "belegung" {
+            let later = s.harness.query_all_by_label_contains(&versekit_core::language::t("s_be_spaeter")).next().map(|n| n.rect());
+            if let Some(at) = later {
+                s.click(at.center());
+                s.steps(12);
+            }
+        }
+        // The stick map shows the stick whose button `VERSEKIT_KARTE_KNOPF` names (the text of the button).
+        // Several buttons are named one after the other, separated by `|`.
+        if name == "joystickkarte"
+            && let Ok(labels) = std::env::var("VERSEKIT_KARTE_KNOPF")
+        {
+            for label in labels.split('|') {
+                let at = s.first_named(label.trim());
+                s.click(at.center());
+                s.steps(12);
+            }
+        }
         // A picture of a hover keeps the pointer where it rests.
         if name != "hangarwerte" && name != "signatur" && name != "streamdeck" {
             s.harness.remove_cursor();
@@ -914,7 +987,8 @@ fn page_picture(dir: &str, english: bool, name: &str, key: Option<&'static str>,
                 })
             })
             .expect("render");
-        let small = image::imageops::resize(&image, 1400, 860, image::imageops::FilterType::Lanczos3);
+        let small =
+            image::imageops::resize(&image, size.x as u32, size.y as u32, image::imageops::FilterType::Lanczos3);
         let file = format!("{}/screenshot-{name}{}.png", s.dir, if english { "-en" } else { "" });
         small.save(&file).expect("Bild speichern");
         println!("gespeichert: {file}");
@@ -1191,6 +1265,7 @@ fn lost_bindings(paths: &versekit_core::paths::Paths) {
         action: action.to_string(),
         group: group.to_string(),
         lines: vec![line.to_string()],
+        extras: Vec::new(),
     };
     let before = vec![
         held("v_toggle_all_doorlocks", "spaceship_general", "js1_button5"),
@@ -1228,7 +1303,7 @@ fn second_account(paths: &versekit_core::paths::Paths) {
         .collect();
     std::fs::write(
         paths.app_file(versekit_core::catalog_cache::CACHE_FILE),
-        format!("{{\"version\": \"4.10.3\", \"bauplaene\": {{{}}}}}", list.join(", ")),
+        format!("{{\"version\": \"5.0.0\",\"bauplaene\": {{{}}}}}", list.join(", ")),
     )
     .expect("Katalog");
     paths.set_setting(versekit_core::logsource::ACCOUNT_SETTING, versekit_core::jsonio::Value::str("Beispielspieler"));
@@ -1251,7 +1326,7 @@ fn real_pictures(
     market: Option<&std::path::Path>,
     archive: Option<&std::path::Path>,
 ) {
-    let pages: [(&str, &str); 22] = [
+    let pages: [(&str, &str); 23] = [
         ("hangar", "hf_hangar"),
         ("hangarwerte", "hf_hangar"),
         ("bergung", "hf_bergung"),
@@ -1273,6 +1348,7 @@ fn real_pictures(
         // The keyboard map and the question after a patch need the action names of the game: only with
         // `--p4k=<Data.p4k>` (public game data, read only).
         ("tastaturkarte", "hf_joysticks"),
+        ("joystickkarte", "hf_joysticks"),
         ("belegung", "hf_joysticks"),
         // The catalog with a second account: made-up blueprint lists for both.
         ("konten", "hf_liste"),
@@ -1306,8 +1382,16 @@ fn real_pictures(
         if only.is_some_and(|only| only != name) {
             continue;
         }
-        let paths = versekit_core::paths::Paths::new(host.clone());
-        if matches!(name, "tastaturkarte" | "belegung") {
+        let mut page_host = host.clone();
+        if matches!(name, "tastaturkarte" | "joystickkarte" | "belegung") && archive.is_some() {
+            // The archive named with `--p4k` lies outside the made-up game folder: the picture may read it while
+            // the game of the player runs. Only this made-up host gets the switch; the program stays locked.
+            let home = page_host.var("USERPROFILE").unwrap_or_default().to_string();
+            page_host.set_var(versekit_core::paths::ENV_TEST_MACHINE, &home);
+            page_host.set_var(versekit_core::archive_lock::ENV_READ_DESPITE_GAME, "1");
+        }
+        let paths = versekit_core::paths::Paths::new(page_host);
+        if matches!(name, "tastaturkarte" | "joystickkarte" | "belegung") {
             let Some(archive) = archive else {
                 println!("{name}: übersprungen, braucht --p4k=<Data.p4k>");
                 continue;
@@ -1315,7 +1399,7 @@ fn real_pictures(
             paths.set_given_archive(&archive.to_string_lossy(), versekit_core::given::GivenBy::CommandLine);
         }
         // The tab of the page "Steuerung": the map for its own picture, the bindings otherwise.
-        let view = if name == "tastaturkarte" { "tastaturkarte" } else { "belegung" };
+        let view = if matches!(name, "tastaturkarte" | "joystickkarte") { name } else { "belegung" };
         paths.set_setting("steuerung_ansicht", versekit_core::jsonio::Value::str(view));
         if name == "belegung" {
             lost_bindings(&paths);
@@ -1593,6 +1677,7 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
             gauge: look::gauge(entry, &reading, &Limits::default()),
             lamps: None,
             whole: None,
+            text: false,
         }
     };
     let amount = if english { "1.28M" } else { "1,28M" };
@@ -1603,6 +1688,7 @@ fn overlay_picture_as(dir: &str, english: bool, tabbed: bool, compass: bool) {
         gauge: None,
         lamps: None,
         whole: None,
+        text: false,
     };
     let mut tiles = vec![tile("gesundheit", 0.86), tile("durst", 0.18), tile("hunger", 0.58), tile("sauerstoff", 0.94)];
     if compass {

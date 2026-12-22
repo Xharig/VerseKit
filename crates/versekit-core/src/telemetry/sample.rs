@@ -92,8 +92,8 @@ fn vehicle(of_5_0: bool) -> Writer {
         .message(2, availability(true, true))
         .message(3, availability(true, true))
         .message(7, availability(true, true))
-        .message(8, availability(true, false))
-        .message(9, availability(true, false))
+        .message(8, availability(false, false))
+        .message(9, availability(false, false))
         .message(10, availability(true, true))
         .message(11, availability(true, true))
         .flag(12, true)
@@ -133,7 +133,7 @@ fn vehicle(of_5_0: bool) -> Writer {
     if of_5_0 {
         state = state
             .message(13, quantum_travel())
-            .message(10, Writer::new().float(1, 1.0).packed_floats(2, &[1.0]))
+            .message(10, Writer::new().float(1, 1.0).packed_floats(2, &[1.0, 1.0, 1.0, 1.0]))
             .float(11, 0.98)
             .message(12, Writer::new().int(1, 2).flag(2, true));
     }

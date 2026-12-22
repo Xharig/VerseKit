@@ -429,7 +429,10 @@ impl Host {
             Some(given) => {
                 let root = test_machine_root(&given, &host.cwd);
                 host.set_var(ENV_TEST_MACHINE, &root);
-                host.contained(&root)
+                let host = host.contained(&root);
+                // A made-up machine looks at no drive of this computer: the game of the player is neither found nor
+                // read by a check. A game folder the check names (`ENV_INSTALL_DIR`) is still taken.
+                if host.var(ENV_INSTALL_DIR).is_some() { host } else { host.with_drives(&[]) }
             }
             None => host,
         }
@@ -3886,6 +3889,19 @@ mod tests {
         for path in ["target/testumgebung", "C:\\x\\y", "/tmp/m", ""] {
             assert_eq!(test_machine_root(path, "E:/wt"), path);
         }
+    }
+
+    /// The machine of a test run looks at no drive of this computer: a page or a reader built on it finds no game of
+    /// the player, so it reads no log and no archive of it (and a check never waits for a game that runs).
+    #[test]
+    fn the_machine_of_a_test_run_looks_at_no_drive_of_this_computer() {
+        let host = Host::current();
+        if host.var(ENV_TEST_MACHINE).is_none() || host.var(ENV_INSTALL_DIR).is_some() {
+            return; // not under cargo, or a game folder is named on purpose
+        }
+        assert!(host.drives_given(), "no drive of this computer is looked at");
+        assert!(host.drive_roots().is_empty());
+        assert_eq!(Paths::new(host).game_folder(), None, "no game of this computer is found");
     }
 
     /// ⚠ The guard of all test runs: cargo sets `ENV_TEST_MACHINE` (`.cargo/config.toml`), and the machine of the

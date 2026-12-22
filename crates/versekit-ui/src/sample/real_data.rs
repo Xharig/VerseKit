@@ -422,6 +422,30 @@ fn the_keyboard_map_is_a_tab_of_the_controls_with_a_pin_of_its_own() {
     assert_eq!(page.joysticks.tab, crate::joysticks_page::Tab::KeyMap, "the key opens the tab");
     assert_eq!(versekit_core::navigation::moved("hf_tastaturkarte"), "hf_joysticks");
     assert_eq!(versekit_core::overview::page_key("tastaturkarte"), Some("hf_tastaturkarte"));
+    // The stick map: its own pin, its own key, in the smallest window in both languages.
+    page.joysticks.tab = crate::joysticks_page::Tab::StickMap;
+    assert_eq!(page.pin_key(), "hf_joystickkarte", "the pin pins the stick map");
+    let needed = [language::t("s_jk_waehle")];
+    if !wait_until_drawn(&mut page, width, 2000.0, &needed) {
+        let texts = draw(&mut page, width, 2000.0).1;
+        panic!("the stick map never came: {texts:?}");
+    }
+    for choice in [language::Choice::De, language::Choice::En] {
+        language::set_thread_language(choice);
+        let (overflow, texts) = draw(&mut page, width, height.max(2000.0));
+        assert!(overflow <= 0.5, "{choice:?}: {overflow:.0} too wide");
+        for key in ["s_jk_lead", "s_jk_griff", "s_jk_unbelegte", "s_jk_waehle"] {
+            assert!(shows(&texts, &language::t(key)), "{choice:?}: {key} is not drawn: {texts:?}");
+        }
+    }
+    language::set_thread_language(language::Choice::De);
+    page.joysticks.tab = crate::joysticks_page::Tab::Bindings;
+    page.go_to("hf_joystickkarte");
+    page.follow_removed_page(0.0);
+    assert_eq!(page.page_key(), "hf_joysticks");
+    assert_eq!(page.joysticks.tab, crate::joysticks_page::Tab::StickMap, "the key opens the stick map");
+    assert_eq!(versekit_core::navigation::moved("hf_joystickkarte"), "hf_joysticks");
+    assert_eq!(versekit_core::overview::page_key("joystickkarte"), Some("hf_joystickkarte"));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&page_dir);
 }

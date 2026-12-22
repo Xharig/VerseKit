@@ -226,6 +226,16 @@ test('die Startkacheln springen in ihren Bereich', async () => {
   }
 });
 
+test('Startkacheln: so viele Spalten wie Kacheln, die Zahl kommt aus der Seite und nicht aus dem Stil', async () => {
+  const s = await auf('start');
+  const box = s.finde((n) => n.attrs.id === 'k-start')[0];
+  const kacheln = box.kids.length;
+  assert.ok(kacheln >= 2);
+  assert.equal(box.style.cssText, '--k:' + kacheln, 'Spaltenzahl = Kachelzahl');
+  assert.ok(/\.startkacheln\{[^}]*grid-template-columns:repeat\(var\(--k,/.test(HTML), 'der Stil liest die Zahl aus --k');
+  assert.ok(!/\.startkacheln\{[^}]*repeat\(\d/.test(HTML), 'keine feste Spaltenzahl im Stil');
+});
+
 test('Auf einen Blick: zwei Fragen, dann die Kurve je Woche mit Zahlen, dann die neuesten Downloads mit Vergleich', async () => {
   const s = await auf('start');
   assert.deepEqual(s.finde((n) => n.attrs['data-key'] && n.attrs['data-key'].startsWith('start:')).map((n) => n.attrs['data-key']), ['start:wachsen', 'start:updates', 'start:plugins']);
@@ -234,7 +244,7 @@ test('Auf einen Blick: zwei Fragen, dann die Kurve je Woche mit Zahlen, dann die
   // Kurve: dieselbe Karte wie im Bereich, nur zuerst „je Woche“.
   assert.equal(s.knopf('tab:start-active:woche').attrs['aria-pressed'], 'true');
   assert.ok(s.finde((n) => n.attrs['aria-label'] === 'Aktive Nutzer je Woche, mit Markierungen der Versionen').length);
-  hat(s, 'aktiv heute bisher', 'aktiv gestern', 'aktiv diese Woche', 'bester Tag im Zeitraum');
+  hat(s, 'aktiv heute bisher', 'aktiv gestern', 'aktiv diese Woche', /bester Tag vom \d\d\.\d\d\. bis \d\d\.\d\d\./);
   s.klick('tab:start-active:tag');
   assert.ok(s.finde((n) => (n.attrs['aria-label'] || '').startsWith('Aktive Installationen je Tag')).length);
   // Im Bereich selbst bleibt „je Tag“ vorn.
@@ -405,7 +415,7 @@ const PUNKTE = {
   29: async () => { const s = spalten(await auf('wachstum-aktiv'), 'tab:active:woche'); hat(s, 'Schnitt je Tag', 'Woche ab '); },
   30: async () => hat(await auf('wachstum-aktiv'), 'aktiv heute bisher'),
   31: async () => hat(await auf('wachstum-aktiv'), 'aktiv gestern'),
-  32: async () => hat(await auf('wachstum-aktiv'), /bester Tag im Zeitraum \(\d\d\.\d\d\.\)/),
+  32: async () => hat(await auf('wachstum-aktiv'), /bester Tag vom \d\d\.\d\d\. bis \d\d\.\d\d\. \(\d\d\.\d\d\.\)/),
   33: async () => hat(await auf('wachstum-aktiv'), 'Downloads gesamt (mit gelöschten, mit Updates)'),
   34: async () => hat(info(await auf('wachstum-nutzer'), 'running'), 'Reichweite zählt nur Downloads über xharig.com/windows und /linux.'),
   35: async () => hat(await auf('nutzung-funktionen', { daten: LEER() }), 'Die Anteile je Funktion zählt der Worker ab der Fassung'),
@@ -437,8 +447,8 @@ const PUNKTE = {
     d.rueckkehr_ab = dayBefore(montag, -9);
     hat(await auf('wachstum-bleiben', { daten: d }), 'offen = das Fenster ist noch nicht ganz vorbei', 'unklar = bei zu vielen Meldungen', '* = erst ein Teil der Woche'); },
   48: async () => hat(info(await auf('wachstum-bleiben'), 'staying'), 'Gespeichert wird nur dieser Zähler je Starttag, keine Kennung.'),
-  49: async () => hat(await auf('probleme-huerden', { daten: LEER() }), 'Nichts Auffälliges im Zeitraum.'),
-  50: async () => hat(await auf('probleme-huerden'), 'Die fünf größten Hürden im Zeitraum'),
+  49: async () => hat(await auf('probleme-huerden', { daten: LEER() }), /Nichts Auffälliges vom \d\d\.\d\d\. bis \d\d\.\d\d\./),
+  50: async () => hat(await auf('probleme-huerden'), /Die fünf größten Hürden vom \d\d\.\d\d\. bis \d\d\.\d\d\./),
   51: async () => assert.equal((await auf('probleme-huerden')).finde((n) => n.tag === 'li').length, 5),
   52: async () => hat(info(await auf('probleme-huerden'), 'stumbling'), 'Schwer zu finden = Seite erst nach 4 oder mehr Klicks'),
   53: async () => hat(await auf('updates-annahme'), 'Wie schnell?'),

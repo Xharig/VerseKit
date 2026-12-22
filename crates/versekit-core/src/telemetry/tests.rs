@@ -94,6 +94,55 @@ fn the_health_shields_and_mode_of_live_are_not_there_and_the_health_is_no_zero()
     assert_eq!(state_of(&[whole], now).read_key("zustand", now), Some(Reading::Number(0.5)));
 }
 
+/// The game sends the setting of the pilot in `enabled`: G-Safe switched off, a speed limiter not set and the
+/// decoupled flight are "off", not "not fitted". `active` says whether it takes effect right now.
+#[test]
+fn a_setting_the_pilot_switched_off_is_off_and_not_missing() {
+    let now = Instant::now();
+    for (enabled, active, word) in
+        [(false, false, "tm_c_aus"), (false, true, "tm_c_aus"), (true, false, "tm_c_an"), (true, true, "tm_c_an")]
+    {
+        let availability = Writer::new().flag(1, enabled).flag(2, active);
+        let settings = Writer::new().message(1, availability);
+        let settings = Writer::new().message(2, Writer::new().message(8, Writer::new().message(2, settings)));
+        let message = Writer::new().message(3, settings).finish();
+        let state = state_of(&[message], now);
+        assert_eq!(state.read_key("ifcs_gekoppelt", now), Some(Reading::Choice(word)), "{enabled} {active}");
+    }
+}
+
+#[test]
+fn all_systems_are_on_without_the_gravity_generators_and_off_with_any_other_part_off() {
+    let now = Instant::now();
+    let read = |off: u32| {
+        let power = (1..=9).fold(Writer::new(), |w, n| w.flag(n, n != off));
+        let vehicle = Writer::new().message(2, Writer::new().message(9, power));
+        let state = state_of(&[Writer::new().message(3, vehicle).finish()], now);
+        state.read_key("strom_alle", now)
+    };
+    assert_eq!(read(0), Some(Reading::Flag(true)));
+    assert_eq!(read(6), Some(Reading::Flag(true)), "gravity generators");
+    for off in [1, 2, 3, 4, 5, 7, 8, 9] {
+        assert_eq!(read(off), Some(Reading::Flag(false)), "{off}");
+    }
+}
+
+/// The light amplification is the turret's while the frame of a turret comes, otherwise the ship's.
+#[test]
+fn the_light_amplification_is_read_from_the_turret_first_and_from_the_ship_otherwise() {
+    let now = Instant::now();
+    let ship = || {
+        let settings = Writer::new().flag(19, true);
+        let flight = Writer::new().message(2, Writer::new().message(8, Writer::new().message(2, settings)));
+        Writer::new().message(3, flight)
+    };
+    let state = state_of(&[ship().finish()], now);
+    assert_eq!(state.read_key("lichtverstaerkung", now), Some(Reading::Flag(true)));
+    let turret = ship().message(8, Writer::new().flag(1, false)).finish();
+    let state = state_of(&[turret], now);
+    assert_eq!(state.read_key("lichtverstaerkung", now), Some(Reading::Flag(false)));
+}
+
 #[test]
 fn what_the_game_does_not_send_is_none_and_not_zero() {
     let now = Instant::now();
@@ -683,7 +732,96 @@ fn every_value_says_what_it_shows_whether_live_sends_it_and_has_an_example() {
         assert_eq!(catalog::entry(key).unwrap().live(), catalog::Live::From5_0, "{key}");
     }
     assert_eq!(catalog::entry("konto").unwrap().live(), catalog::Live::Sends);
+    // Compared with the game in 5.0.0 LIVE: the place, the territory and the name of the player.
+    for key in ["ort", "hoheitsgebiet", "spielername"] {
+        assert_eq!(catalog::entry(key).unwrap().live(), catalog::Live::Sends, "{key}");
+    }
+    for key in ["hunger", "durst", "strahlung", "straftat"] {
+        assert_ne!(
+            catalog::entry(key).unwrap().live(),
+            catalog::Live::Sends,
+            "{key} is not compared with the game yet"
+        );
+    }
     assert_eq!(catalog::entry("hunger").unwrap().live(), catalog::Live::Unchecked);
+}
+
+/// The four sides of a shield come in the order of `VehicleShields.faces` (front, back, left, right); a ship that
+/// sends fewer sides has no value for the missing ones, and LIVE without shields has none at all.
+#[test]
+fn the_four_sides_of_the_shield_are_read_from_the_faces_in_order() {
+    let now = Instant::now();
+    let shields = Writer::new().float(1, 0.7).float(2, 0.9).float(2, 0.8).float(2, 0.6).float(2, 0.4);
+    let ship = Writer::new().text(2, "SHIP").message(10, shields);
+    let four = Writer::new().message(3, Writer::new().message(2, ship)).finish();
+    let state = state_of(&[four], now);
+    for (key, want) in [("schild_vorn", 0.9), ("schild_hinten", 0.8), ("schild_links", 0.6), ("schild_rechts", 0.4)] {
+        assert!((number(&state, key, now) - want).abs() < 0.001, "{key}");
+    }
+    assert!((number(&state, "schild_schwaechste", now) - 0.4).abs() < 0.001);
+    let shields = Writer::new().float(1, 0.7).float(2, 0.9).float(2, 0.8);
+    let ship = Writer::new().text(2, "SHIP").message(10, shields);
+    let two = state_of(&[Writer::new().message(3, Writer::new().message(2, ship)).finish()], now);
+    assert!((number(&two, "schild_hinten", now) - 0.8).abs() < 0.001);
+    assert_eq!(two.read_key("schild_links", now), None, "a side the game does not send is no zero");
+    let live = state_of(&sample::flying_live(), now);
+    assert_eq!(live.read_key("schild_vorn", now), None);
+}
+
+/// The location is a path of names: its place is the last name, and the short form of a tile or a key is that place
+/// without its filler words while the whole stays the path.
+#[test]
+fn a_path_of_names_shows_its_last_name_and_the_short_form_leaves_filler_words_out() {
+    let entry = catalog::entry("ort").unwrap();
+    let path = Reading::Text("Nyx System › Nyx › People's Service Station Alpha".into());
+    assert_eq!(catalog::place_of(entry, &path).as_deref(), Some("People's Service Station Alpha"));
+    assert_eq!(catalog::place_of(entry, &Reading::Text("Stanton".into())).as_deref(), Some("Stanton"));
+    assert_eq!(catalog::place_of(entry, &Reading::Text(String::new())), None, "no name, no place");
+    let other = catalog::entry("hersteller").unwrap();
+    assert_eq!(catalog::place_of(other, &Reading::Text("A › B".into())), None, "only a path of names splits");
+    for lang in [Lang::De, Lang::En] {
+        assert_eq!(catalog::short_in(lang, entry, &path), "People's Station Alpha");
+        assert_eq!(shown_in(lang, entry, &path), "Nyx System › Nyx › People's Service Station Alpha");
+        assert_eq!(catalog::short_in(lang, other, &Reading::Text("A › B".into())), "A › B");
+    }
+}
+
+/// The forms of a place name run from the whole to the shortest; the last word that tells stations apart stays.
+#[test]
+fn the_forms_of_a_place_name_get_shorter_and_keep_the_last_word() {
+    assert_eq!(catalog::place_forms("Lorville"), ["Lorville"]);
+    assert_eq!(
+        catalog::place_forms("People's Service Station Alpha"),
+        ["People's Service Station Alpha", "People's Station Alpha"]
+    );
+    assert_eq!(
+        catalog::place_forms("HUR-L3 Thundering Express Station"),
+        ["HUR-L3 Thundering Express Station", "HUR-L3"]
+    );
+    assert_eq!(
+        catalog::place_forms("Shubin Processing Facility SPMC-10"),
+        ["Shubin Processing Facility SPMC-10", "Shubin Facility SPMC-10"]
+    );
+    assert_eq!(catalog::place_forms("Lazarus Transport Hub Tithonus-III")[1], "Lazarus Hub Tithonus-III");
+    // The longest names of the list of places.
+    for (name, forms) in [
+        ("Dupree Industrial Manufacturing Facility", vec!["Dupree Industrial Facility"]),
+        ("Greycat Stanton IV Production Complex-A", vec!["Greycat Stanton IV Complex-A"]),
+        ("Covalex Distribution Centre S1DC06", vec!["Covalex Distribution S1DC06"]),
+        ("Stanton-Pyro Jump Point Wreck Site", vec![]),
+        ("Shubin Processing Facility SPAL-21", vec!["Shubin Facility SPAL-21"]),
+        ("MIC-L1 Shallow Frontier Station", vec!["MIC-L1"]),
+        ("Rayari Cantwell Research Outpost", vec!["Rayari Cantwell Outpost"]),
+        ("Empire Health Services Medstation", vec![]),
+    ] {
+        assert_eq!(catalog::place_forms(name)[1..], forms, "{name}");
+    }
+    for name in ["Covalex Distribution Centre S4DC05", "Greycat Stanton IV Production Complex-A"] {
+        let forms = catalog::place_forms(name);
+        let last = name.split(' ').next_back().unwrap();
+        assert!(forms.iter().all(|f| f.ends_with(last)), "{forms:?}");
+        assert!(forms.windows(2).all(|w| w[1].chars().count() < w[0].chars().count()), "{forms:?}");
+    }
 }
 
 #[test]

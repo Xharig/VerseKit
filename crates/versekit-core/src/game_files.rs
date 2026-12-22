@@ -284,6 +284,7 @@ mod tests {
             assert_ne!(std::fs::read_to_string(&file).unwrap(), old, "{name}: written");
             assert_eq!(std::fs::read_to_string(&first).unwrap(), old, "{name}: the state before the first writing");
             let copies = backups(&file);
+            assert!(crate::backup_auto::wait_for_packing_of(&paths, std::time::Duration::from_secs(60)));
             assert!(
                 crate::backup_auto::list(&crate::backup_auto::folder(&paths)).iter().any(|n| n.contains("-schreiben-")),
                 "{name}: a full backup lies in the data folder"

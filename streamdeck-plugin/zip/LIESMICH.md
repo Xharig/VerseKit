@@ -3,153 +3,118 @@
 English: README.md
 
 ### Was du wissen musst
-Profile für VerseKit 5.8.0 (Profil-Ausgabe 4).
+Profile für VerseKit 5.13.0 (Profil-Ausgabe 8). Das Plugin bringt sie selbst mit; du musst nichts herunterladen und nichts von Hand importieren.
 
-- **Spieltasten gehen sofort.** Jede Taste schickt die Tastenkombination, die Star Citizen ab Werk vorsieht. Du musst dafür nichts einstellen.
-- **Einige Kombinationen musst du im Spiel selbst eintragen**, weil das Spiel ab Werk keine Taste dafür hat (Liste unten). Ohne Eintrag passiert beim Druck nichts.
-- **VerseKit-Tasten F13 bis F24** (Overlay, Raffinerie lesen, Handle-Suche, Spielbild, Hauptfenster, Bauplan erfassen, Mein Lager scannen, Staffellager scannen, Mining Scanner, Overlay leeren, Signatur anlernen) gehen, sobald du die Kürzel in VerseKit einstellst (Tabelle unten). Overlay leeren (F23) und Signatur anlernen (F24) sind ab Werk ohne Belegung: in VerseKit unter Einstellungen › Tasten & Stream Deck eintragen. Signatur anlernen gibt es nur unter Windows (VerseKit muss dafür den Bildschirm lesen).
-- **Seitentasten in der Mitte der Startseite** (Mein Hangar, Mein Lager, Bergbau, Bauplan-Katalog, Contested Zones und weitere) öffnen die Seiten in VerseKit. Sie brauchen das **VerseKit-Plugin**, das VerseKit selbst installiert (Knopf „Stream Deck einrichten“ auf „Tasten & Stream Deck“). Contested Zones zeigt dazu den Zyklus des Executive Hangars. „aUEC“ zeigt den Kontostand, wenn „Spieltelemetrie lesen“ in VerseKit an ist.
-- **Overlay an/aus, Hauptfenster an/aus und Mining Scanner** (Startseite, Mining Scanner auch auf Bergbau) sind ebenfalls Plugin-Tasten und zeigen den Zustand (AN/AUS, OFFEN/ZU). Ohne Plugin oder wenn VerseKit nicht läuft, zeigen sie ein Stecker-Symbol und tun nichts.
-- **Profil über VerseKit oder von Hand.** Installiert VerseKit das Plugin (Knopf „Stream Deck einrichten“), bietet das Plugin jedem Stream Deck einmal sein eigenes Profil an: Die Stream-Deck-Software fragt „Profil installieren?“, bei mehreren Geräten nacheinander. In diesem Profil wechselt das Plugin die Seiten selbst. Dadurch nehmen alle Tasten die Farben an, die du in den Einstellungen einer Taste wählst (bunt, eine Farbe für alle oder je Art). Die Profile in diesem ZIP wechseln die Seiten mit den Tasten der Stream-Deck-Software; sie gehen auch ohne Plugin, behalten aber bei den Seitentasten ihre Farben. Hast du dein bisheriges VerseKit-Profil geändert: Deine Änderungen wandern nicht ins neue Profil. Das alte bleibt in der Liste der Profile, bis du es löschst.
-- **Seite „Telemetrie“** (über Info) zeigt Werte aus der Spieltelemetrie. Sie braucht „Spieltelemetrie lesen“ in VerseKit (Einstellungen › Spiel & Daten, ab Werk an). Das Deck folgt deinem Sitz: Die Seite wechselt zwischen Schiff und zu Fuß selbst.
+- **Die Spieltasten gehen über das Spiel.** Was Star Citizen 5.0 als Aktion annimmt, löst das Plugin direkt aus, ohne Tastendruck und auch wenn das Spielfenster nicht vorne ist. Du trägst dafür keine Tasten im Spiel ein.
+- **Sie gehen auch ohne VerseKit.** Spielaktionen, Anzeigen aus der Spieltelemetrie und die Sprechtasten gehen direkt aus dem Plugin, auch wenn VerseKit geschlossen ist. Nur die Tasten von VerseKit selbst (Seiten öffnen, Overlay, Hauptfenster und Ähnliches) brauchen VerseKit.
+- **Nur die Sprechtasten sind ein echter Tastendruck**, damit das Mikrofon beim Drücken aufgeht und nicht erst beim Loslassen.
+- **Profil über VerseKit.** „Stream Deck einrichten“ in VerseKit installiert das Plugin, und das Plugin bietet jedem angeschlossenen Stream Deck sein eigenes Profil an: Die Stream-Deck-Software fragt „Profil installieren?“, bei mehreren Geräten eins nach dem anderen. Jedes mitgelieferte Profil trägt die VerseKit-Version im Namen.
+- **Die Freigabe fürs Spiel** fragt „Einrichten“ ab: VerseKit schreibt die zwei Zeilen für die Spieltelemetrie und das Auslösen von Aktionen nach deinem Ja selbst in die `user.cfg`. Du musst die Datei nicht anfassen.
+- **Sieben Farben.** Die Taste „Farbe“ schaltet die Hauptfarben durch (mit Bernstein); Warnungen bleiben orange, bei Bernstein werden sie gelb, Rot bleibt Rot.
+- **Zurück zu deinem eigenen Profil:** mit der Taste, die du in deinem Profil dafür belegt hast, zum Beispiel deine Main-Taste. Ein langer Druck auf die Taste „VerseKit“ ist kein Rückweg (siehe die Fragen unten).
 - Auf der Seite Info öffnen „VerseKit Webseite“ und „GitHub“ die Webseite und das GitHub-Projekt im Browser, „Anleitung öffnen“ die Stream-Deck-Seite der VerseKit-Webseite mit dieser Anleitung und „FAQ“ deren Abschnitt mit den häufigen Fragen.
 
-### Welche Datei für welches Gerät?
-Jede Datei gibt es auf Deutsch (deutsche Tastaturlage, deutsche Spieltexte) und Englisch (US-Tastaturlage, englische Spieltexte). Nimm die Sprache deines Spiels.
+### Welches Profil für welches Gerät?
+Das Plugin bietet jedem Gerät sein eigenes Profil an, in der Sprache von VerseKit (Deutsch oder Englisch). Wähle dein Gerät, dann siehst du, was es trägt.
 
-| Gerät | Datei |
+| Gerät | Das trägt das Profil |
 |---|---|
-| Stream Deck XL (8 × 4 Tasten) | `VerseKit-StreamDeck-XL-DE.streamDeckProfile` / `VerseKit-StreamDeck-XL-EN.streamDeckProfile` |
-| Stream Deck Mobile auf iPad oder iPhone (8 × 4 Tasten) | `VerseKit-StreamDeck-Mobile-DE.streamDeckProfile` / `VerseKit-StreamDeck-Mobile-EN.streamDeckProfile` |
-| Stream Deck MK.2 und Standard (15 Tasten) | `VerseKit-StreamDeck-MK2-DE.streamDeckProfile` / `VerseKit-StreamDeck-MK2-EN.streamDeckProfile` |
-| Stream Deck Neo (8 Tasten) | `VerseKit-StreamDeck-Neo-DE.streamDeckProfile` / `VerseKit-StreamDeck-Neo-EN.streamDeckProfile` |
-| Stream Deck Mini (6 Tasten, nur die wichtigsten Tasten) | `VerseKit-StreamDeck-Mini-DE.streamDeckProfile` / `VerseKit-StreamDeck-Mini-EN.streamDeckProfile` |
-| Stream Deck + XL (9 × 4 Tasten und 6 Drehregler) | `VerseKit-StreamDeck-PlusXL-DE.streamDeckProfile` / `VerseKit-StreamDeck-PlusXL-EN.streamDeckProfile` |
+| Stream Deck XL (8 × 4 Tasten) | Seiten nach Aufgabe mit Wertetasten, Warnlampen und Schaltern. |
+| Stream Deck Mobile auf iPad oder iPhone (8 × 4 Tasten) | Dieselben Seiten wie beim XL. |
+| Stream Deck MK.2 und Standard (15 Tasten) | Die Seiten nach Aufgabe; was auf eine Seite nicht passt, steht auf Folgeseiten. |
+| Stream Deck Neo (8 Tasten) | Die Seiten nach Aufgabe; die Taste oben links blättert durch die Seiten einer Aufgabe. |
+| Stream Deck Mini (6 Tasten, nur die wichtigsten Tasten) | Die wichtigsten Tasten; die Taste oben links blättert durch die Seiten einer Aufgabe. |
+| Stream Deck + (8 Tasten und 4 Drehregler) | Die Seiten des Neo und vier Drehregler auf jeder Seite. |
+| Stream Deck + XL (9 × 4 Tasten und 6 Drehregler) | Die Tasten des XL in den Spalten 1 bis 8, dazu eine neunte Spalte und die sechs Drehregler (Abschnitt „Stream Deck + XL“ unten). |
 
-Das Stream Deck + XL ist ein anderes Gerät als das Stream Deck XL. Sein Profil hat in den Spalten 1 bis 8 genau die Tasten des XL, dazu eine neunte Spalte und die sechs Drehregler (Abschnitt „Stream Deck + XL“ unten). Noch nicht am Gerät erprobt.
-
-**Was liegt wo (im ZIP)?**
-- `Profile/Deutsch/<Gerät>/` und `Profile/English/<Gerät>/`: die Profildatei für dein Gerät.
-- `LIZENZEN.md`: Herkunft und Lizenz der Symbole und der Schrift.
+Das Stream Deck + XL ist ein anderes Gerät als das Stream Deck XL. Noch nicht an jedem Gerät erprobt; melde Probleme mit Gerät und Sprache bitte im Discord.
 
 ### Einrichten
-1. **Profil importieren:** Doppelklick auf die Datei öffnet die Stream-Deck-Software und legt das Profil an. Zeigt sich nichts, in der Stream-Deck-Software auf das Zahnrad › Reiter „Profile“ gehen und dort importieren.
-2. **Plugin installieren:** VerseKit installiert es selbst (Knopf „Stream Deck einrichten“ auf „Tasten & Stream Deck“). Danach gehen die Seitentasten, Contested Zones und die Zustandsanzeige von Overlay und Hauptfenster.
-3. **Kürzel in VerseKit einstellen:** VerseKit › Einstellungen › Tasten & Stream Deck › Tastenkürzel, ohne Strg, Alt oder Umschalt. Overlay (F13), Hauptfenster (F17) und Mining Scanner (F22) liegen im Profil als Plugin-Tasten; ihre Kürzel brauchst du nur für die Drehregler des Stream Deck + XL oder für eigene Tasten:
+1. **„Stream Deck einrichten“ in VerseKit anklicken** (Seite „Tasten & Stream Deck“). VerseKit installiert das Plugin.
+2. **Profil installieren:** Die Stream-Deck-Software fragt für jedes angeschlossene Gerät „Profil installieren?“. Sag ja. Ein Gerät, das du später ansteckst, bekommt sein Profil mit „Profil installieren“ in seiner Zeile.
+3. **Freigabe geben:** „Einrichten“ fragt, ob VerseKit die Zeilen für die Spieltelemetrie und das Auslösen von Aktionen in die `user.cfg` schreiben darf. Klick auf „Jetzt einschalten“. Läuft das Spiel gerade, trägt VerseKit sie nach dem Beenden ein. Sie gelten ab dem nächsten Start des Spiels. Fehlen sie, steht ein Hinweis mit demselben Knopf auf „Tasten & Stream Deck“ › „Stream Deck“.
+4. **Mit dem Spiel öffnen:** Das Profil ist mit `StarCitizen.exe` verknüpft und öffnet sich mit dem Spiel. Springt das Deck beim Fensterwechsel außerhalb des Spiels zu einem anderen Profil, ist eines deiner eigenen Profile für alle Programme als „Standard“ gesetzt; nimm „Standard“ dort heraus oder wähle VerseKit von Hand.
 
-| Funktion | Kürzel |
-|---|---|
-| Overlay ein- und ausblenden | F13 |
-| Raffinerie lesen | F14 |
-| Handle-Suche | F15 |
-| Spielbild | F16 |
-| Hauptfenster an/aus | F17 |
-| Bauplan erfassen | F18 |
-| Mein Lager scannen | F19 |
-| Staffellager scannen | F20 |
-| Mining-Scanner an/aus | F22 |
-| Overlay leeren | F23 |
-| Signatur anlernen | F24 |
+**Mehrere Stream Decks:** „Einrichten“ bietet jedem angeschlossenen Gerät sein Profil nacheinander an; ein später angestecktes Gerät bekommt es mit „Profil installieren“ in seiner Zeile.
 
-4. **Tasten im Spiel eintragen**, die ab Werk keine Taste haben (nächster Abschnitt).
-5. **„Zurück“ einstellen (nur XL, + XL und Mobile):** „Zurück“ links unten auf den sieben Hauptseiten soll das VerseKit-Profil verlassen und in dein eigenes Profil wechseln. Das Ziel ist leer, weil wir dein Profil nicht kennen: In der Stream-Deck-Software die Taste anklicken und bei „Profil“ dein eigenes Profil wählen.
-6. **Mit dem Spiel öffnen:** Die deutschen Profile für XL, + XL und Mobile sind mit dem Standard-Installationsort `C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\Bin64\StarCitizen.exe` verknüpft und öffnen sich mit dem Spiel. Alle anderen sind nicht verknüpft. Liegt dein Spiel woanders, oder willst du ein anderes Profil, stellst du das in der Stream-Deck-Software unter Zahnrad › „Profile“ › Dropdown „Anwendung“ ein. Nur ein Profil soll mit `StarCitizen.exe` verknüpft sein.
-   Springt das Deck außerhalb des Spiels bei jedem Fensterwechsel auf ein anderes Profil, ist dort ein eigenes Profil als „Standard“ für alle Programme gesetzt. Im Spiel bleibt VerseKit (das deutsche 8 × 4-Profil ist mit `StarCitizen.exe` verknüpft). Abhilfe: beim eigenen Profil „Standard“ entfernen, oder VerseKit von Hand wählen.
+![Der Hinweis in VerseKit mit dem Knopf „Jetzt einschalten“ (zu Schritt 3)](https://versekit.xharig.com/assets/streamdeck/freigabe.png)
 
-### Tasten, die du im Spiel selbst eintragen musst
-Unter Optionen › Tastenbelegung die Funktion suchen und die Kombination eintragen:
-
-| Spielname | Eintragen |
-|---|---|
-| Bergbaulaser wechseln (Umschalten) | Alt links+U |
-| Waffen-Operator-Modus umschalten | AltGr+F |
-| Raketen-Operator-Modus umschalten | AltGr+M |
-| Gewähltes Ziel sperren | AltGr+T |
-| Türen öffnen/schließen (Umschalten) | Alt links+O |
-| Türen verriegeln/entriegeln (Umschalten) | Alt links+V |
-| Quantum-Operator-Modus umschalten | AltGr+Q |
-| Sprungantrieb - Sprung anfordern | AltGr+J |
-| Versetztes Feuer - Ein / Aus umschalten | AltGr+B |
-| Geschützturm-E.S.P. Ein / Aus | AltGr+E |
-| Geschützturm - Geschwindigkeitsbegrenzer - Ein/Aus (Halten/Umschalten) | AltGr+V |
-| Zielhilfen unterdrücken (Halten) | AltGr+X |
-
-**Emotes** (Optionen › Tastenbelegung › Sozial - Emotes): Nur Ja, Nein und Stopp haben ab Werk eine Taste (Ziffernblock 4, 6, 2). Alle anderen trägst du selbst ein:
-
-| Emote | Eintragen |
-|---|---|
-| Winken / Salutieren / greet / Verbeugen | Strg links+F1 / F2 / F3 / F4 |
-| Achtung / Rührt euch | Strg links+F5 / F6 |
-| Kommen / wait | Strg links+F7 / F8 |
-| Zustimmen / Ablehnen / Zeigen | Strg links+F9 / F10 / F11 |
-| Hinsetzen | Strg links+F12 |
-| sleep / Lachen / Jubeln / Klatschen | Umschalt links+F1 / F2 / F3 / F4 |
-| Tanzen / Weinen / Wütend | Umschalt links+F5 / F6 / F7 |
-| Nach Luft schnappen / Gelangweilt / Pfeifen | Umschalt links+F10 / F11 / F12 |
-| flex (Muskeln zeigen) | Alt links+F12 |
-
-Gelangweilt und flex gibt es nur auf MK.2 und Neo; der Mini hat acht Emotes.
+### Sprechtasten
+Die Sprechtasten drücken die Taste, die in deiner Tastenbelegung des Spiels für die Aktion steht. Sonst trägst du nichts ein: Alle anderen Aktionen, auch die Gesten, nimmt das Spiel über seine Telemetrie an, dafür musst du im Spiel keine Tasten eintragen.
 
 ### Stream Deck + XL
-Spalten 1 bis 8 sind dieselben Tasten wie auf dem XL und dem iPad. Neu sind die neunte Spalte und die sechs Drehregler (links drehen, rechts drehen, drücken; was jeder Regler tut, steht auf seinem Streifen).
+In den Spalten 1 bis 8 liegen die Tasten des XL, neu sind die neunte Spalte und die sechs Drehregler (links drehen, rechts drehen, drücken; der Streifen jedes Reglers sagt, was er tut).
 
-Neunte Spalte: **Bergbau** Bergbaulaser-Leistung erhöhen / verringern, Scannen-Winkel erhöhen / verringern; **Bergung** Strahlabstand erhöhen / verringern, Desintegrationswerkzeug fokussieren, Fokussierte Bergungsmodifikatoren durchschalten; **Dogfight** Waffen, Schilde, Triebwerke - Verringern, Zuweisungen zurücksetzen; **Zu Fuß** Sekundärfeuer nachladen, FPS Unterlauf-Aufsatz Aktion; **Fahrzeug** Overlay, Spielbild, Hauptfenster. Freie Plätze tragen einen Platzhalter.
-
-Diese Funktionen haben ab Werk keine Taste, für Regler und neunte Spalte im Spiel eintragen:
-
-| Spielname | Eintragen |
-|---|---|
-| Bergbaulaser-Leistung erhöhen / verringern | Alt links+5 / Alt links+6 |
-| Scannen-Winkel erhöhen / verringern | Alt links+7 / Alt links+8 |
-| Strahlabstand erhöhen / verringern | AltGr+1 / AltGr+2 |
-| Desintegrationswerkzeug fokussieren | AltGr+3 |
-| Fokussierte Bergungsmodifikatoren durchschalten | AltGr+4 |
-| Zielwechsel - Feindliche - Zurück | AltGr+5 |
-
-Noch nicht am Gerät erprobt: ob die Regler links und rechts richtig herum senden und ob der Druck auf den Regler ankommt. Bitte melden, wenn etwas vertauscht ist.
+Die Regler: Pilot, Ort, Auftrag, Instrumente, Schiff, Leistung, VerseKit und auf der Seite Körper die Vitalwerte. Regler, die nur etwas anzeigen, lösen nie eine Spielaktion aus. Noch nicht an jedem Gerät erprobt: ob die Regler links und rechts richtig herum schicken und ob das Drücken des Reglers ankommt. Melde es bitte, wenn etwas vertauscht ist.
 
 ### Wo bin ich?
-In der Leiste unten trägt die Taste der aktuellen Seite einen gefüllten Balken. Auf Unterseiten (Emotes, Geschütz, Info) heißt „Zurück“ nach seinem Ziel („‹ Zu Fuß“, „‹ Flug“, „‹ Start“). Auf Mini und Neo zeigt die Seiten-Taste Seitennamen und Teil, auf der MK.2 das Namensschild. Die weiße Taste „Info“ auf der Startseite öffnet die Seite Info mit der Farblegende und dem Profilstand.
+Auf dem Stream Deck + XL wechseln die Bereiche links (Flug, Arbeit, Zu Fuß, VerseKit) zwischen den Seitengruppen. Auf den kleineren Geräten blättert die Taste oben links durch die Seiten einer Aufgabe. Die Version des Profils steht im Namen des Profils in der Stream-Deck-Software.
 
 ### Häufige Fragen
 
 #### Eine Taste tut im Spiel nichts
-Das Stream Deck schickt nur die Tastenkombination. Prüfe der Reihe nach: Läuft die Stream-Deck-Software? Hat die Funktion im Spiel unter Optionen › Tastenbelegung dieselbe Kombination wie die Taste? Steht sie in der Liste der Tasten, die du im Spiel selbst eintragen musst? Hast du im Spiel eine Kombination geändert, ohne die Taste im Stream Deck anzupassen?
+Prüfe der Reihe nach: Läuft die Stream-Deck-Software? Ist das Plugin installiert („Stream Deck einrichten“ in VerseKit)? Ist die Freigabe fürs Spiel gegeben (Hinweis „Jetzt einschalten“ in VerseKit, danach das Spiel neu starten)? Steht auf der Taste „FREIGABE FEHLT“ oder ein Stecker-Symbol (siehe unten)?
+
+#### Wie komme ich zu meinem eigenen Profil zurück?
+Mit einer Taste deines eigenen Profils, die dorthin wechselt, zum Beispiel deine Main-Taste mit der Aktion „Profil wechseln“ der Stream-Deck-Software. Ein Plugin darf deine eigenen Profile weder sehen noch nennen. Es kann nur nach „dem vorigen“ fragen, und das kennt die Stream-Deck-Software nur, wenn das Plugin selbst zum VerseKit-Profil gewechselt hat. Hast du von Hand gewechselt, gibt es keins. Ein langer Druck auf die Taste „VerseKit“ ist deshalb kein verlässlicher Rückweg.
+
+#### Was passiert, wenn ich Star Citizen beende?
+Das Plugin fragt beim Spielende nach dem vorigen Profil. Bist du von Hand ins VerseKit-Profil gekommen, kennt die Stream-Deck-Software kein voriges Profil, und das VerseKit-Profil bleibt stehen; wechsle mit deiner eigenen Main-Taste zurück. Beim Betreten des Profils öffnet sich die Seite „Zu Fuß“, im laufenden Spiel die Seite deines Sitzes, wenn VerseKit ihn kennt und die automatischen Seiten an sind.
+
+#### Ich habe mehrere VerseKit-Profile
+Die Stream-Deck-Software legt ein neues Profil neben das alte, und ein Plugin darf weder Profile löschen noch vom Spiel lösen. Lösche alte VerseKit-Profile selbst in der Stream-Deck-Software, sonst kann beim Spielstart das alte erscheinen. Der Name des neuen Profils trägt die VerseKit-Version, die es installiert hat.
+
+#### Auf einer Taste steht „FREIGABE FEHLT“
+Star Citizen nimmt die Aktion von VerseKit vielleicht noch nicht an. In VerseKit auf „Tasten & Stream Deck“ › „Stream Deck“ auf „Jetzt einschalten“ klicken und das Spiel neu starten.
+
+![Der Hinweis in VerseKit mit dem Knopf „Jetzt einschalten“](https://versekit.xharig.com/assets/streamdeck/freigabe.png)
 
 #### Auf einer Taste ist ein Stecker-Symbol
-Die Taste braucht das VerseKit-Plugin und ein laufendes VerseKit. Starte VerseKit. Bleibt der Stecker, in VerseKit auf „Tasten & Stream Deck“ noch einmal „Stream Deck einrichten“ klicken.
-
-#### „Sitz verlassen“ drückt Y statt Z
-Star Citizen nennt die Tasten nach der US-Tastatur. Das deutsche Profil sendet Z für die Taste, die das Spiel Y nennt, weil sie auf der deutschen Tastatur dort liegt. Spielst du mit US-Tastatur, nimm das englische Profil.
+Die Taste braucht VerseKit im Betrieb (die Tasten von VerseKit selbst: Seiten, Overlay, Hauptfenster, Mining Scanner). Starte VerseKit. Bleibt der Stecker, klicke in VerseKit auf „Tasten & Stream Deck“ noch einmal auf „Stream Deck einrichten“.
 
 #### Das iPad zeigt alte Tastenbilder
-Einmal das Profil wechseln und zurück. Hilft das nicht, die Stream-Deck-App auf dem iPad schließen und neu öffnen und prüfen, dass der Rechner im selben Netz ist.
+Wechsle das Profil einmal und zurück. Hilft das nicht, schließe die Stream-Deck-App auf dem iPad und öffne sie neu, und prüfe, ob der Computer im selben Netz ist.
 
 #### Warum feuern keine Waffen über das Deck?
-Eine Stream-Deck-Taste schickt Tastaturkombinationen, keine Mausklicks. Feuern liegt im Spiel auf der Maus und fehlt deshalb im Profil.
+Das Deck löst Aktionen des Spiels aus, keine Mausklicks. Das Feuern liegt im Spiel auf der Maus und ist deshalb nicht auf dem Deck.
 
 #### Kann ich Tasten selbst ändern?
-Ja, in der Stream-Deck-Software am Rechner. Ändere eine Kombination immer im Stream Deck und im Spiel gleich, sonst tut die Taste nichts. Exportiere dein geändertes Profil (Zahnrad › Profile › Rechtsklick › Exportieren), dann holst du es nach einem neuen Import jederzeit zurück.
+Ja, in der Stream-Deck-Software am Computer. Deine Änderungen wandern nicht in ein neues Profil: Das alte Profil bleibt in der Liste. Exportiere dein geändertes Profil (Zahnrad › Profile › Rechtsklick › Exportieren), dann hast du es jederzeit wieder.
 
 #### Geht das auch auf Mac oder Linux?
 Die Profile und das Plugin sind für Windows gebaut und dort erprobt.
 
+#### Wie bekomme ich das Profil auf weitere Stream Decks?
+In VerseKit hat Einstellungen › Tasten & Stream Deck › Stream Deck je angeschlossenem Gerät eine Zeile mit dem Knopf „Profil installieren“, auch für ein später angestecktes. Die Stream-Deck-App fragt dann, ob das Profil installiert werden soll.
+
+### Das neue Layout (Profil-Ausgabe 8)
+Das Plugin bietet jedem Stream Deck ein neu aufgebautes Profil an (Stream-Deck-Software: „Profil installieren?“). Dein altes Profil bleibt in der Liste, bis du es löschst; nichts wird überschrieben.
+- **Seiten nach Aufgabe:** Flug, Kampf, Bergbau, Bergung, Scannen, Schiff, Geschütz, Fahrzeug und Körper. Das Deck wechselt mit, wenn du den Sitz wechselst, und, wenn du es in VerseKit (Tasten & Stream Deck) einschaltest, auch mit der Arbeitsart (Flug, Kampf, Scannen, Bergbau, Bergung).
+- **Werte, Lampen und Schalter:** Wertetasten zeigen eine Zahl, einen Balken, einen Ring oder eine Skala; fehlt ein Wert, steht ein Strich, nie eine Null. Warnlampen wechseln bei Warnung und Gefahr die Farbe. Schalter folgen dem Stand im Spiel; wo das Spiel keinen Stand liefert, ist die Taste eine reine Aktionstaste.
+- **Regler (Stream Deck + und + XL):** Pilot, Ort, Auftrag, Instrumente, Schiff, Leistung, VerseKit und auf der Seite Körper die Vitalwerte (Alle, Sauerstoff, Hunger/Durst, Temperatur). Regler, die nur etwas anzeigen, lösen nie eine Spielaktion aus.
+- **Kleinere Geräte:** Was nicht auf eine Seite passt, steht auf Folgeseiten („Name 2“); alles, was dein altes Profil hatte, steht auf den Seiten „Weitere Aktionen“. Auf Neo, Plus und Mini blättert die Taste oben links durch die Seiten einer Aufgabe.
+- **Regler Leistung:** Ein kurzer Druck dreht zum nächsten Reiter, ein langer Druck führt die Aktion des Reiters aus, Drehen stellt die Leistung des Reiters ein.
+- Noch nicht an jedem Gerät erprobt. Melde Probleme mit Gerät und Sprache bitte im Discord.
+
 ### Update-Verlauf
 
+#### 5.13.0 (Profil-Ausgabe 8)
+- Neues Layout für alle Stream Decks (Seiten nach Aufgabe, Wertetasten, Warnlampen, Schalter, Regler für Pilot, Ort, Schiff, Leistung, VerseKit und Vitalwerte). Das Profil wird dir noch einmal angeboten; das alte bleibt erhalten.
+- Die Tasten gehen direkt über das Spiel (193 Spielaktionen zur Auswahl) und laufen auch ohne VerseKit; nur die Sprechtasten bleiben ein Tastendruck.
+- Die Spieltelemetrie kann von einem anderen PC kommen; „Einrichten“ schreibt die Freigabe nach deinem Ja in die `user.cfg`.
+- Bernstein als siebte Hauptfarbe; Namen und der Kontostand auf den Reglern lesen sich besser.
+- Türschloss, Boost und Schalterstände zeigen den Stand im Spiel.
+- Der Regler Leistung blättert mit einem kurzen Druck durch seine Reiter, Radar und Lebenserhaltung eingeschlossen.
+- Das Deck kann auch deiner Arbeitsart folgen.
+
 #### 5.12.0 (Profil-Ausgabe 5)
-- Vier Regler mit Reitern (Pilot, Auftragskarte, Navigation, Instrumente): das Stream Deck + XL bekommt die Seite „Regler“, das Stream Deck + ein eigenes Profil mit den Seiten des Neo und den vier Reglern auf jeder Seite. Beide Profile werden dir einmal neu angeboten.
-- Licht, Türen, Landeanfrage und Fahrwerk gehen auf Wunsch über die Telemetrie des Spiels, nur wenn du die Taste selbst drückst. Dafür muss im Spiel „Spieltelemetrie-Aktionen“ auf Ja stehen.
-- Neue Taste „CrimeStat“ und Spielsymbole bei der Telemetrie.
+- Vier Regler mit Reitern (Pilot, Auftragskarte, Navigation, Instrumente): Das Stream Deck + XL bekommt die Seite „Regler“, das Stream Deck + ein eigenes Profil mit den Seiten des Neo und den vier Reglern auf jeder Seite. Beide Profile werden dir noch einmal angeboten.
+- Licht, Türen, die Landeanfrage und das Fahrwerk gehen auf Wunsch über die Spieltelemetrie, nur wenn du die Taste selbst drückst. Dafür muss im Spiel „Spieltelemetrie-Aktionen“ auf Ja stehen.
+- Neue Taste „CrimeStat“ und Spielsymbole für die Telemetrie.
 
-#### 5.8.0 (Profil-Ausgabe 4)
-- Farben frei wählbar (bunt, eine Farbe, je Art oder je Taste); die Stream-Deck-Software fragt einmal je Gerät „Profil installieren?“.
-- Größere Schrift, Regler zeigen Werte, neue Seite „Telemetrie“, Tasten färben sich nach Stand, die Seite folgt deinem Sitz.
-- „aUEC“ zeigt den Kontostand.
-- Behoben: Tasten kamen bei geschlossenem VerseKit einzeln über Minuten, ein langsamer Seitenwechsel sperrte die Seitentasten, bei zwei Geräten bekam nur eines das neue Profil.
-
-#### 5.7.0
-- Erste Fassung: Profile für Stream Deck Mini, Neo, MK.2, XL, + XL und Mobile, je auf Deutsch und Englisch.
-- Das VerseKit-Plugin öffnet Seiten in VerseKit, zeigt Contested Zones und den Zustand von Overlay, Hauptfenster und Mining Scanner.
+#### 5.7.0 (bis Profil-Ausgabe 4)
+- Freie Farben (bunt, eine Farbe, je Art oder je Taste), größere Schrift, eine Seite „Telemetrie“ und Tasten, die mit dem Stand die Farbe wechseln.
+- Erste Fassung: Profile für Stream Deck Mini, Neo, MK.2, XL, + XL und Mobile, je auf Deutsch und Englisch; das VerseKit-Plugin öffnet Seiten in VerseKit und zeigt den Zustand von Overlay, Hauptfenster und Mining Scanner.
 
 ### Rückmeldung
-Fehler, fehlende Tasten oder Wünsche bitte im VerseKit-Discord melden, am besten mit Gerät, Sprache des Profils und einem Bild.
+Melde Fehler, fehlende Tasten oder Wünsche im VerseKit-Discord, am besten mit Gerät, Profilsprache und einem Bild.

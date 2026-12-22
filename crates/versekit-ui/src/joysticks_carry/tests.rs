@@ -39,7 +39,12 @@ const PROFILE: &str = r#"<ActionMaps>
 </ActionMaps>"#;
 
 fn held(action: &str, group: &str, lines: &[&str]) -> Held {
-    Held { action: action.into(), group: group.into(), lines: lines.iter().map(|l| (*l).to_string()).collect() }
+    Held {
+        action: action.into(),
+        group: group.into(),
+        lines: lines.iter().map(|l| (*l).to_string()).collect(),
+        ..Held::default()
+    }
 }
 
 /// The bindings the file holds: the doors on the key of the port locks, the self destruct on the key the eject wants.
@@ -70,7 +75,14 @@ fn profile() -> Profile {
 
 fn place(channel: &str, origin: Origin, own: bool, source: &[Held]) -> Source {
     let target = target();
-    Source { channel: channel.into(), origin, own, gaps: diff(source, &target, &profile()), target: target.into() }
+    Source {
+        channel: channel.into(),
+        origin,
+        own,
+        gaps: diff(source, &target, &profile()),
+        target: target.into(),
+        deck: Vec::new(),
+    }
 }
 
 fn state() -> CarryState {
@@ -216,6 +228,21 @@ fn the_card_says_in_one_sentence_how_many_keys_come_back_and_lists_them_in_plain
 }
 
 #[test]
+fn the_column_now_says_what_the_file_holds_and_not_bound_where_it_holds_nothing() {
+    let _language = crate::language_lock();
+    for language in [Choice::De, Choice::En] {
+        set_thread_language(language);
+        let shown = drawn(&mut state(), None);
+        // The port locks hold nothing now; the doors hold the key the port locks come back on.
+        assert!(shown.contains(&t("s_bc_leer")), "{shown:?} ({language:?})");
+        let key = versekit_core::joysticks_carry::readable("kb1_rctrl+np_1");
+        let on_screen = shown.iter().filter(|s| **s == key).count();
+        assert_eq!(on_screen, 2, "the doors now, the port locks after: {shown:?} ({language:?})");
+    }
+    set_thread_language(Choice::Auto);
+}
+
+#[test]
 fn one_key_says_key_and_not_keys() {
     let _language = crate::language_lock();
     for language in [Choice::De, Choice::En] {
@@ -284,6 +311,356 @@ fn a_click_on_the_button_asks_for_the_carrying_once_and_while_the_game_runs_it_d
     // The reason stands once, next to the button, and not once per row.
     let shown = drawn(&mut state(), Some(&reason));
     assert_eq!(shown.iter().filter(|s| **s == reason).count(), 1, "{shown:?}");
+    set_thread_language(Choice::Auto);
+}
+
+#[test]
+fn the_calm_button_keeps_the_state_of_now_by_the_same_act_as_remembering_and_warns_about_the_ticked_rows() {
+    let _language = crate::language_lock();
+    for language in [Choice::De, Choice::En] {
+        set_thread_language(language);
+        let (asked, _) = clicked(state(), None, vec![t("s_bc_so_lassen")], &[]);
+        assert_eq!(asked, Some(CarryAct::Remember), "the same act as the button of the memory");
+        let shown = drawn(&mut state(), None);
+        assert!(shown.contains(&said("s_bc_so_lassen_haken", 3)), "the ticked rows are named: {shown:?}");
+        // With every tick taken off nothing is said about ticked rows.
+        let mut off = state();
+        let key = source_key(&off.found[0]);
+        for gap in off.found[0].gaps.clone() {
+            off.off.insert((key.clone(), gap.action));
+        }
+        let shown = drawn(&mut off, None);
+        assert!(shown.iter().all(|s| !s.contains(&said("s_bc_so_lassen_haken", 0))), "{shown:?}");
+        assert!(shown.contains(&t("s_bc_so_lassen")), "the button stays: {shown:?}");
+    }
+    set_thread_language(Choice::Auto);
+}
+
+/// Draws the block of the keys an older version took, clicks `words`; gives what was asked and what was drawn.
+fn taken_after(state: CarryState, words: Vec<String>) -> (Option<CarryAct>, Vec<String>) {
+    let mut harness = Harness::builder()
+        .with_size(vec2(760.0, 700.0))
+        .with_context_setup(crate::install)
+        .with_accessibility_check(false)
+        .allow_missing_glyphs()
+        .build_ui_state(
+            move |ui, asked: &mut Option<CarryAct>| {
+                let scheme = versekit_core::theme::current();
+                if let Some(act) = show_taken(ui, scheme, &state, Some(&names()), None) {
+                    *asked = Some(act);
+                }
+            },
+            None,
+        );
+    harness.run_steps(3);
+    for word in words {
+        harness.get_all_by_label(&word).next().unwrap_or_else(|| panic!("{word:?} is on the screen")).click();
+        harness.run_steps(3);
+    }
+    (harness.state().clone(), Vec::new())
+}
+
+#[test]
+fn a_row_whose_key_another_action_holds_is_no_dead_end_but_can_be_shared_or_taken_by_a_click() {
+    let _language = crate::language_lock();
+    for language in [Choice::De, Choice::En] {
+        set_thread_language(language);
+        // Only the eject is lost, and its key is the self destruct's: nothing can go in by the plain button.
+        let only = || CarryState {
+            found: vec![place("LIVE", Origin::Copy, true, &[held("v_eject", "spaceship_general", &["kb1_rctrl+8"])])],
+            looked: true,
+            ..CarryState::default()
+        };
+        let shown = drawn(&mut only(), None);
+        assert!(shown.contains(&tf("s_bc_nur_belegt", &[("0", Arg::from(1_usize))])), "{shown:?}");
+        assert!(shown.contains(&t("s_bc_zusaetzlich")) && shown.contains(&t("s_bc_ersetzen")), "{shown:?}");
+        let (asked, _) = clicked(only(), None, vec![t("s_bc_zusaetzlich")], &[]);
+        assert!(matches!(asked, Some(CarryAct::Share { index: 0, replace: false, .. })), "{asked:?}");
+        let (asked, _) = clicked(only(), None, vec![t("s_bc_ersetzen")], &[]);
+        assert!(matches!(asked, Some(CarryAct::Share { index: 0, replace: true, .. })), "{asked:?}");
+        // While the game runs nothing is asked.
+        let (asked, _) = clicked(only(), Some(t("s_bc_weg")), vec![t("s_bc_ersetzen")], &[]);
+        assert_eq!(asked, None);
+    }
+    set_thread_language(Choice::Auto);
+}
+
+/// The list "Tap or press" at the usual widths and a narrow one, in both languages: in a wide window one line per
+/// binding with the button in the same line, all buttons at the same place and as wide as each other; sticks come
+/// before the keyboard; narrow, nothing runs out of the window.
+#[test]
+fn the_list_tap_or_press_has_one_line_per_binding_with_equal_buttons_at_every_width() {
+    let _language = crate::language_lock();
+    for language in [Choice::De, Choice::En] {
+        set_thread_language(language);
+        let line = |action: &str, line: &str, mode: Option<&str>| mode::ModeLine {
+            action: action.into(),
+            group: "seat_general".into(),
+            line: line.into(),
+            mode: mode.map(str::to_string),
+        };
+        for width in [1960.0_f32, 1412.0, 420.0] {
+            let state = CarryState {
+                modes: vec![
+                    (line("v_toggle_mining_mode", "kb1_m", None), mode::Behaviour::Tap(250)),
+                    (line("v_toggle_all_doors", "js1_button5", None), mode::Behaviour::Tap(250)),
+                    (line("v_toggle_flight_mode", "js2_button7", Some("tap")), mode::Behaviour::Tap(250)),
+                    (line("v_toggle_scan_mode", "kb1_n", None), mode::Behaviour::Tap(250)),
+                ],
+                looked: true,
+                ..CarryState::default()
+            };
+            let mut harness = Harness::builder()
+                .with_size(vec2(width, 900.0))
+                .with_context_setup(crate::install)
+                .with_accessibility_check(false)
+                .allow_missing_glyphs()
+                .build_ui_state(
+                    move |ui, _: &mut ()| {
+                        let scheme = versekit_core::theme::current();
+                        show_modes(ui, scheme, &state, Some(&names()), None);
+                    },
+                    (),
+                );
+            harness.run_steps(4);
+            let buttons: Vec<Rect> =
+                harness.get_all_by_label(&t("s_bz_auf_druecken")).map(|node| node.rect()).collect();
+            assert_eq!(buttons.len(), 4, "{language:?} {width}: a button for every binding");
+            for rect in &buttons {
+                assert!(rect.right() <= width + 0.5 && rect.left() >= 0.0, "{language:?} {width}: inside the window");
+            }
+            if width >= 560.0 {
+                let (left, wide) = (buttons[0].left(), buttons[0].width());
+                for rect in &buttons {
+                    assert!((rect.left() - left).abs() < 0.6, "{language:?} {width}: buttons stand under each other");
+                    assert!(
+                        (rect.width() - wide).abs() < 0.6,
+                        "{language:?} {width}: buttons are as wide as each other"
+                    );
+                }
+                // Sticks first (js1, js2), then the keyboard: the buttons stand top to bottom in that order, one
+                // line apart and no line twice as high as needed.
+                let tops: Vec<f32> = buttons.iter().map(|rect| rect.top()).collect();
+                assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{language:?} {width}: in order {tops:?}");
+                let height = buttons[0].height();
+                assert!(
+                    // A binding with a value of its own has a second button below the first: two buttons high at most.
+                    tops.windows(2).all(|pair| pair[1] - pair[0] < height * 2.0 + 12.0),
+                    "{language:?} {width}: one line per binding, not two {tops:?} (button {height})"
+                );
+                let (stick_text, keyboard_text) = (carry::readable("js1_button5"), carry::readable("kb1_m"));
+                let stick = harness.get_all_by_label_contains(&stick_text).next().expect("stick line");
+                let keyboard = harness.get_all_by_label_contains(&keyboard_text).next().expect("keyboard line");
+                assert!(stick.rect().top() < keyboard.rect().top(), "{language:?} {width}: sticks before the keyboard");
+            }
+        }
+    }
+    set_thread_language(Choice::Auto);
+}
+
+#[test]
+fn the_list_tap_or_press_says_how_each_line_is_taken_and_asks_for_one_line_only() {
+    let _language = crate::language_lock();
+    for language in [Choice::De, Choice::En] {
+        set_thread_language(language);
+        let line = |action: &str, mode: Option<&str>| mode::ModeLine {
+            action: action.into(),
+            group: "seat_general".into(),
+            line: "js1_button5".into(),
+            mode: mode.map(str::to_string),
+        };
+        let with = || CarryState {
+            modes: vec![
+                (line("v_toggle_mining_mode", None), mode::Behaviour::Tap(250)),
+                (line("v_toggle_all_doors", Some("press")), mode::Behaviour::Press),
+                (line("v_target_cycle", None), mode::Behaviour::Tap(250)),
+            ],
+            looked: true,
+            ..CarryState::default()
+        };
+        let mut drawn = Vec::new();
+        let state = with();
+        let mut harness = Harness::builder()
+            .with_size(vec2(760.0, 700.0))
+            .with_context_setup(crate::install)
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .build_ui_state(
+                move |ui, asked: &mut Option<CarryAct>| {
+                    let scheme = versekit_core::theme::current();
+                    if let Some(act) = show_modes(ui, scheme, &state, Some(&names()), None) {
+                        *asked = Some(act);
+                    }
+                },
+                None,
+            );
+        harness.run_steps(3);
+        drawn.push(harness.query_by_label(&t("s_bz_auf_druecken")).is_some());
+        drawn.push(harness.query_by_label(&t("s_bz_zurueck")).is_some());
+        assert_eq!(drawn, [true, true], "one line offers press, the other the way back");
+        assert!(harness.query_by_label(&t("s_bz_seit_5")).is_some(), "the ones 5.0 moved come first");
+        assert!(
+            harness.query_by_label_contains(&tf("s_bz_rest", &[("0", Arg::from(1usize))])).is_some(),
+            "an action that was always on the tap stands folded below"
+        );
+        harness.get_all_by_label(&t("s_bz_auf_druecken")).next().expect("button").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().clone(), Some(CarryAct::SetMode { at: 0, press: true }));
+        harness.get_all_by_label(&t("s_bz_zurueck")).next().expect("button").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().clone(), Some(CarryAct::SetMode { at: 1, press: false }));
+        assert!(!CarryState::default().shows_modes());
+        assert!(with().shows_modes());
+    }
+    set_thread_language(Choice::Auto);
+}
+
+#[test]
+fn the_keys_an_older_version_took_come_with_two_buttons_and_nothing_where_there_are_none() {
+    let _language = crate::language_lock();
+    for language in [Choice::De, Choice::En] {
+        set_thread_language(language);
+        let gap = carry::Gap {
+            action: "v_toggle_all_doors".into(),
+            to: "seat_general".into(),
+            kind: carry::Kind::Different,
+            wanted: vec!["kb1_lshift+r".into()],
+            now: vec!["kb1_lalt+1".into()],
+            conflicts: Vec::new(),
+            spare: Vec::new(),
+            extras: Vec::new(),
+        };
+        let with = || CarryState { taken: vec![gap.clone()], looked: true, ..CarryState::default() };
+        assert_eq!(taken_after(with(), vec![t("s_bt_zurueck")]).0, Some(CarryAct::TakenBack));
+        assert_eq!(taken_after(with(), vec![t("s_bt_lassen")]).0, Some(CarryAct::TakenLeave));
+        assert_eq!(taken_after(with(), Vec::new()).0, None, "nothing happens by itself");
+        assert!(with().shows_taken());
+        assert!(!CarryState::default().shows_taken(), "after the decision the list is empty and nothing shows");
+    }
+    set_thread_language(Choice::Auto);
+}
+
+#[test]
+fn after_remembering_no_older_place_is_offered_by_itself_but_a_pick_by_hand_shows_everything() {
+    let _language = crate::language_lock();
+    set_thread_language(Choice::De);
+    // A remembered state exists and has nothing lost; an older copy of this channel does.
+    let mut state = CarryState {
+        found: vec![place("LIVE", Origin::Copy, true, &kept())],
+        memory: Some(found(true)),
+        looked: true,
+        ..CarryState::default()
+    };
+    assert_eq!(state.current(), None, "the decision of the player stands");
+    assert!(state.marks().iter().all(|(_, mark)| matches!(mark, Mark::Moved { .. })), "no orange for older losses");
+    assert_eq!(state.stick_lost().total, 0);
+    let shown = drawn(&mut state, None);
+    assert!(shown.iter().any(|s| s.starts_with(&t("s_bc_alles_da"))), "{shown:?}");
+    assert!(shown.iter().all(|s| !s.contains(DOORS)), "{shown:?}");
+    // By hand the player picks the older place and sees all of it.
+    state.picked = Some(source_key(&state.found[0]));
+    assert_eq!(state.current(), Some(0));
+    assert!(drawn(&mut state, None).iter().any(|s| s.contains(DOORS)));
+    // What is lost after remembering shows up again.
+    let after = CarryState {
+        found: vec![place("LIVE", Origin::Remembered("10.12.2026".into()), true, &kept())],
+        memory: Some(found(true)),
+        looked: true,
+        ..CarryState::default()
+    };
+    assert_eq!(after.current(), Some(0));
+    // Without a remembered state the copy is offered as before.
+    let mut before = CarryState { found: vec![place("LIVE", Origin::Copy, true, &kept())], ..CarryState::default() };
+    before.memory = Some(found(false));
+    assert_eq!(before.current(), Some(0));
+    set_thread_language(Choice::Auto);
+}
+
+/// With nothing ticked the button is locked and says why on hover (not only silent); a click asks for nothing.
+#[test]
+fn the_button_is_locked_with_nothing_ticked_and_says_why_on_hover() {
+    let _language = crate::language_lock();
+    set_thread_language(Choice::De);
+    let none = || {
+        let mut none = state();
+        let key = source_key(&none.found[0]);
+        for action in ["v_toggle_all_doors", "v_toggle_all_portlocks", "v_eject"] {
+            none.off.insert((key.clone(), action.into()));
+        }
+        none
+    };
+    let zero = said("s_bc_uebernehmen", 0);
+    let reason = t("s_bc_nichts");
+    // The click asks for nothing.
+    let (asked, seen) = clicked(none(), None, vec![zero.clone()], &[zero.as_str()]);
+    assert_eq!(asked, None, "nothing to carry over, nothing asked");
+    assert_eq!(seen, std::slice::from_ref(&zero), "the button stands there with its zero");
+    // Hovered, it says why.
+    let hovered = |state: CarryState| {
+        let mut state = state;
+        let mut harness = Harness::builder()
+            .with_size(vec2(760.0, 900.0))
+            .with_context_setup(crate::install)
+            .with_accessibility_check(false)
+            .allow_missing_glyphs()
+            .build_ui(move |ui| {
+                let scheme = versekit_core::theme::current();
+                let _ = show(ui, scheme, &mut state, Some(&names()), None);
+            });
+        harness.run_steps(3);
+        harness.get_all_by_label(&zero).next().expect("button").hover();
+        harness.run_steps(5);
+        harness.query_by_label(&reason).is_some()
+    };
+    assert!(hovered(none()), "the reason shows on hover");
+    // With something ticked there is no such reason on hover.
+    let ticked = said("s_bc_uebernehmen", 3);
+    let (asked, _) = clicked(state(), None, vec![ticked], &[]);
+    assert_eq!(asked, Some(CarryAct::Carry(0)));
+    set_thread_language(Choice::Auto);
+}
+
+/// Choosing another place in the list shows what that place holds, and the choice stays.
+#[test]
+fn choosing_another_place_changes_the_card_to_what_that_place_holds() {
+    let _language = crate::language_lock();
+    set_thread_language(Choice::De);
+    // Its own loss, which the first place does not put back: the doors on another key.
+    let few = vec![held("v_toggle_all_doors", "spaceship_general", &["kb1_g"])];
+    let found = versekit_core::joysticks_carry::arrange(vec![
+        place("LIVE", Origin::Copy, true, &kept()),
+        place("PTU", Origin::Channel, false, &few),
+    ]);
+    let both = CarryState { found, looked: true, ..CarryState::default() };
+    assert_eq!(both.found.len(), 2);
+    assert_eq!(both.current(), Some(0), "the own channel comes first");
+    let (first, other) = (source_key(&both.found[0]), source_key(&both.found[1]));
+    let three = said("s_bc_uebernehmen", 3);
+    let one = said("s_bc_uebernehmen_eins", 1);
+    let mut harness = Harness::builder()
+        .with_size(vec2(760.0, 900.0))
+        .with_context_setup(crate::install)
+        .with_accessibility_check(false)
+        .allow_missing_glyphs()
+        .build_ui_state(
+            |ui, state: &mut CarryState| {
+                let scheme = versekit_core::theme::current();
+                let _ = show(ui, scheme, state, Some(&names()), None);
+            },
+            both,
+        );
+    harness.run_steps(3);
+    assert!(harness.query_by_label(&three).is_some(), "the first place brings three keys");
+    harness.get_by_role_and_label(egui::accesskit::Role::ComboBox, &t("s_bc_quelle")).click();
+    harness.run_steps(3);
+    let named = source_name(&harness.state().found[1]);
+    harness.get_all_by_label(&named).last().expect("the place in the list").click();
+    harness.run_steps(5);
+    assert_eq!(harness.state().picked.as_deref(), Some(other.as_str()), "the choice is kept");
+    assert_ne!(first, other);
+    assert_eq!(harness.state().current(), Some(1));
+    assert!(harness.query_by_label(&three).is_none(), "nothing of the first place stays");
+    assert!(harness.query_by_label(&one).is_some(), "the other place brings its one key");
     set_thread_language(Choice::Auto);
 }
 
@@ -370,6 +747,9 @@ fn the_message_after_carrying_says_binding_for_one_and_bindings_for_more() {
         assert_eq!(carried_text(1, "k.xml"), one);
         assert_eq!(carried_text(3, "k.xml"), with("s_bc_fertig", 3));
         assert_ne!(one, with("s_bc_fertig", 1));
+        // Without a copy of the old file the message does not end on "Copy of the old file: ".
+        assert_eq!(carried_text(1, ""), t("s_bc_fertig_ohne_eins"));
+        assert_eq!(carried_text(3, ""), tf("s_bc_fertig_ohne", &[("0", Arg::from(3_usize))]));
         assert!(one.starts_with("1 "), "{one}");
     }
     set_thread_language(Choice::Auto);

@@ -4750,7 +4750,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-core"
-version = "5.11.0"
+version = "5.13.0"
 dependencies = [
  "argon2",
  "base64",
@@ -4772,7 +4772,7 @@ dependencies = [
 
 [[package]]
 name = "versekit-gamedata"
-version = "5.11.0"
+version = "5.13.0"
 dependencies = [
  "p4kx-archive",
  "p4kx-cryxml",
@@ -4786,8 +4786,9 @@ dependencies = [
 
 [[package]]
 name = "versekit-ui"
-version = "5.11.0"
+version = "5.13.0"
 dependencies = [
+ "ab_glyph",
  "eframe",
  "egui",
  "egui_extras",

@@ -554,6 +554,146 @@ fn a_value_too_wide_for_its_tile_falls_back_to_the_short_one_and_is_never_cut() 
     set_thread_language(Choice::De);
 }
 
+/// What the tile of `entry` with `reading` draws in a box of `width` by `height`: the box and each text of it, its
+/// place and whether it ends in "…".
+fn drawn_in_box(
+    ctx: &egui::Context,
+    entry: &Entry,
+    reading: &Reading,
+    (width, height): (f32, f32),
+) -> (egui::Rect, Vec<(String, egui::Rect, bool)>) {
+    let scheme = versekit_core::theme::current();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+        ..Default::default()
+    };
+    let mut room = egui::Rect::NOTHING;
+    let mut output = ctx.run_ui(input, |ui| {
+        ui.allocate_ui(egui::vec2(width, height), |tile| {
+            room = egui::Rect::from_min_size(tile.cursor().min, egui::vec2(width, height));
+            reading_tile(tile, scheme, entry, Some(reading.clone()), &Limits::default());
+        });
+    });
+    output.textures_delta.clear();
+    let mut drawn = Vec::new();
+    for clipped in &output.shapes {
+        if let egui::Shape::Text(text) = &clipped.shape {
+            drawn.push((
+                text.galley.text().to_string(),
+                egui::Rect::from_min_size(text.pos, text.galley.size()),
+                text.galley.elided,
+            ));
+        }
+    }
+    (room, drawn)
+}
+
+/// A text as long as a name of the game can be, for a value of text: the path of a location as the game writes it,
+/// else a long name.
+fn long_reading(entry: &Entry) -> Reading {
+    let path = ["Stanton System", "Hurston", "Lorville", "Teasa Spaceport Administration Office Level 3"];
+    match entry.source {
+        catalog::Source::Names(_) => Reading::Text(path.join(" › ")),
+        _ => Reading::Text("Aegis Dynamics Idris-P Frigate Wardog Edition Without End".to_string()),
+    }
+}
+
+/// Every value of text, as long as it can be, in every size of the tile from the smallest to the largest and in both
+/// languages: what a tile writes stands within it (the reading `elided` marks a text that ends in "…"), never run out
+/// of it left or right, and a place stands whole where the tile has room for it.
+#[test]
+fn a_long_text_value_stands_within_every_size_of_its_tile() {
+    let _guard = crate::language_lock();
+    let ctx = context();
+    for choice in [Choice::De, Choice::En] {
+        set_thread_language(choice);
+        for entry in catalog::CATALOG.iter().filter(|e| {
+            matches!(
+                e.source,
+                catalog::Source::Text(_)
+                    | catalog::Source::FirstText(..)
+                    | catalog::Source::Names(_)
+                    | catalog::Source::Progress(..)
+            )
+        }) {
+            let reading = long_reading(entry);
+            for width in [56.0, 70.0, 90.0, 110.0, 140.0, 220.0, 320.0] {
+                for height in [56.0, 80.0, 120.0, 200.0, 300.0] {
+                    let (room, drawn) = drawn_in_box(&ctx, entry, &reading, (width, height));
+                    assert!(!drawn.is_empty(), "{choice:?} {} {width}x{height}: draws nothing", entry.key);
+                    for (text, place, _) in &drawn {
+                        assert!(
+                            room.expand(0.5).contains_rect(*place),
+                            "{choice:?} {} {width}x{height}: {text} stands out of {room:?}: {place:?}",
+                            entry.key
+                        );
+                    }
+                }
+            }
+        }
+    }
+    set_thread_language(Choice::De);
+}
+
+/// The location in a tile: the place alone, the last name of the path, large and whole; the system before it and the
+/// whole path only on hover. Where the place does not fit one row it takes two, and where it does not fit two it ends
+/// in "…".
+#[test]
+fn the_location_tile_writes_the_place_alone_whole_in_the_room_of_the_overview() {
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let ctx = context();
+    let entry = catalog::entry("ort").unwrap();
+    let reading = Reading::Text("Nyx System › Nyx › People's Service Station Alpha".to_string());
+    // Roomy: the place whole in one row, nothing of the path before it.
+    let (room, drawn) = drawn_in_box(&ctx, entry, &reading, (320.0, 200.0));
+    let (_, place, _) = drawn
+        .iter()
+        .find(|(text, _, _)| text == "People's Service Station Alpha")
+        .unwrap_or_else(|| panic!("the place: {drawn:?}"));
+    assert!(drawn.iter().all(|(text, _, _)| !text.contains('›') && !text.contains("Nyx")), "{drawn:?}");
+    assert!(room.contains_rect(*place));
+    // Narrow: two rows of the place, none cut where they fit.
+    let (room, drawn) = drawn_in_box(&ctx, entry, &reading, (120.0, 200.0));
+    let rows = drawn.iter().find(|(text, _, _)| text == "People's Service Station Alpha").expect("the place");
+    assert!(room.expand(0.5).contains_rect(rows.1), "{drawn:?}");
+    assert!(!rows.2, "two rows hold it without dots: {drawn:?}");
+    // Too narrow for two rows: ends in dots, within the tile.
+    let (room, drawn) = drawn_in_box(&ctx, entry, &reading, (56.0, 200.0));
+    assert!(drawn.iter().any(|(_, _, elided)| *elided), "dots where nothing else fits: {drawn:?}");
+    assert!(drawn.iter().all(|(_, place, _)| room.expand(0.5).contains_rect(*place)), "{drawn:?}");
+}
+
+/// The tile of the location in four sizes as a picture: kept where `VERSEKIT_PICTURES` names a folder.
+#[test]
+fn the_location_tile_in_pictures() {
+    use crate::test_picture::{dark_and_light, frame, keep};
+    let _guard = crate::language_lock();
+    set_thread_language(Choice::De);
+    let scheme = dark_and_light()[0];
+    let ctx = egui::Context::default();
+    crate::install(&ctx);
+    crate::apply(&ctx, scheme);
+    let entry = catalog::entry("ort").unwrap();
+    let reading = Reading::Text("Universe System › Nyx › People's Service Station".to_string());
+    let image = frame(&ctx, scheme, egui::vec2(760.0, 260.0), 1.0, |ui| {
+        ui.horizontal_top(|row| {
+            for (width, height) in [(110.0, 110.0), (150.0, 150.0), (230.0, 150.0), (150.0, 230.0)] {
+                let (rect, _) = row.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+                let line = Stroke::new(1.0, color(scheme.line));
+                row.painter().rect_stroke(rect, 6.0, line, egui::StrokeKind::Inside);
+                let mut tile = row.new_child(egui::UiBuilder::new().max_rect(rect.shrink(4.0)));
+                reading_tile(&mut tile, scheme, entry, Some(reading.clone()), &Limits::default());
+            }
+        });
+    });
+    let bright = image.pixels().filter(|p| p.0[..3] != image.get_pixel(0, 0).0[..3]).count();
+    assert!(bright > 1_000, "the tiles are drawn ({bright} pixels differ from the ground)");
+    if let Some(path) = keep(&image, "standort-kachel.png") {
+        eprintln!("picture: {}", path.display());
+    }
+}
+
 /// The card snaps to halves of a cell across and down, within its steps.
 #[test]
 fn the_card_snaps_to_halves_of_a_cell() {

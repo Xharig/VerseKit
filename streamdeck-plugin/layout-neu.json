@@ -1,0 +1,1174 @@
+{
+ "gruppen": [
+  {
+   "name": "Flug",
+   "pages": [
+    {
+     "name": "Flug",
+     "rows": [
+      [
+       "Tempo|v|tempo",
+       "Schilde|v|schilde",
+       "Hülle|v|zustand",
+       "Wasserstoff|v|wasserstoff",
+       "Quantum|v|quantum",
+       "Boost|v|boost_vorrat",
+       "Modus|v|modus+v_master_mode_set_nav+v_master_mode_set_scm"
+      ],
+      [
+       "Treffer|w|!warn_hit",
+       "Nähe|w|!warn_prox",
+       "Waffen|w|!warn_wpn",
+       "Schild|w|!warn_shld",
+       "Rakete|w|!warn_misl",
+       "Antrieb|w|!warn_thr",
+       "Radar|w|!warn_radr"
+      ],
+      [
+       "Fahrwerk|s|v_toggle_landing_system+fahrwerk",
+       "VTOL|s|v_vtol_toggle",
+       "Umbau|s|v_transform_cycle",
+       "Licht|s|v_lights",
+       "Restlicht|s|v_light_amplification_toggle",
+       "Entkoppelt|s|v_ifcs_vector_decoupling_toggle",
+       "Tempolimit|s|v_ifcs_speed_limiter_toggle"
+      ],
+      [
+       "Bereit|a|v_flightready",
+       "Ping|a|v_invoke_ping",
+       "Landung|a|v_atc_request",
+       "Andocken|a|v_toggle_docking_request",
+       "Scannen|a|v_set_scan_mode",
+       "Q-Antrieb|q|!v_toggle_qdrive_engagement",
+       "Sprungtor|a|v_toggle_jump_request"
+      ]
+     ]
+    },
+    {
+     "name": "Schiff",
+     "rows": [
+      [
+       "Schilde|v|schilde",
+       "Hülle|v|zustand",
+       "Wasserstoff|v|wasserstoff",
+       "Quantum|v|quantum",
+       "Entkoppelt|s|v_ifcs_vector_decoupling_toggle",
+       "Tempolimit|s|v_ifcs_speed_limiter_toggle",
+       "Aufgabe|v|!arbeitsmodus+v_operator_mode_cycle_forward"
+      ],
+      [
+       "Energie|s|v_power_toggle",
+       "Waffenstrom|s|!v_power_toggle_weapons",
+       "Triebwerke|s|v_power_toggle_thrusters",
+       "Schildstrom|s|!v_power_toggle_shields",
+       "Türen|s|v_toggle_all_doors",
+       "Schloss|s|v_toggle_all_doorlocks",
+       "Ports|a|v_toggle_all_portlocks"
+      ],
+      [
+       "Fahrwerk|s|v_toggle_landing_system+fahrwerk",
+       "VTOL|s|v_vtol_toggle",
+       "Umbau|s|v_transform_cycle",
+       "Licht|s|v_lights",
+       "Restlicht|s|v_light_amplification_toggle",
+       "HUD plus|s|!v_flight_advanced_hud_toggle",
+       "Tankmodus|a|!v_set_refuel_mode|fuel"
+      ],
+      [
+       "Bereit|a|v_flightready",
+       "Turm 1|a|!v_enter_remote_turret_1|crosshair",
+       "Turm 2|a|!v_enter_remote_turret_2|crosshair",
+       "Turm 3|a|!v_enter_remote_turret_3|crosshair",
+       "Ausstieg!|g|v_eject",
+       "Sprengen|g|!v_self_destruct|bomb",
+       "Notausgang|g|!v_emergency_exit|door-open"
+      ]
+     ]
+    },
+    {
+     "name": "Kampf",
+     "rows": [
+      [
+       "Schilde|v|schilde",
+       "Schwächste|v|schild_schwaechste",
+       "Hülle|v|zustand",
+       "Waffen|v|waffen_bereit",
+       "Täuschkörper|v|taeuschkoerper+v_weapon_countermeasure_decoy_launch",
+       "Störkörper|v|stoerer+v_weapon_countermeasure_noise_launch",
+       "Boost|v|boost_vorrat"
+      ],
+      [
+       "Treffer|w|!warn_hit",
+       "Rakete|w|!warn_misl",
+       "Nähe|w|!warn_prox",
+       "Angreifer|a|v_target_cycle_attacker_fwd",
+       "Im Kreuz|a|v_target_under_reticle",
+       "Verbündeter|a|v_target_cycle_friendly_fwd",
+       "Zielmodus|a|v_weapon_aim_type_cycle"
+      ],
+      [
+       "Waffenmodus|a|v_toggle_guns_mode",
+       "Gimbal|s|v_weapon_gimbals_state_toggle",
+       "Versetzt|s|v_weapon_staggered_fire_toggle",
+       "Entkoppelt|s|v_ifcs_vector_decoupling_toggle",
+       "Tempolimit|s|v_ifcs_speed_limiter_toggle",
+       "Restlicht|s|v_light_amplification_toggle",
+       "Energie|s|v_power_toggle"
+      ],
+      [
+       "Raketentyp|a|v_weapon_cycle_missile_fwd",
+       "Salve +|a|v_weapon_countermeasure_decoy_burst_increase",
+       "Hilfe aus|a|v_weapon_suppress_aim_assists_hold",
+       "Bremse|a|v_space_brake",
+       "Ping|a|v_invoke_ping",
+       "Rückblick|a|v_view_look_behind",
+       "Ausstieg!|g|v_eject"
+      ]
+     ]
+    },
+    {
+     "name": "Zielhilfe",
+     "rows": [
+      [
+       "Schilde|v|schilde",
+       "Schwächste|v|schild_schwaechste",
+       "Hülle|v|zustand",
+       "Waffen|v|waffen_bereit",
+       "Täuschkörper|v|taeuschkoerper+v_weapon_countermeasure_decoy_launch",
+       "Störkörper|v|stoerer+v_weapon_countermeasure_noise_launch",
+       "Boost|v|boost_vorrat"
+      ],
+      [
+       "Treffer|w|!warn_hit",
+       "Nähe|w|!warn_prox",
+       "Waffen|w|!warn_wpn",
+       "Schild|w|!warn_shld",
+       "Rakete|w|!warn_misl",
+       "Antrieb|w|!warn_thr",
+       "Radar|w|!warn_radr"
+      ],
+      [
+       "Gimbal|s|v_weapon_gimbals_state_toggle",
+       "Versetzt|s|v_weapon_staggered_fire_toggle",
+       "Präzision|s|!v_weapon_pip_prec_line_toggle",
+       "Einzel-Pip|s|!v_weapon_pip_combination_type_toggle",
+       "Vorhalt|s|!v_weapon_pip_toggle_lead_lag",
+       "Pip blass|s|!v_weapon_pip_fade_toggle",
+       "Groß|s|!v_weapon_ui_scale_toggle"
+      ],
+      [
+       "Turm 1|a|!v_enter_remote_turret_1|crosshair",
+       "Turm 2|a|!v_enter_remote_turret_2|crosshair",
+       "Turm 3|a|!v_enter_remote_turret_3|crosshair",
+       "Zielmodus|a|v_weapon_aim_type_cycle",
+       "Hilfe aus|a|v_weapon_suppress_aim_assists_hold",
+       "Salve +|a|v_weapon_countermeasure_decoy_burst_increase",
+       "Aufstehen|a|pl_exit"
+      ]
+     ]
+    },
+    {
+     "name": "Flughilfe",
+     "rows": [
+      [
+       "Höhe|v|hoehe",
+       "Radarhöhe|v|radarhoehe",
+       "Steigrate|v|steigrate",
+       "Kompass|v|kompass",
+       "G-Kraft|v|g_kraft+v_ifcs_reset_gmeter_max",
+       "Gelandet|v|gelandet",
+       "Luftdichte|v|!dichte"
+      ],
+      [
+       "G-Schutz|s|!v_ifcs_toggle_gforce_safety",
+       "ESP|s|!v_ifcs_toggle_esp",
+       "Nähehilfe|s|!v_ifcs_proximity_assist_toggle",
+       "Schwebehilfe|s|!v_ifcs_gravity_compensation_toggle",
+       "Stabil|s|!v_ifcs_stability_toggle",
+       "Windhilfe|s|!v_ifcs_wind_compensation_toggle",
+       "Flugkern|s|!v_ifcs_core_toggle"
+      ],
+      [
+       "Entkoppelt|s|v_ifcs_vector_decoupling_toggle",
+       "Tempomat|s|!v_ifcs_throttle_swap_mode",
+       "Tempolimit|s|v_ifcs_speed_limiter_toggle",
+       "Befehlsart|s|!v_ifcs_command_toggle",
+       "HUD plus|s|!v_flight_advanced_hud_toggle",
+       "Landehilfe|l|!ifcs_landehilfe",
+       "Bremsboost|l|!ifcs_bremse_boost"
+      ],
+      [
+       "Bereit|a|v_flightready",
+       "Ping|a|v_invoke_ping",
+       "Frachtplatz|a|!v_atc_loading_area_request|package",
+       "Bremse|a|v_space_brake",
+       "Rückblick|a|v_view_look_behind",
+       "Anfunken|a|!v_target_hail|send",
+       "Ausstieg!|g|v_eject"
+      ]
+     ]
+    },
+    {
+     "name": "Geschütz",
+     "rows": [
+      [
+       "Schilde|v|schilde",
+       "Hülle|v|zustand",
+       "Waffen|v|waffen_bereit",
+       "Täuschkörper|v|taeuschkoerper+v_weapon_countermeasure_decoy_launch",
+       "Störkörper|v|stoerer+v_weapon_countermeasure_noise_launch",
+       "Kompass|v|kompass",
+       "Entkoppelt|s|v_ifcs_vector_decoupling_toggle"
+      ],
+      [
+       "Treffer|w|!warn_hit",
+       "Nähe|w|!warn_prox",
+       "Waffen|w|!warn_wpn",
+       "Schild|w|!warn_shld",
+       "Rakete|w|!warn_misl",
+       "Antrieb|w|!warn_thr",
+       "Radar|w|!warn_radr"
+      ],
+      [
+       "Waffenmodus|a|v_toggle_guns_mode",
+       "Gimbal|s|v_weapon_gimbals_state_toggle",
+       "Versetzt|s|v_weapon_staggered_fire_toggle",
+       "Gyro|a|turret_gyromode",
+       "Turm-ESP|a|turret_esp_toggle",
+       "Turmlimit|a|turret_limiter_toggle",
+       "Restlicht|s|v_light_amplification_toggle"
+      ],
+      [
+       "Turm 1|a|!v_enter_remote_turret_1|crosshair",
+       "Turm 2|a|!v_enter_remote_turret_2|crosshair",
+       "Turm 3|a|!v_enter_remote_turret_3|crosshair",
+       "Turmplatz|a|turret_change_position",
+       "Mittig|a|turret_recenter",
+       "Maus|a|turret_mouse_mode_cycle",
+       "Aufstehen|a|pl_exit"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Arbeit",
+   "pages": [
+    {
+     "name": "Bergbau",
+     "rows": [
+      [
+       "Tempo|v|tempo",
+       "Schilde|v|schilde",
+       "Hülle|v|zustand",
+       "Wasserstoff|v|wasserstoff",
+       "Quantum|v|quantum",
+       "Boost|v|boost_vorrat",
+       "Modus|v|modus+v_master_mode_set_nav+v_master_mode_set_scm"
+      ],
+      [
+       "Laser|a|v_toggle_mining_laser_fire",
+       "Modul 1|a|v_mining_use_consumable1",
+       "Modul 2|a|v_mining_use_consumable2",
+       "Modul 3|a|v_mining_use_consumable3",
+       "Werkzeug|a|v_cycle_industrial_mode",
+       "Scanner|s|mining-scanner:Mining Scanner",
+       "Signatur|a|hotkey:Signatur anlernen|radar"
+      ],
+      [
+       "Fahrwerk|s|v_toggle_landing_system+fahrwerk",
+       "VTOL|s|v_vtol_toggle",
+       "Türen|s|v_toggle_all_doors",
+       "Licht|s|v_lights",
+       "Restlicht|s|v_light_amplification_toggle",
+       "Entkoppelt|s|v_ifcs_vector_decoupling_toggle",
+       "Tempolimit|s|v_ifcs_speed_limiter_toggle"
+      ],
+      [
+       "Ping|a|v_invoke_ping",
+       "Landung|a|v_atc_request",
+       "Bremse|a|v_space_brake",
+       "Raffinerie|a|hotkey:Raffinerie lesen|factory",
+       "Bauplan|a|hotkey:Bauplan erfassen|scan-text",
+       "Mein Lager|a|hotkey:Mein Lager scannen|warehouse",
+       "Abwurf!|g|!v_jettison_volatile_cargo|package"
+      ]
+     ]
+    },
+    {
+     "name": "Bergung",
+     "rows": [
+      [
+       "Tempo|v|tempo",
+       "Schilde|v|schilde",
+       "Hülle|v|zustand",
+       "Wasserstoff|v|wasserstoff",
+       "Quantum|v|quantum",
+       "Boost|v|boost_vorrat",
+       "Modus|v|modus+v_master_mode_set_nav+v_master_mode_set_scm"
+      ],
+      [
+       "Aufbrechen|a|v_salvage_toggle_fire_fracture",
+       "Zersetzen|a|v_salvage_toggle_fire_disintegrate",
+       "Links|a|v_salvage_toggle_fire_left",
+       "Rechts|a|v_salvage_toggle_fire_right",
+       "Ziel Bruch|a|v_salvage_focus_fracture",
+       "Ziel Zers.|a|v_salvage_focus_disintegrate",
+       "Gimbal|a|v_salvage_toggle_gimbal_mode"
+      ],
+      [
+       "Fahrwerk|s|v_toggle_landing_system+fahrwerk",
+       "VTOL|s|v_vtol_toggle",
+       "Türen|s|v_toggle_all_doors",
+       "Licht|s|v_lights",
+       "Restlicht|s|v_light_amplification_toggle",
+       "Entkoppelt|s|v_ifcs_vector_decoupling_toggle",
+       "Tempolimit|s|v_ifcs_speed_limiter_toggle"
+      ],
+      [
+       "Werkzeug|a|v_cycle_industrial_mode",
+       "Strahlachse|a|!v_salvage_toggle_beam_spacing_axis|move",
+       "Ping|a|v_invoke_ping",
+       "Bremse|a|v_space_brake",
+       "Raffinerie|a|hotkey:Raffinerie lesen|factory",
+       "Bauplan|a|hotkey:Bauplan erfassen|scan-text",
+       "Staffellager|a|hotkey:Staffellager scannen|users"
+      ]
+     ]
+    },
+    {
+     "name": "Scannen",
+     "rows": [
+      [
+       "Tempo|v|tempo",
+       "Schilde|v|schilde",
+       "Hülle|v|zustand",
+       "Wasserstoff|v|wasserstoff",
+       "Quantum|v|quantum",
+       "Boost|v|boost_vorrat",
+       "Modus|v|modus+v_master_mode_set_nav+v_master_mode_set_scm"
+      ],
+      [
+       "Treffer|w|!warn_hit",
+       "Nähe|w|!warn_prox",
+       "Waffen|w|!warn_wpn",
+       "Schild|w|!warn_shld",
+       "Rakete|w|!warn_misl",
+       "Antrieb|w|!warn_thr",
+       "Radar|w|!warn_radr"
+      ],
+      [
+       "Fahrwerk|s|v_toggle_landing_system+fahrwerk",
+       "VTOL|s|v_vtol_toggle",
+       "Türen|s|v_toggle_all_doors",
+       "Licht|s|v_lights",
+       "Restlicht|s|v_light_amplification_toggle",
+       "Entkoppelt|s|v_ifcs_vector_decoupling_toggle",
+       "Tempolimit|s|v_ifcs_speed_limiter_toggle"
+      ],
+      [
+       "Scan-Modus|a|v_set_scan_mode",
+       "Scan!|a|!v_scanning_trigger_scan|scan-eye",
+       "Ping|a|v_invoke_ping",
+       "Anfunken|a|!v_target_hail|send",
+       "Landung|a|v_atc_request",
+       "Bremse|a|v_space_brake",
+       "Signatur|a|hotkey:Signatur anlernen|radar"
+      ]
+     ]
+    },
+    {
+     "name": "Fahrzeug",
+     "rows": [
+      [
+       "Tempo|v|tempo",
+       "Hülle|v|zustand",
+       "Schilde|v|schilde",
+       "Kompass|v|kompass",
+       "Außen|v|aussentemperatur",
+       "Druck|v|druck",
+       "Entkoppelt|s|v_ifcs_vector_decoupling_toggle"
+      ],
+      [
+       "Gimbal|s|v_weapon_gimbals_state_toggle",
+       "Gyro|a|turret_gyromode",
+       "Blick fest|a|v_lock_rotation",
+       "Zielmodus|a|v_weapon_aim_type_cycle",
+       "Turmplatz|a|turret_change_position",
+       "Mittig|a|turret_recenter",
+       "Werkzeug|a|v_cycle_industrial_mode"
+      ],
+      [
+       "Licht|s|v_lights",
+       "Restlicht|s|v_light_amplification_toggle",
+       "Türen|s|v_toggle_all_doors",
+       "Schloss|s|v_toggle_all_doorlocks",
+       "Ports|a|v_toggle_all_portlocks",
+       "Außenansicht|a|thirdperson",
+       "Overlay|s|overlay:Overlay an/aus"
+      ],
+      [
+       "Bremse|a|v_brake",
+       "Hupe|a|v_horn",
+       "Ping|a|v_invoke_ping",
+       "Landung|a|v_atc_request",
+       "Rückblick|a|v_view_look_behind",
+       "Spielbild|a|hotkey:Spielbild aufnehmen|camera",
+       "Aussteigen|a|pl_exit"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Zu Fuß",
+   "pages": [
+    {
+     "name": "Körper",
+     "rows": [
+      [
+       "Gesundheit|v|gesundheit",
+       "Puls|v|puls",
+       "Sauerstoff|v|sauerstoff",
+       "Körper|v|koerpertemperatur",
+       "Sättigung|v|hunger",
+       "Durst|v|durst",
+       "Rausch|v|!rausch"
+      ],
+      [
+       "Außen|v|aussentemperatur",
+       "Druck|v|druck",
+       "Strahlung|v|!strahlung",
+       "Luft|v|!atemluft",
+       "Schwerkraft|v|!schwerkraft",
+       "CrimeStat|v|!straftat",
+       "Kontostand|v|konto"
+      ],
+      [
+       "Lampe|a|toggle_flashlight",
+       "Helm|a|toggleEquipHelmet|hard-hat",
+       "Waffe unten|a|toggle_lowered",
+       "Ducken|a|crouch",
+       "Liegen|a|prone",
+       "Außenansicht|a|thirdperson",
+       "Interaktion|a|pc_interaction_mode"
+      ],
+      [
+       "Inventar|a|pc_pit_inventory",
+       "Visier|a|visor_wipe",
+       "Gedanken|a|pc_personal_thought",
+       "Kontakte|a|toggle_contact",
+       "Umsehen|a|hotkey:Freie Sicht (Halten)|eye",
+       "Gadget|a|select_gadget_pit",
+       "Aufstehen|a|pl_exit"
+      ]
+     ]
+    },
+    {
+     "name": "Waffen",
+     "rows": [
+      [
+       "Gesundheit|v|gesundheit",
+       "Puls|v|puls",
+       "Sauerstoff|v|sauerstoff",
+       "Körper|v|koerpertemperatur",
+       "Sättigung|v|hunger",
+       "Durst|v|durst",
+       "Rausch|v|!rausch"
+      ],
+      [
+       "Primär|a|select_primary_pit",
+       "Sekundär|a|select_secondary_pit",
+       "Pistole|a|select_sidearm_pit",
+       "Messer|a|select_meleeweapon_pit",
+       "Fäuste|a|selectUnarmedCombat",
+       "Gadget|a|select_gadget_pit",
+       "Aufsatz|a|weapon_auxiliary_action"
+      ],
+      [
+       "Lampe|a|toggle_flashlight",
+       "Helm|a|toggleEquipHelmet|hard-hat",
+       "Waffe unten|a|toggle_lowered",
+       "Ducken|a|crouch",
+       "Liegen|a|prone",
+       "Außenansicht|a|thirdperson",
+       "Interaktion|a|pc_interaction_mode"
+      ],
+      [
+       "Bündeln|a|ammoRepool",
+       "Nachladen 2|a|reloadSecondary",
+       "Düsen|a|jump_hold",
+       "Visier|a|visor_wipe",
+       "Inventar|a|pc_pit_inventory",
+       "Umsehen|a|hotkey:Freie Sicht (Halten)|eye",
+       "Kontakte|a|toggle_contact"
+      ]
+     ]
+    },
+    {
+     "name": "Funk & VR",
+     "rows": [
+      [
+       "Gesundheit|v|gesundheit",
+       "Puls|v|puls",
+       "Sauerstoff|v|sauerstoff",
+       "Körper|v|koerpertemperatur",
+       "Sättigung|v|hunger",
+       "Durst|v|durst",
+       "Rausch|v|!rausch"
+      ],
+      [
+       "Funk|a|!foip_pushtotalk|megaphone",
+       "Funk nah|a|!foip_pushtotalk_proximity|volume-2",
+       "Kanal|a|!foip_cyclechannel|arrow-left-right",
+       "Selbstbild|a|!foip_viewownplayer|user-round",
+       "Anfunken|a|!v_target_hail|send",
+       "Kopf mittig|a|!headtrack_recenter_device|crosshair",
+       "VR mittig|a|!hmd_recenter|crosshair"
+      ],
+      [
+       "Kopf folgt|a|!headtrack_enabled|eye",
+       "VR-Brille|a|!hmd_toggle|glasses",
+       "VR-Kino|a|!hmd_theater_mode_toggle|monitor",
+       "Lampe|a|toggle_flashlight",
+       "Helm|a|toggleEquipHelmet|hard-hat",
+       "Außenansicht|a|thirdperson",
+       "Interaktion|a|pc_interaction_mode"
+      ],
+      [
+       "Inventar|a|pc_pit_inventory",
+       "Visier|a|visor_wipe",
+       "Gedanken|a|pc_personal_thought",
+       "Kontakte|a|toggle_contact",
+       "Umsehen|a|hotkey:Freie Sicht (Halten)|eye",
+       "Gadget|a|select_gadget_pit",
+       "Aufstehen|a|pl_exit"
+      ]
+     ]
+    },
+    {
+     "name": "Emotes",
+     "rows": [
+      [
+       "Winken|a|emote_wave|smile",
+       "Salut|a|emote_salute|smile",
+       "Gruß|a|emote_greet|smile",
+       "Verbeugen|a|emote_bow|smile",
+       "Achtung|a|emote_attention|smile",
+       "Rührt euch|a|emote_atease|smile",
+       "Hinsetzen|a|emote_sit|smile"
+      ],
+      [
+       "Ja|a|emote_cs_yes|smile",
+       "Nein|a|emote_cs_no|smile",
+       "Zustimmen|a|emote_agree|smile",
+       "Ablehnen|a|emote_disagree|smile",
+       "Zeigen|a|emote_point|smile",
+       "Stopp|a|emote_cs_stop|smile",
+       "Kommen|a|emote_come|smile"
+      ],
+      [
+       "Lachen|a|emote_laugh|smile",
+       "Jubeln|a|emote_cheer|smile",
+       "Klatschen|a|emote_clap|smile",
+       "Tanzen|a|emote_dance|smile",
+       "Weinen|a|emote_cry|smile",
+       "Wütend|a|emote_angry|smile",
+       "Schreck|a|emote_gasp|smile"
+      ],
+      [
+       "Warten|a|emote_wait|smile",
+       "Pfeifen|a|emote_whistle|smile",
+       "Schlafen|a|emote_sleep|smile",
+       "Frech|a|!emote_rude|face-angry",
+       "Stinkt|a|!emote_smell|wind",
+       "Verspotten|a|!emote_taunt|megaphone",
+       "Drohen|a|!emote_threaten|skull"
+      ]
+     ]
+    },
+    {
+     "name": "Emotes 2",
+     "rows": [
+      [
+       "Jammern|a|!emote_blah|message-square-text",
+       "Langweilig|a|!emote_bored|hourglass",
+       "Rülpsen|a|!emote_burp|coffee",
+       "Feigling|a|!emote_chicken|person-standing",
+       "Misserfolg|a|!emote_failure|circle-x",
+       "Muskeln|a|!emote_flex|biceps-flexed",
+       "Flirten|a|!emote_flirt|heart-handshake"
+      ],
+      [
+       "Angeben|a|!emote_gloat|star",
+       "Start!|a|!emote_launch|rocket",
+       "-",
+       "-",
+       "-",
+       "-",
+       "-"
+      ],
+      [
+       "-",
+       "-",
+       "-",
+       "-",
+       "-",
+       "-",
+       "-"
+      ],
+      [
+       "-",
+       "-",
+       "-",
+       "-",
+       "-",
+       "-",
+       "-"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VerseKit",
+   "pages": [
+    {
+     "name": "Übersicht",
+     "rows": [
+      [
+       "Kontostand|v|konto",
+       "Umsatz heute|v|!umsatz",
+       "Baupläne|v|!bauplaene",
+       "Neu heute|v|!neu",
+       "Raffinerie|v|!raffinerie",
+       "Exec-Hangar|v|contested:Contested Zones",
+       "Auftrag|v|auftrag_fortschritt"
+      ],
+      [
+       "Bauplan-Liste|a|hf_liste|list-checks",
+       "Herstellung|a|hf_herstellung|hammer",
+       "Bergbau|a|hf_bergbau|pickaxe",
+       "Bergung|a|hf_bergung|recycle",
+       "Hangar|a|hf_hangar|rocket",
+       "Lager|a|hf_meinlager|package",
+       "Handel|a|hf_verkauf|coins"
+      ],
+      [
+       "Overlay|s|overlay:Overlay an/aus",
+       "Fenster|s|haupt:Hauptfenster an/aus",
+       "Scanner|s|mining-scanner:Mining Scanner",
+       "Notizen|s|haftzettel:Notes over the game on/off",
+       "Töne|s|toene:Töne an/aus",
+       "Durchklick|s|durchklick:Durchklickbar an/aus",
+       "Leeren|a|hotkey:Overlay leeren|eraser"
+      ],
+      [
+       "Bauplan|a|hotkey:Bauplan erfassen|scan-text",
+       "Raffinerie|a|hotkey:Raffinerie lesen|factory",
+       "Mein Lager|a|hotkey:Mein Lager scannen|warehouse",
+       "Staffellager|a|hotkey:Staffellager scannen|users",
+       "Handle|a|hotkey:Handle suchen|search",
+       "Spielbild|a|hotkey:Spielbild aufnehmen|camera",
+       "Signatur|a|hotkey:Signatur anlernen|radar"
+      ]
+     ]
+    },
+    {
+     "name": "Mehr",
+     "rows": [
+      [
+       "Kontostand|v|konto",
+       "Umsatz Woche|v|!umsatz_monat",
+       "Farbe|f|farbe",
+       "Letztes Schiff|v|!schiff",
+       "CrimeStat|v|!straftat",
+       "Server|v|!server_fps",
+       "Belegungen|a|!belegungsordner|folder-open"
+      ],
+      [
+       "Routen|a|hf_routen|route",
+       "Finanzen|a|hf_finanzen|wallet",
+       "Webseite|a|website:VerseKit Webseite|external-link",
+       "GitHub|a|website:GitHub|external-link",
+       "Fragen|a|website:FAQ|info",
+       "Anleitung|a|website:Anleitung öffnen|file-text",
+       "Version|v|version:Profil 5.7.0"
+      ],
+      [
+       "Overlay|s|overlay:Overlay an/aus",
+       "Fenster|s|haupt:Hauptfenster an/aus",
+       "Scanner|s|mining-scanner:Mining Scanner",
+       "Notizen|s|haftzettel:Notes over the game on/off",
+       "Töne|s|toene:Töne an/aus",
+       "Durchklick|s|durchklick:Durchklickbar an/aus",
+       "Auto-Seite|s|seite_auto"
+      ],
+      [
+       "Bauplan|a|hotkey:Bauplan erfassen|scan-text",
+       "Raffinerie|a|hotkey:Raffinerie lesen|factory",
+       "Mein Lager|a|hotkey:Mein Lager scannen|warehouse",
+       "Staffellager|a|hotkey:Staffellager scannen|users",
+       "Handle|a|hotkey:Handle suchen|search",
+       "Spielbild|a|hotkey:Spielbild aufnehmen|camera",
+       "Signatur|a|hotkey:Signatur anlernen|radar"
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "immer": [
+  "Karte|a|v_starmap|map",
+  "mobiGlas|a|mobiglas",
+  "Annehmen|a|notification_accept|check",
+  "Ablehnen|r|notification_decline|x"
+ ],
+ "regler_gruppen": {
+  "pilot": {
+   "art": "i",
+   "reiter": [
+    [
+     "Pilot",
+     "pilot"
+    ],
+    [
+     "Gesetz",
+     ""
+    ],
+    [
+     "Sitz",
+     ""
+    ]
+   ]
+  },
+  "ort": {
+   "art": "i",
+   "reiter": [
+    [
+     "Ort",
+     "navigation"
+    ],
+    [
+     "Reise",
+     ""
+    ]
+   ]
+  },
+  "auftrag": {
+   "art": "i",
+   "reiter": [
+    [
+     "Auftrag",
+     "auftragskarte"
+    ],
+    [
+     "Ziel",
+     "auftrag"
+    ]
+   ]
+  },
+  "instr": {
+   "art": "i",
+   "reiter": [
+    [
+     "Alles",
+     "instrumente"
+    ],
+    [
+     "Kurs",
+     ""
+    ],
+    [
+     "Tempo",
+     ""
+    ],
+    [
+     "Höhe",
+     ""
+    ],
+    [
+     "Luft",
+     ""
+    ],
+    [
+     "G-Kraft",
+     ""
+    ]
+   ]
+  },
+  "schiff": {
+   "art": "i",
+   "reiter": [
+    [
+     "Schiff",
+     ""
+    ],
+    [
+     "Abwehr",
+     ""
+    ],
+    [
+     "Tank",
+     ""
+    ],
+    [
+     "Waffen",
+     ""
+    ]
+   ]
+  },
+  "fps": {
+   "art": "i",
+   "reiter": [
+    [
+     "FPS",
+     "telemetriewert"
+    ],
+    [
+     "Last",
+     ""
+    ],
+    [
+     "Netz",
+     ""
+    ],
+    [
+     "Spiel",
+     ""
+    ]
+   ]
+  },
+  "vitals": {
+   "art": "i",
+   "reiter": [
+    [
+     "Alles",
+     "vitals"
+    ],
+    [
+     "Sauerstoff",
+     ""
+    ],
+    [
+     "Hunger/Durst",
+     ""
+    ],
+    [
+     "Temperatur",
+     ""
+    ]
+   ]
+  },
+  "vk": {
+   "art": "i",
+   "reiter": [
+    [
+     "Kontostand",
+     "konto"
+    ],
+    [
+     "Exec-Hangar",
+     "contested"
+    ],
+    [
+     "Raffinerie",
+     ""
+    ],
+    [
+     "Bereit",
+     "status"
+    ]
+   ]
+  },
+  "energie": {
+   "art": "r",
+   "druck_reiter": true,
+   "reiter": [
+    [
+     "Strom Waffen",
+     "v_power_toggle_weapons"
+    ],
+    [
+     "Strom Antrieb",
+     "v_power_toggle_thrusters"
+    ],
+    [
+     "Strom Schilde",
+     "v_power_toggle_shields"
+    ],
+    [
+     "Strom Radar",
+     ""
+    ],
+    [
+     "Strom Leben",
+     ""
+    ],
+    [
+     "Kühler",
+     "v_engineering_assignment_reset"
+    ],
+    [
+     "Schild V/H",
+     "v_shield_reset_level"
+    ]
+   ]
+  },
+  "ziele": {
+   "art": "r",
+   "reiter": [
+    [
+     "Feinde",
+     "v_target_cycle_hostile_reset"
+    ],
+    [
+     "Im Blick",
+     "v_target_cycle_in_view_reset"
+    ],
+    [
+     "Unterziel",
+     "v_target_lock_selected"
+    ]
+   ]
+  },
+  "raketen": {
+   "art": "r",
+   "reiter": [
+    [
+     "Raketen",
+     "v_weapon_reset_max_missiles"
+    ]
+   ]
+  },
+  "tempo": {
+   "art": "r",
+   "reiter": [
+    [
+     "Tempolimit",
+     "v_ifcs_speed_limiter_toggle"
+    ]
+   ]
+  },
+  "turm": {
+   "art": "r",
+   "reiter": [
+    [
+     "Fernturm",
+     "turret_recenter"
+    ],
+    [
+     "Feinde",
+     "v_target_cycle_hostile_reset"
+    ]
+   ]
+  },
+  "laser": {
+   "art": "r",
+   "reiter": [
+    [
+     "Laser",
+     "v_toggle_mining_laser_type"
+    ],
+    [
+     "Kamera",
+     "v_mining_use_permanent_modifier"
+    ]
+   ]
+  },
+  "scan": {
+   "art": "r",
+   "reiter": [
+    [
+     "Scan-Winkel",
+     "v_set_scan_mode"
+    ],
+    [
+     "Tempolimit",
+     "v_ifcs_speed_limiter_toggle"
+    ]
+   ]
+  },
+  "kopf": {
+   "art": "r",
+   "reiter": [
+    [
+     "Abstand",
+     "v_salvage_cycle_modifiers_focused"
+    ],
+    [
+     "Köpfe",
+     "v_salvage_cycle_modifiers_structural"
+    ],
+    [
+     "Kamera",
+     "v_salvage_reset_gimbal"
+    ]
+   ]
+  },
+  "fahren": {
+   "art": "r",
+   "reiter": [
+    [
+     "Kamera",
+     "v_mgv_switch_brake_on_idle"
+    ],
+    [
+     "Feinde",
+     "v_target_cycle_hostile_reset"
+    ]
+   ]
+  },
+  "waffe": {
+   "art": "r",
+   "reiter": [
+    [
+     "Waffe",
+     "reload"
+    ],
+    [
+     "Visier",
+     "weapon_change_firemode"
+    ]
+   ]
+  }
+ },
+ "regler": {
+  "Flug": [
+   "pilot",
+   "ort",
+   "auftrag",
+   "instr",
+   "energie",
+   "schiff"
+  ],
+  "Kampf": [
+   "pilot",
+   "ort",
+   "ziele",
+   "raketen",
+   "energie",
+   "schiff"
+  ],
+  "Schiff": [
+   "pilot",
+   "ort",
+   "auftrag",
+   "instr",
+   "energie",
+   "schiff"
+  ],
+  "Zielhilfe": [
+   "pilot",
+   "ort",
+   "ziele",
+   "raketen",
+   "energie",
+   "schiff"
+  ],
+  "Flughilfe": [
+   "pilot",
+   "ort",
+   "tempo",
+   "instr",
+   "energie",
+   "schiff"
+  ],
+  "Scannen": [
+   "pilot",
+   "ort",
+   "auftrag",
+   "scan",
+   "energie",
+   "schiff"
+  ],
+  "Funk & VR": [
+   "pilot",
+   "ort",
+   "auftrag",
+   "waffe",
+   "vk",
+   "fps"
+  ],
+  "Emotes 2": [
+   "pilot",
+   "ort",
+   "auftrag",
+   "waffe",
+   "vk",
+   "fps"
+  ],
+  "Geschütz": [
+   "pilot",
+   "ort",
+   "turm",
+   "raketen",
+   "energie",
+   "schiff"
+  ],
+  "Bergbau": [
+   "pilot",
+   "ort",
+   "laser",
+   "scan",
+   "energie",
+   "schiff"
+  ],
+  "Bergung": [
+   "pilot",
+   "ort",
+   "kopf",
+   "scan",
+   "energie",
+   "schiff"
+  ],
+  "Fahrzeug": [
+   "pilot",
+   "ort",
+   "fahren",
+   "scan",
+   "energie",
+   "schiff"
+  ],
+  "Körper": [
+   "pilot",
+   "ort",
+   "auftrag",
+   "waffe",
+   "vk",
+   "fps"
+  ],
+  "Waffen": [
+   "pilot",
+   "ort",
+   "auftrag",
+   "waffe",
+   "vk",
+   "fps"
+  ],
+  "Emotes": [
+   "pilot",
+   "ort",
+   "auftrag",
+   "waffe",
+   "vk",
+   "fps"
+  ],
+  "Übersicht": [
+   "pilot",
+   "ort",
+   "auftrag",
+   "vk",
+   "instr",
+   "fps"
+  ],
+  "Mehr": [
+   "pilot",
+   "ort",
+   "auftrag",
+   "vk",
+   "instr",
+   "fps"
+  ]
+ }
+}

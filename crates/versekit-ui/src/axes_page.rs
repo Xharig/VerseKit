@@ -1292,7 +1292,8 @@ fn sets_body(ui: &mut Ui, scheme: &Scheme, state: &mut AxesState, look: &Look) -
             } else {
                 tf("s_gs_geraete", &[("0", Arg::from(set.devices.len() as i64))])
             };
-            small(ui, scheme, &format!("{devices} · {}", tf("s_gs_stand", &[("0", Arg::from(set.stand.as_str()))])));
+            let stand = formats::stamp_shown(versekit_core::language::current(), &set.stand);
+            small(ui, scheme, &format!("{devices} · {}", tf("s_gs_stand", &[("0", Arg::from(stand.as_str()))])));
             ui.add_space(GAP / 2.0);
             let apply = Pending {
                 change: Change::SetApply,
@@ -1756,7 +1757,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> String {
-        let dir = std::env::temp_dir().join(format!("versekit-axespage-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("versekit-axespage-{}-{name}", versekit_core::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("folder");
         dir.to_string_lossy().replace('\\', "/")

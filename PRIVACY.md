@@ -87,7 +87,8 @@ Scan-Bilder (siehe *Fehlerbericht*).
 ### Spieltelemetrie
 
 Das Spiel bietet auf deinem PC eine lokale Telemetrie an (zum Beispiel
-Kontostand, Gesundheit, Tempo). VerseKit liest sie über 127.0.0.1, solange
+Kontostand, Gesundheit, Tempo). VerseKit liest sie über 127.0.0.1 (oder von dem PC
+deines Heimnetzes, dessen Adresse du selbst einträgst), solange
 „Spieltelemetrie lesen“ an ist (Einstellungen › Spiel & Daten, ab Werk an). Es liest nur.
 Nichts davon wird hochgeladen oder an uns oder Dritte gesendet. Die Telemetrie
 bleibt auf deinem PC und wird nicht weitergegeben. Was VerseKit
@@ -99,7 +100,9 @@ setzt VerseKit unter Windows die Benutzer-Umgebungsvariable
 ausschaltest. Löschst du `telemetriebuch.json`,
 ist das Buch leer. Verlangt das Spiel ein Kennwort, schickt VerseKit es nur an
 127.0.0.1 mit. Ein von dir eingefügtes Kennwort liegt im Speicher für Geheimnisse
-deines Systems; Sicherungen und Fehlerberichte enthalten es nicht.
+deines Systems; Sicherungen und Fehlerberichte enthalten es nicht. Trägst du einen
+anderen Spiel-PC ein, geht das Kennwort unverschlüsselt durch dein eigenes Netz zu diesem PC;
+Adressen aus dem Internet nimmt VerseKit nicht an.
 
 ## Was aus dem Netz geholt wird
 

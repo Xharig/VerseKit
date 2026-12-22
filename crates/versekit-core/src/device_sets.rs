@@ -615,7 +615,7 @@ mod tests {
 
     #[test]
     fn the_sets_are_saved_listed_newest_first_replaced_and_deleted_in_the_file_of_the_program() {
-        let home = std::env::temp_dir().join(format!("versekit-sets-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("versekit-sets-{}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).expect("folder");
         let text = home.to_string_lossy().replace('\\', "/");

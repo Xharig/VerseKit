@@ -50,7 +50,7 @@ impl SamplePage {
         if !self.first_backup_told {
             self.first_backup_told = true;
             if let Some(store) = &self.store {
-                first_backup::hint_shown(&store.paths);
+                first_backup::hint_shown_late(&store.paths);
             }
         }
         let ((open, done), close) = widgets::dialog(ctx, scheme, "erststart-sicherung", |ui| {
@@ -174,7 +174,10 @@ mod tests {
         let _language = crate::language_lock();
         let dir = folder("erststart-hinweis-leer");
         // The game folder outside the data folder, which stays empty.
-        let nowhere = std::env::temp_dir().join("versekit-erststart-kein-spiel").to_string_lossy().into_owned();
+        let nowhere = std::env::temp_dir()
+            .join(format!("versekit-erststart-kein-spiel-{}", versekit_core::testdir::run_tag()))
+            .to_string_lossy()
+            .into_owned();
         let host = super::super::real_data::host_in(&dir, &[(versekit_core::paths::ENV_INSTALL_DIR, &nowhere)]);
         let paths = Paths::new(host);
         assert_eq!(first_backup::ensure(&paths, "5.0.0", None), Ok(Outcome::Nothing));

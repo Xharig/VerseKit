@@ -52,6 +52,8 @@ pub struct Contracts {
     pub regions: Map,
     /// The amounts each title gives its reputation in ([`tiers_of`]).
     pub tiers: Map,
+    /// The enemies each title expects, for the contract finder ([`crate::contract_enemies`]).
+    pub enemies: Map,
 }
 
 /// [`Contracts`] from the catalogs as JSON: of the contract generators, the faction reputation records
@@ -87,6 +89,7 @@ pub fn from_catalogs(
             &factions,
         )),
         regions: Map::new(),
+        enemies: versekit_core::contract_enemies::table(&crate::contract_enemies::of_contracts(&contracts, keys)),
     })
 }
 

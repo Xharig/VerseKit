@@ -483,7 +483,7 @@ pub fn facts(paths: &Paths, ui: &str) -> Facts {
         os: system(),
         ui,
         game: game_code(crate::game_ini::game_language(paths).as_deref()),
-        translation: translation_code(paths.setting(crate::translation::SETTING_SOURCE).as_deref()),
+        translation: translation_code(crate::game_texts::stored_source(paths).as_deref()),
         rc: paths.setting_bool("vorabversionen", false),
         mods,
         overlay,

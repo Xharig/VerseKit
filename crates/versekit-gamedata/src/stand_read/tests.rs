@@ -325,3 +325,38 @@ fn the_texts_of_an_ini_become_checksums_per_key_and_the_missing_translations_are
     let (again, _) = texts_of(ini.as_bytes());
     assert_eq!(entries, again, "the same text, the same checksums");
 }
+
+/// A stand kept from this archive file by this reader is not read again; another archive file, another reader, or
+/// another build is.
+#[test]
+fn a_stand_kept_from_the_same_archive_file_is_not_read_again() {
+    let dir = versekit_core::testdir::fresh("stand-gleich");
+    let paths = Paths::new(host_in(&dir));
+    write_caches(&dir, "4.10.0-live.200", 12, 3);
+    let mut stand = stand_of_caches(&dir, "LIVE", "4.10.0-live.200");
+    stand.archive_stamp = "[1000, 5]".to_string();
+    stand.probe.insert(stands::PROBE_FAILED.into(), 0);
+    assert!(!stand.areas.is_empty(), "the stand has areas");
+    assert!(!kept_with(&paths, "LIVE", "4.10.0-live.200", "[1000, 5]"), "nothing kept yet");
+    assert!(finish(&paths, stand.clone()).is_none());
+    assert!(kept_with(&paths, "LIVE", "4.10.0-live.200", "[1000, 5]"), "the same file");
+    assert!(!kept_with(&paths, "LIVE", "4.10.0-live.200", "[1000, 6]"), "the file was written again");
+    assert!(!kept_with(&paths, "LIVE", "4.10.0-live.201", "[1000, 5]"), "another build");
+    assert!(!kept_with(&paths, "PTU", "4.10.0-live.200", "[1000, 5]"), "another channel");
+    // A stand that is not whole is read again: a list that failed, no count of failures, no areas.
+    let mut broken = stand.clone();
+    broken.probe.insert(stands::PROBE_FAILED.into(), 1);
+    stands::save(&paths, &broken).expect("saved");
+    assert!(!kept_with(&paths, "LIVE", "4.10.0-live.200", "[1000, 5]"), "a list failed");
+    let mut uncounted = stand.clone();
+    uncounted.probe.remove(stands::PROBE_FAILED);
+    stands::save(&paths, &uncounted).expect("saved");
+    assert!(!kept_with(&paths, "LIVE", "4.10.0-live.200", "[1000, 5]"), "no count of failures");
+    let mut empty = stand.clone();
+    empty.areas.clear();
+    stands::save(&paths, &empty).expect("saved");
+    assert!(!kept_with(&paths, "LIVE", "4.10.0-live.200", "[1000, 5]"), "no areas");
+    stand.reader = "an older reader".to_string();
+    stands::save(&paths, &stand).expect("saved");
+    assert!(!kept_with(&paths, "LIVE", "4.10.0-live.200", "[1000, 5]"), "another reader");
+}

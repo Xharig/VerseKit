@@ -34,7 +34,7 @@ pub fn run(python_json: &str, out: &str, gegenprobe: bool) -> Result<(), String>
     let text = fs::read(python_json).map_err(|e| format!("{python_json}: {e}"))?;
     let input: Value = serde_json::from_slice(&text).map_err(|e| format!("{python_json}: {e}"))?;
     let cases = input["cases"].as_array().ok_or("cases fehlt")?;
-    let folder = std::env::temp_dir().join(format!("versekit-parity-joysticks-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("versekit-parity-joysticks-{}", versekit_core::testdir::run_tag()));
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let home = folder.to_string_lossy().into_owned();

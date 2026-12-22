@@ -55,8 +55,10 @@ fn the_paint_slot_of_every_ship_offers_only_the_paints_of_that_ship() {
     println!("archive: {} ({:?})", game.archive_path().display(), game.scmdb_build());
     let (ships_value, parts_value) = game.ship_slots().expect("the slots");
     let own_dir = std::env::var_os("VERSEKIT_SLOTS_OUT").is_none();
-    let dir = std::env::var_os("VERSEKIT_SLOTS_OUT")
-        .map_or_else(|| std::env::temp_dir().join(format!("versekit-paints-real-{}", std::process::id())), Into::into);
+    let dir = std::env::var_os("VERSEKIT_SLOTS_OUT").map_or_else(
+        || std::env::temp_dir().join(format!("versekit-paints-real-{}", versekit_core::testdir::run_tag())),
+        Into::into,
+    );
     std::fs::create_dir_all(&dir).expect("folder");
     let write = |name: &str, value: &Value| {
         let file = dir.join(name).to_string_lossy().into_owned();

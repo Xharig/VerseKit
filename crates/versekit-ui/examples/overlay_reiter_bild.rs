@@ -148,6 +148,7 @@ fn main() -> eframe::Result {
                 gauge: None,
                 lamps: None,
                 whole: None,
+                text: false,
             })
             .collect();
     let board = Dashboard {

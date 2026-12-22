@@ -68,7 +68,12 @@ fn look(paths: &Paths) -> Option<Notice> {
     let found = crate::joysticks_carry::look(paths);
     let memory_found = found.memory?;
     // Another channel is a place to take from, never a loss of this one.
-    let lost = found.sources.iter().filter(|source| source.own).map(versekit_core::joysticks_carry::Source::lost).max();
+    // Where the player had a state remembered, only what was lost since then counts, not what older copies hold.
+    let kept = memory_found.remembered.is_some();
+    let by_itself = |source: &&versekit_core::joysticks_carry::Source| {
+        source.own && (!kept || matches!(source.origin, versekit_core::joysticks_carry::Origin::Remembered(_)))
+    };
+    let lost = found.sources.iter().filter(by_itself).map(versekit_core::joysticks_carry::Source::lost).max();
     let lost = lost.unwrap_or(0);
     let changed = memory_found.changes.len();
     let new = lost + changed > 0 && memory::untold(paths, &memory_found.channel, &memory_found.mark);

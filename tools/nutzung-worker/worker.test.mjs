@@ -811,7 +811,7 @@ test('Export über den echten Weg: Dienst-Zeichen bekommt alle Tabellen', async 
 
 import { channel, MAX_AGE } from './worker.js';
 import { trend, activeSpan, newSpan, newSince, downloadsSpan, topChannel, weeklyActive,
-         releaseMarks, weekDays, dayBefore, ERFOLG } from './erfolg.js';
+         releaseMarks, weekDays, dayBefore, firstActive, compareFrom, ERFOLG } from './erfolg.js';
 
 test('Vorbedingung: das Alter der Installation wird je Tag und Alter gezählt (echtes SQLite)', async () => {
   const e = { ...env(), DB: realD1() };
@@ -945,6 +945,41 @@ test('Vorzeitraum: begann die Zählung erst im Zeitraum, gibt es keinen Vergleic
   assert.equal(a.vorher, null);
   assert.equal(trend(a.jetzt, a.vorher, 'prozent').art, 'keiner');
   assert.deepEqual(activeSpan([], W0, W1), { jetzt: null, vorher: null });
+});
+
+test('Ohne Vorzeitraum sagt der Pfeil, ab wann verglichen wird, und rechnet es aus dem Zählbeginn', () => {
+  // Zählbeginn 1.11., 7 Tage Zeitraum, der Zeitraum endet gestern: am 15.11. ist der Zeitraum 8.–14.11.,
+  // der Vorzeitraum 1.–7.11. ganz gezählt.
+  assert.equal(firstActive([{ tag: '2026-11-03', n: 2 }, { tag: '2026-11-01', n: 10 }, { tag: '2026-10-30', n: 0 }]), '2026-11-01');
+  assert.equal(firstActive([]), null);
+  assert.equal(compareFrom('2026-11-01', 7), '2026-11-15');
+  assert.equal(compareFrom('2020-11-20', 30), '2021-01-19');
+  assert.equal(compareFrom(null, 7), null);
+  // Gegen die echte Rechnung der Seite: an dem Tag, den compareFrom nennt, hat die Seite (Zeitraum bis gestern)
+  // einen Vorzeitraum, einen Tag davor nicht. Aktive wie Neue, für 7 und 30 Tage.
+  const first = '2026-11-01';
+  for (const n of [7, 30]) {
+    const heute = compareFrom(first, n);
+    const sicht = (today) => { const days = lastDays(today, n), prev = prevSpan(days);
+      return [activeSpan([{ tag: first, n: 4 }], days, prev).vorher, newSpan([{ tag: first, tage: 0, n: 3 }], days, prev).vorher]; };
+    const [a1, n1] = sicht(heute), [a0, n0] = sicht(dayBefore(heute, 1));
+    assert.ok(a1 !== null && n1 !== null, n + ' Tage: am genannten Tag gibt es den Vorzeitraum');
+    assert.ok(a0 === null && n0 === null, n + ' Tage: einen Tag davor noch nicht');
+  }
+  // Mit Tag im Text, ohne Tag der ehrliche Satz, nie das alte „noch kein Vorzeitraum“.
+  assert.equal(trend(5, null, 'prozent', '14.11.').text, 'Vergleich ab 14.11.');
+  assert.equal(trend(5, null, 'prozent').text, 'davor noch nicht gezählt');
+  assert.equal(trend(5, null, 'punkte', '').text, 'davor noch nicht gezählt');
+  assert.equal(trend(5, 4, 'prozent', '14.11.').art, 'auf', 'mit Vorzeitraum zählt der Tag nicht');
+  assert.equal(trend(null, null, 'prozent', '14.11.').text, 'noch kein Vergleich');
+});
+
+test('Die Seite nennt in Sätzen das echte Datum statt „im Zeitraum“ und rechnet den Vergleichstag', () => {
+  const code = readFileSync(new URL('./client.js', import.meta.url), 'utf8');
+  for (const alt of ['Downloads über die Webseite im Zeitraum', 'bester Tag im Zeitraum', 'zum ersten Mal gestartet\'.',
+    'Nichts Auffälliges im Zeitraum', 'Hürden im Zeitraum', '\'Anteil an allen Meldungen im Zeitraum. Eine neue',
+    'Im Zeitraum hat sich noch keine Installation']) assert.equal(code.includes(alt), false, alt);
+  assert.ok(code.includes('spanFrom(days)') && code.includes('compareText(firstAge(ages), days)'));
 });
 
 test('Neue bisher: ohne vollen Zeitraum zählen die Neuen ab dem ersten Meldetag bis gestern', () => {

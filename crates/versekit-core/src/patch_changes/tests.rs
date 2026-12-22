@@ -653,3 +653,57 @@ fn an_own_comparison_gives_its_counts_scales_gaps_and_the_rows_that_many_entries
     assert!(own_extras(&paths, "4.9.0-LIVE.1111111").is_none(), "erkul's file or none says nothing of the kind");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The areas of an own comparison show as names for the player, grouped, in both languages; the tables of the
+/// reader are not shown, and what is unknown is "Sonstiges", never the name of a table.
+#[test]
+fn own_areas_show_as_plain_groups_and_never_as_table_names() {
+    let tables = [
+        "katalog.werte",
+        "werte.items",
+        "auftragsruf.angaben",
+        "katalog.namen_fehlen",
+        "wikelo.angebote",
+        "werte.recipes",
+        "katalog.missionen",
+        "katalog.bauplaene",
+        "schiffe.ships",
+        "rufstufen.stufen",
+        "aktionsnamen.namen",
+        "neuer_bereich.tabelle_x",
+    ];
+    let shown: Vec<(String, Option<String>)> = tables.iter().map(|t| (t.to_string(), area_group(t))).collect();
+    for lang in crate::language::Lang::ALL {
+        crate::language::with_language(lang, || {
+            for (table, group) in &shown {
+                let Some(group) = group else { continue };
+                let text = area_text(group);
+                assert!(!text.contains('.') && !text.contains('_') && !text.starts_with("s_pa_"), "{table}: {text}");
+                assert_ne!(text, *table);
+            }
+        });
+    }
+    let hidden: Vec<&str> = shown.iter().filter(|(_, g)| g.is_none()).map(|(t, _)| t.as_str()).collect();
+    assert_eq!(hidden, ["katalog.namen_fehlen"]);
+    let group = |t: &str| area_group(t).unwrap();
+    assert_eq!(group("katalog.werte"), group("werte.items"), "alike tables are one group");
+    assert_eq!(group("neuer_bereich.tabelle_x"), "sonstiges");
+    assert_eq!(area_group("ships").as_deref(), Some("ships"), "an area of erkul keeps its name");
+    // Every group has a name in both languages.
+    for group in AREA_GROUPS {
+        for lang in crate::language::Lang::ALL {
+            let key = format!("s_pa_bereich_{group}");
+            assert_ne!(crate::language::with_language(lang, || t(&key)), key, "{group}");
+        }
+    }
+}
+
+/// The numbers of the tables of one group are summed, those of tables without use for the player are left out.
+#[test]
+fn the_numbers_of_alike_tables_are_one_row_of_the_group() {
+    let row = |area: &str, old, new| AreaNumbers { area: area.into(), old, new, added: 1, ..AreaNumbers::default() };
+    let rows =
+        grouped_numbers(&[row("katalog.werte", 10, 12), row("werte.items", 5, 5), row("katalog.namen_fehlen", 1, 2)]);
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].area.as_str(), rows[0].old, rows[0].new, rows[0].added), ("gegenstaende", 15, 17, 2));
+}

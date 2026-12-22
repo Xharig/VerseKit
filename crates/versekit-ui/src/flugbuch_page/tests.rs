@@ -896,3 +896,81 @@ fn a_turned_view_of_the_list_shows_no_entry_and_does_not_fail() {
     assert!(first <= last && last <= 40, "below the list: {first}..{last}");
     assert_eq!(super::visible_range(&tops[..3], 40, 0.0, 100.0), (0, 2), "fewer tops than entries");
 }
+
+/// Five unknown places in a row, a way, one unknown place alone: the five are one line with the times of the first
+/// and of the last, the single one stays as it was, and every line under them is still there in its order.
+fn unknown_in_a_row() -> Harness<'static, FlightState> {
+    let at = SAMPLE_START;
+    let place = |seconds: i64, number: &str| Event {
+        at: at + seconds,
+        kind: Kind::Place,
+        data: Data { place: Some(number.to_string()), ..Data::default() },
+    };
+    let jump = |seconds: i64| Event { at: at + seconds, kind: Kind::Jump, data: Data::default() };
+    let events = vec![
+        place(100, "11"),
+        jump(110),
+        place(200, "12"),
+        place(300, "13"),
+        jump(310),
+        place(400, "14"),
+        place(500, "15"),
+        place(600, "0"),
+        place(700, "16"),
+        jump(710),
+    ];
+    of_sessions(vec![Session { start: at, end: at + 1800, account: String::new(), events }])
+}
+
+#[test]
+fn unknown_places_in_a_row_are_one_line_and_no_line_under_them_is_lost() {
+    for lang in [Lang::De, Lang::En] {
+        let mut harness = unknown_in_a_row();
+        let view = harness.state().view.clone().expect("loaded");
+        let legs = view.book.legs(view.session(SAMPLE_START).expect("session"));
+        let unknown =
+            legs.iter().filter(|leg| matches!(&leg.stretch, Stretch::Stay { at, .. } if at.name.is_none())).count();
+        let rows: usize = legs.iter().map(|leg| leg.rows.len()).sum();
+        assert_eq!((unknown, rows), (6, 3), "the made-up session: {legs:?}");
+        for lens in [Lens::All, Lens::Travel] {
+            harness.state_mut().set_lens(lens);
+            let filtered = harness.state_mut().filtered(&view, SAMPLE_START, lang).expect("worked out");
+            let heads: Vec<&str> = filtered
+                .entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    Entry::Leg { text, .. } => Some(text.as_str()),
+                    Entry::Line { .. } => None,
+                })
+                .collect();
+            let first = short_clock(SAMPLE_START + 100);
+            let last = short_clock(SAMPLE_START + 600);
+            let (word, between) = if lang == Lang::De { ("Unbekannter Ort", "bis") } else { ("Unknown place", "to") };
+            let points = if lang == Lang::De { "Punkte" } else { "points" };
+            let merged = format!("{word} · {first} {between} {last} · 5 {points}");
+            assert!(heads.contains(&merged.as_str()), "{lens:?} {lang:?}: five in one line: {heads:?}");
+            assert_eq!(
+                heads.iter().filter(|head| head.starts_with(word) && !head.contains('→')).count(),
+                2,
+                "{lens:?}: the five and the one after the way: {heads:?}"
+            );
+            let lines = filtered.entries.iter().filter(|entry| matches!(entry, Entry::Line { .. })).count();
+            assert_eq!(lines, if lens == Lens::All { rows } else { 0 }, "{lens:?}: the lines under them are all there");
+            let legs_shown = if lens == Lens::All { 7 } else { 6 };
+            assert_eq!(filtered.sections.len(), legs_shown, "{lens:?}: the export keeps every leg");
+        }
+        // The lines stand newest first under the one line: jump 310, then jump 110.
+        harness.state_mut().set_lens(Lens::All);
+        let filtered = harness.state_mut().filtered(&view, SAMPLE_START, lang).expect("worked out");
+        let times: Vec<String> = filtered
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Line { time, .. } => Some(time.clone()),
+                Entry::Leg { .. } => None,
+            })
+            .collect();
+        let expect: Vec<String> = [710, 310, 110].iter().map(|s| clock(SAMPLE_START + s)).collect();
+        assert_eq!(times, expect, "the order of the lines");
+    }
+}

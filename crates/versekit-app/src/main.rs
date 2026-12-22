@@ -396,6 +396,7 @@ fn main() -> eframe::Result {
     let ended = versekit_overlay::run(overlay);
     // The steps of counting still pending are done before the process ends, for a limited time.
     versekit_core::usage::finish(versekit_core::usage::FINISH_WAIT);
+    versekit_core::late_write::finish(versekit_core::late_write::FINISH_WAIT);
     // The player ended the program: an update on offer comes now, while the game is closed (the installer of
     // Windows, without a window). Whoever runs the program only with the game would otherwise never get one. Not
     // when the program ended itself (an update handed over, a restart asked for by the main window).
@@ -422,15 +423,16 @@ fn name_own_data(data: Option<&str>, target: Option<&str>) -> i32 {
     }
 }
 
-/// Makes the backup before the removal (`data_removal::backup_before_removal`) and writes the full path of the file
-/// into `result`, a file of the uninstaller's own temporary folder. Returns the exit code of the switch.
+/// Makes the backups before the removal (`data_removal::backups_before_removal`) and writes the full path of each
+/// file, one per line, into `result`, a file of the uninstaller's own temporary folder. Returns the exit code of the
+/// switch.
 fn back_up_own_data(data: Option<&str>, result: Option<&str>) -> i32 {
     use versekit_core::data_removal::{self, EXIT_REFUSED};
     let (Some(paths), Some(result)) = (run_paths(data), result.filter(|t| !t.starts_with("--"))) else {
         return EXIT_REFUSED;
     };
-    match data_removal::backup_before_removal(&paths, versekit_core::edition::VERSION) {
-        Ok(file) => match std::fs::write(result, file) {
+    match data_removal::backups_before_removal(&paths, versekit_core::edition::VERSION) {
+        Ok(files) => match std::fs::write(result, files.join("\r\n")) {
             Ok(()) => 0,
             Err(_) => EXIT_REFUSED,
         },
@@ -747,7 +749,8 @@ mod edition_tests {
 
     fn folder(name: &str) -> std::path::PathBuf {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let folder = std::env::temp_dir().join(format!("versekit-app-edition-{name}-{}-{nanos}", std::process::id()));
+        let folder = std::env::temp_dir()
+            .join(format!("versekit-app-edition-{name}-{}-{nanos}", versekit_core::testdir::run_tag()));
         std::fs::create_dir_all(&folder).unwrap();
         folder
     }
@@ -1185,8 +1188,14 @@ mod tests {
     #[test]
     fn the_overlay_and_its_main_window_belong_to_one_run_and_another_copy_to_another() {
         let args = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
-        let copy = std::env::temp_dir().join("versekit-lauf-kopie").to_string_lossy().into_owned();
-        let other = std::env::temp_dir().join("versekit-lauf-andere").to_string_lossy().into_owned();
+        let named = |name: &str| {
+            std::env::temp_dir()
+                .join(format!("versekit-{name}-{}", versekit_core::testdir::run_tag()))
+                .to_string_lossy()
+                .into_owned()
+        };
+        let copy = named("lauf-kopie");
+        let other = named("lauf-andere");
         // The user's own data: the empty key, the one every build of the program on it shares.
         assert_eq!(run_key(&[], None), "");
         let mut own = versekit_overlay::Args::parse(Vec::<String>::new());

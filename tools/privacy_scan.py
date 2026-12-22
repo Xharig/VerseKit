@@ -116,6 +116,9 @@ ERLAUBT = (
     'legal@cloudimperiumgames.com',
     # Die Kuerzungen aus `paths.redact()` — genau die sollen dastehen.
     '<heim>', '<benutzer>', '<user>', '<home>',
+    # Erfundene Testadressen aus privaten Bereichen (RFC 1918) in den Tests der
+    # Telemetrie-Fernanbindung (passphrase.rs, remote.rs); kein echtes Geraet.
+    '10.0.0.20', '172.16.9.1',
 )
 
 # Erfundene Benutzernamen, die als Beispiel in der Doku stehen duerfen.

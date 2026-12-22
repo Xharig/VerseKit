@@ -192,7 +192,7 @@ pub fn factory_of(profile: &Profile) -> Vec<Held> {
                 Some(held) => held.lines.push(line),
                 None => {
                     let group = profile.groups.get(&entry.action).cloned().unwrap_or_default();
-                    out.push(Held { action: entry.action, group, lines: vec![line] });
+                    out.push(Held { action: entry.action, group, lines: vec![line], extras: Vec::new() });
                 }
             }
         }
@@ -255,6 +255,7 @@ impl Changed {
                 .map(|other| (self.old.clone(), other.clone()))
                 .collect(),
             spare: Vec::new(),
+            extras: Vec::new(),
         }
     }
 }

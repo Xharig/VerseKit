@@ -3,153 +3,118 @@
 Deutsch: LIESMICH.md
 
 ### What you need to know
-Profiles for VerseKit 5.8.0 (profile edition 4).
+Profiles for VerseKit 5.13.0 (profile edition 8). The plugin brings them itself; there is nothing to download or import by hand.
 
-- **Game keys work right away.** Every key sends the combination Star Citizen uses by default. Nothing to set up.
-- **Some combinations you must enter in the game yourself**, because the game has no default key for them (list below). Without that, pressing the key does nothing.
-- **VerseKit keys F13 to F24** (overlay, read refinery, handle search, game picture, main window, capture blueprint, scan my stock, scan unit stock, mining scanner, clear overlay, teach signature) work once you set the hotkeys in VerseKit (table below). Clear overlay (F23) and Teach signature (F24) have no hotkey by default: set them in VerseKit under Settings › Keys & Stream Deck. Teach signature only exists on Windows (VerseKit has to read the screen for it).
-- **Page keys in the middle of the start page** (My hangar, My inventory, Mining, Blueprint catalogue, Contested Zones and others) open the pages in VerseKit. They need the **VerseKit plugin**, which VerseKit installs itself ("Set up Stream Deck" button on "Keys & Stream Deck"). Contested Zones also shows the Executive Hangar cycle. "aUEC" shows the account balance when "Spieltelemetrie lesen" (read game telemetry) is on in VerseKit.
-- **Overlay, Main window on/off and Mining Scanner** (start page, Mining Scanner also on Mining) are plugin keys too and show their state (ON/OFF, OPEN/CLOSED). Without the plugin, or when VerseKit is not running, they show a plug icon and do nothing.
-- **Profile through VerseKit or by hand.** When VerseKit installs the plugin ("Set up Stream Deck" button), the plugin offers each Stream Deck its own profile once: the Stream Deck software asks "Install profile?", one device after the other if you have several. In that profile the plugin switches the pages itself, so every key takes the colours you choose in the settings of a key (colourful, one colour for all, or per kind). The profiles in this ZIP switch pages with the keys of the Stream Deck software; they also work without the plugin, but their page keys keep their colours. If you changed your previous VerseKit profile: your changes do not move into the new profile. The old one stays in the list of profiles until you delete it.
-- **"Telemetry" page** (from Info) shows values from the game telemetry. It needs "Read game telemetry" in VerseKit (Settings › Game & data, on by default). The deck follows your seat: the page switches between ship and on foot by itself.
+- **The game keys go through the game.** What Star Citizen 5.0 takes as an action, the plugin triggers directly, without a key press and also when the game window is not in front. You enter no keys in the game for this.
+- **They also work without VerseKit.** Game actions, the values from the game telemetry and the push-to-talk keys go straight from the plugin, even when VerseKit is closed. Only the keys of VerseKit itself (open pages, overlay, main window and the like) need VerseKit running.
+- **Only the push-to-talk keys are a real key press**, so that the microphone opens when you press and not only when you let go.
+- **Profile through VerseKit.** "Set up Stream Deck" in VerseKit installs the plugin, and the plugin offers each connected Stream Deck its own profile: the Stream Deck software asks "Install profile?", one device after the other if you have several. Every shipped profile carries the VerseKit version in its name.
+- **The consent for the game** is asked for by "Set up": VerseKit writes the two lines for the game telemetry and the triggering of actions into the `user.cfg` after you said yes. You do not have to touch the file.
+- **Seven colours.** The key "Colour" steps through the main colours (with amber); warnings stay orange, with amber they turn yellow, and red stays red.
+- **Back to your own profile:** with the key you put in your own profile for it, for example your Main key. A long press on the key "VerseKit" is not a way back (see the questions below).
 - On the Info page, "VerseKit website" and "GitHub" open the website and the GitHub project in the browser, "Open guide" opens the Stream Deck page of the VerseKit website with this guide and "FAQ" its section with the frequent questions.
 
-### Which file for which device?
-Every file comes in German (German keyboard layout, German game texts) and English (US keyboard layout, English game texts). Take the language of your game.
+### Which profile for which device?
+The plugin offers every device its own profile, in the language of VerseKit (German or English). Pick your device to see what it carries.
 
-| Device | File |
+| Device | What the profile carries |
 |---|---|
-| Stream Deck XL (8 × 4 keys) | `VerseKit-StreamDeck-XL-EN.streamDeckProfile` / `VerseKit-StreamDeck-XL-DE.streamDeckProfile` |
-| Stream Deck Mobile on iPad or iPhone (8 × 4 keys) | `VerseKit-StreamDeck-Mobile-EN.streamDeckProfile` / `VerseKit-StreamDeck-Mobile-DE.streamDeckProfile` |
-| Stream Deck MK.2 and standard (15 keys) | `VerseKit-StreamDeck-MK2-EN.streamDeckProfile` / `VerseKit-StreamDeck-MK2-DE.streamDeckProfile` |
-| Stream Deck Neo (8 keys) | `VerseKit-StreamDeck-Neo-EN.streamDeckProfile` / `VerseKit-StreamDeck-Neo-DE.streamDeckProfile` |
-| Stream Deck Mini (6 keys, only the most important keys) | `VerseKit-StreamDeck-Mini-EN.streamDeckProfile` / `VerseKit-StreamDeck-Mini-DE.streamDeckProfile` |
-| Stream Deck + XL (9 × 4 keys and 6 dials) | `VerseKit-StreamDeck-PlusXL-EN.streamDeckProfile` / `VerseKit-StreamDeck-PlusXL-DE.streamDeckProfile` |
+| Stream Deck XL (8 × 4 keys) | Pages by task with value keys, warning lamps and switches. |
+| Stream Deck Mobile on iPad or iPhone (8 × 4 keys) | The same pages as the XL. |
+| Stream Deck MK.2 and standard (15 keys) | The pages by task; what does not fit one page stands on follow-up pages. |
+| Stream Deck Neo (8 keys) | The pages by task; the top left key pages through the pages of a task. |
+| Stream Deck Mini (6 keys, only the most important keys) | The most important keys; the top left key pages through the pages of a task. |
+| Stream Deck + (8 keys and 4 dials) | The pages of the Neo and four dials on every page. |
+| Stream Deck + XL (9 × 4 keys and 6 dials) | The XL keys in columns 1 to 8, a ninth column and the six dials (section "Stream Deck + XL" below). |
 
-The Stream Deck + XL is a different device from the Stream Deck XL. Its profile has exactly the XL keys in columns 1 to 8, plus a ninth column and the six dials (section "Stream Deck + XL" below). Not yet tried on the device.
-
-**What is where (in the ZIP)?**
-- `Profile/English/<device>/` and `Profile/Deutsch/<device>/`: the profile file for your device.
-- `LIZENZEN.md`: origin and licence of the icons and the font.
+The Stream Deck + XL is a different device from the Stream Deck XL. Not every device is tried yet; please report problems with device and language in the Discord.
 
 ### Set up
-1. **Import the profile:** double-click the file; the Stream Deck software opens and adds the profile. If nothing happens, open the gear icon › "Profiles" tab in the Stream Deck software and import it there.
-2. **Install the plugin:** VerseKit installs it itself ("Set up Stream Deck" button on "Keys & Stream Deck"). Then the page keys, Contested Zones and the state of overlay and main window work.
-3. **Set the hotkeys in VerseKit:** VerseKit › Settings › Keys & Stream Deck › Shortcuts, without Ctrl, Alt or Shift. Overlay (F13), main window (F17) and mining scanner (F22) are plugin keys in the profile; you only need their hotkeys for the dials of the Stream Deck + XL or for your own keys:
+1. **Click "Set up Stream Deck" in VerseKit** (page "Keys & Stream Deck"). VerseKit installs the plugin.
+2. **Install the profile:** the Stream Deck software asks "Install profile?" for each connected device. Say yes. A device plugged in later gets its profile with "Install profile" in its row.
+3. **Give the consent:** "Set up" asks whether VerseKit may write the lines for the game telemetry and the triggering of actions into `user.cfg`. Click "Turn on now". While the game is running, VerseKit writes them after you close it. They count from the next start of the game. If they are missing, a hint with the same button appears on "Keys & Stream Deck" › "Stream Deck".
+4. **Open with the game:** the profile is linked to `StarCitizen.exe` and opens with the game. If the deck jumps to another profile whenever you change windows outside the game, one of your own profiles is set as "Default" for all programs; remove "Default" from it or pick VerseKit by hand.
 
-| Function | Hotkey |
-|---|---|
-| Show and hide overlay | F13 |
-| Read refinery | F14 |
-| Handle search | F15 |
-| Game picture | F16 |
-| Main window on/off | F17 |
-| Capture blueprint | F18 |
-| Scan my stock | F19 |
-| Scan unit stock | F20 |
-| Mining scanner on/off | F22 |
-| Clear overlay | F23 |
-| Teach signature | F24 |
+**Several Stream Decks:** "Set up" offers each connected device its profile one after another; a device plugged in later gets it with "Install profile" in its row.
 
-4. **Enter the keys in the game** that have no default key (next section).
-5. **Set "Back" (XL, + XL and Mobile only):** "Back" bottom left on the seven main pages is meant to leave the VerseKit profile and switch to your own profile. Its target is empty because we do not know your profile: click the key in the Stream Deck software and pick your own profile under "Profile".
-6. **Open with the game:** the German profiles for XL, + XL and Mobile are linked to the default install location `C:\Program Files\Roberts Space Industries\StarCitizen\LIVE\Bin64\StarCitizen.exe` and open with the game. All others are not linked. If your game is installed elsewhere, or you want another profile, set it in the Stream Deck software under gear icon › "Profiles" › "Application" dropdown. Only one profile should be linked to `StarCitizen.exe`.
-   If the deck jumps to another profile whenever you change windows outside the game, one of your own profiles is set as "Default" for all programs. In the game VerseKit stays (the German 8 × 4 profile is linked to `StarCitizen.exe`). Fix: remove "Default" from your own profile, or pick VerseKit by hand.
+![The hint in VerseKit with the button "Turn on now" (for step 3)](https://versekit.xharig.com/assets/streamdeck/freigabe.png)
 
-### Keys you must enter in the game yourself
-Search the function under Options › Keybindings and enter the combination:
-
-| Game name | Enter |
-|---|---|
-| Switch Mining Laser (Toggle) | Left Alt+U |
-| Toggle Guns Operator Mode | Right Alt+F |
-| Toggle Missile Operator Mode | Right Alt+M |
-| Lock Selected Target | Right Alt+T |
-| Open/Close Doors (Toggle) | Left Alt+O |
-| Lock/Unlock Doors (Toggle) | Left Alt+V |
-| Toggle Quantum Operator Mode | Right Alt+Q |
-| Jump Drive - Request Jump | Right Alt+J |
-| Staggered Fire - Toggle On / Off | Right Alt+B |
-| Turret E.S.P. Toggle On / Off | Right Alt+E |
-| Turret - Speed Limiter - On/Off (Hold/Toggle) | Right Alt+V |
-| Suppress Aim Assists (Hold) | Right Alt+X |
-
-**Emotes** (Options › Keybindings › Social - Emotes): only Yes, No and Stop have a default key (Numpad 4, 6, 2). Enter all others yourself:
-
-| Emote | Enter |
-|---|---|
-| Wave / Salute / Greet / Bow | Left Ctrl+F1 / F2 / F3 / F4 |
-| Attention / At Ease | Left Ctrl+F5 / F6 |
-| Come / Wait | Left Ctrl+F7 / F8 |
-| Agree / Disagree / Point | Left Ctrl+F9 / F10 / F11 |
-| Sit | Left Ctrl+F12 |
-| Sleep / Laugh / Cheer / Clap | Left Shift+F1 / F2 / F3 / F4 |
-| Dance / Cry / Angry | Left Shift+F5 / F6 / F7 |
-| Gasp / Bored / Whistle | Left Shift+F10 / F11 / F12 |
-| Flex | Left Alt+F12 |
-
-Bored and Flex are only on the MK.2 and Neo; the Mini has eight emotes.
+### Push-to-talk keys
+The push-to-talk keys press the key that stands for the action in your key bindings of the game. Enter nothing else: all other actions, emotes included, the game takes through its telemetry, so no keys have to be entered in the game for them.
 
 ### Stream Deck + XL
-Columns 1 to 8 are the same keys as on the XL and the iPad. New are the ninth column and the six dials (turn left, turn right, press; each dial's strip says what it does).
+Columns 1 to 8 carry the keys of the XL, new are the ninth column and the six dials (turn left, turn right, press; each dial's strip says what it does).
 
-Ninth column: **Mining** Increase / Decrease Mining Laser Power, Increase / Decrease Scanning Angle; **Salvage** Increase / Decrease Beam Spacing, Focus Disintegration tool, Cycle Focused Salvage Modifiers; **Dogfight** Weapons, Shields, Engines - Decrease, Reset Assignments; **On Foot** Reload Secondary Fire, FPS Underbarrel Attachment Action; **Vehicle** Overlay, Game picture, Main window. Free places carry a placeholder.
-
-These functions have no default key; for the dials and the ninth column enter them in the game:
-
-| Game name | Enter |
-|---|---|
-| Increase / Decrease Mining Laser Power | Left Alt+5 / Left Alt+6 |
-| Increase / Decrease Scanning Angle | Left Alt+7 / Left Alt+8 |
-| Increase / Decrease Beam Spacing | Right Alt+1 / Right Alt+2 |
-| Focus Disintegration tool | Right Alt+3 |
-| Cycle Focused Salvage Modifiers | Right Alt+4 |
-| Cycle Lock - Hostiles - Back | Right Alt+5 |
-
-Not yet tried on the device: whether the dials send left and right the right way round and whether pressing the dial arrives. Please report if something is swapped.
+The dials: Pilot, Place, Contract, Instruments, Ship, Performance, VerseKit and, on the page Body, the vitals. Dials that only show something never trigger a game action. Not yet tried on every device: whether the dials send left and right the right way round and whether pressing the dial arrives. Please report if something is swapped.
 
 ### Where am I?
-In the bottom bar the key of the current page has a filled bar. On sub-pages (Emotes, Turret, Info) "Back" is named after its target ("‹ On Foot", "‹ Flight", "‹ Start"). On Mini and Neo the Pages key shows page name and part, on the MK.2 the name plate does. The white "Info" key on the start page opens the Info page with the colour legend and the profile version.
+On the Stream Deck + XL the areas on the left (Flight, Work, On Foot, VerseKit) switch between the groups of pages. On the smaller devices the top left key pages through the pages of a task. The profile version stands in the name of the profile in the Stream Deck software.
 
 ### Frequently asked questions
 
 #### A key does nothing in the game
-The Stream Deck only sends the key combination. Check in this order: is the Stream Deck software running? Does the function have the same combination in the game under Options › Keybindings as the key? Is it in the list of keys you must enter in the game yourself? Did you change a combination in the game without changing the key in the Stream Deck?
+Check in this order: is the Stream Deck software running? Is the plugin installed ("Set up Stream Deck" in VerseKit)? Is the consent for the game given (hint "Turn on now" in VerseKit, then a restart of the game)? Does the key show "NOT ENABLED" or a plug icon (see below)?
+
+#### How do I get back to my own profile?
+With a key of your own profile that switches to it, for example your Main key with the "Switch Profile" action of the Stream Deck software. A plugin may not see your own profiles or name them. It can only ask for "the previous one", and the Stream Deck software knows that one only if the plugin itself switched to the VerseKit profile. If you switched by hand, there is none. A long press on the key "VerseKit" is therefore no reliable way back.
+
+#### What happens when I quit Star Citizen?
+The plugin asks for the previous profile when the game ends. If you came to the VerseKit profile by hand, the Stream Deck software knows no previous profile and the VerseKit profile stays; switch back with your own Main key. Entering the profile opens the "On foot" page, and in the running game the page of your seat if VerseKit knows it and automatic pages are on.
+
+#### I have several VerseKit profiles
+The Stream Deck software puts a new profile beside the old one, and a plugin may neither delete profiles nor unlink them from the game. Delete old VerseKit profiles yourself in the Stream Deck software, otherwise the old one may appear when the game starts. The name of the new profile carries the VerseKit version that installed it.
+
+#### A key says "NOT ENABLED"
+Star Citizen may not take the action from VerseKit yet. In VerseKit, "Keys & Stream Deck" › "Stream Deck", click "Turn on now" and restart the game.
+
+![The hint in VerseKit with the button "Turn on now"](https://versekit.xharig.com/assets/streamdeck/freigabe.png)
 
 #### A key shows a plug icon
-The key needs the VerseKit plugin and VerseKit running. Start VerseKit. If the plug stays, click "Set up Stream Deck" once more in VerseKit on "Keys & Stream Deck".
-
-#### "Exit seat" presses Z instead of Y
-Star Citizen names keys after the US keyboard. The German profile sends Z for the key the game calls Y, because that is where it sits on a German keyboard. If you play with a US keyboard, take the English profile.
+The key needs VerseKit running (the keys of VerseKit itself: pages, overlay, main window, mining scanner). Start VerseKit. If the plug stays, click "Set up Stream Deck" once more in VerseKit on "Keys & Stream Deck".
 
 #### The iPad shows old key images
 Switch the profile once and back. If that does not help, close and reopen the Stream Deck app on the iPad and check that the computer is on the same network.
 
 #### Why do weapons not fire from the deck?
-A Stream Deck key sends keyboard combinations, not mouse clicks. Firing sits on the mouse in the game and is therefore missing from the profile.
+The deck triggers actions of the game, no mouse clicks. Firing sits on the mouse in the game and is therefore not on the deck.
 
 #### Can I change keys myself?
-Yes, in the Stream Deck software on the computer. Always change a combination the same way in the Stream Deck and in the game, otherwise the key does nothing. Export your changed profile (gear icon › Profiles › right-click › Export), then you can get it back at any time after a new import.
+Yes, in the Stream Deck software on the computer. Your changes do not move into a new profile: the old profile stays in the list. Export your changed profile (gear icon › Profiles › right-click › Export), then you can get it back at any time.
 
 #### Does it work on Mac or Linux?
 The profiles and the plugin are built for Windows and tried there.
 
+#### How do I get the profile onto more Stream Decks?
+In VerseKit, Settings › Keys & Stream Deck › Stream Deck has one row per connected device with the button "Install profile", also for one plugged in later. The Stream Deck app then asks whether to install the profile.
+
+### The new layout (profile edition 8)
+The plugin offers every Stream Deck a newly built profile (Stream Deck software: "Install profile?"). Your old profile stays in the list until you delete it; nothing is overwritten.
+- **Pages by task:** Flight, Combat, Mining, Salvage, Scanning, Ship, Turret, Vehicle and Body. The deck switches when you change seats and, if you turn it on in VerseKit (Keys & Stream Deck), also with the working mode (flight, combat, scanning, mining, salvage).
+- **Values, lamps and switches:** value keys show a number, bar, ring or scale; a value that is missing shows a dash, never a zero. Warning lamps change colour on warning and danger. Switches follow the state in the game; where the game gives no state, the key is a plain action key.
+- **Dials (Stream Deck + and + XL):** Pilot, Place, Contract, Instruments, Ship, Performance, VerseKit and, on the page Body, the vitals (All, Oxygen, Hunger/Thirst, Temperature). Dials that only show something never trigger a game action.
+- **Smaller devices:** what does not fit one page stands on follow-up pages ("Name 2"); everything your old profile had stands on the pages "More actions". On Neo, Plus and Mini the top left key pages through the pages of a task.
+- **Performance dial:** a short press turns to the next tab, a long press runs the action of the tab, turning sets the power of the tab.
+- Not tested on every device yet. Please report problems with device and language in the Discord.
+
 ### Version history
+
+#### 5.13.0 (profile edition 8)
+- New layout for all Stream Decks (pages by task, value keys, warning lamps, switches, dials for Pilot, Place, Ship, Performance, VerseKit and vitals). The profile is offered to you once more; the old one is kept.
+- The keys go straight through the game (193 game actions to choose from) and work without VerseKit; only the push-to-talk keys remain a key press.
+- The game telemetry can come from another PC; "Set up" writes the consent into the `user.cfg` after you said yes.
+- Amber as a seventh main colour; names and the balance on the dials read better.
+- Door lock, boost and switch states show the state in the game.
+- The Performance dial pages through its tabs on a short press, radar and life support included.
+- The deck can follow your working mode as well.
 
 #### 5.12.0 (profile edition 5)
 - Four dials with tabs (Pilot, Contract card, Navigation, Instruments): the Stream Deck + XL gets the page "Dials", the Stream Deck + its own profile with the pages of the Neo and the four dials on every page. Both profiles are offered to you once more.
 - Lights, doors, the landing request and the landing gear go through the game telemetry on request, only when you press the key yourself. For this "Game Telemetry Actions" must be set to Yes in the game.
 - New key "CrimeStat" and game symbols for the telemetry.
 
-#### 5.8.0 (profile edition 4)
-- Free colours (colourful, one colour, per kind or per key); the Stream Deck software asks "Install profile?" once per device.
-- Larger text, dials show values, new "Telemetry" page, keys change colour with the level, the page follows your seat.
-- "aUEC" shows the account balance.
-- Fixed: keys arrived one by one over minutes with VerseKit closed, a slow page switch locked the page keys, with two devices only one got the new profile.
-
-#### 5.7.0
-- First version: profiles for Stream Deck Mini, Neo, MK.2, XL, + XL and Mobile, each in English and German.
-- The VerseKit plugin opens pages in VerseKit, shows Contested Zones and the state of overlay, main window and mining scanner.
+#### 5.7.0 (up to profile edition 4)
+- Free colours (colourful, one colour, per kind or per key), larger text, a page "Telemetry" and keys that change colour with the level.
+- First version: profiles for Stream Deck Mini, Neo, MK.2, XL, + XL and Mobile, each in English and German; the VerseKit plugin opens pages in VerseKit and shows the state of overlay, main window and mining scanner.
 
 ### Feedback
 Please report bugs, missing keys or wishes in the VerseKit Discord, ideally with device, profile language and a picture.

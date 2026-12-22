@@ -390,6 +390,8 @@ pub fn reputation(merged: &Json, build: &str, issues: &[Correction], fingerprint
         terms_source: versekit_core::injection::reputation::TERMS_FROM_SCMDB.to_string(),
         // scmdb's file gives the amounts of a title only as the joined span; the tiers come from the game data.
         tiers: Map::new(),
+        // scmdb's file has no ship spawns: the enemies come from the game data only.
+        enemies: Map::new(),
     }
 }
 

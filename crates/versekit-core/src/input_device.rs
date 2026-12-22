@@ -34,10 +34,9 @@
 //! remembered.
 //!
 //! ⚠ `joyGetPosEx` is no safe way either: it runs DirectInput in the process, which searches the devices again
-//! for empty slots (`SetupDiEnumDeviceInterfaces`) and can overrun its own heap block there (`0xc0000374`).
-//! Only the wait for a press (`wait`, while the binding window of
-//! the main window is open) still reads the buttons over `joyGetPosEx`, never
-//! `joyGetDevCapsW`; the overlay follows the sticks by Raw Input ([`crate::stick_input`]).
+//! for empty slots (`SetupDiEnumDeviceInterfaces`) and can overrun its own heap block there (`0xc0000374`), and it
+//! knows only 32 buttons and no pedals. The wait for a press (`wait`, while the binding window of the main window is
+//! open) follows the sticks by Raw Input as well ([`crate::stick_input`]): every button, the hats and the axes.
 //!
 //! ⚠ This is **not** the number the game uses. The order of the system and the order of the game are two
 //! things (the same stick was `js0` on Linux and `js2` in the game). Both are joined over the id.
@@ -143,6 +142,74 @@ pub fn linux_devices_in(sys: &std::path::Path, dev: &std::path::Path) -> Vec<Sys
     out
 }
 
+/// The game devices of a Linux system as `/proc/bus/input/devices` lists them: those with a joystick handler (`js0`)
+/// and those that only have an event file but report axes and the buttons of a joystick or game pad. Only for the
+/// report: nothing is read from them, and the path is the file the system names.
+pub fn linux_devices_from_proc(text: &str) -> Vec<SystemDevice> {
+    let mut out = Vec::new();
+    for block in text.split("\n\n") {
+        let (mut vendor, mut product, mut name, mut handlers) = (None, None, String::new(), String::new());
+        let (mut axes, mut keys) = (false, String::new());
+        for line in block.lines() {
+            let line = line.trim();
+            if let Some(ids) = line.strip_prefix("I:") {
+                let field = |key: &str| {
+                    let rest = ids.split(key).nth(1)?;
+                    u64::from_str_radix(rest.split_whitespace().next()?, 16).ok()
+                };
+                vendor = field("Vendor=");
+                product = field("Product=");
+            } else if let Some(rest) = line.strip_prefix("N: Name=") {
+                name = rest.trim().trim_matches('"').to_string();
+            } else if let Some(rest) = line.strip_prefix("H: Handlers=") {
+                handlers = rest.to_string();
+            } else if let Some(rest) = line.strip_prefix("B: ABS=") {
+                axes = rest.split_whitespace().any(|word| !word.trim_start_matches('0').is_empty());
+            } else if let Some(rest) = line.strip_prefix("B: KEY=") {
+                keys = rest.to_string();
+            }
+        }
+        let words: Vec<&str> = handlers.split_whitespace().collect();
+        let joystick = words.iter().find(|w| w.starts_with("js") && w[2..].chars().all(|c| c.is_ascii_digit()));
+        let event = words.iter().find(|w| w.starts_with("event"));
+        let has_buttons = has_stick_buttons(&keys);
+        let handler = match (joystick, event) {
+            (Some(js), _) => Some(("js", *js)),
+            (None, Some(event)) if axes && has_buttons => Some(("event", *event)),
+            _ => None,
+        };
+        let (Some((_, handler)), Some(vendor), Some(product)) = (handler, vendor, product) else { continue };
+        out.push(SystemDevice { path: format!("/dev/input/{handler}"), name, id: ident_from_ids(vendor, product) });
+    }
+    out
+}
+
+/// Does the key bit map of `/proc/bus/input/devices` (hex words, the highest first) name a button of a joystick
+/// (`BTN_JOYSTICK` 0x120 and the 15 after it) or of a game pad (`BTN_GAMEPAD` 0x130 and on)?
+fn has_stick_buttons(keys: &str) -> bool {
+    let words: Vec<u64> = keys.split_whitespace().filter_map(|w| u64::from_str_radix(w, 16).ok()).collect();
+    (0x120_usize..0x140).any(|bit| {
+        let from_right = bit / 64;
+        words.len().checked_sub(from_right + 1).and_then(|at| words.get(at)).is_some_and(|w| w >> (bit % 64) & 1 == 1)
+    })
+}
+
+/// The devices the section of the report names: the joysticks of [`devices`] and the game devices that only the list
+/// of the system names (a stick without the joystick module of the kernel has an event file only), each id once.
+pub fn devices_for_report() -> Vec<SystemDevice> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut list = devices();
+    #[cfg(unix)]
+    if let Ok(text) = std::fs::read_to_string("/proc/bus/input/devices") {
+        for device in linux_devices_from_proc(&text) {
+            if !list.iter().any(|known| !known.id.is_empty() && known.id == device.id) {
+                list.push(device);
+            }
+        }
+    }
+    list
+}
+
 // ------------------------------------------------------------ waiting for a press
 
 /// What a stick reported when the player pressed something.
@@ -194,35 +261,132 @@ pub fn linux_event(raw: [u8; 8]) -> Option<String> {
     None
 }
 
-/// The slots of the Windows registry as `(slot from 0, id)`: `Joystick1OEMName = VID_3344&PID_03F3` is slot 0.
-/// ⚠ **The registry counts from 1, winmm from 0** (measured on three devices, three of three). Kept apart from
-/// the query of the registry so that it can be checked on any system.
-pub fn slots_from_values(pairs: &[(String, String)]) -> Vec<(usize, String)> {
-    let mut out: Vec<(usize, String)> = Vec::new();
-    for (name, value) in pairs {
-        let lower = name.to_lowercase();
-        let Some(number) = lower.strip_prefix("joystick").and_then(|r| r.strip_suffix("oemname")) else { continue };
-        let Ok(number) = number.parse::<usize>() else { continue };
-        let upper = value.trim().to_uppercase();
-        let Some(rest) = upper.strip_prefix("VID_") else { continue };
-        let Some((vendor, product)) = rest.split_once("&PID_") else { continue };
-        let (Some(vendor), Some(product)) = (hex4(vendor), hex4(product)) else { continue };
-        let Some(slot) = number.checked_sub(1) else { continue };
-        // Several drivers can keep the same slot: the first find counts.
-        if !out.iter().any(|(known, _)| *known == slot) {
-            out.push((slot, ident_from_ids(vendor, product)));
-        }
-    }
-    out
+/// What the line to bind takes: a button (or a hat direction), an axis, or it is not known.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Want {
+    Button,
+    Axis,
+    #[default]
+    Unknown,
 }
 
-fn hex4(text: &str) -> Option<u64> {
-    (text.len() == 4 && text.chars().all(|c| c.is_ascii_hexdigit())).then(|| u64::from_str_radix(text, 16).ok())?
+/// Is this input (without the prefix) an axis (`x`, `rotz`, `slider1`)?
+pub fn is_axis_input(input: &str) -> bool {
+    AXES.contains(&input)
+}
+
+/// The input without the prefix of the device: `js1_button5` is `button5`.
+fn plain_input(text: &str) -> &str {
+    let text = text.trim();
+    match text.strip_prefix("js").and_then(|rest| rest.split_once('_')) {
+        Some((number, plain)) if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) => plain,
+        _ => text,
+    }
+}
+
+impl Want {
+    /// What an action takes, by the input of the factory setting (`js1_x`) first, then by the input the line has
+    /// now (`button5`). Never by the name of the action. `Unknown` where neither says.
+    pub fn of(factory: Option<&str>, current: Option<&str>) -> Want {
+        for text in [factory, current].into_iter().flatten() {
+            let plain = plain_input(text);
+            if plain.starts_with("button") || plain.starts_with("hat") {
+                return Want::Button;
+            }
+            if is_axis_input(plain) {
+                return Want::Axis;
+            }
+        }
+        Want::Unknown
+    }
+}
+
+/// How long an axis moves alone before it counts when no button comes (a button pressed on a stick moves the
+/// stick a little, and a trigger with two stages reports an axis before the button).
+pub const AXIS_SETTLE_MS: u64 = 300;
+
+/// The travel of an axis from its rest that counts (half of the scale `0..=65535` of [`crate::stick_input`]).
+pub const AXIS_MIN_TRAVEL: u32 = 32_768;
+
+/// Chooses among the inputs that come while the page waits, by what the line takes ([`Want`]): a button or a hat
+/// direction counts at once (not for an axis line); an axis counts only for a line that takes one, or where it is
+/// not known what the line takes and no button came within [`AXIS_SETTLE_MS`] while the axis moved at least
+/// [`AXIS_MIN_TRAVEL`]; of several axes the one with the most travel.
+#[derive(Debug)]
+pub struct Picker {
+    want: Want,
+    first_axis_ms: Option<u64>,
+    axes: Vec<(Pressed, u32)>,
+}
+
+impl Picker {
+    pub fn new(want: Want) -> Picker {
+        Picker { want, first_axis_ms: None, axes: Vec::new() }
+    }
+
+    /// Takes one input at `at_ms` (since the wait began) with its `travel`; gives the press where it counts at once.
+    pub fn feed(&mut self, at_ms: u64, pressed: Pressed, travel: u32) -> Option<Pressed> {
+        if !is_axis_input(&pressed.input) {
+            return (self.want != Want::Axis).then_some(pressed);
+        }
+        if self.want == Want::Button {
+            return None;
+        }
+        self.first_axis_ms.get_or_insert(at_ms);
+        match self.axes.iter_mut().find(|(seen, _)| seen.id == pressed.id && seen.input == pressed.input) {
+            Some((_, most)) => *most = (*most).max(travel),
+            None => self.axes.push((pressed, travel)),
+        }
+        None
+    }
+
+    /// The axis that counts at `now_ms`, if one does.
+    pub fn settled(&self, now_ms: u64) -> Option<Pressed> {
+        let first = self.first_axis_ms?;
+        if now_ms < first + AXIS_SETTLE_MS {
+            return None;
+        }
+        let (best, travel) = self.axes.iter().max_by_key(|(_, travel)| *travel)?;
+        (*travel >= AXIS_MIN_TRAVEL).then(|| best.clone())
+    }
 }
 
 /// Can a press be waited for at all on this system?
 pub fn available() -> bool {
     platform_available()
+}
+
+/// Is a stick connected that a listener could follow? Asks only the list of the system, never winmm.
+pub fn sticks_present() -> bool {
+    !devices().is_empty()
+}
+
+/// Usage page, usage, vendor and product of the HID device behind a Raw Input handle (Windows).
+#[cfg(windows)]
+pub(crate) fn hid_info_of(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<(u16, u16, u16, u16)> {
+    raw::hid_info(handle)
+}
+
+/// Hands every press of a stick to `send` in a thread of its own until `stopped` says so or `send` fails
+/// (systems other than Windows: the event files of the sticks). The thread opens the devices only for the short
+/// waits.
+#[cfg(not(windows))]
+pub fn follow_presses(
+    stopped: impl Fn() -> bool + Send + 'static,
+    send: impl Fn(Pressed) -> bool + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new().name("stick-presses".into()).spawn(move || {
+        while !stopped() {
+            match platform_wait(0.6, &stopped, Want::Unknown) {
+                Some(pressed) => {
+                    if !send(pressed) {
+                        break;
+                    }
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(40)),
+            }
+        }
+    })
 }
 
 /// Waits for the next press of a stick, at most `seconds`. `stop` says when to give up earlier (the window was
@@ -232,7 +396,12 @@ pub fn available() -> bool {
 /// input devices all the time is what one does not want from an overlay. Keyboard and mouse are not read here
 /// at all: the window of the program catches them itself while it has the focus.
 pub fn wait(seconds: f64, stop: &dyn Fn() -> bool) -> Option<Pressed> {
-    platform_wait(seconds, stop)
+    platform_wait(seconds, stop, Want::Unknown)
+}
+
+/// As [`wait`], for a line that takes `want` ([`Picker`] says which input counts).
+pub fn wait_for(seconds: f64, stop: &dyn Fn() -> bool, want: Want) -> Option<Pressed> {
+    platform_wait(seconds, stop, want)
 }
 
 /// The key of the number block in the `lParam` of a key message of Windows (`WM_KEYDOWN`), by the name the game
@@ -361,10 +530,7 @@ mod tap {
 
 #[cfg(windows)]
 fn platform_available() -> bool {
-    // ⚠ `joyGetNumDevs` says 16 (the places) even with no stick at all: a device must be on the list as well.
-    // SAFETY: a function without arguments.
-    let places = unsafe { windows_sys::Win32::Media::Multimedia::joyGetNumDevs() };
-    places != 0 && !devices().is_empty()
+    !devices().is_empty()
 }
 
 /// The time to wait as a duration; what is not a sensible number (NaN, infinite) is nothing, an hour at most.
@@ -383,12 +549,18 @@ fn platform_available() -> bool {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn platform_wait(_seconds: f64, _stop: &dyn Fn() -> bool) -> Option<Pressed> {
+fn platform_wait(_seconds: f64, _stop: &dyn Fn() -> bool, _want: Want) -> Option<Pressed> {
     None
 }
 
+/// The travel of an axis event of the joystick protocol of Linux on the scale `0..=65535`.
+#[cfg(any(unix, test))]
+fn linux_travel(raw: [u8; 8]) -> u32 {
+    u32::from(i16::from_le_bytes([raw[4], raw[5]]).unsigned_abs()).saturating_mul(2).min(65_535)
+}
+
 #[cfg(unix)]
-fn platform_wait(seconds: f64, stop: &dyn Fn() -> bool) -> Option<Pressed> {
+fn platform_wait(seconds: f64, stop: &dyn Fn() -> bool, want: Want) -> Option<Pressed> {
     use std::io::Read as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let mut open: Vec<(std::fs::File, SystemDevice)> = Vec::new();
@@ -401,10 +573,16 @@ fn platform_wait(seconds: f64, stop: &dyn Fn() -> bool) -> Option<Pressed> {
     if open.is_empty() {
         return None;
     }
-    let end = std::time::Instant::now() + patience(seconds);
+    let began = std::time::Instant::now();
+    let end = began + patience(seconds);
+    let mut picker = Picker::new(want);
     while std::time::Instant::now() < end {
         if stop() {
             return None;
+        }
+        let now_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if let Some(pressed) = picker.settled(now_ms) {
+            return Some(pressed);
         }
         for (file, device) in &mut open {
             let mut raw = [0u8; 8];
@@ -416,7 +594,11 @@ fn platform_wait(seconds: f64, stop: &dyn Fn() -> bool) -> Option<Pressed> {
                     break;
                 }
                 if let Some(input) = linux_event(raw) {
-                    return Some(Pressed { id: device.id.clone(), input, name: device.name.clone() });
+                    let travel = if is_axis_input(&input) { linux_travel(raw) } else { 0 };
+                    let pressed = Pressed { id: device.id.clone(), input, name: device.name.clone() };
+                    if let Some(pressed) = picker.feed(now_ms, pressed, travel) {
+                        return Some(pressed);
+                    }
                 }
             }
         }
@@ -425,59 +607,58 @@ fn platform_wait(seconds: f64, stop: &dyn Fn() -> bool) -> Option<Pressed> {
     None
 }
 
+/// How long the first reports of a stick are left out: a button that is held when the wait begins comes with the
+/// first report of the device and is no press.
 #[cfg(windows)]
-fn platform_wait(seconds: f64, stop: &dyn Fn() -> bool) -> Option<Pressed> {
-    use windows_sys::Win32::Media::Multimedia::{JOYINFOEX, joyGetNumDevs, joyGetPosEx};
-    const RETURN_ALL: u32 = 0xFF;
-    // SAFETY: a function without arguments.
-    let count = unsafe { joyGetNumDevs() } as usize;
-    if count == 0 {
-        return None;
-    }
-    // winmm calls every HID stick "Microsoft PC-joystick driver": the real name comes from the Raw Input list,
-    // joined over the id.
-    let known = devices();
-    let mut by_slot = raw::winmm_slots();
-    if by_slot.is_empty() && known.iter().filter(|d| !d.id.is_empty()).count() == 1 {
-        // Without a registry entry the join is clear only where exactly one device is connected. With more it is
-        // not guessed: a wrong id binds the key to the wrong stick, and nobody notices.
-        let only = known.iter().find(|d| !d.id.is_empty()).map(|d| d.id.clone()).unwrap_or_default();
-        by_slot = (0..count).map(|slot| (slot, only.clone())).collect();
-    }
-    let read = |slot: usize| -> Option<u32> {
-        let mut info =
-            JOYINFOEX { dwSize: std::mem::size_of::<JOYINFOEX>() as u32, dwFlags: RETURN_ALL, ..Default::default() };
-        // SAFETY: `info` is as large as `dwSize` says and lives during the call.
-        (unsafe { joyGetPosEx(slot as u32, &raw mut info) } == 0).then_some(info.dwButtons)
-    };
-    // The state at the start: a button that is held already is no press (the counterpart of the init bit).
-    // `joyGetPosEx` says in the same go whether the slot is taken at all.
-    let mut devices: Vec<(usize, String, u32)> = Vec::new();
-    for slot in 0..count {
-        let Some((_, id)) = by_slot.iter().find(|(known_slot, _)| *known_slot == slot) else { continue };
-        if let Some(buttons) = read(slot) {
-            devices.push((slot, id.clone(), buttons));
+const WARM_UP_MS: u64 = 700;
+
+/// A press of a stick as what the page waits for: the id of the game of the device, the input (`button36`,
+/// `rotz`) and the name of the device as the system lists it.
+#[cfg(any(windows, test))]
+fn pressed_from(press: &crate::stick_input::StickPress, known: &[SystemDevice]) -> Pressed {
+    let id = ident_from_ids(u64::from(press.device.0), u64::from(press.device.1));
+    let name = known.iter().find(|d| d.id == id).map(|d| d.name.clone()).unwrap_or_default();
+    Pressed { id, input: press.input.clone(), name }
+}
+
+/// ⭐ The wait follows the sticks by Raw Input ([`crate::stick_input`]), as the joystick map does: every button of
+/// the report (36 on an X56, not 32), the hats and the axes (pedals), and no joystick driver is asked.
+#[cfg(windows)]
+fn platform_wait(seconds: f64, stop: &dyn Fn() -> bool, want: Want) -> Option<Pressed> {
+    use std::time::{Duration, Instant};
+    let began = Instant::now();
+    let end = began + patience(seconds);
+    // One listener per process: a page that still holds it (it lets go by itself a few seconds after its last
+    // look) is waited for.
+    let listener = loop {
+        if let Some(listener) = crate::stick_input::Listener::start() {
+            break listener;
         }
-    }
-    if devices.is_empty() {
-        return None;
-    }
-    let end = std::time::Instant::now() + patience(seconds);
-    while std::time::Instant::now() < end {
+        if stop() || Instant::now() >= end {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let known = devices();
+    let warm = Instant::now() + Duration::from_millis(WARM_UP_MS);
+    let mut picker = Picker::new(want);
+    while Instant::now() < end {
         if stop() {
             return None;
         }
-        for (slot, id, before) in &mut devices {
-            let Some(buttons) = read(*slot) else { continue };
-            let fresh = buttons & !*before;
-            if fresh != 0 {
-                let number = fresh.trailing_zeros() + 1;
-                let name = known.iter().find(|d| d.id == *id).map(|d| d.name.clone()).unwrap_or_default();
-                return Some(Pressed { id: id.clone(), input: format!("button{number}"), name });
+        let presses = listener.take();
+        let now_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if Instant::now() >= warm {
+            for press in &presses {
+                if let Some(pressed) = picker.feed(now_ms, pressed_from(press, &known), press.travel) {
+                    return Some(pressed);
+                }
             }
-            *before = buttons;
+            if let Some(pressed) = picker.settled(now_ms) {
+                return Some(pressed);
+            }
         }
-        std::thread::sleep(std::time::Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(30));
     }
     None
 }
@@ -610,32 +791,6 @@ mod raw {
         out
     }
 
-    /// Which winmm slot belongs to which id, from the registry (`HKCU\System\CurrentControlSet\Control\
-    /// MediaResources\Joystick\<driver>\CurrentJoystickSettings`, values `Joystick<n>OEMName`).
-    ///
-    /// ⛔⛔ **This replaces `joyGetDevCapsW`**, which gives vendor and product as well but can bring down a Windows
-    /// with a HOTAS setup (`0xc0000374`). The registry answers the same question without speaking to a joystick
-    /// driver. Empty where the registry says nothing (a foreign driver): the caller then falls back to "only one
-    /// device connected", and else to nothing. Nothing is guessed.
-    pub(super) fn winmm_slots() -> Vec<(usize, String)> {
-        use crate::paths::registry::{HKEY_CURRENT_USER, open};
-        const BASE: &str = r"System\CurrentControlSet\Control\MediaResources\Joystick";
-        let Some(root) = open(HKEY_CURRENT_USER, BASE) else { return Vec::new() };
-        let mut pairs: Vec<(String, String)> = Vec::new();
-        let mut index = 0;
-        while let Some(driver) = root.enum_key(index) {
-            index += 1;
-            let Some(key) = root.sub(&format!("{driver}\\CurrentJoystickSettings")) else { continue };
-            for number in 1..=16 {
-                let name = format!("Joystick{number}OEMName");
-                if let Some(value) = key.value(&name) {
-                    pairs.push((name, value));
-                }
-            }
-        }
-        super::slots_from_values(&pairs)
-    }
-
     /// The name of the device at `path`: remembered, else read once.
     fn name_of(path: &str) -> String {
         if let Some(name) = names().lock().ok().and_then(|map| map.get(path).cloned()) {
@@ -660,22 +815,27 @@ mod raw {
             if entry.dwType != RIM_TYPEHID {
                 continue;
             }
-            let mut info =
-                RID_DEVICE_INFO { cbSize: std::mem::size_of::<RID_DEVICE_INFO>() as u32, ..Default::default() };
-            let mut size = info.cbSize;
-            // SAFETY: `info` is as large as `cbSize` says; `size` is a valid number.
-            let got = unsafe {
-                GetRawInputDeviceInfoW(entry.hDevice, RIDI_DEVICEINFO, (&raw mut info).cast::<c_void>(), &raw mut size)
-            };
-            if got == FAIL {
-                continue;
+            if let Some((page, usage, vendor, product)) = hid_info(entry.hDevice) {
+                out.push((entry.hDevice, page, usage, vendor, product));
             }
-            // SAFETY: the type is `RIM_TYPEHID`, so the `hid` part of the union was filled.
-            let hid = unsafe { info.Anonymous.hid };
-            let (vendor, product) = ((hid.dwVendorId & 0xFFFF) as u16, (hid.dwProductId & 0xFFFF) as u16);
-            out.push((entry.hDevice, hid.usUsagePage, hid.usUsage, vendor, product));
         }
         out
+    }
+
+    /// Usage page, usage, vendor and product of a HID device by its handle; `None` for another kind of device
+    /// or where the system does not tell.
+    pub(super) fn hid_info(handle: HANDLE) -> Option<(u16, u16, u16, u16)> {
+        let mut info = RID_DEVICE_INFO { cbSize: std::mem::size_of::<RID_DEVICE_INFO>() as u32, ..Default::default() };
+        let mut size = info.cbSize;
+        // SAFETY: `info` is as large as `cbSize` says; `size` is a valid number.
+        let got =
+            unsafe { GetRawInputDeviceInfoW(handle, RIDI_DEVICEINFO, (&raw mut info).cast::<c_void>(), &raw mut size) };
+        if got == FAIL || info.dwType != RIM_TYPEHID {
+            return None;
+        }
+        // SAFETY: the type is `RIM_TYPEHID`, so the `hid` part of the union was filled.
+        let hid = unsafe { info.Anonymous.hid };
+        Some((hid.usUsagePage, hid.usUsage, (hid.dwVendorId & 0xFFFF) as u16, (hid.dwProductId & 0xFFFF) as u16))
     }
 
     pub(super) fn hid_blocks() -> Vec<HidBlock> {
@@ -734,7 +894,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("versekit-inputdevice-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("versekit-inputdevice-{}-{name}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("folder");
         dir
@@ -768,25 +928,93 @@ mod tests {
     }
 
     #[test]
-    fn the_slots_of_the_registry_count_from_one_and_the_first_driver_keeps_a_slot() {
-        let pairs: Vec<(String, String)> = [
-            ("Joystick1OEMName", "VID_3344&PID_03F3"),
-            ("Joystick2OEMName", " vid_3344&pid_43f5 "),
-            ("joystick2oemname", "VID_0001&PID_0002"),
-            ("Joystick3OEMName", "kein Geraet"),
-            ("Joystick0OEMName", "VID_0001&PID_0002"),
-            ("JoystickXOEMName", "VID_0001&PID_0002"),
-            ("Anderes", "VID_0001&PID_0002"),
-        ]
-        .iter()
-        .map(|(a, b)| ((*a).to_string(), (*b).to_string()))
-        .collect();
+    fn a_press_of_any_input_is_told_with_the_id_of_the_game_and_the_name_of_the_system() {
+        use crate::stick_input::StickPress;
+        let known =
+            [SystemDevice { id: ident_from_ids(0x3344, 0x03F3), name: "Pedals".into(), ..SystemDevice::default() }];
+        let press = |input: &str| StickPress { device: (0x3344, 0x03F3), handle: 7, input: input.into(), travel: 0 };
+        // The 36th button of an X56 and an axis of the pedals: not within the 32 buttons of winmm.
+        for input in ["button36", "rotz", "slider1", "hat1_up"] {
+            let said = pressed_from(&press(input), &known);
+            assert_eq!(said.input, input);
+            assert_eq!(said.id, ident_from_ids(0x3344, 0x03F3));
+            assert_eq!(said.name, "Pedals");
+        }
+        let other = StickPress { device: (0x0001, 0x0002), handle: 1, input: "x".into(), travel: 0 };
+        assert_eq!(pressed_from(&other, &known).name, "", "no name is made up");
+    }
+
+    fn said(input: &str) -> Pressed {
+        Pressed { id: "dev".into(), input: input.into(), name: String::new() }
+    }
+
+    /// Feeds `events` (at ms, input, travel) and asks every 50 ms until `until`; gives the input that counted.
+    fn run(want: Want, events: &[(u64, &str, u32)], until: u64) -> Option<String> {
+        let mut picker = Picker::new(want);
+        for now in (0..=until).step_by(50) {
+            for (_, input, travel) in events.iter().filter(|(at, _, _)| *at > now.saturating_sub(50) && *at <= now) {
+                if let Some(pressed) = picker.feed(now, said(input), *travel) {
+                    return Some(pressed.input);
+                }
+            }
+            if let Some(pressed) = picker.settled(now) {
+                return Some(pressed.input);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_button_line_takes_the_button_and_not_the_shake_of_the_stick() {
+        // The stick moves a little and 40 % of an axis comes before the button: still the button.
+        let events = [(100, "x", 26_000), (150, "button5", 0)];
+        assert_eq!(run(Want::Button, &events, 1_000).as_deref(), Some("button5"));
+        // Only an axis, and a big one: a button line waits on.
+        assert_eq!(run(Want::Button, &[(100, "x", 65_000)], 2_000), None);
+        // A hat direction is a button.
+        assert_eq!(run(Want::Button, &[(100, "hat1_up", 0)], 500).as_deref(), Some("hat1_up"));
+    }
+
+    #[test]
+    fn a_trigger_with_an_axis_first_still_gives_the_button_where_the_kind_is_not_known() {
+        // A Virpil trigger: slider1 reports first, the button follows 120 ms later.
+        let events = [(100, "slider1", 40_000), (220, "button3", 0)];
+        assert_eq!(run(Want::Unknown, &events, 1_000).as_deref(), Some("button3"));
+        // Without a button the axis counts after the settle time and with enough travel, not before.
+        assert_eq!(run(Want::Unknown, &[(100, "x", 40_000)], 300), None);
+        assert_eq!(run(Want::Unknown, &[(100, "x", 40_000)], 500).as_deref(), Some("x"));
+        // A small shake of an axis is never taken.
+        assert_eq!(run(Want::Unknown, &[(100, "x", 12_000)], 3_000), None);
+    }
+
+    #[test]
+    fn an_axis_line_takes_the_axis_with_the_most_travel_and_no_button() {
+        let events = [(100, "x", 36_000), (140, "button1", 0), (180, "y", 60_000), (220, "x", 40_000)];
+        assert_eq!(run(Want::Axis, &events, 1_000).as_deref(), Some("y"), "not the first axis, and no button");
+        assert_eq!(run(Want::Axis, &[(100, "button2", 0)], 2_000), None);
+    }
+
+    #[test]
+    fn what_a_line_takes_comes_from_the_factory_setting_and_then_from_the_line_never_from_its_name() {
+        assert_eq!(Want::of(Some("js1_x"), None), Want::Axis);
+        assert_eq!(Want::of(Some("js1_rotz"), Some("button4")), Want::Axis, "the factory setting first");
+        assert_eq!(Want::of(Some("js1_button5"), None), Want::Button);
+        assert_eq!(Want::of(Some("js2_hat1_up"), None), Want::Button);
+        assert_eq!(Want::of(None, Some("slider1")), Want::Axis);
+        assert_eq!(Want::of(None, Some("js1_button3")), Want::Button);
+        assert_eq!(Want::of(Some("xi_thumblx"), Some("")), Want::Unknown);
+        assert_eq!(Want::of(None, None), Want::Unknown);
+    }
+
+    #[test]
+    fn the_travel_of_a_linux_axis_event_is_scaled_to_the_full_range() {
+        let event = |value: i16| {
+            let b = value.to_le_bytes();
+            [0, 0, 0, 0, b[0], b[1], 0x02, 0]
+        };
         assert_eq!(
-            slots_from_values(&pairs),
-            vec![
-                (0, "03F33344-0000-0000-0000-504944564944".to_string()),
-                (1, "43F53344-0000-0000-0000-504944564944".to_string()),
-            ]
+            (linux_travel(event(0)), linux_travel(event(16_000)), linux_travel(event(-32_768))),
+            (0, 32_000, 65_535)
         );
     }
 
@@ -796,8 +1024,6 @@ mod tests {
     #[ignore = "needs sticks and a hand"]
     fn show_what_the_system_says_about_the_sticks() {
         println!("devices: {:#?}", devices());
-        #[cfg(windows)]
-        println!("slots: {:?}", raw::winmm_slots());
         println!("available: {}", available());
         println!("press a button within ten seconds ...");
         println!("pressed: {:?}", wait(10.0, &|| false));
@@ -846,6 +1072,34 @@ mod tests {
         );
         assert!(found[0].path.ends_with("js0"));
         assert!(linux_devices_in(&root.join("nothing"), &dev).is_empty());
+    }
+
+    /// The list of the system names a stick with the joystick handler and a game pad with an event file only; a keyboard
+    /// and a mouse are no game device.
+    #[test]
+    fn the_list_of_the_system_names_the_sticks_and_pads_and_leaves_keyboards_and_mice() {
+        let text = "I: Bus=0003 Vendor=3344 Product=43f5 Version=0111\n\
+            N: Name=\"VPC Stick\"\nH: Handlers=event5 js0 \nB: PROP=0\nB: EV=10001b\n\
+            B: KEY=ffff0000 0 0 0 100000000 0\nB: ABS=3f\n\n\
+            I: Bus=0003 Vendor=054c Product=0ce6 Version=8111\n\
+            N: Name=\"Wireless Controller\"\nH: Handlers=event7 \nB: EV=1b\n\
+            B: KEY=7cdb000000000000 0 0 0 0\nB: ABS=3003f\n\n\
+            I: Bus=0003 Vendor=046d Product=c339 Version=0111\n\
+            N: Name=\"Keyboard\"\nH: Handlers=sysrq kbd event3 leds \nB: EV=120013\n\
+            B: KEY=402000000 3802078f870f401 febfffdfffefffff fffffffffffffffe\nB: ABS=0\n\n\
+            I: Bus=0003 Vendor=046d Product=c077 Version=0111\n\
+            N: Name=\"Mouse\"\nH: Handlers=mouse0 event4 \nB: EV=17\nB: KEY=70000 0 0 0 0\nB: ABS=0\n";
+        let found = linux_devices_from_proc(text);
+        let line: Vec<(&str, &str, &str)> =
+            found.iter().map(|d| (d.name.as_str(), d.path.as_str(), d.id.as_str())).collect();
+        assert_eq!(
+            line,
+            [
+                ("VPC Stick", "/dev/input/js0", "43F53344-0000-0000-0000-504944564944"),
+                ("Wireless Controller", "/dev/input/event7", "0CE6054C-0000-0000-0000-504944564944"),
+            ]
+        );
+        assert!(linux_devices_from_proc("").is_empty());
     }
 
     /// The `lParam` of a key that goes down: repeat count 1, the scan code, the extended flag.

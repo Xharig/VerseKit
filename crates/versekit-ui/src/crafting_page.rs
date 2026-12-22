@@ -2476,13 +2476,31 @@ fn effects(ui: &mut Ui, scheme: &Scheme, slot: &Slot, q: f64, laser: bool) {
 
 // ------------------------------------------------------------ the values
 
-/// A cell of the table; numbers stand right-aligned.
-fn numeric(grid: &mut Ui, right: bool, text: RichText) {
-    if right {
-        grid.with_layout(egui::Layout::right_to_left(egui::Align::Center), |cell| cell.label(text));
-    } else {
+/// A cell of the table; a number stands right-aligned in a cell as wide as its column. A layout that takes all the
+/// room left would pull the last column away from the others, so the width is fixed.
+fn numeric(grid: &mut Ui, width: Option<f32>, text: RichText) {
+    let Some(width) = width else {
         grid.label(text);
-    }
+        return;
+    };
+    let size = egui::vec2(width, grid.spacing().interact_size.y);
+    grid.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |cell| {
+        cell.set_min_width(width);
+        cell.label(text);
+    });
+}
+
+/// The width the widest of these texts takes on one line.
+fn widest(ui: &Ui, texts: impl Iterator<Item = RichText>) -> f32 {
+    texts
+        .map(|text| {
+            egui::WidgetText::from(text)
+                .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Small)
+                .size()
+                .x
+                .ceil()
+        })
+        .fold(0.0, f32::max)
 }
 
 /// The table of the values of the product in a box: base, as crafted with the
@@ -2512,7 +2530,20 @@ fn values_table(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState, recipe:
         let factors = quality::combined(recipe, |_, slot| detail.stand.get(slot.material()).copied());
         product_table::table(product, &factors)
     });
+    product_grid(ui, scheme, &lines, ("herstellung-werte", state.open));
+}
+
+/// The table of the values of a product (value, base, built, change); a note when there are no rows. Shared by the
+/// crafting page and the equipment of the hangar.
+pub(crate) fn product_grid(ui: &mut Ui, scheme: &Scheme, lines: &[Line], id: impl std::hash::Hash + std::fmt::Debug) {
     if !lines.iter().any(|l| matches!(l, Line::Row(_))) {
+        for line in lines {
+            if let Line::Info(text) = line
+                && !text.is_empty()
+            {
+                ui.add(egui::Label::new(RichText::new(text).small().color(color(scheme.gold))).wrap());
+            }
+        }
         ui.label(sub(scheme, t("s_ps_keine")));
         return;
     }
@@ -2526,10 +2557,29 @@ fn values_table(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState, recipe:
             ui.add(egui::Label::new(RichText::new(text).small().color(color(scheme.gold))).wrap());
         }
     }
-    egui::Grid::new(("herstellung-werte", state.open)).num_columns(4).striped(true).show(ui, |grid| {
-        for (n, title) in ["s_ps_sp_wert", "s_ps_sp_grund", "s_ps_sp_gebaut", "s_ps_sp_diff"].into_iter().enumerate() {
-            numeric(grid, n > 0, widgets::bold(grid, t(title), egui::TextStyle::Small).color(color(scheme.sub)));
-        }
+    let titles = ["s_ps_sp_wert", "s_ps_sp_grund", "s_ps_sp_gebaut", "s_ps_sp_diff"]
+        .map(|title| widgets::bold(ui, t(title), egui::TextStyle::Small).color(color(scheme.sub)));
+    let [value_title, base_title, made_title, change_title] = titles;
+    let figures: Vec<[String; 3]> = lines
+        .iter()
+        .filter_map(|line| match line {
+            Line::Row(row) => {
+                let shown = product_table::formatted_in(row, language::current());
+                Some([shown.base, shown.made, shown.change])
+            }
+            _ => None,
+        })
+        .collect();
+    let [base_width, made_width, change_width] =
+        [(0, &base_title), (1, &made_title), (2, &change_title)].map(|(n, title)| {
+            let cells = figures.iter().map(|row| RichText::new(row[n].as_str()).small());
+            widest(ui, cells.chain(std::iter::once(title.clone())))
+        });
+    egui::Grid::new(id).num_columns(4).striped(true).show(ui, |grid| {
+        numeric(grid, None, value_title);
+        numeric(grid, Some(base_width), base_title);
+        numeric(grid, Some(made_width), made_title);
+        numeric(grid, Some(change_width), change_title);
         grid.end_row();
         for line in &lines[lead..] {
             match line {
@@ -2553,9 +2603,9 @@ fn values_table(ui: &mut Ui, scheme: &Scheme, state: &mut CraftingState, recipe:
                         RichText::new(&row.label)
                     };
                     grid.label(label);
-                    numeric(grid, true, RichText::new(shown.base).small());
-                    numeric(grid, true, RichText::new(shown.made).small().color(color(tone)));
-                    numeric(grid, true, RichText::new(shown.change).small().color(color(tone)));
+                    numeric(grid, Some(base_width), RichText::new(shown.base).small());
+                    numeric(grid, Some(made_width), RichText::new(shown.made).small().color(color(tone)));
+                    numeric(grid, Some(change_width), RichText::new(shown.change).small().color(color(tone)));
                     grid.end_row();
                 }
             }

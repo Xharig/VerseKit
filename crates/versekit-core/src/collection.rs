@@ -347,9 +347,16 @@ pub fn renew_keys_joining(data: &mut Map) -> (bool, usize) {
     let mut changed = false;
     let mut joined = 0;
     for (key, entry) in old {
-        let entry = if matches!(entry, Value::Object(_)) { entry } else { Value::Object(Map::new()) };
-        let fresh = name_key(&field_or(&entry, "name", &key));
-        let settled = fresh == key;
+        let mut entry = if matches!(entry, Value::Object(_)) { entry } else { Value::Object(Map::new()) };
+        // ⚠ Marks another tool wrote into the names of the game (`X <EM4>[BP]</EM4>`) are no part of the name.
+        let shown = field_or(&entry, "name", &key);
+        let plain = marks_removed(&shown);
+        let renamed = plain != shown;
+        if renamed && let Value::Object(map) = &mut entry {
+            map_set(map, "name", Value::Str(plain.clone()));
+        }
+        let fresh = name_key(&plain);
+        let settled = fresh == key && !renamed;
         if !settled {
             changed = true;
         }
@@ -374,6 +381,22 @@ pub fn renew_keys_joining(data: &mut Map) -> (bool, usize) {
         map_set(data, "bauplaene", Value::Object(fresh_map));
     }
     (changed, joined)
+}
+
+/// `name` without the marks that a foreign text file put into the names of the game (`<EM4>[BP]</EM4>`, the block
+/// of earlier versions, the reward of a contract title), by the cleaning of the contract titles; a name whose own
+/// brackets stand outside such a mark stays as it is. A name that would be empty stays.
+pub fn marks_removed(name: &str) -> String {
+    let plain = crate::export::clean_title(name);
+    if plain.is_empty() || plain == py_strip(name) { name.to_string() } else { plain }
+}
+
+/// Does a name of the collection carry such a mark (the collection is then cleaned once)?
+fn has_marked_name(data: &Map) -> bool {
+    blueprints(data).iter().any(|(key, entry)| {
+        let name = field(entry, "name").and_then(Value::as_str).unwrap_or(key);
+        marks_removed(name) != name
+    })
 }
 
 /// Is a name in the collection still the raw text key of the game (`@Nozzle_FuelGiver_GRIN_NozzleSecure_Name`)?
@@ -554,7 +577,32 @@ impl Collection<'_> {
         if get(&data, "version").is_none() {
             data.push(("version".into(), Value::int(FILE_VERSION)));
         }
+        let data = self.clear_marked_names(data);
         self.heal_stored(data)
+    }
+
+    /// Names with marks of a foreign text file (`X <EM4>[BP]</EM4>`) are cleaned once when the collection is
+    /// loaded: `X` stands once, with the earlier time and the higher source of the entries that became one, and
+    /// nothing is lost. The collection as it was is kept beside it first; where that or the saving fails,
+    /// nothing changes and the next load tries again.
+    fn clear_marked_names(&self, data: Map) -> Map {
+        if !has_marked_name(&data) {
+            return data;
+        }
+        let _lock = jsonio::lock_saves();
+        let Some(before) = self.read_object() else { return data };
+        let mut fresh = before.clone();
+        let (_, joined) = renew_keys_joining(&mut fresh);
+        if let Err(e) = self.keep_before_merge(&before) {
+            errors::record("collection.load", &e);
+            return data;
+        }
+        if !self.save(&mut fresh) {
+            return data;
+        }
+        errors::note("collection.load", &format!("marks cleaned from the names, {joined} entries joined"));
+        self.lower_high_water(joined);
+        fresh
     }
 
     /// Names stored as a raw text key heal when the collection is loaded, and the healed collection is saved
@@ -929,7 +977,7 @@ impl Collection<'_> {
         // A raw text key (`@Nozzle_…_Name`) is named by the game's texts first, where it has them.
         let raw = unresolved_key(py_strip(name)).is_some();
         let resolved = if raw { self.resolve_raw(name, &self.original_texts()) } else { None };
-        let name = resolved.unwrap_or_else(|| name.to_string());
+        let name = marks_removed(&resolved.unwrap_or_else(|| name.to_string()));
         let name = self.catalog_name(&name, None);
         let key = name_key(&name);
         if key.is_empty() {
@@ -1152,6 +1200,30 @@ mod tests {
     }
 
     #[test]
+    fn a_german_find_of_a_blueprint_already_there_in_english_makes_no_second_entry() {
+        let home = scratch("doppel-deutsch");
+        let paths = paths_in(&home);
+        let names = Names(vec![("Helix II Bergbaulaser", vec!["Helix II Mining Laser"])]);
+        let catalog = Fixed(vec![("helix ii mining laser", Some("Helix II Mining Laser"))]);
+        let c = Collection { paths: &paths, catalog: &catalog, names: &names, exports: &NoExports, clock: fixed };
+        let mut data = data_with(vec![(
+            "helix ii mining laser",
+            entry("Helix II Mining Laser", "basetool", "2026-11-09 12:00:00"),
+        )]);
+        // The way of the reading of the logs: align, add the finds, align again.
+        assert_eq!(c.align(&mut data), 0);
+        assert!(c.add(&mut data, "Helix II Bergbaulaser", "nachlese", None), "the first proof of the Basetool entry");
+        assert_eq!(c.align(&mut data), 0, "nothing left to merge");
+        assert_eq!(count(&data), 1, "one blueprint: {:?}", keys(&data));
+        let helix = entry_of(&data, "helix ii mining laser").expect("Helix");
+        assert_eq!(field(helix, "quelle"), Some(&Value::str("nachlese")));
+        // An unknown German name stays an entry of its own (the catalog cannot say what it is).
+        assert!(c.add(&mut data, "Unbekanntes Ding", "nachlese", None));
+        assert_eq!(count(&data), 2);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn unique_match_takes_name_of_entry() {
         let known = Known::new([("x y z".to_string(), None), ("q r".to_string(), Some("Q R".to_string()))]);
         assert_eq!(unique_match("Z Y", &known), "x y z");
@@ -1283,6 +1355,63 @@ mod tests {
         assert_eq!(keys(&c.load()), keys(&data));
         assert_eq!(*exports.0.borrow(), writes);
         assert_eq!(fs::read_to_string(c.path()).unwrap(), written);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    /// Names a foreign text file marked (`X <EM4>[BP]</EM4>`) lose the mark once, join the entry of the clean name
+    /// with the earlier time and the higher source, lose nothing, keep the copy before it, and names with their own
+    /// brackets stay.
+    #[test]
+    fn marks_of_a_foreign_text_file_are_cleaned_from_the_names_once_and_nothing_is_lost() {
+        let home = scratch("marken");
+        let paths = paths_in(&home);
+        let names = Names(Vec::new());
+        let exports = Counting::default();
+        let c = Collection { paths: &paths, catalog: &NoCatalog, names: &names, exports: &exports, clock: fixed };
+        let text = r#"{"version": 4, "bauplaene": {
+            "5ca 'akura' civilian c <em4>[bp]</em4>": {"name": "5CA 'Akura' Civilian C <EM4>[BP]</EM4>", "quelle": "log", "zeit": "2026-10-01 10:00:00"},
+            "antium arms": {"name": "Antium Arms", "quelle": "basetool", "zeit": "2026-11-05 10:00:00"},
+            "antium arms <em4>[bp]</em4>": {"name": "Antium Arms <EM4>[BP]</EM4>", "quelle": "log", "zeit": "2026-11-20 10:00:00", "notiz": "behalten"},
+            "p6-lr sniper rifle [mk2]": {"name": "P6-LR Sniper Rifle [Mk2]", "quelle": "hand", "zeit": "2026-09-02 10:00:00"}}}"#;
+        fs::write(c.path(), text).unwrap();
+        c.write_high_water(4, Value::str(paths.app_folder())).unwrap();
+        let data = c.load();
+        let wanted = ["5ca 'akura' civilian c", "antium arms", "p6-lr sniper rifle [mk2]"];
+        assert_eq!(keys(&data), wanted.iter().map(|k| (*k).to_string()).collect::<BTreeSet<_>>());
+        let arms = entry_of(&data, "antium arms").expect("Antium Arms");
+        assert_eq!(field(arms, "name"), Some(&Value::str("Antium Arms")));
+        assert_eq!(field(arms, "quelle"), Some(&Value::str("log")), "the higher source");
+        assert_eq!(field(arms, "zeit"), Some(&Value::str("2026-11-05 10:00:00")), "the earlier time");
+        assert_eq!(field(arms, "notiz"), Some(&Value::str("behalten")), "every field");
+        assert_eq!(
+            field(entry_of(&data, "5ca 'akura' civilian c").expect("Akura"), "name"),
+            Some(&Value::str("5CA 'Akura' Civilian C"))
+        );
+        assert_eq!(
+            field(entry_of(&data, "p6-lr sniper rifle [mk2]").expect("Mk2"), "name"),
+            Some(&Value::str("P6-LR Sniper Rifle [Mk2]")),
+            "a name with brackets of its own stays"
+        );
+        assert!(!fs::read_to_string(c.path()).unwrap().contains("EM4"), "written clean");
+        assert_eq!(c.check_shrinkage(&data), None, "the joined entry is no loss");
+        let kept = fs::read_dir(Flavor::native().dirname(&c.path()))
+            .unwrap()
+            .flatten()
+            .filter_map(|e| fs::read_to_string(e.path()).ok())
+            .any(|text| text.contains("Antium Arms <EM4>[BP]</EM4>") && text.contains("\"version\": 4"));
+        assert!(kept, "the collection as it was is kept beside it");
+        // A second load changes nothing more.
+        let written = fs::read_to_string(c.path()).unwrap();
+        assert_eq!(keys(&c.load()), keys(&data));
+        assert_eq!(fs::read_to_string(c.path()).unwrap(), written);
+        // What the log brings with a mark is stored without.
+        let mut fresh = c.load();
+        assert!(c.add(&mut fresh, "Abrade Scraper Module <EM4>[BP]</EM4>", "log", None));
+        assert!(contains(&fresh, "Abrade Scraper Module"));
+        assert_eq!(
+            field(entry_of(&fresh, "abrade scraper module").expect("added"), "name"),
+            Some(&Value::str("Abrade Scraper Module"))
+        );
         let _ = fs::remove_dir_all(&home);
     }
 

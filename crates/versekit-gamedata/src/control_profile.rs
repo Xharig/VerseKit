@@ -119,8 +119,14 @@ fn to_value(profile: &Profile, mark: &str) -> Value {
 
 /// What a kept file says, if it is of this version and of this archive and holds labels.
 fn from_value(value: &Value, mark: &str) -> Option<Profile> {
+    from_kept(value, Some(mark))
+}
+
+/// What a kept file says: of this version and, with a `mark`, of that archive (without one of any archive: what was
+/// read last, for a page that must not wait for the archive).
+fn from_kept(value: &Value, mark: Option<&str>) -> Option<Profile> {
     if value.get("fassung") != Some(&Value::int(CACHE_VERSION))
-        || value.get("stand").and_then(Value::as_str) != Some(mark)
+        || mark.is_some_and(|mark| value.get("stand").and_then(Value::as_str) != Some(mark))
     {
         return None;
     }
@@ -193,6 +199,56 @@ pub fn profile(paths: &Paths) -> Profile {
         let _ = jsonio::save_json(&cache, &to_value(&profile, &mark), 2, false);
     }
     profile
+}
+
+/// How current the profile of [`profile_now`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Freshness {
+    /// Of the archive as it is now.
+    Current,
+    /// Of an older archive (the last reading before a patch): the archive is not readable now.
+    Old,
+    /// None: no archive, or its reading gave nothing.
+    Missing,
+    /// None yet: the archive is not readable now (the game runs) and nothing was kept; it comes with the closing.
+    Waiting,
+}
+
+/// The profile for a page that must not wait for the game to close: as [`profile`] where the archive may be read
+/// now, else the file kept of the last reading (`Old`, also of an older archive), else an empty one (`Missing`).
+pub fn profile_now(paths: &Paths) -> (Profile, Freshness) {
+    profile_with(paths, archive_readable(paths))
+}
+
+/// Whether the archive of `paths` may be read now (the game is closed and the launcher does not patch it); true
+/// without an archive, as there is nothing to wait for.
+pub fn archive_readable(paths: &Paths) -> bool {
+    paths.archive_file().is_none_or(|archive| {
+        let archive = Path::new(&archive);
+        versekit_core::archive_lock::may_read_archive(paths, archive)
+            && versekit_core::archive_lock::may_read_archive(versekit_core::paths::global(), archive)
+    })
+}
+
+/// [`profile_now`] for the answer `readable` to whether the archive may be read now.
+pub fn profile_with(paths: &Paths, readable: bool) -> (Profile, Freshness) {
+    let Some(archive) = paths.archive_file() else { return (Profile::default(), Freshness::Missing) };
+    let mark = mark(Path::new(&archive));
+    let kept = jsonio::load_json(&paths.app_file(CACHE_FILE), None, "control_profile.cache");
+    if !mark.is_empty()
+        && let Some(profile) = kept.as_ref().and_then(|value| from_value(value, &mark))
+    {
+        return (profile, Freshness::Current);
+    }
+    if readable {
+        let profile = profile(paths);
+        let freshness = if profile.is_empty() { Freshness::Missing } else { Freshness::Current };
+        return (profile, freshness);
+    }
+    match kept.as_ref().and_then(|value| from_kept(value, None)) {
+        Some(profile) => (profile, Freshness::Old),
+        None => (Profile::default(), Freshness::Waiting),
+    }
 }
 
 /// The profile of the game in the channel folder `folder` (another channel than the one of `paths` too): from the
@@ -291,6 +347,44 @@ mod tests {
         assert!(from_value(&value, "other:1:2").is_none(), "another archive");
     }
 
+    /// The archive that may not be read (the game runs) never makes a page wait: the file kept of the last reading
+    /// serves, also of an older archive, and without one the profile is empty; the archive is not opened.
+    #[test]
+    fn a_locked_archive_gives_the_kept_profile_or_none_and_is_not_opened() {
+        let dir = versekit_core::testdir::Dir::new("profil-gesperrt");
+        let home = dir.path().to_string_lossy().into_owned();
+        let paths = Paths::new(versekit_core::paths::Host::new(
+            versekit_core::pypath::Flavor::native(),
+            &[("VERSEKIT_HOME", home.as_str())],
+            &home,
+        ));
+        let archive = dir.path().join("Data.p4k");
+        std::fs::write(&archive, b"no archive").unwrap();
+        paths.set_given_archive(&archive.to_string_lossy(), versekit_core::given::GivenBy::CommandLine);
+        let (none, how) = profile_with(&paths, false);
+        assert!(none.is_empty() && how == Freshness::Waiting, "nothing kept, locked: empty, no wait");
+        let profile = Profile::from_xml(
+            r#"<p><actionmap name="g"><action name="a" UILabel="@l" joystick="button1"/></actionmap></p>"#,
+        )
+        .expect("profile");
+        let kept = to_value(&profile, "another:1:2");
+        jsonio::save_json(&paths.app_file(CACHE_FILE), &kept, 2, false).expect("kept");
+        let (old, how) = profile_with(&paths, false);
+        assert_eq!(how, Freshness::Old, "a file of another archive serves while the archive is locked");
+        assert_eq!(old.labels.get("a"), Some(&("@l".to_string(), String::new())));
+        let mut other_version = kept.clone();
+        if let Value::Object(fields) = &mut other_version {
+            fields.retain(|(k, _)| k != "fassung");
+        }
+        jsonio::save_json(&paths.app_file(CACHE_FILE), &other_version, 2, false).expect("kept");
+        let (none, how) = profile_with(&paths, false);
+        assert!(none.is_empty() && how == Freshness::Waiting, "a file of an old format counts for nothing");
+        let current = to_value(&profile, &mark(&archive));
+        jsonio::save_json(&paths.app_file(CACHE_FILE), &current, 2, false).expect("kept");
+        let (now, how) = profile_with(&paths, false);
+        assert!(!now.is_empty() && how == Freshness::Current, "the file of this archive is current");
+    }
+
     #[test]
     fn the_actions_without_a_keyboard_field_are_known_apart_from_those_with_a_blank_one_and_survive_the_kept_file() {
         // As the game writes them (4.10.2): `keyboard=""` takes no keyboard line, `keyboard=" "` does.
@@ -359,6 +453,40 @@ mod tests {
         }
     }
 
+    /// What the stick map takes from a real `actionmaps.xml` (`VERSEKIT_PAARE_AKTIONSKARTEN`) with the profile of
+    /// the installed game: one line `js<n>|input|action|actionmap|mine` for each place on a stick and one
+    /// `unknown|js<n>|input|action|section` for each line the game does not know in its place, into the file
+    /// `VERSEKIT_PAARE_OUT`. Run by hand with `--ignored`; reads only.
+    #[test]
+    #[ignore = "reads the Data.p4k of the installed game and a real binding file"]
+    fn the_map_pairs_of_a_real_binding_file() {
+        let (Ok(from), Ok(out)) = (std::env::var("VERSEKIT_PAARE_AKTIONSKARTEN"), std::env::var("VERSEKIT_PAARE_OUT"))
+        else {
+            return;
+        };
+        let game = GameData::open_installed().expect("a game installed");
+        let profile = Profile::from_xml(&profile_xml(&game).expect("the entry")).expect("well formed");
+        let text = std::fs::read_to_string(from).expect("binding file");
+        let own = versekit_core::joysticks::bindings_from_text(&text);
+        let devices = versekit_core::controls::view(versekit_core::controls::View::All, &own, &profile);
+        let mut lines = Vec::new();
+        for number in 1..=3 {
+            for (control, on) in versekit_core::stick_map::bindings(&devices, &profile, number, None) {
+                for bound in on {
+                    lines.push(format!("js{number}|{control}|{}|{}|{}", bound.action, bound.group, bound.mine));
+                }
+            }
+        }
+        for (device, list) in &own {
+            for line in list {
+                if !line.input.is_empty() && !profile.stands_in(&line.action, &line.section) {
+                    lines.push(format!("unknown|{device}|{}|{}|{}", line.input, line.action, line.section));
+                }
+            }
+        }
+        std::fs::write(out, lines.join("\n")).expect("write");
+    }
+
     #[test]
     fn a_kept_file_of_another_version_is_not_taken() {
         let profile =
@@ -378,7 +506,7 @@ mod tests {
 
     #[test]
     fn a_missing_archive_gives_an_empty_profile() {
-        let home = std::env::temp_dir().join(format!("versekit-controlprofile-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("versekit-controlprofile-{}", versekit_core::testdir::run_tag()));
         // A game folder of its own without an archive: the test must not find the installation of this computer.
         let game = home.join("LIVE");
         std::fs::create_dir_all(&game).expect("folder");

@@ -86,7 +86,7 @@ impl ChannelPages {
 impl SamplePage {
     /// Makes the game folder the one of `channel` and reads the pages anew. What the pages hold back is written to
     /// the data of the channel before, first. While a switch still reads, a click does nothing: it would overtake it.
-    pub(super) fn switch_channel(&mut self, channel: &str) {
+    pub fn switch_channel(&mut self, channel: &str) {
         if self.channel_job.is_some() {
             return;
         }
@@ -99,7 +99,7 @@ impl SamplePage {
     }
 
     /// Whether a switch still reads the pages of the channel switched to.
-    pub(super) fn channel_switching(&self) -> Option<&str> {
+    pub fn channel_switching(&self) -> Option<&str> {
         self.channel_job.as_ref().map(|job| job.channel.as_str())
     }
 

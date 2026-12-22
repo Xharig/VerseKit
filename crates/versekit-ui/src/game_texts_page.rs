@@ -186,7 +186,7 @@ pub struct GameTextsState {
     /// nothing is triggered from this page.
     telemetry_actions: Option<versekit_core::telemetry::action::Probe>,
     /// Whether the `user.cfg` of the channel turns the telemetry on, as read last, and when.
-    telemetry_cfg_on: Option<(std::time::Instant, bool)>,
+    telemetry_cfg_on: Option<(std::time::Instant, (bool, bool, bool))>,
     /// The two extras of the button "Turn game telemetry on in the game" (both off until the player picks them).
     telemetry_extras: (bool, bool),
 }
@@ -1202,7 +1202,11 @@ fn card_body(
 ) {
     let channel = (!main).then_some(title);
     let current = if main {
-        paths.setting(translation::SETTING_SOURCE).unwrap_or_default()
+        // The assistant shows the default as chosen while the player has not chosen: the original texts.
+        let preselected = assistant && !state.left_alone && game_texts::default_due(paths);
+        paths
+            .setting(translation::SETTING_SOURCE)
+            .unwrap_or_else(|| if preselected { ORIGINAL.to_string() } else { String::new() })
     } else {
         translation::channel_sources(paths)
             .into_iter()
@@ -1390,7 +1394,11 @@ fn card_body(
             state.picked_language.push((card_key.clone(), String::new()));
         }
         if main && id.is_empty() && assistant {
-            // As in 4.12: doing nothing is the truth. Nothing is asked, nothing written or deleted.
+            // Nothing is asked and no file is touched. Against the default the choice has to be kept, or the texts
+            // would be placed later anyway.
+            if game_texts::default_due(paths) {
+                paths.set_setting(translation::SETTING_SOURCE, Value::str(""));
+            }
             state.left_alone = true;
         } else if main && id.is_empty() {
             state.question = Some(Question::LeaveAlone);
@@ -1661,10 +1669,14 @@ fn telemetry_cfg_block(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState,
         return;
     }
     let Some(folder) = paths.game_folder() else { return };
-    let on_in_cfg = match state.telemetry_cfg_on {
+    let (on_in_cfg, actions_in_cfg, debug_in_cfg) = match state.telemetry_cfg_on {
         Some((at, value)) if at.elapsed() < TELEMETRY_LOOK_EVERY => value,
         _ => {
-            let value = versekit_core::usercfg::telemetry_is_on(&folder);
+            let value = (
+                versekit_core::usercfg::telemetry_is_on(&folder),
+                versekit_core::usercfg::telemetry_actions_are_on(&folder),
+                versekit_core::usercfg::telemetry_debug_is_on(&folder),
+            );
             state.telemetry_cfg_on = Some((std::time::Instant::now(), value));
             value
         }
@@ -1672,6 +1684,21 @@ fn telemetry_cfg_block(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState,
     ui.add_space(4.0);
     let clicked = if on_in_cfg {
         hint(ui, scheme, &t("s_sp_tcfg_ist_an"));
+        // The two extras stay in sight and show what the file says; a flip writes or takes out that one line.
+        let (mut actions, mut debug) = (actions_in_cfg, debug_in_cfg);
+        widgets::switch_row_help(ui, scheme, &t("s_sp_tcfg_aktionen"), &t("s_sp_tcfg_aktionen_h"), &mut actions);
+        widgets::switch_row_help(ui, scheme, &t("s_sp_tcfg_debug"), &t("s_sp_tcfg_debug_h"), &mut debug);
+        let mut changes = Vec::new();
+        for (key, now, before) in
+            [(usercfg::TELEMETRY_ACTIONS, actions, actions_in_cfg), (usercfg::TELEMETRY_DEBUG, debug, debug_in_cfg)]
+        {
+            if now != before {
+                changes.push((key.to_string(), now.then(|| "1".to_string())));
+            }
+        }
+        if !changes.is_empty() {
+            say_telemetry_write(state, usercfg::set_values(paths, &folder, &changes), "s_sp_tcfg_ok_an");
+        }
         ui.add(widgets::Button::new(&t("s_sp_tcfg_aus"), ButtonKind::Normal, scheme)).clicked().then_some(false)
     } else {
         hint(ui, scheme, &t("s_sp_tcfg_h"));
@@ -1688,8 +1715,13 @@ fn telemetry_cfg_block(ui: &mut Ui, scheme: &Scheme, state: &mut GameTextsState,
     } else {
         versekit_core::usercfg::telemetry_off(paths, &folder)
     };
+    say_telemetry_write(state, result, if turn_on { "s_sp_tcfg_ok_an" } else { "s_sp_tcfg_ok_aus" });
+}
+
+/// What came of writing the telemetry lines, in the message of the page; `done` is the word for a written file.
+fn say_telemetry_write(state: &mut GameTextsState, result: Result<bool, usercfg::SetError>, done: &str) {
     let (text, bad) = match result {
-        Ok(true) => (t(if turn_on { "s_sp_tcfg_ok_an" } else { "s_sp_tcfg_ok_aus" }), false),
+        Ok(true) => (t(done), false),
         Ok(false) => (t("s_sp_tcfg_gleich"), false),
         Err(usercfg::SetError::Bad(bad)) => {
             let numbers: Vec<String> = bad.iter().take(5).map(|(number, _)| number.to_string()).collect();

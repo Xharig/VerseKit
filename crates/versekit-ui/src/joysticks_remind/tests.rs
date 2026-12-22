@@ -25,7 +25,7 @@ use versekit_core::pypath::Flavor;
 use super::*;
 
 fn world(name: &str) -> (String, Paths) {
-    let home = std::env::temp_dir().join(format!("versekit-remind-{}-{name}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("versekit-remind-{}-{name}", versekit_core::testdir::run_tag()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).expect("folder");
     let home = home.to_string_lossy().replace('\\', "/");

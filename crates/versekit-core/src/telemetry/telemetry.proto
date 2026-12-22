@@ -3,10 +3,9 @@
 //
 // SPDX-License-Identifier: GPL-3.0-only
 //
-// The messages of the game telemetry of Star Citizen 5.0, as far as VerseKit reads them. The field numbers are
-// taken from the descriptions built into the game (PTU 5.0.204.23110, 09.12.2026; no value of the new ones seen
-// yet) and are what `telemetry/catalog.rs` follows; nothing is generated from this file. Only the reading method stands in the
-// service: VerseKit triggers nothing in the game.
+// The messages of the game telemetry of Star Citizen 5.0, for reading. Nothing is generated from this file: what
+// the catalogue is held against is `fields.json`, written from the descriptions built into the game. The two calls
+// for actions stand in `telemetry/action.rs`.
 
 syntax = "proto3";
 package sc.game.telemetry.v1;

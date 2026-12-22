@@ -230,3 +230,36 @@ fn another_size_of_the_game_window_forgets_the_part() {
     beat.step(&smaller, true, start + Duration::from_secs(9), &mut read);
     assert_eq!(*searches.lock().unwrap(), 2);
 }
+
+/// A screen whose look for the game window hangs until it is released.
+struct HeldScreen(std::sync::mpsc::Receiver<()>);
+
+impl Source for HeldScreen {
+    fn game(&mut self) -> Option<crate::screen_grab::Area> {
+        let _ = self.0.recv();
+        None
+    }
+
+    fn grab(&mut self, _part: crate::screen_grab::Area) -> Result<Vec<u8>, crate::screen_grab::GrabError> {
+        Err(crate::screen_grab::GrabError::Failed)
+    }
+}
+
+/// A thread of the watch that hangs in a call of the system must not hold the end of the program.
+#[test]
+fn stopping_the_watch_does_not_wait_for_a_thread_that_hangs() {
+    let (release, held) = std::sync::mpsc::channel();
+    let reader: Reader = Box::new(|_, _| Ok(Vec::new()));
+    let watch = Watch::start(Box::new(HeldScreen(held)), reader, Vec::new(), || {}).expect("the thread starts");
+    std::thread::sleep(Duration::from_millis(100));
+    // The thread is let go by itself after a while, so that a stop without a limit ends the test with a failure
+    // and not never.
+    let later = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(8));
+        let _ = release.send(());
+    });
+    let start = Instant::now();
+    watch.stop();
+    assert!(start.elapsed() < Duration::from_secs(5), "stop waited {:?}", start.elapsed());
+    let _ = later.join();
+}

@@ -28,6 +28,7 @@ use std::sync::mpsc::{self, Receiver};
 use egui::Ui;
 use versekit_core::joysticks_carry::{self as carry, Source};
 use versekit_core::joysticks_memory::{self as memory, Changed, Found};
+use versekit_core::joysticks_mode as mode;
 use versekit_core::language::SpawnWithLanguage as _;
 use versekit_core::language::{Arg, t, tf};
 use versekit_core::paths::Paths;
@@ -44,6 +45,18 @@ const EVERY: f64 = 15.0;
 /// How many actions the list names before it says how many more there are.
 const SHOWN: usize = 8;
 
+/// The bindings of sticks that are missing after a patch: how many the card "Fehlende Belegungen übernehmen"
+/// counts, and which of them lie on a stick.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StickLost {
+    /// The count of the card (the same number, not a second count).
+    pub total: usize,
+    /// (number of the stick, input as the game writes it, technical name of the action).
+    pub lines: Vec<(i64, String, String)>,
+    /// Own lines of the stick the game does not know in the `actionmap` they stand in (same shape as `lines`).
+    pub unknown: Vec<(i64, String, String)>,
+}
+
 /// What the block keeps.
 #[derive(Default)]
 pub struct CarryState {
@@ -52,6 +65,10 @@ pub struct CarryState {
     memory: Option<Found>,
     looked: bool,
     remind: bool,
+    /// The keys of the player's an older version took (nothing once he decided) and what they are measured against.
+    taken: Vec<carry::Gap>,
+    taken_target: std::sync::Arc<[carry::Held]>,
+    modes: Vec<(mode::ModeLine, mode::Behaviour)>,
     job: Option<Receiver<Look>>,
     looked_at: Option<f64>,
     /// The rows the player took the tick off: (key of the place, action).
@@ -71,10 +88,21 @@ pub struct CarryState {
 pub(crate) enum CarryAct {
     /// Carry over what the place with this number holds.
     Carry(usize),
+    /// Put back what the keys put in for the deck changed in the place with this number.
+    CarryDeck(usize),
     /// Keep the state of the file as it is now (asked first where one is kept already).
     Remember,
     /// Put the ticked old factory keys back as own bindings.
     KeepOld,
+    /// Write the line that another action holds: row `at` of the held-back lines of the place `index`, beside the
+    /// holder's line (`replace` off) or instead of it (on).
+    Share { index: usize, at: usize, replace: bool },
+    /// Set the line `at` of the list "Tap or press" to the press (`true`) or back to the factory setting (`false`).
+    SetMode { at: usize, press: bool },
+    /// Put back the keys an older version took.
+    TakenBack,
+    /// Leave the keys an older version took as they are, and do not ask again.
+    TakenLeave,
     /// Take the last change of these blocks back.
     Undo,
     /// Switch the reminder after a patch.
@@ -88,6 +116,11 @@ pub struct Look {
     pub memory: Option<Found>,
     /// Whether the player wants to be reminded after a patch.
     pub remind: bool,
+    /// The keys of the player's an older version took, and the own bindings of the file they are measured against.
+    pub taken: Vec<carry::Gap>,
+    pub taken_target: std::sync::Arc<[carry::Held]>,
+    /// The lines worth a look for tap or press.
+    pub modes: Vec<(mode::ModeLine, mode::Behaviour)>,
 }
 
 /// The places the missing bindings can be taken from and what the memory says, as the game of `paths` has them. The
@@ -104,22 +137,68 @@ pub fn look(paths: &Paths) -> Look {
             own: true,
             gaps: compare.gaps.clone(),
             target: std::sync::Arc::clone(&compare.target),
+            deck: versekit_core::streamdeck_fill::deck_changed(paths),
         };
-        if source.lost() > 0 {
+        if source.lost() > 0 || !source.by_deck().is_empty() {
             sources.push(source);
         }
     }
+    let own = memory::own_now(paths).unwrap_or_default();
     Look {
         sources: carry::arrange(sources),
         memory,
         remind: paths.setting_bool(crate::joysticks_remind::SETTING, true),
+        taken: versekit_core::streamdeck_fill::taken(paths, &own),
+        taken_target: own.into(),
+        modes: mode::look(paths, &versekit_gamedata::control_profile::profile(paths)),
     }
+}
+
+/// Writes `chosen` of `source` and notes the keyboard lines put back as the player's own choice, which the bar of the
+/// deck leaves alone; gives what to say and, where something was written, what takes it back.
+fn carry_gaps(paths: &Paths, source: &Source, chosen: &[&carry::Gap]) -> (Said, Option<Option<memory::Undo>>) {
+    match carry::restore(paths, chosen, None, None) {
+        Ok((done, written)) => {
+            let lines: Vec<(String, String)> = carry::resolve(&source.target, chosen)
+                .applied
+                .iter()
+                .map(|(gap, line)| (chosen[*gap].action.clone(), line.clone()))
+                .collect();
+            versekit_core::streamdeck_fill::choose(paths, &lines);
+            let undo = memory::Undo::after(paths, &done, None, None);
+            (Said::note(carried_text(written, &done.backup.unwrap_or_default())), Some(undo))
+        }
+        Err(failure) => (failed(paths, &failure), None),
+    }
+}
+
+/// The actions whose keyboard lines the card of missing bindings would put back now (the place it shows, without what
+/// the deck changed): the bar of the Stream Deck puts no key on them before the player has had his say.
+pub fn lost_actions(paths: &Paths) -> Vec<String> {
+    let sources = look(paths).sources;
+    let mut actions: Vec<String> = sources
+        .first()
+        .filter(|source| source.own)
+        .map(|source| {
+            candidates(source)
+                .into_iter()
+                .filter(|gap| gap.wanted.iter().any(|line| line.starts_with("kb1_")))
+                .map(|gap| gap.action.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    actions.sort();
+    actions.dedup();
+    actions
 }
 
 /// What the page says after `written` lines were carried over, with the copy of the old file.
 fn carried_text(written: usize, backup: &str) -> String {
-    let key = if written == 1 { "s_bc_fertig_eins" } else { "s_bc_fertig" };
-    tf(key, &[("0", Arg::from(written)), ("1", Arg::from(backup))])
+    let one = written == 1;
+    if backup.is_empty() {
+        return tf(if one { "s_bc_fertig_ohne_eins" } else { "s_bc_fertig_ohne" }, &[("0", Arg::from(written))]);
+    }
+    tf(if one { "s_bc_fertig_eins" } else { "s_bc_fertig" }, &[("0", Arg::from(written)), ("1", Arg::from(backup))])
 }
 
 /// What tells one place from another in the list of places.
@@ -130,7 +209,10 @@ fn source_key(source: &Source) -> String {
 /// The name of a place in the list of places.
 fn source_name(source: &Source) -> String {
     match &source.origin {
-        carry::Origin::Remembered(stamp) => tf("s_bc_q_stand", &[("0", Arg::from(stamp.as_str()))]),
+        carry::Origin::Remembered(stamp) => {
+            let shown = versekit_core::formats::stamp_shown(versekit_core::language::current(), stamp);
+            tf("s_bc_q_stand", &[("0", Arg::from(shown.as_str()))])
+        }
         carry::Origin::Copy => tf("s_bc_q_sicherung", &[("0", Arg::from(source.channel.as_str()))]),
         carry::Origin::Channel => tf("s_bc_q_kanal", &[("0", Arg::from(source.channel.as_str()))]),
     }
@@ -138,7 +220,7 @@ fn source_name(source: &Source) -> String {
 
 /// The lines of a place that can be put back at all.
 fn candidates(source: &Source) -> Vec<&carry::Gap> {
-    source.gaps.iter().filter(|gap| gap.lost() && gap.restorable()).collect()
+    source.gaps.iter().filter(|gap| gap.lost() && gap.restorable() && !source.deck.contains(&gap.action)).collect()
 }
 
 /// A key or button of a binding line the way the list "Belegung je Aktion" says it ("Strg rechts + 8").
@@ -173,6 +255,9 @@ impl CarryState {
                     self.found = look.sources;
                     self.memory = look.memory;
                     self.remind = look.remind;
+                    self.taken = look.taken;
+                    self.taken_target = look.taken_target;
+                    self.modes = look.modes;
                 }
                 Err(mpsc::TryRecvError::Empty) => ui.ctx().request_repaint_after(std::time::Duration::from_millis(200)),
                 Err(mpsc::TryRecvError::Disconnected) => self.job = None,
@@ -197,17 +282,109 @@ impl CarryState {
     /// Carries over what the place `index` holds, with a copy of the file first; tells what came of it.
     pub fn run(&mut self, paths: &Paths, index: usize) -> Said {
         let Some(source) = self.found.get(index) else { return Said::fault(t("s_bc_weg")) };
-        let chosen = self.chosen_gaps(source);
-        let said = match carry::restore(paths, &chosen, None, None) {
-            Ok((done, written)) => {
+        let (said, undo) = carry_gaps(paths, source, &self.chosen_gaps(source));
+        self.after_carrying(undo);
+        said
+    }
+
+    /// Writes one held-back line (row `at` of the place `index`) beside the line of its holder or instead of it, as the
+    /// player chose it for this row.
+    pub fn run_share(&mut self, paths: &Paths, index: usize, at: usize, replace: bool) -> Said {
+        let Some(source) = self.found.get(index) else { return Said::fault(t("s_bc_weg")) };
+        let all = candidates(source);
+        let resolution = carry::resolve(&source.target, &all);
+        let Some((gap, line, holder)) =
+            resolution.blocked.get(at).map(|(gap, line, holder)| (all[*gap], line.clone(), holder.clone()))
+        else {
+            return Said::fault(t("s_bc_weg"));
+        };
+        let (action, group, extras) = (gap.action.clone(), gap.to.clone(), gap.extras.clone());
+        let said = match carry::put_shared(paths, &action, &group, &line, &holder, replace, &extras) {
+            Ok(done) => {
+                versekit_core::streamdeck_fill::choose(paths, &[(action, line)]);
                 self.undo = memory::Undo::after(paths, &done, None, None);
-                Said::note(carried_text(written, &done.backup.unwrap_or_default()))
+                Said::note(carried_text(1, &done.backup.unwrap_or_default()))
             }
             Err(failure) => failed(paths, &failure),
         };
         self.off.clear();
         self.invalidate();
         said
+    }
+
+    /// Puts back what the keys put in for the deck changed in the place `index`: the player's own choice then.
+    pub fn run_deck(&mut self, paths: &Paths, index: usize) -> Said {
+        let Some(source) = self.found.get(index) else { return Said::fault(t("s_bc_weg")) };
+        let (said, undo) = carry_gaps(paths, source, &source.by_deck());
+        self.after_carrying(undo);
+        said
+    }
+
+    /// Puts back every key an older version took, with a copy of the file first; the decision is noted, so that the
+    /// offer does not come again.
+    pub fn run_taken_back(&mut self, paths: &Paths) -> Said {
+        let refs: Vec<&carry::Gap> = self.taken.iter().collect();
+        let resolution = carry::resolve(&self.taken_target, &refs);
+        let lines: Vec<(String, String)> =
+            resolution.applied.iter().map(|(gap, line)| (refs[*gap].action.clone(), line.clone())).collect();
+        let (said, undo) = match carry::restore(paths, &refs, None, None) {
+            Ok((done, written)) => {
+                versekit_core::streamdeck_fill::choose(paths, &lines);
+                paths.set_setting(
+                    versekit_core::streamdeck_fill::TAKEN_DECIDED,
+                    versekit_core::jsonio::Value::Bool(true),
+                );
+                let undo = memory::Undo::after(paths, &done, None, None);
+                (Said::note(carried_text(written, &done.backup.unwrap_or_default())), Some(undo))
+            }
+            Err(failure) => (failed(paths, &failure), None),
+        };
+        self.taken.clear();
+        self.after_carrying(undo);
+        said
+    }
+
+    /// Leaves the keys an older version took as they are and notes it.
+    pub fn leave_taken(&mut self, paths: &Paths) -> Said {
+        paths.set_setting(versekit_core::streamdeck_fill::TAKEN_DECIDED, versekit_core::jsonio::Value::Bool(true));
+        self.taken.clear();
+        self.invalidate();
+        Said::note(t("s_bt_gelassen"))
+    }
+
+    /// Sets one line of the list "Tap or press" to the press, or back to the factory setting; only this attribute of
+    /// this line changes.
+    pub fn set_mode(&mut self, paths: &Paths, at: usize, press: bool) -> Said {
+        let Some((line, _)) = self.modes.get(at) else { return Said::fault(t("s_bc_weg")) };
+        let value = press.then_some(mode::PRESS);
+        let said = match mode::set(paths, &line.action, &line.group, &line.line, value) {
+            Ok(done) => {
+                self.undo = memory::Undo::after(paths, &done, None, None);
+                Said::note(tf("s_bz_fertig", &[("0", Arg::from(done.backup.unwrap_or_default().as_str()))]))
+            }
+            Err(failure) => failed(paths, &failure),
+        };
+        self.invalidate();
+        said
+    }
+
+    /// Whether there are lines to show for tap or press.
+    pub fn shows_modes(&self) -> bool {
+        !self.modes.is_empty()
+    }
+
+    /// Whether the keys an older version took are to be offered.
+    pub fn shows_taken(&self) -> bool {
+        !self.taken.is_empty()
+    }
+
+    /// Takes over what takes the writing back (`None` where nothing was written).
+    fn after_carrying(&mut self, undo: Option<Option<memory::Undo>>) {
+        if let Some(undo) = undo {
+            self.undo = undo;
+        }
+        self.off.clear();
+        self.invalidate();
     }
 
     /// Keeps the state the file has now as the remembered one.
@@ -287,10 +464,25 @@ impl CarryState {
         said
     }
 
+    /// The bindings of sticks a patch took away, for the stick map: the count of the card that puts them back, and
+    /// the lines (number of the stick, input, technical name of the action) that are part of it.
+    pub fn stick_lost(&self) -> StickLost {
+        let Some(source) = self.current().and_then(|at| self.found.get(at)) else { return StickLost::default() };
+        let mut lines = Vec::new();
+        for gap in source.gaps.iter().filter(|gap| gap.lost() && gap.restorable()) {
+            for line in &gap.wanted {
+                if let Some((number, input)) = versekit_core::stick_map::split_line(line) {
+                    lines.push((number, input, gap.action.clone()));
+                }
+            }
+        }
+        StickLost { total: source.lost(), lines, unknown: Vec::new() }
+    }
+
     /// The keys of the keyboard the player should look at, for the keyboard map: lost, changed or moved by the game.
     pub fn marks(&self) -> Vec<(String, Mark)> {
         let mut out = Vec::new();
-        for source in self.found.iter().filter(|source| source.own) {
+        for source in self.found.iter().filter(|source| self.offered_by_itself(source)) {
             for gap in source.gaps.iter().filter(|gap| gap.lost()) {
                 for line in gap.wanted.iter().filter_map(|line| line.strip_prefix("kb1_")) {
                     out.push((line.to_string(), Mark::Lost(gap.action.clone())));
@@ -313,7 +505,19 @@ impl CarryState {
     fn current(&self) -> Option<usize> {
         let picked =
             self.picked.as_ref().and_then(|key| self.found.iter().position(|source| source_key(source) == *key));
-        picked.or_else(|| self.found.first().filter(|source| source.own).map(|_| 0))
+        picked.or_else(|| self.found.first().filter(|source| self.offered_by_itself(source)).map(|_| 0))
+    }
+
+    /// Whether the player had the state of now remembered: what was there then is his decision, so no older place
+    /// is offered by itself any more (he can still pick one by hand and sees everything of it).
+    fn kept(&self) -> bool {
+        self.memory.as_ref().is_some_and(|found| found.remembered.is_some())
+    }
+
+    /// Whether a place may show up without the player choosing it: one of this channel, and where a state is
+    /// remembered only that one.
+    fn offered_by_itself(&self, source: &Source) -> bool {
+        source.own && (!self.kept() || matches!(source.origin, carry::Origin::Remembered(_)))
     }
 
     /// The rows of a place the tick is on for: every row that can be put back, unless the player took the tick off.
@@ -396,7 +600,8 @@ pub(crate) fn show_memory(
             ui.add(egui::Label::new(t("s_bm_keiner")).wrap());
         }
         Some((stamp, compare)) => {
-            ui.add(egui::Label::new(tf("s_bm_seit", &[("0", Arg::from(stamp.as_str()))])).wrap());
+            let shown = versekit_core::formats::stamp_shown(versekit_core::language::current(), stamp);
+            ui.add(egui::Label::new(tf("s_bm_seit", &[("0", Arg::from(shown.as_str()))])).wrap());
             if compare.same() {
                 ui.add(egui::Label::new(t("s_bm_gleich")).wrap());
             } else {
@@ -545,6 +750,8 @@ struct Offer<'a> {
     gone: Vec<&'a carry::Gap>,
     /// Actions whose keys stand on a stick of another number.
     renumbered: Vec<&'a carry::Gap>,
+    /// Lines of actions the keys put in for the deck changed.
+    by_deck: Vec<&'a carry::Gap>,
 }
 
 /// The rows of a place, as writing all of them would do.
@@ -580,7 +787,7 @@ fn offer<'a>(source: &'a Source, names: Option<&Names>) -> Offer<'a> {
     }
     let gone = source.gaps.iter().filter(|gap| gap.kind == carry::Kind::Gone && !gap.wanted.is_empty()).collect();
     let renumbered = source.gaps.iter().filter(|gap| gap.kind == carry::Kind::Renumbered).collect();
-    Offer { rows, total: resolution.applied.len(), held_back, gone, renumbered }
+    Offer { rows, total: resolution.applied.len(), held_back, gone, renumbered, by_deck: source.by_deck() }
 }
 
 /// The list of places; gives the one the player chose.
@@ -717,14 +924,24 @@ fn fold<'a>(title: &'a str, salt: &'static str, unfold: bool) -> egui::Collapsin
 }
 
 /// The folded line that says how many cannot go in and why; opened it tells what holds each key.
-fn held_back_section(ui: &mut Ui, scheme: &Scheme, offered: &Offer<'_>, names: Option<&Names>, unfold: bool) {
+fn held_back_section(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    offered: &Offer<'_>,
+    names: Option<&Names>,
+    unfold: bool,
+    index: usize,
+    quiet: Option<&str>,
+) -> Option<CarryAct> {
     if offered.held_back.is_empty() {
-        return;
+        return None;
     }
     let count = offered.held_back.len();
     let title = tf(if count == 1 { "s_bc_nicht_eins" } else { "s_bc_nicht" }, &[("0", Arg::from(count))]);
-    fold(&title, "carry-held-back", unfold).show(ui, |ui| {
-        for (gap, line, holder) in &offered.held_back {
+    let mut act = None;
+    // Open where nothing else can go in: the player has to act on these rows.
+    fold(&title, "carry-held-back", unfold || offered.rows.is_empty()).show(ui, |ui| {
+        for (at, (gap, line, holder)) in offered.held_back.iter().enumerate() {
             let text = tf(
                 "s_bc_belegt",
                 &[
@@ -742,8 +959,258 @@ fn held_back_section(ui: &mut Ui, scheme: &Scheme, offered: &Offer<'_>, names: O
                 ],
             );
             small_hover(ui, scheme, &text, &hover);
+            ui.horizontal_wrapped(|ui| {
+                let label = t("s_bc_zusaetzlich");
+                let button = widgets::Button::new(&label, ButtonKind::Normal, scheme).icon("copy").blocked(quiet);
+                if ui.add(button).on_hover_text(t("s_bc_zusaetzlich_h")).clicked() {
+                    act = Some(CarryAct::Share { index, at, replace: false });
+                }
+                let label = t("s_bc_ersetzen");
+                let button =
+                    widgets::Button::new(&label, ButtonKind::Danger, scheme).icon("arrow-left-right").blocked(quiet);
+                if ui.add(button).on_hover_text(t("s_bc_ersetzen_h")).clicked() {
+                    act = Some(CarryAct::Share { index, at, replace: true });
+                }
+            });
         }
     });
+    act
+}
+
+/// The folded line of the lines the keys put in for the Stream Deck changed; opened it lists them and puts them back.
+fn deck_section(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    offered: &Offer<'_>,
+    names: Option<&Names>,
+    unfold: bool,
+    quiet: Option<&str>,
+) -> bool {
+    if offered.by_deck.is_empty() {
+        return false;
+    }
+    let count = offered.by_deck.len();
+    let title = tf(if count == 1 { "s_bc_deck_eins" } else { "s_bc_deck" }, &[("0", Arg::from(count))]);
+    let mut clicked = false;
+    fold(&title, "carry-deck", unfold).show(ui, |ui| {
+        for gap in &offered.by_deck {
+            let text = format!("{}: {}", name_of(names, &gap.action), plain(&gap.wanted));
+            small_hover(ui, scheme, &text, &gap.action);
+        }
+        let label = t("s_bc_deck_zurueck");
+        let button = widgets::Button::new(&label, ButtonKind::Normal, scheme).icon("rotate-ccw").blocked(quiet);
+        clicked = ui.add(button).on_hover_text(t("s_bc_deck_hilfe")).clicked();
+    });
+    clicked
+}
+
+/// How the game takes a line, in words.
+fn behaviour_text(how: &mode::Behaviour) -> String {
+    match how {
+        mode::Behaviour::Tap(ms) => tf("s_bz_antippen", &[("0", Arg::from(*ms))]),
+        mode::Behaviour::Press => t("s_bz_druecken"),
+        mode::Behaviour::Hold(ms) => tf("s_bz_halten", &[("0", Arg::from(*ms))]),
+        mode::Behaviour::Twice => t("s_bz_doppelt"),
+        mode::Behaviour::Other(name) => tf("s_bz_anders", &[("0", Arg::from(name.as_str()))]),
+    }
+}
+
+/// The block "Tap or press": each line of the player's whose factory setting is not the plain press, or that names a
+/// mode itself, with how the game takes it, and the buttons that change only this setting of this line. Nothing here
+/// is a problem to report: many actions have always been on the tap.
+pub(crate) fn show_modes(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &CarryState,
+    names: Option<&Names>,
+    quiet: Option<&str>,
+) -> Option<CarryAct> {
+    if state.modes.is_empty() {
+        return None;
+    }
+    block_title(ui, scheme, &t("s_bz_titel"));
+    ui.add(egui::Label::new(t("s_bz_text")).wrap());
+    ui.add_space(GAP / 2.0);
+    let mut act = None;
+    // The column of the buttons is as wide as the widest of them, so every button of the list is as wide as the
+    // others and they stand under each other at the right.
+    let button_width = [("s_bz_auf_druecken", ButtonKind::Normal), ("s_bz_zurueck", ButtonKind::Normal)]
+        .iter()
+        .map(|(key, kind)| widgets::icon_button_size(ui, scheme, *kind, &t(key)).x)
+        .fold(0.0_f32, f32::max)
+        .min(ui.available_width() * 0.34)
+        .ceil();
+    let wide = ui.available_width() >= WIDE;
+    let widths = mode_columns(ui, button_width);
+    let buttons = |ui: &mut Ui, at: usize, act: &mut Option<CarryAct>| {
+        let (line, how) = &state.modes[at];
+        if *how != mode::Behaviour::Press {
+            let label = t("s_bz_auf_druecken");
+            let button = widgets::Button::new(&label, ButtonKind::Normal, scheme)
+                .icon("circle-check")
+                .wide()
+                .wrapping()
+                .blocked(quiet);
+            if ui.add(button).on_hover_text(t("s_bz_auf_druecken_h")).clicked() {
+                *act = Some(CarryAct::SetMode { at, press: true });
+            }
+        }
+        if line.mode.is_some() {
+            let label = t("s_bz_zurueck");
+            let button = widgets::Button::new(&label, ButtonKind::Normal, scheme)
+                .icon("rotate-ccw")
+                .wide()
+                .wrapping()
+                .blocked(quiet);
+            if ui.add(button).on_hover_text(t("s_bz_zurueck_h")).clicked() {
+                *act = Some(CarryAct::SetMode { at, press: false });
+            }
+        }
+    };
+    let row = |ui: &mut Ui, at: usize, act: &mut Option<CarryAct>| {
+        let (line, how) = &state.modes[at];
+        let name = name_of(names, &line.action);
+        let input = carry::readable(&line.line);
+        let reaction = behaviour_text(how);
+        if wide {
+            ui.horizontal_top(|ui| {
+                cell(ui, widths[0], |ui| {
+                    ui.add(egui::Label::new(&name).wrap()).on_hover_text(&line.action);
+                });
+                cell(ui, widths[1], |ui| {
+                    ui.add(egui::Label::new(&input).wrap());
+                });
+                cell(ui, widths[2], |ui| {
+                    ui.add(egui::Label::new(&reaction).wrap());
+                });
+                cell(ui, button_width, |ui| buttons(ui, at, act));
+            });
+        } else {
+            ui.add(egui::Label::new(&name).wrap()).on_hover_text(&line.action);
+            small(ui, scheme, &format!("{input} · {reaction}"));
+            ui.horizontal_wrapped(|ui| buttons(ui, at, act));
+        }
+        ui.add_space(LINE_GAP);
+    };
+    let head = |ui: &mut Ui| {
+        if !wide {
+            return;
+        }
+        let word = |text: String| egui::RichText::new(text).small().color(crate::color(scheme.sub));
+        ui.horizontal_top(|ui| {
+            cell(ui, widths[0], |ui| {
+                ui.label(word(t("s_bc_k_aktion")));
+            });
+            cell(ui, widths[1], |ui| {
+                ui.label(word(t("s_bz_k_taste")));
+            });
+            cell(ui, widths[2], |ui| {
+                ui.label(word(t("s_bz_k_reaktion")));
+            });
+        });
+    };
+    // First the sticks, then the keyboard; within each what 5.0 moved to the tap and what has a value of its own,
+    // the rest folded below.
+    let mut order: Vec<usize> = (0..state.modes.len().min(MODES_SHOWN)).collect();
+    order.sort_by_key(|&at| device_order(&state.modes[at].0.line));
+    let (first, rest): (Vec<usize>, Vec<usize>) = order
+        .into_iter()
+        .partition(|&at| state.modes[at].0.mode.is_some() || mode::tapped_in_5_0(&state.modes[at].0.action));
+    if !first.is_empty() {
+        small(ui, scheme, &t("s_bz_seit_5"));
+        head(ui);
+        for at in first {
+            row(ui, at, &mut act);
+        }
+    }
+    if !rest.is_empty() {
+        let title = tf("s_bz_rest", &[("0", Arg::from(rest.len()))]);
+        fold(&title, "carry-modes-rest", false).show(ui, |ui| {
+            head(ui);
+            for at in rest {
+                row(ui, at, &mut act);
+            }
+        });
+    }
+    if state.modes.len() > MODES_SHOWN {
+        small(ui, scheme, &tf("s_bc_mehr", &[("0", Arg::from(state.modes.len() - MODES_SHOWN))]));
+    }
+    if let Some(reason) = quiet {
+        small(ui, scheme, reason);
+    }
+    act
+}
+
+/// The widths of the columns "Action", "Key or button" and "Reaction" next to a column of buttons `button` wide.
+fn mode_columns(ui: &Ui, button: f32) -> [f32; 3] {
+    let free = (ui.available_width() - button - 3.0 * ui.spacing().item_spacing.x).max(60.0);
+    [free * 0.40, free * 0.30, free * 0.30]
+}
+
+/// Where the line of a device stands in the list of the block "Tap or press": sticks, then pads, mouse, keyboard.
+fn device_order(line: &str) -> u8 {
+    use versekit_core::joysticks::Kind;
+    match versekit_core::controls::device_kind(line) {
+        Some(Kind::Joystick) => 0,
+        Some(Kind::Gamepad) => 1,
+        Some(Kind::Mouse) => 2,
+        Some(Kind::Keyboard) => 3,
+        _ => 4,
+    }
+}
+
+/// How many lines the block "Tap or press" shows.
+const MODES_SHOWN: usize = 40;
+
+/// The block "Keys an older version took": a quiet line with the list, "Put all back" and "Leave as it is". Shown
+/// until the player decided, never again after.
+pub(crate) fn show_taken(
+    ui: &mut Ui,
+    scheme: &Scheme,
+    state: &CarryState,
+    names: Option<&Names>,
+    quiet: Option<&str>,
+) -> Option<CarryAct> {
+    if state.taken.is_empty() {
+        return None;
+    }
+    let refs: Vec<&carry::Gap> = state.taken.iter().collect();
+    let resolution = carry::resolve(&state.taken_target, &refs);
+    let count = refs.len();
+    block_title(ui, scheme, &tf(if count == 1 { "s_bt_titel_eins" } else { "s_bt_titel" }, &[("0", Arg::from(count))]));
+    ui.add(egui::Label::new(t("s_bt_text")).wrap());
+    ui.add_space(GAP / 2.0);
+    for (index, gap) in refs.iter().enumerate().take(SHOWN) {
+        let mut text = format!("{}: {}", name_of(names, &gap.action), plain(&gap.wanted));
+        if !gap.now.is_empty() {
+            text.push_str(&format!(" ({})", tf("s_bc_jetzt", &[("0", Arg::from(plain(&gap.now).as_str()))])));
+        }
+        if let Some((_, _, holder)) = resolution.blocked.iter().find(|(at, _, _)| *at == index) {
+            text.push_str(&format!(" ({})", tf("s_bt_belegt", &[("0", Arg::from(name_of(names, holder).as_str()))])));
+        }
+        small_hover(ui, scheme, &text, &gap.action);
+    }
+    if count > SHOWN {
+        small(ui, scheme, &tf("s_bc_mehr", &[("0", Arg::from(count - SHOWN))]));
+    }
+    ui.add_space(GAP / 2.0);
+    let mut act = None;
+    ui.horizontal_wrapped(|ui| {
+        let label = t("s_bt_zurueck");
+        let button = widgets::Button::new(&label, ButtonKind::Strong, scheme).icon("rotate-ccw").blocked(quiet);
+        if ui.add(button).on_hover_text(t("s_bt_zurueck_h")).clicked() {
+            act = Some(CarryAct::TakenBack);
+        }
+        let label = t("s_bt_lassen");
+        let button = widgets::Button::new(&label, ButtonKind::Normal, scheme).icon("circle-check");
+        if ui.add(button).on_hover_text(t("s_bt_lassen_h")).clicked() {
+            act = Some(CarryAct::TakenLeave);
+        }
+        if let Some(reason) = quiet {
+            small(ui, scheme, reason);
+        }
+    });
+    act
 }
 
 /// The folded line of actions the game has dropped, or of keys that moved to a stick of another number.
@@ -810,6 +1277,9 @@ pub(crate) fn show(
         let resolution = current.map(|index| carry::resolve(&view.found[index].target, &gaps)).unwrap_or_default();
         let picked = Picked { gaps, resolution };
         let sentence = match (&offered, current) {
+            (Some(offered), _) if offered.rows.is_empty() && !offered.held_back.is_empty() => {
+                tf("s_bc_nur_belegt", &[("0", Arg::from(offered.held_back.len()))])
+            }
             (Some(offered), _) if offered.rows.is_empty() => t("s_bc_zurueck_keine"),
             (Some(offered), _) => {
                 let key = if offered.total == 1 { "s_bc_zurueck_eins" } else { "s_bc_zurueck" };
@@ -835,15 +1305,22 @@ pub(crate) fn show(
             if !offered.rows.is_empty() {
                 toggles = table(ui, scheme, view, &key, offered, &picked, names);
             }
-            held_back_section(ui, scheme, offered, names, view.unfold);
+            if let Some(shared) = held_back_section(ui, scheme, offered, names, view.unfold, index, quiet) {
+                act = Some(shared);
+            }
             side_section(ui, scheme, &offered.gone, names, carry::Kind::Gone, view.unfold);
             side_section(ui, scheme, &offered.renumbered, names, carry::Kind::Renumbered, view.unfold);
+            if deck_section(ui, scheme, offered, names, view.unfold, quiet) {
+                act = Some(CarryAct::CarryDeck(index));
+            }
             ui.add_space(GAP / 2.0);
             let count = picked.resolution.applied.len();
             let label =
                 tf(if count == 1 { "s_bc_uebernehmen_eins" } else { "s_bc_uebernehmen" }, &[("0", Arg::from(count))]);
             ui.horizontal_wrapped(|ui| {
-                let button = widgets::Button::new(&label, ButtonKind::Strong, scheme).icon("copy").blocked(quiet);
+                let nothing = t("s_bc_nichts");
+                let reason = quiet.or((count == 0).then_some(nothing.as_str()));
+                let button = widgets::Button::new(&label, ButtonKind::Strong, scheme).icon("copy").blocked(reason);
                 if ui.add(button).on_hover_text(t("s_bc_hilfe")).clicked() && count > 0 {
                     act = Some(CarryAct::Carry(index));
                 }
@@ -851,6 +1328,18 @@ pub(crate) fn show(
                     small(ui, scheme, reason);
                 }
             });
+            // The calm way out: the state of now is kept and these keys are not offered any more (the same
+            // action as "Remember the current bindings").
+            ui.horizontal_wrapped(|ui| {
+                let label = t("s_bc_so_lassen");
+                let button = widgets::Button::new(&label, ButtonKind::Normal, scheme).icon("circle-check");
+                if ui.add(button).on_hover_text(t("s_bc_so_lassen_h")).clicked() {
+                    act = Some(CarryAct::Remember);
+                }
+            });
+            if count > 0 {
+                small(ui, scheme, &tf("s_bc_so_lassen_haken", &[("0", Arg::from(count))]));
+            }
         }
     }
     if let Some(key) = pick {

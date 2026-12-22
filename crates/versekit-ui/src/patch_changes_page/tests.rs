@@ -106,7 +106,7 @@ fn has(nodes: &[(Role, String, egui::Pos2)], text: &str) -> bool {
 }
 
 fn folder(name: &str) -> (Paths, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("versekit-patches-seite-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("versekit-patches-seite-{}-{name}", versekit_core::testdir::run_tag()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let home = dir.to_string_lossy().into_owned();
@@ -461,6 +461,65 @@ fn an_own_comparison_shows_its_figures_gaps_scales_and_the_count_of_a_shared_cha
     assert!(has(&nodes, &format!("{} 1", t("s_pv_art_neu"))) && has(&nodes, &format!("{} 1", t("s_pv_art_wert"))));
 }
 
+/// Own comparison with entries told by text keys: the plain names stand in the list (the key only under the
+/// pointer), the areas have names for the player, entries without a plain name are counted in a line and not
+/// listed, entries in two tables stand once, and no table name or key is on the page. Without the game texts
+/// the list says so instead of showing keys.
+#[test]
+fn entries_told_by_text_keys_show_plain_names_plain_areas_and_a_count_of_the_rest() {
+    let _german = german();
+    let ctx = context();
+    let own = |kind: &str, id: &str, fate: Fate| Change {
+        kind: kind.into(),
+        fate,
+        id: id.into(),
+        name: id.into(),
+        size: None,
+        fields: vec![FieldChange {
+            path: "gewicht".into(),
+            old: Some(versekit_core::jsonio::Value::Float(1.0)),
+            new: Some(versekit_core::jsonio::Value::Float(2.0)),
+        }],
+    };
+    let mut state = PatchChangesState::sample();
+    state.loaded = vec![
+        own("katalog.werte", "item_Name_rrs_specialist_heavy_core_01_05_01", Fate::Changed),
+        own("werte.items", "item_Name_rrs_specialist_heavy_core_01_05_01", Fate::Changed),
+        own("werte.items", "item_Name_unknown_key_01", Fate::Changed),
+        own("wikelo.angebote", "item_Name_wikelo_offer_01", Fate::New),
+    ];
+    let texts = "item_Name_rrs_specialist_heavy_core_01_05_01=Morozov-SH First Legion\n\
+                 item_Name_wikelo_offer_01=Wikelo Favor\n";
+    state.names = Names::Ready(Some(std::sync::Arc::new(change_names::Names::parse(texts))));
+    state.chosen = Some("4.10.0-LIVE.12519617".into());
+    state.chosen_kept = true;
+    state.apply_names();
+    state.area = 0;
+    frame(&ctx, &mut state, Vec::new());
+    let nodes = frame(&ctx, &mut state, Vec::new());
+    assert!(has(&nodes, "Morozov-SH First Legion") && has(&nodes, "Wikelo Favor"));
+    let once = state.changes.iter().filter(|c| c.name == "Morozov-SH First Legion").count();
+    assert_eq!(once, 1, "the same entry of two tables stands once");
+    let drawn = nodes.iter().filter(|(role, label, _)| *role == Role::Label && label == "Morozov-SH First Legion");
+    assert_eq!(drawn.count(), 1, "and is drawn once");
+    assert!(has(&nodes, &tf("s_pa_ohne_namen", &[("n", Arg::from(1))])), "the rest is counted");
+    assert!(has(&nodes, &format!("{} 1", t("s_pa_bereich_wikelo"))), "an area for the player");
+    assert!(has(&nodes, &format!("{} 1", t("s_pa_bereich_gegenstaende"))));
+    for raw in ["item_Name", "katalog.", "werte.items", "wikelo.angebote"] {
+        assert!(!has(&nodes, raw), "not on the page: {raw}");
+    }
+    // The search finds the plain name.
+    state.search = "morozov".into();
+    let nodes = frame(&ctx, &mut state, Vec::new());
+    assert!(has(&nodes, "Morozov-SH First Legion") && !has(&nodes, "Wikelo Favor"));
+    // Without the game texts: no keys, an honest line.
+    state.search.clear();
+    state.names = Names::Ready(None);
+    state.apply_names();
+    let nodes = frame(&ctx, &mut state, Vec::new());
+    assert!(!has(&nodes, "item_Name") && has(&nodes, &tf("s_pa_ohne_texte", &[("n", Arg::from(3))])));
+}
+
 #[test]
 fn in_the_preview_the_button_shows_every_state_of_the_line_beside_it() {
     let _german = german();
@@ -657,7 +716,8 @@ fn two_stands_kept_are_compared_in_a_thread_and_the_comparison_is_chosen() {
     assert_eq!(state.compared, Some(Compared::Done("4.10.0-LIVE.2222222".into())));
     assert_eq!(state.chosen.as_deref(), Some("4.10.0-LIVE.2222222"));
     let nodes = frame(&ctx, &mut state, Vec::new());
-    assert!(has(&nodes, "werte.items") || has(&nodes, &kind_label("werte.items")), "the area of the change");
+    assert!(has(&nodes, &t("s_pa_bereich_gegenstaende")), "the area of the change, named for the player");
+    assert!(!has(&nodes, "werte.items"), "no table name on the page");
     assert!(state.list.iter().any(|p| p.own), "listed as an own comparison");
     // The same two again: nothing differs from what is kept, the comparison is written once more, not twice listed.
     assert_eq!(state.list.len(), 1);

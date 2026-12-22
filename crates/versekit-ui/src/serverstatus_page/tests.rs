@@ -103,7 +103,8 @@ fn has(nodes: &[(Role, String, egui::Pos2)], text: &str) -> bool {
 
 /// A data folder of its own for one test.
 fn folder(name: &str) -> (Paths, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("versekit-serverstatus-seite-{}-{name}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("versekit-serverstatus-seite-{}-{name}", versekit_core::testdir::run_tag()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let home = dir.to_string_lossy().into_owned();
@@ -161,9 +162,12 @@ fn refresh_now_asks_without_the_tag_and_the_source_opens_in_the_browser() {
     let asked = net.asked().len();
     let button =
         nodes.iter().find(|(role, text, _)| *role == Role::Button && *text == t("s_st_nachsehen")).expect("button");
-    frame(&ctx, &mut state, click(button.2));
+    let button_at = button.2;
+    let before = OPENED.lock().map(|list| list.len()).unwrap_or(0);
+    frame(&ctx, &mut state, click(button_at));
     let nodes = settle(&ctx, &mut state);
     assert!(net.asked()[asked..].contains(&index()), "forced: without the tag");
+    assert_eq!(OPENED.lock().map(|list| list.len()).unwrap_or(0), before, "the button opens nothing");
     let link = nodes
         .iter()
         .find(|(role, text, _)| *role == Role::Link && text.starts_with(serverstatus::BASE))
@@ -172,6 +176,13 @@ fn refresh_now_asks_without_the_tag_and_the_source_opens_in_the_browser() {
     frame(&ctx, &mut state, click(link.2));
     let opened = OPENED.lock().map(|list| list[before..].to_vec()).unwrap_or_default();
     assert_eq!(opened, [format!("{}/", serverstatus::BASE)]);
+    // The answer stands by the link and is gone with the next refresh.
+    let said = tf("s_ub_auf", &[("0", Arg::from(format!("{}/", serverstatus::BASE)))]);
+    let nodes = frame(&ctx, &mut state, Vec::new());
+    assert!(has(&nodes, &said));
+    frame(&ctx, &mut state, click(button_at));
+    let nodes = settle(&ctx, &mut state);
+    assert!(!has(&nodes, &said), "the answer to a link does not stand under the button's work");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

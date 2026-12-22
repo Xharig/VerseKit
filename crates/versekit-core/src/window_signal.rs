@@ -978,8 +978,14 @@ mod tests {
     fn the_users_own_data_has_the_empty_key_and_a_copy_wins_over_the_variable() {
         assert_eq!(key_for(None, None), "");
         assert_eq!(key_for(Some(""), Some("")), "", "an empty word names no folder");
-        let copy = std::env::temp_dir().join("versekit-kopie-x").to_string_lossy().into_owned();
-        let home = std::env::temp_dir().join("versekit-heim-y").to_string_lossy().into_owned();
+        let named = |name: &str| {
+            std::env::temp_dir()
+                .join(format!("versekit-{name}-{}", crate::testdir::run_tag()))
+                .to_string_lossy()
+                .into_owned()
+        };
+        let copy = named("kopie-x");
+        let home = named("heim-y");
         assert_eq!(key_for(Some(&copy), None), folder_key(&copy));
         assert_eq!(key_for(None, Some(&home)), folder_key(&home));
         assert_eq!(key_for(Some(&copy), Some(&home)), folder_key(&copy));

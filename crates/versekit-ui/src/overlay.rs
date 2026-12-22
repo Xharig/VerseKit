@@ -212,6 +212,9 @@ pub struct DashTile {
     pub lamps: Option<[u8; 10]>,
     /// The whole value where `value` is shortened (the full name of the shard): it stands on hover.
     pub whole: Option<String>,
+    /// The value is a text (a place, a name): the row view gives it the room before the name where both do not fit,
+    /// and it takes shorter forms of itself ([`versekit_core::telemetry::catalog::place_forms`]) before it is cut.
+    pub text: bool,
 }
 
 /// The dashboard of the overlay: the presets that show there, the chosen one and its tiles.
@@ -537,6 +540,10 @@ pub fn extras_direct(width: f32, title: f32, fixed: usize, extras: usize) -> usi
     if extras <= free { extras } else { free.saturating_sub(1) }
 }
 
+/// The room kept between the title and the first button, and the least room in which a cut title is still shown.
+const TITLE_GAP: f32 = 6.0;
+const TITLE_LEAST: f32 = 24.0;
+
 /// The bar at `rect`: title on the left (a drag moves the window), buttons
 /// on the right: the fixed ones, the extras that fit and "⋯" for the rest.
 /// While "⋯" is open, the rest stands where the title was. Returns the
@@ -608,8 +615,20 @@ fn bar(ui: &mut Ui, rect: Rect, view: &View, out: &mut Output) -> f32 {
         }
         out.title_end = x;
     } else {
-        painter.galley(pos2(rect.min.x + PAD, y - title.size().y / 2.0), title.clone(), color(s.accent));
-        out.title_end = rect.min.x + PAD + title.size().x;
+        // The title gives way to the buttons: cut with "…" where the room before them is short, gone where not even
+        // two letters fit. The buttons all stay.
+        let room = buttons_left - TITLE_GAP - (rect.min.x + PAD);
+        let font = crate::fonts::bold(TextStyle::Body.resolve(ui.style()).size);
+        let shown = if title.size().x <= room {
+            Some(title.clone())
+        } else {
+            let cut = crate::text_fit::in_rows(&painter, &t("hf_titel"), font, color(s.accent), room.max(1.0), 1);
+            (room >= TITLE_LEAST && cut.size().x <= room + 0.5).then_some(cut)
+        };
+        out.title_end = rect.min.x + PAD + shown.as_ref().map_or(-PAD, |galley| galley.size().x);
+        if let Some(galley) = shown {
+            painter.galley(pos2(rect.min.x + PAD, y - galley.size().y / 2.0), galley, color(s.accent));
+        }
         out.in_menu = hidden.iter().map(|e| e.action).collect();
     }
 
@@ -1620,8 +1639,47 @@ const ROW_GAP: Vec2 = vec2(6.0, 3.0);
 /// The least width of a cell of the view with rows; below two of them the view keeps one column.
 const ROW_CELL: f32 = 100.0;
 
+/// The share of a row of the view with rows that a value that is not a text may take; the name keeps the rest.
+const VALUE_SHARE: f32 = 2.0 / 3.0;
+
+/// The room between the name and the value of a row.
+const VALUE_GAP: f32 = 6.0;
+
+/// The forms the value of a tile takes, from the whole to the shortest: those of a place for a text, else the value.
+fn value_forms(tile: &DashTile) -> Vec<String> {
+    if tile.text { versekit_core::telemetry::catalog::place_forms(&tile.value) } else { vec![tile.value.clone()] }
+}
+
 /// The height of a row in the view with rows; the board of lamps keeps the height of its tile.
 const VALUE_ROW: f32 = 22.0;
+
+/// The places of the small tiles in rows of `columns`: (index of the tile, cells it spans). A text value spans two
+/// cells where a row has two, so that its writing stands whole. A row is filled without a gap: where a wide tile
+/// finds one cell left, the next tile of one cell moves up to it (the order is kept otherwise); with none to move
+/// the wide tile takes the one cell. The view with rows and a single column have one cell for each.
+fn pack_tiles(tiles: &[DashTile], columns: usize, rows_view: bool) -> Vec<Vec<(usize, usize)>> {
+    let wide = |index: usize| !rows_view && columns >= 2 && tiles[index].text;
+    let mut rest: Vec<usize> = (0..tiles.len()).collect();
+    let mut packed = Vec::new();
+    while !rest.is_empty() {
+        let (mut row, mut free) = (Vec::new(), columns);
+        while free > 0 && !rest.is_empty() {
+            let first = rest[0];
+            let span = if wide(first) { 2 } else { 1 };
+            if span <= free {
+                row.push((first, span));
+                free -= span;
+                rest.remove(0);
+            } else {
+                let filler = rest.iter().position(|&index| !wide(index)).unwrap_or(0);
+                row.push((rest.remove(filler), 1));
+                free -= 1;
+            }
+        }
+        packed.push(row);
+    }
+    packed
+}
 
 impl TileGrid {
     /// The tiles of `dashboard` in `width`: as many columns as tiles of [`TILE_TARGET`] fit (of [`MINI_TILE`] without
@@ -1652,7 +1710,7 @@ impl TileGrid {
             cell,
             height,
             gap: Vec2::splat(TILE_GAP),
-            rows: dashboard.tiles.len().div_ceil(columns),
+            rows: pack_tiles(&dashboard.tiles, columns, false).len(),
             extra: 0.0,
         }
     }
@@ -1725,18 +1783,21 @@ fn dashboard_tiles(ui: &mut Ui, s: &Scheme, dashboard: &Dashboard, kept: f32, ou
 /// and the right edge are exact.
 fn tile_rows(ui: &mut Ui, s: &Scheme, dashboard: &Dashboard, grid: &TileGrid, width: f32, out: &mut Output) {
     ui.spacing_mut().item_spacing.y = 0.0;
-    for (row, chunk) in dashboard.tiles.chunks(grid.columns).enumerate() {
-        let lamps = dashboard.rows && chunk.iter().any(|tile| tile.lamps.is_some());
+    for row in pack_tiles(&dashboard.tiles, grid.columns, dashboard.rows) {
+        let lamps = dashboard.rows && row.iter().any(|&(index, _)| dashboard.tiles[index].lamps.is_some());
         let height = if lamps { MINI_HEIGHT } else { grid.height };
         let (line, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        for (column, tile) in chunk.iter().enumerate() {
+        let mut column = 0;
+        for (index, span) in row {
             let left = line.left() + column as f32 * (grid.cell + grid.gap.x);
-            let rect = Rect::from_min_size(pos2(left, line.top()), vec2(grid.cell, height));
-            let place = row * grid.columns + column;
+            let wide = grid.cell * span as f32 + grid.gap.x * (span - 1) as f32;
+            let rect = Rect::from_min_size(pos2(left, line.top()), vec2(wide, height));
+            column += span;
+            let tile = &dashboard.tiles[index];
             if dashboard.rows {
-                value_row(ui, s, tile, rect, place, dashboard, out);
+                value_row(ui, s, tile, rect, index, dashboard, out);
             } else {
-                mini_tile(ui, s, tile, rect, place, dashboard, out);
+                mini_tile(ui, s, tile, rect, index, dashboard, out);
             }
         }
         ui.add_space(grid.gap.y);
@@ -1774,29 +1835,44 @@ fn value_row(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize,
         }
         let font = TextStyle::Small.resolve(ui.style());
         let ink = color(if dim { s.sub } else { s.fg });
-        let value = ui.painter().text(
-            pos2(inner.right(), inner.center().y),
-            egui::Align2::RIGHT_CENTER,
-            &tile.value,
-            font,
-            ink,
+        let name_left = symbol_rect.right() + 4.0;
+        let room = inner.right() - name_left;
+        let forms = value_forms(tile);
+        let width_of = |text: &str| ui.painter().layout_no_wrap(text.to_string(), font.clone(), ink).size().x;
+        let name_width = ui.painter().layout_no_wrap(tile.name.clone(), font.clone(), ink).size().x;
+        // A text takes the first of its forms that stands beside the whole name; where none does, the name gives way
+        // and the value takes the row. Any other value keeps up to two thirds of the row, the name takes the rest.
+        let beside = forms.iter().find(|form| name_width + VALUE_GAP + width_of(form) <= room);
+        let (name_shown, galley) = match (tile.text, beside) {
+            (true, Some(form)) => {
+                (true, crate::text_fit::fit_forms(ui.painter(), std::slice::from_ref(form), font, ink, room))
+            }
+            (true, None) => (false, crate::text_fit::fit_forms(ui.painter(), &forms, font, ink, room)),
+            (false, _) => (true, crate::text_fit::in_rows(ui.painter(), &tile.value, font, ink, room * VALUE_SHARE, 1)),
+        };
+        let value = Rect::from_min_size(
+            pos2(inner.right() - galley.size().x, inner.center().y - galley.size().y / 2.0),
+            galley.size(),
         );
-        let line = ui.text_style_height(&TextStyle::Small);
-        let name_rect = Rect::from_min_max(
-            pos2(symbol_rect.right() + 4.0, inner.center().y - line / 2.0),
-            pos2((value.left() - 6.0).max(symbol_rect.right() + 6.0), inner.center().y + line / 2.0),
-        );
-        // Placed without moving the cursor of the rows.
-        ui.place(Rect::from_min_size(name_rect.min, name_rect.size()), |ui: &mut Ui| {
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(egui::Label::new(RichText::new(&tile.name).small().color(color(s.sub))).truncate())
-            })
-            .inner
-        });
+        out.drawn.push(galley.text().to_string());
+        ui.painter().galley(value.min, galley, ink);
+        if name_shown {
+            let line = ui.text_style_height(&TextStyle::Small);
+            let name_rect = Rect::from_min_max(
+                pos2(name_left, inner.center().y - line / 2.0),
+                pos2((value.left() - VALUE_GAP).max(name_left + 2.0), inner.center().y + line / 2.0),
+            );
+            // Placed without moving the cursor of the rows.
+            ui.place(Rect::from_min_size(name_rect.min, name_rect.size()), |ui: &mut Ui| {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(&tile.name).small().color(color(s.sub))).truncate())
+                })
+                .inner
+            });
+            out.drawn.push(tile.name.clone());
+        }
     }
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{} {}", tile.name, tile.value)));
-    out.drawn.push(tile.name.clone());
-    out.drawn.push(tile.value.clone());
     hover_hint(ui, response, &tile_meaning(tile), &mut out.hint);
 }
 
@@ -1835,9 +1911,17 @@ fn mini_tile(ui: &mut Ui, s: &Scheme, tile: &DashTile, rect: Rect, place: usize,
             symbol.paint_at(ui, Rect::from_center_size(center, Vec2::splat(MINI_SYMBOL)));
         }
         // Placed without moving the cursor of the row: the row itself says where the next one starts.
-        let value = egui::Label::new(RichText::new(&tile.value).small().color(color(if dim { s.sub } else { s.fg })))
-            .truncate();
-        ui.place(value_rect, value);
+        let ink = color(if dim { s.sub } else { s.fg });
+        if tile.text {
+            // A text takes the first of its forms that fits the tile, else the shortest cut in the middle.
+            let font = TextStyle::Small.resolve(ui.style());
+            let forms = value_forms(tile);
+            let galley = crate::text_fit::fit_forms(ui.painter(), &forms, font, ink, value_rect.width());
+            let at = pos2(value_rect.center().x - galley.size().x / 2.0, value_rect.top());
+            ui.painter().galley(at, galley, ink);
+        } else {
+            ui.place(value_rect, egui::Label::new(RichText::new(&tile.value).small().color(ink)).truncate());
+        }
     }
     if named {
         // Whole, wrapped into as many lines as it takes: the tile is wide and tall enough for it ([`TileGrid::of`]).
@@ -1963,6 +2047,7 @@ mod tests {
             gauge: None,
             lamps: None,
             whole: Some("ptu_use1b_13459838_010".into()),
+            text: false,
         };
         assert_eq!(tile_meaning(&tile), "Shard: PTU use1b · 010\nptu_use1b_13459838_010");
         tile.whole = None;
@@ -2114,6 +2199,7 @@ mod tests {
                     gauge: Some(Gauge::Fill { share: 0.97, tone: GaugeTone::Accent }),
                     lamps: None,
                     whole: None,
+                    text: false,
                 },
                 DashTile {
                     icon: "wallet",
@@ -2122,6 +2208,7 @@ mod tests {
                     gauge: None,
                     lamps: None,
                     whole: None,
+                    text: false,
                 },
             ],
             waiting: None,
@@ -2287,6 +2374,7 @@ mod tests {
                     gauge: None,
                     lamps: None,
                     whole: None,
+                    text: false,
                 })
                 .collect();
             for names in [false, true] {
@@ -2370,6 +2458,324 @@ mod tests {
         }
     }
 
+    /// The longest place names of the game's list.
+    const LONGEST_PLACES: [&str; 40] = [
+        "Dupree Industrial Manufacturing Facility",
+        "Greycat Stanton IV Production Complex-A",
+        "Greycat Stanton I Production Complex-B",
+        "Covalex Distribution Centre S1DC06",
+        "Covalex Distribution Centre S4DC05",
+        "Lazarus Transport Hub Tithonus-III",
+        "Shubin Processing Facility SPMC-11",
+        "Shubin Processing Facility SPMC-10",
+        "Stanton-Pyro Jump Point Wreck Site",
+        "Shubin Processing Facility SPAL-21",
+        "Shubin Processing Facility SPAL-12",
+        "Shubin Processing Facility SPMC-14",
+        "Shubin Processing Facility SPAL-16",
+        "Shubin Processing Facility SPAL-7",
+        "Lazarus Transport Hub Phoenix-III",
+        "MT DataCenter L8P-JUC-8 (Offline)",
+        "Shubin Processing Facility SPMC-3",
+        "Shubin Processing Facility SPAL-3",
+        "HUR-L3 Thundering Express Station",
+        "Lazarus Transport Hub Tithonus-II",
+        "Shubin Processing Facility SPMC-5",
+        "Empire Health Services Medstation",
+        "Shubin Processing Facility SPMC-1",
+        "Shubin Processing Facility SPAL-9",
+        "microTech Logistics Depot S4LD13",
+        "Rayari Cantwell Research Outpost",
+        "Cry-Astro Processing Plant 34-12",
+        "HUR-L3 Thundering Express Clinic",
+        "microTech Logistics Depot S4LD01",
+        "Lazarus Transport Hub Phoenix-II",
+        "Lazarus Transport Hub Tithonus-I",
+        "Cry-Astro Processing Plant 19-02",
+        "Klescher Rehabilitation Facility",
+        "People's Service Station Lambda",
+        "Lazarus Transport Hub Phoenix-I",
+        "Rayari McGrath Research Outpost",
+        "MIC-L1 Shallow Frontier Station",
+        "Rayari Deltana Research Outpost",
+        "Sakura Sun Goldenrod Workcenter",
+        "MicroTech - Hurston Jump Point",
+    ];
+
+    /// The location and the territory with the longest names of the game, in the view with rows and in the small
+    /// tiles, in both languages, from the narrowest to a very wide overlay: every writing stands inside its own tile,
+    /// none on a writing of the same tile (the name of the value) and none on a neighbouring tile.
+    #[test]
+    fn the_longest_places_stand_inside_their_tile_and_on_no_neighbour() {
+        let _language = crate::language_lock();
+        let scheme = theme::by_id("original").expect("scheme");
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        crate::apply(&ctx, scheme);
+        for choice in [language::Choice::De, language::Choice::En] {
+            language::set_thread_language(choice);
+            for place in LONGEST_PLACES.iter().chain(&["Lorville", "Everus Harbor"]) {
+                let text_tile = |key: &str, icon: &'static str, value: &str, whole: Option<String>| DashTile {
+                    icon,
+                    name: t(&format!("tm_w_{key}")),
+                    value: value.into(),
+                    gauge: None,
+                    lamps: None,
+                    whole,
+                    text: true,
+                };
+                let mut tiles = vec![
+                    text_tile("ort", "map-pin", place, Some(format!("Stanton System › Stanton › {place}"))),
+                    text_tile("hoheitsgebiet", "landmark", "People's Alliance", None),
+                    text_tile("hoheitsgebiet", "landmark", "Hurston Dynamics", None),
+                    text_tile("ort", "map-pin", place, None),
+                ];
+                tiles.push(DashTile { text: false, value: "97 %".into(), ..tiles[1].clone() });
+                for rows_view in [true, false] {
+                    let board = Dashboard {
+                        presets: Vec::new(),
+                        chosen: 0,
+                        tiles: tiles.clone(),
+                        waiting: None,
+                        names: !rows_view,
+                        rows: rows_view,
+                    };
+                    for width in [200.0, 264.0, 420.0, 900.0, 1600.0] {
+                        let mut shown = view(scheme, &rows, &status, Shown::Open);
+                        shown.dashboard = Some(&board);
+                        shown.parts = Parts::only(Pane::Dashboard);
+                        let mut out = Output::default();
+                        let mut shapes = Vec::new();
+                        for _ in 0..2 {
+                            let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, 1200.0));
+                            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                            let mut output = ctx.run_ui(input, |ui| out = show(ui, &shown));
+                            output.textures_delta.clear();
+                            shapes = output.shapes;
+                        }
+                        let what = format!("{choice:?} {place} rows {rows_view} width {width}");
+                        assert_eq!(out.tile_rects.len(), tiles.len(), "{what}: every tile drawn");
+                        let mut in_tile: Vec<Vec<Rect>> = vec![Vec::new(); out.tile_rects.len()];
+                        for clipped in &shapes {
+                            let egui::Shape::Text(text) = &clipped.shape else { continue };
+                            let at = text.galley.rect.translate(text.pos.to_vec2());
+                            // The head of the window stands above the tiles.
+                            if at.bottom() <= out.tile_rects[0].top() {
+                                continue;
+                            }
+                            let owner = out.tile_rects.iter().position(|tile| tile.expand(0.5).contains_rect(at));
+                            let Some(owner) = owner else {
+                                panic!(
+                                    "{what}: {:?} at {at:?} is in no tile of {:?}",
+                                    text.galley.text(),
+                                    out.tile_rects
+                                )
+                            };
+                            in_tile[owner].push(at);
+                        }
+                        for (tile, writings) in in_tile.iter().enumerate() {
+                            assert!(!writings.is_empty(), "{what}: tile {tile} writes nothing");
+                            for (i, a) in writings.iter().enumerate() {
+                                for b in &writings[i + 1..] {
+                                    assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{what}: {a:?} on {b:?}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        language::set_thread_language(language::Choice::De);
+    }
+
+    /// The small tiles with a text value (place, territory, name) are two cells wide, the same height; the rows stay
+    /// full without a gap (a wide tile that finds one cell left lets the next small tile move up), and the place is
+    /// written whole or cut in the middle, at every width of the overlay, in both languages.
+    #[test]
+    fn a_text_value_takes_two_cells_in_the_small_tiles_and_the_rows_stay_full() {
+        let _language = crate::language_lock();
+        let scheme = theme::by_id("original").expect("scheme");
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        let tile = |value: &str, text: bool| DashTile {
+            icon: "map-pin",
+            name: "Name".into(),
+            value: value.into(),
+            gauge: None,
+            lamps: None,
+            whole: None,
+            text,
+        };
+        // The packing: a wide tile with one cell left lets the next small one move up; the rest keeps its order.
+        let tiles = [tile("1", false), tile("a", true), tile("b", true), tile("2", false), tile("3", false)];
+        assert_eq!(
+            pack_tiles(&tiles, 3, false),
+            vec![vec![(0, 1), (1, 2)], vec![(2, 2), (3, 1)], vec![(4, 1)]],
+            "full rows"
+        );
+        assert_eq!(pack_tiles(&tiles, 1, false).len(), 5, "one column: one cell each");
+        assert_eq!(pack_tiles(&tiles, 3, true).len(), 2, "the view with rows has no wide tile");
+        let wide_last = [tile("1", false), tile("a", true)];
+        assert_eq!(pack_tiles(&wide_last, 2, false), vec![vec![(0, 1), (1, 1)]], "one cell left: as it is today");
+        let only_wide = [tile("a", true), tile("b", true), tile("c", true)];
+        assert_eq!(
+            pack_tiles(&only_wide, 3, false),
+            vec![vec![(0, 2), (1, 1)], vec![(2, 2)]],
+            "one cell left, none to move"
+        );
+        for choice in [language::Choice::De, language::Choice::En] {
+            language::set_thread_language(choice);
+            for place in LONGEST_PLACES.iter().chain(&["People's Service Station Alpha", "Lorville"]) {
+                let tiles = vec![
+                    tile("97 %", false),
+                    tile(place, true),
+                    tile("People's Alliance", true),
+                    tile("100 %", false),
+                    tile("60 bpm", false),
+                    tile(place, true),
+                    tile("27,3M", false),
+                ];
+                for width in [200.0, 264.0, 420.0] {
+                    let board = Dashboard {
+                        presets: Vec::new(),
+                        chosen: 0,
+                        tiles: tiles.clone(),
+                        waiting: None,
+                        names: false,
+                        rows: false,
+                    };
+                    let mut shown = view(scheme, &rows, &status, Shown::Open);
+                    shown.dashboard = Some(&board);
+                    shown.parts = Parts::only(Pane::Dashboard);
+                    let (out, painted) = frame(&shown, vec2(width, 1200.0), None);
+                    let what = format!("{choice:?} {place} width {width}");
+                    assert_eq!(out.tile_rects.len(), tiles.len(), "{what}");
+                    let cell = out.tile_rects.iter().map(|r| r.width()).fold(f32::MAX, f32::min);
+                    let height = out.tile_rects[0].height();
+                    let mut by_row: Vec<(f32, f32, f32)> = Vec::new();
+                    for rect in &out.tile_rects {
+                        assert!((rect.height() - height).abs() < 0.5, "{what}: same height {rect:?}");
+                        let wide = (rect.width() - (2.0 * cell + TILE_GAP)).abs() < 0.5;
+                        assert!(wide || (rect.width() - cell).abs() < 0.5, "{what}: one or two cells: {rect:?}");
+                        match by_row.iter_mut().find(|row| (row.0 - rect.top()).abs() < 0.5) {
+                            Some(row) => {
+                                row.1 = row.1.min(rect.left());
+                                row.2 = row.2.max(rect.right());
+                            }
+                            None => by_row.push((rect.top(), rect.left(), rect.right())),
+                        }
+                    }
+                    // Every row but the last ends where the first one does: no gap on its right.
+                    let end = by_row[0].2;
+                    for row in &by_row[..by_row.len() - 1] {
+                        assert!((row.2 - end).abs() < 0.5 && (row.1 - by_row[0].1).abs() < 0.5, "{what}: {by_row:?}");
+                    }
+                    // The place of the two wide tiles is whole or cut in the middle, the end of it stays.
+                    let end: String = place.chars().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
+                    let forms = versekit_core::telemetry::catalog::place_forms(place);
+                    let written = painted.iter().filter(|text| text.ends_with(&end) || forms.contains(text)).count();
+                    assert!(written >= 2, "{what}: the place stands at its end twice: {painted:?}");
+                }
+            }
+        }
+        language::set_thread_language(language::Choice::De);
+    }
+
+    /// Pictures of the location in the overlay (the view with rows at the width of the report, and the small tiles)
+    /// and in the overview, with made-up values, in one picture; kept where `VERSEKIT_PICTURES` names a folder.
+    #[test]
+    fn the_location_in_pictures() {
+        use crate::test_picture::{dark_and_light, frame, keep};
+        use versekit_core::telemetry::catalog::{self, Reading};
+        use versekit_core::telemetry::warnings::Limits;
+        let _language = crate::language_lock();
+        language::set_thread_language(language::Choice::De);
+        let scheme = dark_and_light()[0];
+        let (rows, status) = (rows(), Message::Plain("Status".into()));
+        // Every picture on a context of its own: the letters of a picture come with the first frame of its context.
+        let fresh = || {
+            let ctx = egui::Context::default();
+            crate::install(&ctx);
+            crate::apply(&ctx, scheme);
+            ctx
+        };
+        let tile = |key: &str, icon: &'static str, value: &str, text: bool| DashTile {
+            icon,
+            name: t(&format!("tm_w_{key}")),
+            value: value.into(),
+            gauge: None,
+            lamps: None,
+            whole: None,
+            text,
+        };
+        let caption = |text: &str, width: f32| {
+            frame(&fresh(), scheme, vec2(width, 24.0), 2.0, |ui| {
+                ui.label(egui::RichText::new(text).strong());
+            })
+        };
+        let mut parts: Vec<image::RgbaImage> = Vec::new();
+        for (rows_view, width) in [(true, 480.0), (false, 200.0), (false, 264.0)] {
+            for place in ["People's Service Station Alpha", "Dupree Industrial Manufacturing Facility"] {
+                let board = Dashboard {
+                    presets: Vec::new(),
+                    chosen: 0,
+                    tiles: vec![
+                        tile("gesundheit", "heart-pulse", "97 %", false),
+                        tile("ort", "map-pin", place, true),
+                        tile("hoheitsgebiet", "landmark", "People's Alliance", true),
+                        tile("sauerstoff", "gauge", "100 %", false),
+                        tile("puls", "activity", "60 bpm", false),
+                        tile("konto", "wallet", "27,3M", false),
+                    ],
+                    waiting: None,
+                    names: false,
+                    rows: rows_view,
+                };
+                let mut shown = view(scheme, &rows, &status, Shown::Open);
+                shown.dashboard = Some(&board);
+                shown.parts = Parts::only(Pane::Dashboard);
+                let title = format!("Overlay, {}: {place}", if rows_view { "Zeilenansicht" } else { "kleine Kacheln" });
+                parts.push(caption(&title, 560.0));
+                parts.push(frame(&fresh(), scheme, vec2(width, if rows_view { 150.0 } else { 190.0 }), 2.0, |ui| {
+                    show(ui, &shown);
+                }));
+            }
+        }
+        let entry = catalog::entry("ort").expect("entry");
+        let reading = Reading::Text("Nyx System › Nyx › People's Service Station Alpha".to_string());
+        parts.push(caption("Übersicht: nur der Ort, eine Zeile", 760.0));
+        parts.push(frame(&fresh(), scheme, vec2(760.0, 170.0), 2.0, |ui| {
+            ui.horizontal_top(|row| {
+                for (w, h) in [(110.0, 110.0), (150.0, 110.0), (230.0, 110.0), (150.0, 160.0)] {
+                    let (rect, _) = row.allocate_exact_size(vec2(w, h), egui::Sense::hover());
+                    let line = egui::Stroke::new(1.0, crate::color(scheme.line));
+                    row.painter().rect_stroke(rect, 6.0, line, egui::StrokeKind::Inside);
+                    let mut inner = row.new_child(egui::UiBuilder::new().max_rect(rect.shrink(4.0)));
+                    crate::telemetry_board::reading_tile(
+                        &mut inner,
+                        scheme,
+                        entry,
+                        Some(reading.clone()),
+                        &Limits::default(),
+                    );
+                }
+            });
+        }));
+        let width = parts.iter().map(image::RgbaImage::width).max().unwrap_or(1);
+        let height: u32 = parts.iter().map(|p| p.height() + 8).sum();
+        let ground = *parts[0].get_pixel(0, 0);
+        let mut all = image::RgbaImage::from_pixel(width, height, ground);
+        let mut y = 0;
+        for part in &parts {
+            image::imageops::replace(&mut all, part, 0, i64::from(y));
+            y += part.height() + 8;
+        }
+        assert!(all.pixels().filter(|p| **p != ground).count() > 5_000, "the pictures are drawn");
+        if let Some(path) = keep(&all, "neu.png") {
+            eprintln!("picture: {}", path.display());
+        }
+    }
+
     /// A narrow overlay with the names on stands at least three small tiles in a row: a long one-word name such as
     /// "Körpertemperatur" is divided into lines instead of widening every tile to two in a row.
     #[test]
@@ -2389,6 +2795,7 @@ mod tests {
                     gauge: None,
                     lamps: None,
                     whole: None,
+                    text: false,
                 })
                 .collect();
             let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: true, rows: false };
@@ -2467,6 +2874,7 @@ mod tests {
                 gauge: None,
                 lamps: None,
                 whole: None,
+                text: false,
             })
             .collect();
         let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: false, rows: false };
@@ -2496,6 +2904,7 @@ mod tests {
                 gauge: None,
                 lamps: None,
                 whole: None,
+                text: false,
             })
             .collect();
         let waiting = t("tm_status_wartet");
@@ -2531,6 +2940,7 @@ mod tests {
             gauge: None,
             lamps: None,
             whole: None,
+            text: false,
         };
         let board = |waiting: Option<String>| Dashboard {
             presets: vec![(0, "Eins".into()), (1, "Zwei".into())],
@@ -2805,6 +3215,7 @@ mod tests {
                         gauge: None,
                         lamps: None,
                         whole: None,
+                        text: false,
                     })
                     .collect();
                 let board =
@@ -2883,6 +3294,7 @@ mod tests {
                     gauge: None,
                     lamps: None,
                     whole: None,
+                    text: false,
                 })
                 .collect();
             let board = Dashboard {
@@ -2977,6 +3389,7 @@ mod tests {
                 gauge: Some(Gauge::Range { at, scale }),
                 lamps: None,
                 whole: None,
+                text: false,
             })
             .collect();
         let board = Dashboard { presets: Vec::new(), chosen: 0, tiles, waiting: None, names: true, rows: false };
@@ -3683,6 +4096,53 @@ mod tests {
         }
         assert_eq!(extras_direct(300.0, 100.0, 6, 0), 0);
         assert_eq!(extras_direct(1000.0, 100.0, 6, 3), 3);
+    }
+
+    /// In a bar too narrow for the title and the buttons the title gives way: cut with "…", then gone; the buttons all
+    /// stay, none on another or on the title, at the smallest and the largest size of the text, in both languages.
+    #[test]
+    fn a_narrow_bar_gives_the_title_way_and_keeps_every_button() {
+        let _language = crate::language_lock();
+        let rows = rows();
+        let status = Message::Plain("Status".into());
+        for choice in [language::Choice::De, language::Choice::En] {
+            language::set_thread_language(choice);
+            for scheme in theme::schemes() {
+                for shown in [Shown::Bar, Shown::Open] {
+                    for points in [0, 7] {
+                        let ctx = egui::Context::default();
+                        crate::install(&ctx);
+                        crate::apply(&ctx, scheme);
+                        ctx.set_zoom_factor(versekit_core::font_size::zoom_factor(points));
+                        let mut titles = Vec::new();
+                        for width in [160.0, 200.0, 264.0, 600.0] {
+                            let v = view(scheme, &rows, &status, shown);
+                            let mut out = Output::default();
+                            for _ in 0..2 {
+                                let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, 300.0));
+                                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                                let mut output = ctx.run_ui(input, |ui| out = show(ui, &v));
+                                output.textures_delta.clear();
+                            }
+                            let what = format!("{choice:?} {} {shown:?} size {points} width {width}", scheme.id);
+                            for action in FIXED {
+                                assert!(out.buttons.iter().any(|(a, _)| *a == action), "{what}: {action:?} missing");
+                            }
+                            nothing_cut_off(&out, width).unwrap_or_else(|e| panic!("{what}: {e}"));
+                            titles.push(out.title_end);
+                        }
+                        // The title shrinks with the window and stands whole where there is room.
+                        assert!(
+                            titles[0] <= titles[1] && titles[1] <= titles[2] && titles[2] <= titles[3],
+                            "{titles:?}"
+                        );
+                        assert!(titles[0] <= 0.5, "no title at 160: {titles:?}");
+                        assert!(titles[3] > 40.0, "the whole title at 600: {titles:?}");
+                    }
+                }
+            }
+        }
+        language::set_thread_language(language::Choice::De);
     }
 
     /// "⋯" opens the hidden extras where the title was; a click on one

@@ -51,20 +51,18 @@ QUELLE = os.path.join(WURZEL, "streamdeck-plugin", "zip")
 ZIEL = os.path.join(WURZEL, "streamdeck", "index.html")
 ADRESSE = "https://versekit.xharig.com/"
 REPO = "https://github.com/Xharig/VerseKit"
-# The profile ZIP attached to every release (tools/streamdeck_profile_zip.py), always the newest.
-ZIP_NAME = "VerseKit-StreamDeck-Profile.zip"
-ZIP_URL = REPO + "/releases/latest/download/" + ZIP_NAME
 
 # Section id per English `###` heading. "geraet", "faq", "updates" and
 # "rueckmeldung" must be there; the profile keys "Open guide" and "FAQ" point
 # to this page and to #faq.
 ABSCHNITTE = {
     "What you need to know": "ueberblick",
-    "Which file for which device?": "geraet",
+    "Which profile for which device?": "geraet",
     "Set up": "einrichten",
-    "Keys you must enter in the game yourself": "im-spiel",
+    "Push-to-talk keys": "im-spiel",
     "Stream Deck + XL": "plus-xl",
     "Where am I?": "wo-bin-ich",
+    "The new layout (profile edition 8)": "neues-layout",
     "Frequently asked questions": "faq",
     "Version history": "updates",
     "Feedback": "rueckmeldung",
@@ -76,10 +74,10 @@ INHALT = ("geraet", "einrichten", "im-spiel", "faq", "updates")
 # The page's own heading and introduction (the guide's title names the files).
 H1 = ("VerseKit für Stream Deck", "VerseKit for Stream Deck")
 EINLEITUNG = (
-    "Fertige Profile für jedes Stream Deck, vom Mini bis zum Stream Deck + XL, auf Deutsch und Englisch. "
-    "Die Spieltasten gehen sofort, die VerseKit-Tasten öffnen Seiten und zeigen, was VerseKit gerade tut.",
-    "Ready-made profiles for every Stream Deck, from the Mini to the Stream Deck + XL, in English and German. "
-    "The game keys work right away, the VerseKit keys open pages and show what VerseKit is doing.")
+    "Das neue Stream Deck: Das Plugin bringt für jedes Gerät, vom Mini bis zum Stream Deck + XL, ein fertiges Profil mit. "
+    "Die Spieltasten gehen direkt über das Spiel und laufen auch ohne VerseKit, die VerseKit-Tasten öffnen Seiten.",
+    "The new Stream Deck: the plugin brings a ready-made profile for every device, from the Mini to the Stream Deck + XL. "
+    "The game keys go straight through the game and also work without VerseKit, the VerseKit keys open pages.")
 
 # Deck views (assets/streamdeck/deck-<id>-<page>.png, English twin with "-en"):
 # id, name, keys (German, English) in the order of the device table.
@@ -100,15 +98,11 @@ ANSICHT_SEITEN = [
 ANSICHT_TEILE = ("mini", "neo", "mk2")
 BILD_ORDNER = os.path.join(WURZEL, "assets", "streamdeck")
 
-# Device id from the profile file name, in the order of the device table.
-GERAET_ID = re.compile(r"VerseKit-StreamDeck-([A-Za-z0-9]+)-DE\.streamDeckProfile")
+# Device ids in the order of the rows of the device table in the guide.
+GERAET_IDS = ("xl", "mobile", "mk2", "neo", "mini", "plus", "plusxl")
 
 KOPF = ("<!-- Generated from streamdeck-plugin/zip/LIESMICH.md and README.md by"
         " tools/streamdeck_seite_bauen.py. Do not edit; change the guide and run the script. -->\n")
-
-DOWNLOAD_SVG = ('<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
-                'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/>'
-                '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>')
 
 
 class Fehler(Exception):
@@ -253,14 +247,6 @@ def inhalt(tag, de, en, klasse=""):
     return "<%s%s>%s</%s>" % (tag, k, teile, tag)
 
 
-def _nur_code(zelle):
-    """The code names of a cell made only of `code` / `code`, else None."""
-    teile = [t.strip() for t in zelle.split("/")]
-    if all(re.fullmatch(r"`[^`]+`", t) for t in teile):
-        return [t.strip("`") for t in teile]
-    return None
-
-
 # ---------- Blocks ----------
 
 def tabelle(de, en):
@@ -281,7 +267,13 @@ def tabelle(de, en):
 def bloecke_html(bd, be, ebene=3):
     teile = []
     for x, y in zip(bd, be):
-        if x[0] == "p":
+        if x[0] == "p" and x[1].startswith("!["):
+            # A picture of the guide: the file of the website, its English twin beside it ("-en").
+            de, en = (re.fullmatch(r"!\[(.*)\]\((\S+)\)", t) for t in (x[1], y[1]))
+            if not de or not en:
+                raise Fehler("not a picture line: %s" % x[1])
+            teile.append(bild(de.group(2).rsplit("/", 1)[1], de.group(1), en.group(1)))
+        elif x[0] == "p":
             teile.append(inhalt("p", x[1], y[1]))
         elif x[0] in ("ol", "ul"):
             punkte = "\n".join("  " + inhalt("li", a, b) for a, b in zip(x[1], y[1]))
@@ -300,32 +292,20 @@ def geraete(bd, be):
     tab_d = next(b for b in bd if b[0] == "table")[1]
     tab_e = next(b for b in be if b[0] == "table")[1]
     knoepfe, felder = [], []
+    if len(tab_d) - 1 != len(GERAET_IDS) or len(tab_e) - 1 != len(GERAET_IDS):
+        raise Fehler("device table: %d rows expected (GERAET_IDS), got %d German and %d English"
+                     % (len(GERAET_IDS), len(tab_d) - 1, len(tab_e) - 1))
     for nr, (zd, ze) in enumerate(zip(tab_d[1:], tab_e[1:])):
-        dateien = _nur_code(zd[1])
-        if dateien is None or sorted(dateien) != sorted(_nur_code(ze[1]) or []) or len(dateien) != 2:
-            raise Fehler("device table: the file column must hold the same two `file` names in both languages")
-        m = next(filter(None, (GERAET_ID.fullmatch(d) for d in dateien)), None)
-        if not m:
-            raise Fehler("device table: no German profile file in %s" % dateien)
-        gid = m.group(1).lower()
+        gid = GERAET_IDS[nr]
         an = " checked" if nr == 0 else ""
         knoepfe.append('<label class="geraet-knopf"><input type="radio" name="geraet" value="%s"%s>%s</label>'
                        % (gid, an, element("span", zd[0], ze[0])))
-        de_datei = next(d for d in dateien if d.endswith("-DE.streamDeckProfile"))
-        en_datei = next(d for d in dateien if d.endswith("-EN.streamDeckProfile"))
         felder.append(
             '<div class="geraet-feld" data-geraet="%s">\n'
             '  %s\n'
-            '  <dl>\n'
-            '    <div>%s<dd><code translate="no">%s</code></dd></div>\n'
-            '    <div>%s<dd><code translate="no">%s</code></dd></div>\n'
-            '  </dl>\n'
+            '  %s\n'
             '</div>'
-            % (gid, element("h3", zd[0], ze[0]),
-               element("dt", "Deutsch: deutsche Tastaturlage und Spieltexte",
-                       "German: German keyboard layout and game texts"), de_datei,
-               element("dt", "Englisch: US-Tastaturlage und englische Spieltexte",
-                       "English: US keyboard layout and English game texts"), en_datei))
+            % (gid, element("h3", zd[0], ze[0]), element("p", zd[1], ze[1])))
     legende = element("legend", "Dein Gerät", "Your device")
     return ('<fieldset class="geraete-wahl">\n%s\n<div class="geraet-knoepfe">\n%s\n</div>\n</fieldset>\n'
             '<div class="geraet-felder">\n%s\n</div>'
@@ -456,6 +436,10 @@ def telemetrie_abschnitt():
          "**Dials show values:** On the Stream Deck + XL the value is on the strip above each dial."),
         ("**Taste Telemetriewert:** Damit legst du einen Wert deiner Wahl auf eine eigene Taste.",
          "**Telemetry value key:** It puts a value of your choice on a key of its own."),
+        ("**Taste und Regler Zahlen:** Zeigt deinen Umsatz (Sitzung, heute, 7 Tage) und deine Baupläne; auf einem "
+         "Regler blätterst du durch deine Liste.",
+         "**Figures key and dial:** It shows your revenue (session, today, 7 days) and your blueprints; on a dial "
+         "you turn through your own list."),
         ("**Farben und Schrift:** Eigene Tastenfarben (bunt, eine Farbe, je Art oder je Taste) und größere Schrift, "
          "lange Namen laufen in zwei Zeilen.",
          "**Colours and text:** Your own key colours (colourful, one colour, per kind or per key) and larger text; "
@@ -470,10 +454,12 @@ def telemetrie_abschnitt():
     return (
         element("h2", "Telemetrie auf dem Stream Deck", "Telemetry on the Stream Deck"),
         "\n".join([
-            element("p", "Seit VerseKit 5.8.0 kennt das Stream Deck deine Spielwerte. Dafür muss die Spieltelemetrie "
-                         "an sein (Einstellungen › Spiel & Daten › „Spieltelemetrie lesen“). Alles bleibt auf deinem PC.",
-                    "Since VerseKit 5.8.0 the Stream Deck knows your game values. For this the game telemetry must "
-                    "be on (Settings › Game & data › “Read game telemetry”). Everything stays on your PC."),
+            element("p", "Das Stream Deck kennt deine Spielwerte. Dafür muss die Spieltelemetrie im Spiel an sein; "
+                         "„Einrichten“ in VerseKit fragt das ab und schreibt die Freigabe nach deinem Ja selbst. "
+                         "Alles bleibt auf deinem PC.",
+                    "The Stream Deck knows your game values. For this the game telemetry must be on in the game; "
+                    "“Set up” in VerseKit asks for it and writes the consent itself after you said yes. "
+                    "Everything stays on your PC."),
             liste, knoepfe]))
 
 
@@ -517,12 +503,6 @@ def seite(de, en):
         %s
         <a class="knopf" href="../herunterladen/">%s</a>
       </div>
-      <div class="datei">
-        %s
-        %s
-        <code translate="no">%s</code>
-        <a class="knopf voll" href="%s">%s%s</a>
-      </div>
     </div>
     <p class="fassung"><span %s>%s</span> <strong>%s</strong>
       <a class="raus" href="%s/releases/tag/v%s" %s>%s</a></p>
@@ -536,11 +516,6 @@ def seite(de, en):
                 "VerseKit 5.7.0 or newer installs the plugin and offers the profile for your device: "
                 "page “Keys & Stream Deck”, button “Set up Stream Deck”."),
         element("span", "VerseKit herunterladen", "Download VerseKit"),
-        element("h3", "Profile als ZIP", "Profiles as ZIP"),
-        element("p", "Alle Profile, Deutsch und Englisch, immer die neueste Fassung",
-                "All profiles, English and German, always the newest version", "art"),
-        ZIP_NAME, ZIP_URL, DOWNLOAD_SVG,
-        element("span", "ZIP herunterladen", "Download ZIP"),
         _attr("Profilstand", "Profile version"), "Profilstand", version,
         REPO, version, _attr("Fassung auf GitHub ansehen", "See the version on GitHub"),
         "Fassung auf GitHub ansehen")

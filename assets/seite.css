@@ -53,6 +53,11 @@
 .gross.andersrum{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}
 .gross.andersrum figure{order:2}
 .gross h3{font-size:26px;line-height:1.25;margin:0 0 12px}
+.gross p .knopf{margin:0 8px 8px 0}
+.deck-ausschnitte{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:24px;margin-top:28px}
+.deck-ausschnitte figure{margin:0}
+.deck-ausschnitte img{display:block;width:100%;height:auto}
+.deck-ausschnitte figcaption{margin-top:12px;font-size:15px;color:var(--leise)}
 .gross p{color:var(--leise);font-size:18px;margin:0 0 12px;max-width:30em}
 .klein-raster{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:56px 36px;margin-top:88px}
 .klein-raster h3{font-size:20px;line-height:1.3;margin:20px 0 6px}
@@ -458,4 +463,19 @@ body.lb-offen{overflow:hidden}
 .geraete .menue-liste{right:auto;left:0}
 @media (max-width:860px){
   .kopf nav details.geraete{display:none}
+}
+
+/* ---------- Voices of players ----------
+   Built for several quotes side by side; one quote stands alone in the middle. */
+#stimmen h2{text-align:center;max-width:none}
+.stimmen{display:flex;flex-wrap:wrap;justify-content:center;gap:24px;margin-top:40px}
+.stimme{flex:0 1 720px;margin:0;padding:28px 32px;text-align:center}
+.stimme blockquote{margin:0}
+.stimme .zitat{margin:0;font-size:20px;line-height:1.55;color:var(--text)}
+.stimme .uebersetzung{margin:16px 0 0;font-size:14px;line-height:1.5;color:var(--leise)}
+.stimme .uebersetzung:empty{display:none}
+.stimme figcaption{margin-top:18px;font-size:15px;font-weight:700;color:var(--leise)}
+@media (max-width:640px){
+  .stimme{padding:22px 18px}
+  .stimme .zitat{font-size:18px}
 }

@@ -533,6 +533,9 @@ impl Rebuild {
     /// costs the next start the reading.
     pub fn run(&self) -> Option<Built> {
         let _counted = Counted::new();
+        if cancelled() {
+            return None;
+        }
         let folder = self.channel_folder.as_deref();
         let topic = versekit_core::archive_lock::reading_for("values");
         let game = folder.map(GameData::open);
@@ -540,18 +543,34 @@ impl Rebuild {
         let build = game.as_ref().and_then(|g| g.as_ref().ok()).and_then(GameData::scmdb_build);
         let archive: Result<GameValues, Error> = match game {
             Some(game) => game.and_then(|game| {
+                if cancelled() {
+                    return Err(Error::Cancelled);
+                }
                 let texts = game.localization(Language::English)?;
+                if cancelled() {
+                    return Err(Error::Cancelled);
+                }
                 // The DataForge is read once for the values, the signatures, the processing methods and the slots;
                 // the slots come last and let the bytes go before the catalogs of the archive are built.
                 let (values, forge) = game.values_and_dataforge(&texts)?;
+                // A reading nobody wants any more stops before the next of these, each of which holds much.
+                if cancelled() {
+                    return Err(Error::Cancelled);
+                }
                 self.keep_signatures(&game, Ok(forge.as_slice()), &texts, build.as_deref());
                 self.keep_refining(&game, Ok(forge.as_slice()), &texts, build.as_deref());
                 self.keep_item_traits(forge.as_slice(), &texts, build.as_deref());
+                if cancelled() {
+                    return Err(Error::Cancelled);
+                }
                 self.keep_slots(&game, Ok(forge));
                 Ok(values)
             }),
             None => Err(Error::NoGameFolder),
         };
+        if cancelled() {
+            return None;
+        }
         let read = archive.is_ok();
         let supply = &self.supply;
         let loaded = value_source::choose(archive, || {
@@ -779,6 +798,27 @@ pub struct Pending {
     receiver: Receiver<Option<Built>>,
     wake: Arc<OnceLock<Wake>>,
     denied: Arc<Mutex<Vec<String>>>,
+    /// Set when nobody wants the reading any more ([`Pending::cancel`], or the `Pending` is dropped): it ends at
+    /// its next step.
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+
+thread_local! {
+    /// The sign of the reading that runs in this thread, set by [`Pending`].
+    static CANCEL: std::cell::RefCell<Option<Arc<std::sync::atomic::AtomicBool>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether the reading that runs in this thread is not wanted any more: it ends at its next step, without values and
+/// without writing what it has not written yet. Always false in a thread that was not started by [`Pending::spawn`].
+fn cancelled() -> bool {
+    CANCEL.with(|sign| sign.borrow().as_ref().is_some_and(|sign| sign.load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.cancel();
+    }
 }
 
 /// How far a reading stands.
@@ -796,11 +836,14 @@ impl Pending {
         let (sender, receiver) = mpsc::channel();
         let wake: Arc<OnceLock<Wake>> = Arc::default();
         let denied: Arc<Mutex<Vec<String>>> = Arc::default();
+        let cancel: Arc<std::sync::atomic::AtomicBool> = Arc::default();
         let (lock, thread_wake, thread_denied) = (writeguard::state(), Arc::clone(&wake), Arc::clone(&denied));
+        let thread_cancel = Arc::clone(&cancel);
         std::thread::Builder::new()
             .name("values-read".into())
             .spawn_with_language(move || {
                 writeguard::adopt(&lock);
+                CANCEL.with(|sign| *sign.borrow_mut() = Some(thread_cancel));
                 let built = catch_unwind(AssertUnwindSafe(work)).unwrap_or(None);
                 thread_denied.lock().unwrap_or_else(|e| e.into_inner()).extend(writeguard::take_denied());
                 let _ = sender.send(built);
@@ -809,7 +852,13 @@ impl Pending {
                 }
             })
             .ok()?;
-        Some(Pending { receiver, wake, denied })
+        Some(Pending { receiver, wake, denied, cancel })
+    }
+
+    /// Tells the reading that nobody wants its values any more: it ends at its next step. A reading that is done
+    /// is not touched.
+    pub fn cancel(&self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// What the thread calls when it is done (the window asks for a new
@@ -874,6 +923,44 @@ mod tests {
             [("values.refining_incomplete", why), ("values.refining_incomplete", other.as_str())],
             "each gap once, another gap told as well"
         );
+    }
+
+    /// Whether a reading in its thread sees the sign that nobody wants it any more: `stop` gets the `Pending` of the
+    /// reading before the reading goes on, and may give it back to keep it alive.
+    fn seen_by_the_reading(stop: impl FnOnce(Pending) -> Option<Pending>) -> bool {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        let (gate, hold) = mpsc::channel::<()>();
+        let answer = Arc::new(AtomicU8::new(0));
+        let answer_in = Arc::clone(&answer);
+        let pending = Pending::spawn(move || {
+            let _ = hold.recv();
+            answer_in.store(if cancelled() { 2 } else { 1 }, Ordering::SeqCst);
+            None
+        })
+        .expect("a thread");
+        let kept = stop(pending);
+        gate.send(()).unwrap();
+        for _ in 0..1000 {
+            if answer.load(Ordering::SeqCst) != 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        drop(kept);
+        answer.load(Ordering::SeqCst) == 2
+    }
+
+    #[test]
+    fn a_reading_nobody_wants_any_more_sees_it_when_told_or_when_its_pending_is_dropped() {
+        assert!(
+            seen_by_the_reading(|pending| {
+                pending.cancel();
+                Some(pending)
+            }),
+            "told to stop"
+        );
+        assert!(seen_by_the_reading(|_| None), "its Pending was dropped: nobody takes the values");
+        assert!(!seen_by_the_reading(Some), "kept and not told: it goes on");
     }
 
     fn folder(name: &str) -> PathBuf {

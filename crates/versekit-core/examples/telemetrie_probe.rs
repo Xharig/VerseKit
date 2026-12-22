@@ -29,7 +29,7 @@ use versekit_core::telemetry::{Reader, catalog, passphrase};
 fn main() {
     let seconds: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(5);
     let reader = Reader::start(
-        || passphrase::Offer { passphrase: passphrase::read(&Paths::new(Host::current()), None), port: None },
+        || passphrase::Offer { passphrase: passphrase::read(&Paths::new(Host::current()), None), ..Default::default() },
         || true,
         || {},
     );

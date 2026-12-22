@@ -885,23 +885,43 @@ pub fn reading_tile(ui: &mut Ui, scheme: &Scheme, entry: &Entry, reading: Option
     let name = entry.name();
     let whole = reading.as_ref().map_or_else(|| "–".to_string(), |r| catalog::shown(entry, r));
     let short = reading.as_ref().map_or_else(|| "–".to_string(), |r| short_value(entry, r));
-    let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-    let galley = |text: &str, style: egui::TextStyle, tint: Color| {
-        ui.painter().layout_no_wrap(text.to_string(), style.resolve(ui.style()), color(tint))
+    // A path of names (the location) writes its place alone; the whole path stands on hover.
+    let (whole_main, short_main) = match reading.as_ref().and_then(|r| catalog::place_of(entry, r)) {
+        Some(place) => (place.clone(), place),
+        None => (whole.clone(), short),
     };
+    let is_text = matches!(reading, Some(Reading::Text(_)));
+    let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+    let font_of = |style: &egui::TextStyle| style.resolve(ui.style());
+    let galley = |text: &str, style: egui::TextStyle, tint: Color| {
+        ui.painter().layout_no_wrap(text.to_string(), font_of(&style), color(tint))
+    };
+    let small_row = ui.text_style_height(&egui::TextStyle::Small);
     // The value: large where it fits, the short one or smaller writing where not.
     let tries = [
-        (&whole, egui::TextStyle::Heading),
-        (&short, egui::TextStyle::Heading),
-        (&whole, egui::TextStyle::Body),
-        (&short, egui::TextStyle::Body),
-        (&short, egui::TextStyle::Small),
+        (&whole_main, egui::TextStyle::Heading),
+        (&short_main, egui::TextStyle::Heading),
+        (&whole_main, egui::TextStyle::Body),
+        (&short_main, egui::TextStyle::Body),
     ];
-    let value = tries
-        .iter()
-        .map(|(text, style)| galley(text, style.clone(), scheme.fg))
-        .find(|g| g.size().x <= rect.width())
-        .unwrap_or_else(|| galley(&short, egui::TextStyle::Small, scheme.fg));
+    let one_row =
+        tries.iter().map(|(text, style)| galley(text, style.clone(), scheme.fg)).find(|g| g.size().x <= rect.width());
+    let value = one_row.unwrap_or_else(|| {
+        // A value that fits no row of the usual writing: a text in two rows of it, else in two rows of the small
+        // writing (one row where the tile is too low for two); a number in one row of the small writing. What still
+        // does not fit ends in "…".
+        let rows_in = |text: &str, style: egui::TextStyle, rows: usize| {
+            crate::text_fit::in_rows(ui.painter(), text, font_of(&style), color(scheme.fg), rect.width(), rows)
+        };
+        if !is_text {
+            return rows_in(&short_main, egui::TextStyle::Small, 1);
+        }
+        let usual = rows_in(&whole_main, egui::TextStyle::Body, 2);
+        if !usual.elided && usual.size().y <= rect.height() {
+            return usual;
+        }
+        rows_in(&whole_main, egui::TextStyle::Small, if rect.height() >= 2.0 * small_row { 2 } else { 1 })
+    });
     let unchecked = (!entry.checked).then(|| icons::image("circle-question-mark", scheme.sub, 12.0)).flatten();
     let mark_room = if unchecked.is_some() { 16.0 } else { 0.0 };
     let named = galley(&name, egui::TextStyle::Small, scheme.sub);
@@ -1104,13 +1124,22 @@ pub fn dashboard_of(
                 if waiting.is_none() && board.hide_empty && reading.is_none() {
                     return None;
                 }
+                // A path of names shows its place alone, the tile takes the forms of it that fit; the whole path
+                // stands on hover.
+                let place = reading.as_ref().and_then(|r| catalog::place_of(entry, r));
                 Some(crate::overlay::DashTile {
                     icon: catalog::icon_of(entry, reading.as_ref()),
                     name: entry.name(),
-                    value: reading.as_ref().map_or_else(|| "–".to_string(), |r| short_value(entry, r)),
+                    value: place
+                        .clone()
+                        .or_else(|| reading.as_ref().map(|r| short_value(entry, r)))
+                        .unwrap_or_else(|| "–".to_string()),
                     gauge: gauge_of(entry, reading.as_ref(), limits),
                     lamps: (entry.source == catalog::Source::Lamps).then(|| lamp_states_of(reading.as_ref())),
-                    whole: reading.as_ref().and_then(|r| catalog::whole_text(entry, r)),
+                    whole: reading.as_ref().and_then(|r| {
+                        place.as_ref().map(|_| catalog::shown(entry, r)).or_else(|| catalog::whole_text(entry, r))
+                    }),
+                    text: matches!(reading, Some(Reading::Text(_))),
                 })
             })
             .collect(),

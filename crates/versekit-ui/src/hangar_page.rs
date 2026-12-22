@@ -3416,7 +3416,11 @@ mod tests {
             .expect("list");
         // Writing only elsewhere: the save fails.
         versekit_core::writeguard::deny(true);
-        versekit_core::writeguard::allow_under(Some(&std::env::temp_dir().join("anderswo").to_string_lossy()));
+        versekit_core::writeguard::allow_under(Some(
+            &std::env::temp_dir()
+                .join(format!("versekit-anderswo-{}", versekit_core::testdir::run_tag()))
+                .to_string_lossy(),
+        ));
         state.import(&list.to_string_lossy());
         versekit_core::writeguard::deny(false);
         versekit_core::writeguard::allow_under(None);
@@ -3742,7 +3746,11 @@ mod tests {
         // A save that fails: said on this page, the name stays in the field, nothing is reported as noted.
         let (mut state, dir2) = page_on("wunsch-fehler", r#"{"format": 1, "schiffe": []}"#);
         versekit_core::writeguard::deny(true);
-        versekit_core::writeguard::allow_under(Some(&std::env::temp_dir().join("anderswo").to_string_lossy()));
+        versekit_core::writeguard::allow_under(Some(
+            &std::env::temp_dir()
+                .join(format!("versekit-anderswo-{}", versekit_core::testdir::run_tag()))
+                .to_string_lossy(),
+        ));
         state.wish_name = "Arrow".into();
         state.enter_wish();
         versekit_core::writeguard::deny(false);
@@ -3811,6 +3819,7 @@ mod tests {
                 basis: "Cooler 9".into(),
                 blueprint: "bp-cooler-9".into(),
                 slots: vec!["Frame".into()],
+                made: None,
             }],
             ..Extra::default()
         };

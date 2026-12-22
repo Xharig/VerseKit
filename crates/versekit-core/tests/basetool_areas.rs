@@ -72,7 +72,7 @@ fn guarded(name: &str, switches: &[&str], max: u32) -> Bench {
 }
 
 fn build(name: &str, switches: &[&str], on_names: Option<Arc<dyn Fn() + Send + Sync>>, guard: Option<u32>) -> Bench {
-    let dir = std::env::temp_dir().join(format!("versekit-areas-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("versekit-areas-{}-{name}", versekit_core::testdir::run_tag()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("folder");
     let data = dir.to_string_lossy().replace('\\', "/");
@@ -968,6 +968,63 @@ fn a_stock_the_player_wrote_during_the_pass_is_not_written_over_and_the_pass_sta
     assert_eq!(amount(find_row(&rows, "material", "Iron").expect("iron")), 9.0);
     assert!(find_row(&rows, "material", "Gold").is_some());
     assert_eq!(b.double.lot_amount("Gold", "Orbituary", 100, false), 1.0, "and the new row goes out");
+}
+
+fn priced_item(goods: &str, amount: i64, place: &str, cost: f64) -> Value {
+    let mut row = trade_row(goods, amount, place, true);
+    if let Value::Object(fields) = &mut row {
+        fields.push(("einkauf".to_string(), Value::Float(cost)));
+    }
+    row
+}
+
+fn cost_at(rows: &[Value], goods: &str, place: &str) -> Option<Option<f64>> {
+    let row = rows.iter().find(|r| {
+        r.get("ware").and_then(Value::as_str) == Some(goods) && r.get("ort").and_then(Value::as_str) == Some(place)
+    })?;
+    Some(versekit_core::stock::cost_of(row))
+}
+
+#[test]
+fn an_item_the_basetool_moved_to_another_place_keeps_the_price_paid_where_it_is_clear() {
+    let b = bench("stock-move-price", &[SETTING_STOCK]);
+    b.save_stock(&[], &[priced_item("Medpen", 4, "Lorville", 500.0)]);
+    b.pass();
+    assert_eq!(b.double.lot_amount("Medpen", "Lorville", 0, false), 4.0);
+    // Over there the whole stack went to another place.
+    b.double.remove_lot_elsewhere("Medpen", "Lorville", 0, false);
+    b.double.set_lot("Medpen", "Area18", 0, false, 4.0);
+    b.pass();
+    let trade = b.trade();
+    assert_eq!(cost_at(&trade, "Medpen", "Lorville"), None, "the old row is gone: {trade:?}");
+    assert_eq!(cost_at(&trade, "Medpen", "Area18"), Some(Some(500.0)), "the price went with it: {trade:?}");
+}
+
+#[test]
+fn a_split_or_unclear_move_of_an_item_leaves_the_price_empty() {
+    // The stack was split over two places: no row is the old one.
+    let b = bench("stock-move-split", &[SETTING_STOCK]);
+    b.save_stock(&[], &[priced_item("Medpen", 4, "Lorville", 500.0)]);
+    b.pass();
+    b.double.remove_lot_elsewhere("Medpen", "Lorville", 0, false);
+    b.double.set_lot("Medpen", "Area18", 0, false, 1.0);
+    b.double.set_lot("Medpen", "Orbituary", 0, false, 3.0);
+    b.pass();
+    let trade = b.trade();
+    assert_eq!(cost_at(&trade, "Medpen", "Area18"), Some(None), "{trade:?}");
+    assert_eq!(cost_at(&trade, "Medpen", "Orbituary"), Some(None), "{trade:?}");
+
+    // Two places got the same amount: it cannot be told which one is the old stack.
+    let b = bench("stock-move-twin", &[SETTING_STOCK]);
+    b.save_stock(&[], &[priced_item("Medpen", 4, "Lorville", 500.0)]);
+    b.pass();
+    b.double.remove_lot_elsewhere("Medpen", "Lorville", 0, false);
+    b.double.set_lot("Medpen", "Area18", 0, false, 4.0);
+    b.double.set_lot("Medpen", "Orbituary", 0, false, 4.0);
+    b.pass();
+    let trade = b.trade();
+    assert_eq!(cost_at(&trade, "Medpen", "Area18"), Some(None), "{trade:?}");
+    assert_eq!(cost_at(&trade, "Medpen", "Orbituary"), Some(None), "{trade:?}");
 }
 
 #[cfg(windows)]

@@ -35,7 +35,9 @@ use versekit_core::paths::{Host as SystemHost, Paths};
 use versekit_core::streamdeck::{self, Command, KeyFile, Phase};
 use versekit_core::streamdeck_keys::{GameKeys, KeySink, NotSent, SystemKeys};
 use versekit_core::streamdeck_server::{self, Host, Refused, Server};
-use versekit_core::telemetry::action::{Fired, GameAction, Press, Probe};
+#[cfg(test)]
+use versekit_core::telemetry::action::GameAction;
+use versekit_core::telemetry::action::{Fired, HOLDABLE, Press, Probe};
 use versekit_core::theme;
 use versekit_core::window_signal::{self, Role};
 
@@ -46,6 +48,8 @@ pub struct Snapshot {
     pub mining_scanner: bool,
     pub click_through: bool,
     pub sounds: bool,
+    /// The deck switches to the page of the task (setting `streamdeck_seite_auto`, on unless switched off).
+    pub auto_page: bool,
     /// The memos over the game are shown over the game.
     pub sticky_notes: bool,
     /// The game runs.
@@ -67,6 +71,8 @@ pub enum Order {
     ClickThrough,
     /// The sounds of the overlay switched over.
     Sounds,
+    /// The switching of the deck to the page of the task switched over.
+    AutoPage,
     /// The memos over the game shown or hidden, as their hotkey does.
     StickyNotes,
     /// The plugin file beside VerseKit opened in the Stream Deck program, which installs it over the older plugin
@@ -138,10 +144,18 @@ pub struct DeckHost {
     contracts: Mutex<Value>,
     /// The field [`streamdeck::FIELD_SHIP`].
     ship: Mutex<Value>,
+    weapons: Mutex<Value>,
+    /// The field [`streamdeck::FIELD_NUMBERS`], as last worked out.
+    numbers: Mutex<Value>,
+    /// A key or dial "Zahlen" is on a deck (as the plugin told): only then the figures are worked out.
+    numbers_used: AtomicBool,
     /// The fields [`streamdeck::FIELD_TELEMETRY`] and [`streamdeck::FIELD_HEALTH`].
     telemetry: Mutex<(Value, Value)>,
     /// The newest wish for a page of the device and its number.
     device_page: Mutex<Option<(u64, streamdeck::DevicePage)>>,
+    /// The connected devices the plugin told (id and name) and the newest wish to offer their profiles.
+    devices: Mutex<Vec<(String, String, Option<u64>)>>,
+    profile_wish: Mutex<Option<(u64, Option<String>)>>,
     /// The kinds of shield of the ships file of the game data, with the time of the file they were read from.
     shields: Mutex<Option<ShieldsRead>>,
     pub keys: GameKeys,
@@ -150,6 +164,10 @@ pub struct DeckHost {
     actions: Probe,
     /// The game actions whose last press went through the telemetry: their release presses no key.
     via_game: Mutex<std::collections::HashSet<String>>,
+    /// Keys of held actions ([`HOLDABLE`]) that are down, and since when.
+    held: Mutex<std::collections::HashMap<String, Instant>>,
+    /// The list of the actions of the game as last written to the log of the keys.
+    listed: Mutex<Vec<String>>,
 }
 
 /// The kinds of shield by class name, and the time of the ships file they were read from.
@@ -175,6 +193,8 @@ impl DeckHost {
         DeckHost {
             actions,
             via_game: Mutex::default(),
+            held: Mutex::default(),
+            listed: Mutex::default(),
             paths,
             snapshot,
             senders: Mutex::new(senders),
@@ -188,8 +208,13 @@ impl DeckHost {
             plugin_version: Mutex::default(),
             contracts: Mutex::new(Value::Array(Vec::new())),
             ship: Mutex::new(Value::Null),
+            weapons: Mutex::new(streamdeck::weapons_value(&[])),
+            numbers: Mutex::new(Value::Null),
+            numbers_used: AtomicBool::new(false),
             telemetry: Mutex::new((Value::Null, Value::Null)),
             device_page: Mutex::default(),
+            devices: Mutex::default(),
+            profile_wish: Mutex::default(),
             shields: Mutex::default(),
             keys: GameKeys::default(),
             sink,
@@ -201,7 +226,12 @@ impl DeckHost {
     fn readiness(&self, snapshot: &Snapshot) -> streamdeck::Readiness {
         let bindings = lock(&self.bindings);
         // The same rule as the bar of the main window ([`streamdeck_fill::missing`]), worked out with the bindings.
-        let keys_missing = lock(&self.in_use).iter().filter(|name| bindings.missing.contains(*name)).count();
+        let direct = self.actions.direct_names();
+        let keys_missing = lock(&self.in_use)
+            .iter()
+            .filter(|name| !direct.iter().any(|d| d == name.rsplit('.').next().unwrap_or(name)))
+            .filter(|name| bindings.missing.contains(*name))
+            .count();
         streamdeck::Readiness { game_runs: snapshot.game_runs, log_found: snapshot.log_found, keys_missing }
     }
 
@@ -223,6 +253,35 @@ impl DeckHost {
         if *ship != value {
             *ship = value;
             drop(ship);
+            (self.wake)();
+        }
+    }
+
+    /// The readable names of the weapons carried on foot, the one in the hand first; the plugin is woken only when
+    /// they changed.
+    pub fn set_weapons(&self, names: &[String]) {
+        let value = streamdeck::weapons_value(names);
+        let mut weapons = lock(&self.weapons);
+        if *weapons != value {
+            *weapons = value;
+            drop(weapons);
+            (self.wake)();
+        }
+    }
+
+    /// The figures of the key "Zahlen" (revenue, blueprints); the plugin is woken only when they changed.
+    /// Whether a key or dial "Zahlen" is on a deck.
+    pub fn numbers_wanted(&self) -> bool {
+        self.numbers_used.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The amounts of money are covered while streamer mode is on.
+    pub fn set_numbers(&self, value: &Value) {
+        let value = streamdeck::numbers_covered(value, versekit_core::streamer::active());
+        let mut numbers = lock(&self.numbers);
+        if *numbers != value {
+            *numbers = value;
+            drop(numbers);
             (self.wake)();
         }
     }
@@ -389,29 +448,64 @@ impl DeckHost {
     }
 
     /// The actions of VerseKit the game takes through its telemetry now, by their names.
-    fn via_game_names(&self) -> Vec<&'static str> {
-        self.actions.listing().taken().into_iter().map(GameAction::name).collect()
+    fn via_game_names(&self) -> Vec<String> {
+        // What the running game lists, once per change into the log: it is what goes without a key beyond the usual.
+        let mut names = self.actions.listing().names();
+        names.sort();
+        let mut listed = lock(&self.listed);
+        if !names.is_empty() && *listed != names {
+            self.log_press(&format!("the game lists {} actions: {}", names.len(), names.join(" ")));
+            *listed = names;
+        }
+        drop(listed);
+        self.actions.direct_names()
     }
 
-    /// The player pressed a key for a game action the game takes through its telemetry: it is triggered there. `Some`
-    /// with what came of it, `None` where the key is the way (the game does not take it, or not from outside). This
+    /// The player pressed a key for a game action the game takes through its telemetry: it is triggered there and no
+    /// key is pressed, whatever comes of it. `None` where the key is the way (the game does not list the action). This
     /// is the one place that makes a [`Press`]: a press of a key of the player, never a reading or a timer.
     fn through_game(&self, action: &str) -> Option<Result<(), Refused>> {
-        let game = GameAction::of_name(action).filter(|game| self.actions.takes(*game))?;
-        let fired = self.actions.fire(game, Press::by_player());
-        match fired {
-            Fired::Done => {
-                lock(&self.via_game).insert(action.to_string());
-                Some(Ok(()))
-            }
-            fired if fired.use_key() => None,
-            // Not possible right now (not seated, too quick, a menu open): a key would not help; the refusal says why.
-            fired => Some(Err(Refused { status: 409, code: fired.text_key() })),
+        // The name of the game without the map in front (`seat_general.v_eject`).
+        let plain = action.rsplit('.').next().unwrap_or(action);
+        if !self.actions.direct_names().iter().any(|name| name == plain) {
+            return None;
         }
+        if !self.actions.allowed() {
+            return Some(Err(Refused { status: 409, code: "tm_akt_aus" }));
+        }
+        // Sent when the key comes up, with the time it was held.
+        if HOLDABLE.contains(&plain) {
+            lock(&self.held).insert(action.to_string(), Instant::now());
+            return Some(Ok(()));
+        }
+        let fired = self.actions.fire_named(plain, Press::by_player());
+        self.log_press(&format!("{plain}: {}", fired.log_word()));
+        if fired == Fired::Done {
+            lock(&self.via_game).insert(action.to_string());
+        }
+        Some(outcome(fired))
+    }
+
+    /// A line in the log of the keys: what came of a press.
+    fn log_press(&self, line: &str) {
+        versekit_core::update_run::log_line(std::path::Path::new(&self.paths.app_file("tasten.log")), line);
+    }
+
+    /// The key of a held action came up: it goes to the game with the time it was held.
+    fn held_up(&self, action: &str, since: Instant) -> Result<(), Refused> {
+        let plain = action.rsplit('.').next().unwrap_or(action);
+        let held = since.elapsed();
+        let fired = self.actions.fire_held(plain, held, Press::by_player());
+        self.log_press(&format!("{plain} (held {} ms): {}", held.as_millis(), fired.log_word()));
+        outcome(fired)
     }
 
     fn game_action(&self, action: &str, phase: Phase) -> Result<(), Refused> {
         if phase == Phase::Up {
+            let since = lock(&self.held).remove(action);
+            if let Some(since) = since {
+                return self.held_up(action, since);
+            }
             // A press that went through the game has no key to let go.
             if !lock(&self.via_game).remove(action) {
                 self.keys.up(action, self.sink.as_ref(), self.sink.now());
@@ -439,12 +533,24 @@ impl DeckHost {
             Some(How::Keyboard { keys, .. }) => {
                 match self.keys.down(action, &keys, timing, self.sink.as_ref(), self.sink.now()) {
                     Ok(()) => Ok(()),
-                    Err(NotSent::NotInFront) => Err(Refused { status: 409, code: "nicht_vorne" }),
+                    Err(NotSent::NotInFront) => {
+                        let front = versekit_core::key_send::front_report();
+                        self.log_press(&format!("{action}: game not in front. {front}"));
+                        Err(Refused { status: 409, code: "nicht_vorne" })
+                    }
                     Err(NotSent::Failed) => Err(Refused { status: 503, code: "nicht_gesendet" }),
                 }
             }
             Some(_) => Err(Refused { status: 409, code: "nicht_sendbar" }),
         }
+    }
+}
+
+/// What the game answered to a press. A refusal says why: a key would toggle a second time or do nothing.
+fn outcome(fired: Fired) -> Result<(), Refused> {
+    match fired {
+        Fired::Done => Ok(()),
+        fired => Err(Refused { status: 409, code: fired.text_key() }),
     }
 }
 
@@ -491,7 +597,9 @@ fn work_out(paths: &Paths, mark: String, in_use: &[String]) -> Bindings {
     use versekit_core::streamdeck_fill;
     let mouse_only =
         in_use.iter().filter(|name| streamdeck_fill::stays_on_mouse(name, &own, &profile)).cloned().collect();
-    let missing = in_use.iter().filter(|name| streamdeck_fill::missing(name, &own, &profile)).cloned().collect();
+    let chosen = streamdeck_fill::chosen(paths);
+    let missing =
+        in_use.iter().filter(|name| streamdeck_fill::missing_except(name, &own, &profile, &chosen)).cloned().collect();
     let timings = list
         .iter()
         .map(|r| (r.action.clone(), profile.timing_of(&r.action)))
@@ -554,6 +662,7 @@ impl Host for DeckHost {
         map.insert("mining_scanner".into(), json!({"an": snapshot.mining_scanner}));
         map.insert("durchklick".into(), json!({"an": snapshot.click_through}));
         map.insert("toene".into(), json!({"an": snapshot.sounds}));
+        map.insert("seite_auto".into(), json!({"an": snapshot.auto_page}));
         map.insert("haftzettel".into(), json!({"an": snapshot.sticky_notes}));
         map.insert("raffinerie".into(), self.refinery());
         map.insert("contested".into(), self.contested());
@@ -565,6 +674,10 @@ impl Host for DeckHost {
         map.insert("spielaktion".into(), json!({"gesperrt": self.blocked(), "ueber_spiel": self.via_game_names()}));
         map.insert(streamdeck::FIELD_DEVICE_PAGE.into(), streamdeck::device_page_value(*lock(&self.device_page)));
         map.insert(
+            streamdeck::FIELD_PROFILE_WISH.into(),
+            streamdeck::profile_wish_value(lock(&self.profile_wish).as_ref()),
+        );
+        map.insert(
             streamdeck::FIELD_DIALS.into(),
             json!({"kompakt": self.paths.setting_bool(streamdeck::SETTING_DIAL_COMPACT, false)}),
         );
@@ -575,6 +688,8 @@ impl Host for DeckHost {
         map.insert(streamdeck::FIELD_CONTRACTS.into(), lock(&self.contracts).clone());
         map.insert(streamdeck::FIELD_STATUS.into(), self.readiness(&snapshot).value());
         map.insert(streamdeck::FIELD_SHIP.into(), lock(&self.ship).clone());
+        map.insert(streamdeck::FIELD_WEAPONS.into(), lock(&self.weapons).clone());
+        map.insert(streamdeck::FIELD_NUMBERS.into(), lock(&self.numbers).clone());
         let class = telemetry.get("schiff_klasse").and_then(|v| v["wert"].as_str()).map(String::from);
         map.insert(streamdeck::FIELD_TELEMETRY.into(), telemetry);
         map.insert(streamdeck::FIELD_SHIELD.into(), streamdeck::shield_value(class.and_then(|c| self.shield_of(&c))));
@@ -586,7 +701,12 @@ impl Host for DeckHost {
         // actions in use, a hint, its version), the release of a game action and a refused order are no press.
         let press = match command {
             Command::GameAction { phase, .. } => *phase == Phase::Down,
-            Command::GameActionsInUse(_) | Command::DeviceHint(_) | Command::PluginVersion(_) => false,
+            Command::GameActionsInUse(_)
+            | Command::DeviceHint(_)
+            | Command::PluginVersion(_)
+            | Command::NumbersInUse(_)
+            | Command::Devices(_)
+            | Command::OfferProfile(_) => false,
             _ => true,
         };
         let done = match command {
@@ -597,6 +717,7 @@ impl Host for DeckHost {
             Command::MiningScanner => self.send(|s| &s.mining_scanner),
             Command::ClickThrough => self.order(Order::ClickThrough),
             Command::Sounds => self.order(Order::Sounds),
+            Command::AutoPage => self.order(Order::AutoPage),
             Command::StickyNotes => self.order(Order::StickyNotes),
             Command::Blueprint => self.send(|s| &s.blueprint),
             Command::Stock => self.send(|s| &s.stock),
@@ -606,6 +727,24 @@ impl Host for DeckHost {
             Command::GameAction { action, phase } => self.game_action(action, *phase),
             Command::GameActionsInUse(names) => {
                 *lock(&self.in_use) = names.clone();
+                (self.wake)();
+                Ok(())
+            }
+            Command::NumbersInUse(used) => {
+                self.numbers_used.store(*used, std::sync::atomic::Ordering::Relaxed);
+                (self.wake)();
+                Ok(())
+            }
+            Command::Devices(devices) => {
+                *lock(&self.devices) = devices.clone();
+                (self.wake)();
+                Ok(())
+            }
+            Command::OfferProfile(device) => {
+                let mut wish = lock(&self.profile_wish);
+                let nr = wish.as_ref().map_or(1, |(nr, _)| nr + 1);
+                *wish = Some((nr, device.clone()));
+                drop(wish);
                 (self.wake)();
                 Ok(())
             }
@@ -634,7 +773,17 @@ impl Host for DeckHost {
     fn report(&self) -> Map<String, Value> {
         let mut map = Map::new();
         map.insert("geraet_ohne_profil".into(), json!(*lock(&self.hint)));
-        map.insert("spielaktionen".into(), json!(*lock(&self.in_use)));
+        // What the game triggers itself needs no key: the page of missing keys does not list it.
+        let direct = self.actions.direct_names();
+        let need_keys: Vec<String> = lock(&self.in_use)
+            .iter()
+            .filter(|name| !direct.iter().any(|d| d == name.rsplit('.').next().unwrap_or(name)))
+            .cloned()
+            .collect();
+        map.insert("spielaktionen".into(), json!(need_keys));
+        let devices: Vec<Value> =
+            lock(&self.devices).iter().map(|(id, name, kind)| json!({"id": id, "name": name, "art": kind})).collect();
+        map.insert("geraete".into(), json!(devices));
         map.insert("plugin_version".into(), json!(*lock(&self.plugin_version)));
         map
     }
@@ -913,11 +1062,13 @@ mod tests {
         let (host, presses, orders, _) = host();
         host.command(&Command::ClickThrough).expect("sent");
         host.command(&Command::Sounds).expect("sent");
-        assert_eq!(orders.try_iter().collect::<Vec<_>>(), vec![Order::ClickThrough, Order::Sounds]);
+        host.command(&Command::AutoPage).expect("sent");
+        assert_eq!(orders.try_iter().collect::<Vec<_>>(), vec![Order::ClickThrough, Order::Sounds, Order::AutoPage]);
         assert!(presses.try_recv().is_err(), "no hotkey channel");
-        *lock(&host.snapshot) = Snapshot { click_through: true, sounds: false, ..Snapshot::default() };
+        *lock(&host.snapshot) = Snapshot { click_through: true, sounds: false, auto_page: true, ..Snapshot::default() };
         let state = host.state();
         assert_eq!((state["durchklick"]["an"].as_bool(), state["toene"]["an"].as_bool()), (Some(true), Some(false)));
+        assert_eq!(state["seite_auto"]["an"].as_bool(), Some(true));
     }
 
     /// The memos over the game are an order of the overlay (no hotkey channel: the overlay shows and hides its own windows),
@@ -1006,7 +1157,7 @@ mod tests {
             mark: "m".into(),
             list: vec![
                 Resolved {
-                    action: "v_eject".into(),
+                    action: "v_toggle_missile_mode".into(),
                     group: "g".into(),
                     how: How::Keyboard {
                         input: "ralt+y".into(),
@@ -1027,12 +1178,14 @@ mod tests {
         };
         if host.blocked().is_some() {
             // A test run with administrator rights cannot check the pressing; the refusal is the right answer then.
-            let refused = host.command(&Command::GameAction { action: "v_eject".into(), phase: Phase::Down });
+            let refused =
+                host.command(&Command::GameAction { action: "v_toggle_missile_mode".into(), phase: Phase::Down });
             assert!(refused.is_err());
             return;
         }
-        host.command(&Command::GameAction { action: "v_eject".into(), phase: Phase::Down }).expect("down");
-        host.command(&Command::GameAction { action: "v_eject".into(), phase: Phase::Up }).expect("up");
+        host.command(&Command::GameAction { action: "v_toggle_missile_mode".into(), phase: Phase::Down })
+            .expect("down");
+        host.command(&Command::GameAction { action: "v_toggle_missile_mode".into(), phase: Phase::Up }).expect("up");
         assert_eq!(fake.sent.lock().unwrap().len(), 4);
         let mouse = host.command(&Command::GameAction { action: "v_mouse".into(), phase: Phase::Down });
         assert_eq!(mouse, Err(Refused { status: 409, code: "nicht_sendbar" }));
@@ -1114,7 +1267,7 @@ mod tests {
     fn game_key(with_passphrase: bool) -> versekit_core::telemetry::passphrase::Offer {
         let passphrase =
             with_passphrase.then(|| versekit_core::telemetry::passphrase::Passphrase::new("open-sesame").expect("ok"));
-        versekit_core::telemetry::passphrase::Offer { passphrase, port: None }
+        versekit_core::telemetry::passphrase::Offer { passphrase, ..Default::default() }
     }
 
     /// The host with the actions of a game server at `address`, once its list came (or, for a game that lists
@@ -1135,13 +1288,17 @@ mod tests {
 
     #[test]
     fn an_action_the_game_takes_goes_through_the_telemetry_with_the_passphrase_and_presses_no_key() {
-        let (address, came) = game_server(&["v_lights", "v_eject", "v_self_destruct", "visor_wipe"], Ok(1));
+        let (address, came) = game_server(&["v_lights", "v_eject", "v_fire_weapon_group_1", "visor_wipe"], Ok(1));
         let (host, fake) = host_with_game(address, true);
-        // What the plugin learns: only actions of VerseKit, never ejecting, self-destruction or the visor.
+        // What the plugin learns: the actions of the plugin of the game maker and those the game lists, never a kind
+        // of firing.
         let state = host.state();
         let via: Vec<&str> =
             state["spielaktion"]["ueber_spiel"].as_array().expect("list").iter().filter_map(|v| v.as_str()).collect();
-        assert_eq!(via, ["v_lights"]);
+        for name in ["v_lights", "v_eject", "visor_wipe", "v_weapon_staggered_fire_toggle", "toggleEquipHelmet"] {
+            assert!(via.contains(&name), "{name}");
+        }
+        assert!(!via.contains(&"v_fire_weapon_group_1"));
         host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Down }).expect("down");
         host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Up }).expect("up");
         assert!(fake.sent.lock().unwrap().is_empty(), "no key pressed");
@@ -1151,11 +1308,16 @@ mod tests {
         assert!(sent.peek().is_some());
         assert!(sent.all(|r| r.windows(18).any(|w| w == b"Bearer open-sesame")), "the trigger carries the passphrase");
         drop(all);
-        // Ejecting stays a key of its own, never a trigger, whatever the game lists.
-        let _ = host.command(&Command::GameAction { action: "v_eject".into(), phase: Phase::Down });
-        let _ = host.command(&Command::GameAction { action: "v_eject".into(), phase: Phase::Up });
-        assert_eq!(triggers(&came), 1, "no trigger for v_eject");
-        assert!(came.lock().unwrap().iter().all(|r| !r.windows(7).any(|w| w == b"v_eject")));
+        // Ejecting goes the same way (the plugin sends it only after the hold), also with the map in front.
+        host.command(&Command::GameAction { action: "seat_general.v_eject".into(), phase: Phase::Down }).expect("down");
+        host.command(&Command::GameAction { action: "seat_general.v_eject".into(), phase: Phase::Up }).expect("up");
+        assert_eq!(triggers(&came), 2, "one trigger for v_eject");
+        assert!(came.lock().unwrap().iter().any(|r| r.windows(7).any(|w| w == b"v_eject")));
+        assert!(fake.sent.lock().unwrap().is_empty(), "still no key pressed");
+        // Firing is never triggered, whatever the game lists; the key path answers (no binding: refused).
+        let _ = host.command(&Command::GameAction { action: "v_fire_weapon_group_1".into(), phase: Phase::Down });
+        let _ = host.command(&Command::GameAction { action: "v_fire_weapon_group_1".into(), phase: Phase::Up });
+        assert_eq!(triggers(&came), 2, "no trigger for firing");
     }
 
     #[test]
@@ -1177,7 +1339,7 @@ mod tests {
     }
 
     #[test]
-    fn every_answer_of_the_game_to_a_press_is_told_and_a_game_that_takes_nothing_leaves_the_key() {
+    fn every_answer_of_the_game_to_a_press_is_told_and_no_key_follows() {
         let binding = || Bindings {
             mark: "m".into(),
             list: vec![Resolved {
@@ -1204,27 +1366,127 @@ mod tests {
             assert_eq!(refused, Err(Refused { status: 409, code }), "{status}");
             assert!(fake.sent.lock().unwrap().is_empty(), "{status}: no key");
         }
-        // The game does not take the call from outside (off, or a passphrase it does not know): the key as before.
+        // A listed action never presses its key, also when the call fails: a key could switch a second time.
         for (reply, with_passphrase) in [(Err(12), true), (Err(7), true), (Err(0), true)] {
             let (address, _) = game_server(&["v_lights"], reply);
             let (host, fake) = host_with_game(address, with_passphrase);
             *lock(&host.bindings) = binding();
-            if host.blocked().is_some() {
-                continue;
-            }
-            host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Down }).expect("down");
-            host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Up }).expect("up");
-            assert_eq!(fake.sent.lock().unwrap().len(), 2, "{reply:?}: the key, down and up");
+            let refused = host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Down });
+            assert!(
+                matches!(refused, Err(Refused { code, .. }) if code.starts_with("tm_akt_")),
+                "{reply:?} {refused:?}"
+            );
+            assert!(fake.sent.lock().unwrap().is_empty(), "{reply:?}: no key");
+        }
+    }
+
+    fn bound(actions: &[&str]) -> Bindings {
+        let list = actions
+            .iter()
+            .map(|action| Resolved {
+                action: (*action).into(),
+                group: "g".into(),
+                how: How::Keyboard { input: "l".into(), keys: versekit_core::game_keys::parse("l").expect("keys") },
+                own: false,
+                deleted: false,
+            })
+            .collect();
+        Bindings { mark: "m".into(), list, ..Bindings::default() }
+    }
+
+    #[test]
+    fn a_listed_action_never_reaches_the_keys_also_without_the_game() {
+        // No telemetry at all: the usual list decides, and the key of a listed action stays untouched.
+        let (host, _, _, fake) = host();
+        *lock(&host.bindings) = bound(&["v_lights", "v_toggle_missile_mode", "foip_pushtotalk"]);
+        let refused = host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Down });
+        assert_eq!(refused, Err(Refused { status: 409, code: "tm_akt_aus" }));
+        host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Up }).expect("up");
+        assert!(fake.sent.lock().unwrap().is_empty(), "listed: no key");
+        if host.blocked().is_some() {
+            return;
+        }
+        // Not listed, and what has to be held: the key, down and up.
+        for action in ["v_toggle_missile_mode", "foip_pushtotalk"] {
+            fake.sent.lock().unwrap().clear();
+            host.command(&Command::GameAction { action: action.into(), phase: Phase::Down }).expect("down");
+            host.command(&Command::GameAction { action: action.into(), phase: Phase::Up }).expect("up");
+            assert_eq!(fake.sent.lock().unwrap().len(), 2, "{action}");
         }
     }
 
     #[test]
-    fn a_game_asked_without_its_passphrase_takes_nothing_and_the_keys_stay_as_before() {
-        let (address, came) = game_server(&["v_lights"], Ok(1));
-        let (host, _) = host_with_game(address, false);
+    fn what_the_running_game_does_not_list_keeps_its_key() {
+        let (address, came) = game_server(&["v_eject"], Ok(1));
+        let (host, fake) = host_with_game(address, true);
+        *lock(&host.bindings) = bound(&["v_lights", "v_toggle_missile_mode"]);
+        // An action of the plugin of the game maker goes over the game also where the list leaves it out.
+        host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Down }).expect("down");
+        host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Up }).expect("up");
+        assert_eq!((fake.sent.lock().unwrap().len(), triggers(&came)), (0, 1));
+        if host.blocked().is_some() {
+            return;
+        }
+        host.command(&Command::GameAction { action: "v_toggle_missile_mode".into(), phase: Phase::Down })
+            .expect("down");
+        host.command(&Command::GameAction { action: "v_toggle_missile_mode".into(), phase: Phase::Up }).expect("up");
+        assert_eq!((fake.sent.lock().unwrap().len(), triggers(&came)), (2, 1));
+    }
+
+    #[test]
+    fn a_held_action_goes_to_the_game_once_when_the_key_comes_up_with_the_time_it_was_held() {
+        let (address, came) = game_server(&["v_scanning_trigger_scan"], Ok(1));
+        let (host, fake) = host_with_game(address, true);
+        let scan = "v_scanning_trigger_scan";
+        host.command(&Command::GameAction { action: scan.into(), phase: Phase::Down }).expect("down");
+        assert_eq!(triggers(&came), 0, "nothing while the key is down");
+        std::thread::sleep(Duration::from_millis(120));
+        host.command(&Command::GameAction { action: scan.into(), phase: Phase::Up }).expect("up");
+        assert_eq!(triggers(&came), 1);
+        host.command(&Command::GameAction { action: scan.into(), phase: Phase::Up }).expect("up");
+        assert_eq!(triggers(&came), 1, "one press, one trigger");
+        // `hold_ms` is field 2 (a varint) behind the name.
+        let mut name = vec![0x0a, scan.len() as u8];
+        name.extend_from_slice(scan.as_bytes());
+        name.push(0x10);
+        assert!(came.lock().unwrap().iter().any(|r| r.windows(name.len()).any(|w| w == name)), "with a hold");
+        assert!(fake.sent.lock().unwrap().is_empty(), "no key pressed");
+    }
+
+    #[test]
+    fn a_game_asked_without_its_passphrase_refuses_and_presses_no_key() {
+        let (address, _) = game_server(&["v_lights"], Ok(1));
+        let (host, fake) = host_with_game(address, false);
+        *lock(&host.bindings) = bound(&["v_lights"]);
         assert!(!host.actions.takes(GameAction::Lights), "refused without the passphrase");
-        let _ = host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Down });
-        assert_eq!(triggers(&came), 0, "nothing is sent where the game does not list the action");
+        assert!(host.command(&Command::GameAction { action: "v_lights".into(), phase: Phase::Down }).is_err());
+        assert!(fake.sent.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_balance_of_the_game_reaches_the_plugin_whenever_the_telemetry_comes() {
+        let (host, _, _, _) = host();
+        let balance = |host: &DeckHost| {
+            let state = streamdeck::State { rev: 0, fields: host.state() };
+            streamdeck::telemetry_of(&state, "konto").map(|(short, _)| short)
+        };
+        assert_eq!(balance(&host), None, "no telemetry yet: no balance, nothing made up");
+        // The telemetry comes later than the plugin (the game started after the deck): the plugin sees it on the next
+        // look.
+        let now = Instant::now();
+        let mut game = versekit_core::telemetry::State::default();
+        for message in versekit_core::telemetry::sample::flying() {
+            assert!(game.take(&message, now));
+        }
+        let limits = versekit_core::telemetry::warnings::Limits::default();
+        let values = streamdeck::telemetry_value(&game, now, versekit_core::language::Lang::De, &limits);
+        host.set_telemetry(values.clone(), Value::Null);
+        assert_eq!(balance(&host).as_deref(), Some("1,2M"));
+        // The same values again change nothing and wake nobody; a stream without the balance takes it away.
+        host.set_telemetry(values, Value::Null);
+        assert_eq!(balance(&host).as_deref(), Some("1,2M"));
+        host.set_telemetry(Value::Null, Value::Null);
+        assert_eq!(balance(&host), None, "the game left: the balance is gone, not kept as an old amount");
     }
 
     #[test]
@@ -1265,6 +1527,63 @@ mod tests {
         assert_eq!(ups(), 0, "not before the game took it");
         host.keys.watch(host.sink.as_ref(), Some(Duration::ZERO), at(300));
         assert_eq!((host.keys.count(), ups()), (0, 3), "let go after the threshold");
+    }
+
+    /// From the line of the player to the keys that go to the game: both plugins (Stream Deck, Touch Portal) send
+    /// `Command::GameAction` to this host, so this is the whole way for both. Recorded events, no key is sent.
+    #[test]
+    fn a_line_of_the_player_with_a_modifier_is_pressed_in_the_order_the_game_needs() {
+        let profile = versekit_core::controls::Profile::from_xml(
+            r#"<ActionMaps><ActivationMode name="delayed_press" onPress="1" multiTap="1" pressTriggerThreshold="0.25" releaseTriggerThreshold="-1"/>
+               <actionmap name="spaceship_weapons">
+                 <action name="v_ammo" UILabel="@a" activationMode="delayed_press"/>
+                 <action name="v_ctrl" UILabel="@b"/>
+                 <action name="v_alt" UILabel="@c"/>
+               </actionmap></ActionMaps>"#,
+        )
+        .expect("profile");
+        let own = versekit_core::joysticks::bindings_from_text(
+            r#"<ActionMaps version="1"><ActionProfiles version="1" profileName="default">
+              <actionmap name="spaceship_weapons">
+                <action name="v_ammo"><rebind input="kb1_lshift+r"/></action>
+                <action name="v_ctrl"><rebind input="kb1_lctrl+f2"/></action>
+                <action name="v_alt"><rebind input="kb1_lalt+1"/></action>
+              </actionmap></ActionProfiles></ActionMaps>"#,
+        );
+        let list = game_binding::resolve_all(&own, &profile);
+        let (host, _, _, fake) = host();
+        let timings = ["v_ammo", "v_ctrl", "v_alt"].map(|a| (a.to_string(), profile.timing_of(a))).into();
+        *lock(&host.bindings) = Bindings { mark: "m".into(), list, timings, ..Bindings::default() };
+        if host.blocked().is_some() {
+            return;
+        }
+        // (scan, down) of the events a press of the action gives, after the tap is over.
+        let events = |action: &str| {
+            fake.sent.lock().unwrap().clear();
+            let pressed = Instant::now();
+            *fake.clock.lock().unwrap() = Some(pressed);
+            host.command(&Command::GameAction { action: action.into(), phase: Phase::Down }).expect("down");
+            *fake.clock.lock().unwrap() = Some(pressed + Duration::from_millis(60));
+            host.command(&Command::GameAction { action: action.into(), phase: Phase::Up }).expect("up");
+            host.keys.watch(host.sink.as_ref(), Some(Duration::ZERO), pressed + Duration::from_millis(400));
+            let sent: Vec<(u16, bool)> = fake.sent.lock().unwrap().iter().map(|e| (e.key.scan, !e.up)).collect();
+            sent
+        };
+        // Shift left down, R down, then up the other way round; held until the game's threshold of 250 ms.
+        assert_eq!(events("v_ammo"), [(0x2A, true), (0x13, true), (0x13, false), (0x2A, false)]);
+        assert_eq!(events("v_ctrl"), [(0x1D, true), (0x3C, true), (0x3C, false), (0x1D, false)]);
+        assert_eq!(events("v_alt"), [(0x38, true), (0x02, true), (0x02, false), (0x38, false)]);
+        // The line of the Stream Deck program without the host reads the same keys.
+        let local = |input: &str| {
+            versekit_core::game_keys::parse_with_mouse(input)
+                .expect("keys")
+                .iter()
+                .map(|key| key.scan)
+                .collect::<Vec<u16>>()
+        };
+        assert_eq!(local("kb1_lshift+r"), [0x2A, 0x13]);
+        assert_eq!(local("lctrl+f2"), [0x1D, 0x3C]);
+        assert_eq!(local("lalt+1"), [0x38, 0x02]);
     }
 
     #[test]

@@ -29,8 +29,9 @@ use versekit_core::language::SpawnWithLanguage as _;
 
 use egui::{RichText, ScrollArea, Ui};
 use versekit_core::catalog_cache::CatalogCache;
+use versekit_core::change_names;
 use versekit_core::erkul_fetch::FnFeed;
-use versekit_core::language::{Arg, kind_label, pa_field, t, tf};
+use versekit_core::language::{Arg, pa_field, t, tf};
 use versekit_core::net::{Net, Web};
 use versekit_core::patch_changes::{
     self, Change, Fate, FieldChange, Move, Offered, OwnExtras, Patch, RowExtra, SHOWN_AT_MOST, Summary, Tone,
@@ -146,7 +147,13 @@ pub struct PatchChangesState {
     /// The patch files the list was built from.
     stamp: Vec<(String, u64, u128)>,
     chosen: Option<String>,
-    /// The changes of the patch chosen, and its areas, largest first.
+    /// The changes of the patch chosen as the file holds them (areas of use for the player only).
+    loaded: Vec<Change>,
+    /// The plain names of the game texts: asked once, read in a thread of its own.
+    names: Names,
+    /// How many entries of the patch chosen have no plain name and are not listed.
+    unnamed: usize,
+    /// The changes of the patch chosen with their plain names, and its areas, largest first.
     changes: Vec<Change>,
     /// For each of `changes` the key its name has in the blueprint catalog.
     keys: Vec<String>,
@@ -185,6 +192,15 @@ pub struct PatchChangesState {
     builds: usize,
 }
 
+/// Where the plain names of the entries stand.
+enum Names {
+    NotAsked,
+    /// The texts are being read in a thread of their own.
+    Reading(Receiver<Option<change_names::Names>>),
+    /// Read: `None` where the game has no text file.
+    Ready(Option<std::sync::Arc<change_names::Names>>),
+}
+
 /// Asks erkul over the net; in the tests of this crate never.
 fn erkul_get(path: &str) -> Option<Vec<u8>> {
     if cfg!(test) {
@@ -208,6 +224,9 @@ impl PatchChangesState {
             list: Vec::new(),
             stamp: Vec::new(),
             chosen: None,
+            loaded: Vec::new(),
+            names: Names::NotAsked,
+            unnamed: 0,
             changes: Vec::new(),
             keys: Vec::new(),
             areas: Vec::new(),
@@ -297,6 +316,44 @@ impl PatchChangesState {
         ]);
         state.build();
         state.choose("4.10.0-LIVE.12519617");
+        state
+    }
+
+    /// The changes of an own comparison told by text keys, with made-up names: for the picture of the page (the
+    /// keys are real kinds of keys, the names and values are not).
+    pub fn sample_keys() -> PatchChangesState {
+        let field = |old: f64, new: f64| FieldChange {
+            path: "weapon.ammo.speed".to_string(),
+            old: Some(versekit_core::jsonio::Value::Float(old)),
+            new: Some(versekit_core::jsonio::Value::Float(new)),
+        };
+        let item = |kind: &str, fate: Fate, key: &str| Change {
+            kind: kind.to_string(),
+            fate,
+            id: key.to_string(),
+            name: key.to_string(),
+            size: None,
+            fields: vec![field(1600.0, 1450.0)],
+        };
+        let changes = vec![
+            item("katalog.werte", Fate::Changed, "item_Name_rrs_specialist_heavy_core_01_05_01"),
+            item("werte.items", Fate::Changed, "item_Name_rrs_specialist_heavy_core_01_05_01"),
+            item("katalog.werte", Fate::Changed, "item_Name_ksar_pistol_energy_01_lr03"),
+            item("katalog.werte", Fate::New, "item_Name_made_up_01"),
+            item("katalog.werte", Fate::Changed, "item_Name_no_text_01"),
+            item("katalog.werte", Fate::Changed, "item_Name_no_text_02"),
+            item("wikelo.angebote", Fate::New, "item_Name_wikelo_made_up_01"),
+        ];
+        let texts = "item_Name_rrs_specialist_heavy_core_01_05_01=Morozov-SH First Legion\n\
+                     item_Name_ksar_pistol_energy_01_lr03=LR-3 Pistol\n\
+                     item_Name_made_up_01=Example Item\n\
+                     item_Name_wikelo_made_up_01=Example Favor\n";
+        let mut state =
+            PatchChangesState::with_source(Source::Sample(vec![("5.12.0-PTU.1".to_string(), changes, Some(9_120))]));
+        state.names = Names::Ready(Some(std::sync::Arc::new(change_names::Names::parse(texts))));
+        state.tab = Tab::Changes;
+        state.build();
+        state.choose("5.12.0-PTU.1");
         state
     }
 
@@ -584,14 +641,85 @@ impl PatchChangesState {
 
     /// Loads the changes of `version`, its areas, its biggest changes and what stayed the same.
     fn load_chosen(&mut self, version: &str) {
-        self.changes = self.load_changes(version);
-        // The key a blueprint of the catalog has for each name, worked out once per choice, not in every frame.
-        self.keys = self.changes.iter().map(|c| versekit_core::paths::name_key(&c.name)).collect();
-        self.areas = patch_changes::categories(&self.changes);
-        self.moves = patch_changes::largest_moves(&self.changes, MOVES_SHOWN);
+        self.loaded = self.load_changes(version);
+        // Areas that mean nothing to the player (tables of the reader) are no part of the list.
+        self.loaded.retain(|c| patch_changes::area_group(&c.kind).is_some());
+        self.ask_names();
+        self.apply_names();
         self.unchanged = self.load_unchanged(version);
         self.chosen_kept = self.kept(version);
         self.extras = self.load_extras(version);
+    }
+
+    /// Starts reading the game texts once, in a thread of its own, when an entry is told by its text key. Never in
+    /// the window thread, never from the archive.
+    fn ask_names(&mut self) {
+        let Source::Files(paths) = &self.source else { return };
+        if !matches!(self.names, Names::NotAsked) || !self.loaded.iter().any(|c| change_names::is_raw(&c.kind, &c.name))
+        {
+            return;
+        }
+        let paths = Paths::new(paths.host.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(change_names::Names::load(&paths));
+        });
+        self.names = Names::Reading(rx);
+    }
+
+    /// Takes the texts once the thread is through.
+    fn poll_names(&mut self) {
+        let Names::Reading(job) = &self.names else { return };
+        match job.try_recv() {
+            Ok(names) => {
+                self.names = Names::Ready(names.map(std::sync::Arc::new));
+                self.apply_names();
+            }
+            Err(TryRecvError::Disconnected) => self.names = Names::Ready(None),
+            Err(TryRecvError::Empty) => {}
+        }
+    }
+
+    /// Works out the list shown from what was loaded: an entry told by its text key gets its plain name or, without
+    /// one, is not listed but counted; entries that stand in several tables alike are shown once.
+    fn apply_names(&mut self) {
+        let names = match &self.names {
+            Names::Ready(Some(names)) => Some(names.clone()),
+            _ => None,
+        };
+        // The area chosen is kept by its kind: the list may change its order when the names come.
+        let wanted = self.area.checked_sub(1).and_then(|i| self.areas.get(i)).map(|(kind, _)| kind.clone());
+        let mut seen = BTreeSet::new();
+        let mut seen_unnamed = BTreeSet::new();
+        self.unnamed = 0;
+        self.changes.clear();
+        for change in &self.loaded {
+            let mut shown = change.clone();
+            if change_names::is_raw(&change.kind, &change.name) {
+                match names.as_ref().and_then(|n| n.resolve(&change.name)) {
+                    Some(name) => shown.name = name.to_string(),
+                    None => {
+                        if seen_unnamed.insert(format!("{}|{:?}|{:?}", change.name, change.fate, change.fields)) {
+                            self.unnamed += 1;
+                        }
+                        continue;
+                    }
+                }
+            }
+            if change.kind.contains('.') && !seen.insert(format!("{}|{:?}|{:?}", shown.name, shown.fate, shown.fields))
+            {
+                continue;
+            }
+            self.changes.push(shown);
+        }
+        // The key a blueprint of the catalog has for each name, worked out once per choice, not in every frame.
+        self.keys = self.changes.iter().map(|c| versekit_core::paths::name_key(&c.name)).collect();
+        self.areas = patch_changes::categories(&self.changes);
+        self.area = match wanted {
+            Some(kind) => self.areas.iter().position(|(k, _)| *k == kind).map_or(0, |at| at + 1),
+            None => self.area.min(self.areas.len()),
+        };
+        self.moves = patch_changes::largest_moves(&self.changes, MOVES_SHOWN);
     }
 
     /// The patches with changes not looked at yet, newest first.
@@ -708,6 +836,10 @@ impl PatchChangesState {
                 self.build();
             }
             self.look_at_offer(ctx);
+        }
+        self.poll_names();
+        if matches!(self.names, Names::Reading(_)) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
         if let Some(job) = &self.offer_job {
             match job.try_recv() {
@@ -1017,9 +1149,9 @@ fn figures(ui: &mut Ui, scheme: &Scheme, state: &PatchChangesState) -> bool {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, scheme, &t("s_pv_kennzahlen_kopf"));
         ui.add_space(4.0);
-        for count in &extras.counts {
+        for count in &patch_changes::grouped_numbers(&extras.counts) {
             ui.horizontal_wrapped(|row| {
-                row.add(egui::Label::new(RichText::new(kind_label(&count.area)).small().strong()).wrap());
+                row.add(egui::Label::new(RichText::new(patch_changes::area_text(&count.area)).small().strong()).wrap());
                 let line = tf(
                     "s_pv_kennzahl_zeile",
                     &[
@@ -1045,9 +1177,11 @@ fn figures(ui: &mut Ui, scheme: &Scheme, state: &PatchChangesState) -> bool {
                 None => t("s_pv_skala_fehlt"),
             };
             for row_scale in &extras.scales {
+                // A table that means nothing to the player has no line.
+                let Some(group) = patch_changes::area_group(&row_scale.area) else { continue };
                 let tone = if row_scale.old == row_scale.new { scheme.sub } else { scheme.accent };
                 ui.horizontal_wrapped(|row| {
-                    row.add(egui::Label::new(RichText::new(kind_label(&row_scale.area)).small().strong()).wrap());
+                    row.add(egui::Label::new(RichText::new(patch_changes::area_text(&group)).small().strong()).wrap());
                     let line = tf(
                         "s_pv_skala_zeile",
                         &[("alt", Arg::from(scale(row_scale.old))), ("neu", Arg::from(scale(row_scale.new)))],
@@ -1202,7 +1336,9 @@ fn patch_list(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
                             picked = Some(patch.version.clone());
                         }
                         if !patch.date.is_empty() && !covered {
-                            row.add(egui::Label::new(RichText::new(&patch.date).small().color(color(scheme.sub))));
+                            let date =
+                                versekit_core::formats::stamp_shown(versekit_core::language::current(), &patch.date);
+                            row.add(egui::Label::new(RichText::new(date).small().color(color(scheme.sub))));
                         }
                         if !covered {
                             row.add(egui::Label::new(
@@ -1319,8 +1455,9 @@ fn area_choice(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState) {
     }
     let all_word = t("s_pa_alle");
     let total = state.changes.len();
+    let names: Vec<String> = state.areas.iter().map(|(group, _)| patch_changes::area_text(group)).collect();
     let mut choices: Vec<(&str, usize)> = vec![(all_word.as_str(), total)];
-    choices.extend(state.areas.iter().map(|(kind, n)| (kind.as_str(), *n)));
+    choices.extend(names.iter().map(String::as_str).zip(state.areas.iter().map(|(_, n)| *n)));
     let mut chosen = state.area;
     let changed = widgets::card(ui, scheme, |ui| {
         ui.set_width(ui.available_width());
@@ -1370,10 +1507,15 @@ fn items(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState, catalog: &
             return;
         }
         let wanted = state.area.checked_sub(1).and_then(|i| state.areas.get(i)).map(|(kind, _)| kind.as_str());
-        let in_area: Vec<(usize, &Change)> =
-            state.changes.iter().enumerate().filter(|(_, c)| wanted.is_none_or(|w| c.kind == w)).collect();
+        let in_area: Vec<(usize, &Change)> = state
+            .changes
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| wanted.is_none_or(|w| patch_changes::area_group(&c.kind).as_deref() == Some(w)))
+            .collect();
         if in_area.is_empty() {
             small(ui, &t("s_pa_nichts_hier"), scheme.sub);
+            unnamed_line(ui, scheme, state);
             return;
         }
         // The search runs inside the area chosen, like the areas of the other pages narrow their search.
@@ -1432,8 +1574,24 @@ fn items(ui: &mut Ui, scheme: &Scheme, state: &mut PatchChangesState, catalog: &
             ui.add_space(4.0);
             small(ui, &tf("s_pa_mehr", &[("n", Arg::from(shown.len() - SHOWN_AT_MOST))]), scheme.sub);
         }
+        unnamed_line(ui, scheme, state);
     });
     action
+}
+
+/// The line under the list for the entries that are not listed because the game has no plain name for them (or
+/// its texts are missing or still being read): their number, never their keys.
+fn unnamed_line(ui: &mut Ui, scheme: &Scheme, state: &PatchChangesState) {
+    if state.unnamed == 0 {
+        return;
+    }
+    let key = match &state.names {
+        Names::Ready(Some(_)) => "s_pa_ohne_namen",
+        Names::Ready(None) => "s_pa_ohne_texte",
+        _ => "s_pa_namen_lesen",
+    };
+    ui.add_space(4.0);
+    small(ui, &tf(key, &[("n", Arg::from(state.unnamed))]), scheme.sub);
 }
 
 /// One item, an entry of the list in the card of the changes: what happened to it, its name and size, the chip to
@@ -1450,13 +1608,17 @@ fn item(ui: &mut Ui, scheme: &Scheme, change: &Change, extra: Option<&RowExtra>,
             };
             widgets::badge(row, scheme, tone, &word);
             let shown = widgets::bold(row, change.name.clone(), egui::TextStyle::Body);
-            crate::links::name_link_text(
+            let name = crate::links::name_link_text(
                 row,
                 &[crate::links::Kind::Ore, crate::links::Kind::Item],
                 &change.name,
                 shown,
                 None,
             );
+            // The text key of the game stands only under the pointer.
+            if change.id != change.name && change_names::is_raw(&change.kind, &change.id) {
+                name.on_hover_text(&change.id);
+            }
             if let Some(size) = &change.size {
                 let size = patch_changes::number_text(Some(size), 4);
                 row.add(egui::Label::new(
@@ -1496,12 +1658,27 @@ fn item(ui: &mut Ui, scheme: &Scheme, change: &Change, extra: Option<&RowExtra>,
                 });
             }
         }
+        // A field with no readable name is not shown with its path: it is only counted.
+        let mut unnamed = 0_usize;
         for field in &change.fields {
+            let name = pa_field(&field.path);
+            // Only for an own comparison: erkul's paths are the only name its fields have.
+            if name == field.path && change.kind.contains('.') {
+                unnamed += 1;
+                continue;
+            }
             let (text, tone) = patch_changes::field_text(field);
             ui.horizontal_wrapped(|row| {
                 row.add_space(12.0);
-                row.add(egui::Label::new(RichText::new(pa_field(&field.path)).small().color(color(scheme.sub))).wrap());
+                row.add(egui::Label::new(RichText::new(name).small().color(color(scheme.sub))).wrap());
                 row.add(egui::Label::new(RichText::new(text).small().color(color(tone_colour(scheme, &tone)))).wrap());
+            });
+        }
+        if unnamed > 0 {
+            ui.horizontal_wrapped(|row| {
+                row.add_space(12.0);
+                let line = tf("s_pa_felder_ohne_namen", &[("n", Arg::from(unnamed))]);
+                row.add(egui::Label::new(RichText::new(line).small().color(color(scheme.sub))).wrap());
             });
         }
     });

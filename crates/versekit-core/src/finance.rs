@@ -338,6 +338,64 @@ impl Totals {
     }
 }
 
+/// What a period and the period before it hold: the one calculation the finance page and the Stream Deck share.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PeriodTotals {
+    pub window: Window,
+    pub now: Totals,
+    pub before: Totals,
+    pub before_kind: Before,
+}
+
+/// The totals of the window of `ask` and of the window before it, with the changes of the balance the telemetry
+/// shows without a booking (`entries`: the account); `None` while the period has no data to name it.
+pub fn period_totals(
+    ask: &Ask<'_>,
+    offset: &dyn Fn(i64) -> i64,
+    sessions: &[Session],
+    contracts: Contracts<'_>,
+    entries: &[Entry],
+) -> Option<PeriodTotals> {
+    let (window, before, before_kind) = windows(ask, offset)?;
+    Some(PeriodTotals {
+        window,
+        now: totals(sessions, contracts, window).with_telemetry(entries, window),
+        before: totals(sessions, contracts, before).with_telemetry(entries, before),
+        before_kind,
+    })
+}
+
+/// A figure of the Stream Deck key "Zahlen": the id, the amount and whether it is only an estimate.
+pub type DeckFigure = (&'static str, f64, bool);
+
+/// The revenue (income less spending) and the income of this session, of today and of the last seven days, as the
+/// finance page works them out; a period without data (no session yet) gives nothing. `spans` are the sessions of
+/// the game as (from, to).
+pub fn deck_figures(
+    now: i64,
+    spans: &[(i64, i64)],
+    offset: &dyn Fn(i64) -> i64,
+    sessions: &[Session],
+    contracts: Contracts<'_>,
+    entries: &[Entry],
+) -> Vec<DeckFigure> {
+    let starts: Vec<i64> = spans.iter().map(|(from, _)| *from).collect();
+    let mut out = Vec::new();
+    for (period, revenue, income) in [
+        (Period::Session, "umsatz_sitzung", "einnahmen_sitzung"),
+        (Period::Today, "umsatz_heute", "einnahmen_heute"),
+        (Period::Week, "umsatz_woche", "einnahmen_woche"),
+    ] {
+        let ask = Ask { period, now, sessions: &starts, custom: None };
+        let Some(found) = period_totals(&ask, offset, sessions, contracts, entries) else { continue };
+        let totals = &found.now;
+        let approx_income = totals.income_approx() > 0.0 || totals.income_requested() > 0.0;
+        out.push((revenue, totals.result(), approx_income || totals.spent_requested() > 0.0));
+        out.push((income, totals.income(), approx_income));
+    }
+    out
+}
+
 /// A contract completed: when, its displayed title and what the catalog states it pays, if anything.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contract {

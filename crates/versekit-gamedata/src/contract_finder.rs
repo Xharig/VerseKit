@@ -25,6 +25,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
 
+use versekit_core::contract_enemies as enemies;
 use versekit_core::injection::reputation::{self, key};
 use versekit_core::injection::terms::GIVER;
 use versekit_core::jsonio::{self, Map, Value};
@@ -79,6 +80,8 @@ pub struct Contract {
     pub rank_gone: Option<String>,
     /// The blueprints it can award, by name; `None` without a catalog.
     pub blueprints: Option<Vec<String>>,
+    /// The enemies the game data expect for it; `None` where they do not clearly state any.
+    pub enemies: Option<enemies::Entry>,
 }
 
 impl Contract {
@@ -92,6 +95,9 @@ impl Contract {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Finder {
     pub contracts: Vec<Contract>,
+    /// The names of the ships of the game data by the tail of their model tag in lower case: what the enemy ships of
+    /// [`Contract::enemies`] are called. Empty where no contract has enemies.
+    pub ships: HashMap<String, String>,
     /// The game build of the reputation table, empty without one.
     pub version: String,
 }
@@ -125,7 +131,67 @@ pub fn load(paths: &Paths) -> Finder {
         .and_then(|path| std::fs::read(path).ok())
         .map(|bytes| titles_of(&versekit_core::text::decode_ignore(&bytes), &wanted))
         .unwrap_or_default();
-    Finder { contracts: contracts(&table, missions.as_ref(), &titles), version: table.version.clone() }
+    let ships = if table.enemies.is_empty() { HashMap::new() } else { ship_names(paths) };
+    Finder { contracts: contracts(&table, missions.as_ref(), &titles), version: table.version.clone(), ships }
+}
+
+/// The names of the ships of the game data by the [`enemies::model_key`] of their model: the id of a ship without its
+/// maker's code, the name as the program writes it ([`versekit_core::ships::maker_once`]). A ship also answers to its
+/// id without the variant ending where no other ship has that id itself. A key two ships of different names share is
+/// left out: it names none of them.
+fn ship_names(paths: &Paths) -> HashMap<String, String> {
+    #[derive(serde::Deserialize)]
+    struct File {
+        #[serde(default)]
+        schiffe: HashMap<String, Ship>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Ship {
+        id: Option<String>,
+        name: Option<String>,
+    }
+    let Some(file) = std::fs::read(paths.app_file(versekit_core::erkul_slots::GAME_SHIPS_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<File>(&bytes).ok())
+    else {
+        return HashMap::new();
+    };
+    let ships: Vec<(&str, String)> = file
+        .schiffe
+        .values()
+        .filter_map(|ship| {
+            let (Some(id), Some(name)) = (&ship.id, &ship.name) else { return None };
+            let tail = id.split_once('_').map_or(id.as_str(), |(_, tail)| tail);
+            Some((tail, versekit_core::ships::maker_once(name)))
+        })
+        .collect();
+    let mut names = keyed(ships.iter().map(|(tail, name)| (enemies::model_key(tail), name)));
+    let variants = keyed(ships.iter().filter_map(|(tail, name)| {
+        let base = enemies::without_variant(tail);
+        (base != *tail).then(|| (enemies::model_key(base), name))
+    }));
+    for (key, name) in variants {
+        names.entry(key).or_insert(name);
+    }
+    names.into_iter().filter_map(|(key, name)| Some((key, name?))).collect()
+}
+
+/// Each key with its one name; `None` where two different names share it.
+fn keyed<'a>(entries: impl Iterator<Item = (String, &'a String)>) -> HashMap<String, Option<String>> {
+    let mut names: HashMap<String, Option<String>> = HashMap::new();
+    for (key, name) in entries {
+        match names.entry(key) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(Some(name.clone()));
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                if slot.get().as_ref() != Some(name) {
+                    slot.insert(None);
+                }
+            }
+        }
+    }
+    names
 }
 
 /// The keys of every title the table or the catalog names, without `@`, in lower case.
@@ -258,6 +324,7 @@ pub fn contracts(
         map.iter().map(|(k, v)| (key(k), v)).collect()
     }
     let (terms, parties, regions) = (by_key(&table.terms), by_key(&table.contracts), by_key(&table.regions));
+    let foes = by_key(&table.enemies);
     let blueprints: Option<HashMap<String, &Vec<String>>> =
         missions.map(|m| m.iter().map(|(k, names)| (key(k), names)).collect());
     let keys: BTreeSet<String> = title_keys(table, missions).into_iter().collect();
@@ -294,6 +361,7 @@ pub fn contracts(
                     names.dedup();
                     names
                 }),
+                enemies: foes.get(&title_key).and_then(|entry| enemies::entry_from(entry)),
                 key: title_key,
             }
         })

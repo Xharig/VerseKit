@@ -102,7 +102,7 @@ fn serve(double: Arc<ExchangeDouble>) -> (String, Arc<Mutex<Vec<Seen>>>) {
 fn a_pass_through_the_real_transport_carries_token_and_proof_and_ends_as_in_memory() {
     let double = Arc::new(ExchangeDouble::new());
     let (base, log) = serve(double.clone());
-    let dir = std::env::temp_dir().join(format!("versekit-areas-http-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("versekit-areas-http-{}", versekit_core::testdir::run_tag()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("folder");
     let data = dir.to_string_lossy().replace('\\', "/");

@@ -84,7 +84,8 @@ static IMPORTANT: std::sync::OnceLock<BTreeMap<String, Group>> = std::sync::Once
 /// The comparison set of the stock (the bundled list of the stock, the catalog where given) and the texts of the
 /// game where given.
 fn names_and_texts() -> (Names, Option<GameTexts>) {
-    let nowhere = std::env::temp_dir().join("versekit-stock-scan-test-has-no-files");
+    let nowhere = std::env::temp_dir()
+        .join(format!("versekit-stock-scan-test-has-no-files-{}", versekit_core::testdir::run_tag()));
     let data = versekit_core::stock_data::StockData::load(|file| nowhere.join(file).to_string_lossy().into_owned());
     let catalog = std::env::var("VERSEKIT_CATALOG").ok().map(|path| {
         versekit_core::catalog_cache::parse(&versekit_core::jsonio::read_json(&path).expect("the catalog"))

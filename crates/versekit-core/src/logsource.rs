@@ -719,6 +719,10 @@ struct Memo {
     reads: HashMap<(String, i128, u64, String), Vec<Find>>,
 }
 
+/// What a [`LogSource`] remembers of the logs it read (accounts, the finds of each log).
+#[derive(Default)]
+pub struct LogMemory(Memo);
+
 /// Everything that backlog reading and tailing need in common: paths, the
 /// sources of the phrases and the caches.
 pub struct LogSource<'p> {
@@ -735,6 +739,19 @@ impl<'p> LogSource<'p> {
 
     pub fn with_clock(paths: &'p Paths, sources: Sources, clock: Clock) -> Self {
         LogSource { paths, sources, clock, memo: Mutex::new(Memo::default()) }
+    }
+
+    /// Like [`LogSource::new`], with what an earlier source remembered of the logs.
+    pub fn with_memory(paths: &'p Paths, sources: Sources, memory: LogMemory) -> Self {
+        let source = Self::new(paths, sources);
+        *source.memo() = memory.0;
+        source
+    }
+
+    /// What this source remembers of the logs, to give to the next one: the memory outlives the paths it was
+    /// built over and is let go with its owner.
+    pub fn into_memory(self) -> LogMemory {
+        LogMemory(self.memo.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
     /// The phrase sources of these paths: app folder and language folder.

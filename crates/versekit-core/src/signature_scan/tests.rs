@@ -429,12 +429,34 @@ fn a_free_reading_that_does_not_end_in_0_or_5_gets_the_nearer_of_the_two_by_the_
 fn a_free_reading_that_ends_in_0_or_5_still_beats_the_snapped_value() {
     // `1,700` is no possible value, every digit is sure: it is shown, not snapped to `7,200`.
     let table = vec![
-        column(&[('1', 0.02), ('7', 0.2)]),
-        column(&[('7', 0.02), ('2', 0.2)]),
+        column(&[('1', 0.02), ('7', 0.1)]),
+        column(&[('7', 0.02), ('2', 0.1)]),
         column(&[('0', 0.02)]),
         column(&[('0', 0.02)]),
     ];
     assert_eq!(match_table(&table, &[7200]).0, Some(1700));
+}
+
+#[test]
+fn a_free_reading_outside_the_list_is_shown_only_when_the_snapped_value_fits_closely() {
+    // Right reading of the pictures: the snapped value is 0.065 off. Wrong reading: 0.148 off.
+    let table_off_by = |gap: f64| {
+        vec![
+            column(&[('1', 0.02), ('7', gap)]),
+            column(&[('7', 0.02), ('2', gap)]),
+            column(&[('0', 0.02)]),
+            column(&[('0', 0.02)]),
+        ]
+    };
+    let near = table_off_by(0.12);
+    let far = table_off_by(0.22);
+    let (_, near_distance) = match_table(&near, &[7200]);
+    let (_, far_distance) = match_table(&far, &[7200]);
+    assert!(near_distance <= FREE_OUTSIDE_MAX && far_distance > FREE_OUTSIDE_MAX, "{near_distance} {far_distance}");
+    assert_eq!(match_table(&near, &[7200]).0, Some(1700), "close: shown");
+    assert_eq!(match_table(&far, &[7200]).0, None, "far: silent");
+    // A free reading the list holds is not held to the limit.
+    assert_eq!(match_table(&far, &[7200, 1700]).0, Some(1700));
 }
 
 #[test]

@@ -311,11 +311,12 @@ impl Watch {
         lock(&self.shared.state).clone()
     }
 
-    /// Ends the thread and waits for it.
+    /// Ends the thread and waits for it, at most [`crate::bounded_join::READER_WAIT`]: a screen grab that hangs
+    /// must not hold the end of the program.
     pub fn stop(mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            crate::bounded_join::join_within(thread, crate::bounded_join::READER_WAIT);
         }
     }
 }

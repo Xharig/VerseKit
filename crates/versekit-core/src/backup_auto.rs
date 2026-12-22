@@ -24,12 +24,13 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use regex::Regex;
 
 use crate::backup::{self, WriteError};
+use crate::export::local_stamp;
 use crate::game_start::{self, RunState};
 use crate::jsonio::{self, Value};
 use crate::language::SpawnWithLanguage as _;
@@ -154,6 +155,26 @@ pub fn list(folder: &str) -> Vec<String> {
     names
 }
 
+/// The newest backup there is, made by hand or written by itself: its time (seconds) and what made it (`None`: by
+/// hand). A backup by hand is known from [`backup::LAST_SETTING`], one written by itself from the name of its file.
+pub fn latest(paths: &Paths) -> Option<(i64, Option<Trigger>)> {
+    let by_hand = local_stamp(&backup::last_written(paths)).map(|at| (at, None));
+    let by_itself = list(&folder(paths)).iter().rev().find_map(|name| made(name));
+    match (by_hand, by_itself) {
+        (Some(hand), Some(own)) => Some(if own.0 > hand.0 { own } else { hand }),
+        (hand, own) => hand.or(own),
+    }
+}
+
+/// The time and the trigger in the name of a backup written by itself.
+fn made(name: &str) -> Option<(i64, Option<Trigger>)> {
+    let rest = name.strip_prefix(PREFIX)?.strip_prefix('-')?;
+    let (date, time, word) = (rest.get(..10)?, rest.get(11..17)?, rest.get(18..)?);
+    let at = local_stamp(&format!("{date} {}:{}:{}", time.get(..2)?, time.get(2..4)?, time.get(4..)?))?;
+    let trigger = Trigger::ALL.into_iter().find(|trigger| word.starts_with(trigger.word()))?;
+    Some((at, Some(trigger)))
+}
+
 /// Removes the oldest backups written by themselves until `keep` are left; the newest always stays. Gives the names
 /// removed.
 pub fn prune(folder: &str, keep: usize) -> Vec<String> {
@@ -192,9 +213,73 @@ pub fn due_at_start(paths: &Paths) -> bool {
     !list(&folder(paths)).iter().any(|name| name.starts_with(&today) && !is_write_backup(name))
 }
 
+/// The backups being packed in the background, by the folder they are written to: at most one for a folder.
+static PACKING: Mutex<Vec<(String, std::thread::JoinHandle<()>)>> = Mutex::new(Vec::new());
+
+/// A test holds the packing of a folder here until it lets go.
+#[cfg(test)]
+static HELD_BACK: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Is a backup being packed for this folder right now? Finished ones are dropped from the list.
+fn packing(folder: &str) -> bool {
+    let mut list = PACKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    list.retain(|(_, handle)| !handle.is_finished());
+    list.iter().any(|(at, _)| at == folder)
+}
+
+/// Waits until the backups being packed are done, for `limit` at most. Gives whether they are. A program that ends
+/// does not wait for long: a backup broken off stays a `.teil` file, which is never a backup and goes at the next one.
+pub fn wait_for_packing(limit: Duration) -> bool {
+    wait_until_done(None, limit)
+}
+
+/// [`wait_for_packing`] for the backups of one data folder only.
+pub fn wait_for_packing_of(paths: &Paths, limit: Duration) -> bool {
+    wait_until_done(Some(&folder(paths)), limit)
+}
+
+fn wait_until_done(only: Option<&str>, limit: Duration) -> bool {
+    let end = std::time::Instant::now() + limit;
+    loop {
+        {
+            let mut list = PACKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            list.retain(|(_, handle)| !handle.is_finished());
+            if !list.iter().any(|(at, _)| only.is_none_or(|folder| folder == at)) {
+                return true;
+            }
+        }
+        if std::time::Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Removes what a backup that broke off left (`….zip.teil`): such a file is no backup. Only where nothing is at work,
+/// in this program or another process of it.
+fn clear_leftovers(paths: &Paths, folder: &str) {
+    if backup::running(paths, updater::now()) {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        if let Some(whole) = name.strip_suffix(".teil")
+            && is_own(whole)
+        {
+            let _ = jsonio::remove_file(&entry.path().to_string_lossy());
+        }
+    }
+}
+
 /// A full backup in the data folder right before a file of the game is written, where it is switched on and none
-/// of the same kind was made in the last [`WRITE_PAUSE`] seconds. It never stops the writing: a failure goes into the
-/// error log (the copy beside the file and the first state of it are what the writing needs).
+/// of the same kind was made in the last [`WRITE_PAUSE`] seconds, or is being packed. It never stops the writing: a
+/// failure goes into the error log (the copy beside the file and the first state of it are what the writing needs).
+///
+/// ⚠ Only what the backup must hold, the state of the files before the writing, is fixed here: they are read into
+/// memory (a matter of milliseconds), and the packing, which takes seconds, goes on in a thread of its own with no lock
+/// of the game files. The name of the backup carries the time of this call, the pause counts from there. Where no
+/// thread can be started the backup is packed here, as it always was.
 pub fn before_write(paths: &Paths) {
     if !enabled(paths, Trigger::Write) {
         return;
@@ -214,10 +299,45 @@ pub fn before_write(paths: &Paths) {
     if recent.is_some_and(|age| (0..i64::from(WRITE_PAUSE)).contains(&age)) {
         return;
     }
-    let _mark = backup::RunningMark::begin(paths, updater::now());
-    match write_now(paths, env!("CARGO_PKG_VERSION"), Trigger::Write) {
-        Ok(_) | Err(WriteError::Empty) => {}
-        Err(WriteError::Failed(why)) => errors::note("backup_auto.before_write", &why),
+    let folder = folder(paths);
+    // A second writing while the first backup is packed: the state held by the first call is the one for both.
+    if packing(&folder) {
+        return;
+    }
+    clear_leftovers(paths, &folder);
+    let stamp = jsonio::local_time();
+    let bindings = backup_game::bindings_all(paths);
+    let held = backup::hold(paths, &bindings);
+    let pack = {
+        let paths = Paths::new(paths.host.clone());
+        #[cfg(test)]
+        let folder = folder.clone();
+        move || {
+            #[cfg(test)]
+            while HELD_BACK.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&folder) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let _mark = backup::RunningMark::begin(&paths, updater::now());
+            match write_held(&paths, env!("CARGO_PKG_VERSION"), Trigger::Write, stamp, &bindings, &held) {
+                Ok(_) | Err(WriteError::Empty) => {}
+                Err(WriteError::Failed(why)) => errors::note("backup_auto.before_write", &why),
+            }
+        }
+    };
+    let slot = std::sync::Arc::new(Mutex::new(Some(pack)));
+    let run = std::sync::Arc::clone(&slot);
+    let spawned = std::thread::Builder::new().name("backup-before-write".into()).spawn(move || {
+        if let Some(pack) = run.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+            pack();
+        }
+    });
+    match spawned {
+        Ok(handle) => PACKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((folder, handle)),
+        Err(_) => {
+            if let Some(pack) = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+                pack();
+            }
+        }
     }
 }
 
@@ -236,18 +356,43 @@ pub fn write(paths: &Paths, version: &str, trigger: Trigger) -> Result<Option<St
 
 /// [`write`] without asking the setting.
 fn write_now(paths: &Paths, version: &str, trigger: Trigger) -> Result<String, WriteError> {
+    let target = target_of(paths, version, trigger, jsonio::local_time())?;
+    backup::write_marked(paths, &target, version, &backup_game::bindings_all(paths), backup::MARKER)?;
+    prune(&folder(paths), keep(paths));
+    Ok(target)
+}
+
+/// [`write_now`] with the time the backup is named after given, and with the contents held before.
+fn write_held(
+    paths: &Paths,
+    version: &str,
+    trigger: Trigger,
+    stamp: (u32, u32, u32, u32, u32, u32),
+    bindings: &[backup::Binding],
+    held: &backup::Held,
+) -> Result<String, WriteError> {
+    let target = target_of(paths, version, trigger, stamp)?;
+    backup::write_marked_held(paths, &target, version, bindings, backup::MARKER, held)?;
+    prune(&folder(paths), keep(paths));
+    Ok(target)
+}
+
+/// The file a backup of `trigger` made at `stamp` goes to; the folder is made.
+fn target_of(
+    paths: &Paths,
+    version: &str,
+    trigger: Trigger,
+    stamp: (u32, u32, u32, u32, u32, u32),
+) -> Result<String, WriteError> {
     let folder = folder(paths);
     jsonio::make_dirs(&folder).map_err(|e| WriteError::Failed(e.to_string()))?;
-    let (year, month, day, hour, minute, second) = jsonio::local_time();
+    let (year, month, day, hour, minute, second) = stamp;
     let version = if version.is_empty() { "unbekannt" } else { version };
     let name = format!(
         "{PREFIX}-{year:04}-{month:02}-{day:02}-{hour:02}{minute:02}{second:02}-{}-{version}.zip",
         trigger.word()
     );
-    let target = Path::new(&folder).join(name).to_string_lossy().into_owned();
-    backup::write_marked(paths, &target, version, &backup_game::bindings_all(paths), backup::MARKER)?;
-    prune(&folder, keep(paths));
-    Ok(target)
+    Ok(Path::new(&folder).join(name).to_string_lossy().into_owned())
 }
 
 /// Tells from the state of the game, asked again and again, when it has ended: once after it was seen running and

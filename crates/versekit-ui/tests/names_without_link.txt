@@ -1,6 +1,9 @@
 # Labels that draw a name without a link (tests/standards.rs reads this file).
 # Every group starts with the reason. An entry the code no longer has must go.
 
+# The name of an action of the game (a binding line): an action has no page of its own to lead to.
+joysticks_carry.rs	&name
+
 # The list or the open entry of the very page the name would lead to.
 blueprint_list.rs	RichText::new(&blueprint.name).color(color(tone))
 blueprint_progress.rs	&contract.title
@@ -74,3 +77,6 @@ widgets.rs	RichText::new(name).small().color(color(tone))
 overlay.rs	RichText::new(&tile.name).small().color(color(s.sub))
 overlay.rs	RichText::new(name).color(color(name_color))
 overlay.rs	RichText::new(name).small().color(color(tone))
+
+# The label of a field of a changed game value (such as the speed): no ship, item or place to open.
+patch_changes_page.rs	RichText::new(name).small().color(color(scheme.sub))

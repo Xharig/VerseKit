@@ -63,7 +63,7 @@ pub(super) const MOVED_SETTINGS: [(&str, &str); 10] = [
 /// "Kaufen & Verkaufen", which keeps its key). The pages of the statistics are tabs of the page "Statistik" (the
 /// former overview, which keeps its key). The pages of the settings that became cards or parts of another page of
 /// the settings lead there ([`MOVED_SETTINGS`] says which card is framed).
-const REMOVED_PAGES: [(&str, &str); 33] = [
+const REMOVED_PAGES: [(&str, &str); 34] = [
     // Parts that have a tab of their own but never were a page: their key opens the page at that tab.
     ("s_reiter_streamdeck", "hf_streamdeck"),
     ("s_reiter_touchportal", "hf_streamdeck"),
@@ -86,6 +86,7 @@ const REMOVED_PAGES: [(&str, &str); 33] = [
     ("hf_raffinerien", "hf_bergbau"),
     ("hf_signatur", "hf_bergbau"),
     ("hf_tastaturkarte", "hf_joysticks"),
+    ("hf_joystickkarte", "hf_joysticks"),
     ("hf_routen", "hf_verkauf"),
     ("hf_st_schiffe", "hf_st_uebersicht"),
     ("hf_st_auftraege", "hf_st_uebersicht"),
@@ -217,6 +218,7 @@ impl SamplePage {
                 self.mining.want_signature = true;
             }
             "hf_tastaturkarte" => self.joysticks.tab = crate::joysticks_page::Tab::KeyMap,
+            "hf_joystickkarte" => self.joysticks.tab = crate::joysticks_page::Tab::StickMap,
             // The page of the game values became the card of the telemetry displays on the tab Inhalt of the overlay.
             "hf_spielwerte" => self.open_tab_of("hf_overlay"),
             // A part of a page with tabs of the settings: the tab that shows it.

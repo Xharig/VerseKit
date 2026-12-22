@@ -59,6 +59,16 @@ pub fn open_stream_deck_plugin(path: &str) -> bool {
     path.ends_with(".streamDeckPlugin") && std::path::Path::new(path).is_file() && open_native(path)
 }
 
+/// Opens a shipped profile (`VerseKit-….streamDeckProfile`) with the Stream Deck program, which installs it; false
+/// for any other file or when nothing could open it.
+pub fn open_stream_deck_profile(path: &std::path::Path) -> bool {
+    let ours = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("VerseKit-") && name.ends_with(".streamDeckProfile"));
+    ours && path.is_file() && path.to_str().is_some_and(open_native)
+}
+
 /// Opens a folder in the file manager (`_show_folder`); false when it is no
 /// folder or nothing could open it.
 pub fn show_folder(path: &str) -> bool {

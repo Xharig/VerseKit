@@ -30,6 +30,8 @@ pub type Cause = Box<dyn std::error::Error + Send + Sync + 'static>;
 pub enum Error {
     /// No game folder was found.
     NoGameFolder,
+    /// The reading was stopped on purpose: its result is not wanted any more.
+    Cancelled,
     /// The archive could not be opened or an entry not be opened in it.
     Archive { path: PathBuf, source: Cause },
     /// The archive has no entry at this path.
@@ -67,6 +69,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoGameFolder => f.write_str("no game folder found"),
+            Self::Cancelled => f.write_str("the reading was stopped"),
             Self::Archive { path, .. } => write!(f, "cannot read the archive {}", path.display()),
             Self::MissingEntry { entry } => write!(f, "the archive has no entry {entry}"),
             Self::TooLarge { entry, size } => write!(f, "the entry {entry} is too large ({size} bytes)"),
@@ -89,7 +92,11 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::NoGameFolder | Self::MissingEntry { .. } | Self::TooLarge { .. } | Self::Encrypted { .. } => None,
+            Self::NoGameFolder
+            | Self::Cancelled
+            | Self::MissingEntry { .. }
+            | Self::TooLarge { .. }
+            | Self::Encrypted { .. } => None,
             Self::Archive { source, .. }
             | Self::DataForge { source, .. }
             | Self::Localization { source, .. }

@@ -762,6 +762,10 @@ mod tests {
         let beat = Beat::default();
         let (id_tx, id_rx) = mpsc::channel();
         let (go_tx, go_rx) = mpsc::channel::<()>();
+        let (resume_tx, resume_rx) = mpsc::channel::<()>();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        // How long the test waits for the guard before it fails: a bound, never part of the sequence.
+        let bound = Duration::from_secs(120);
         let worker = {
             let beat = beat.clone();
             std::thread::Builder::new()
@@ -770,12 +774,14 @@ mod tests {
                     beat.beat();
                     id_tx.send(this_thread()).unwrap();
                     go_rx.recv().unwrap();
-                    // The artificial hang: no beat for more than three limits.
-                    std::thread::sleep(SHORT * 4);
-                    beat.beat();
-                    for _ in 0..20 {
+                    // The artificial hang: no beat until the guard has told the hang.
+                    while resume_rx.try_recv().is_err() {
                         std::thread::sleep(SHORT / 10);
+                    }
+                    // Alive again: beats until the guard has told the end.
+                    while stop_rx.try_recv().is_err() {
                         beat.beat();
+                        std::thread::sleep(SHORT / 10);
                     }
                 })
                 .unwrap()
@@ -788,9 +794,16 @@ mod tests {
         })
         .unwrap();
         go_tx.send(()).unwrap();
+        // The sequence follows what the guard tells, not the clock: the hang first (the thread still sleeps while
+        // its stacks are taken), then the thread beats again, then the end.
+        let mut reports = vec![rx.recv_timeout(bound).expect("the guard tells the hang")];
+        resume_tx.send(()).unwrap();
+        reports.push(rx.recv_timeout(bound).expect("the guard tells the end"));
+        stop_tx.send(()).unwrap();
         worker.join().unwrap();
         drop(guard);
-        rx.try_iter().collect()
+        reports.extend(rx.try_iter());
+        reports
     }
 
     /// Without the symbol file (a setup without it, or a report of a player) a place is the module and the offset

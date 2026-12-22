@@ -172,6 +172,31 @@ pub fn with_own_uuids(file: &[u8]) -> std::io::Result<Vec<u8>> {
     zip.finish().map_err(|e| std::io::Error::other(e.0))
 }
 
+/// The name every shipped profile gets in the list of the Stream Deck program: the version that installed it. The
+/// list is per device, so it names no device.
+pub fn shipped_title() -> String {
+    format!("VerseKit {}", numbers_of(env!("CARGO_PKG_VERSION")))
+}
+
+/// The profile file with [`shipped_title`] as the name in its top manifest.
+pub fn with_shipped_title(file: &[u8]) -> std::io::Result<Vec<u8>> {
+    let entries = versekit_core::zip::entries(file).map_err(|e| std::io::Error::other(e.0))?;
+    let mut zip = versekit_core::zip::Builder::new((2026, 1, 1, 0, 0, 0));
+    for entry in &entries {
+        let mut bytes = versekit_core::zip::read(file, entry).map_err(|e| std::io::Error::other(e.0))?;
+        let parts: Vec<&str> = entry.name.split('/').collect();
+        if let [folder, "manifest.json"] = parts[..]
+            && folder.ends_with(".sdProfile")
+        {
+            let mut value: Value = serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
+            value["Name"] = json!(shipped_title());
+            bytes = serde_json::to_vec_pretty(&value).map_err(std::io::Error::other)?;
+        }
+        zip.add(&entry.name, &bytes).map_err(|e| std::io::Error::other(e.0))?;
+    }
+    zip.finish().map_err(|e| std::io::Error::other(e.0))
+}
+
 /// Why a source profile file (named as the first edition) may not be shipped; `None` when it may.
 pub fn profile_problem(name: &str, file: &[u8]) -> Option<String> {
     let Some((kind, _)) = profile_of(name, 1) else { return Some(format!("{name}: no known kind of device")) };
@@ -207,7 +232,8 @@ fn manifest_of(profiles: &[String], edition: u32) -> Value {
                     | Action::Contested
                     | Action::Wallet
                     | Action::Health
-                    | Action::Telemetry => {
+                    | Action::Telemetry
+                    | Action::Numbers => {
                         json!(["Keypad", "Encoder"])
                     }
                     Action::Objective
@@ -216,7 +242,11 @@ fn manifest_of(profiles: &[String], edition: u32) -> Value {
                     | Action::Pilot
                     | Action::ContractCard
                     | Action::Navigation
-                    | Action::Instruments => json!(["Encoder"]),
+                    | Action::Instruments
+                    | Action::ShipCard
+                    | Action::Performance
+                    | Action::VerseCard
+                    | Action::Vitals => json!(["Encoder"]),
                     _ => json!(["Keypad"]),
                 },
                 "SupportedInMultiActions": !follows_the_key(*action),
@@ -260,6 +290,8 @@ fn manifest_of(profiles: &[String], edition: u32) -> Value {
         "OS": [{"Platform": "windows", "MinimumVersion": "10"}],
         // `AutoInstall` of the profiles needs 6.6.
         "Software": {"MinimumVersion": "6.6"},
+        // Tells the plugin when the game ends, so the deck goes back to the profile before.
+        "ApplicationsToMonitor": {"windows": [crate::plugin::GAME_PROGRAM]},
         "Actions": actions,
         "Profiles": profiles,
     })
@@ -307,10 +339,16 @@ fn trigger_keys(action: Action) -> Option<(Option<&'static str>, &'static str)> 
         Action::Ship => (None, "sd_m_schiff_druecken"),
         Action::Health => (None, "sd_m_nur_anzeige"),
         Action::Telemetry => (Some("sd_m_werte_drehen"), "sd_m_nur_anzeige"),
+        Action::Numbers => (Some("sd_m_werte_drehen"), "sd_m_zahlen_druecken"),
         Action::Status => (None, "sd_m_status_druecken"),
-        Action::Pilot | Action::ContractCard | Action::Navigation | Action::Instruments => {
-            (Some("sd_m_panel_drehen"), "sd_m_panel_druecken")
-        }
+        Action::Pilot
+        | Action::ContractCard
+        | Action::Navigation
+        | Action::Instruments
+        | Action::ShipCard
+        | Action::Performance
+        | Action::VerseCard
+        | Action::Vitals => (Some("sd_m_panel_drehen"), "sd_m_panel_druecken"),
         _ => return None,
     })
 }
@@ -408,7 +446,7 @@ pub fn write(target: &Path) -> std::io::Result<PathBuf> {
                 // The edition goes into the name the manifest and the switches use (see PROFILE_EDITION).
                 let packed = packed_profile(stem, PROFILE_EDITION)
                     .ok_or_else(|| std::io::Error::other(format!("{stem}: no name")))?;
-                profiles.push((packed, with_own_uuids(&bytes)?));
+                profiles.push((packed, with_shipped_title(&with_own_uuids(&bytes)?)?));
             }
         }
     }
@@ -437,6 +475,33 @@ pub fn write(target: &Path) -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Stream Deck program never updates an installed profile: a changed profile reaches the player only under a
+    /// new name, that is with a new edition.
+    #[test]
+    fn a_changed_profile_has_a_new_edition() {
+        const SHIPPED: (u32, &str) = (8, "6f30c347ece73ba9007eb06aa3c6242f75b70b2aeebd37d33365c825df187135");
+        let folder = repository().join("streamdeck-plugin").join("profiles");
+        let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
+            .expect("profiles")
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|e| e == "streamDeckProfile"))
+            .collect();
+        files.sort();
+        let mut all = ring::digest::Context::new(&ring::digest::SHA256);
+        for file in files {
+            all.update(file.file_name().expect("name").to_string_lossy().as_bytes());
+            all.update(&[0]);
+            all.update(&std::fs::read(&file).expect("profile"));
+        }
+        let found: String = all.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            (PROFILE_EDITION, found.as_str()),
+            SHIPPED,
+            "a shipped profile changed: raise PROFILE_EDITION and write the new pair here"
+        );
+    }
 
     #[test]
     fn the_manifest_names_every_action_once_with_its_files() {
@@ -489,10 +554,15 @@ mod tests {
             Action::Ship,
             Action::Health,
             Action::Telemetry,
+            Action::Numbers,
             Action::Pilot,
             Action::ContractCard,
             Action::Navigation,
             Action::Instruments,
+            Action::ShipCard,
+            Action::Performance,
+            Action::VerseCard,
+            Action::Vitals,
         ] {
             assert!(dials.contains(&action.uuid().as_str()), "{} can sit on a dial", action.id());
         }
@@ -695,10 +765,10 @@ mod tests {
                 }
             }
         }
-        // Edition 5 is shipped (the four dials with tabs were added): the package names carry it.
+        // Edition 6 is shipped (the new layout of all devices): the package names carry it.
         assert_eq!(
             packed_profile("VerseKit-StreamDeck-MK2-DE", PROFILE_EDITION).as_deref(),
-            Some("VerseKit-StreamDeck-MK2-DE-5")
+            Some("VerseKit-StreamDeck-MK2-DE-8")
         );
         assert_eq!(packed_profile("VerseKit-StreamDeck-MK2-DE-3", 3), None, "sources are named as the first edition");
     }
@@ -942,6 +1012,26 @@ mod tests {
             entries.iter().any(|e| e.name.contains(&format!("/Profiles/{default}/"))),
             "default page {default} has its folder"
         );
+    }
+
+    /// Every profile installed is named after the version of this build, and the manifest watches the game.
+    #[test]
+    fn a_shipped_profile_is_named_after_the_version() {
+        assert_eq!(shipped_title(), concat!("VerseKit ", env!("CARGO_PKG_VERSION")));
+        for (name, source) in shipped() {
+            let file = with_shipped_title(&source).expect("titled");
+            let entries = versekit_core::zip::entries(&file).expect("zip");
+            assert_eq!(entries.len(), versekit_core::zip::entries(&source).expect("zip").len(), "{name}");
+            let top = entries
+                .iter()
+                .find(|e| e.name.split('/').count() == 2 && e.name.ends_with("manifest.json"))
+                .expect("top");
+            let manifest: Value =
+                serde_json::from_slice(&versekit_core::zip::read(&file, top).expect("top")).expect("json");
+            assert_eq!(manifest["Name"], shipped_title(), "{name}");
+            assert_eq!(profile_model(&file), profile_model(&source), "{name}");
+        }
+        assert_eq!(manifest(&[])["ApplicationsToMonitor"]["windows"], json!(["StarCitizen.exe"]));
     }
 
     #[test]

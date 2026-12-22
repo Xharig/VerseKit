@@ -67,6 +67,8 @@ pub struct Factors {
     pub mul: BTreeMap<String, f64>,
     /// The pips per additive property key.
     pub pips: BTreeMap<String, i64>,
+    /// The property keys whose ranges are of mixed kinds: they have no value and no factor.
+    pub unsupported: Vec<String>,
 }
 
 impl Factors {
@@ -102,6 +104,13 @@ fn lerp(range: &Modifier, quality: f64) -> f64 {
     range.at_start + share * (range.at_end - range.at_start)
 }
 
+/// Whether two slots of the first tier of `recipe` have the same name (the stored quality is kept per name).
+pub fn has_duplicate_slot_names(recipe: &Recipe) -> bool {
+    let Some(tier) = recipe.tiers.first() else { return false };
+    let mut seen = std::collections::HashSet::new();
+    !tier.slots.iter().all(|slot| seen.insert(slot.name.as_str()))
+}
+
 /// The combined effect of all slots of the first tier of `recipe`;
 /// `quality_of` gives the quality of a slot by its index and the slot, `None`
 /// for the base value 500.
@@ -118,9 +127,19 @@ pub fn combined(recipe: &Recipe, mut quality_of: impl FnMut(usize, &Slot) -> Opt
             }
         }
         for (key, ranges) in groups {
+            // Ranges of mixed kinds on one property have no defined sum: the property gets no value.
+            if ranges.iter().any(|range| range.kind != ranges[0].kind) {
+                if !factors.unsupported.iter().any(|name| name == key) {
+                    factors.unsupported.push(key.to_string());
+                }
+                continue;
+            }
+            // The range that holds the quality; else the next one above it (a gap, or a quality below the first
+            // range), else the last one.
             let hit = ranges
                 .iter()
                 .find(|range| range.start_quality <= quality && quality <= range.end_quality)
+                .or_else(|| ranges.iter().find(|range| quality <= range.end_quality))
                 .or(ranges.last())
                 .copied();
             let Some(hit) = hit else { continue };
@@ -223,7 +242,7 @@ fn apply_weapon(item: &ItemValues, factors: &Factors) -> ItemValues {
         *value *= health;
     }
     let Some(weapon) = out.weapon.as_mut() else { return out };
-    if let Some(rate) = truthy(factors.factor("weapon_firerate"))
+    if let Some(rate) = factors.factor("weapon_firerate")
         && !weapon.fire_modes.is_empty()
     {
         for mode in &mut weapon.fire_modes {
@@ -237,13 +256,13 @@ fn apply_weapon(item: &ItemValues, factors: &Factors) -> ItemValues {
             }
         }
     }
-    if let Some(damage) = truthy(factors.factor("weapon_damage"))
+    if let Some(damage) = factors.factor("weapon_damage")
         && let Some(ammo) = weapon.ammo.as_mut()
     {
         ammo.damage = ammo.damage.map(|table| table.scaled(damage));
         ammo.detonation = ammo.detonation.map(|table| table.scaled(damage));
     }
-    let smooth = truthy(factors.factor("weapon_recoil_smoothness")).unwrap_or(1.0);
+    let smooth = factors.factor("weapon_recoil_smoothness").unwrap_or(1.0);
     if smooth != 1.0 {
         let scale = |action: &mut FireAction| {
             if let Some(recoil) = action.recoil.as_mut() {
@@ -290,7 +309,7 @@ fn apply_component(item: &ItemValues, factors: &Factors) -> ItemValues {
 fn apply_armor(item: &ItemValues, factors: &Factors) -> ItemValues {
     let mut out = item.clone();
     let Some(armor) = out.armor.as_mut() else { return out };
-    if let Some(mitigation) = truthy(factors.factor("armor_damagemitigation")) {
+    if let Some(mitigation) = factors.factor("armor_damagemitigation") {
         for cell in &mut armor.resistance {
             if let Some(multiplier) = truthy(*cell) {
                 *cell = Some(1.0 - (1.0 - multiplier) * mitigation);
@@ -298,12 +317,12 @@ fn apply_armor(item: &ItemValues, factors: &Factors) -> ItemValues {
         }
     }
     if let Some((min, max)) = armor.temperature {
-        let low = truthy(factors.factor("armor_temperaturemin")).unwrap_or(1.0);
-        let high = truthy(factors.factor("armor_temperaturemax")).unwrap_or(1.0);
+        let low = factors.factor("armor_temperaturemin").unwrap_or(1.0);
+        let high = factors.factor("armor_temperaturemax").unwrap_or(1.0);
         armor.temperature = Some((min * low, max * high));
     }
     // With a radiation block, a missing rate counts as 0 (Python `or 0`).
-    if let Some(dissipation) = truthy(factors.factor("armor_radiationdissipation"))
+    if let Some(dissipation) = factors.factor("armor_radiationdissipation")
         && (armor.radiation_capacity.is_some() || armor.radiation_dissipation.is_some())
     {
         armor.radiation_dissipation = Some(armor.radiation_dissipation.unwrap_or(0.0) * dissipation);
@@ -604,5 +623,108 @@ mod tests {
         let (damage, detonation) = damage(Some(&ammo));
         assert!(detonation);
         assert_eq!(damage.unwrap().single_kind(), Some("thermal"));
+    }
+
+    // The vectors below follow the worked examples of the formula contract of p4kx (`docs/catalog-combat-quality.md`,
+    // formula version 1, licensed MIT OR Apache-2.0).
+
+    fn additive(start: f64, end: f64, at_start: f64, at_end: f64) -> Modifier {
+        Modifier { kind: ModifierKind::Additive, ..range("itemresource_powergeneration", start, end, at_start, at_end) }
+    }
+
+    fn one_recipe(slots: Vec<Slot>) -> Recipe {
+        Recipe { tiers: vec![RecipeTier { slots, ..RecipeTier::default() }], ..Recipe::default() }
+    }
+
+    #[test]
+    fn two_factors_of_one_point_one_add_to_one_point_two() {
+        let recipe = one_recipe(vec![
+            slot("A", vec![range("weapon_damage", 0.0, 1000.0, 1.1, 1.1)]),
+            slot("B", vec![range("weapon_damage", 0.0, 1000.0, 1.1, 1.1)]),
+        ]);
+        let factors = combined(&recipe, |_, _| None);
+        assert!((factors.factor("weapon_damage").unwrap() - 1.2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn additive_values_round_half_to_even_and_sum_as_integers() {
+        let pips = |value: f64| {
+            let recipe = one_recipe(vec![
+                slot("A", vec![additive(0.0, 1000.0, value, value)]),
+                slot("B", vec![additive(0.0, 1000.0, value, value)]),
+            ]);
+            combined(&recipe, |_, _| None).pips["itemresource_powergeneration"]
+        };
+        // Two of 0.5 sum to 0, two of 1.5 to 4, two of -1.5 to -4.
+        assert_eq!((pips(0.5), pips(1.5), pips(-1.5)), (0, 4, -4));
+    }
+
+    #[test]
+    fn at_a_shared_endpoint_the_earlier_range_wins() {
+        let ranges =
+            vec![range("weapon_firerate", 0.0, 500.0, 0.75, 1.0), range("weapon_firerate", 500.0, 1000.0, 1.0, 1.5)];
+        let recipe = one_recipe(vec![slot("A", ranges)]);
+        // At 500 the first range gives 1.0 (its end); the second would give its start, also 1.0: use a step in between.
+        let stepped =
+            vec![range("weapon_firerate", 0.0, 500.0, 0.75, 0.8), range("weapon_firerate", 500.0, 1000.0, 1.0, 1.5)];
+        let recipe_stepped = one_recipe(vec![slot("A", stepped)]);
+        let at = |recipe: &Recipe| combined(recipe, |_, _| Some(500.0)).factor("weapon_firerate").unwrap();
+        assert!((at(&recipe) - 1.0).abs() < 1e-12);
+        assert!((at(&recipe_stepped) - 0.8).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_quality_in_a_gap_takes_the_next_range_and_one_below_all_takes_the_first() {
+        let ranges =
+            vec![range("weapon_firerate", 200.0, 400.0, 1.0, 1.2), range("weapon_firerate", 600.0, 800.0, 1.5, 1.7)];
+        let recipe = one_recipe(vec![slot("A", ranges)]);
+        let at = |quality: f64| combined(&recipe, |_, _| Some(quality)).factor("weapon_firerate").unwrap();
+        // In the gap: the next range, clamped to its start. Below everything: the first range, clamped to its start.
+        assert!((at(500.0) - 1.5).abs() < 1e-12);
+        assert!((at(100.0) - 1.0).abs() < 1e-12);
+        // Above everything: the last range, clamped to its end.
+        assert!((at(900.0) - 1.7).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_missing_quality_counts_as_500_and_still_evaluates_the_modifier() {
+        let recipe = one_recipe(vec![slot("A", vec![range("weapon_damage", 0.0, 1000.0, 0.8, 1.2)])]);
+        let factors = combined(&recipe, |_, _| None);
+        assert!((factors.factor("weapon_damage").unwrap() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_factor_of_zero_is_a_value() {
+        let recipe = one_recipe(vec![slot("A", vec![range("weapon_damage", 0.0, 1000.0, 0.0, 0.0)])]);
+        let factors = combined(&recipe, |_, _| None);
+        assert_eq!(factors.factor("weapon_damage"), Some(0.0));
+        let (mut item, _) = m5a();
+        item.weapon.as_mut().unwrap().ammo =
+            Some(Ammo { damage: Some(Damage([10.0, 0.0, 0.0, 0.0, 0.0, 0.0])), ..Ammo::default() });
+        let made = crafted(&item, &factors);
+        assert_eq!(damage(made.weapon.as_ref().unwrap().ammo.as_ref()).0.map(|d| d.total()), Some(0.0));
+    }
+
+    #[test]
+    fn slots_of_one_name_are_found() {
+        let twice = one_recipe(vec![slot("Frame", Vec::new()), slot("Frame", Vec::new())]);
+        let once = one_recipe(vec![slot("Frame", Vec::new()), slot("Emitter", Vec::new())]);
+        assert!(has_duplicate_slot_names(&twice));
+        assert!(!has_duplicate_slot_names(&once));
+    }
+
+    #[test]
+    fn ranges_of_mixed_kinds_on_one_property_give_no_value() {
+        let recipe = one_recipe(vec![slot(
+            "A",
+            vec![
+                range("weapon_damage", 0.0, 1000.0, 1.1, 1.1),
+                Modifier { kind: ModifierKind::Additive, ..range("weapon_damage", 0.0, 1000.0, 1.0, 1.0) },
+            ],
+        )]);
+        let factors = combined(&recipe, |_, _| None);
+        assert_eq!(factors.factor("weapon_damage"), None);
+        assert!(factors.pips.is_empty());
+        assert_eq!(factors.unsupported, vec!["weapon_damage".to_string()]);
     }
 }

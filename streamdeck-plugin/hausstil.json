@@ -38,7 +38,7 @@
   "schrift_px_spielaktion": 24,
   "schrift_spielaktion_hinweis": "Name einer Spielaktion-Taste (Kurzname aus dem Profil) nach spielaktion_schrift, wie die Kurznamen-Tastenbilder der Profile; passt er so nicht, wie jede Taste 18 bis 15 px.",
   "spielaktion_schrift": {
-    "eine_px": [28, 27, 26, 25, 24, 23, 22],
+    "eine_px": [28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18],
     "zwei_px": [28, 27, 26, 25, 24, 23, 22, 21, 20],
     "breite_eine": 120,
     "breite_zwei": [116, 80],

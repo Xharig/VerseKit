@@ -90,7 +90,7 @@ pub const ONE_AREA_SETTING: &str = "uebersicht_ein_bereich";
 
 /// The pages that can be pinned: (page name of 4.12, text key of its name in
 /// v5) (`cards.PAGES`).
-pub const PAGES: [(&str, &str); 50] = [
+pub const PAGES: [(&str, &str); 51] = [
     ("liste", "hf_liste"),
     ("fortschritt", "hf_fortschritt"),
     ("auftragslog", "hf_auftragslog"),
@@ -133,6 +133,7 @@ pub const PAGES: [(&str, &str); 50] = [
     ("blickwinkel", "hf_blickwinkel"),
     ("joysticks", "hf_joysticks"),
     ("tastaturkarte", "hf_tastaturkarte"),
+    ("joystickkarte", "hf_joystickkarte"),
     ("achsen", "hf_achsen"),
     ("patchaenderungen", "hf_patchaenderungen"),
     ("serverstatus", "hf_serverstatus"),

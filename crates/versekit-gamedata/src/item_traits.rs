@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn the_traits_are_read_back_and_a_far_smaller_reading_keeps_the_file() {
-        let folder = std::env::temp_dir().join(format!("versekit-traits-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("versekit-traits-{}", versekit_core::testdir::run_tag()));
         std::fs::create_dir_all(&folder).expect("folder");
         let file = folder.join(versekit_core::shops::ITEM_TRAITS_FILE).to_string_lossy().into_owned();
         keep(&file, &items(30), Some("4.10")).expect("written");

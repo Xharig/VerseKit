@@ -241,6 +241,16 @@ pub fn telemetry_is_on(folder: &str) -> bool {
     value(folder, TELEMETRY_ENABLED).is_some_and(|value| value == "1")
 }
 
+/// Does the `user.cfg` of the folder turn the game actions of the telemetry on (`1`)?
+pub fn telemetry_actions_are_on(folder: &str) -> bool {
+    value(folder, TELEMETRY_ACTIONS).is_some_and(|value| value == "1")
+}
+
+/// Does the `user.cfg` of the folder turn the display values (FPS, ping) on (`1`)?
+pub fn telemetry_debug_is_on(folder: &str) -> bool {
+    value(folder, TELEMETRY_DEBUG).is_some_and(|value| value == "1")
+}
+
 /// Turns the game telemetry on in the `user.cfg` of the folder: the service, and as asked the game actions and the
 /// display values. A line already there is replaced, none is written twice; what is not asked for stays as it is.
 /// The copy and the quiet game are the business of [`set_values`].

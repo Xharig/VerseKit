@@ -490,6 +490,89 @@ fn the_language_scan_finds_a_global_switch_in_a_test() {
     assert!(global_switch_in_tests("x.rs", &own, true).is_empty(), "definition, comment and thread switch are fine");
 }
 
+/// Files whose tests make folders in the temporary folder without the tag of the run, each with its reason.
+const OWN_TEMP_NAMES: [(&str, &str); 5] = [
+    // The checks of this file name the call they look for.
+    ("versekit-ui/tests/standards.rs", "names the call in its scan"),
+    // The report folder is meant to stay: the findings are read after the run.
+    ("versekit-ui/tests/layout_guard.rs", "report folder read after the run"),
+    // One lock file shared by every process that runs graphics checks side by side.
+    ("versekit-ui/src/renderer/lost.rs", "lock file shared by processes"),
+    // The one place that makes the names and the sweep.
+    ("versekit-core/src/testdir.rs", "makes the names and sweeps them"),
+    // The crate does not know versekit-core, so it has no run tag to carry.
+    ("versekit-orgserver/", "no dependency on versekit-core"),
+];
+
+/// Throwaway folders of tests that the sweep at the end of the run cannot find: `file:line` of each
+/// `temp_dir().join(…)` in test code whose statement names neither `run_tag` nor `testdir::`. The sweep takes the
+/// folders `versekit-…` that carry the tag of the run, passed or failed.
+fn unswept_folders(file: &str, text: &str, whole_file: bool) -> Vec<String> {
+    if OWN_TEMP_NAMES.iter().any(|(part, _)| file.contains(part)) {
+        return Vec::new();
+    }
+    let inside = test_lines(text);
+    let mut found = Vec::new();
+    let mut offset = 0;
+    for (at, line) in text.split_inclusive('\n').enumerate() {
+        let start = offset;
+        offset += line.len();
+        if !(whole_file || inside[at]) || line.trim_start().starts_with("//") {
+            continue;
+        }
+        for (position, _) in line.match_indices("temp_dir()") {
+            let from = start + position;
+            if !text[from + "temp_dir()".len()..].trim_start().starts_with(".join(") {
+                continue;
+            }
+            let statement = &text[from..text.len().min(from + 600)];
+            let statement = statement.split(';').next().unwrap_or(statement);
+            if !statement.contains("run_tag") && !statement.contains("testdir::") {
+                found.push(format!("{file}:{}", at + 1));
+            }
+        }
+    }
+    found
+}
+
+/// Every folder a test makes in the temporary folder carries the tag of the run (`testdir::run_tag`, or comes from
+/// `testdir::fresh` / `testdir::Dir`), so that it goes when the process ends and the temporary folder does not fill
+/// up with the leftovers of every run.
+#[test]
+fn throwaway_folders_of_tests_carry_the_tag_of_the_run() {
+    let sources = workspace_sources();
+    let declared = declared_test_files(&sources);
+    let mut found = Vec::new();
+    for (file, text) in &sources {
+        let unix = file.replace('\\', "/");
+        let whole_file = unix.contains("/tests/")
+            || unix.ends_with("/tests.rs")
+            || declared.iter().any(|d| unix.ends_with(d.as_str()));
+        found.extend(unswept_folders(&unix, text, whole_file));
+    }
+    assert!(
+        found.is_empty(),
+        "Wegwerf-Ordner ohne run_tag (wird am Ende des Laufs nicht aufgeräumt):\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn the_folder_scan_finds_a_folder_without_the_tag() {
+    let bad = "#[cfg(test)]\nmod t {\n    fn one() {\n        let d = std::env::temp_dir().join(format!(\"versekit-x-{}\", std::process::id()));\n    }\n}\n";
+    assert_eq!(unswept_folders("x.rs", bad, false), ["x.rs:4"]);
+    let good = bad.replace("std::process::id()", "testdir::run_tag()");
+    assert!(unswept_folders("x.rs", &good, false).is_empty());
+    let two_lines =
+        "fn one() {\n    let d = std::env::temp_dir()\n        .join(format!(\"versekit-x-{}\", run_tag()));\n}\n";
+    assert!(unswept_folders("tests.rs", two_lines, true).is_empty(), "the statement may span lines");
+    assert!(unswept_folders("x.rs", bad.split("#[cfg(test)]").next().unwrap(), false).is_empty());
+    assert!(
+        unswept_folders("x.rs", "fn p() { std::env::temp_dir(); }\n", false).is_empty(),
+        "program code is left alone"
+    );
+}
+
 /// The first line of every file's licence header keeps its dash.
 const HEADER: &str = "// VerseKit — companion for Star Citizen.";
 

@@ -172,6 +172,7 @@ fn main() -> eframe::Result {
         gauge: None,
         lamps: None,
         whole: None,
+        text: false,
     })
     .chain(
         [
@@ -191,6 +192,7 @@ fn main() -> eframe::Result {
             gauge: None,
             lamps: Some(lamps),
             whole: None,
+            text: false,
         }),
     )
     .collect();

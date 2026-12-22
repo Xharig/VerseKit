@@ -120,3 +120,79 @@ fn the_scmdb_error_list_is_fetched() {
     assert!(list.len() >= 30);
     assert!(list.iter().all(|correction| correction.source == "scmdb"));
 }
+
+/// The old choice of a range: the one that holds the quality, else the last one.
+fn old_hit<'m>(
+    ranges: &[&'m versekit_gamedata::values::Modifier],
+    quality: f64,
+) -> Option<&'m versekit_gamedata::values::Modifier> {
+    ranges
+        .iter()
+        .find(|range| range.start_quality <= quality && quality <= range.end_quality)
+        .or(ranges.last())
+        .copied()
+}
+
+/// Counts the recipes the quality formula treats differently from before; run before and after a change of
+/// `quality::combined` and compare the lines.
+#[test]
+#[ignore = "reads the game data"]
+fn census_of_the_recipes_for_the_quality_formula() {
+    use versekit_gamedata::values::ModifierKind;
+    let values = values();
+    let (mut gaps, mut mixed, mut zero, mut duplicate, mut tiers, mut differs) = (0, 0, 0, 0, 0, 0);
+    for recipe in &values.recipes {
+        if recipe.tiers.len() > 1 {
+            tiers += 1;
+        }
+        if quality::has_duplicate_slot_names(recipe) {
+            duplicate += 1;
+        }
+        let Some(tier) = recipe.tiers.first() else { continue };
+        let (mut has_gap, mut has_mixed, mut has_zero, mut has_diff) = (false, false, false, false);
+        for slot in &tier.slots {
+            let mut keys: Vec<&str> = slot.all_modifiers().map(|m| m.property_key.as_str()).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            for key in keys {
+                let ranges: Vec<_> = slot.all_modifiers().filter(|m| m.property_key == key).collect();
+                if ranges.iter().any(|r| r.kind != ranges[0].kind) {
+                    has_mixed = true;
+                }
+                if ranges[0].kind == ModifierKind::Multiplier
+                    && ranges.iter().any(|r| r.at_start == 0.0 || r.at_end == 0.0)
+                {
+                    has_zero = true;
+                }
+                let mut sorted = ranges.clone();
+                sorted.sort_by(|a, b| a.start_quality.total_cmp(&b.start_quality));
+                let covers = sorted.first().is_some_and(|r| r.start_quality <= 0.0)
+                    && sorted.last().is_some_and(|r| r.end_quality >= 1000.0)
+                    && sorted.windows(2).all(|w| w[0].end_quality >= w[1].start_quality);
+                has_gap |= !covers;
+                // Where the old and the new choice differ at some quality in steps of 10.
+                for step in 0..=100 {
+                    let q = f64::from(step) * 10.0;
+                    let new = ranges
+                        .iter()
+                        .find(|r| r.start_quality <= q && q <= r.end_quality)
+                        .or_else(|| ranges.iter().find(|r| q <= r.end_quality))
+                        .or(ranges.last())
+                        .copied();
+                    if old_hit(&ranges, q).map(std::ptr::from_ref) != new.map(std::ptr::from_ref) {
+                        has_diff = true;
+                    }
+                }
+            }
+        }
+        gaps += usize::from(has_gap);
+        mixed += usize::from(has_mixed);
+        zero += usize::from(has_zero);
+        differs += usize::from(has_diff);
+    }
+    println!(
+        "recipes {}: gaps {gaps}, mixed kinds {mixed}, factor 0 {zero}, duplicate slot names {duplicate}, \
+         more than one tier {tiers}, range choice differs {differs}",
+        values.recipes.len()
+    );
+}

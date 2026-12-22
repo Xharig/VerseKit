@@ -6,6 +6,13 @@
 
 # The patch page: the kind of change "Text" and the source "Erkul" (a name) read the same in both languages.
 s_pv_art_text
+# Names of factions of the game.
+s_af_fraktion_advocacy
+s_af_fraktion_frontier
+s_af_fraktion_ninetails
+s_af_fraktion_shattered
+s_af_fraktion_vanduul
+s_af_fraktion_xenothreat
 s_pv_quelle_erkul
 
 # The keyboard map: the short names on the caps (Esc, Tab, Alt, Alt Gr, Win, Pause, Num) are printed the same on
@@ -58,6 +65,9 @@ sd_k_version
 sd_k_overlay
 sd_k_contested
 sd_k_mining_scanner
+
+# The reason a Stream Deck key cannot move: the name of the key "Alt Gr" is the same in both languages.
+sd_f_umzug_grund
 
 # The names over the info dials: a game word, the currency of the game and a word the same in both languages.
 sd_info_contested
@@ -113,6 +123,13 @@ s_gr_uhd125
 s_gr_uhd150
 
 # Names of keyboard keys and input devices.
+s_jk_g_modell
+s_jk_g_modell_sol
+s_jk_g_modell_t16
+s_jk_g_modell_twcs
+s_jk_g_modell_gladiator
+s_jk_g_twcs
+s_jk_g_ace_pedals
 s_js_a_gamepad
 s_js_k_stick
 s_js_t_escape
@@ -329,10 +346,25 @@ sd_a_pilot
 sd_rg_crimestat
 sd_rg_hoechst
 sd_rg_radar
-sd_rg_t_all
+sd_rg_t_vitals_temp
+sd_rg_hunger
+sd_z_farbe_pink
+sd_z_lampe_warn_prox
+sd_z_lampe_warn_pwr
+sd_z_lampe_warn_qdrv
+sd_z_lampe_warn_radr
 sd_rg_t_alt
 sd_rg_t_atm
 sd_rg_t_hdg
-sd_rg_t_loc
 sd_rg_t_pilot
 sd_rg_t_spd
+sd_rg_boost
+sd_rg_ping
+sd_rg_quantum
+sd_rg_server
+sd_rg_server_max
+sd_rg_server_min
+sd_rg_t_fps
+
+# The area "Wikelo" of the changed game values: the name of the trader, the same in every language.
+s_pa_bereich_wikelo

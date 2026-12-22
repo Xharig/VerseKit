@@ -32,9 +32,10 @@ pub const START_SETTING: &str = "startseite";
 
 /// Pages that became a view, a card, a tab or a part of another page: the stored name leads to the page that took
 /// over (a stored last page, a counter), the view or the card itself is the business of the window.
-pub const MOVED_PAGES: [(&str, &str); 22] = [
+pub const MOVED_PAGES: [(&str, &str); 23] = [
     ("hf_farmliste", "hf_herstellung"),
     ("hf_tastaturkarte", "hf_joysticks"),
+    ("hf_joystickkarte", "hf_joysticks"),
     ("hf_herstellverlauf", "hf_herstellung"),
     ("hf_fortschritt", "hf_liste"),
     ("hf_raffinerien", "hf_bergbau"),

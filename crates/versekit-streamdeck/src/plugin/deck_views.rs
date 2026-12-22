@@ -24,6 +24,8 @@
 //! `VERSEKIT_DECK_BILDER=<folder> cargo test -p versekit-streamdeck deck_pictures -- --ignored` writes
 //! `deck-<device>-<page>-<de|en>.png` and `geraete-uebersicht-<de|en>.png`.
 
+mod page_compare;
+
 use super::*;
 use crate::paint;
 use resvg::tiny_skia::{self, FillRule, Paint, PathBuilder, Pixmap, Transform};
@@ -165,19 +167,55 @@ fn picture_in(bytes: &[u8], path: &str) -> Option<Vec<u8>> {
     versekit_core::zip::read(bytes, entry).ok()
 }
 
+/// The reading of a value on a calm flight, as the sheets show it: full tanks, a few switches on, a name and a place
+/// that read like a real one; every other value keeps its usual example.
+fn calm(entry: &versekit_core::telemetry::catalog::Entry) -> versekit_core::telemetry::catalog::Reading {
+    use versekit_core::telemetry::catalog::{Reading, Source};
+    let share = |v: f64| Reading::Number(v);
+    match entry.key {
+        "schilde" | "zustand" | "gesundheit" | "boost_vorrat" => share(1.0),
+        "wasserstoff" => share(0.64),
+        "quantum" => share(0.82),
+        "sauerstoff" => share(0.94),
+        "hunger" => share(0.72),
+        "durst" => share(0.81),
+        "schild_schwaechste" => Reading::Text("Front".into()),
+        "tempo" => Reading::Number(228.0),
+        "quantum_aufladen" | "quantum_kalibrierung" => share(0.0),
+        "quantum_status" => Reading::Choice("tm_c_q_aus"),
+        "modus" => Reading::Choice("tm_c_scm"),
+        "kurs" => Reading::Number(286.0),
+        "straftat" => Reading::Whole(0),
+        "spielername" => Reading::Text("Xharig".into()),
+        "ort" => Reading::Text("Stanton › Crusader › Seraphim".into()),
+        "schiff_klasse" => Reading::Text("Gladius".into()),
+        "schiff_kennung" => Reading::Text("Gladius".into()),
+        "auftrag" => Reading::Text("Kopfgeld mittel".into()),
+        "auftrag_geber" => Reading::Text("Eckhart Security".into()),
+        "auftrag_fortschritt" => Reading::Text("2/3".into()),
+        "auftrag_restzeit" => Reading::Number(760.0),
+        "fahrwerk" | "ifcs_tempolimit" | "versetztes_feuer" => Reading::Flag(true),
+        _ => match (entry.source, entry.key) {
+            (Source::Flag(_), key) if key.starts_with("ifcs_") || key.starts_with("strom_") => Reading::Flag(true),
+            (Source::Flag(_), _) => Reading::Flag(false),
+            _ => super::telemetry_sheet::usual(entry),
+        },
+    }
+}
+
 /// The plugin in `lang` with example values of the whole telemetry and every game action of `bytes` bound.
 fn plugin_for(lang: Lang, bytes: &[u8]) -> Plugin {
     let limits = Limits::default();
-    let telemetry: serde_json::Map<String, Value> = CATALOG
-        .iter()
-        .map(|e| (e.key.to_string(), streamdeck::telemetry_field(e, &super::telemetry_sheet::usual(e), lang, &limits)))
-        .collect();
+    let telemetry: serde_json::Map<String, Value> =
+        CATALOG.iter().map(|e| (e.key.to_string(), streamdeck::telemetry_field(e, &calm(e), lang, &limits))).collect();
     let word = if lang == Lang::En { "en" } else { "de" };
     let state = json!({"version": streamdeck::PROTOCOL, "rev": 1, "sprache": word, "overlay": true, "hauptfenster": "zu",
                        streamdeck::FIELD_TELEMETRY: telemetry});
     let mut plugin = Plugin::new("DECK", Vec::new());
     plugin.missing = None;
     plugin.state = State::parse(&state.to_string());
+    // The last readings of the speed, a slow wave, so the trace of the speed key has a shape.
+    plugin.series.insert("tempo".to_string(), (0..24).map(|i| 216.0 + 14.0 * (i as f32 / 4.0).sin()).collect());
     for action in profile_game_actions(bytes) {
         let binding = Binding {
             kind: "tastatur".into(),
@@ -473,6 +511,41 @@ fn deck_pictures() {
     }
 }
 
+/// `VERSEKIT_DECK_BILDER=<folder> cargo test -p versekit-streamdeck plus_xl_sheet -- --ignored` writes
+/// `bogen-plusxl-<de|en>.png`: every page of the profile of the + XL as the plugin draws it, two decks in a row.
+#[test]
+#[ignore = "writes a sheet into the folder of VERSEKIT_DECK_BILDER"]
+fn plus_xl_sheet() {
+    let Ok(target) = std::env::var("VERSEKIT_DECK_BILDER") else { return };
+    let target = std::path::PathBuf::from(target);
+    std::fs::create_dir_all(&target).expect("folder");
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../streamdeck-plugin/profiles");
+    let device = DEVICES.iter().find(|d| d.short == "plusxl").expect("+ XL");
+    for (lang, word) in [(Lang::De, "DE"), (Lang::En, "EN")] {
+        let bytes = std::fs::read(folder.join(format!("{}-{word}.streamDeckProfile", device.file))).expect("profile");
+        let pages = pages_of(&bytes);
+        let mut plugin = plugin_for(lang, &bytes);
+        let side = 96;
+        let (_, _, width, height, _) = measures(device, side);
+        let (space, label) = (40, 44);
+        let rows = (pages.len() as u32).div_ceil(2);
+        let sheet_width = 2 * width + 3 * space;
+        let sheet_height = rows * (height + label + space) + space + 60;
+        let mut sheet = Pixmap::new(sheet_width, sheet_height).expect("sheet");
+        sheet.fill(tiny_skia::Color::from_rgba8(0x0a, 0x0d, 0x13, 255));
+        let title = if lang == Lang::En { "Stream Deck + XL, every page" } else { "Stream Deck + XL, alle Seiten" };
+        paint::line_at(&mut sheet, title, 34.0, sheet_width as f32 / 2.0, 36.0, colour("#9ce430"));
+        for (at, page) in pages.iter().enumerate() {
+            let (column, row) = (at as u32 % 2, at as u32 / 2);
+            let x = space + column * (width + space);
+            let y = 60 + space + row * (height + label + space);
+            paint::line_at(&mut sheet, &page.name, 24.0, (x + width / 2) as f32, (y - 18) as f32, colour("#f2f4f6"));
+            draw_deck(&mut sheet, &mut plugin, &bytes, device, page, (x, y), side);
+        }
+        sheet.save_png(target.join(format!("bogen-plusxl-{}.png", word.to_lowercase()))).expect("write");
+    }
+}
+
 /// Every device of the shipped profiles has a picture, and each of them has the pages shown.
 #[test]
 fn every_device_of_the_profiles_has_its_deck_picture_with_the_pages_shown() {
@@ -480,7 +553,9 @@ fn every_device_of_the_profiles_has_its_deck_picture_with_the_pages_shown() {
     for (kind, base, _) in PROFILE_DEVICES {
         let device = DEVICES.iter().find(|d| d.file == base).unwrap_or_else(|| panic!("no picture for {kind} {base}"));
         for word in ["DE", "EN"] {
-            let bytes = std::fs::read(folder.join(format!("{base}-{word}.streamDeckProfile"))).expect("profile");
+            let bytes =
+                std::fs::read(super::edition5::old_profile_path(&folder, &format!("{base}-{word}.streamDeckProfile")))
+                    .expect("profile");
             let pages = pages_of(&bytes);
             let en = usize::from(word == "EN");
             for (names, _) in PAGES {
@@ -516,8 +591,11 @@ fn the_four_dials_with_tabs_stand_on_a_page_of_the_plus_xl_reached_from_info_and
     for word in ["DE", "EN"] {
         let en = word == "EN";
         // Plus XL: one page of its own, with the four dials in front and a way from Info and back.
-        let bytes = std::fs::read(folder.join(format!("VerseKit-StreamDeck-PlusXL-{word}.streamDeckProfile")))
-            .expect("profile");
+        let bytes = std::fs::read(super::edition5::old_profile_path(
+            &folder,
+            &format!("VerseKit-StreamDeck-PlusXL-{word}.streamDeckProfile"),
+        ))
+        .expect("profile");
         let pages = pages_of(&bytes);
         let at = pages
             .iter()
@@ -545,10 +623,16 @@ fn the_four_dials_with_tabs_stand_on_a_page_of_the_plus_xl_reached_from_info_and
         );
 
         // Plus: the pages of the Neo, the four dials on every one, and a profile of its own.
-        let plus =
-            std::fs::read(folder.join(format!("VerseKit-StreamDeck-Plus-{word}.streamDeckProfile"))).expect("profile");
-        let neo =
-            std::fs::read(folder.join(format!("VerseKit-StreamDeck-Neo-{word}.streamDeckProfile"))).expect("profile");
+        let plus = std::fs::read(super::edition5::old_profile_path(
+            &folder,
+            &format!("VerseKit-StreamDeck-Plus-{word}.streamDeckProfile"),
+        ))
+        .expect("profile");
+        let neo = std::fs::read(super::edition5::old_profile_path(
+            &folder,
+            &format!("VerseKit-StreamDeck-Neo-{word}.streamDeckProfile"),
+        ))
+        .expect("profile");
         let (plus_pages, neo_pages) = (pages_of(&plus), pages_of(&neo));
         assert_eq!(plus_pages.len(), neo_pages.len(), "{word}: the pages of the Neo");
         for (p, n) in plus_pages.iter().zip(&neo_pages) {

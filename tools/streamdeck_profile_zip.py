@@ -66,6 +66,29 @@ def soll():
     return ergebnis
 
 
+def titel():
+    """The name the profiles get in the list of the Stream Deck program: the version of this build."""
+    cargo = (WURZEL / 'Cargo.toml').read_text(encoding='utf-8')
+    return 'VerseKit ' + re.search(r'^version = "([0-9.]+)', cargo, re.M).group(1)
+
+
+def mit_titel(daten, name):
+    """The profile file with `name` as the name in its top manifest."""
+    aus = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(daten)) as quelle, zipfile.ZipFile(aus, 'w', zipfile.ZIP_DEFLATED) as z:
+        for alt in quelle.infolist():
+            inhalt = quelle.read(alt)
+            if re.fullmatch(r'[0-9A-Fa-f-]{36}\.sdProfile/manifest\.json', alt.filename):
+                kopf = json.loads(inhalt)
+                kopf['Name'] = name
+                inhalt = json.dumps(kopf, ensure_ascii=False, indent=1, sort_keys=True).encode('utf-8')
+            info = zipfile.ZipInfo(alt.filename, ZEIT)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = alt.external_attr
+            z.writestr(info, inhalt)
+    return aus.getvalue()
+
+
 def bauen(ziel):
     ziel.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(ziel, 'w', zipfile.ZIP_DEFLATED) as z:
@@ -73,7 +96,8 @@ def bauen(ziel):
             info = zipfile.ZipInfo(pfad, ZEIT)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
-            z.writestr(info, quelle.read_bytes())
+            daten = quelle.read_bytes()
+            z.writestr(info, mit_titel(daten, titel()) if pfad.endswith('.streamDeckProfile') else daten)
 
 
 def profil_funde(name, daten):

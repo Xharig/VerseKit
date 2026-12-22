@@ -61,7 +61,7 @@ fn the_blade_slot_of_every_ship_offers_only_the_blades_of_that_ship() {
     let game = open();
     println!("archive: {} ({:?})", game.archive_path().display(), game.scmdb_build());
     let (ships_value, parts_value) = game.ship_slots().expect("the slots");
-    let dir = std::env::temp_dir().join(format!("versekit-blades-real-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("versekit-blades-real-{}", versekit_core::testdir::run_tag()));
     std::fs::create_dir_all(&dir).expect("folder");
     let write = |name: &str, value: &Value| {
         let file = dir.join(name).to_string_lossy().into_owned();

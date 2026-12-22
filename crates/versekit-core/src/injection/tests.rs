@@ -768,6 +768,26 @@ fn a_blueprint_contract_with_a_placeholder_title_gets_its_terms_through_its_desc
     assert!(line.contains("<EM4># Reputation: Org +10 Standing</EM4>"), "{line}");
 }
 
+/// Variants of one title with their own description each (`texte`) all get the block of the title.
+#[test]
+fn every_variant_description_of_a_contract_gets_the_blueprints() {
+    let game = "Hunt_title_001=A Hunt\nHunt_desc_001=Kill one.\nHunt_boss_desc_001=Kill all.\n";
+    let mut inputs = shared(&[], "{}");
+    inputs.missions = missions(
+        r#"{"Hunt_title_001": {"bp": ["Atzkav Sniper Rifle"], "titel_key": "Hunt_title_001", "text_key": "Hunt_desc_001", "texte": ["Hunt_boss_desc_001"]}}"#,
+    );
+    let fx = Fixture::new("variant-texts", "english", game);
+    apply_texts(&fx.paths, &fx.ini, "english", &inputs, false);
+    let text = fx.text();
+    for key in ["Hunt_desc_001", "Hunt_boss_desc_001"] {
+        let line = line_of(&text, key);
+        assert!(line.contains("POSSIBLE BLUEPRINTS FOR THIS MISSION TYPE"), "{key}: {line}");
+        assert!(line.contains("Atzkav Sniper Rifle"), "{key}: {line}");
+    }
+    remove_texts(&fx.paths, &fx.ini, "english");
+    assert_eq!(fx.text(), game);
+}
+
 #[test]
 fn stock_mark_is_count_and_hash() {
     let owned: BTreeSet<String> = ["a".to_string(), "b".to_string()].into_iter().collect();

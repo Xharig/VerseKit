@@ -63,7 +63,7 @@ fn bench(name: &str, switches: &[&str]) -> Bench {
     versekit_core::errors::set_sink(|label, text| {
         LOGGED.lock().unwrap_or_else(|e| e.into_inner()).push(format!("{label}: {text}"));
     });
-    let dir = std::env::temp_dir().join(format!("versekit-bank-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("versekit-bank-{}-{name}", versekit_core::testdir::run_tag()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("folder");
     let data = dir.to_string_lossy().replace('\\', "/");

@@ -244,6 +244,7 @@ fn write(paths: &Paths, build: &str, lines: &[String], seen: bool) {
         ("build".into(), Value::str(build)),
         ("zeilen".into(), Value::Array(lines.iter().map(Value::str).collect())),
         ("gesehen".into(), Value::Bool(seen)),
+        ("programm".into(), Value::str(crate::edition::VERSION)),
     ]);
     let file = paths.app_file(FILE);
     if let Err(error) = jsonio::write_text_atomic(&file, &jsonio::dumps(&data, Some(1), false), jsonio::Newline::Keep) {
@@ -259,11 +260,23 @@ fn stored(paths: &Paths) -> Option<(Report, bool)> {
     Some((Report { build, lines }, matches!(data.get("gesehen"), Some(Value::Bool(true)))))
 }
 
+/// Was the stored test made by this version of the program?
+fn stored_by_this_program(paths: &Paths) -> bool {
+    jsonio::read_json(&paths.app_file(FILE))
+        .ok()
+        .and_then(|data| data.get("programm").and_then(Value::as_str).map(|v| v == crate::edition::VERSION))
+        .unwrap_or(false)
+}
+
 /// The notice to show: the findings of the last test and of the watched files, as far as there are some that were
 /// not seen. The build is empty where only watched files stand out.
 pub fn notice(paths: &Paths) -> Option<Report> {
+    // ⚠ A finding was worked out by the counting of the program that made it. After an update it is not shown any
+    // more (it may be one the new counting does not make, like the clothing in the parts list): the next stand is
+    // tested again. A finding stored without the version of the program is one of an older one.
     let mut report = stored(paths)
         .filter(|(_, seen)| !seen)
+        .filter(|_| stored_by_this_program(paths))
         .map_or_else(|| Report { build: String::new(), lines: Vec::new() }, |(report, _)| report);
     let watched = remembered(paths);
     if !watched.seen {
@@ -550,6 +563,28 @@ mod tests {
         use crate::paths::Host;
         use crate::pypath::Flavor;
         Paths::new(Host::new(Flavor::native(), &[(crate::envvars::ENV_HOME, root)], root))
+    }
+
+    /// A finding of the test of an older version is not shown after the update, one of this version is.
+    #[test]
+    fn a_stored_finding_of_an_older_version_is_not_shown_after_the_update() {
+        let dir = std::env::temp_dir().join(format!("versekit-selbsttest-version-{}", crate::testdir::run_tag()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = folder_paths(&dir.to_string_lossy());
+        let lines = vec!["Schiffsteile (teile.teile): nur 2594 statt 3951 Einträge.".to_string()];
+        write(&paths, "5.0.0-live.1", &lines, false);
+        let report = notice(&paths).expect("a finding of this version");
+        assert_eq!(report.lines, lines);
+        // The same file as an older version wrote it: no version, and another version.
+        let file = paths.app_file(FILE);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let version = crate::edition::VERSION;
+        std::fs::write(&file, text.replace(version, "5.11.0")).unwrap();
+        assert_eq!(notice(&paths), None, "written by another version");
+        std::fs::write(&file, text.replace(&format!("\"programm\": \"{version}\""), "\"x\": 1")).unwrap();
+        assert_eq!(notice(&paths), None, "written before the version was kept");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

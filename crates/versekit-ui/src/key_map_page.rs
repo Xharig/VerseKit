@@ -442,8 +442,14 @@ fn marks_of(marks: &[(String, Mark)], cap: &str) -> Vec<(String, Mark)> {
 }
 
 /// What a mark says in words.
-fn mark_text(modifiers: &str, mark: &Mark, names: &Names) -> String {
-    let with = if modifiers.is_empty() { String::new() } else { format!("{modifiers}: ") };
+fn mark_text(modifiers: &str, cap: &str, mark: &Mark, names: &Names) -> String {
+    // The combination as everywhere else ("Umschalt + R"), never the raw names of the game (`lshift`).
+    let with = if modifiers.is_empty() {
+        String::new()
+    } else {
+        let combined = format!("{modifiers}+{cap}");
+        format!("{}: ", versekit_core::controls::input_readable(&combined, Some(Kind::Keyboard)))
+    };
     let said = match mark {
         Mark::Lost(action) => tf("s_tk_verloren", &[("0", Arg::from(action_name(names, action).as_str()))]),
         Mark::Moved { action, to } => {
@@ -484,7 +490,7 @@ fn key(
     };
     for (layer_word, mark) in &marked {
         spoken.push_str(". ");
-        spoken.push_str(&mark_text(layer_word, mark, names));
+        spoken.push_str(&mark_text(layer_word, cap.name, mark, names));
     }
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, &spoken));
     let hovered = response.hovered();
@@ -610,7 +616,7 @@ fn detail(
         head.scroll_to_me(Some(egui::Align::TOP));
     }
     for (layer_word, mark) in marks_of(&state.marks, key) {
-        let text = mark_text(&layer_word, &mark, names);
+        let text = mark_text(&layer_word, key, &mark, names);
         widgets::reading(ui, RichText::new(text).color(color(versekit_core::theme::WARNING_ORANGE)));
     }
     if on.is_empty() {
@@ -683,6 +689,21 @@ mod tests {
         assert_eq!(marks_of(&marks, "o"), [("lalt".to_string(), marks[0].1.clone())]);
         assert_eq!(marks_of(&marks, "n"), [(String::new(), marks[1].1.clone())]);
         assert!(marks_of(&marks, "lalt").is_empty() && marks_of(&marks, "g").is_empty());
+    }
+
+    #[test]
+    fn a_mark_names_the_combination_as_everywhere_and_not_the_raw_name_of_the_modifier() {
+        let names = Names::fixed(Default::default(), OrderedMap::new(), OrderedMap::new());
+        let lost = Mark::Lost("v_ammo".into());
+        for modifiers in ["lshift", "lctrl+lshift", "ralt", "rctrl"] {
+            let text = mark_text(modifiers, "r", &lost, &names);
+            let combined = controls::input_readable(&format!("{modifiers}+r"), Some(Kind::Keyboard));
+            assert!(text.starts_with(&format!("{combined}: ")), "{text}");
+            for raw in ["lshift", "lctrl", "ralt", "rctrl"] {
+                assert!(!text.contains(raw), "{raw} in {text}");
+            }
+        }
+        assert!(!mark_text("", "r", &lost, &names).starts_with(':'), "a key alone has no prefix");
     }
     use egui_kittest::kittest::{NodeT as _, Queryable as _};
     use versekit_core::controls::{Label, Profile};

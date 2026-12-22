@@ -65,6 +65,26 @@ fn touch(folder: &str, name: &str) {
     std::fs::write(Path::new(folder).join(name), "x").expect("file");
 }
 
+/// The last backup is the newest of the one by hand and the ones written by themselves, of whatever trigger.
+#[test]
+fn the_latest_backup_is_the_newest_by_hand_or_by_itself() {
+    let w = world("latest");
+    assert_eq!(latest(&w.paths), None);
+    let by_hand = Value::str("2026-11-08 20:36:00");
+    assert!(w.paths.set_setting(backup::LAST_SETTING, by_hand));
+    let at = |text: &str| local_stamp(text).expect("time");
+    assert_eq!(latest(&w.paths), Some((at("2026-11-08 20:36:00"), None)));
+    touch(&folder(&w.paths), "auto-2026-11-01-080000-start-5.4.0.zip");
+    assert_eq!(latest(&w.paths), Some((at("2026-11-08 20:36:00"), None)), "an older one of its own counts not");
+    touch(&folder(&w.paths), "auto-2026-12-20-231500-spielende-5.13.0-beta.zip");
+    assert_eq!(latest(&w.paths), Some((at("2026-12-20 23:15:00"), Some(Trigger::GameEnd))));
+    touch(&folder(&w.paths), "auto-2026-12-21-045700-schreiben-5.13.0.zip");
+    touch(&folder(&w.paths), "auto-2026-12-22-000000-start-5.13.0.zip.teil");
+    assert_eq!(latest(&w.paths), Some((at("2026-12-21 04:57:00"), Some(Trigger::Write))));
+    assert!(w.paths.set_setting(backup::LAST_SETTING, Value::str("2026-12-21 05:00:00")));
+    assert_eq!(latest(&w.paths), Some((at("2026-12-21 05:00:00"), None)));
+}
+
 /// Only the newest stay; the newest stays even where nothing should; a file of another form is never touched.
 #[test]
 fn the_oldest_go_the_newest_always_stays_and_nothing_foreign_is_removed() {
@@ -135,6 +155,7 @@ fn a_full_backup_is_made_before_a_writing_once_for_a_run_and_is_cut_apart_from_t
     let w = world("vor-schreiben");
     let folder = folder(&w.paths);
     before_write(&w.paths);
+    assert!(wait_for_packing_of(&w.paths, Duration::from_secs(60)));
     let made = list(&folder);
     assert_eq!(made.len(), 1, "{made:?}");
     assert!(made[0].contains("-schreiben-"), "{made:?}");
@@ -160,6 +181,7 @@ fn a_full_backup_is_made_before_a_writing_once_for_a_run_and_is_cut_apart_from_t
     )
     .expect("remove");
     before_write(&w.paths);
+    assert!(wait_for_packing_of(&w.paths, Duration::from_secs(60)));
     assert_eq!(list(&folder).len(), count - 1, "switched off: nothing made");
 }
 
@@ -239,4 +261,99 @@ fn the_removal_of_the_own_data_knows_the_folder_and_its_names() {
         Trigger::Start | Trigger::GameEnd | Trigger::Write => 3,
     };
     assert_eq!(Trigger::ALL.len(), known, "`Trigger::ALL` lacks a trigger");
+}
+
+/// Holds the packing of the backups of this world back until the guard goes (the thread waits, the call returns).
+struct HoldPacking(String);
+
+impl HoldPacking {
+    fn new(w: &World) -> Self {
+        let folder = folder(&w.paths);
+        HELD_BACK.lock().expect("lock").push(folder.clone());
+        Self(folder)
+    }
+}
+
+impl Drop for HoldPacking {
+    fn drop(&mut self) {
+        HELD_BACK.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|at| at != &self.0);
+    }
+}
+
+/// The text of a file in the backup `name` of the folder of this world.
+fn entry_text(w: &World, name: &str, entry: &str) -> Option<String> {
+    let data = std::fs::read(Path::new(&folder(&w.paths)).join(name)).expect("backup");
+    let found = crate::zip::entries(&data).expect("zip").into_iter().find(|e| e.name == entry)?;
+    Some(String::from_utf8_lossy(&crate::zip::read(&data, &found).expect("content")).into_owned())
+}
+
+/// The backup before a writing holds the state BEFORE it, though the packing starts only after the writing; the call
+/// comes back while the packing still hangs, and the lock of the game files is free for it.
+#[test]
+fn the_backup_before_a_writing_holds_the_state_before_it_and_the_call_does_not_wait_for_the_packing() {
+    let w = world("im-hintergrund");
+    std::fs::write(format!("{}/user.cfg", w.live), "old").expect("cfg");
+    let hold = HoldPacking::new(&w);
+    let folder = folder(&w.paths);
+    // The lock of the game files is held by the caller, as in every writing: the packing must not need it.
+    let lock = crate::injection::game_file_lock();
+    let began = std::time::Instant::now();
+    before_write(&w.paths);
+    assert!(began.elapsed() < Duration::from_secs(5), "the call does not wait");
+    assert!(packing(&folder), "the packing is still hanging");
+    assert!(list(&folder).is_empty(), "and nothing is there yet");
+    // The writing.
+    std::fs::write(format!("{}/user.cfg", w.live), "new").expect("written");
+    std::fs::write(format!("{}/bestand.json", w.paths.app_folder()), "{\"neu\":1}").expect("written");
+    // A second writing meanwhile makes no second backup, the first state counts for both.
+    before_write(&w.paths);
+    drop(hold);
+    assert!(wait_for_packing_of(&w.paths, Duration::from_secs(60)), "the packing needs no lock of the game files");
+    drop(lock);
+    let made = list(&folder);
+    assert_eq!(made.len(), 1, "{made:?}");
+    let user_cfg = format!("{}LIVE/user.cfg", backup_game::CHANNELS_PREFIX);
+    assert_eq!(entry_text(&w, &made[0], &user_cfg).as_deref(), Some("old"), "the controls as they were");
+    assert_eq!(entry_text(&w, &made[0], "bestand.json").as_deref(), Some("{}"), "the own data as it was");
+    assert!(backup::check(&Path::new(&folder).join(&made[0]).to_string_lossy()).is_some(), "a backup of this program");
+}
+
+/// A packing that broke off leaves a `.teil` file: it is no backup, and the next backup clears it away.
+#[test]
+fn a_packing_that_broke_off_is_no_backup_and_is_cleared_away() {
+    let w = world("abgebrochen");
+    let folder = folder(&w.paths);
+    touch(&folder, "auto-2026-01-01-080000-schreiben-5.4.0.zip.teil");
+    assert!(list(&folder).is_empty(), "a half file is no backup");
+    assert!(!is_own("auto-2026-01-01-080000-schreiben-5.4.0.zip.teil"));
+    touch(&folder, "meine-notiz.teil");
+    before_write(&w.paths);
+    assert!(wait_for_packing_of(&w.paths, Duration::from_secs(60)));
+    let left: Vec<String> = std::fs::read_dir(&folder)
+        .expect("folder")
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".teil"))
+        .collect();
+    assert_eq!(left, ["meine-notiz.teil"], "only what is none of the program's goes on lying there");
+    assert_eq!(list(&folder).len(), 1);
+}
+
+/// What is held is the small files; a big one is left to the packing (and the copy beside the file).
+#[test]
+fn only_files_below_the_limit_are_held_in_memory() {
+    let w = world("grenze");
+    let big = format!("{}/user.cfg", w.live);
+    std::fs::write(&big, vec![b'x'; (9 << 20) + 1]).expect("big");
+    let small = format!("{}/USER/Client/0/Profiles/default/actionmaps.xml", w.live);
+    std::fs::create_dir_all(Path::new(&small).parent().expect("parent")).expect("folder");
+    std::fs::write(&small, "<ActionMaps/>").expect("small");
+    let bindings = backup_game::bindings_all(&w.paths);
+    let full_of = |tail: &str| {
+        bindings.iter().map(|b| b.full.clone()).find(|full| full.replace('\\', "/").ends_with(tail)).expect(tail)
+    };
+    let (big, small) = (full_of("LIVE/user.cfg"), full_of("default/actionmaps.xml"));
+    let held = backup::hold(&w.paths, &bindings);
+    assert!(held.holds(&small), "the small one is held");
+    assert!(!held.holds(&big), "the big one is not");
 }

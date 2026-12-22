@@ -274,6 +274,9 @@ fn reputation_root(read: crate::contract_reputation::Contracts) -> Value {
     if !read.tiers.is_empty() {
         root.push(("stufen".into(), Value::Object(read.tiers)));
     }
+    if !read.enemies.is_empty() {
+        root.push((versekit_core::contract_enemies::TABLE_FIELD.into(), Value::Object(read.enemies)));
+    }
     Value::Object(root)
 }
 
@@ -444,6 +447,35 @@ fn finish_with(paths: &Paths, mut new: Stand, guards: &[list_guard::Triggered]) 
     Some(comparison)
 }
 
+/// Whether the stand of the build in `game` was kept by this reader from this very archive file (its size and
+/// time): reading the whole archive again would bring the same stand.
+fn kept_already(paths: &Paths, game: &GameData) -> bool {
+    let Some(build) = game.scmdb_build().or_else(|| game.version().map(str::to_string)) else { return false };
+    let Some(channel) = game
+        .channel_folder()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(crate::channel_of)
+        .map(|channel| channel.to_ascii_uppercase())
+    else {
+        return false;
+    };
+    let stamp = jsonio::dumps(&list::file_stamp(game.archive_path()), None, true);
+    kept_with(paths, &channel, &build, &stamp)
+}
+
+/// Whether the stand of `build` on `channel` is kept whole, read by this reader from an archive file with `stamp`
+/// (size and time): a stand with a list that could not be read, one without the count of its failures, or one
+/// without areas is read again.
+fn kept_with(paths: &Paths, channel: &str, build: &str, stamp: &str) -> bool {
+    stands::load(paths, channel, build).is_some_and(|kept| {
+        kept.reader == READER
+            && kept.archive_stamp == stamp
+            && kept.probe.get(stands::PROBE_FAILED) == Some(&0)
+            && !kept.areas.is_empty()
+    })
+}
+
 /// Reads the stand of the archive and keeps it ([`finish`]). Waits while the game or the launcher has the archive.
 pub fn record(host: &Host, archive: &Path) -> Option<Comparison> {
     let paths = Paths::new(host.clone());
@@ -454,6 +486,10 @@ pub fn record(host: &Host, archive: &Path) -> Option<Comparison> {
             return None;
         }
     };
+    // The same build, read by the same reader from the same archive file, is kept already: nothing is read.
+    if kept_already(&paths, &game) {
+        return None;
+    }
     let topic = versekit_core::archive_lock::reading_for("stand");
     let stand = read_stand(&game, &today());
     drop(topic);
@@ -470,6 +506,11 @@ pub fn record(host: &Host, archive: &Path) -> Option<Comparison> {
 
 /// One reading at a time: a second ask while one runs is dropped, the next build asks again.
 static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the thread of [`record_in_background`] reads a stand now.
+pub fn reading_now() -> bool {
+    RUNNING.load(Ordering::SeqCst)
+}
 
 /// Starts [`record`] in a thread of its own.
 pub fn record_in_background(host: Host, archive: PathBuf) {

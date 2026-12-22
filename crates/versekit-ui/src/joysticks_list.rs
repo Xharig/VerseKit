@@ -71,7 +71,10 @@ pub struct Names {
     profile: Profile,
     labels: OrderedMap<Label>,
     groups: OrderedMap<Label>,
+    freshness: Freshness,
 }
+
+pub(crate) use versekit_gamedata::control_profile::Freshness;
 
 /// Which binding the table shows.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -192,14 +195,19 @@ impl Default for ListState {
 fn names_key(paths: &Paths, lang: Lang) -> String {
     let archive = paths.archive_file().map(|a| versekit_gamedata::control_profile::mark(std::path::Path::new(&a)));
     let folder = paths.game_folder().unwrap_or_default();
-    format!("{}|{}|{}", lang.code(), archive.unwrap_or_default(), controls::ini_stamp(&folder, lang))
+    // Whether the archive may be read now belongs to it: the names are read anew once the game is closed.
+    let readable = versekit_gamedata::control_profile::archive_readable(paths);
+    format!("{}|{}|{}|{}", lang.code(), archive.unwrap_or_default(), controls::ini_stamp(&folder, lang), readable)
 }
 
 /// Reads the names in the language: the profile from the archive, the texts from the `global.ini` of the game
 /// folder and, where the folder holds none, from the archive.
 fn load_names(paths: &Paths, lang: Lang, key: String) -> Names {
     let _topic = versekit_core::archive_lock::reading_for("controls");
-    let profile = versekit_gamedata::control_profile::profile(paths);
+    // A page of names never waits for the game to close: what was kept of the last reading serves, else the
+    // technical names, and the page says so ([`Names::freshness`]).
+    let readable = versekit_gamedata::control_profile::archive_readable(paths);
+    let (profile, freshness) = versekit_gamedata::control_profile::profile_with(paths, readable);
     let folder = paths.game_folder().unwrap_or_default();
     let (labels, groups) = if controls::ini_texts(&folder, lang).is_empty() {
         let own = match lang {
@@ -208,6 +216,7 @@ fn load_names(paths: &Paths, lang: Lang, key: String) -> Names {
         };
         let texts = paths
             .archive_file()
+            .filter(|_| readable)
             .and_then(|a| versekit_gamedata::GameData::open_file(a).ok())
             .and_then(|game| game.localization(own).ok());
         let text = |k: &str| texts.as_ref().and_then(|t| t.get(k));
@@ -220,13 +229,26 @@ fn load_names(paths: &Paths, lang: Lang, key: String) -> Names {
     for (action, label) in labels.iter() {
         shown.set(action, Label { name: controls::one_line(&label.name), ..label.clone() });
     }
-    Names { key, profile, labels: shown, groups }
+    Names { key, profile, labels: shown, groups, freshness }
 }
 
 impl Names {
     /// Names given as they are (the tests and the pictures of the examples: no archive of the game).
     pub fn fixed(profile: Profile, labels: OrderedMap<Label>, groups: OrderedMap<Label>) -> Names {
-        Names { key: "fixed".into(), profile, labels, groups }
+        Names { key: "fixed".into(), profile, labels, groups, freshness: Freshness::Current }
+    }
+
+    /// The same names as of an archive that cannot be read now (the game runs): `freshness`.
+    #[cfg(test)]
+    pub(crate) fn with_freshness(mut self, freshness: Freshness) -> Names {
+        self.freshness = freshness;
+        self
+    }
+
+    /// How current the names and the factory setting are: `Old` and `Missing` while the game runs and the archive
+    /// cannot be read, a page says that they come once the game is closed.
+    pub(crate) fn freshness(&self) -> Freshness {
+        self.freshness
     }
 
     /// The sources the names were read from: a new text means new names.
@@ -274,7 +296,7 @@ impl ListState {
     #[cfg(test)]
     pub(crate) fn with_names(profile: Profile, labels: OrderedMap<Label>, groups: OrderedMap<Label>) -> ListState {
         ListState {
-            names: Some(Arc::new(Names { key: "fixed".into(), profile, labels, groups })),
+            names: Some(Arc::new(Names::fixed(profile, labels, groups))),
             checked_at: Some(f64::INFINITY),
             pinned: true,
             ..ListState::default()
@@ -549,7 +571,15 @@ pub fn show(
     ui.add_space(GAP);
     let request = draw(ui, scheme, state, paths, data);
     if let Some(request) = request {
-        state.bind.open(&request.action, &request.section, &request.name, &request.device_id, &request.previous);
+        // What the line takes comes from the factory setting of the action (the joystick input it has there), then
+        // from the input the line has now.
+        let factory = names_now
+            .as_ref()
+            .and_then(|n| n.profile.defaults.get(&request.action))
+            .and_then(|fields| fields.iter().find(|(field, _)| field == "joystick"))
+            .map(|(_, input)| input.as_str());
+        let want = versekit_core::input_device::Want::of(factory, Some(&request.previous));
+        state.bind.open(&request.action, &request.section, &request.name, &request.device_id, &request.previous, want);
     }
     let tools_said = state.tools.take_notice();
     let tools_outcome = match (tools_said, tools_changed) {

@@ -583,6 +583,10 @@ pub fn formatted(row: &Row) -> Shown {
 /// The table of an item built with the qualities of `factors`
 /// (`crafting.product_table`): nothing where the item has no values.
 pub fn table(item: &ItemValues, factors: &quality::Factors) -> Vec<Line> {
+    // A property whose ranges mix kinds has no value: no table rather than a number that is not right.
+    if !factors.unsupported.is_empty() {
+        return vec![Line::Info(t("s_wk_werte_gemischt"))];
+    }
     let made = quality::crafted(item, factors);
     lines(item, &made)
 }

@@ -382,3 +382,52 @@ fn the_finder_reads_the_files_of_the_data_folder_and_the_game() {
     assert_eq!(quiet.title.as_deref(), Some("Quiet Work"));
     assert_eq!(quiet.blueprints.as_deref(), Some(&[][..]));
 }
+
+/// The enemies of a title come from the part `gegner` of the table; a title without an entry has none, and the names
+/// of the ships are read only where a table has enemies.
+#[test]
+fn the_enemies_of_the_table_belong_to_their_titles() {
+    use versekit_core::contract_enemies::{Enemies, Entry, Mark, Section, Slot, Wave, entry_value};
+    let same = Entry::Same(Enemies {
+        factions: vec!["Criminal".into()],
+        sections: vec![Section {
+            waves: vec![Wave {
+                name: "Wave1".into(),
+                slots: vec![Slot { choices: vec![Mark::new(Some("Gladius"), Some("Hard"))], low: 1, high: 2 }],
+            }],
+        }],
+    });
+    let mut with = table();
+    with.enemies = vec![("full_title_001".into(), entry_value(&same))];
+    let contracts = contracts(&with, None, &HashMap::new());
+    assert_eq!(by_key(&contracts, "full_title_001").enemies, Some(same));
+    assert_eq!(by_key(&contracts, "quiet_title").enemies, None);
+}
+
+/// A model finds its ship by the id without the maker's code, also where only a variant of the id has that ship; an
+/// id of its own wins over the variant of another, and a key two names share names none.
+#[test]
+fn a_model_is_named_by_the_ship_that_has_its_id() {
+    let home = Dir::new("finder-ship-names");
+    let text = home.path().to_string_lossy().into_owned();
+    let paths = Paths::new(Host::new(Flavor::native(), &[(versekit_core::envvars::ENV_HOME, &text)], &text));
+    let file = paths.app_file(versekit_core::erkul_slots::GAME_SHIPS_FILE);
+    std::fs::create_dir_all(std::path::Path::new(&file).parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        r#"{"schiffe": {
+            "a": {"id": "AEGS_Hammerhead_GS", "name": "Aegis Hammerhead"},
+            "b": {"id": "MISC_Hull_A", "name": "MISC Hull A"},
+            "c": {"id": "DRAK_Cutter", "name": "Drake Cutter"},
+            "d": {"id": "DRAK_Cutter_Base", "name": "Drake Cutter Second"},
+            "e": {"id": "ABCD_Twin", "name": "First Twin"},
+            "f": {"id": "EFGH_Twin", "name": "Second Twin"}}}"#,
+    )
+    .unwrap();
+    let names = ship_names(&paths);
+    let named = |tail: &str| names.get(&enemies::model_key(tail)).map(String::as_str);
+    assert_eq!(named("Hammerhead"), Some("Aegis Hammerhead"));
+    assert_eq!(named("HullA"), Some("MISC Hull A"));
+    assert_eq!(named("Cutter"), Some("Drake Cutter"));
+    assert_eq!(named("Twin"), None);
+}

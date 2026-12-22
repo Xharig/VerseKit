@@ -162,7 +162,7 @@ fn the_ini_keeps_the_first_line_of_a_key() {
 
 #[test]
 fn the_file_is_written_once_per_state_of_the_archive() {
-    let dir = std::env::temp_dir().join(format!("versekit-waren-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("versekit-waren-{}", versekit_core::testdir::run_tag()));
     std::fs::create_dir_all(&dir).expect("dir");
     let archive = dir.join("Data.p4k");
     std::fs::write(&archive, b"archive").expect("archive");
@@ -205,7 +205,7 @@ fn the_file_is_written_once_per_state_of_the_archive() {
 
 #[test]
 fn far_fewer_goods_than_the_file_holds_leave_the_file_as_it_is() {
-    let dir = std::env::temp_dir().join(format!("versekit-waren-fewer-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("versekit-waren-fewer-{}", versekit_core::testdir::run_tag()));
     std::fs::create_dir_all(&dir).expect("dir");
     let archive = dir.join("Data.p4k");
     std::fs::write(&archive, b"archive").expect("archive");

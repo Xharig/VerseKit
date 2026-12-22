@@ -469,7 +469,7 @@ impl UpdateUi {
         );
         // The same offer as the thread of the overlay counts, so that both keep the same moment.
         let offered = updater::known_newer(paths, &self.env.own_version).is_some();
-        self.offered_since = auto_update::offered_since(paths, &self.env.own_version, offered, updater::now());
+        self.offered_since = auto_update::offered_since_late(paths, &self.env.own_version, offered, updater::now());
     }
 
     /// The remembered releases, for the page „Was ist neu“.

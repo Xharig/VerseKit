@@ -159,8 +159,8 @@ deutsch.CannotCheck=Es lässt sich nicht prüfen, ob VerseKit noch läuft.%n%nBi
 english.CannotCheck=It cannot be checked whether VerseKit is still running.%n%nPlease close VerseKit yourself if it runs: right-click the VerseKit icon in the notification area next to the clock, then "Quit". Then click "Retry".
 deutsch.NetworkStays=Dein Datenordner auf dem Netzlaufwerk wird nicht angefasst und bleibt liegen:%n%n%1
 english.NetworkStays=Your data folder on the network drive is not touched and stays:%n%n%1
-deutsch.DeleteDataQuestion=Sollen auch deine VerseKit-Daten gelöscht werden?%n%nDazu gehören deine Baupläne, dein Lager, deine Einstellungen und alles andere, was VerseKit gespeichert hat. Gelöscht werden VerseKits Ordner und Dateien mit VerseKits Dateinamen an diesen Orten:%n%n%1%nAndere Dateien bleiben.%n%n%2Auch VerseKits eigene Sicherungen (vom ersten Start und vor Updates) werden gelöscht. Das lässt sich nicht rückgängig machen. Wähle „Nein“, wenn du VerseKit später wieder installieren und deine Daten behalten willst.
-english.DeleteDataQuestion=Also delete your VerseKit data?%n%nThis includes your blueprints, your inventory, your settings and everything else VerseKit has saved. VerseKit's folders and the files with VerseKit's file names are deleted, at these places:%n%n%1%nOther files stay.%n%n%2VerseKit's own backups (from the first start and before updates) are deleted too. This cannot be undone. Choose "No" if you want to install VerseKit again later and keep your data.
+deutsch.DeleteDataQuestion=Sollen auch deine VerseKit-Daten gelöscht werden?%n%nDazu gehören deine Baupläne, dein Lager, deine Einstellungen und alles andere, was VerseKit gespeichert hat. Gelöscht werden VerseKits Ordner und Dateien mit VerseKits Dateinamen an diesen Orten:%n%n%1%nAndere Dateien bleiben.%n%n%2Auch VerseKits eigene Sicherungen (die automatischen, vom ersten Start, vor Updates und vor einem Versionswechsel) werden gelöscht. Das lässt sich nicht rückgängig machen. Wähle „Nein“, wenn du VerseKit später wieder installieren und deine Daten behalten willst.
+english.DeleteDataQuestion=Also delete your VerseKit data?%n%nThis includes your blueprints, your inventory, your settings and everything else VerseKit has saved. VerseKit's folders and the files with VerseKit's file names are deleted, at these places:%n%n%1%nOther files stay.%n%n%2VerseKit's own backups (the automatic ones, from the first start, before updates and before a change of version) are deleted too. This cannot be undone. Choose "No" if you want to install VerseKit again later and keep your data.
 deutsch.DeletingData=VerseKit-Daten werden gelöscht …
 english.DeletingData=Deleting VerseKit data …
 deutsch.MissingIntro=VerseKit ist installiert. An einer Stelle hat Windows Setup aber den Zugriff verweigert (oft ist das ein Virenschutz):
@@ -179,6 +179,8 @@ deutsch.BackingUp=Sicherung wird angelegt …
 english.BackingUp=Making the backup…
 deutsch.BackupMade=Deine Sicherung liegt hier:%n%n%1%n%nSie bleibt liegen, auch wenn VerseKit und die Daten gelöscht werden.
 english.BackupMade=Your backup is here:%n%n%1%n%nIt stays, also when VerseKit and the data are deleted.
+deutsch.BackupsMade=Deine Sicherungen liegen hier, eine Datei für jeden Datenordner:%n%n%1%n%nSie bleiben liegen, auch wenn VerseKit und die Daten gelöscht werden.
+english.BackupsMade=Your backups are here, one file for each data folder:%n%n%1%n%nThey stay, also when VerseKit and the data are deleted.
 deutsch.BackupFailed=Die Sicherung konnte nicht angelegt werden. Deine Daten wurden deshalb nicht gelöscht und liegen noch an ihrem Platz. Du kannst die Sicherung in VerseKit selbst anlegen und danach noch einmal deinstallieren.
 english.BackupFailed=The backup could not be made. Your data were therefore not deleted and are still where they were. You can make the backup in VerseKit itself and uninstall again afterwards.
 deutsch.DeleteDataFailed=Ein Teil deiner VerseKit-Daten konnte nicht gelöscht werden (vielleicht ist eine Datei noch geöffnet). Er liegt noch an den genannten Orten und kann von Hand gelöscht werden.
@@ -917,9 +919,9 @@ end;
 function BackupBeforeRemoval(): Boolean;
 var
   Wanted: Boolean;
-  Answer: String;
+  Answer, Made, Said: String;
   Lines: TArrayOfString;
-  Code: Integer;
+  Code, Count, I: Integer;
 begin
   Result := True;
 #ifdef TestRun
@@ -932,8 +934,26 @@ begin
   UninstallProgressForm.StatusLabel.Caption := CustomMessage('BackingUp');
   Answer := ExpandConstant('{tmp}\backup.txt');
   Code := RunOnData('--eigene-daten-sichern ' + AddQuotes(Answer));
-  if (Code = 0) and LoadStringsFromFile(Answer, Lines) and (GetArrayLength(Lines) > 0) then
-    SuppressibleMsgBox(FmtMessage(CustomMessage('BackupMade'), [Trim(Lines[0])]), mbInformation, MB_OK, IDOK)
+  Made := '';
+  Count := 0;
+  if (Code = 0) and LoadStringsFromFile(Answer, Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do
+      if Trim(Lines[I]) <> '' then
+      begin
+        if Count > 0 then
+          Made := Made + #13#10;
+        Made := Made + Trim(Lines[I]);
+        Count := Count + 1;
+      end;
+  if Count > 0 then
+  begin
+    { One file for the data folder, and one more for each other data folder that is removed too. }
+    if Count > 1 then
+      Said := CustomMessage('BackupsMade')
+    else
+      Said := CustomMessage('BackupMade');
+    SuppressibleMsgBox(FmtMessage(Said, [Made]), mbInformation, MB_OK, IDOK);
+  end
   else if Code <> 3 then
   begin
     SuppressibleMsgBox(CustomMessage('BackupFailed'), mbError, MB_OK, IDOK);

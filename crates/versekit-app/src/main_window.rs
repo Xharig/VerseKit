@@ -167,6 +167,82 @@ fn hidden_without_overlay(shown: bool, overlay: Option<isize>) -> Watch {
     }
 }
 
+/// Set by the watch of a hidden window ([`keep_watch`]) when no overlay runs any more; the window ends with its next
+/// `logic` (which eframe also runs for a window out of sight) or frame.
+static END_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a watch of a hidden window runs already.
+static WATCHING: AtomicBool = AtomicBool::new(false);
+
+/// Looks without an overlay in a row before a hidden window ends: an overlay that starts anew (an update, a
+/// restart) is back within that time and the window stays.
+const GRACE_LOOKS: u32 = 3;
+
+/// Looks the end of a hidden window may take on its own before the window is shown, so that a frame can end it.
+const FALLBACK_LOOKS: u32 = 5;
+
+/// Watches a hidden window from a thread of its own, once per `pause`. ⚠ A window out of sight gets no frame of its
+/// page (`App::ui`), so a watch there could never see that the overlay ended: the window would stay out of sight
+/// for good, holding the program and the single instance. Once the window is on screen again the watch is done;
+/// once no overlay has run for `grace` looks in a row, `end` is called, once.
+fn keep_watch(
+    shown: impl Fn() -> bool,
+    overlay_runs: impl Fn() -> bool,
+    pause: impl Fn(),
+    grace: u32,
+    end: impl FnOnce(),
+) {
+    let mut gone = 0;
+    loop {
+        pause();
+        if shown() {
+            return;
+        }
+        if overlay_runs() {
+            gone = 0;
+            continue;
+        }
+        gone += 1;
+        if gone >= grace {
+            end();
+            return;
+        }
+    }
+}
+
+/// Starts the watch of the hidden window `hwnd` ([`keep_watch`]); one at a time. The end is asked of `logic`
+/// ([`END_ASKED`]), woken by a repaint; only when that does not come (a window out of sight may get no redraw) the
+/// window is shown, and its frame ends it.
+fn watch_hidden_window(hwnd: isize, ctx: egui::Context) {
+    if WATCHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("hidden-window-watch".into()).spawn(move || {
+        keep_watch(
+            || window_signal::is_shown(hwnd),
+            || window_signal::find(Role::Overlay).is_some(),
+            || std::thread::sleep(OVERLAY_WATCH),
+            GRACE_LOOKS,
+            || {
+                END_ASKED.store(true, Ordering::SeqCst);
+                for _ in 0..FALLBACK_LOOKS {
+                    ctx.request_repaint();
+                    std::thread::sleep(OVERLAY_WATCH);
+                    if !END_ASKED.load(Ordering::SeqCst) {
+                        return;
+                    }
+                }
+                window_signal::bring_to_front(hwnd);
+                ctx.request_repaint();
+            },
+        );
+        WATCHING.store(false, Ordering::SeqCst);
+    });
+    if spawned.is_err() {
+        WATCHING.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Does the player's closing only take the window out of sight? Where the overlay runs (`overlay`) and it has its
 /// icon next to the clock to bring the window back (`windows`). Elsewhere there is no such icon: the window ends,
 /// as 4.12 does there, and the gear of the overlay or a second start opens a new one.
@@ -183,6 +259,23 @@ impl MainWindow {
 }
 
 impl eframe::App for MainWindow {
+    /// Runs after eframe saved its state and before the window's pages are dropped (the notes and the ship names
+    /// write what is still waiting in their `drop`, and keep doing so): from here the big read-only tables (the
+    /// contract index, the language texts) are not freed piece by piece any more, the process takes its memory
+    /// back at once.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        versekit_core::deferred::begin_shutdown();
+    }
+
+    /// Runs for a window out of sight too (no frame of its page does): the end the watch of a hidden window asked
+    /// for ([`keep_watch`]) is done here, with no window shown for it.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if END_ASKED.swap(false, Ordering::SeqCst) {
+            trail::step("Fenster verborgen und kein Overlay mehr (Wache): endet");
+            self.end(ctx);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         // File dialogs open above this window.
         versekit_ui::file_dialog::remember_parent(frame);
@@ -236,6 +329,7 @@ impl eframe::App for MainWindow {
         // The player closes the window: with an overlay running it only goes out of sight on Windows (the program
         // goes on, as 4.12 does with its overlay); no closing while the backup works, since a cut file would be
         // the result.
+        let mut just_hid = false;
         if ui.input(|i| i.viewport().close_requested()) {
             let ending = self.ending || self.signals.ended();
             let way_back = !ending && hides_on_close(cfg!(windows), window_signal::find(Role::Overlay).is_some());
@@ -245,6 +339,8 @@ impl eframe::App for MainWindow {
                 Closing::Close => {}
                 Closing::Hide => {
                     self.hidden = true;
+                    just_hid = true;
+                    watch_hidden_window(self.hwnd, ui.ctx().clone());
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
                 }
@@ -258,7 +354,9 @@ impl eframe::App for MainWindow {
         // Out of sight, the window watches the overlay that can bring it back: with the overlay gone (ended without
         // reaching this window, or ended right after the player closed this one) nothing could show it again, and
         // it would hold the program file and its ports. Then it ends as the overlay would have ended it.
-        if self.hidden {
+        // ⚠ Not in the frame that hides the window: it is on screen until the command is carried out, and the
+        // watch would take it for shown again and stop.
+        if self.hidden && !just_hid {
             match hidden_without_overlay(window_signal::is_shown(self.hwnd), window_signal::find(Role::Overlay)) {
                 Watch::Shown => {
                     self.hidden = false;
@@ -569,6 +667,7 @@ pub fn run(args: &[String]) -> eframe::Result {
     );
     // The steps of counting still pending are done before the process ends, for a limited time.
     versekit_core::usage::finish(versekit_core::usage::FINISH_WAIT);
+    versekit_core::late_write::finish(versekit_core::late_write::FINISH_WAIT);
     ended
 }
 
@@ -627,6 +726,41 @@ mod tests {
         assert_eq!(hidden_without_overlay(false, None), Watch::Alone, "hidden, no overlay: the window ends");
         assert_eq!(hidden_without_overlay(true, None), Watch::Shown, "on screen again, overlay or not");
         assert_eq!(hidden_without_overlay(true, Some(9)), Watch::Shown);
+    }
+
+    /// The watch of a hidden window as a run of looks: `overlay` says for every look whether the overlay runs,
+    /// `shown_at` the look at which the window is on screen again. Returns the looks made and whether it ended.
+    fn watch_run(overlay: &[bool], shown_at: Option<usize>) -> (usize, bool) {
+        use std::cell::Cell;
+        let looks = Cell::new(0);
+        let ended = Cell::new(false);
+        keep_watch(
+            || shown_at.is_some_and(|at| looks.get() >= at),
+            || overlay.get(looks.get().saturating_sub(1)).copied().unwrap_or(false),
+            || looks.set(looks.get() + 1),
+            GRACE_LOOKS,
+            || ended.set(true),
+        );
+        (looks.get(), ended.get())
+    }
+
+    /// ⚠ The frames of a hidden window do not run (`App::ui`), so the watch is a thread of its own: it ends the
+    /// window once the overlay stays away, in either order of the two closings, and not when the window is shown
+    /// again first or the overlay is back within the grace.
+    #[test]
+    fn the_watch_of_a_hidden_window_ends_it_once_the_overlay_stays_away() {
+        // Window hidden, then the overlay ends (the order of an end by the player: window, then overlay).
+        let (looks, ended) = watch_run(&[true, true, false, false, false, false], None);
+        assert_eq!((looks, ended), (5, true), "ends at the third look in a row without an overlay");
+        // Overlay ended first, then the window was hidden: no overlay from the first look on.
+        let (looks, ended) = watch_run(&[], None);
+        assert_eq!((looks, ended), (GRACE_LOOKS as usize, true), "ends after the grace, at once when it is gone");
+        // The overlay starts anew within the grace: the window stays, and ends only after a whole grace without.
+        let (looks, ended) = watch_run(&[true, false, false, true, true, false, false, false], None);
+        assert_eq!((looks, ended), (8, true), "a short gap does not end it");
+        // Shown again by the player while the overlay is away: nothing ends.
+        let (looks, ended) = watch_run(&[true, false, false], Some(2));
+        assert_eq!((looks, ended), (2, false), "on screen again: done, no end");
     }
 
     #[test]

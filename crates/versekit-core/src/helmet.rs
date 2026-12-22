@@ -124,6 +124,8 @@ pub struct Helmet {
     /// The number of the own body last brought.
     body: Option<String>,
     worn: Worn,
+    /// The weapons carried, read from the same lines.
+    weapons: crate::weapons::Weapons,
 }
 
 impl Helmet {
@@ -131,9 +133,15 @@ impl Helmet {
         self.worn
     }
 
+    /// The classes of the weapons carried, the one in the hand first.
+    pub fn weapons(&self) -> Vec<String> {
+        self.weapons.carried()
+    }
+
     /// Takes the lines of `text`; only lines of the player `own` count (every player without a name). `now` stands
     /// for the moment of a line without a stamp. Gives whether the state changed.
     pub fn take(&mut self, text: &str, own: Option<&str>, now: i64) -> bool {
+        self.weapons.take(text, own);
         if !text.contains(ATTACHMENT_MARK) && !text.contains(CORPSE_MARK) {
             return false;
         }

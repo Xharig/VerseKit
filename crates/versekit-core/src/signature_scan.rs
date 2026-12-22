@@ -129,6 +129,8 @@ pub fn legacy_rows(on: bool) {
 /// Show the number read when the sure digits say something else than the snapped value.
 const FREE_WINS: bool = true;
 const FREE_MARGIN: f64 = 0.06;
+/// The most the snapped value may be off for a freely read number outside the list of possible values.
+const FREE_OUTSIDE_MAX: f64 = 0.10;
 
 /// The search area for the pill in the game window: left, top, width, height as shares.
 pub const SEARCH_AREA: (f64, f64, f64, f64) = (0.2, 0.1, 0.6, 0.75);
@@ -1300,6 +1302,12 @@ fn match_table(table: &[Column], values: &[u64]) -> (Option<u64>, f64) {
     if let Some(free) = free_reading(table).and_then(|free| on_five_grid(table, values, free))
         && free != value
     {
+        // ⚠ A number the list does not hold is shown only when the snapped value fits closely: of the 50 pictures
+        // of one player there was one right reading outside the list (0.065) and one wrong (0.148, a pixel font
+        // read as 11615 for 10800). Silent is better than wrong.
+        if !values.contains(&free) && best > FREE_OUTSIDE_MAX {
+            return (None, best);
+        }
         return (FREE_WINS.then_some(free), best);
     }
     (Some(value), best)

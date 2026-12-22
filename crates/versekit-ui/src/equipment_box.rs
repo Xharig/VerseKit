@@ -76,6 +76,15 @@ pub struct RecipeInfo {
     pub blueprint: String,
     /// The slots of the first tier of the recipe, by their English name.
     pub slots: Vec<String>,
+    /// The recipe and the item it makes, for the values at the qualities set; `None` where either is unknown.
+    pub made: Option<std::sync::Arc<MadeBy>>,
+}
+
+/// A recipe with the item it makes: what the values of a built part are calculated from.
+#[derive(Clone, Debug)]
+pub struct MadeBy {
+    pub recipe: versekit_gamedata::values::Recipe,
+    pub item: versekit_gamedata::values::ItemValues,
 }
 
 /// The recipe of a part, by its identifier or else by its name.
@@ -2010,6 +2019,7 @@ mod tests {
             basis: "New Shield".into(),
             blueprint: "bp-shield".into(),
             slots: Vec::new(),
+            made: None,
         }];
         let extra = Extra { recipes, ..Extra::default() };
         let shown = |asked: &str| {
@@ -2179,6 +2189,7 @@ mod tests {
             basis: "New Shield Of A Very Long Blueprint Name".into(),
             blueprint: "bp-shield".into(),
             slots: vec!["Frame".into(), "Emitter Housing".into()],
+            made: None,
         }];
         let scheme = versekit_core::theme::current();
         let mut findings = Vec::new();
@@ -2478,6 +2489,7 @@ mod tests {
                 basis: "New Shield".into(),
                 blueprint: "bp-shield".into(),
                 slots: vec!["Frame".into(), "Emitter Housing".into()],
+                made: None,
             }];
             let ship = entry(
                 r#"{"name": "Test Ship", "hersteller": "", "kurz": "test_ship", "belegung": {
@@ -3915,5 +3927,156 @@ mod tests {
         let (_, _, action) =
             box_frames(&stores, &extra, &ship, &mut state, click_on(&buttons, &t("s_wk_code_anlegen")));
         assert!(matches!(action, Some(Action::AddShared { .. })), "{action:?}");
+    }
+
+    /// A recipe whose one slot "Frame" scales the shield strength from 0.9 (quality 0) to 1.1 (quality 1000), with
+    /// the shield it makes: what the values of a built part are worked out from.
+    fn made_by_a_frame() -> std::sync::Arc<MadeBy> {
+        use versekit_gamedata::values::{ItemType, ItemValues, Modifier, Recipe, RecipeTier, Slot, SlotOption, Stat};
+        let frame = Slot {
+            name: "Frame".into(),
+            options: vec![SlotOption { material: Some("Frame".into()), ..SlotOption::default() }],
+            modifiers: vec![Modifier {
+                property_key: "shield_maxhealth".into(),
+                start_quality: 0.0,
+                end_quality: 1000.0,
+                at_start: 0.9,
+                at_end: 1.1,
+                ..Modifier::default()
+            }],
+        };
+        let recipe =
+            Recipe { tiers: vec![RecipeTier { slots: vec![frame], ..RecipeTier::default() }], ..Recipe::default() };
+        let item = ItemValues {
+            item_type: ItemType::ShipComponent,
+            attach_type: Some("Shield".into()),
+            cg_item_type: Some("Shield".into()),
+            stats: [(Stat::ShieldHealth, 1000.0), (Stat::ShieldRegen, 100.0)].into_iter().collect(),
+            ..ItemValues::default()
+        };
+        std::sync::Arc::new(MadeBy { recipe, item })
+    }
+
+    /// Every text the box shows with the quality of the Frame at `quality` (`None`: no values known for the part).
+    fn texts_at(quality: u32, made: Option<std::sync::Arc<MadeBy>>) -> Vec<String> {
+        let stores = Stores::load(&folder_with("werte-der-ausstattung", TURRET_SLOTS));
+        let ctx = egui::Context::default();
+        crate::install(&ctx);
+        ctx.enable_accesskit();
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
+        let recipes = vec![RecipeInfo {
+            entity: "new-shield".into(),
+            basis: "New Shield".into(),
+            blueprint: "bp-shield".into(),
+            slots: vec!["Frame".into()],
+            made,
+        }];
+        let extra = Extra { recipes, ..Extra::default() };
+        let ship = entry(&format!(
+            r#"{{"name": "Test Ship", "hersteller": "", "kurz": "test_ship", "belegung": {{
+                "s1": {{"ref": "new-shield", "name": "New Shield", "weg": "bauen"}}}},
+                "ausstattungen": [{{"name": "Standard", "active": true, "slots": [
+                    {{"portPath": "s1", "itemGuid": "new-shield", "acquisition": "crafted", "quality": {{"Frame": {quality}}}}}]}}]}}"#
+        ));
+        let mut state = EquipmentState { open_all: true, ..EquipmentState::default() };
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 2400.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let scheme = versekit_core::theme::current();
+                let box_ctx = Ctx { stores: &stores, extra: &extra, sources: &Fake, paths: None, others: None };
+                show(ui, scheme, &box_ctx, &mut state, &ship, "key", false);
+            });
+            output.textures_delta.clear();
+            texts = output
+                .platform_output
+                .accesskit_update
+                .map(|update| {
+                    update
+                        .nodes
+                        .iter()
+                        .flat_map(|(_, n)| [n.label().map(str::to_string), n.value().map(str::to_string)])
+                        .flatten()
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        texts
+    }
+
+    /// The box with the values of a built part in a light and a dark scheme, wide and narrow, with made-up data; kept
+    /// where `VERSEKIT_PICTURES` names a folder, to be looked at.
+    #[test]
+    fn pictures_of_the_values_of_a_built_part() {
+        use egui_kittest::TestRenderer as _;
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let stores = Stores::load(&folder_with("werte-bilder", TURRET_SLOTS));
+        let recipes = vec![RecipeInfo {
+            entity: "new-shield".into(),
+            basis: "New Shield".into(),
+            blueprint: "bp-shield".into(),
+            slots: vec!["Frame".into()],
+            made: Some(made_by_a_frame()),
+        }];
+        let extra = Extra { recipes, ..Extra::default() };
+        let ship = entry(
+            r#"{"name": "Test Ship", "hersteller": "", "kurz": "test_ship", "belegung": {
+                "s1": {"ref": "new-shield", "name": "New Shield", "weg": "bauen"}},
+                "ausstattungen": [{"name": "Standard", "active": true, "slots": [
+                    {"portPath": "s1", "itemGuid": "new-shield", "acquisition": "crafted", "quality": {"Frame": 900}}]}]}"#,
+        );
+        for scheme_id in ["original", "krt"] {
+            versekit_core::theme::set_thread_current(scheme_id);
+            for width in [900.0_f32, 520.0] {
+                let ctx = egui::Context::default();
+                crate::install(&ctx);
+                ctx.all_styles_mut(|style| style.animation_time = 0.0);
+                let size = egui::vec2(width, 1400.0);
+                let mut state = EquipmentState { open_all: true, ..EquipmentState::default() };
+                let mut atlas = crate::test_picture::Atlas::default();
+                let mut output = None;
+                for _ in 0..4 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                        ..Default::default()
+                    };
+                    let mut drawn = ctx.run_ui(input, |ui| {
+                        let scheme = versekit_core::theme::current();
+                        let box_ctx = Ctx { stores: &stores, extra: &extra, sources: &Fake, paths: None, others: None };
+                        show(ui, scheme, &box_ctx, &mut state, &ship, "key", false);
+                    });
+                    atlas.handle_delta(&mut drawn.textures_delta);
+                    output = Some(drawn);
+                }
+                let ground = crate::color(versekit_core::theme::current().bg);
+                let image = crate::test_picture::picture(&ctx, &output.expect("frames"), &atlas, size, 1.0, ground);
+                crate::test_picture::keep(&image, &format!("ausstattung-werte-{scheme_id}-{width}.png"));
+            }
+        }
+        versekit_core::theme::set_thread_current("original");
+    }
+
+    /// The values table of a built part follows the qualities set: a better Frame shows a stronger shield, a part
+    /// without a recipe says its values are unknown.
+    #[test]
+    fn the_values_of_a_built_part_follow_the_quality_set() {
+        let _language = crate::language_lock();
+        versekit_core::language::set_thread_language(versekit_core::language::Choice::De);
+        let low = texts_at(200, Some(made_by_a_frame()));
+        let high = texts_at(900, Some(made_by_a_frame()));
+        let heading = t("s_wk_werte");
+        assert!(low.contains(&heading), "the heading of the values: {low:?}");
+        // The strength of 1000 is scaled by 0.94 at quality 200 and by 1.08 at quality 900.
+        let shows = |texts: &[String], figure: &str| texts.iter().any(|text| text == figure);
+        assert!(shows(&low, "940") && !shows(&low, "1080"), "the strength at quality 200: {low:?}");
+        assert!(shows(&high, "1080") && !shows(&high, "940"), "the strength at quality 900: {high:?}");
+        assert!(shows(&low, &t("s_ps_schild_hp")), "a shield shows its strength: {low:?}");
+        assert!(!low.iter().any(|text| text.contains(&t("s_ps_dps"))), "no figures of a weapon: {low:?}");
+        let unknown = texts_at(200, None);
+        assert!(unknown.contains(&t("s_wk_werte_unbekannt")), "{unknown:?}");
     }
 }

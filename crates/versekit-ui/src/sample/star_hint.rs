@@ -36,7 +36,7 @@ impl SamplePage {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |passed| i64::try_from(passed.as_secs()).unwrap_or(0));
-        self.star_hint = star_hint::due(&store.paths, now);
+        self.star_hint = star_hint::due_late(&store.paths, now);
         self.star_hint
     }
 
@@ -56,7 +56,7 @@ impl SamplePage {
         if !self.star_told {
             self.star_told = true;
             if let Some(store) = &self.store {
-                star_hint::shown(&store.paths);
+                star_hint::shown_late(&store.paths);
             }
         }
         let (open, never) = egui::Area::new(egui::Id::unique("stern-hinweis"))
@@ -143,7 +143,8 @@ mod tests {
         let mut bench = Bench::new(page);
         let texts = bench.settle();
         assert!(shows(&texts, &language::t("s_stern_weg")), "{texts:?}");
-        // Seen is used up, even without a click.
+        // Seen is used up, even without a click (written by the thread of the late writes).
+        versekit_core::late_write::finish(std::time::Duration::from_secs(10));
         assert!(!page_on(&dir).open_star_hint(), "once");
         bench.click(&language::t("s_stern_knopf"));
         assert_eq!(bench.page.folders_opened, [star_hint::ADDRESS]);

@@ -1,0 +1,132 @@
+[
+ {
+  "datei": "de_camera_screenshot",
+  "name": "Screenshot",
+  "symbol": "camera"
+ },
+ {
+  "datei": "de_eraser_leeren",
+  "name": "Leeren",
+  "symbol": "eraser"
+ },
+ {
+  "datei": "de_external_link_github",
+  "name": "GitHub",
+  "symbol": "external-link"
+ },
+ {
+  "datei": "de_external_link_webseite",
+  "name": "Webseite",
+  "symbol": "external-link"
+ },
+ {
+  "datei": "de_eye_freelook",
+  "name": "Freelook",
+  "symbol": "eye"
+ },
+ {
+  "datei": "de_factory_raffinerie",
+  "name": "Raffinerie",
+  "symbol": "factory"
+ },
+ {
+  "datei": "de_file_text_anleitung",
+  "name": "Anleitung",
+  "symbol": "file-text"
+ },
+ {
+  "datei": "de_info_fragen",
+  "name": "Fragen",
+  "symbol": "info"
+ },
+ {
+  "datei": "de_radar_signatur",
+  "name": "Signatur",
+  "symbol": "radar"
+ },
+ {
+  "datei": "de_scan_text_bauplan",
+  "name": "Bauplan",
+  "symbol": "scan-text"
+ },
+ {
+  "datei": "de_search_handle",
+  "name": "Handle",
+  "symbol": "search"
+ },
+ {
+  "datei": "de_users_staffellager",
+  "name": "Staffellager",
+  "symbol": "users"
+ },
+ {
+  "datei": "de_warehouse_mein_lager",
+  "name": "Mein Lager",
+  "symbol": "warehouse"
+ },
+ {
+  "datei": "en_camera_screenshot",
+  "name": "Screenshot",
+  "symbol": "camera"
+ },
+ {
+  "datei": "en_eraser_clear",
+  "name": "Clear",
+  "symbol": "eraser"
+ },
+ {
+  "datei": "en_external_link_github",
+  "name": "GitHub",
+  "symbol": "external-link"
+ },
+ {
+  "datei": "en_external_link_website",
+  "name": "Website",
+  "symbol": "external-link"
+ },
+ {
+  "datei": "en_eye_freelook",
+  "name": "Freelook",
+  "symbol": "eye"
+ },
+ {
+  "datei": "en_factory_refinery",
+  "name": "Refinery",
+  "symbol": "factory"
+ },
+ {
+  "datei": "en_file_text_guide",
+  "name": "Guide",
+  "symbol": "file-text"
+ },
+ {
+  "datei": "en_info_faq",
+  "name": "FAQ",
+  "symbol": "info"
+ },
+ {
+  "datei": "en_radar_signature",
+  "name": "Signature",
+  "symbol": "radar"
+ },
+ {
+  "datei": "en_scan_text_blueprint",
+  "name": "Blueprint",
+  "symbol": "scan-text"
+ },
+ {
+  "datei": "en_search_handle",
+  "name": "Handle",
+  "symbol": "search"
+ },
+ {
+  "datei": "en_users_org_storage",
+  "name": "Org Storage",
+  "symbol": "users"
+ },
+ {
+  "datei": "en_warehouse_my_storage",
+  "name": "My Storage",
+  "symbol": "warehouse"
+ }
+]

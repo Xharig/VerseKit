@@ -914,6 +914,53 @@ fn the_backup_before_the_removal_lies_beside_the_data_reads_back_and_stays_when_
     assert!(Path::new(&first).is_file() && Path::new(&second).is_file(), "the backups stay");
 }
 
+/// A data folder under an earlier name that stayed beside the current one goes too, so it is saved too: one backup
+/// beside each, each read back, none over another; an empty one needs none, and what is saved stays when the data go.
+#[test]
+fn an_old_data_folder_beside_the_current_one_is_backed_up_before_it_goes() {
+    let dir = Dir::new("daten-sichern-alt");
+    let root = dir.path();
+    let paths = machine(root);
+    let documents = root.join("home").join("Dokumente");
+    let current = documents.join(NEW_FOLDER_NAME);
+    let old = documents.join(crate::legacy::DOCUMENTS_FOLDER);
+    let empty = documents.join(EARLIER_FOLDER_NAMES[1]);
+    put(&current.join("Einstellungen").join(SETTINGS_FILE), "{\"sprache\": \"de\"}");
+    put(&current.join("Bauplaene").join("bestand.json"), "{\"neu\": 1}");
+    put(&old.join("Bauplaene").join("bestand.json"), "{\"alt\": 1}");
+    fs::create_dir_all(&empty).unwrap();
+
+    let made = backups_before_removal(&paths, "5.13.0").expect("made");
+    assert_eq!(made.len(), 2, "one for the current folder, one for the old one, none for the empty one: {made:?}");
+    let own = paths.app_folder();
+    assert_eq!(paths.host.flavor.dirname(&made[0]), paths.host.flavor.dirname(&own), "the first beside the current");
+    assert_eq!(paths.host.flavor.dirname(&made[1]), paths.host.flavor.dirname(&old.to_string_lossy()));
+    assert!(
+        made[1].contains(crate::legacy::DOCUMENTS_FOLDER.replace(' ', "-").as_str()),
+        "named after it: {}",
+        made[1]
+    );
+    let first = crate::backup::check(&made[0]).expect("a backup of this program");
+    let second = crate::backup::check(&made[1]).expect("a backup of this program");
+    assert!(first.count >= 2, "{first:?}");
+    assert_eq!(second.count, 1, "the file of the old folder: {second:?}");
+    for file in &made {
+        assert!(
+            !under(&paths, &own, file) && !under(&paths, &old.to_string_lossy(), file),
+            "{file} is in no folder that goes"
+        );
+    }
+
+    // A second run never writes over the first.
+    let again = backups_before_removal(&paths, "5.13.0").expect("made again");
+    assert!(again.iter().all(|file| !made.contains(file)), "{again:?}");
+
+    let removal = remove(&paths).expect("removed");
+    assert!(removal.failed.is_empty(), "{:?}", removal.failed);
+    assert!(!old.join("Bauplaene").join("bestand.json").exists(), "the old data are gone");
+    assert!(made.iter().chain(&again).all(|file| Path::new(file).is_file()), "the backups stay");
+}
+
 /// Without data there is nothing to save and no file is made; a data folder named from outside is refused.
 #[test]
 fn no_backup_is_made_without_data_or_on_a_data_folder_named_from_outside() {

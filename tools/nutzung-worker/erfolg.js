@@ -50,9 +50,13 @@ export function monday(day) {
 // mode 'punkte': Unterschied zweier Anteile in Prozentpunkten.
 // Gibt { art: 'auf' | 'ab' | 'gleich' | 'neu' | 'keiner', pfeil, text } zurück;
 // der Pfeil steht immer auch als Zeichen da, nie nur als Farbe.
-export function trend(now, before, mode) {
+// `from` (optional) ist der Tag als Text („21.12.“), ab dem der Vergleich geht (compareFrom);
+// ohne ihn heißt es nur, dass davor noch nicht gezählt wurde.
+export function trend(now, before, mode, from) {
   if (now === null || now === undefined) return { art: 'keiner', pfeil: '', text: 'noch kein Vergleich' };
-  if (before === null || before === undefined) return { art: 'keiner', pfeil: '', text: 'noch kein Vorzeitraum' };
+  if (before === null || before === undefined) {
+    return { art: 'keiner', pfeil: '', text: from ? 'Vergleich ab ' + from : 'davor noch nicht gezählt' };
+  }
   if (mode === 'punkte') {
     const d = Math.round((now - before) * 100);
     if (d === 0) return { art: 'gleich', pfeil: '=', text: 'gleich wie im Vorzeitraum' };
@@ -82,6 +86,20 @@ export function activeSpan(sums, days, prev) {
   const avg = (list) => list.reduce((a, t) => a + (per[t] || 0), 0) / list.length;
   if (first === null || first > days[days.length - 1]) return { jetzt: null, vorher: null };
   return { jetzt: avg(days), vorher: first <= prev[0] ? avg(prev) : null };
+}
+
+// Erster Tag mit mindestens einer Meldung (`sums` = [{ tag, n }]), oder null.
+export function firstActive(sums) {
+  let first = null;
+  for (const r of sums) if (r.n > 0 && (first === null || r.tag < first)) first = r.tag;
+  return first;
+}
+
+// Der Tag, an dem man auf der Seite den Vergleich zum ersten Mal sieht: Der Zeitraum von `n` Tagen
+// endet gestern, sein Vorzeitraum beginnt heute − 2n und muss ganz ab dem Zählbeginn `first` liegen,
+// also heute = first + 2n. Ohne Zählbeginn null.
+export function compareFrom(first, n) {
+  return first === null || first === undefined ? null : dayBefore(first, -(2 * n));
 }
 
 // Erster Tag, an dem überhaupt ein Alter gemeldet wurde (ab VerseKit 5.2), oder null.
@@ -628,4 +646,5 @@ export function sortRows(rows, key, dir) {
 export const ERFOLG = [dayBefore, spanDays, lastDays, prevSpan, weekDays, monday, trend, activeSpan, firstAge,
   newSpan, newSince, downloadsSpan, sumDays, firstData, topChannel, channelList, weeklyActive,
   releaseMarks, cmpVersion, distinctUsers, pauseStart, distinctSpan, distinctBoth, featureShares, featureWeekly,
-  cohortTable, comebackCount, comebackSpan, comebackFirstWeek, modernSince, comebackTable, perDayVersion, shareAtLeast, adoption, daysToShare, newestCard, adoptionDays, median, stumbles, versionShares, topVersion, sortRows];
+  cohortTable, comebackCount, comebackSpan, comebackFirstWeek, modernSince, comebackTable, perDayVersion, shareAtLeast, adoption, daysToShare, newestCard, adoptionDays, median, stumbles, versionShares, topVersion, sortRows,
+  firstActive, compareFrom];

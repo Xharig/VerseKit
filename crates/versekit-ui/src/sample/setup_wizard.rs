@@ -237,6 +237,10 @@ impl SamplePage {
         let game_text = found.clone().unwrap_or_default();
         let steps =
             if short { setup::short_steps(without_game) } else { setup::steps(without_game, self.start_possible()) };
+        // Whoever never chose a translation sees the switches of the notes as the default sets them.
+        if !short && let Some(p) = paths.filter(|p| game_texts::default_due(p)) {
+            game_texts::set_default_notes(p);
+        }
         let flag = |key: &str, default: bool| paths.map_or(default, |p| p.setting_bool(key, default));
         self.setup = Some(Wizard {
             short,
@@ -612,7 +616,10 @@ impl SamplePage {
             Step::Display => self.step_display(ui, scheme, wizard),
             Step::Start => self.step_start(ui, scheme, wizard),
             Step::Texts => self.step_texts(ui, scheme, wizard),
-            Step::Connections => Self::step_connections(ui, scheme),
+            Step::Connections => {
+                Self::step_connections(ui, scheme);
+                self.streamdeck.consent_part(ui, scheme);
+            }
             Step::Done => {
                 // Steps not confirmed yet are named first: "Fertig" waits for them (see the button).
                 let open: Vec<String> =
@@ -1804,6 +1811,32 @@ mod tests {
     }
 
     #[test]
+    fn a_reading_of_the_folder_confirmed_before_holds_nothing_back_and_is_still_collected() {
+        let _language = crate::language_lock();
+        let (page, dir) = page_with_game("einrichtung-haengt");
+        let mut bench = Bench::new(page);
+        bench.page.open_setup();
+        let mut answer = None;
+        if let Some(w) = bench.page.setup.as_mut() {
+            w.state.step = w.steps.iter().position(|s| *s == Step::Game).unwrap();
+            // Folder A was confirmed and is read; the folder on the screen is another one.
+            w.game_confirmed = Some("A-not-the-folder-shown".to_string());
+            answer = Some(w.reading.hold());
+        }
+        let texts = bench.settle();
+        assert!(bench.page.setup.as_ref().is_some_and(|w| w.reading.working()));
+        assert!(shows(&texts, &language::t("as_lesen_nach")), "the confirmation of this folder is open at once");
+        assert!(!shows(&texts, &language::t("lese_logs")), "nothing is waited for");
+        answer.unwrap().send(catch_up::CatchUp::default()).unwrap();
+        // A few frames are enough: nobody asks for the reading any more, and it must end all the same.
+        for _ in 0..30 {
+            bench.settle();
+        }
+        assert!(!bench.page.setup.as_ref().is_some_and(|w| w.reading.working()), "the reading was collected");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn the_game_step_names_the_channels_reads_the_logs_and_says_how_many_blueprints_it_took_over() {
         let _language = crate::language_lock();
         let (page, dir) = page_with_game("einrichtung-lesen");
@@ -2145,18 +2178,20 @@ mod tests {
         // The step scrolls: the card of the translation stands at its end.
         scroll_step(&mut bench, -400.0);
         let texts = bench.settle();
-        // The card of the page of the translation stands in the step: the list of languages, nothing chosen.
+        // The card of the page of the translation stands in the step: the list of languages, the original texts
+        // preselected.
         let paths = bench.page.store.as_ref().map(|s| Paths::new(s.paths.host.clone())).unwrap();
         let sources: Vec<String> = versekit_core::translation::grouped_sources(&paths, None, true).concat();
         let foreign = sources.iter().find(|id| !id.is_empty() && *id != "original").expect("a foreign source");
         let name = versekit_core::translation::display_name(foreign);
         let (language_name, maker) =
             name.split_once(" (").map(|(l, m)| (l.to_string(), m.trim_end_matches(')').to_string())).unwrap();
-        let nothing = language::t("s_tq_nichts");
-        assert!(shows(&texts, &nothing), "„Keine Übersetzung“ stands in the list: {texts:?}");
-        assert!(shows(&texts, &language::t("s_tq_nichts_gewaehlt")), "nothing is chosen at first");
-        // The language from the list, then its sources come up.
-        bench.click(&nothing);
+        let preselected = versekit_core::translation::display_name(versekit_core::translation::ORIGINAL);
+        assert!(!shows(&texts, &language::t("s_tq_nichts_gewaehlt")), "the original texts are preselected");
+        assert!(shows(&texts, &preselected), "{preselected} stands in the card: {texts:?}");
+        // The list of languages, then the sources of the chosen one come up.
+        let shown = texts.iter().map(|(text, _)| text.clone()).find(|text| text.starts_with("English")).unwrap();
+        bench.click(&shown);
         bench.settle();
         bench.click(&language_name);
         let texts = bench.settle();
@@ -2383,7 +2418,9 @@ mod tests {
             let rest = said.split_once("}: ").map_or(said.as_str(), |(_, r)| r);
             assert!(shows(&texts, rest), "it is said that the file is left alone: {rest}");
             let file = std::fs::read_to_string(dir.join("einstellungen.json")).unwrap_or_default();
-            assert_eq!(file.contains("inj_quelle"), kept, "nothing written, nothing deleted: {file}");
+            // Against the default the choice is kept as the empty one; a source chosen before stays.
+            let stored = game_texts::stored_source(&bench.page.store.as_ref().unwrap().paths);
+            assert_eq!(stored.as_deref(), Some(if kept { "starstrings" } else { "" }), "{file}");
             // The assistant opened anew starts with nothing chosen.
             bench.page.setup = None;
             bench.page.open_setup();

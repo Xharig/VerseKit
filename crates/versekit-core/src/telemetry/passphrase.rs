@@ -26,6 +26,7 @@
 use std::ops::Range;
 use std::sync::{Mutex, PoisonError};
 
+use super::remote::Host;
 use crate::basetool::secrets::{SecretError, SecretStore, SystemSecrets};
 use crate::game_start::{self, RunState};
 use crate::jsonio::Value;
@@ -322,6 +323,8 @@ pub struct Offer {
     /// The port the game serves on when the `user.cfg` of the channel names one ([`super::port_in`]); else the
     /// standard port.
     pub port: Option<u16>,
+    /// Where the game runs ([`super::remote`]).
+    pub host: Host,
 }
 
 /// The pasted passphrase as last loaded, with the [`STAMP`] of that moment.
@@ -355,6 +358,12 @@ impl Keeper {
     }
 
     pub fn offer(&self) -> Offer {
+        let typed = self.paths.setting(super::remote::SETTING).unwrap_or_default();
+        let (host, port) = super::remote::resolve(&typed);
+        // The game on another computer: what this one has of the game does not count, only the pasted passphrase.
+        if host != Host::Here {
+            return Offer { passphrase: self.pasted(), port, host };
+        }
         let folder = self.paths.game_folder();
         if let Some(folder) = &folder
             // The error names the file and the reason, never the line.
@@ -366,7 +375,7 @@ impl Keeper {
         let found = choose(&self.paths, folder.as_deref(), pasted.as_ref());
         let port =
             folder.as_deref().and_then(|folder| super::port_in(usercfg::value(folder, super::PORT_CVAR).as_deref()));
-        Offer { passphrase: found.map(|(passphrase, _)| passphrase), port }
+        Offer { passphrase: found.map(|(passphrase, _)| passphrase), port, host }
     }
 }
 
@@ -440,7 +449,7 @@ mod tests {
 
     #[test]
     fn it_is_read_from_the_profile_of_the_channel_anew_each_time() {
-        let root = std::env::temp_dir().join(format!("versekit-kennwort-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("versekit-kennwort-{}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&root);
         let game = root.join("PTU");
         let dir = game.join("user").join("client").join("0").join("Profiles").join("default");
@@ -457,7 +466,7 @@ mod tests {
 
     /// A channel under a folder of its own: its branch, switch, and the age of its Game.log in seconds.
     fn channel(name: &str, branch: &str, on: bool, log_age: u64) -> (std::path::PathBuf, Paths, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!("versekit-kennwort-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("versekit-kennwort-{name}-{}", crate::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&root);
         let game = root.join("PTU");
         let dir = game.join("user/client/0/Profiles/default");
@@ -508,6 +517,25 @@ mod tests {
 
     fn keeper(paths: &Paths, secrets: &Shared) -> Keeper {
         Keeper::with_store(Paths::new(paths.host.clone()), Box::new(secrets.clone()))
+    }
+
+    /// With the game on another computer, only the pasted passphrase counts and the port of the address.
+    #[test]
+    fn for_another_computer_only_the_pasted_one_counts() {
+        let (root, paths, game) = channel("fern", "sc-alpha-5.0.0", true, 7200);
+        put_profile(&game, "OfThisComputer");
+        let secrets = Shared::default();
+        let own = keeper(&paths, &secrets).offer();
+        assert_eq!((own.host, own.passphrase), (Host::Here, Passphrase::new("OfThisComputer")));
+        paths.set_setting(crate::telemetry::remote::SETTING, Value::str("10.0.0.20:2950"));
+        let other = keeper(&paths, &secrets).offer();
+        assert_eq!(other.host, Host::Other("10.0.0.20".parse().unwrap()));
+        assert_eq!((other.passphrase, other.port), (None, Some(2950)));
+        save(&paths, &secrets, &Passphrase::new("OfTheGameComputer").unwrap()).unwrap();
+        assert_eq!(keeper(&paths, &secrets).offer().passphrase, Passphrase::new("OfTheGameComputer"));
+        paths.set_setting(crate::telemetry::remote::SETTING, Value::str("8.8.8.8"));
+        assert_eq!(keeper(&paths, &secrets).offer().host, Host::Nowhere);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

@@ -133,7 +133,7 @@ mod tests {
     use super::*;
 
     fn path(parts: &[&str]) -> String {
-        let mut p = std::env::temp_dir().join("wg-folders");
+        let mut p = std::env::temp_dir().join(format!("versekit-wg-folders-{}", crate::testdir::run_tag()));
         for part in parts {
             p.push(part);
         }

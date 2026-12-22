@@ -84,7 +84,8 @@ problem report, and only with the tick for scan images (see *Problem report*).
 ### Game telemetry
 
 The game offers local telemetry on your PC (for example balance, health,
-speed). VerseKit reads it over 127.0.0.1 while "Read game telemetry"
+speed). VerseKit reads it over 127.0.0.1 (or from the PC of your
+home network whose address you enter yourself) while "Read game telemetry"
 is on (Settings › Game & data, on by default). It only reads. Nothing of
 it is uploaded or sent to us or to third parties. The telemetry stays on your
 PC and is not passed on. What VerseKit keeps from it
@@ -95,7 +96,9 @@ VerseKit sets the user environment variable `GRPC_CLIENT_SERVER_ENABLED` on
 Windows and removes it again when you turn the telemetry off. If you delete `telemetriebuch.json`,
 the book is empty. If the game asks for a passphrase, VerseKit sends it to
 127.0.0.1 only. A passphrase you paste is kept in your system's store of secrets;
-backups and error reports do not contain it.
+backups and error reports do not contain it. If you enter another game PC,
+the passphrase travels unencrypted through your own network to that PC; VerseKit does not
+take addresses of the internet.
 
 ## What is fetched from the internet
 

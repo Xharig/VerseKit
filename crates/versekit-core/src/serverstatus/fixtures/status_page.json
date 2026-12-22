@@ -1,0 +1,177 @@
+{
+ "index": {
+  "pages": [
+   {
+    "title": "Live Deployment",
+    "createdAt": "2026-11-16 17:15:00 +0000 UTC",
+    "resolvedAt": "2026-11-12 17:15:00",
+    "severity": "maintenance",
+    "affected": [
+     "Persistent Universe",
+     "Arena Commander"
+    ],
+    "filename": "2026-11-12_live-deployment.md",
+    "permalink": "https://status.robertsspaceindustries.com/issues/2026-11-12_live-deployment/"
+   },
+   {
+    "title": "RSI Platform Maintenance",
+    "createdAt": "2026-10-21 14:30:00 +0000 UTC",
+    "resolvedAt": "2026-10-22 05:00:00",
+    "severity": "degraded",
+    "affected": [
+     "Platform"
+    ],
+    "filename": "2026-10-21_rsi-platform-maintenance.md",
+    "permalink": "https://status.robertsspaceindustries.com/issues/2026-10-21_rsi-platform-maintenance/"
+   },
+   {
+    "title": "Live Services Disruption",
+    "createdAt": "2026-10-11 15:36:00 +0000 UTC",
+    "resolvedAt": "2026-10-13 15:25:00",
+    "severity": "degraded",
+    "affected": [
+     "Persistent Universe"
+    ],
+    "filename": "2026-10-11_live-services-disruption.md",
+    "permalink": "https://status.robertsspaceindustries.com/issues/2026-10-11_live-services-disruption/"
+   },
+   {
+    "title": "Live Deployment",
+    "createdAt": "2026-10-09 10:00:00 +0000 UTC",
+    "resolvedAt": "2026-10-09 14:00:00",
+    "severity": "maintenance",
+    "affected": [
+     "Persistent Universe",
+     "Arena Commander"
+    ],
+    "filename": "2026-10-09_live-deployment.md",
+    "permalink": "https://status.robertsspaceindustries.com/issues/2026-10-09_live-deployment/"
+   },
+   {
+    "title": "Live Deployment",
+    "createdAt": "2026-09-16 13:00:00 +0000 UTC",
+    "resolvedAt": "2026-09-16 18:15:00",
+    "severity": "maintenance",
+    "affected": [
+     "Persistent Universe",
+     "Arena Commander"
+    ],
+    "filename": "2026-09-16_live-deployment.md",
+    "permalink": "https://status.robertsspaceindustries.com/issues/2026-09-16_live-deployment/"
+   },
+   {
+    "title": "Live Deployment",
+    "createdAt": "2026-08-26 14:15:00 +0000 UTC",
+    "resolvedAt": "2026-08-26 18:30:00",
+    "severity": "maintenance",
+    "affected": [
+     "Persistent Universe",
+     "Arena Commander"
+    ],
+    "filename": "2026-08-26_live-deployment.md",
+    "permalink": "https://status.robertsspaceindustries.com/issues/2026-08-26_live-deployment/"
+   },
+   {
+    "title": "RSI Platform Maintenance",
+    "createdAt": "2026-08-25 19:40:00 +0000 UTC",
+    "resolvedAt": "2026-08-25 20:52:00",
+    "severity": "maintenance",
+    "affected": [
+     "Platform"
+    ],
+    "filename": "2026-08-25_rsi-platform-maintenance.md",
+    "permalink": "https://status.robertsspaceindustries.com/issues/2026-08-25_rsi-platform-maintenance/"
+   }
+  ]
+ },
+ "issues": {
+  "2026-11-12_live-deployment": {
+   "title": "Live Deployment",
+   "createdAt": "2026-11-16 17:15:00 +0000 UTC",
+   "resolvedAt": "2026-11-12 17:15:00",
+   "severity": "maintenance",
+   "affected": [
+    "Persistent Universe",
+    "Arena Commander"
+   ],
+   "filename": "2026-11-12_live-deployment.md",
+   "permalink": "https://status.robertsspaceindustries.com/issues/2026-11-12_live-deployment/",
+   "body": "<p>🚀 Star Citizen Alpha 4.10.3-live.13165946 was deployed without downtime at 1715 UTC.</p>\n<!-- raw HTML omitted -->\n"
+  },
+  "2026-10-21_rsi-platform-maintenance": {
+   "title": "RSI Platform Maintenance",
+   "createdAt": "2026-10-21 14:30:00 +0000 UTC",
+   "resolvedAt": "2026-10-22 05:00:00",
+   "severity": "degraded",
+   "affected": [
+    "Platform"
+   ],
+   "filename": "2026-10-21_rsi-platform-maintenance.md",
+   "permalink": "https://status.robertsspaceindustries.com/issues/2026-10-21_rsi-platform-maintenance/",
+   "body": "<p>The RSI Platform is currently in an unscheduled maintenance window.</p>\n<p>During this maintenance window RSI Platform services will see intermittent outages.</p>\n<p>This should <strong>not</strong> impact game connectivity.</p>\n<!-- raw HTML omitted -->\n<p><strong>[2026-10-22 Updates]</strong></p>\n<p>0500 UTC - Maintenance Complete</p>\n<p><em><strong>[2026-10-21 Updates]</strong></em></p>\n<p><em>1450 UTC - Initial notice, maintenance in-progress</em></p>\n<!-- raw HTML omitted -->\n"
+  },
+  "2026-10-11_live-services-disruption": {
+   "title": "Live Services Disruption",
+   "createdAt": "2026-10-11 15:36:00 +0000 UTC",
+   "resolvedAt": "2026-10-13 15:25:00",
+   "severity": "degraded",
+   "affected": [
+    "Persistent Universe"
+   ],
+   "filename": "2026-10-11_live-services-disruption.md",
+   "permalink": "https://status.robertsspaceindustries.com/issues/2026-10-11_live-services-disruption/",
+   "body": "<p>The Team has identified the root cause of Hybrid instability and will deploy a fix as soon as possible.</p>\n<!-- raw HTML omitted -->\n<p><strong>[2026-10-13 Updates]</strong></p>\n<p>1525 UTC - Resolving incident after monitoring server stability overnight.</p>\n<p><em><strong>[2026-10-12 Updates]</strong></em></p>\n<p><em>1820 UTC - Server Hotfix deployment has begun.</em></p>\n<p><em>2130 UTC - Server Hotfix deployment complete, Client Hotfix Deployed.</em></p>\n<p><em><strong>[2026-10-11 Updates]</strong></em></p>\n<p><em>1536 UTC - Investigation underway.</em></p>\n<p><em>1746 UTC - Team has begun work on mitigation.</em></p>\n<p><em>1952 UTC - Initial Notice</em></p>\n"
+  },
+  "2026-10-09_live-deployment": {
+   "title": "Live Deployment",
+   "createdAt": "2026-10-09 10:00:00 +0000 UTC",
+   "resolvedAt": "2026-10-09 14:00:00",
+   "severity": "maintenance",
+   "affected": [
+    "Persistent Universe",
+    "Arena Commander"
+   ],
+   "filename": "2026-10-09_live-deployment.md",
+   "permalink": "https://status.robertsspaceindustries.com/issues/2026-10-09_live-deployment/",
+   "body": "<p>The Live Service is currently in maintenance to deploy Star Citizen Alpha 4.10.2.</p>\n<p>This maintenance window is not expected to exceed 4 hours.</p>\n<p>New connections to the game have been disabled.</p>\n<p>Servers will go offline at 1030 UTC.</p>\n<p><strong>Players are strongly advised to safely stow their vehicles and equipment before logging off in advance of server shutdown.</strong></p>\n<p><strong>[2026-10-09 Updates]</strong></p>\n<p>1000 UTC - Initial Notice, Matchmaking disabled.</p>\n<p>1400 UTC - 🚀 Star Citizen Alpha 4.10.2-live.12881860 available for download, Servers online.</p>\n<!-- raw HTML omitted -->\n"
+  },
+  "2026-09-16_live-deployment": {
+   "title": "Live Deployment",
+   "createdAt": "2026-09-16 13:00:00 +0000 UTC",
+   "resolvedAt": "2026-09-16 18:15:00",
+   "severity": "maintenance",
+   "affected": [
+    "Persistent Universe",
+    "Arena Commander"
+   ],
+   "filename": "2026-09-16_live-deployment.md",
+   "permalink": "https://status.robertsspaceindustries.com/issues/2026-09-16_live-deployment/",
+   "body": "<p>The Live Service is currently in maintenance to deploy Star Citizen Alpha 4.10.1.</p>\n<p>This maintenance window is not expected to exceed <del>4</del> 6 hours.</p>\n<p>New connections to the game have been disabled.</p>\n<p>Servers will go offline at 1330 UTC.</p>\n<p><strong>Players are strongly advised to safely stow their vehicles and equipment before logging off in advance of server shutdown.</strong></p>\n<p><strong>[2026-09-16 Updates]</strong></p>\n<p>1300 UTC - Initial Notice, Matchmaking disabled.</p>\n<p>1655 UTC - Extending maintenance to validate additional fixes.</p>\n<p>1815 UTC - 🚀 Star Citizen Alpha 4.10.1-live.12660092 available for download, Servers online.</p>\n<!-- raw HTML omitted -->\n"
+  },
+  "2026-08-26_live-deployment": {
+   "title": "Live Deployment",
+   "createdAt": "2026-08-26 14:15:00 +0000 UTC",
+   "resolvedAt": "2026-08-26 18:30:00",
+   "severity": "maintenance",
+   "affected": [
+    "Persistent Universe",
+    "Arena Commander"
+   ],
+   "filename": "2026-08-26_live-deployment.md",
+   "permalink": "https://status.robertsspaceindustries.com/issues/2026-08-26_live-deployment/",
+   "body": "<p>The Live Service is currently in maintenance to deploy Star Citizen Alpha 4.10.0.</p>\n<p>This maintenance window is not expected to exceed 4 hours.</p>\n<p>New connections to the game have been disabled.</p>\n<p>Servers will go offline at 1445 UTC.</p>\n<p><strong>Players are strongly advised to safely stow their vehicles and equipment before logging off in advance of server shutdown.</strong></p>\n<!-- raw HTML omitted -->\n<p><strong>[2026-08-26 Updates]</strong></p>\n<p>1415 UTC - Initial Notice, Matchmaking disabled.</p>\n<p>1830 UTC - 🚀 Star Citizen Alpha 4.10.0-live.12519617 available for download, Servers online.</p>\n<!-- raw HTML omitted -->\n"
+  },
+  "2026-08-25_rsi-platform-maintenance": {
+   "title": "RSI Platform Maintenance",
+   "createdAt": "2026-08-25 19:40:00 +0000 UTC",
+   "resolvedAt": "2026-08-25 20:52:00",
+   "severity": "maintenance",
+   "affected": [
+    "Platform"
+   ],
+   "filename": "2026-08-25_rsi-platform-maintenance.md",
+   "permalink": "https://status.robertsspaceindustries.com/issues/2026-08-25_rsi-platform-maintenance/",
+   "body": "<p>The RSI Issue Council will enter a maintenance window at 2026-08-25 1940 UTC to perform mandatory infrastructure updates.</p>\n<p>This maintenance window is not expected to exceed 1 hour.</p>\n<!-- raw HTML omitted -->\n<p><strong>[2026-08-25 Updates]</strong></p>\n<p>1940 UTC - Initial notice, maintenance in-progress.</p>\n<p>2052 UTC - Maintenance complete.</p>\n<!-- raw HTML omitted -->\n"
+  }
+ }
+}

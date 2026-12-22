@@ -18,7 +18,7 @@
 //! The page "Serverstatus" (`pages._server_status`): what CIG reports on its status page. The state kept shows
 //! at once, the page is asked in a thread of its own; while the page is open it looks every minute whether
 //! something changed (with the tag of the last answer, so an unchanged page costs almost nothing) and redraws
-//! only then. The latest incidents of two months, resolved ones too, follow in full below.
+//! only then. The latest incidents, resolved ones too, follow in full below.
 //!
 //! ⚠ Names, conditions, titles and texts are the words of CIG and stay as they are; the colours of the lights
 //! come from the colour scheme, so they read in every scheme.
@@ -39,10 +39,8 @@ use crate::color;
 use crate::layout::GAP;
 use crate::widgets::{self, ButtonKind};
 
-/// How many months of incidents the page shows.
-const MONTHS: i64 = 2;
-/// How many incidents at most.
-const NOTICES: usize = 12;
+/// How many incidents the page shows.
+const NOTICES: usize = 5;
 /// The width of the names of the systems.
 const NAME_WIDTH: f32 = 190.0;
 
@@ -68,8 +66,15 @@ pub struct ServerStatusState {
     /// When the next look is due (seconds); 0 before the page was open.
     next_look: f64,
     open_url: fn(&str) -> bool,
-    /// What opening the last link said.
-    answer: Option<String>,
+    /// What opening the last link said, and in which card it was.
+    answer: Option<(Card, String)>,
+}
+
+/// A card with a link of its own.
+#[derive(Clone, Copy, PartialEq)]
+enum Card {
+    Source,
+    Notices,
 }
 
 fn now() -> f64 {
@@ -223,7 +228,7 @@ impl ServerStatusState {
         let started =
             std::thread::Builder::new().name("serverstatus-meldungen".into()).spawn_with_language(move || {
                 versekit_core::writeguard::adopt(&lock);
-                let _ = sender.send(serverstatus::messages(&own, net.as_ref(), now(), MONTHS, NOTICES));
+                let _ = sender.send(serverstatus::messages(&own, net.as_ref(), NOTICES));
                 wake.request_repaint();
             });
         if started.is_ok() {
@@ -283,9 +288,14 @@ impl ServerStatusState {
         }
     }
 
-    fn follow(&mut self, url: &str) {
+    fn follow(&mut self, card: Card, url: &str) {
         let key = if (self.open_url)(url) { "s_ub_auf" } else { "s_ub_auf_nein" };
-        self.answer = Some(tf(key, &[("0", Arg::from(url))]));
+        self.answer = Some((card, tf(key, &[("0", Arg::from(url))])));
+    }
+
+    /// What opening a link of `card` said.
+    fn answer_of(&self, card: Card) -> Option<&str> {
+        self.answer.as_ref().filter(|(of, _)| *of == card).map(|(_, text)| text.as_str())
     }
 }
 
@@ -334,7 +344,7 @@ fn link(ui: &mut Ui, scheme: &Scheme, state: &mut ServerStatusState, shown: &str
     let response = ui.add(egui::Link::new(job)).on_hover_cursor(egui::CursorIcon::PointingHand);
     response.widget_info(|| WidgetInfo::labeled(Role::Link, true, shown));
     if response.clicked() {
-        state.follow(url);
+        state.follow(Card::Source, url);
     }
 }
 
@@ -363,8 +373,8 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut ServerStatusState) {
     state.tick(ui.ctx(), at);
     small(ui, &t("s_st_lead"), scheme.sub);
     ui.add_space(6.0);
-    // The head card: the button with its loading line, the answer of the browser, then the whole in its colour
-    // (or the line that there is nothing yet).
+    // The head card: the button with its loading line, then the whole in its colour (or the line that there is
+    // nothing yet).
     let shown = widgets::card(ui, scheme, |ui| {
         ui.set_width(ui.available_width());
         widgets::card_title(ui, scheme, &t("s_st_gesamt"));
@@ -374,6 +384,7 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut ServerStatusState) {
             let word = t("s_st_nachsehen");
             let button = widgets::Button::new(&word, ButtonKind::Strong, scheme);
             if row.add_enabled(!busy, button).clicked() {
+                state.answer = None;
                 state.fetch(row.ctx(), false, true);
                 state.fetch_notices(row.ctx());
             }
@@ -381,9 +392,6 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut ServerStatusState) {
                 row.add(egui::Label::new(RichText::new(t("s_st_laedt")).small().color(color(scheme.sub))));
             }
         });
-        if let Some(answer) = &state.answer {
-            small(ui, answer, scheme.sub);
-        }
         ui.add_space(6.0);
         let shown = state.shown.clone();
         if shown.is_empty() {
@@ -430,6 +438,9 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut ServerStatusState) {
                 link(ui, scheme, state, &shown.source, &shown.source);
             }
         });
+        if let Some(answer) = state.answer_of(Card::Source) {
+            small(ui, answer, scheme.sub);
+        }
         ui.add_space(6.0);
         small(ui, &t("s_stv_hinweis"), scheme.sub);
     });
@@ -457,7 +468,10 @@ pub fn show_page(ui: &mut Ui, scheme: &Scheme, state: &mut ServerStatusState) {
         if !shown.source.is_empty() {
             ui.add_space(4.0);
             if widgets::external_link(ui, scheme, &t("s_st_alle_zeigen")).clicked() {
-                state.follow(&shown.source);
+                state.follow(Card::Notices, &shown.source);
+            }
+            if let Some(answer) = state.answer_of(Card::Notices) {
+                small(ui, answer, scheme.sub);
             }
         }
     });

@@ -181,7 +181,7 @@ const fn person(
 }
 
 /// Everyone named on the page, in the order of the page.
-pub const PEOPLE: [Person; 55] = [
+pub const PEOPLE: [Person; 59] = [
     person("Haldjas", "pr0", &["s_dkv_haldjas_idee"], &["s_dkv_haldjas_bugs"]),
     person("rurudotorg", "SC4M", &["s_dkv_rurudotorg_idee"], &["s_dkv_rurudotorg_bugs", "s_dkv_rurudotorg_bugs2"]),
     person(
@@ -303,7 +303,7 @@ pub const PEOPLE: [Person; 55] = [
     ),
     person("Autobrake", "", &["s_dkv_autobrake_idee"], &["s_dkv_autobrake_bugs"]),
     person("Karasimsek", "", &[], &["s_dkv_karasimsek_bugs", "s_dkv_karasimsek_bugs2"]),
-    person("moRy", "KRT", &["s_dkv_mory_idee"], &[]),
+    person("moRytox", "KRT", &["s_dkv_mory_idee", "s_dkv_morytox_idee"], &[]),
     person("J00ker", "", &["s_dkv_j00ker_idee"], &["s_dkv_j00ker_bugs"]),
     person("ottpossum", "", &["s_dkv_ottpossum_idee"], &["s_dkv_ottpossum_bugs"]),
     person(
@@ -322,6 +322,10 @@ pub const PEOPLE: [Person; 55] = [
     person("Shanus86", "", &[], &["s_dkv_shanus86_bugs"]),
     person("rabbiteatter", "", &[], &["s_dkv_rabbiteatter_bugs"]),
     person("TheRealDante", "", &[], &["s_dkv_therealdante_bugs"]),
+    person("Jhavvy", "", &[], &["s_dkv_jhavvy_bugs"]),
+    person("ByOdinsBart", "", &["s_dkv_byodinsbart_idee"], &[]),
+    person("IndelibleSix", "", &[], &["s_dkv_indeliblesix_bugs"]),
+    person("Serima-Elplaga", "", &[], &["s_dkv_serima_bugs", "s_dkv_serima_bugs2", "s_dkv_serima_bugs3"]),
 ];
 
 /// The notice for the trademark and fan content, as the fan kit asks: its

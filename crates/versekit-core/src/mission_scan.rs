@@ -600,6 +600,15 @@ type Stamp = (PathBuf, u64, Option<std::time::SystemTime>);
 /// A log's file, state and the two patterns the titles were found with.
 type ReportedKey = (String, i128, u64, String, String);
 
+/// What a [`MissionScan`] remembers between its readings: the context, the starts of the sessions and the titles
+/// each log reported.
+#[derive(Default)]
+pub struct ScanMemory {
+    context: Option<(Vec<Stamp>, Arc<Context>)>,
+    starts: HashMap<(String, i128, u64), String>,
+    reported: HashMap<ReportedKey, (HashSet<String>, bool)>,
+}
+
 /// Reads the game logs for the mission log, with the memory of one program run.
 pub struct MissionScan<'s, 'p> {
     src: &'s LogSource<'p>,
@@ -623,6 +632,24 @@ impl<'s, 'p> MissionScan<'s, 'p> {
             context: Mutex::new(None),
             starts: Mutex::new(HashMap::new()),
             reported: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Like [`MissionScan::new`], with what an earlier scan remembered.
+    pub fn with_memory(src: &'s LogSource<'p>, memory: ScanMemory) -> Self {
+        let scan = Self::new(src);
+        *scan.context.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = memory.context;
+        *scan.starts.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = memory.starts;
+        *scan.reported.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = memory.reported;
+        scan
+    }
+
+    /// What this scan remembers, to give to the next one; it is let go with its owner.
+    pub fn into_memory(self) -> ScanMemory {
+        ScanMemory {
+            context: self.context.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner),
+            starts: self.starts.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner),
+            reported: self.reported.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner),
         }
     }
 

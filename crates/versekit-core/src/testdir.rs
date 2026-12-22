@@ -26,14 +26,85 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// `<process number>-<start of the run>`, the same for the whole run.
+/// `<process number>-<start of the run>`, the same for the whole run. The first call also arranges that the
+/// folders of this run in the temporary folder go when the process ends ([`sweep_run`]), passed or failed.
 pub fn run_tag() -> String {
     static TAG: OnceLock<String> = OnceLock::new();
     TAG.get_or_init(|| {
         let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_micros());
-        format!("{}-{:x}", std::process::id(), started % 0x1_0000_0000_0000)
+        let tag = format!("{}-{:x}", std::process::id(), started % 0x1_0000_0000_0000);
+        sweep_at_exit(&tag);
+        tag
     })
     .clone()
+}
+
+/// The tag of this run, for the sweep at the end of the process.
+static SWEEP_TAG: OnceLock<String> = OnceLock::new();
+
+unsafe extern "C" {
+    /// Registers a function to run when the process ends (C runtime).
+    fn atexit(callback: extern "C" fn()) -> i32;
+}
+
+extern "C" fn sweep_own_run() {
+    if let Some(tag) = SWEEP_TAG.get() {
+        sweep_run(&std::env::temp_dir(), tag);
+    }
+}
+
+fn sweep_at_exit(tag: &str) {
+    if SWEEP_TAG.set(tag.to_string()).is_ok() {
+        // SAFETY: `sweep_own_run` is a plain function that stays valid for the whole run.
+        let _ = unsafe { atexit(sweep_own_run) };
+    }
+}
+
+/// Whether `name` is a folder name of the run `tag`: it begins with `versekit-` and holds the tag between dashes
+/// (or at its end).
+fn is_of_run(name: &str, tag: &str) -> bool {
+    name.starts_with("versekit-") && (name.contains(&format!("-{tag}-")) || name.ends_with(&format!("-{tag}")))
+}
+
+/// Removes the folders directly in `base` whose names begin with `versekit-` and carry the tag of the run `tag`.
+/// Nothing deeper is looked at, and a link (a junction or a symbolic link) is taken off, never followed. Returns
+/// how many were removed.
+pub fn sweep_run(base: &std::path::Path, tag: &str) -> usize {
+    let Ok(entries) = std::fs::read_dir(base) else { return 0 };
+    let mut removed = 0;
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        if !is_of_run(&name.to_string_lossy(), tag) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(kind) = std::fs::symlink_metadata(&path) else { continue };
+        let gone = if kind.file_type().is_symlink() || is_junction(&kind) {
+            // Only the link itself goes; a junction is removed as a folder, which does not touch its target.
+            std::fs::remove_dir(&path).or_else(|_| std::fs::remove_file(&path)).is_ok()
+        } else if kind.is_dir() {
+            std::fs::remove_dir_all(&path).is_ok()
+        } else {
+            std::fs::remove_file(&path).is_ok()
+        };
+        removed += usize::from(gone);
+    }
+    removed
+}
+
+/// Whether the entry is a junction (Windows reparse point that is no symbolic link).
+fn is_junction(kind: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        kind.file_attributes() & REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = kind;
+        false
+    }
 }
 
 /// A new, empty folder `versekit-<name>-<run tag>-<number>` in the temporary
@@ -118,6 +189,36 @@ impl Drop for Dir {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sweep_takes_the_folders_of_the_run_and_nothing_else() {
+        let base = Dir::new("kehren");
+        let make = |name: &str| {
+            let folder = base.path().join(name);
+            std::fs::create_dir_all(folder.join("tief")).unwrap();
+            std::fs::write(folder.join("tief").join("x"), "x").unwrap();
+            folder
+        };
+        let tag = "4711-abc";
+        let (mine, mine_end, other_run, no_prefix, in_name) = (
+            make("versekit-a-4711-abc-0"),
+            make("versekit-b-4711-abc"),
+            make("versekit-c-4712-abc-0"),
+            make("fremd-4711-abc-0"),
+            make("versekit-d-14711-abc-0"),
+        );
+        // A link to a folder with a file: the link goes, the target and its file stay.
+        let target = make("ziel");
+        let link = base.path().join("versekit-e-4711-abc-9");
+        link_folder(&link, &target);
+        let deep = make("versekit-f-4711-abc-1").join("versekit-g-4711-abc-2");
+        std::fs::create_dir_all(&deep).unwrap();
+        assert_eq!(sweep_run(base.path(), tag), 4);
+        assert!(!mine.exists() && !mine_end.exists() && !link.exists());
+        assert!(other_run.exists() && no_prefix.exists() && in_name.exists(), "other runs and names stay");
+        assert!(target.join("tief").join("x").exists(), "the target of a link is never followed");
+        assert_eq!(sweep_run(&base.path().join("gibt-es-nicht"), tag), 0);
+    }
 
     #[test]
     fn a_folder_outside_the_temporary_folder_is_refused() {

@@ -201,8 +201,14 @@ pub enum Source {
     Choice(&'static [u32], &'static [&'static str]),
     /// A `Gauge` message at the path.
     Gauge(&'static [u32], GaugePart),
-    /// An `Availability` message at the path: missing on the ship, on or off.
+    /// An `Availability` message at the path: on or off by `enabled`, the setting of the pilot. `active` (in
+    /// effect right now) is not shown, and `enabled` off does not mean that the ship lacks the part.
     Availability(&'static [u32]),
+    /// Whether every one of these bools of the message at the path is set.
+    AllFlags(&'static [u32], &'static [u32]),
+    /// The light amplification as the plugin of the game maker reads it: the turret's while the player sits in one
+    /// (the first path), otherwise the ship's (the second).
+    LightAmp(&'static [u32], &'static [u32]),
     /// The ten warning lamps of [`LAMPS`] as one text of ten digits, each the state of a lamp (its place in the list of
     /// states, 0 where the game sends none); no value while it sends no lamp.
     Lamps,
@@ -216,6 +222,9 @@ pub enum Source {
     SmallestFloat(&'static [u32]),
     /// How many floats stand at the path.
     FloatCount(&'static [u32]),
+    /// The float at this place (counted from 0) of the repeated floats at the path; no value where the game sends
+    /// fewer.
+    NthFloat(&'static [u32], usize),
     /// The last event since the connection.
     LastEvent,
     /// How many events of this kind came since the connection.
@@ -272,16 +281,7 @@ impl Entry {
         let new_group = matches!(self.group, Group::Shields | Group::Contract | Group::Game);
         let new_key = matches!(
             self.key,
-            "zustand"
-                | "quantum"
-                | "modus"
-                | "modus_bereit"
-                | "arbeitsmodus"
-                | "ort"
-                | "hoheitsgebiet"
-                | "schutzzone"
-                | "straftat"
-                | "spielername"
+            "zustand" | "quantum" | "modus" | "modus_bereit" | "arbeitsmodus" | "schutzzone" | "straftat"
         );
         if new_group || new_key || self.key.starts_with("quantum_") {
             Live::From5_0
@@ -428,11 +428,11 @@ pub const CATALOG: &[Entry] = &[
         U::Word,
         false,
     ),
-    e("ort", G::Player, S::Names(&[6, 2, 6]), U::Word, false),
-    e("hoheitsgebiet", G::Player, S::Text(&[6, 2, 6, 2, 2]), U::Word, false),
+    e("ort", G::Player, S::Names(&[6, 2, 6]), U::Word, true),
+    e("hoheitsgebiet", G::Player, S::Text(&[6, 2, 6, 2, 2]), U::Word, true),
     e("schutzzone", G::Player, S::Flag(&[6, 2, 6, 3]), U::YesNo, false),
     e("straftat", G::Player, S::IntFrom5(&[6, 2, 8]), U::Plain, false),
-    e("spielername", G::Player, S::Text(&[6, 2, 9]), U::Word, false),
+    e("spielername", G::Player, S::Text(&[6, 2, 9]), U::Word, true),
     // Vitals: `ActorFrame.vitals` (6.1).
     e("gesundheit", G::Vitals, S::Gauge(&[6, 1, 1], GaugePart::Hundredth), U::Share, true),
     e("sauerstoff", G::Vitals, S::Gauge(&[6, 1, 2], GaugePart::Share), U::Share, true),
@@ -514,7 +514,7 @@ pub const CATALOG: &[Entry] = &[
     e("ifcs_wind", G::Flight, S::Availability(&[3, 2, 8, 2, 16]), U::Word, false),
     e("gsafe_boost_aus", G::Flight, S::Flag(&[3, 2, 8, 2, 17]), U::YesNo, false),
     e("ifcs_befehl", G::Flight, S::Availability(&[3, 2, 8, 2, 18]), U::Word, false),
-    e("lichtverstaerkung", G::Flight, S::Flag(&[3, 2, 8, 2, 19]), U::OnOff, false),
+    e("lichtverstaerkung", G::Flight, S::LightAmp(&[8, 1], &[3, 2, 8, 2, 19]), U::OnOff, false),
     // Quantum travel: `VehicleState.quantum_travel` (3.2.13), new in 5.0.
     e(
         "quantum_status",
@@ -541,10 +541,17 @@ pub const CATALOG: &[Entry] = &[
     e("strom_sensoren", G::Power, S::Flag(&[3, 2, 9, 7]), U::OnOff, true),
     e("strom_schildgeneratoren", G::Power, S::Flag(&[3, 2, 9, 8]), U::OnOff, true),
     e("strom_schildemitter", G::Power, S::Flag(&[3, 2, 9, 9]), U::OnOff, true),
+    // Without the gravity generators (6): some ships never report them as powered.
+    e("strom_alle", G::Power, S::AllFlags(&[3, 2, 9], &[1, 2, 3, 4, 5, 7, 8, 9]), U::OnOff, false),
     // Shields: `VehicleState.shields` (3.2.10).
     e("schilde", G::Shields, S::Float(&[3, 2, 10, 1]), U::Share, true),
     e("schild_schwaechste", G::Shields, S::SmallestFloat(&[3, 2, 10, 2]), U::Share, false),
     e("schild_seiten", G::Shields, S::FloatCount(&[3, 2, 10, 2]), U::Pieces, false),
+    // The sides of a shield with four sides, in the order of `VehicleShields.faces`: front, back, left, right.
+    e("schild_vorn", G::Shields, S::NthFloat(&[3, 2, 10, 2], 0), U::Share, false),
+    e("schild_hinten", G::Shields, S::NthFloat(&[3, 2, 10, 2], 1), U::Share, false),
+    e("schild_links", G::Shields, S::NthFloat(&[3, 2, 10, 2], 2), U::Share, false),
+    e("schild_rechts", G::Shields, S::NthFloat(&[3, 2, 10, 2], 3), U::Share, false),
     // Weapons: `WeaponsFrame` (4) and `TurretFrame` (8).
     e("waffen", G::Weapons, S::Count(&[4, 4]), U::Pieces, true),
     e("waffen_bereit", G::Weapons, S::CountWhere(&[4, 4], 3), U::Pieces, false),
@@ -796,6 +803,59 @@ pub fn shown_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
     }
 }
 
+/// The separator of the names of a place in the telemetry (`Stanton › Hurston › Lorville`).
+pub const PLACE_SEPARATOR: &str = " › ";
+
+/// A value that is a path of names (the location) as the place itself, its last name; `None` for any other value.
+/// Tiles and keys write the place alone, the whole path stands on hover.
+pub fn place_of(entry: &Entry, reading: &Reading) -> Option<String> {
+    let (Source::Names(_), Reading::Text(path)) = (entry.source, reading) else { return None };
+    path.rsplit(PLACE_SEPARATOR).map(str::trim).find(|p| !p.is_empty()).map(str::to_string)
+}
+
+/// Words of a place name and the fewer words that stand for them, in the order they are tried.
+const PLACE_SHORTER: &[(&str, &str)] = &[
+    ("Service Station", "Station"),
+    ("Rest Stop", "Rest"),
+    ("Processing Facility", "Facility"),
+    ("Manufacturing Facility", "Facility"),
+    ("Rehabilitation Facility", "Facility"),
+    ("Distribution Centre", "Distribution"),
+    ("Distribution Center", "Distribution"),
+    ("Transport Hub", "Hub"),
+    ("Production Complex", "Complex"),
+    ("Research Outpost", "Outpost"),
+];
+
+/// The place name with the filler words of [`PLACE_SHORTER`] left out (`People's Service Station Alpha` becomes
+/// `People's Station Alpha`); the last word, which tells the places apart, is never touched.
+pub fn place_short(place: &str) -> String {
+    PLACE_SHORTER.iter().fold(place.to_string(), |text, (long, short)| text.replace(long, short))
+}
+
+/// The code of a Lagrange station at the start of its name (`HUR-L3` of `HUR-L3 Thundering Express Station`).
+fn lagrange_code(place: &str) -> Option<&str> {
+    let code = place.split(' ').next()?;
+    let (planet, point) = code.split_once("-L")?;
+    let valid = planet.len() == 3
+        && planet.chars().all(|c| c.is_ascii_uppercase())
+        && point.len() == 1
+        && matches!(point.as_bytes()[0], b'1'..=b'5');
+    valid.then_some(code)
+}
+
+/// The forms of a place name from the whole to the shortest, each shorter than the one before: the whole name, the
+/// name without its filler words, the code of a Lagrange station alone. A tile takes the first that fits.
+pub fn place_forms(place: &str) -> Vec<String> {
+    let mut forms = vec![place.to_string()];
+    for form in [Some(place_short(place)), lagrange_code(place).map(str::to_string)].into_iter().flatten() {
+        if form.chars().count() < forms.last().map_or(usize::MAX, |last| last.chars().count()) {
+            forms.push(form);
+        }
+    }
+    forms
+}
+
 /// A moment in milliseconds since 1970 (UTC) as `2991-10-15 23:55`; the same in both languages.
 fn moment_text(millis: i64) -> String {
     let minutes = millis.div_euclid(60_000);
@@ -831,9 +891,12 @@ pub fn whole_text(entry: &Entry, reading: &Reading) -> Option<String> {
     }
 }
 
-/// The reading short enough for a small tile or a key: large balances in thousands (k) or millions (M), the rest
-/// as [`shown_in`] writes it.
+/// The reading short enough for a small tile or a key: large balances in thousands (k) or millions (M), a path of
+/// names as its place alone, the rest as [`shown_in`] writes it.
 pub fn short_in(lang: Lang, entry: &Entry, reading: &Reading) -> String {
+    if let Some(place) = place_of(entry, reading) {
+        return place_short(&place);
+    }
     match (entry.unit, reading) {
         (Unit::Auec, Reading::Whole(v)) if v.abs() >= 1_000_000 => {
             format!("{}M", formats::fixed(lang, *v as f64 / 1e6, 1))
@@ -872,7 +935,7 @@ pub fn usual(entry: &Entry) -> Reading {
             | Source::EventCount(_)
     );
     match entry.source {
-        Source::Flag(_) => Reading::Flag(true),
+        Source::Flag(_) | Source::AllFlags(..) | Source::LightAmp(..) => Reading::Flag(true),
         Source::Text(_) | Source::FirstText(..) | Source::Names(_) | Source::Progress(..) => {
             Reading::Text(example_text(entry.key).to_string())
         }

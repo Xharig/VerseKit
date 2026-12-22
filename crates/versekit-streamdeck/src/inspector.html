@@ -70,10 +70,6 @@
     <div id="taste_zeigen_hinweis" class="hint"></div>
     <button id="taste_zeigen_alle" type="button" hidden></button>
   </div>
-  <div id="eigenes_bild_feld" hidden>
-    <label class="check"><input id="eigenes_bild" type="checkbox" aria-describedby="eigenes_bild_hinweis"> <span id="eigenes_bild_titel"></span></label>
-    <div id="eigenes_bild_hinweis" class="hint"></div>
-  </div>
   <div id="anzeige_feld" hidden>
     <label for="anzeige" id="anzeige_titel"></label>
     <select id="anzeige" aria-describedby="anzeige_hinweis"></select>
@@ -87,6 +83,10 @@
   <div id="info" class="hint"></div>
   <button id="steuerung" type="button" hidden></button>
 </div>
+<div id="eigenes_bild_feld" hidden>
+  <label class="check"><input id="eigenes_bild" type="checkbox" aria-describedby="eigenes_bild_hinweis"> <span id="eigenes_bild_titel"></span></label>
+  <div id="eigenes_bild_hinweis" class="hint"></div>
+</div>
 <div id="farben" hidden>
   <hr>
   <label for="farbe_taste" id="farbe_taste_titel"></label>
@@ -98,6 +98,14 @@
   <div id="farben_je_art_wahl" hidden></div>
   <div id="farben_hinweis" class="hint"></div>
 </div>
+<details id="fern" hidden>
+  <summary id="fern_titel"></summary>
+  <label for="fern_adresse" id="fern_adresse_titel"></label>
+  <input id="fern_adresse" type="text" maxlength="260" autocomplete="off" aria-describedby="fern_hinweis">
+  <label for="fern_kennwort" id="fern_kennwort_titel"></label>
+  <input id="fern_kennwort" type="password" maxlength="512" autocomplete="off">
+  <div id="fern_hinweis" class="hint"></div>
+</details>
 <script>
 "use strict";
 let socket = null, uuid = "", action = "", data = null, settings = {};
@@ -109,6 +117,26 @@ function save() { send({ event: "setSettings", context: uuid, payload: settings 
 function text(key) { return (data && data.texte && data.texte[key]) || ""; }
 
 function option(value, label) { const o = document.createElement("option"); o.value = value; o.textContent = label; return o; }
+
+function sendRemote() {
+  send({ event: "sendToPlugin", action: action, context: uuid,
+         payload: { frage: "fern", adresse: $("fern_adresse").value, kennwort: $("fern_kennwort").value } });
+  $("fern_kennwort").value = "";
+}
+
+function fillRemote() {
+  $("fern").hidden = !data.fern;
+  if (!data.fern) return;
+  $("fern_titel").textContent = text("tm_adresse_titel");
+  $("fern_adresse_titel").textContent = text("tm_adresse_titel");
+  $("fern_adresse").placeholder = text("tm_adresse_feld");
+  $("fern_adresse").value = data.fern.adresse;
+  $("fern_kennwort_titel").textContent = text("tm_kennwort_titel");
+  $("fern_kennwort").placeholder = text(data.fern.kennwort ? "tm_kennwort_feld_gespeichert" : "tm_kennwort_feld");
+  $("fern_hinweis").textContent = text("tm_adresse_h");
+  $("fern_adresse").onchange = sendRemote;
+  $("fern_kennwort").onchange = sendRemote;
+}
 
 function fillPages() {
   const select = $("seiten");
@@ -143,6 +171,7 @@ function describe() {
     const a = data.aktionen.find((x) => x.id === id);
     if (!a) { parts.push(text("sd_ga_unbekannt")); continue; }
     if (a.art === "tastatur") parts.push(a.name + ": " + text("sd_pi_taste").replace("{0}", a.taste));
+    else if (a.art === "spiel") parts.push(a.name + ": " + text("sd_pi_spiel"));
     else parts.push(a.name + ": " + text("sd_ga_" + a.art) + ". " + text("sd_pi_belegen").replace("{0}", a.gruppe));
   }
   if (!data.aktionen.length) parts.push(text("sd_pi_keine_aktionen"));
@@ -328,13 +357,15 @@ function show() {
   $("getrennt").textContent = text("sd_pi_getrennt");
   $("rechte").hidden = !data.rechte;
   $("rechte").textContent = data.rechte || "";
+  fillRemote();
   $("seiten_titel").textContent = text("sd_pi_seite");
   $("suche_titel").textContent = text("sd_pi_aktion");
   $("suche").placeholder = text("sd_pi_suchen");
   $("steuerung").textContent = text("sd_pi_steuerung");
   const game = data.aktion === "spielaktion" || data.aktion === "emote";
   $("seite").hidden = data.aktion !== "seite";
-  $("telemetrie").hidden = data.aktion !== "telemetriewert";
+  const valued = data.aktion === "telemetriewert" || data.aktion === "zahlen";
+  $("telemetrie").hidden = !valued;
   $("spiel").hidden = !game;
   $("umschalter_feld").hidden = !(data.aktion === "spielaktion" && !data.regler);
   $("umschalter_titel").textContent = text("sd_pi_umschalter");
@@ -360,7 +391,7 @@ function show() {
   $("zurueck").placeholder = text("sd_pi_zurueck_bsp");
   $("zurueck").value = Number.isInteger(settings.zurueck_seite) ? String(settings.zurueck_seite + 1) : "";
   if (data.aktion === "seite") fillPages();
-  if (data.aktion === "telemetriewert") fillTelemetry();
+  if (valued) fillTelemetry();
   if (game) fillGame();
   fillStartTab();
 }

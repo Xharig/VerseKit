@@ -477,7 +477,8 @@ mod tests {
 
     /// Data of its own for one check, the way the other checks of the overlay make it.
     fn data(name: &str) -> (Paths, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!("versekit-notizfenster-{}-{name}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("versekit-notizfenster-{}-{name}", versekit_core::testdir::run_tag()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(versekit_core::paths::COPY_DATA_FOLDER)).expect("data folder");
         let host =

@@ -79,8 +79,8 @@ const SEITE_CSS = `
 .umschalter button:hover{border-color:var(--neon);color:var(--neon)}
 .umschalter button[aria-pressed=true]{background:var(--neon);border-color:var(--neon);color:var(--grund);font-weight:700}
 
-/* Die vier Fragen der Startseite */
-.startkacheln{grid-column:1 / -1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+/* Die Fragen der Startseite: so viele Spalten wie Kacheln (--k setzt das Skript), nie eine allein in einer Reihe */
+.startkacheln{grid-column:1 / -1;display:grid;grid-template-columns:repeat(var(--k,3),minmax(0,1fr));gap:16px}
 .startkachel{display:flex;flex-direction:column;gap:8px;text-align:left;font:inherit;color:var(--text);cursor:pointer;
   background:var(--flaeche);border:2px solid var(--linie);border-radius:var(--rund);padding:20px}
 .startkachel:hover{border-color:var(--neon)}
@@ -234,8 +234,11 @@ footer{padding:28px 0 36px}
 .fussnote{margin:0;color:var(--leise);font-size:14px}
 
 @media (max-width:999px){
-  .kpis.fuenf,.kpis.vier{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .kpis.fuenf .kpi:last-child{grid-column:1 / -1}
+  .kpis.vier{grid-template-columns:repeat(2,minmax(0,1fr))}
+  /* Fünf: drei oben, zwei darunter, die untere Reihe über die volle Breite */
+  .kpis.fuenf{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .kpis.fuenf .kpi{grid-column:span 2}
+  .kpis.fuenf .kpi:nth-last-child(-n+2){grid-column:span 3}
   .kpis.sechs{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media (max-width:860px){
@@ -260,6 +263,10 @@ footer{padding:28px 0 36px}
   .kpi .v.wartet{font-size:18px}
   .kpi .trend{font-size:14px}
   .kpis.sechs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  /* Fünf: zwei und zwei, die letzte über die volle Breite */
+  .kpis.fuenf{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpis.fuenf .kpi,.kpis.fuenf .kpi:nth-last-child(-n+2){grid-column:auto}
+  .kpis.fuenf .kpi:last-child{grid-column:1 / -1}
   .kpis.neben .kpi .v{font-size:22px}
   .bild{padding:10px 10px 6px}
   .bar,.versionen .bar{grid-template-columns:minmax(0,1fr) auto;gap:6px 12px}
