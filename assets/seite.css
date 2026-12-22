@@ -482,6 +482,12 @@ body.lb-offen{overflow:hidden}
 /* A drop-down grows out of its button; the switch knob squashes while pressed. */
 .menue .menue-liste{transform-origin:top right}
 .geraete .menue-liste{transform-origin:top left}
+/* Phones: the button is not at the right edge, so the list hangs from the
+   header bar instead, or it would leave the screen on the left. */
+@media (max-width:480px){
+  .kopf nav .menue{position:static}
+  .menue .menue-liste{right:16px;top:calc(100% + 2px);transform-origin:24px top}
+}
 @media (prefers-reduced-motion:no-preference){
   .kopf nav details[open]>.menue-liste{animation:menue-auf .22s cubic-bezier(.3,1.35,.5,1)}
   .schalter input::before{transition:left .25s,width .15s}
